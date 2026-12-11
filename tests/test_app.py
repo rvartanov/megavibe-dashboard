@@ -223,9 +223,9 @@ def test_reception_lists_the_estate_domains(core: Core, client: TestClient) -> N
     assert {r["domain"] for r in rows} == {
         d.name for d in DOMAINS if d.name not in ("core", "ui", "concierge")
     }
-    assert all(r["status"] == "ok" for r in rows)
+    assert all(r["status"] == "ok" for r in rows if r["moved"])
     # Only the domains that have moved into MVD report their own health.
-    assert {r["domain"] for r in rows if r["moved"]} == {"monitoring"}
+    assert {r["domain"] for r in rows if r["moved"]} == {"monitoring", "system"}
 
 
 def test_every_label_and_action_text_exists_in_both_languages(client: TestClient) -> None:

@@ -1,0 +1,78 @@
+"""The problems the system domain reports, each with a code the interface translates.
+
+Every code has a text in the NL and EN catalogues under ``system.error.<code>``; the English
+text here is for logs and for callers that only read the message.
+"""
+
+from __future__ import annotations
+
+MESSAGES = {
+    # Input
+    "host_invalid": "Use a valid host name, without port, path, wildcard or IP address.",
+    "path_invalid": "Use whole path segments such as / or /app, without a trailing slash.",
+    "port_invalid": "A port is a whole number from 1 to 65535.",
+    "transport_invalid": "The connection to the service is http or https.",
+    "access_invalid": "Choose one of the access types.",
+    "route_id_invalid": "The route id is not valid.",
+    "route_unknown": "This route does not exist.",
+    "edge_port_not_allowed": "Only a private tailnet or public funnel route has a Tailscale port.",
+    "edge_port_invalid": "The Tailscale port is out of range.",
+    "funnel_port_invalid": "A funnel route uses port 8443 or 10000; 443 stays untouched.",
+    "public_name_needed": "A direct public route needs a public DNS name of your own.",
+    "route_duplicate": "A route with this access, host and path exists already.",
+    "too_many_routes": "There is a limit to the number of routes; remove one first.",
+    "edge_port_taken": "This Tailscale port is assigned to another route.",
+    "tls_conflict": "Use different host names for internal HTTPS and public certificates.",
+    "port_reserved": "The service port clashes with a port the managed Caddy listens on.",
+    "admin_port": "Routes to the admin ports of Caddy or Docker are not allowed.",
+    "ports_clash": "Two listening ports of the managed Caddy are the same.",
+    "domain_mode_invalid": "The domain option is existing or new.",
+    "domain_unknown": "This domain is not in the list.",
+    "domain_in_use": "A route still uses this domain.",
+    # State of the system
+    "settings_invalid": "A system setting is not valid (a port, or a path to a program).",
+    "not_configured": "No Caddy runtime is configured: the stored routes can only be read.",
+    "runtime_down": "The managed Caddy does not answer.",
+    "frozen": "A change could not be confirmed. Changes are paused until the runtime is restarted.",
+    "stale": "The routes changed meanwhile. Reload and try again.",
+    "plan_changed": "The reviewed change is out of date. Review the change again.",
+    "nothing_changed": "Nothing changes.",
+    "no_previous": "There is no earlier version to go back to.",
+    "acknowledge_public": "Confirm first that this makes the route public.",
+    "busy": "Another change is being applied. Try again in a moment.",
+    "caddy_rejected": "Caddy rejects this configuration. Nothing was applied.",
+    "public_not_enabled": "Direct public HTTPS is not enabled for this installation.",
+    "tailscale_off": "Publishing through Tailscale is switched off for this installation.",
+    "tailscale_failed": "Tailscale did not confirm the change. Check sign-in and permissions.",
+    "tailscale_not_running": "Tailscale is not running or not signed in.",
+    "tailscale_name": "Serve and Funnel use the own .ts.net name of this machine.",
+    "tailscale_unknown_state": "The Tailscale status has an unknown shape.",
+    "tailscale_drift": "A Tailscale entry was changed outside MVD. Nothing is overwritten.",
+    "tailscale_port_used": "Tailscale already uses the chosen port. It is not taken over.",
+    "tailscale_unconfirmed": "The Tailscale entry could not be confirmed.",
+    "apply_failed": "The change was not applied; the previous configuration was restored.",
+    "restore_failed": "The previous configuration could not be confirmed. Changes are paused.",
+}
+
+
+class SystemProblem(Exception):
+    """A problem with a code. Subclasses say what kind; the code says which."""
+
+    def __init__(self, code: str, detail: str = "") -> None:
+        if code not in MESSAGES:
+            raise ValueError(f"unknown problem code {code!r}")
+        super().__init__(MESSAGES[code])
+        self.code = code
+        self.detail = detail
+
+
+class RouteError(SystemProblem, ValueError):
+    """A route, a path or a domain the user entered is not acceptable."""
+
+
+class StateError(SystemProblem):
+    """The system is not in a state to do this (not configured, stale, paused, busy)."""
+
+
+class RuntimeFailure(SystemProblem):
+    """The managed Caddy or Tailscale refused or did not answer."""

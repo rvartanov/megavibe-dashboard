@@ -1,0 +1,220 @@
+# System services: routes and certificates
+
+The system domain keeps the routes from host names and paths to the services on one machine,
+and shows the domains and certificates behind them. MVD runs and manages **its own** Caddy
+instance for this; a Caddy, Nginx or Apache that the system runs is never touched. It replaces
+Laddy the Caddy (see [How Laddy maps to MVD](#how-laddy-maps-to-mvd)). The domain `system` also
+claims the place for DNS and the agent on each machine; those come later.
+
+## What it does
+
+- **Routes to loopback only.** A route sends a host name and a path to one service on the same
+  machine (`127.0.0.1:<port>`), over plain or encrypted HTTP. It is not a general Caddyfile
+  editor, a DNS manager or a full Tailscale control plane.
+- **Five access types.** The icon and the accessible name of a route tell which one; colour is
+  never the only sign.
+
+  | Access | Who can connect | HTTPS |
+  |---|---|---|
+  | `local_http` | The same machine | None |
+  | `local_https` | The same machine | Caddy's own local certificate authority; clients must trust it |
+  | `tailnet` | Clients the tailnet policy allows | Tailscale, on the `.ts.net` name of the machine |
+  | `funnel` | Anyone on the internet, through Tailscale (port 8443 or 10000; 443 is left alone) | Tailscale |
+  | `public` | Anyone on the internet who can reach the ingress | Caddy requests and renews an ACME certificate for your domain |
+
+  `funnel` and `public` make a route **public**. Taking a public route away, or making it
+  private, also counts as a public change when its host keeps another public route: a request
+  for the removed path would then be answered by the less specific route that is left.
+- **Discovery.** The route form suggests the TCP ports that listen on this machine, read from
+  `ss`. It never connects to a port it finds, scans a network or keeps a process id.
+- **Save, preview, apply.** A change is checked by the model, validated by Caddy itself
+  (`caddy validate`) and, for Tailscale routes, checked against the Tailscale Serve status:
+  the name must be the own `.ts.net` name of the machine, the port must be free, and an entry
+  that MVD did not make is never overwritten or removed. The preview shows what changes, notes
+  and a diff, and applies nothing. Applying asks for the reviewed plan again: if routes or the
+  plan changed in between, nothing is applied (409). Public changes need an explicit
+  confirmation on top.
+- **One rollback point.** Every apply keeps the routes it replaced. Going back is previewed
+  like any change; going back twice brings the newer routes back. Domains are not part of the
+  rollback point.
+- **Failures put things back.** Tailscale entries and the Caddy configuration are changed
+  under a lock file; when a step fails, including an unexpected error, both are restored and
+  the change is reported as not applied. A Tailscale entry that a step may have made is
+  switched off again, also when it could not be confirmed; an entry that was not there to
+  begin with is not recreated, and one that MVD did not make is never touched. If the restore
+  cannot be confirmed, changes are paused (health `down`) until the server is restarted and
+  finds Caddy and Tailscale as the stored routes expect: no pause is lifted while the
+  Tailscale status cannot be read, and a pause after a failed restore is only lifted when the
+  Tailscale entries match the stored routes exactly. A route whose
+  Tailscale entry is already gone can be removed.
+- **Domains.** A list for your own overview (`existing`, or `new` = still to register). MVD does
+  not buy domains, contact a registry or change DNS, and it refuses to remove a domain that a
+  route uses.
+- **Certificates.** For every host with HTTPS: how it is managed and, for the local authority
+  and ACME certificates in the own Caddy storage (needs `openssl`), the expiry date. Tailscale
+  certificates are managed by Tailscale; their expiry is not read. A valid configuration is
+  not proof that a public route is reachable or that a certificate will be issued.
+- **Health.** `ok` when the managed Caddy answers and the last apply succeeded, and also when
+  no runtime is configured (the reason says the routes are read only); `warning` when a
+  certificate expires within 14 days or the last apply failed; `down` when the configured
+  Caddy does not answer or changes are paused. The certificate expiry is read at most every
+  ten minutes, or again after a route change; one service per server keeps that answer, so the
+  health check reads the certificates once per period and asks Caddy only for a small part of
+  its configuration.
+
+## Settings
+
+Without a Caddy program the domain still works, read only, on its stored routes: it says so on
+the page and in the health reason, and refuses every change.
+
+| Flag of `mvd serve` / `mvd system` | Environment variable | Meaning |
+|---|---|---|
+| `--system-caddy PATH` / `--caddy PATH` | `MVD_SYSTEM_CADDY` | The Caddy program. Without it there is no runtime. |
+| `--system-tailscale PATH` / `--tailscale PATH` | `MVD_SYSTEM_TAILSCALE` | The Tailscale program. Without it `tailnet` and `funnel` routes are refused. |
+| | `MVD_SYSTEM_PROXY_PORT` | The local HTTP port of the managed Caddy (default 8780); local HTTPS listens on the next port. 1024-65535. |
+| | `MVD_SYSTEM_PUBLIC_HTTP_PORT`, `MVD_SYSTEM_PUBLIC_HTTPS_PORT` | Opt in to direct public HTTPS: both ports, on all interfaces, 1024-65535. Delivering TCP 80 and 443 to them is the operator's job. Without them `public` routes are refused. |
+| | `MVD_SYSTEM_DIR` | The directory of the managed Caddy (default: `system/` next to the store). Private (0700); holds the admin socket, the Caddy storage with the local authority and the lock file. |
+
+`mvd serve` starts the managed Caddy with the stored routes, or adopts one that already
+answers on the admin socket, and stops only a Caddy it started. The server also starts when
+Caddy cannot (sign-in may sit behind it); the domain then reports `down`. It does not restart
+a Caddy that stops later: restart the server. The admin interface is a Unix socket with mode
+0600; no TCP admin port exists. Requests to it carry `Host: 127.0.0.1`, which Caddy accepts on
+a Unix socket. A change of the configuration may take up to 30 seconds; asking whether Caddy
+answers, 4.
+
+At start, Tailscale is compared with the stored routes. An entry that differs from a stored
+route pauses changes (`edge_mismatch`) and Caddy starts with the routes that do not use
+Tailscale, so those keep serving. An entry that proxies to the port MVD pairs with its own
+(Tailscale port plus 20000) but belongs to no stored route pauses changes too
+(`edge_orphan`); the routes are kept as they are. If the system directory or the Caddy
+program cannot be used, the server still starts and the domain reports `down`.
+
+## Commands
+
+```bash
+mvd system routes   --data DIR [--caddy PATH]
+mvd system preview  --data DIR --caddy PATH (--remove ID | --domain H --port N [--path P] [--transport http|https] --access A [--edge-port N] [--id ID])
+mvd system apply    --data DIR --caddy PATH (same options) [--confirm-public]
+mvd system rollback --data DIR --caddy PATH [--preview] [--confirm-public]
+mvd serve --data DIR --system-caddy PATH [--system-tailscale PATH]
+```
+
+The commands talk to the Caddy that `mvd serve` runs, over its admin socket. They act as the
+operator on the machine (`operator:cli`), like the monitoring commands, and every apply is
+audited. A change that makes a route public needs `--confirm-public` and is audited as
+`system.route.publish`.
+
+## Actions and roles
+
+| Action | Risk | Meaning |
+|---|---|---|
+| `system.route.read` | read | Routes, status, last apply. |
+| `system.route.preview` | write | Review a change (runs `caddy validate`), and read the discovered ports. Not covered by the `viewer` role. |
+| `system.route.apply` | write | Apply a change that does not make a route public. |
+| `system.route.publish` | **risky** | Apply or go back to a change that makes a route public. |
+| `system.route.rollback` | write | Go back to the previous routes. |
+| `system.domain.read` | read | The list of domains. |
+| `system.domain.manage` | write | Save and remove domains in the list. |
+| `system.certificate.read` | read | Certificates and expiry. |
+
+Role templates: `system-viewer` (the three read actions that show state) and `system-operator`
+(viewer, preview, apply, rollback and domain management). Neither holds `system.route.publish`.
+Core grants a risky action only by its exact name, never through `*`, `system.*` or a role
+template, so publishing needs its own grant: the pattern `system.route.publish` on the person.
+A change that makes a route
+public needs `system.route.publish` **in addition to** `system.route.apply` (or
+`system.route.rollback`) and is audited as `system.route.publish`. Audit entries name the
+revision, the counts and, per changed or removed route, its id, access type and Tailscale
+port (`changed=<id>:<access>:<port>`), never host names.
+
+## API
+
+All routes are under `/api/system` and go through `perform`, so each is checked and audited.
+A problem is `{"detail": {"code", "message", "reason"}}`; the interface translates the code
+(`system.error.<code>`). A system directory or socket that cannot be used is a 503
+`runtime_down`.
+
+| Route | Action |
+|---|---|
+| `GET /status`, `GET /routes` | `system.route.read` |
+| `GET /discovery`, `POST /routes/preview` with `{action, revision, route / route_id}` | `system.route.preview` |
+| `POST /routes/apply` with the same plus `plan_id` and `acknowledge_public` | `system.route.apply`, and `system.route.publish` when the plan is public |
+| `POST /routes/rollback` with `{revision, plan_id, acknowledge_public}` | `system.route.rollback`, and `system.route.publish` when the plan is public |
+| `GET /domains`, `POST /domains` `{domain, mode}`, `DELETE /domains/{name}` | `system.domain.read`, `system.domain.manage` |
+| `GET /certificates` | `system.certificate.read` |
+
+`revision` is the revision of the routes the change was made from; a different one is a 409
+(`stale`). Route ids are derived from the revision and the route, so a reviewed new route is
+the same route when it is applied.
+
+The page `#/system` shows the same: the routes with an icon per access type, a form
+(save, review, apply; public access types are greyed with their reason when you may not use
+them; a public change needs a confirmation checkbox), going back with a preview, the domains
+and the certificates.
+
+## Known limits
+
+- Direct public listeners (`MVD_SYSTEM_PUBLIC_*`) bind IPv4 on all interfaces; there is no IPv6 listener.
+- A preview does not show rate limiting for public routes; there is none.
+- `mvd system ...` uses the proxy and public ports from its own flags and environment; when
+  they differ from those of the running `mvd serve`, the preview reflects the command's ports,
+  not the server's.
+
+## How Laddy maps to MVD
+
+| Laddy | MVD |
+|---|---|
+| `laddy/model.py` (state, validation, Caddy JSON) | `mvd/system/model.py`; access `local` + `tls` is now `local_http` / `local_https`; errors have codes in the NL/EN catalogues |
+| `laddy/runtime.py` (own Caddy, admin socket, certificates) | `mvd/system/runtime.py`; same directory layout (`admin.sock`, `caddy-config`, `caddy-data`) |
+| `laddy/edge.py` (Tailscale ownership checks) | `mvd/system/edge.py` (same checks and ports) |
+| `laddy/discovery.py` | `mvd/system/discovery.py`: listeners only (no Tailscale services view, no tool inventory) |
+| `state.json`, `previous.json`, `pending.json` | `system_state` (slots `current` and `previous`), `system_domain` and `system_status` in the one MVD store; the journal is replaced by the apply order and the pause flag |
+| `laddy/web.py` plan with token | a plan id over the revision and the routes; nothing is kept on the server |
+| `laddy/web.py` apply with `ack_public` | `system.route.publish` plus `acknowledge_public` |
+| `laddy/browser_auth.py`, `web-password`, `web-username` | **replaced** by MVD sign-in and permissions; not imported |
+| `laddy/ui.py` | `mvd/ui/static/system.js` on the design system |
+| `--tailscale`, `--public-https-port`, `--public-http-port`, `--proxy-port`, `--caddy` | `MVD_SYSTEM_TAILSCALE`, `MVD_SYSTEM_PUBLIC_*`, `MVD_SYSTEM_PROXY_PORT`, `MVD_SYSTEM_CADDY` |
+| `--trusted-serve-host`, `--trusted-device-file` | not needed: sign-in is core's; route MVD itself with an ordinary route |
+
+Differences to know: Laddy had no roles, MVD has them; the management port 8877 disappears;
+domains are kept outside the rollback point; the Caddy admin interface is only the socket.
+
+## Migrating a running Laddy
+
+Per the migration gate of [ADR 0001](../adr/0001-mvd-monorepo.md). The plan must be rehearsed
+once on the test machine with synthetic data before Laddy is switched off. An import command is
+not built yet; it must exist and be rehearsed before the cutover.
+
+1. **Authority.** Laddy has one shared management password (`web-password`, `web-username`).
+   It is **not** carried over: whoever managed routes needs an MVD account (a person with a
+   passkey or token) with `system-operator`; only the person who may publish gets
+   `system.route.publish` by name. Nothing is gained in other domains. Remove the Laddy
+   password files with the old installation.
+2. **Passkeys, sessions, OAuth.** Not applicable: Laddy has none. People sign in to MVD once.
+3. **Legacy interfaces.** The Laddy page (default port 8877) is not served by MVD. Bookmarks and
+   any route that fronted it move to the MVD address.
+4. **Routing and certificates stay in place.** Routes keep their host names, paths, ports and
+   Tailscale ports (the Tailscale entry of a route is `edge port` to `127.0.0.1:<edge port +
+   20000>` in both), so existing Serve and Funnel entries are recognised as owned. The Caddy
+   storage holds the local certificate authority that clients trust and the ACME accounts:
+   keep it by pointing `MVD_SYSTEM_DIR` at Laddy's state directory (or by copying
+   `caddy-config` and `caddy-data` into the MVD one). Without it every client must trust a new
+   authority and certificates are issued again.
+5. **Data.** Stop Laddy (its Caddy stops with it; take a consistent copy now, the write
+   freeze). From `state.json` carry over `routes` into `system_state` slot `current` with the
+   same ids (`access` `local` with `tls` `off` becomes `local_http`, with `internal` becomes
+   `local_https`; the others keep their name), from `previous.json` the slot `previous`, and
+   `domains` into `system_domain`. Start `mvd serve --system-caddy ...` with the same proxy and
+   public ports. Reconcile: the same routes in `mvd system routes` as in Laddy's list, the same
+   Tailscale Serve and Funnel entries, a request per route answered as before. A leftover
+   `pending.json` means Laddy was paused: resolve it before importing.
+6. **Serving during the cutover.** The routes are served by Caddy, which stops with Laddy and
+   starts with `mvd serve`: the gap is the seconds of that switch, with the Tailscale entries
+   and the DNS untouched. Do it in a quiet window and rehearse it; a Caddy that already answers
+   on the admin socket in the MVD directory is adopted, so later restarts of `mvd serve` do not
+   interrupt it.
+7. **Rollback.** Stop `mvd serve` and start Laddy on its own directory again. Changes made in
+   MVD after the cutover are not known to Laddy: export `system_state` first and re-enter them
+   there. Keep Laddy installed and its directory intact until the rollback window the plan
+   names has passed.

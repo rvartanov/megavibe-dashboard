@@ -3,6 +3,7 @@
 import { boot, esc, markCurrent, pageFromHash } from "/static/ds/js/nav.js";
 import { createI18n, formatDay } from "/static/ds/js/i18n.js";
 import { showMonitoring } from "/static/monitoring.js";
+import { showSystem } from "/static/system.js";
 
 // Signed-in browsers hold an HttpOnly session cookie; script never sees a secret.
 const OLD_TOKEN_KEY = "mvd.token";
@@ -13,7 +14,11 @@ async function json(url, options = {}) {
   const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
   const response = await fetch(url, { ...options, headers });
   if (response.status === 401 && !options.keepOn401) throw Object.assign(new Error("signin"), { signin: true });
-  if (!response.ok) throw Object.assign(new Error(String(response.status)), { status: response.status });
+  if (!response.ok) {
+    // A domain may answer with {detail: {code, ...}}; keep it so the page can say why.
+    const body = await response.json().catch(() => null);
+    throw Object.assign(new Error(String(response.status)), { status: response.status, detail: body?.detail });
+  }
   return response.json();
 }
 
@@ -233,6 +238,7 @@ async function route() {
     if (page === "reception") await showReception();
     else if (page === "passkeys") await showPasskeys();
     else if (page === "monitoring") await showMonitoring({ main, t, i18n, json, icons, loadIcon });
+    else if (page === "system") await showSystem({ main, t, i18n, json, icons, loadIcon });
     else showDomain(page);
   } catch (error) {
     if (error.signin) return showSignin();
