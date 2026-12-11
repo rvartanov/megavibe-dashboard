@@ -55,7 +55,7 @@ jobs:
 
       - name: Dependency scan (pip-audit against the lock)
         run: |
-          uv export --frozen --format requirements-txt --all-groups --no-emit-project \
+          uv export --frozen --format requirements-txt --all-groups --no-emit-workspace \
             -o "$RUNNER_TEMP/requirements.txt"
           uv run --frozen pip-audit --disable-pip --require-hashes \
             -r "$RUNNER_TEMP/requirements.txt"
