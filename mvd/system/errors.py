@@ -20,6 +20,7 @@ MESSAGES = {
     "funnel_port_invalid": "A funnel route uses port 8443 or 10000; 443 stays untouched.",
     "public_name_needed": "A direct public route needs a public DNS name of your own.",
     "route_duplicate": "A route with this access, host and path exists already.",
+    "too_many_routes": "There is a limit to the number of routes; remove one first.",
     "edge_port_taken": "This Tailscale port is assigned to another route.",
     "tls_conflict": "Use different host names for internal HTTPS and public certificates.",
     "port_reserved": "The service port clashes with a port the managed Caddy listens on.",

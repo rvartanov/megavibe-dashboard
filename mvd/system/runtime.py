@@ -30,6 +30,11 @@ from mvd.system import model
 from mvd.system.errors import RuntimeFailure
 
 MAX_BODY = 4_000_000
+PING_TIMEOUT = 4
+LOAD_TIMEOUT = 30  # Caddy may take a while to apply a configuration (certificates, listeners)
+# Over a Unix socket Caddy still checks the Host header of the admin interface; the loopback
+# address is one it accepts.
+ADMIN_HOST = "127.0.0.1"
 ADMIN_SOCKET = "admin.sock"
 START_TRIES = 60
 EXPIRY_WARNING_DAYS = 14
@@ -76,8 +81,8 @@ def encoded(data: Any) -> bytes:
 
 
 class _Unix(http.client.HTTPConnection):
-    def __init__(self, path: Path) -> None:
-        super().__init__("mvd-system-admin", timeout=4)
+    def __init__(self, path: Path, timeout: float = PING_TIMEOUT) -> None:
+        super().__init__(ADMIN_HOST, timeout=timeout)
         self.path = os.fspath(path)
 
     def connect(self) -> None:
@@ -166,8 +171,10 @@ class CaddyRuntime:
         finally:
             os.unlink(tmp)
 
-    def _request(self, method: str, path: str, body: bytes | None = None) -> bytes:
-        conn = _Unix(self.admin)
+    def _request(
+        self, method: str, path: str, body: bytes | None = None, timeout: float = PING_TIMEOUT
+    ) -> bytes:
+        conn = _Unix(self.admin, timeout)
         try:
             conn.request(method, path, body=body, headers={"Content-Type": "application/json"})
             res = conn.getresponse()
@@ -180,14 +187,14 @@ class CaddyRuntime:
 
     def ping(self) -> bool:
         try:
-            self._request("GET", "/config/")
+            self._request("GET", "/config/admin")  # a small part of the configuration
         except (OSError, http.client.HTTPException):
             return False
         return True
 
     def load(self, doc: dict[str, Any]) -> None:
         try:
-            self._request("POST", "/load", encoded(doc))
+            self._request("POST", "/load", encoded(doc), LOAD_TIMEOUT)
         except (OSError, http.client.HTTPException):
             raise RuntimeFailure("runtime_down") from None
 
@@ -200,12 +207,16 @@ class CaddyRuntime:
         """
         self._check_ready()
         doc = self.config(state)
-        if self.admin.exists():
+        try:
+            kind = self.admin.lstat().st_mode  # lstat: a symlink is never followed
+        except FileNotFoundError:
+            kind = None
+        if kind is not None:
+            if not stat.S_ISSOCK(kind):
+                raise RuntimeFailure("runtime_down")
             if self.ping():
                 self.load(doc)
                 return False
-            if not stat.S_ISSOCK(self.admin.lstat().st_mode):
-                raise RuntimeFailure("runtime_down")
             self.admin.unlink()
         self.validate(doc)
         path = self.directory / "run.json"

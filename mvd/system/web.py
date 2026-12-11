@@ -11,11 +11,12 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt
 
 from mvd.core.context import Core
 from mvd.core.identity import Principal
+from mvd.core.paths import InsecurePathError
 from mvd.core.web import CallerDep, perform
 from mvd.system import actions
-from mvd.system.errors import RouteError, SystemProblem
+from mvd.system.errors import RouteError, RuntimeFailure, SystemProblem
 from mvd.system.model import Change
-from mvd.system.service import Applied, Hooks, Plan, Service, Settings
+from mvd.system.service import Applied, Hooks, Plan, Service, Settings, SharedService, route_effects
 
 # How a problem code is told over HTTP. Input problems are 400, the rest of the known ones 409.
 STATUS = {
@@ -41,6 +42,9 @@ def _errors() -> Iterator[None]:
         yield
     except SystemProblem as exc:
         raise problem(exc) from None
+    except (OSError, InsecurePathError):
+        # The system directory or a socket cannot be used: the runtime is not available.
+        raise problem(RuntimeFailure("runtime_down")) from None
 
 
 class Strict(BaseModel):
@@ -95,11 +99,14 @@ def _need(core: Core, who: Principal, action: str) -> None:
         perform(core, who, action, lambda: None)  # records the refusal and answers 403
 
 
-def router(core: Core, settings: Settings | None = None) -> APIRouter:
+def router(
+    core: Core, settings: Settings | None = None, shared: SharedService | None = None
+) -> APIRouter:
     api = APIRouter()
+    held = shared or SharedService(settings)
 
     def service() -> Service:
-        return Service(core, settings)
+        return held.get(core)
 
     def hooks(who: Principal, base: str) -> Hooks:
         def authorize(plan: Plan) -> None:
@@ -116,6 +123,7 @@ def router(core: Core, settings: Settings | None = None) -> APIRouter:
                 detail=f"revision={plan.old.revision}",
                 outcome_detail=lambda done: (
                     f"revision={done.revision} routes={done.routes} public={done.public}".lower()
+                    + route_effects(plan)
                 ),
             )
 

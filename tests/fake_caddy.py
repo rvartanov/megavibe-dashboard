@@ -48,10 +48,21 @@ def main(argv: list[str]) -> int:
             self.end_headers()
             self.wfile.write(body)
 
+        def _bad_host(self) -> bool:
+            # Real Caddy checks the Host header of its admin interface.
+            if self.headers.get("Host") == "127.0.0.1":
+                return False
+            self.send_error(403, "host not allowed")
+            return True
+
         def do_GET(self) -> None:
+            if self._bad_host():
+                return
             self._answer(json.dumps(current["config"]).encode())
 
         def do_POST(self) -> None:
+            if self._bad_host():
+                return
             size = int(self.headers.get("Content-Length", "0"))
             current["config"] = json.loads(self.rfile.read(size))
             loaded.write_text(json.dumps(current["config"]))

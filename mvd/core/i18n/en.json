@@ -307,6 +307,7 @@
   "system.error.tailscale_unconfirmed": "The Tailscale entry could not be confirmed.",
   "system.error.tailscale_unknown_state": "The Tailscale status has a shape that is not known. Nothing was changed.",
   "system.error.tls_conflict": "Use different host names for the encrypted local route and the public one.",
+  "system.error.too_many_routes": "There are too many routes. Remove one first.",
   "system.error.transport_invalid": "The connection to the service is plain or encrypted.",
   "system.field.access": "Who can reach it",
   "system.field.domain": "Host name",

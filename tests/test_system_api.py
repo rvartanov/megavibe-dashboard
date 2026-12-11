@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from fake_tailscale import TailscaleStub, entry
 from fastapi.testclient import TestClient
 
 from mvd.app import build_core, create_app
@@ -43,6 +44,7 @@ class FakeRuntime:
     loaded: list[dict[str, Any]] = field(default_factory=list)
     calls: int = 0
     certs: list[Certificate] = field(default_factory=list)
+    cert_reads: int = 0
 
     def ping(self) -> bool:
         return self.up
@@ -65,6 +67,7 @@ class FakeRuntime:
         self.loaded.append(doc)
 
     def certificates(self, routes: Any, now: datetime) -> list[Certificate]:
+        self.cert_reads += 1
         return self.certs
 
 
@@ -74,6 +77,8 @@ class FakeEdge:
 
     entries: dict[int, str] = field(default_factory=dict)  # edge port -> access
     fail_on: bool = False
+    raise_on: Exception | None = None  # an unexpected error instead of a problem
+    orphan_ports: list[int] = field(default_factory=list)
     changes: list[tuple[int, bool]] = field(default_factory=list)
 
     def plan(self, old: State, new: State) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
@@ -85,7 +90,15 @@ class FakeEdge:
             raise RuntimeFailure("tailscale_name")
         return remove, add
 
+    def discard(self, mapping: dict[str, Any]) -> None:
+        self.entries.pop(mapping["edge_port"], None)
+
+    def orphans(self, state: State) -> list[int]:
+        return list(self.orphan_ports)
+
     def change(self, mapping: dict[str, Any], on: bool) -> None:
+        if self.raise_on is not None and on:
+            raise self.raise_on
         if self.fail_on and on:
             raise RuntimeFailure("tailscale_failed")
         self.changes.append((mapping["edge_port"], on))
@@ -667,3 +680,213 @@ def test_without_caddy_the_stored_routes_are_read_only_and_health_says_why(tmp_p
         assert "no Caddy runtime" in health(w)[1]
     finally:
         w.core.store.close()
+
+
+# -- review fixes -------------------------------------------------------------------------------
+
+
+def public_site(w: World, auth: dict[str, str]) -> dict[str, str]:
+    """A public site with a general route and a more specific one; returns the id of /admin."""
+    for path, port in (("/", 3000), ("/admin", 4000)):
+        body = {
+            "action": "save_route",
+            "route": route(domain="site.example.nl", path=path, port=port, access="public"),
+        }
+        assert apply(w, auth, body, ack=True).status_code == 200
+    rows = w.client.get("/api/system/routes", headers=auth).json()["routes"]
+    return {r["path"]: r["id"] for r in rows}
+
+
+def test_taking_a_specific_public_route_away_needs_publish(world: World) -> None:
+    w = world
+    pub, ops = publisher(w.core), operator(w.core)
+    ids = public_site(w, pub)
+    remove = {"action": "remove_route", "route_id": ids["/admin"]}
+    shown = preview(w, ops, remove).json()
+    assert shown["public"] is True  # /admin would now be answered by the service on /
+    refused = apply(w, ops, remove, ack=True)
+    assert refused.status_code == 403
+    private = {
+        "action": "save_route",
+        "route": route(
+            id=ids["/admin"],
+            domain="site.example.nl",
+            path="/admin",
+            port=4000,
+            access="local_http",
+        ),
+    }
+    assert apply(w, ops, private, ack=True).status_code == 403
+    assert len(w.client.get("/api/system/routes", headers=ops).json()["routes"]) == 2
+    assert apply(w, pub, remove, ack=True).status_code == 200
+    assert last_audit(w.core).action == "system.route.publish"
+    # The last public route of the host going away is not a publication.
+    assert apply(w, ops, {"action": "remove_route", "route_id": ids["/"]}).status_code == 200
+
+
+def test_health_reads_the_certificates_once_over_repeated_calls(world: World) -> None:
+    w = world
+    for _ in range(4):
+        assert w.client.get("/health").json()["status"] == "ok"
+    assert w.runtime.cert_reads == 1
+    assert save(w, operator(w.core)).status_code == 200  # a route change reads them again
+    w.client.get("/health")
+    w.client.get("/health")
+    assert w.runtime.cert_reads == 2
+
+
+def test_an_unexpected_error_during_apply_puts_things_back(world: World) -> None:
+    w = world
+    service = Service(w.core, w.settings)
+    pub = Change("save_route", funnel())
+    assert service.apply_as_operator(pub, acknowledge=True).revision == 1
+    before = w.runtime.loaded[-1]
+    w.edge.raise_on = ValueError("unexpected")
+    other = Change("save_route", funnel(path="/two", edge_port=10000))
+    with pytest.raises(ValueError, match="unexpected"):
+        service.apply_as_operator(other, acknowledge=True)
+    assert w.runtime.loaded[-1] == before
+    assert w.edge.entries == {8443: "funnel"}
+    assert service.status()["last_apply"]["frozen"] is False
+    assert service.revision() == 1
+
+
+def test_an_unexpected_error_that_cannot_be_undone_freezes(world: World) -> None:
+    w = world
+    service = Service(w.core, w.settings)
+    w.runtime.always_fail_after = 1
+    w.edge.raise_on = ValueError("unexpected")
+    with pytest.raises(RuntimeFailure) as problem:
+        service.apply_as_operator(Change("save_route", funnel()), acknowledge=True)
+    assert problem.value.code == "restore_failed"
+    assert service.status()["last_apply"]["frozen"] is True
+
+
+def test_the_audit_names_the_routes_that_changed_without_host_names(world: World) -> None:
+    w = world
+    pub = publisher(w.core)
+    assert apply(w, pub, {"action": "save_route", "route": funnel()}, ack=True).status_code == 200
+    rid = w.client.get("/api/system/routes", headers=pub).json()["routes"][0]["id"]
+    entry = last_audit(w.core)
+    assert f"changed={rid}:funnel:8443" in entry.target
+    assert HOST not in entry.target
+    removed = {"action": "remove_route", "route_id": rid}
+    assert apply(w, pub, removed).status_code == 200
+    assert f"removed={rid}:funnel:8443" in last_audit(w.core).target
+    ops = operator(w.core)
+    assert save(w, ops).status_code == 200
+    assert "changed=" in last_audit(w.core).target
+    assert ":local_http:-" in last_audit(w.core).target
+    CLI_BEFORE = len(w.core.audit.entries())
+    Service(w.core, w.settings).apply_as_operator(
+        Change("save_route", route(path="/cli", port=8181)), acknowledge=False
+    )
+    assert len(w.core.audit.entries()) == CLI_BEFORE + 1
+    assert ":local_http:-" in last_audit(w.core).target
+
+
+def test_an_unusable_system_directory_is_a_503_with_a_code(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mvd.core.paths import InsecurePathError
+
+    def broken(path: Path) -> Path:
+        raise InsecurePathError("mode")
+
+    monkeypatch.setattr("mvd.system.service.ensure_private_dir", broken)
+    answer = save(world, operator(world.core))
+    assert (answer.status_code, answer.json()["detail"]["code"]) == (503, "runtime_down")
+
+
+# -- Tailscale entries that vanish or half succeed (the real Edge over a stub) ---------------------
+
+
+def real_edge_world(tmp_path: Path, stub: TailscaleStub) -> tuple[Service, FakeRuntime, Core]:
+    runtime = FakeRuntime()
+    settings = Settings(
+        runtime=runtime,
+        edge=stub,
+        clock=lambda: NOW,
+        lock_wait=0.2,
+        proxy_port=18421,
+        public_http_port=18880,
+        public_https_port=18843,
+    )
+    core = build_core(tmp_path / "data", system_settings=settings)
+    return Service(core, settings), runtime, core
+
+
+def test_a_route_whose_tailscale_entry_is_already_gone_can_be_removed(tmp_path: Path) -> None:
+    stub = TailscaleStub()
+    service, _, core = real_edge_world(tmp_path, stub)
+    try:
+        stored = model.parse_route(funnel(), "a" * 32)
+        Ledger(core.store).commit(State(1, (stored,)), "import")
+        done = service.apply_as_operator(
+            Change("remove_route", route_id="a" * 32), acknowledge=False
+        )
+        assert done.routes == 0
+        assert stub.calls == []
+    finally:
+        core.store.close()
+
+
+def test_a_serve_that_is_not_confirmed_is_switched_off_again(tmp_path: Path) -> None:
+    stub = TailscaleStub()
+    stub.wrong_result = True  # tailscale made an entry, but not the one that was asked for
+    service, _, core = real_edge_world(tmp_path, stub)
+    try:
+        with pytest.raises(RuntimeFailure) as problem:
+            service.apply_as_operator(Change("save_route", funnel()), acknowledge=True)
+        assert (problem.value.code, problem.value.detail) == (
+            "apply_failed",
+            "tailscale_unconfirmed",
+        )
+        assert stub.doc["TCP"] == {}
+        assert stub.doc["Web"] == {}
+        assert service.status()["last_apply"]["frozen"] is False
+        assert service.revision() == 0
+    finally:
+        core.store.close()
+
+
+def test_a_port_that_was_not_ours_is_left_alone_when_the_change_fails(tmp_path: Path) -> None:
+    stub = TailscaleStub()
+    service, runtime, core = real_edge_world(tmp_path, stub)
+    try:
+        load = runtime.load
+
+        def someone_else_takes_the_port(doc: dict[str, Any]) -> None:
+            load(doc)
+            stub.put(entry(8443, True, backend=9999))  # after the review, before our serve
+
+        runtime.load = someone_else_takes_the_port  # type: ignore[method-assign]
+        with pytest.raises(RuntimeFailure) as problem:
+            service.apply_as_operator(Change("save_route", funnel()), acknowledge=True)
+        assert problem.value.detail == "tailscale_port_used"
+        assert "8443" in stub.doc["TCP"]  # the foreign entry is still there
+        assert stub.calls == []
+        assert service.status()["last_apply"]["frozen"] is False
+    finally:
+        core.store.close()
+
+
+def test_when_the_switch_off_cannot_be_confirmed_changes_are_paused(tmp_path: Path) -> None:
+    stub = TailscaleStub()
+    stub.wrong_result = True
+    service, _, core = real_edge_world(tmp_path, stub)
+    try:
+        original = stub.run
+
+        def stuck(args: list[str]) -> bytes:
+            if args[-1] == "off":
+                raise RuntimeFailure("tailscale_failed")
+            return original(args)
+
+        stub.run = stuck  # type: ignore[method-assign]
+        with pytest.raises(RuntimeFailure) as problem:
+            service.apply_as_operator(Change("save_route", funnel()), acknowledge=True)
+        assert problem.value.code == "restore_failed"
+        assert service.status()["last_apply"]["frozen"] is True
+    finally:
+        core.store.close()

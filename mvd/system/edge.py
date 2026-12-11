@@ -33,6 +33,10 @@ class EdgePort(Protocol):
 
     def owned_now(self, mapping: dict[str, Any]) -> bool: ...
 
+    def discard(self, mapping: dict[str, Any]) -> None: ...
+
+    def orphans(self, state: model.State) -> list[int]: ...
+
 
 def target(mapping: dict[str, Any]) -> str:
     return f"http://127.0.0.1:{mapping['backend_port']}"
@@ -55,6 +59,32 @@ def ports(node: object) -> set[int]:
         if isinstance(scopes, dict):
             for scope in scopes.values():
                 found |= ports(scope)
+    return found
+
+
+def mvd_ports(doc: dict[str, Any]) -> set[int]:
+    """The listener ports whose entry proxies to the loopback port MVD pairs with it.
+
+    MVD sends a Tailscale port ``p`` to ``http://127.0.0.1:<p + EDGE_BACKEND_OFFSET>``; an
+    entry of that shape looks like one that MVD made, whoever made it.
+    """
+    found: set[int] = set()
+    scopes = [doc]
+    for key in ("Foreground", "Services"):
+        inner = doc.get(key, {})
+        if isinstance(inner, dict):
+            scopes.extend(v for v in inner.values() if isinstance(v, dict))
+    for scope in scopes:
+        web = scope.get("Web", {})
+        for name, entry in web.items() if isinstance(web, dict) else ():
+            port = str(name).rsplit(":", 1)[-1]
+            handlers = entry.get("Handlers") if isinstance(entry, dict) else None
+            if not port.isdigit() or not isinstance(handlers, dict):
+                continue
+            wanted = f"http://127.0.0.1:{int(port) + model.EDGE_BACKEND_OFFSET}"
+            for handler in handlers.values():
+                if isinstance(handler, dict) and handler.get("Proxy") == wanted:
+                    found.add(int(port))
     return found
 
 
@@ -145,7 +175,15 @@ class Edge:
             if b and any(m["domain"] != name for m in b.values()):
                 raise RuntimeFailure("tailscale_name")
             current = self.snapshot()
-            if any(not owned(current, m) for m in a.values()):
+            leaving = {m["edge_port"] for m in remove}
+            gone = ports(current)
+            # An entry that is already gone may be removed (the result is what was asked for);
+            # an entry that is there but not as MVD made it is never touched.
+            if any(
+                not owned(current, m)
+                and not (m["edge_port"] in leaving and m["edge_port"] not in gone)
+                for m in a.values()
+            ):
                 raise RuntimeFailure("tailscale_drift")
             if any(m["edge_port"] not in a and m["edge_port"] in ports(current) for m in add):
                 raise RuntimeFailure("tailscale_port_used")
@@ -170,3 +208,22 @@ class Edge:
             self.run([mode, flag, "off"])
             if mapping["edge_port"] in ports(self.snapshot()):
                 raise RuntimeFailure("tailscale_unconfirmed")
+
+    def discard(self, mapping: dict[str, Any]) -> None:
+        """Switch off the entry on this port, whatever it holds (undo of a change this call made).
+
+        Only for a port that :meth:`change` found free just before it ran ``serve --bg``: what
+        is there now was put there by that call, even when it could not be confirmed.
+        """
+        mode = "funnel" if mapping["access"] == model.FUNNEL else "serve"
+        port = mapping["edge_port"]
+        if port not in ports(self.snapshot()):
+            return
+        self.run([mode, f"--https={port}", "off"])
+        if port in ports(self.snapshot()):
+            raise RuntimeFailure("tailscale_unconfirmed")
+
+    def orphans(self, state: model.State) -> list[int]:
+        """Tailscale ports with an entry of MVD's shape that no stored route accounts for."""
+        known = {m["edge_port"] for m in model.ingress(state.routes)}
+        return sorted(mvd_ports(self.snapshot()) - known)

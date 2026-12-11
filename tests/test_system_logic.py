@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from fake_tailscale import TailscaleStub, entry
 
 from mvd.system import discovery, edge, model
 from mvd.system.errors import MESSAGES, RouteError, RuntimeFailure
@@ -435,3 +436,110 @@ def test_a_missing_program_is_a_runtime_problem(tmp_path: Path) -> None:
 def test_the_stand_in_is_executable() -> None:
     assert os.access(FAKE_CADDY, os.X_OK)
     assert sys.version_info >= (3, 11)
+
+
+# -- review fixes -------------------------------------------------------------------------------
+
+
+def test_removing_or_unpublishing_a_specific_public_route_is_publishing() -> None:
+    both = save(State(), domain="site.example.nl", access="public", path="/", port=3000)
+    both = save(both, domain="site.example.nl", access="public", path="/admin", port=4000)
+    admin = next(r for r in both.routes if r.path == "/admin")
+    removed = model.propose(both, Change("remove_route", route_id=admin.id))
+    assert model.exposed(both, removed)  # /admin would fall through to the service on /
+    hidden = model.propose(
+        both,
+        Change(
+            "save_route", values(id=admin.id, domain="site.example.nl", path="/admin", port=4000)
+        ),
+    )
+    assert hidden.by_id()[admin.id].access == "local_http"
+    assert model.exposed(both, hidden)
+    # The last public route of a host going away exposes nothing; another host is unaffected.
+    other = save(both, domain="other.example.nl", access="public", path="/x", port=5000)
+    x = next(r for r in other.routes if r.domain == "other.example.nl")
+    assert not model.exposed(other, model.propose(other, Change("remove_route", route_id=x.id)))
+    root = next(r for r in removed.routes)
+    last = model.propose(removed, Change("remove_route", route_id=root.id))
+    assert not model.exposed(removed, last)
+
+
+def test_too_many_routes_has_its_own_code() -> None:
+    routes = tuple(
+        model.parse_route(values(path=f"/p{i}", port=3000 + i % 1000), f"{i:032x}")
+        for i in range(model.MAX_ROUTES + 1)
+    )
+    with pytest.raises(RouteError) as problem:
+        model.check_state(routes)
+    assert problem.value.code == "too_many_routes"
+
+
+def test_an_entry_that_is_already_gone_may_be_removed_but_a_foreign_one_may_not() -> None:
+    state = funnel_state()
+    gone = TailscaleStub()
+    remove, add = gone.plan(state, State())
+    assert [m["edge_port"] for m in remove] == [8443]
+    assert add == []
+    gone.change(remove[0], False)
+    assert gone.calls == []  # nothing to switch off
+    foreign = TailscaleStub(entry(8443, True, backend=9999))
+    with pytest.raises(RuntimeFailure) as problem:
+        foreign.plan(state, State())
+    assert problem.value.code == "tailscale_drift"
+    # An entry that should stay must be there.
+    with pytest.raises(RuntimeFailure):
+        TailscaleStub().plan(state, state)
+
+
+def test_orphans_are_entries_of_the_shape_of_ours_that_no_route_accounts_for() -> None:
+    stub = TailscaleStub(entry(8443, True), entry(10000, True, backend=7000))
+    assert stub.orphans(State()) == [8443]  # 10000 goes to a service of its own
+    assert stub.orphans(funnel_state()) == []
+
+
+def test_discard_switches_off_whatever_is_on_the_port_and_confirms() -> None:
+    mapping = model.ingress(funnel_state().routes)[0]
+    stub = TailscaleStub(entry(8443, True, backend=1234))
+    stub.discard(mapping)
+    assert stub.calls == [["funnel", "--https=8443", "off"]]
+    stub.discard(mapping)  # nothing left: no second call
+    assert len(stub.calls) == 1
+
+
+def test_the_admin_socket_wants_the_loopback_host_and_a_load_may_take_longer(
+    runtime: CaddyRuntime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mvd.system import runtime as runtime_module
+
+    seen: list[float] = []
+    original = runtime._request
+
+    def spy(method: str, path: str, body: bytes | None = None, timeout: float = 4) -> bytes:
+        seen.append(timeout)
+        return original(method, path, body, timeout)
+
+    first = save(State())
+    assert runtime.start(first) is True
+    try:
+        monkeypatch.setattr(runtime, "_request", spy)
+        assert runtime.ping()
+        runtime.load(runtime.config(first))
+        assert seen == [runtime_module.PING_TIMEOUT, runtime_module.LOAD_TIMEOUT]
+        assert runtime_module.LOAD_TIMEOUT > 10
+        monkeypatch.setattr(runtime_module, "ADMIN_HOST", "caddy.example.test")
+        assert not runtime.ping()  # the stand-in refuses any other Host, like Caddy
+    finally:
+        runtime.stop()
+
+
+def test_a_symlink_in_place_of_the_admin_socket_is_not_followed(
+    runtime: CaddyRuntime, tmp_path: Path
+) -> None:
+    runtime.directory.mkdir(mode=0o700)
+    target = tmp_path / "elsewhere"
+    target.write_text("keep")
+    runtime.admin.symlink_to(target)
+    with pytest.raises(RuntimeFailure) as problem:
+        runtime.start(State())
+    assert problem.value.code == "runtime_down"
+    assert target.read_text() == "keep"

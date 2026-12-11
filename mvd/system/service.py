@@ -20,17 +20,18 @@ import hashlib
 import json
 import logging
 import os
+import threading
 import time
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from mvd.core.context import Core
 from mvd.core.domain import Health, Status
-from mvd.core.paths import ensure_private_dir, ensure_private_file
+from mvd.core.paths import InsecurePathError, ensure_private_dir, ensure_private_file
 from mvd.system import actions, discovery, model
 from mvd.system.edge import Edge, EdgePort
 from mvd.system.errors import RouteError, RuntimeFailure, StateError, SystemProblem
@@ -51,6 +52,8 @@ DIRECTORY = "system"
 LOCK_FILE = "system.lock"
 LOCK_WAIT_SECONDS = 30.0
 EDGE_MISMATCH = "edge_mismatch"
+EDGE_ORPHAN = "edge_orphan"
+RESTORE_FAILED = "restore_failed"
 
 
 @dataclass(frozen=True)
@@ -152,6 +155,26 @@ class Applied:
     public: bool
 
 
+@dataclass
+class Journal:
+    """What one apply did to Tailscale, so an undo touches exactly that and nothing else."""
+
+    removed: list[dict[str, Any]] = field(default_factory=list)  # entries that were switched off
+    added: list[dict[str, Any]] = field(default_factory=list)  # ports this call may have changed
+
+
+def route_effects(plan: Plan) -> str:
+    """Per changed or removed route: id, access and edge port (no host names); for the audit."""
+    parts = [f"{r.id}:{r.access}:{r.edge_port or '-'}" for r in plan.changed]
+    gone = [f"{r.id}:{r.access}:{r.edge_port or '-'}" for r in plan.removed]
+    text = ""
+    if parts:
+        text += " changed=" + ",".join(parts)
+    if gone:
+        text += " removed=" + ",".join(gone)
+    return text
+
+
 @dataclass(frozen=True)
 class Hooks:
     """How a caller makes an apply permitted and audited.
@@ -187,6 +210,21 @@ def address(route: Route, proxy_port: int) -> str:
 CERT_CACHE_SECONDS = 600.0
 
 
+class SharedService:
+    """One :class:`Service` per core, so the certificate cache survives between requests."""
+
+    def __init__(self, settings: Settings | None = None) -> None:
+        self._settings = settings
+        self._lock = threading.Lock()
+        self._held: tuple[Core, Service] | None = None
+
+    def get(self, core: Core) -> Service:
+        with self._lock:
+            if self._held is None or self._held[0] is not core:
+                self._held = (core, Service(core, self._settings))
+            return self._held[1]
+
+
 class Service:
     """The routes, domains and certificates of one MVD installation."""
 
@@ -197,6 +235,7 @@ class Service:
         # Certificate expiry changes slowly and reading it runs openssl per route, so health
         # reuses the last answer for a while instead of reading the store on every call.
         self._expiring: tuple[float, tuple[Route, ...], int] | None = None
+        self._expiring_lock = threading.Lock()
 
     # -- wiring ---------------------------------------------------------------------------
 
@@ -229,8 +268,12 @@ class Service:
     @contextmanager
     def lock(self) -> Iterator[None]:
         """One change at a time on the machine, across processes."""
-        path = ensure_private_file(ensure_private_dir(self.directory) / LOCK_FILE)
-        fd = os.open(path, os.O_RDWR)
+        try:
+            path = ensure_private_file(ensure_private_dir(self.directory) / LOCK_FILE)
+            fd = os.open(path, os.O_RDWR)
+        except (OSError, InsecurePathError):
+            log.warning("the system lock file cannot be used")
+            raise RuntimeFailure("runtime_down", "lock") from None
         deadline = time.monotonic() + self._settings.lock_wait
         try:
             while True:
@@ -372,8 +415,9 @@ class Service:
             hooks.authorize(current)  # before asking for a confirmation nobody may give
             if current.public and not acknowledge:
                 raise StateError("acknowledge_public")
+            journal = Journal()
             try:
-                self._execute(current)
+                self._execute(current, journal)
             except SystemProblem as problem:
                 self.ledger.record_apply(False, problem.detail or problem.code)
                 hooks.failed(current, problem.code)
@@ -381,7 +425,7 @@ class Service:
             try:
                 return hooks.audited(current, lambda: self._commit(current, actor))
             except BaseException:
-                self._undo_or_freeze(current)
+                self._undo_or_freeze(current, journal)
                 self.ledger.record_apply(False, "commit")
                 raise
 
@@ -390,37 +434,49 @@ class Service:
         self.ledger.record_apply(True)
         return Applied(plan.new.revision, len(plan.new.routes), plan.public)
 
-    def _execute(self, plan: Plan) -> None:
+    def _execute(self, plan: Plan, journal: Journal) -> None:
         runtime = self._need_runtime()
         edge = self._edge()
         try:
             for mapping in plan.remove:
-                edge.change(mapping, False)
+                if edge.owned_now(mapping):
+                    journal.removed.append(mapping)
+                edge.change(mapping, False)  # an entry that is already gone counts as done
             runtime.load(plan.new_config)
             for mapping in plan.add:
-                edge.change(mapping, True)
+                journal.added.append(mapping)
+                try:
+                    edge.change(mapping, True)
+                except SystemProblem as problem:
+                    if problem.code == "tailscale_port_used":
+                        journal.added.pop()  # not ours: this call never touched that port
+                    raise
         except (SystemProblem, OSError) as exc:
             cause = exc.code if isinstance(exc, SystemProblem) else "runtime_down"
-            self._undo_or_freeze(plan)
+            self._undo_or_freeze(plan, journal)
             raise RuntimeFailure("apply_failed", cause) from None
+        except BaseException:
+            # Not a problem we know (a bug, an interrupt): Tailscale and Caddy may be half
+            # changed, so put them back or freeze, then let the error go on.
+            self._undo_or_freeze(plan, journal)
+            raise
 
-    def _undo_or_freeze(self, plan: Plan) -> None:
+    def _undo_or_freeze(self, plan: Plan, journal: Journal) -> None:
         try:
-            self._undo(plan)
+            self._undo(plan, journal)
         except (SystemProblem, OSError):
             log.error("the previous system configuration could not be confirmed")
-            self.ledger.set_frozen("restore_failed")
+            self.ledger.set_frozen(RESTORE_FAILED)
             raise RuntimeFailure("restore_failed") from None
 
-    def _undo(self, plan: Plan) -> None:
+    def _undo(self, plan: Plan, journal: Journal) -> None:
         """Put the old Caddy configuration and Tailscale entries back (safe to repeat)."""
         runtime = self._need_runtime()
         edge = self._edge()
-        for mapping in reversed(plan.add):
-            if edge.owned_now(mapping):
-                edge.change(mapping, False)
+        for mapping in reversed(journal.added):
+            edge.discard(mapping)
         runtime.load(plan.old_config)
-        for mapping in reversed(plan.remove):
+        for mapping in reversed(journal.removed):
             if not edge.owned_now(mapping):
                 edge.change(mapping, True)
 
@@ -446,7 +502,8 @@ class Service:
                     actor,
                     action_of(plan),
                     f"system revision={plan.old.revision} revision={done.revision}"
-                    f" routes={done.routes} public={str(done.public).lower()}",
+                    f" routes={done.routes} public={str(done.public).lower()}"
+                    + route_effects(plan),
                     "ok",
                 )
             return done
@@ -467,21 +524,45 @@ class Service:
         """Start (or adopt) the managed Caddy with the stored routes and check Tailscale.
 
         Returns the runtime when this call started the process, so the caller stops it at the
-        end; None when there is none to stop. A Tailscale entry that is not as the stored
-        routes expect pauses changes and starts Caddy without routes.
+        end; None when there is none to stop.
+
+        Tailscale is reconciled with the stored routes first. An entry that is not as the
+        routes expect pauses changes and Caddy starts without the Tailscale routes (the other
+        routes keep serving). An entry of MVD's shape that no stored route accounts for pauses
+        changes too. A pause from a restore that could not be confirmed stays until the
+        entries are proven to match the stored routes exactly.
         """
         runtime = self.runtime()
         if not isinstance(runtime, CaddyRuntime):
             return None
         state = self.ledger.current()
-        paused = False
+        edge = self._edge()
+        mismatch = False
         if model.ingress(state.routes):
             try:
-                self._edge().plan(state, state)
+                edge.plan(state, state)
             except SystemProblem:
-                paused = True
-        self.ledger.set_frozen(EDGE_MISMATCH if paused else None)
-        started = runtime.start(State() if paused else state)
+                mismatch = True
+        readable = True
+        orphans: list[int] = []
+        try:
+            orphans = edge.orphans(state)
+        except SystemProblem as problem:
+            readable = problem.code == "tailscale_off"  # no Tailscale: nothing of ours there
+        before = self.ledger.status().frozen_reason
+        if mismatch or orphans:
+            if before == RESTORE_FAILED:
+                reason = RESTORE_FAILED
+            else:
+                reason = EDGE_MISMATCH if mismatch else EDGE_ORPHAN
+            self.ledger.set_frozen(reason)
+        elif before == RESTORE_FAILED and not readable:
+            log.warning("changes stay paused: the Tailscale status cannot be compared")
+        else:
+            self.ledger.set_frozen(None)
+        if mismatch:
+            state = replace(state, routes=tuple(r for r in state.routes if r.edge_port is None))
+        started = runtime.start(state)
         return runtime if started else None
 
     # -- health ---------------------------------------------------------------------------
@@ -508,18 +589,23 @@ class Service:
 
     def _expiring_count(self, runtime: Runtime) -> int:
         routes = tuple(self.ledger.current().routes)
-        clock = time.monotonic()
-        cached = self._expiring
-        if cached is not None and cached[1] == routes and clock - cached[0] < CERT_CACHE_SECONDS:
-            return cached[2]
-        now = self._now()
-        count = sum(
-            1
-            for c in runtime.certificates(routes, now)
-            if c.expires is not None and (c.days_left(now) or 0) <= EXPIRY_WARNING_DAYS
-        )
-        self._expiring = (clock, routes, count)
-        return count
+        with self._expiring_lock:
+            clock = time.monotonic()
+            cached = self._expiring
+            if (
+                cached is not None
+                and cached[1] == routes
+                and clock - cached[0] < CERT_CACHE_SECONDS
+            ):
+                return cached[2]
+            now = self._now()
+            count = sum(
+                1
+                for c in runtime.certificates(routes, now)
+                if c.expires is not None and (c.days_left(now) or 0) <= EXPIRY_WARNING_DAYS
+            )
+            self._expiring = (clock, routes, count)
+            return count
 
 
 def check_environment(environ: Mapping[str, str]) -> None:
@@ -536,6 +622,7 @@ __all__ = [
     "RouteError",
     "Service",
     "Settings",
+    "SharedService",
     "address",
     "check_environment",
     "settings_from_env",

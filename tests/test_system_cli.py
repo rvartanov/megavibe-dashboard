@@ -7,11 +7,13 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+from fake_tailscale import TailscaleStub, entry
 
 from mvd import cli
 from mvd.app import build_core, start_system, system_settings_from
 from mvd.core.context import Core
 from mvd.core.domain import Status
+from mvd.core.paths import InsecurePathError
 from mvd.system import model
 from mvd.system.errors import RuntimeFailure, SystemProblem
 from mvd.system.model import State
@@ -213,6 +215,12 @@ class DriftedEdge:
     def owned_now(self, mapping: dict[str, object]) -> bool:
         return False
 
+    def discard(self, mapping: dict[str, object]) -> None:
+        raise AssertionError("nothing may be changed")
+
+    def orphans(self, state: State) -> list[int]:
+        return []
+
 
 def stored(core: Core) -> None:
     funnel = model.parse_route(
@@ -292,3 +300,129 @@ def test_start_does_nothing_without_a_caddy(tmp_path: Path) -> None:
         assert start_system(core, settings) is None
     finally:
         core.store.close()
+
+
+# -- review fixes: reconciling Tailscale at start -----------------------------------------------
+
+
+def start_with(
+    tmp_path: Path,
+    edge: TailscaleStub | None,
+    *,
+    frozen: str | None = None,
+    routes: tuple[model.Route, ...] = (),
+) -> tuple[Core, Settings, str]:
+    settings = Settings(caddy=FAKE_CADDY, directory=tmp_path / "s", edge=edge)
+    core = build_core(tmp_path / "d", system_settings=settings)
+    ledger = Ledger(core.store)
+    if routes:
+        ledger.commit(State(1, routes), "import")
+    ledger.set_frozen(frozen)
+    handle = start_system(core, settings)
+    assert handle is not None
+    handle.stop()
+    return core, settings, (tmp_path / "s" / "loaded.json").read_text()
+
+
+def one(port: int, access: str, rid: str, **more: object) -> model.Route:
+    values = {"domain": "node-a.tail-example.ts.net", "port": port, "access": access} | more
+    return model.parse_route(values, rid * 32)
+
+
+def frozen_reason(core: Core) -> str | None:
+    return Ledger(core.store).status().frozen_reason
+
+
+def test_an_entry_of_ours_that_no_route_accounts_for_pauses_changes(tmp_path: Path) -> None:
+    core, _, _ = start_with(tmp_path, TailscaleStub(entry(8443, True)))
+    try:
+        assert frozen_reason(core) == "edge_orphan"
+    finally:
+        core.store.close()
+
+
+def test_a_foreign_entry_and_a_clean_status_do_not_pause(tmp_path: Path) -> None:
+    core, _, _ = start_with(tmp_path, TailscaleStub(entry(10000, True, backend=7000)))
+    try:
+        assert frozen_reason(core) is None
+    finally:
+        core.store.close()
+
+
+def test_a_failed_restore_stays_while_an_orphan_remains(tmp_path: Path) -> None:
+    core, _, _ = start_with(tmp_path, TailscaleStub(entry(8443, True)), frozen="restore_failed")
+    try:
+        assert frozen_reason(core) == "restore_failed"
+    finally:
+        core.store.close()
+
+
+def test_a_failed_restore_stays_when_tailscale_cannot_be_read(tmp_path: Path) -> None:
+    stub = TailscaleStub()
+    stub.unreadable = True
+    core, _, _ = start_with(tmp_path, stub, frozen="restore_failed")
+    try:
+        assert frozen_reason(core) == "restore_failed"
+    finally:
+        core.store.close()
+
+
+def test_a_failed_restore_is_lifted_when_the_entries_match_the_routes_exactly(
+    tmp_path: Path,
+) -> None:
+    funnel = one(9520, "funnel", "a", edge_port=8443)
+    stub = TailscaleStub(entry(8443, True))
+    core, _, _ = start_with(tmp_path, stub, frozen="restore_failed", routes=(funnel,))
+    try:
+        assert frozen_reason(core) is None
+    finally:
+        core.store.close()
+
+
+def test_a_failed_restore_stays_when_the_entries_do_not_match(tmp_path: Path) -> None:
+    funnel = one(9520, "funnel", "a", edge_port=8443)
+    core, _, _ = start_with(tmp_path, TailscaleStub(), frozen="restore_failed", routes=(funnel,))
+    try:
+        assert frozen_reason(core) == "restore_failed"
+    finally:
+        core.store.close()
+
+
+def test_an_edge_mismatch_drops_only_the_tailscale_routes(tmp_path: Path) -> None:
+    local = one(8080, "local_http", "b", path="/app")
+    funnel = one(9520, "funnel", "a", edge_port=8443)
+    core, _, loaded = start_with(tmp_path, TailscaleStub(), routes=(local, funnel))
+    try:
+        assert frozen_reason(core) == "edge_mismatch"
+        assert "127.0.0.1:8080" in loaded  # the route on this machine keeps serving
+        assert "9520" not in loaded
+    finally:
+        core.store.close()
+
+
+# -- review fixes: the server comes up when the runtime does not --------------------------------
+
+
+@pytest.mark.parametrize("error", [OSError("no"), InsecurePathError("mode")])
+def test_serve_comes_up_when_the_system_runtime_cannot_start(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    error: Exception,
+) -> None:
+    import uvicorn
+
+    import mvd.app
+
+    def broken(core: Core, settings: Settings) -> None:
+        raise error
+
+    started: list[bool] = []
+    monkeypatch.setattr(mvd.app, "start_system", broken)
+    monkeypatch.setattr(uvicorn, "run", lambda *a, **k: started.append(True))
+    data = tmp_path / "data"
+    assert cli.main(["init", "--data", str(data), "--admin", "admin"], EN) == cli.EXIT_OK
+    code = cli.main(["serve", "--data", str(data), "--system-caddy", str(FAKE_CADDY)], EN)
+    assert code == cli.EXIT_OK
+    assert started == [True]
+    assert "does not answer" in capsys.readouterr().err

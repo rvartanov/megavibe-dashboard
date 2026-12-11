@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import os
 import sqlite3
 import sys
@@ -21,7 +22,10 @@ from typing import Any
 
 from mvd import __version__
 from mvd.core import audit, i18n
+from mvd.core.paths import InsecurePathError
 from mvd.core.storage import StorageError
+
+log = logging.getLogger(__name__)
 
 EXIT_OK = 0
 EXIT_PROBLEMS = 1
@@ -540,6 +544,12 @@ def _serve(args: argparse.Namespace, lang: str) -> int:
             runtime = start_system(core, system)
         except SYSTEM_ERRORS as exc:
             reason = i18n.translate(f"system.error.{getattr(exc, 'code', '')}", lang)
+            print(i18n.translate("cli.system.error", lang, reason=reason), file=sys.stderr)
+        except (OSError, InsecurePathError) as exc:
+            # A directory with the wrong owner or mode, a socket that cannot be used: the
+            # domain then reports the runtime as down; the rest of the server still starts.
+            log.warning("the system runtime did not start (%s)", type(exc).__name__)
+            reason = i18n.translate("system.error.runtime_down", lang)
             print(i18n.translate("cli.system.error", lang, reason=reason), file=sys.stderr)
         trusted = ",".join(args.trusted_proxy)
         uvicorn.run(

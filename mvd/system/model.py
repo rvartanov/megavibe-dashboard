@@ -205,7 +205,7 @@ def parse_route(values: Mapping[str, Any], rid: str) -> Route:
 def check_state(routes: tuple[Route, ...]) -> None:
     """The rules over all routes together."""
     if len(routes) > MAX_ROUTES:
-        raise RouteError("route_duplicate")
+        raise RouteError("too_many_routes")
     ids: set[str] = set()
     keys: set[tuple[str, str, str]] = set()
     edge_ports: set[int] = set()
@@ -263,9 +263,22 @@ def propose(state: State, change: Change) -> State:
 
 
 def exposed(old: State, new: State) -> bool:
-    """Whether the new state makes a route public that was not exactly this public before."""
+    """Whether the change decides what the public sees (so it needs the publish action).
+
+    That is the case when a route is public that was not exactly this public before, and when
+    a public route is removed or made private while its host keeps another public route: a
+    request for the removed path then falls through to the less specific route that is left.
+    """
     before = old.by_id()
-    return any(r.public and before.get(r.id) != r for r in new.routes)
+    if any(r.public and before.get(r.id) != r for r in new.routes):
+        return True
+    after = new.by_id()
+    still_public = {r.domain for r in new.routes if r.public}
+    for r in old.routes:
+        kept = after.get(r.id)
+        if r.public and (kept is None or not kept.public) and r.domain in still_public:
+            return True
+    return False
 
 
 def diff(old: State, new: State) -> str:

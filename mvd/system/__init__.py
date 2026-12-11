@@ -19,6 +19,7 @@ from mvd.system.runtime import CaddyRuntime
 from mvd.system.service import (
     Service,
     Settings,
+    SharedService,
     check_environment,
     settings_from_env,
 )
@@ -55,6 +56,7 @@ __all__ = [
     "RuntimeHandle",
     "Service",
     "Settings",
+    "SharedService",
     "StateError",
     "SystemProblem",
     "check_environment",
@@ -67,12 +69,15 @@ __all__ = [
 def domain(settings: Settings | None = None) -> Domain:
     """The domain; ``settings`` choose Caddy and Tailscale (tests replace the outside world)."""
 
+    # One service per core: its certificate cache is what keeps /health cheap.
+    shared = SharedService(settings)
+
     def router(core: Core) -> APIRouter:
-        return web.router(core, settings)
+        return web.router(core, settings, shared)
 
     def health(core: Core) -> Health:
         try:
-            return Service(core, settings).health()
+            return shared.get(core).health()
         except SystemProblem:
             return Health(Status.WARNING, "a system setting is not valid")
 
