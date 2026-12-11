@@ -1,9 +1,13 @@
 """FastAPI glue: who is calling, and the core API (me, menu, people, grants, audit).
 
-A caller is identified by ``Authorization: Bearer <token>``. Passkey sessions
-for people arrive in their own change and resolve to the same
-:class:`~mvd.core.identity.Principal`. Every route that does something calls
-:meth:`Core.perform`, so the grant check and the audit log are never skipped.
+A caller is identified by ``Authorization: Bearer <token>`` or, for people in
+a browser, by the ``mvd_session`` cookie; both resolve to the same
+:class:`~mvd.core.identity.Principal`. A request that authenticates with the
+cookie and changes something must come from the same origin (CSRF). Every
+route that does something calls :meth:`Core.perform`, so the grant check and
+the audit log are never skipped. The only calls that skip the grant are the
+ones that are the authentication itself (sign-in) or a person's own
+credentials (own passkeys, own token); those write the audit entry directly.
 """
 
 from __future__ import annotations
@@ -11,9 +15,10 @@ from __future__ import annotations
 import threading
 import time
 from collections.abc import Callable
+from datetime import UTC, datetime
 from typing import Annotated, Any, TypeVar
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
 
 from mvd.core.actions import Action, Risk
@@ -27,7 +32,22 @@ from mvd.core.identity import (
     Principal,
     Restriction,
 )
+from mvd.core.passkeys import (
+    CHALLENGE_MINUTES,
+    PasskeyError,
+    PasskeyFailed,
+    PasskeyInvalid,
+    PasskeyNotAllowed,
+    PasskeyNotFound,
+    RelyingParty,
+    normalize_origin,
+)
 from mvd.core.permissions import Grant, GrantError, valid_scope
+from mvd.core.sessions import COOKIE, SessionError
+
+BINDING_COOKIE = "mvd_passkey_binding"
+BINDING_PATH = "/api/core/session/passkey"
+UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
 
 def core_of(request: Request) -> Core:
@@ -68,13 +88,43 @@ def audit_failed_auth(core: Core, how: str) -> None:
         core.audit.append("anonymous", "core.session.start", how, "throttled")
 
 
+def same_origin(request: Request) -> bool:
+    """Whether the ``Origin`` header names this server: a configured origin, or the
+    scheme and host the request itself came in on. A missing or ``null`` origin fails."""
+    origin = request.headers.get("origin")
+    normal = normalize_origin(origin, ("http", "https")) if origin else None
+    if normal is None:
+        return False
+    if normal in core_of(request).origins.all():
+        return True
+    host = request.headers.get("host", "")
+    return normal == normalize_origin(f"{request.url.scheme}://{host}", ("http", "https"))
+
+
+def require_same_origin(request: Request) -> None:
+    if not same_origin(request):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "request from another origin")
+
+
 def caller(request: Request) -> Principal:
-    """The authenticated principal, or 401."""
-    header = request.headers.get("authorization", "")
-    scheme, _, token = header.partition(" ")
+    """The authenticated principal, or 401.
+
+    A bearer token is looked at first; when the header is there it must be valid.
+    Without it, a live session cookie counts, and then a request that changes
+    something has to come from our own origin.
+    """
+    core = core_of(request)
     principal = None
-    if scheme.lower() == "bearer" and token:
-        principal = core_of(request).identities.authenticate(token.strip())
+    header = request.headers.get("authorization")
+    if header is not None:
+        scheme, _, token = header.partition(" ")
+        if scheme.lower() == "bearer" and token:
+            principal = core.identities.authenticate(token.strip())
+    else:
+        sid = request.cookies.get(COOKIE)
+        principal = core.sessions.principal(sid) if sid else None
+        if principal is not None and request.method in UNSAFE_METHODS:
+            require_same_origin(request)
     if principal is None:
         audit_failed_auth(core_of(request), "bearer" if header else "none")
         raise HTTPException(
@@ -83,8 +133,24 @@ def caller(request: Request) -> Principal:
     return principal
 
 
+def relying_party(request: Request) -> RelyingParty:
+    """The relying party of the request's ``Origin``; 404 when passkeys are off, 403 when
+    the origin is not one of the configured ones."""
+    origins = core_of(request).origins
+    if not origins.enabled:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND,
+            "passkeys are not set up: start the server with --origin https://<public address>",
+        )
+    rp = origins.match(request.headers.get("origin"))
+    if rp is None:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "passkeys are not set up for this address")
+    return rp
+
+
 CoreDep = Annotated[Core, Depends(core_of)]
 CallerDep = Annotated[Principal, Depends(caller)]
+RpDep = Annotated[RelyingParty, Depends(relying_party)]
 
 
 T = TypeVar("T")
@@ -121,7 +187,12 @@ ACTIONS = (
     Action("core.token.revoke", Risk.WRITE, "action.core.token.revoke"),
     Action("core.grant.manage", Risk.RISKY, "action.core.grant.manage"),
     Action("core.audit.read", Risk.READ, "action.core.audit.read"),
+    # Sign-in, a person's own passkeys and sign-in links are audited directly: they are
+    # the authentication itself or a person's own credentials, so no grant stands in front.
     Action("core.session.start", Risk.WRITE, "action.core.session.start"),
+    Action("core.session.link", Risk.WRITE, "action.core.session.link"),
+    Action("core.passkey.add", Risk.WRITE, "action.core.passkey.add"),
+    Action("core.passkey.remove", Risk.WRITE, "action.core.passkey.remove"),
 )
 # The risky actions are never covered by a wildcard; the first administrator
 # gets them by name (``mvd init``).
@@ -145,6 +216,23 @@ class NewToken(BaseModel):
     scope: str | None = None
 
 
+class SignIn(BaseModel):
+    token: str = Field(min_length=1, max_length=200)
+
+
+class LinkSignIn(BaseModel):
+    secret: str = Field(min_length=1, max_length=200)
+
+
+class PasskeyAnswer(BaseModel):
+    credential: dict[str, Any]
+
+
+class NewPasskey(BaseModel):
+    credential: dict[str, Any]
+    name: str = Field(default="", max_length=100)
+
+
 class NewGrant(BaseModel):
     role: str | None = None
     pattern: str | None = None
@@ -165,10 +253,13 @@ def router(core: Core) -> APIRouter:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "unknown principal")
         return found
 
+    def _me(who: Principal) -> dict[str, Any]:
+        return {**_principal_json(who), "actions": core.permissions.allowed_actions(who)}
+
     @api.get("/me")
     def me(who: CallerDep) -> dict[str, Any]:
         # Everyone may see their own account and rights; nothing else is shown.
-        return {**_principal_json(who), "actions": core.permissions.allowed_actions(who)}
+        return _me(who)
 
     @api.get("/nav")
     def nav(who: CallerDep) -> list[dict[str, Any]]:
@@ -190,6 +281,175 @@ def router(core: Core) -> APIRouter:
                     }
                 )
         return menu
+
+    # -- browser sessions and passkeys ----------------------------------------
+
+    def start_cookie(response: Response, sid: str, expires: datetime) -> None:
+        seconds = max(1, int((expires - datetime.now(UTC)).total_seconds()))
+        response.set_cookie(
+            COOKIE,
+            sid,
+            max_age=seconds,
+            path="/",
+            secure=True,
+            httponly=True,
+            samesite="strict",
+        )
+
+    def clear_cookie(response: Response) -> None:
+        response.delete_cookie(COOKIE, path="/", secure=True, httponly=True, samesite="strict")
+
+    def end_old_session(request: Request) -> None:
+        """One live session per browser: a new sign-in ends the one the cookie names."""
+        old = request.cookies.get(COOKIE)
+        if old:
+            core.sessions.end(old)
+
+    def signed_in(who: Principal, how: str, detail: str = "") -> None:
+        core.audit.append(who.actor, "core.session.start", f"method={how}{detail}", "ok")
+
+    def sign_in_failed(how: str, who: Principal | None = None) -> HTTPException:
+        core.audit.append(
+            who.actor if who else "anonymous", "core.session.start", f"method={how}", "failed"
+        )
+        return HTTPException(status.HTTP_401_UNAUTHORIZED, "sign-in failed")
+
+    def own_origin_if_given(request: Request) -> None:
+        # Sign-in needs no earlier proof, but a page of another origin may not drive it.
+        if "origin" in request.headers:
+            require_same_origin(request)
+
+    @api.post("/session")
+    def start_session(body: SignIn, request: Request, response: Response) -> dict[str, Any]:
+        """Exchange a bearer token for a session cookie (people only)."""
+        own_origin_if_given(request)
+        found = core.identities.lookup(body.token.strip())
+        if found is None:
+            raise sign_in_failed("token")
+        token_id, owner = found
+        try:
+            sid, who, expires = core.sessions.start(token_id)
+        except SessionError:
+            raise sign_in_failed("token", owner) from None
+        end_old_session(request)
+        start_cookie(response, sid, expires)
+        signed_in(who, "token", f" token={token_id}")
+        return _me(who)
+
+    @api.delete("/session")
+    def end_session(request: Request, response: Response) -> dict[str, bool]:
+        """Sign out: the session of this browser ends and the cookie goes."""
+        sid = request.cookies.get(COOKIE)
+        ended = False
+        if sid:
+            require_same_origin(request)
+            ended = core.sessions.end(sid)
+        clear_cookie(response)
+        return {"ended": ended}
+
+    @api.post("/session/link")
+    def start_session_from_link(
+        body: LinkSignIn, request: Request, response: Response
+    ) -> dict[str, Any]:
+        """Sign in with a one-time link made by ``mvd link``."""
+        own_origin_if_given(request)
+        try:
+            sid, who, expires = core.sessions.redeem_link(body.secret)
+        except SessionError:
+            raise sign_in_failed("link") from None
+        end_old_session(request)
+        start_cookie(response, sid, expires)
+        signed_in(who, "link")
+        return _me(who)
+
+    def passkey_http(exc: PasskeyError) -> HTTPException:
+        if isinstance(exc, PasskeyNotAllowed):
+            return HTTPException(status.HTTP_403_FORBIDDEN, str(exc))
+        if isinstance(exc, PasskeyNotFound):
+            return HTTPException(status.HTTP_404_NOT_FOUND, str(exc))
+        if isinstance(exc, PasskeyInvalid):
+            return HTTPException(status.HTTP_400_BAD_REQUEST, str(exc))
+        return HTTPException(status.HTTP_403_FORBIDDEN, "the passkey could not be checked")
+
+    @api.post("/session/passkey/options")
+    def passkey_sign_in_options(rp: RpDep, request: Request, response: Response) -> Any:
+        own_origin_if_given(request)
+        try:
+            options, binding = core.passkeys.login_options(rp)
+        except PasskeyError as exc:
+            raise passkey_http(exc) from None
+        # The challenge is bound to this browser through a cookie only it holds.
+        response.set_cookie(
+            BINDING_COOKIE,
+            binding,
+            max_age=CHALLENGE_MINUTES * 60,
+            path=BINDING_PATH,
+            secure=True,
+            httponly=True,
+            samesite="strict",
+        )
+        return options
+
+    @api.post("/session/passkey")
+    def passkey_sign_in(
+        body: PasskeyAnswer, rp: RpDep, request: Request, response: Response
+    ) -> dict[str, Any]:
+        own_origin_if_given(request)
+        try:
+            sid, who, expires = core.passkeys.login(
+                rp, body.credential, request.cookies.get(BINDING_COOKIE)
+            )
+        except PasskeyFailed as exc:
+            raise sign_in_failed("passkey", exc.principal) from None
+        except PasskeyError as exc:
+            raise passkey_http(exc) from None
+        end_old_session(request)
+        start_cookie(response, sid, expires)
+        response.delete_cookie(BINDING_COOKIE, path=BINDING_PATH, secure=True, httponly=True)
+        signed_in(who, "passkey")
+        return _me(who)
+
+    @api.get("/passkeys")
+    def own_passkeys(who: CallerDep) -> list[dict[str, Any]]:
+        try:
+            return core.passkeys.list_own(who)
+        except PasskeyError as exc:
+            raise passkey_http(exc) from None
+
+    @api.post("/passkeys/options")
+    def passkey_register_options(who: CallerDep, rp: RpDep, request: Request) -> Any:
+        require_same_origin(request)
+        try:
+            return core.passkeys.register_options(who, rp)
+        except PasskeyError as exc:
+            raise passkey_http(exc) from None
+
+    @api.post("/passkeys", status_code=201)
+    def passkey_register(
+        body: NewPasskey, who: CallerDep, rp: RpDep, request: Request
+    ) -> dict[str, Any]:
+        require_same_origin(request)
+        try:
+            added = core.passkeys.register(who, rp, body.credential, body.name)
+        except PasskeyError as exc:
+            if not isinstance(exc, PasskeyNotAllowed):
+                core.audit.append(who.actor, "core.passkey.add", f"principal:{who.id}", "failed")
+            raise passkey_http(exc) from None
+        core.audit.append(
+            who.actor, "core.passkey.add", f"principal:{who.id} passkey={added['id']}", "ok"
+        )
+        return added
+
+    @api.delete("/passkeys/{passkey_id}")
+    def passkey_remove(passkey_id: str, who: CallerDep) -> dict[str, bool]:
+        try:
+            core.passkeys.remove(who, passkey_id)
+        except PasskeyError as exc:
+            raise passkey_http(exc) from None
+        core.audit.append(
+            who.actor, "core.passkey.remove", f"principal:{who.id} passkey={passkey_id}", "ok"
+        )
+        return {"removed": True}
 
     @api.get("/principals")
     def principals(who: CallerDep) -> list[dict[str, Any]]:

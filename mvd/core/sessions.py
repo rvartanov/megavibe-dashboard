@@ -1,0 +1,197 @@
+"""Browser sessions for people, and one-time sign-in links.
+
+A session is a random id kept in an ``HttpOnly`` cookie; the store keeps only
+its SHA-256 digest. Every session is bound to a token row: it ends when that
+token is revoked or expires, when the person is blocked, and never lasts
+longer than the token. A passkey owns such a token row (see ``passkeys``), so
+removing the passkey ends the sessions it started.
+
+Only people get sessions. Agents and MCP clients use bearer tokens.
+
+A sign-in link is the recovery path when every passkey is lost: the operator
+makes one on the machine (``mvd link``); it is short-lived and works once.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import secrets
+import sqlite3
+from datetime import UTC, datetime, timedelta
+
+from mvd.core.identity import Identities, Kind, Principal
+from mvd.core.storage import Migration, Schema, Store, utc_now
+
+COOKIE = "mvd_session"
+SESSION_HOURS = 12
+LINK_MINUTES = 15
+LINK_TOKEN_DAYS = 1
+MAX_SECRET_LENGTH = 200
+KEEP_ENDED_DAYS = 1
+
+SCHEMA = Schema(
+    "sessions",
+    (
+        Migration(
+            1,
+            "browser sessions and sign-in links",
+            (
+                """CREATE TABLE web_session (
+                    hash       TEXT PRIMARY KEY,
+                    principal  TEXT NOT NULL REFERENCES principal(id),
+                    token      TEXT NOT NULL REFERENCES token(id),
+                    created_at TEXT NOT NULL,
+                    expires_at TEXT NOT NULL,
+                    ended_at   TEXT
+                ) STRICT""",
+                "CREATE INDEX web_session_token ON web_session (token)",
+                """CREATE TABLE signin_link (
+                    hash       TEXT PRIMARY KEY,
+                    principal  TEXT NOT NULL REFERENCES principal(id),
+                    created_at TEXT NOT NULL,
+                    expires_at TEXT NOT NULL,
+                    used_at    TEXT
+                ) STRICT""",
+            ),
+        ),
+    ),
+)
+
+
+class SessionError(Exception):
+    """A session or link could not be started. Nothing more is said to the caller."""
+
+
+def digest(secret: str) -> str:
+    return hashlib.sha256(secret.encode("utf-8")).hexdigest()
+
+
+def iso(moment: datetime) -> str:
+    """The stored time format; strings of this shape compare like the times they hold."""
+    return moment.astimezone(UTC).isoformat(timespec="microseconds")
+
+
+def end_token_sessions(conn: sqlite3.Connection, token_id: str) -> None:
+    """End every live session bound to a token, inside the caller's transaction."""
+    conn.execute(
+        "UPDATE web_session SET ended_at = ? WHERE token = ? AND ended_at IS NULL",
+        (utc_now(), token_id),
+    )
+
+
+class Sessions:
+    """Sessions and sign-in links in one store."""
+
+    def __init__(self, store: Store, identities: Identities) -> None:
+        if SCHEMA.name not in {s.name for s in store.schemas}:
+            raise ValueError("the store was opened without the sessions schema")
+        self._store = store
+        self._identities = identities
+
+    # -- sessions ---------------------------------------------------------
+
+    def start(self, token_id: str) -> tuple[str, Principal, datetime]:
+        """A session for a person, bound to a token row: ``(session id, person, expires)``.
+
+        The session id is returned once; only its digest is stored.
+        """
+        found = self._identities.token_principal(token_id)
+        if found is None:
+            raise SessionError("unknown, expired or revoked token")
+        person, token_expires = found
+        if person.kind is not Kind.PERSON:
+            raise SessionError("browser sessions are for people; agents use tokens")
+        now = datetime.now(UTC)
+        expires = now + timedelta(hours=SESSION_HOURS)
+        if token_expires is not None:
+            expires = min(expires, token_expires)
+        sid = secrets.token_urlsafe(32)
+        cutoff = iso(now - timedelta(days=KEEP_ENDED_DAYS))
+        with self._store.transaction() as conn:
+            conn.execute("DELETE FROM web_session WHERE expires_at < ?", (cutoff,))
+            conn.execute("DELETE FROM signin_link WHERE expires_at < ?", (cutoff,))
+            conn.execute(
+                "INSERT INTO web_session (hash, principal, token, created_at, expires_at)"
+                " VALUES (?, ?, ?, ?, ?)",
+                (digest(sid), person.id, token_id, iso(now), iso(expires)),
+            )
+        return sid, person, expires
+
+    def start_with_token(self, token: str) -> tuple[str, Principal, datetime]:
+        """Exchange a bearer token for a session."""
+        found = self._identities.lookup(token)
+        if found is None:
+            raise SessionError("unknown, expired or revoked token")
+        return self.start(found[0])
+
+    def principal(self, sid: str) -> Principal | None:
+        """The person a session id belongs to, if the session is still live."""
+        if not sid or len(sid) > MAX_SECRET_LENGTH:
+            return None
+        with self._store.reading() as conn:
+            row = conn.execute(
+                "SELECT principal, token, expires_at, ended_at FROM web_session WHERE hash = ?",
+                (digest(sid),),
+            ).fetchone()
+        if row is None or row[3] is not None or str(row[2]) <= utc_now():
+            return None
+        found = self._identities.token_principal(str(row[1]))
+        if found is None or found[0].id != str(row[0]) or found[0].kind is not Kind.PERSON:
+            return None
+        return found[0]
+
+    def end(self, sid: str) -> bool:
+        with self._store.transaction() as conn:
+            changed = conn.execute(
+                "UPDATE web_session SET ended_at = ? WHERE hash = ? AND ended_at IS NULL",
+                (utc_now(), digest(sid)),
+            ).rowcount
+        return changed > 0
+
+    def end_for_token(self, token_id: str) -> None:
+        with self._store.transaction() as conn:
+            end_token_sessions(conn, token_id)
+
+    # -- sign-in links ----------------------------------------------------
+
+    def new_link(self, principal_id: str) -> str:
+        """A secret for a one-time sign-in link of an active person (shown once)."""
+        person = self._identities.get(principal_id)
+        if person is None or not person.active or person.kind is not Kind.PERSON:
+            raise SessionError("a sign-in link is for an active person")
+        secret = secrets.token_urlsafe(32)
+        now = datetime.now(UTC)
+        with self._store.transaction() as conn:
+            conn.execute(
+                "INSERT INTO signin_link (hash, principal, created_at, expires_at)"
+                " VALUES (?, ?, ?, ?)",
+                (
+                    digest(secret),
+                    person.id,
+                    iso(now),
+                    iso(now + timedelta(minutes=LINK_MINUTES)),
+                ),
+            )
+        return secret
+
+    def redeem_link(self, secret: str) -> tuple[str, Principal, datetime]:
+        """Use a link once: it is spent even when the session then cannot start."""
+        if not secret or len(secret) > MAX_SECRET_LENGTH:
+            raise SessionError("unknown or used link")
+        with self._store.transaction() as conn:
+            row = conn.execute(
+                "SELECT principal FROM signin_link WHERE hash = ? AND used_at IS NULL"
+                " AND expires_at > ?",
+                (digest(secret), utc_now()),
+            ).fetchone()
+            if row is None:
+                raise SessionError("unknown or used link")
+            conn.execute(
+                "UPDATE signin_link SET used_at = ? WHERE hash = ?", (utc_now(), digest(secret))
+            )
+        # The session needs a token row; this one lives a day and its secret is dropped.
+        try:
+            token_id, _ = self._identities.issue_token(str(row[0]), "sign-in link", LINK_TOKEN_DAYS)
+        except ValueError:
+            raise SessionError("the person cannot sign in") from None
+        return self.start(token_id)

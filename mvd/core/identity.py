@@ -1,7 +1,8 @@
 """Who is acting: principals (people and agents) and their bearer tokens.
 
-A principal is a person or an agent. People sign in with passkeys (added in
-its own change); agents, scripts and MCP clients use bearer tokens.
+A principal is a person or an agent. People sign in with passkeys or a token and
+then use a browser session (``sessions``, ``passkeys``); agents, scripts and MCP
+clients use bearer tokens.
 
 Tokens carry 256 bits of randomness, so a plain SHA-256 digest is enough to
 store them: there is nothing to brute-force. The digest is the same one the
@@ -254,34 +255,62 @@ class Identities:
 
     def authenticate(self, token: str) -> Principal | None:
         """The active principal a token belongs to, or None."""
+        found = self.lookup(token)
+        return found[1] if found else None
+
+    def lookup(self, token: str) -> tuple[str, Principal] | None:
+        """``(token_id, principal)`` for a valid token of an active principal, or None."""
         if not token or len(token) > MAX_TOKEN_LENGTH:
             return None
         digest = token_hash(token)
         with self._store.reading() as conn:
             row = conn.execute(
-                "SELECT p.id, p.name, p.kind, p.active, t.hash, t.expires_at, t.revoked_at,"
+                "SELECT p.id, p.name, p.kind, p.active, t.hash, t.expires_at, t.revoked_at, t.id,"
                 " t.patterns, t.scope"
                 " FROM token t JOIN principal p ON p.id = t.principal WHERE t.hash = ?",
                 (digest,),
             ).fetchone()
         if row is None or not hmac.compare_digest(str(row[4]), digest):
             return None
-        expires, revoked = row[5], row[6]
-        if revoked is not None:
+        return _live(row, str(row[7]))
+
+    def token_principal(self, token_id: str) -> tuple[Principal, datetime | None] | None:
+        """The active principal of a token that is still valid, with the token's expiry.
+
+        Browser sessions are bound to a token row and last no longer than it.
+        """
+        with self._store.reading() as conn:
+            row = conn.execute(
+                "SELECT p.id, p.name, p.kind, p.active, t.hash, t.expires_at, t.revoked_at, t.id,"
+                " t.patterns, t.scope"
+                " FROM token t JOIN principal p ON p.id = t.principal WHERE t.id = ?",
+                (token_id,),
+            ).fetchone()
+        live = None if row is None else _live(row, token_id)
+        if live is None:
             return None
-        if expires is not None:
-            try:
-                when = datetime.fromisoformat(str(expires))
-            except ValueError:
-                return None
-            # A time without a zone cannot be compared safely: treat it as expired.
-            if when.tzinfo is None or when <= datetime.now(UTC):
-                return None
-        principal = _row(row)
-        if not principal.active:
+        expires = datetime.fromisoformat(str(row[5])) if row[5] is not None else None
+        return live[1], expires
+
+
+def _live(row: sqlite3.Row | tuple[object, ...], token_id: str) -> tuple[str, Principal] | None:
+    """The token and principal of a joined row, unless revoked, expired or blocked."""
+    expires, revoked = row[5], row[6]
+    if revoked is not None:
+        return None
+    if expires is not None:
+        try:
+            when = datetime.fromisoformat(str(expires))
+        except ValueError:
             return None
-        if row[7] is not None:
-            patterns = tuple(str(p) for p in json.loads(str(row[7])))
-            scope = str(row[8]) if row[8] is not None else None
-            principal = replace(principal, restriction=Restriction(patterns, scope))
-        return principal
+        # A time without a zone cannot be compared safely: treat it as expired.
+        if when.tzinfo is None or when <= datetime.now(UTC):
+            return None
+    principal = _row(row)
+    if not principal.active:
+        return None
+    if row[8] is not None:
+        patterns = tuple(str(p) for p in json.loads(str(row[8])))
+        scope = str(row[9]) if row[9] is not None else None
+        principal = replace(principal, restriction=Restriction(patterns, scope))
+    return (token_id, principal)

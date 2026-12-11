@@ -1,7 +1,7 @@
 """The ``mvd`` command.
 
 Subcommands: ``mvd --version``, ``mvd init``, ``mvd serve`` and
-``mvd audit verify <path>``.
+``mvd link`` and ``mvd audit verify <path>``.
 Messages come from the i18n catalogues; the language follows ``MVD_LANG``,
 then ``LC_ALL``, ``LC_MESSAGES`` and ``LANG``.
 """
@@ -65,7 +65,20 @@ def build_parser(lang: str) -> argparse.ArgumentParser:
     serve.add_argument("--data", type=Path, required=True, help=t("cli.help.data"))
     serve.add_argument("--host", default="127.0.0.1", help=t("cli.help.host"))
     serve.add_argument("--port", type=int, default=8470, help=t("cli.help.port"))
+    serve.add_argument(
+        "--origin",
+        action="append",
+        default=[],
+        metavar="URL",
+        help=t("cli.help.origin"),
+    )
     serve.set_defaults(func=_serve)
+
+    link = commands.add_parser("link", help=t("cli.help.link"))
+    link.add_argument("--data", type=Path, required=True, help=t("cli.help.data"))
+    link.add_argument("--origin", metavar="URL", help=t("cli.help.link_origin"))
+    link.add_argument("name", help=t("cli.help.link_name"))
+    link.set_defaults(func=_link)
     return parser
 
 
@@ -108,10 +121,48 @@ def _serve(args: argparse.Namespace, lang: str) -> int:
     import uvicorn
 
     from mvd.app import build_core, create_app
+    from mvd.core.passkeys import OriginError
 
-    core = build_core(args.data)
+    try:
+        core = build_core(args.data, origins=args.origin)
+    except OriginError as exc:
+        print(i18n.translate("cli.serve.bad_origin", lang, origin=exc), file=sys.stderr)
+        return EXIT_UNREADABLE
     try:
         uvicorn.run(create_app(core), host=args.host, port=args.port, proxy_headers=False)
+    finally:
+        core.store.close()
+    return EXIT_OK
+
+
+def _link(args: argparse.Namespace, lang: str) -> int:
+    """Print a one-time sign-in link for a person: the way back in without a passkey."""
+    from mvd.app import build_core
+    from mvd.core.identity import Kind
+    from mvd.core.passkeys import normalize_origin
+    from mvd.core.sessions import LINK_MINUTES, SessionError
+
+    base = ""
+    if args.origin:
+        normal = normalize_origin(args.origin)
+        if normal is None:
+            print(i18n.translate("cli.serve.bad_origin", lang, origin=args.origin), file=sys.stderr)
+            return EXIT_UNREADABLE
+        base = normal
+    core = build_core(args.data)
+    try:
+        person = core.identities.by_name(args.name)
+        try:
+            if person is None or person.kind is not Kind.PERSON:
+                raise SessionError("no such person")
+            secret = core.sessions.new_link(person.id)
+        except SessionError:
+            print(i18n.translate("cli.link.unknown", lang, name=args.name), file=sys.stderr)
+            return EXIT_PROBLEMS
+        core.audit.append("operator:cli", "core.session.link", f"principal:{person.id}", "ok")
+        print(i18n.translate("cli.link.done", lang, name=person.name, minutes=LINK_MINUTES))
+        # The secret sits in the fragment: it never reaches a server log or a Referer header.
+        print(f"{base}/#link={secret}")
     finally:
         core.store.close()
     return EXIT_OK

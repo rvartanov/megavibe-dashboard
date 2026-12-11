@@ -13,7 +13,7 @@ from fastapi import FastAPI, Request, Response
 from fastapi.staticfiles import StaticFiles
 
 from mvd import __version__, ai, communication, concierge, docs, monitoring, security, system, ui
-from mvd.core import audit, identity, permissions
+from mvd.core import audit, identity, passkeys, permissions, sessions
 from mvd.core import web as core_web
 from mvd.core.actions import ActionRegistry
 from mvd.core.audit import AuditChain
@@ -21,7 +21,9 @@ from mvd.core.context import Core
 from mvd.core.domain import Domain, Health, Status
 from mvd.core.events import EventBus
 from mvd.core.identity import Identities
+from mvd.core.passkeys import Origins, Passkeys
 from mvd.core.permissions import Permissions
+from mvd.core.sessions import Sessions
 from mvd.core.storage import Store
 
 DOMAINS: tuple[Domain, ...] = tuple(
@@ -60,8 +62,19 @@ SECURITY_HEADERS = {
 }
 
 
-def build_core(data_dir: Path, domains: Sequence[Domain] = DOMAINS) -> Core:
-    schemas = [audit.SCHEMA, identity.SCHEMA, permissions.SCHEMA]
+def build_core(
+    data_dir: Path, domains: Sequence[Domain] = DOMAINS, origins: Sequence[str] = ()
+) -> Core:
+    """Open the store and wire the core. ``origins`` are the public https origins that
+    passkeys work on; none means passkeys are off and tokens still work."""
+    allowed = Origins(origins)
+    schemas = [
+        audit.SCHEMA,
+        identity.SCHEMA,
+        permissions.SCHEMA,
+        sessions.SCHEMA,
+        passkeys.SCHEMA,
+    ]
     for domain in domains:
         schemas.extend(domain.schemas)
     store = Store(Path(data_dir) / DATABASE, schemas)
@@ -71,14 +84,19 @@ def build_core(data_dir: Path, domains: Sequence[Domain] = DOMAINS) -> Core:
     perms = Permissions(store, actions)
     for domain in domains:
         perms.add_roles(domain.roles)
+    identities = Identities(store)
+    web_sessions = Sessions(store, identities)
     return Core(
         store=store,
         actions=actions,
-        identities=Identities(store),
+        identities=identities,
         permissions=perms,
         audit=AuditChain(store),
         events=EventBus(),
+        sessions=web_sessions,
+        passkeys=Passkeys(store, identities, web_sessions),
         domains=tuple(domains),
+        origins=allowed,
     )
 
 
