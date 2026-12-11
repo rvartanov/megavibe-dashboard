@@ -3,7 +3,11 @@ notices, health. Synthetic data only; the network and the clock are fakes."""
 
 from __future__ import annotations
 
+import fcntl
+import json
+import os
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -19,11 +23,12 @@ from mvd.core.context import Core
 from mvd.core.domain import Status as Health
 from mvd.core.events import Event
 from mvd.core.identity import Kind, Restriction
+from mvd.core.paths import ensure_private_file
 from mvd.monitoring import notify
 from mvd.monitoring.model import Observation, Status
 from mvd.monitoring.monitors import PullType
 from mvd.monitoring.registry import Check
-from mvd.monitoring.service import RUN_LOCK
+from mvd.monitoring.service import LOCK_FILE
 
 T0 = datetime(2026, 12, 11, 12, 0, tzinfo=UTC)  # 13:00 in Amsterdam: not quiet
 REGISTRY = """
@@ -74,6 +79,8 @@ class World:
     measured: list[str] = field(default_factory=list)
     mails: list[notify.Mail] = field(default_factory=list)
     mail_fails: bool = False
+    mail_explodes: bool = False
+    settings: monitoring.Settings | None = None
     events: list[Event] = field(default_factory=list)
 
     def measure(self, check: Check, now: datetime) -> Observation:
@@ -89,6 +96,8 @@ class World:
         )
 
     def send(self, mail: notify.Mail, config: notify.MailConfig) -> None:
+        if self.mail_explodes:
+            raise ConnectionResetError("boom")
         if self.mail_fails:
             raise notify.NotifyError("sending failed: OSError")
         self.mails.append(mail)
@@ -105,6 +114,19 @@ class World:
             summary_en="Backup finished",
             summary_nl="Back-up klaar",
         ).to_dict()
+
+
+@contextmanager
+def other_process_running(core: Core) -> Iterator[None]:
+    """Hold the run lock through a separate open file, as another process would."""
+    path = ensure_private_file(core.store.path.parent / LOCK_FILE)
+    fd = os.open(path, os.O_RDWR)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    try:
+        yield
+    finally:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
 
 
 def build(root: Path, registry: str | None = REGISTRY, mail: bool = True) -> tuple[World, Core]:
@@ -131,6 +153,7 @@ def build(root: Path, registry: str | None = REGISTRY, mail: bool = True) -> tup
         environ=environ,
         send=world.send,
     )
+    world.settings = settings
     domains = [monitoring.domain(settings) if d.name == "monitoring" else d for d in DOMAINS]
     core = build_core(root / "data", domains=domains)
     core.events.subscribe("*", world.events.append)
@@ -309,6 +332,7 @@ def test_a_pushed_failure_opens_an_incident_after_two_reports(
     first = client.post(url, json=w.push(status=Status.FAILED), headers=admin).json()
     assert first["events"] == []
     assert first["incident"] is None
+    w.now += timedelta(seconds=400)  # the check allows one report per 360 seconds
     second = client.post(url, json=w.push(status=Status.FAILED), headers=admin).json()
     assert second["events"] == ["opened"]
     assert second["incident"] == 1
@@ -467,12 +491,13 @@ def test_quiet_hours_hold_back_mail_except_severity_one(
 def test_a_run_never_overlaps_another(world: tuple[World, Core, TestClient]) -> None:
     w, core, client = world
     operator = person(core, "operator", {"role": "monitoring-operator"})
-    assert RUN_LOCK.acquire(blocking=False)
-    try:
-        assert client.post("/api/monitoring/checks/run", headers=operator).status_code == 409
-    finally:
-        RUN_LOCK.release()
+    # Another process holds the lock file next to the store.
+    with other_process_running(core):
+        answer = client.post("/api/monitoring/checks/run", headers=operator)
+        assert answer.status_code == 409
+        assert answer.json()["detail"] == "a run is already going"
     assert w.measured == []
+    assert client.post("/api/monitoring/checks/run", headers=operator).status_code == 200
 
 
 def test_an_unknown_check_to_run_is_404_and_a_bad_id_too(
@@ -591,3 +616,80 @@ def test_the_texts_exist_in_both_languages(world: tuple[World, Core, TestClient]
     for key in keys:
         assert key in en
         assert key in nl
+
+
+# -- review fixes -------------------------------------------------------------------------
+
+
+def test_two_runs_that_overlap_apply_a_check_once(world: tuple[World, Core, TestClient]) -> None:
+    w, core, _ = world
+    w.http = Status.FAILED
+    first = monitoring.Service(core, w.settings).measure("web-app.http")
+    second = monitoring.Service(core, w.settings).measure("web-app.http")
+    svc = monitoring.Service(core, w.settings)
+    with core.store.atomic():
+        assert len(svc.apply(first)) == 1
+    with core.store.atomic():
+        assert svc.apply(second) == []
+    assert svc.incidents("open") == []  # one failure is not an incident
+
+
+def test_a_mail_that_fails_in_an_unexpected_way_is_retried(
+    world: tuple[World, Core, TestClient],
+) -> None:
+    w, core, client = world
+    operator = person(core, "operator", {"role": "monitoring-operator"})
+    w.http = Status.FAILED
+
+    w.mail_explodes = True
+    run_twice(w, client, operator)
+    state = monitoring.Service(core, w.settings).ledger.state("web-app.http")
+    assert state.last_notified is None  # forgotten: the next run sends it again
+    w.mail_explodes = False
+    w.now += timedelta(seconds=60)
+    assert client.post("/api/monitoring/checks/run", headers=operator).json()["mail"] == "sent"
+
+
+def test_a_big_push_body_is_refused_before_parsing(world: tuple[World, Core, TestClient]) -> None:
+    w, core, client = world
+    admin = person(core, "admin", {"role": "admin"})
+    url = "/api/monitoring/checks/web-app.nightly/observations"
+    big = w.push()
+    big["summary"] = {"en": "x" * 20000, "nl": ""}
+    assert client.post(url, json=big, headers=admin).status_code == 413
+    junk = client.post(url, content=b"{" * 20000, headers={**admin, "Content-Type": "text/plain"})
+    assert junk.status_code == 413
+    assert client.post(url, content=b"not json", headers=admin).status_code == 422
+    assert client.post(url, content=b"[1]", headers=admin).status_code == 422
+    assert client.post(url, json=w.push(), headers=admin).status_code == 200
+
+
+def test_pushed_observations_keep_a_distance_per_check(
+    world: tuple[World, Core, TestClient],
+) -> None:
+    w, core, client = world
+    admin = person(core, "admin", {"role": "admin"})
+    url = "/api/monitoring/checks/web-app.nightly/observations"
+    assert client.post(url, json=w.push(), headers=admin).status_code == 200
+    w.now += timedelta(seconds=5)
+    too_soon = client.post(url, json=w.push(), headers=admin)
+    assert too_soon.status_code == 429
+    assert too_soon.headers["Retry-After"] == "355"  # interval 3600 s: one per 360 s
+    other = "/api/monitoring/checks/web-app.backup/observations"
+    assert client.post(other, json=w.push(), headers=admin).status_code == 200  # other check
+    w.now += timedelta(seconds=355)
+    assert client.post(url, json=w.push(), headers=admin).status_code == 200
+
+
+def test_overflowing_values_are_a_400_not_a_500(world: tuple[World, Core, TestClient]) -> None:
+    w, core, client = world
+    admin = person(core, "admin", {"role": "admin"})
+    url = "/api/monitoring/checks/web-app.nightly/observations"
+    for change in (
+        {"metrics": {"m": 10**400}},
+        {"fresh_for_seconds": 1e999},
+        {"observed_at": "0001-01-01T00:00:00+00:00"},
+    ):
+        raw = json.dumps({**w.push(), **change}).encode()  # 1e999 is written as Infinity
+        answer = client.post(url, content=raw, headers={**admin, "Content-Type": "text/plain"})
+        assert answer.status_code == 400, change

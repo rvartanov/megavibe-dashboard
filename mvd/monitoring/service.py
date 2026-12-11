@@ -9,24 +9,28 @@ go out afterwards, in :meth:`Service.deliver`, so nothing is announced that was 
 
 from __future__ import annotations
 
+import fcntl
 import logging
+import math
 import os
-import threading
-from collections.abc import Callable, Mapping
+import time
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from mvd.core.context import Core
 from mvd.core.domain import Health
 from mvd.core.domain import Status as Health_
+from mvd.core.paths import ensure_private_file
 from mvd.monitoring import engine, notify, runner
 from mvd.monitoring.model import Observation, ObservationError, Status, worst
 from mvd.monitoring.monitors import PULL, PUSH, PullType, known_types, validate
-from mvd.monitoring.registry import Registry, RegistryError, load
+from mvd.monitoring.registry import Check, Registry, RegistryError, load
 from mvd.monitoring.rules import Event, Policy
-from mvd.monitoring.runner import Measured, Outcome
+from mvd.monitoring.runner import SILENCE_SOURCES, Measured, Outcome
 from mvd.monitoring.store import Incident, Ledger
 
 log = logging.getLogger(__name__)
@@ -36,8 +40,13 @@ ENV_TIMEZONE = "MVD_MONITORING_TIMEZONE"
 MAX_REASON = 500
 ORDER = [Status.FAILED, Status.UNKNOWN, Status.DEGRADED, Status.HEALTHY]
 
-# One pass of the checks at a time in this process.
-RUN_LOCK = threading.Lock()
+# One pass of the checks at a time on the machine: a lock file next to the store, so the
+# timer process, the API and any other worker exclude each other.
+LOCK_FILE = "monitoring.lock"
+# How long the command line waits for a pass that is already going.
+LOCK_WAIT_SECONDS = 30.0
+# Pushed observations of one check come at most this often (or interval / 10, if longer).
+MIN_PUSH_SPACING = 10
 
 
 class NotConfigured(LookupError):
@@ -64,6 +73,18 @@ class Busy(RuntimeError):
     """A pass of the checks is already running."""
 
 
+class TooSoon(RuntimeError):
+    """A pushed observation came sooner after the previous one than the check allows."""
+
+    def __init__(self, message: str, retry_after: int) -> None:
+        super().__init__(message)
+        self.retry_after = retry_after
+
+
+class BadTimezone(ValueError):
+    """``MVD_MONITORING_TIMEZONE`` does not name a time zone."""
+
+
 @dataclass(frozen=True)
 class Settings:
     """Where the registry is and how the outside world is reached. Tests replace the parts."""
@@ -73,6 +94,7 @@ class Settings:
     clock: Callable[[], datetime] = lambda: datetime.now(UTC)
     environ: Mapping[str, str] | None = None
     send: Callable[[notify.Mail, notify.MailConfig], None] = notify.send
+    lock_wait: float = LOCK_WAIT_SECONDS
 
 
 @dataclass(frozen=True)
@@ -97,6 +119,22 @@ def load_registry(path: Path) -> Registry:
     registry = load(path, known_types())
     validate(registry)
     return registry
+
+
+def policy_from(environ: Mapping[str, str]) -> Policy:
+    """The notice policy for an environment; :class:`BadTimezone` for an unknown time zone."""
+    zone = environ.get(ENV_TIMEZONE)
+    if not zone:
+        return Policy()
+    try:
+        return Policy(timezone=zone)
+    except (KeyError, ValueError, OSError):  # unknown key (a KeyError), malformed key, no data
+        raise BadTimezone(f"{ENV_TIMEZONE} is not a known time zone") from None
+
+
+def check_environment(environ: Mapping[str, str]) -> None:
+    """Refuse a broken monitoring setting at start; raises :class:`BadTimezone`."""
+    policy_from(environ)
 
 
 def _iso(value: datetime) -> str:
@@ -133,8 +171,34 @@ class Service:
         return registry
 
     def policy(self) -> Policy:
-        zone = self.environ.get(ENV_TIMEZONE)
-        return Policy(timezone=zone) if zone else Policy()
+        return policy_from(self.environ)
+
+    def check_environment(self) -> None:
+        """Refuse a broken setting at start, with a plain error; raises :class:`BadTimezone`."""
+        self.policy()
+
+    @contextmanager
+    def run_lock(self, wait: float = 0.0) -> Iterator[None]:
+        """Hold the machine-wide lock for one pass; :class:`Busy` when it stays taken
+        for ``wait`` seconds (0: do not wait)."""
+        path = ensure_private_file(self.core.store.path.parent / LOCK_FILE)
+        fd = os.open(path, os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | os.O_CLOEXEC)
+        try:
+            deadline = time.monotonic() + wait
+            while True:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() >= deadline:
+                        raise Busy("a run is already going") from None
+                    time.sleep(0.1)
+            try:
+                yield
+            finally:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
 
     def now(self) -> datetime:
         return self.settings.clock()
@@ -262,7 +326,9 @@ class Service:
         if only is not None and only not in registry.checks:
             raise UnknownCheck(only)
         now = self.now()
-        measured = runner.measure(registry, self.ledger, now, self.settings.pull, only)
+        measured = runner.measure(
+            registry, self.ledger, now, self.settings.pull, only, self.policy().timezone
+        )
         return Batch(registry, now, measured)
 
     def apply(self, batch: Batch) -> list[Outcome]:
@@ -280,8 +346,25 @@ class Service:
         obs = Observation.from_dict(body)
         if obs.resource_id != check.system:
             raise ObservationError(f"resource_id must be {check.system!r} for check {check_id}")
+        self._space(check, obs)
         applied = engine.apply(self.ledger, check, obs, self.now(), self.policy())
         return registry, Outcome(check, obs, applied.events, applied.notify, applied.incident)
+
+    def _space(self, check: Check, obs: Observation) -> None:
+        """Pushed observations of one check keep a minimum distance between their dates,
+        so a source cannot flood the store or speed up the incident rules."""
+        spacing = max(MIN_PUSH_SPACING, check.interval_seconds // 10)
+        last = self.ledger.latest(check.id)
+        if last is None or last.source in SILENCE_SOURCES:
+            return
+        due = last.observed_at + timedelta(seconds=spacing)
+        if obs.observed_at < due:
+            wait = max(1, math.ceil((due - self.now()).total_seconds()))
+            raise TooSoon(
+                f"check {check.id} takes an observation every {spacing} seconds at most;"
+                f" try again in {wait} seconds",
+                wait,
+            )
 
     def close_incident(self, incident_id: int, reason: str, actor: str) -> Incident:
         """Close an open incident by hand. Run inside one transaction."""
@@ -351,22 +434,22 @@ class Service:
             if mail is None:
                 return Delivery()
             self.settings.send(mail, config)
-        except notify.NotifyError as exc:
+        except Exception as exc:  # noqa: BLE001 - whatever went wrong, the notice must not be lost
             # Not sent: forget the notice time so the next run tries again.
             for outcome in outcomes:
                 if outcome.notify:
                     self.ledger.reset_notice(outcome.check.id)
             log.warning("monitoring mail not sent: %s", exc)
-            return Delivery("failed", str(exc))
+            reason = str(exc) if isinstance(exc, notify.NotifyError) else type(exc).__name__
+            return Delivery("failed", reason)
         return Delivery("sent")
 
     # -- for the command line -----------------------------------------------------
 
     def run(self, only: str | None = None) -> tuple[list[Outcome], Delivery]:
         """Measure, apply and deliver in one go, as the operator on the machine."""
-        if not RUN_LOCK.acquire(blocking=False):
-            raise Busy("a pass of the checks is already running")
-        try:
+        self.check_environment()
+        with self.run_lock(self.settings.lock_wait):
             batch = self.measure(only)
             with self.core.store.atomic():
                 outcomes = self.apply(batch)
@@ -379,9 +462,7 @@ class Service:
                         f"monitoring checks={len(outcomes)} events={','.join(events)}",
                         "ok",
                     )
-            return outcomes, self.deliver(batch.registry, outcomes, "operator:cli")
-        finally:
-            RUN_LOCK.release()
+        return outcomes, self.deliver(batch.registry, outcomes, "operator:cli")
 
 
 def _event_data(incident: Incident) -> dict[str, Any]:

@@ -10,7 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from datetime import datetime
 
-from mvd.monitoring.model import Observation, ObservationError
+from mvd.monitoring.model import MAX_AGE_SECONDS, Observation, ObservationError
 from mvd.monitoring.registry import Check
 from mvd.monitoring.rules import Event, Policy, should_notify, step
 from mvd.monitoring.store import Incident, Ledger
@@ -31,6 +31,8 @@ def apply(ledger: Ledger, check: Check, obs: Observation, now: datetime, policy:
     """Store one observation and update the check."""
     if (obs.observed_at - now).total_seconds() > MAX_CLOCK_SKEW:
         raise ObservationError("observed_at lies in the future; check the clock of the source")
+    if (now - obs.observed_at).total_seconds() > MAX_AGE_SECONDS:
+        raise ObservationError("observed_at lies more than 7 days in the past")
     ledger.add_observation(check.id, obs)
     old = ledger.state(check.id)
     new, events = step(old, obs.effective_status(now), policy)

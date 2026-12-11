@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from mvd.monitoring import engine
-from mvd.monitoring.model import Observation, Status
+from mvd.monitoring.model import Observation, Status, local_text
 from mvd.monitoring.monitors import PULL, PullType
 from mvd.monitoring.monitors.common import fresh_for
 from mvd.monitoring.registry import Check, Registry
@@ -21,6 +21,8 @@ from mvd.monitoring.rules import Event, Policy
 from mvd.monitoring.store import Incident, Ledger
 
 SILENCE = "monitoring.silence"
+# Argos named its silence observations this way; imported rows keep working.
+SILENCE_SOURCES = frozenset({SILENCE, "argos.silence"})
 KEEP_DAYS = 30
 
 
@@ -28,6 +30,9 @@ KEEP_DAYS = 30
 class Measured:
     check: Check
     observation: Observation
+    # The newest stored observation of the check when this was measured (None: none yet).
+    # If another run stored a newer one in the meantime, this measurement is dropped.
+    seen: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -45,8 +50,8 @@ def is_due(last: Observation | None, check: Check, now: datetime) -> bool:
     return now - last.observed_at >= timedelta(seconds=check.interval_seconds)
 
 
-def _silence(check: Check, last: Observation | None, now: datetime) -> Observation:
-    since = "never" if last is None else last.observed_at.isoformat(timespec="minutes")
+def _silence(check: Check, last: Observation | None, now: datetime, timezone: str) -> Observation:
+    since = "never" if last is None else local_text(last.observed_at, timezone)
     since_nl = "nooit" if last is None else since
     return Observation(
         resource_id=check.system,
@@ -65,6 +70,7 @@ def measure(
     now: datetime,
     pull: Mapping[str, PullType] = PULL,
     only: str | None = None,
+    timezone: str = "Europe/Amsterdam",
 ) -> list[Measured]:
     """Run the pull checks that are due and note the silent push checks."""
     measured: list[Measured] = []
@@ -77,11 +83,11 @@ def measure(
         monitor = pull.get(check.type)
         if monitor is not None:
             obs = monitor.run(check, now)
-        elif last is None or last.source == SILENCE or last.is_stale(now):
-            obs = _silence(check, last, now)
+        elif last is None or last.source in SILENCE_SOURCES or last.is_stale(now):
+            obs = _silence(check, last, now, timezone)
         else:
             continue
-        measured.append(Measured(check, obs))
+        measured.append(Measured(check, obs, None if last is None else last.observed_at))
     return measured
 
 
@@ -91,6 +97,9 @@ def apply_all(
     """Apply the measurements (inside one transaction) and drop old observations."""
     outcomes = []
     for item in measured:
+        newest = ledger.latest(item.check.id)
+        if newest is not None and (item.seen is None or newest.observed_at > item.seen):
+            continue  # another run (or a report) got there first; this result is out of date
         applied = engine.apply(ledger, item.check, item.observation, now, policy)
         outcomes.append(
             Outcome(item.check, item.observation, applied.events, applied.notify, applied.incident)

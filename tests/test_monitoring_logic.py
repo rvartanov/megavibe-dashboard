@@ -469,3 +469,93 @@ def test_send_over_a_fake_smtp_server(tmp_path: Path, monkeypatch: pytest.Monkey
             notify.send(mail, config)
     finally:
         FakeSMTP.fail = False
+
+
+# -- review fixes ---------------------------------------------------------------------------
+
+
+def test_a_measurement_is_dropped_when_a_newer_observation_was_stored_meanwhile(
+    ledger: Ledger,
+) -> None:
+    # Two overlapping runs measure the same due check; the second must not apply it again.
+    first = measure(REGISTRY, ledger, T0, FAKE, PULL_CHECK.id)
+    second = measure(REGISTRY, ledger, T0 + timedelta(seconds=1), FAKE, PULL_CHECK.id)
+    assert len(apply_all(ledger, first, T0, P)) == 1
+    assert apply_all(ledger, second, T0 + timedelta(seconds=1), P) == []
+    assert ledger.state(PULL_CHECK.id).bad_streak == 1  # one failure, not two: no incident
+    assert ledger.open_incidents() == []
+
+
+def test_a_measurement_of_a_check_with_a_newer_report_is_dropped(ledger: Ledger) -> None:
+    seen_nothing = Measured(PULL_CHECK, obs(Status.FAILED))
+    ledger.add_observation(PULL_CHECK.id, obs(Status.HEALTHY, at=T0))
+    assert apply_all(ledger, [seen_nothing], T0, P) == []
+    unchanged = Measured(PULL_CHECK, obs(Status.FAILED), T0)
+    assert len(apply_all(ledger, [unchanged], T0, P)) == 1
+
+
+def test_control_characters_are_refused_in_text_that_reaches_the_mail() -> None:
+    base = obs(Status.HEALTHY).to_dict()
+    for change in (
+        {"source": "x\nSubject: spoof"},
+        {"resource_id": "web-app\r"},
+        {"summary": {"en": "ok\nFAILED all", "nl": ""}},
+        {"summary": {"en": "", "nl": "a\tb"}},
+        {"summary": {"en": f"a{chr(0x2028)}b", "nl": ""}},
+        {"facts": {"k": "line\nbreak"}},
+        {"facts": {"k\n": "v"}},
+        {"metrics": {"m\x00": 1}},
+    ):
+        with pytest.raises(ObservationError, match="control"):
+            Observation.from_dict({**base, **change})
+
+
+def test_values_out_of_range_are_validation_errors_not_crashes() -> None:
+    base = obs(Status.HEALTHY).to_dict()
+    for change in (
+        {"metrics": {"m": 10**400}},
+        {"fresh_for_seconds": float("inf")},
+        {"fresh_for_seconds": 10**400},
+        {"observed_at": "0001-01-01T00:00:00+05:00"},
+    ):
+        with pytest.raises(ObservationError):
+            Observation.from_dict({**base, **change})
+
+
+def test_an_observation_older_than_a_week_is_refused(ledger: Ledger) -> None:
+    old = obs(Status.HEALTHY, at=T0 - timedelta(days=8))
+    with pytest.raises(ObservationError, match="past"):
+        engine.apply(ledger, CHECK, old, T0, P)
+    engine.apply(ledger, CHECK, obs(Status.HEALTHY, at=T0 - timedelta(days=6)), T0, P)
+
+
+def test_an_imported_argos_silence_row_counts_as_silence(ledger: Ledger) -> None:
+    silent = Observation(
+        resource_id="web-app",
+        source="argos.silence",
+        observed_at=T0,
+        fresh_for_seconds=600,
+        status=Status.UNKNOWN,
+        summary_en="No report",
+        summary_nl="Geen melding",
+    )
+    ledger.add_observation(CHECK.id, silent)
+    # Still fresh, yet it is silence: the runner notes the silence again, as for its own rows.
+    again = measure(REGISTRY, ledger, T0 + timedelta(seconds=60), FAKE, CHECK.id)
+    assert [m.observation.source for m in again] == [SILENCE]
+
+
+def test_the_silence_summary_shows_the_local_time_as_dd_mm_yyyy(ledger: Ledger) -> None:
+    ledger.add_observation(CHECK.id, obs(Status.HEALTHY, at=T0, fresh=1))
+    later = T0 + timedelta(seconds=120)
+    [item] = measure(REGISTRY, ledger, later, FAKE, CHECK.id, "Europe/Amsterdam")
+    assert item.observation.summary_en == "No report received (last: 11-12-2026 13:00)"
+    assert "11-12-2026 13:00" in item.observation.summary_nl
+    [other] = measure(REGISTRY, ledger, later, FAKE, CHECK.id, "UTC")
+    assert "11-12-2026 12:00" in other.observation.summary_en
+
+
+def test_a_registry_name_with_a_line_break_is_refused() -> None:
+    data = {"system": [{"id": "a", "kind": "machine", "name": "Server\nSubject: x"}]}
+    with pytest.raises(RegistryError, match="control"):
+        parse(data, frozenset())

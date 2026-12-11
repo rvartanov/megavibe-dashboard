@@ -17,18 +17,30 @@ from mvd.monitoring.actions import ACTIONS, ROLES, STATUS_READ
 from mvd.monitoring.model import ObservationError
 from mvd.monitoring.registry import Registry, RegistryError
 from mvd.monitoring.service import (
+    BadTimezone,
     Busy,
     NotConfigured,
     NotPushCheck,
     Service,
     Settings,
+    TooSoon,
     UnknownCheck,
+    check_environment,
     load_registry,
 )
 from mvd.monitoring.store import SCHEMA
 
 # What the command line reports as a plain message instead of a traceback.
-USER_ERRORS = (RegistryError, NotConfigured, UnknownCheck, NotPushCheck, Busy, ObservationError)
+USER_ERRORS = (
+    RegistryError,
+    NotConfigured,
+    UnknownCheck,
+    NotPushCheck,
+    Busy,
+    TooSoon,
+    BadTimezone,
+    ObservationError,
+)
 
 __all__ = [
     "DOMAIN",
@@ -37,6 +49,7 @@ __all__ = [
     "RegistryError",
     "Service",
     "Settings",
+    "check_environment",
     "domain",
     "load_registry",
 ]

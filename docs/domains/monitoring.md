@@ -17,7 +17,8 @@ without AI. It replaces Argos (see [How Argos maps to MVD](#how-argos-maps-to-mv
   minutes in the future is refused.
 - **Calm incidents.** An incident opens after two bad runs in a row and closes after two good
   runs in a row. An open incident is announced again at most once an hour. Between 23:00 and
-  08:00 (local time, `MVD_MONITORING_TIMEZONE`, default `Europe/Amsterdam`) only severity 1
+  08:00 (local time, `MVD_MONITORING_TIMEZONE`, default `Europe/Amsterdam`; an unknown zone is refused
+at start by `mvd serve` and the monitoring commands) only severity 1
   goes out; the rest waits until the morning. A push check that stops reporting turns
   `unknown` and opens an incident like any failure, after two silent intervals.
 - **Events.** `monitoring.incident.opened` and `monitoring.incident.closed` are published on
@@ -140,7 +141,16 @@ All routes are under `/api/monitoring` and go through `perform`, so each is chec
 
 A caller who may not run checks never makes the server touch the network. The network is
 measured before the database transaction, so a slow check never holds the store. Only one pass
-of the checks runs at a time in a process (a second one answers 409). A push observation must
+of the checks runs at a time on the machine: the pass holds a lock file (`monitoring.lock`,
+next to the store), so the timer, the API and any other worker exclude each other. The API
+answers 409 "a run is already going"; `mvd monitoring run` waits up to 30 seconds. When a
+pass applies its results, a measurement is dropped if a newer observation of that check was
+stored in the meantime. A push request body is at most 16 KiB (413 above that). A check
+takes a pushed observation at most once per `max(10 s, interval / 10)`, counted from the date
+of its previous observation; sooner is a 429 with `Retry-After` (`mvd monitoring record` keeps
+the same rule). `observed_at` may be at most 5 minutes ahead and 7 days behind. Text in an
+observation (source, summaries, fact and metric names, fact values) and system names in the
+registry hold no control characters or line breaks. A push observation must
 belong to a push check and carry the check's system as `resource_id`; a pull check cannot be
 reported for.
 
@@ -160,6 +170,19 @@ incidents and, only for people who may run checks, a "Run checks now" button.
 | `argos/notify.py` (mail from `[notify]`) | `notify.py`; settings from the environment or a file, texts in the NL/EN catalogues |
 | `argos record`, `run`, `status`, `validate` | `mvd monitoring record`, `run`, `status`, `validate` |
 | `argos snapshot`, `argos serve` | `GET /api/monitoring/status` and the `#/monitoring` page |
+
+Dates that people read (`mvd monitoring status`, the "No report received" summary in the mail
+and on the page) are `dd-mm-yyyy` with a 24-hour time in the configured zone; the machine
+fields of the JSON stay ISO 8601. Observations stored by Argos with the source `argos.silence`
+count as silence like `monitoring.silence`, so imported rows keep working.
+
+Differences to know when moving over:
+
+- `mvd monitoring record` refuses a pull-type check (`http`, `tls`, `domain`, `dns`) and a
+  `resource_id` that is not the check's system.
+- A `[notify]` table in the registry is refused; the mail settings come from the environment
+  or a mail file (see [Notices](#notices)).
+- Mail is sent without `--notify`: there is no such flag; a run mails when mail is configured.
 
 New compared with Argos: permissions and audit on every action, the push API, manual close with
 a reason, incident events, domain health in the Reception, severity stored on each incident.

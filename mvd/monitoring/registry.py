@@ -17,6 +17,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from mvd.monitoring.model import has_control
+
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,62}$")
 SYSTEM_KINDS = frozenset({"network", "machine", "service", "domain", "external"})
 MIN_INTERVAL = 30
@@ -96,6 +98,8 @@ def parse(data: dict[str, Any], known_types: frozenset[str]) -> Registry:
         name = str(raw.get("name", sid))
         if not name.strip() or len(name) > MAX_NAME:
             raise RegistryError(f"{where}: name must be 1 to {MAX_NAME} characters")
+        if has_control(name):
+            raise RegistryError(f"{where}: name must not hold control characters or line breaks")
         systems[sid] = System(
             id=sid,
             kind=kind,

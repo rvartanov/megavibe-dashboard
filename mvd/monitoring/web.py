@@ -2,29 +2,32 @@
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Iterator
-from contextlib import contextmanager
-from typing import Any, Literal
+from contextlib import contextmanager, nullcontext
+from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
 
 from mvd.core.context import Core
 from mvd.core.web import CallerDep, bad_request, perform
 from mvd.monitoring import actions
-from mvd.monitoring.model import ObservationError
+from mvd.monitoring.model import MAX_BODY_BYTES, ObservationError
 from mvd.monitoring.registry import ID_RE, RegistryError
 from mvd.monitoring.runner import Outcome
 from mvd.monitoring.service import (
-    RUN_LOCK,
     AlreadyClosed,
+    BadTimezone,
     Batch,
+    Busy,
     Delivery,
     NotConfigured,
     NotPushCheck,
     Service,
     Settings,
+    TooSoon,
     UnknownCheck,
     UnknownIncident,
 )
@@ -58,6 +61,27 @@ def _scope(check: str) -> str:
     return actions.SCOPE_PREFIX + check
 
 
+async def _small_object(request: Request) -> dict[str, Any]:
+    """The JSON object of the request, read with a ceiling: a body over the limit is
+    refused (413) before it is parsed."""
+    too_big = HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "the request is too large")
+    declared = request.headers.get("content-length", "")
+    if declared.isdigit() and int(declared) > MAX_BODY_BYTES:
+        raise too_big
+    data = bytearray()
+    async for chunk in request.stream():
+        data += chunk
+        if len(data) > MAX_BODY_BYTES:
+            raise too_big
+    try:
+        body = json.loads(bytes(data))
+    except ValueError:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "the body is not JSON") from None
+    if not isinstance(body, dict):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "the body is not an object")
+    return body
+
+
 @contextmanager
 def _errors() -> Iterator[None]:
     """Domain errors as HTTP answers."""
@@ -65,6 +89,16 @@ def _errors() -> Iterator[None]:
         yield
     except NotConfigured:
         raise HTTPException(status.HTTP_409_CONFLICT, "no registry is configured") from None
+    except Busy:
+        raise HTTPException(status.HTTP_409_CONFLICT, "a run is already going") from None
+    except TooSoon as exc:
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            str(exc),
+            headers={"Retry-After": str(exc.retry_after)},
+        ) from None
+    except BadTimezone as exc:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(exc)) from None
     except RegistryError as exc:
         raise HTTPException(
             status.HTTP_503_SERVICE_UNAVAILABLE, f"registry invalid: {exc}"
@@ -73,7 +107,7 @@ def _errors() -> Iterator[None]:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "not found") from None
     except AlreadyClosed:
         raise HTTPException(status.HTTP_409_CONFLICT, "the incident is closed already") from None
-    except (NotPushCheck, ObservationError, ValueError) as exc:
+    except (NotPushCheck, ObservationError, ValueError, OverflowError) as exc:
         raise bad_request(exc) from None
 
 
@@ -108,31 +142,28 @@ def router(core: Core, settings: Settings | None = None) -> APIRouter:
         # the store is locked: measure first, then apply in the audited transaction.
         permitted = core.permissions.allowed(who, actions.CHECK_RUN, scope)
         batch: Batch | None = None
-        locked = permitted and RUN_LOCK.acquire(blocking=False)
-        if permitted and not locked:
-            raise HTTPException(status.HTTP_409_CONFLICT, "a pass of the checks is running")
-        try:
-            with _errors():
-                if permitted:
-                    batch = svc.measure(only)
-                outcomes = perform(
-                    core,
-                    who,
-                    actions.CHECK_RUN,
-                    lambda: svc.apply(batch) if batch is not None else [],
-                    scope=scope,
-                    outcome_detail=lambda done: (
-                        f"checks={len(done)} events={sum(len(o.events) for o in done)}"
-                    ),
-                )
-        finally:
-            if locked:
-                RUN_LOCK.release()
+        # One pass at a time on the machine, across processes: measure and apply together.
+        with _errors(), svc.run_lock() if permitted else nullcontext():
+            if permitted:
+                svc.check_environment()
+                batch = svc.measure(only)
+            outcomes = perform(
+                core,
+                who,
+                actions.CHECK_RUN,
+                lambda: svc.apply(batch) if batch is not None else [],
+                scope=scope,
+                outcome_detail=lambda done: (
+                    f"checks={len(done)} events={sum(len(o.events) for o in done)}"
+                ),
+            )
         delivery = svc.deliver(batch.registry, outcomes, who.actor) if batch else Delivery()
         return {"outcomes": [_outcome_json(o) for o in outcomes], "mail": delivery.mail}
 
     @api.post("/checks/{check_id}/observations")
-    def record_observation(check_id: str, body: dict[str, Any], who: CallerDep) -> dict[str, Any]:
+    def record_observation(
+        check_id: str, who: CallerDep, body: Annotated[dict[str, Any], Depends(_small_object)]
+    ) -> dict[str, Any]:
         scope = _scope(check_id)
         svc = service()
         seen: list[Any] = []

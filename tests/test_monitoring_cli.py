@@ -11,6 +11,7 @@ import pytest
 
 from mvd import cli
 from mvd.app import build_core
+from mvd.monitoring.model import Status
 
 EN = {"MVD_LANG": "en"}
 NL = {"MVD_LANG": "nl"}
@@ -235,3 +236,99 @@ def test_serve_takes_a_monitoring_registry() -> None:
         ["serve", "--data", "/tmp/x", "--monitoring-registry", "/tmp/monitoring.toml"]
     )
     assert args.monitoring_registry == Path("/tmp/monitoring.toml")
+
+
+def test_a_run_waits_for_a_pass_that_is_going_and_then_gives_up(
+    registry: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from mvd.app import monitoring_service
+    from mvd.monitoring import Settings
+    from mvd.monitoring.service import Busy
+
+    data = tmp_path / "data"
+    core = build_core(data)
+    try:
+        holder = monitoring_service(core, registry)
+        waiter = monitoring_service(core, None)
+        waiter.settings = Settings(registry=registry, lock_wait=0.3)
+        with holder.run_lock(), pytest.raises(Busy):
+            waiter.run("web.push")
+        waiter.run("web.push")  # free again
+    finally:
+        core.store.close()
+
+
+def test_record_keeps_the_spacing_of_the_api(
+    registry: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    args = [
+        "monitoring",
+        "record",
+        "--data",
+        str(tmp_path / "d"),
+        "--registry",
+        str(registry),
+        "web.push",
+    ]
+    monkeypatch.setattr("sys.stdin", io.StringIO(push_body()))
+    assert cli.main(args, EN) == cli.EXIT_OK
+    monkeypatch.setattr("sys.stdin", io.StringIO(push_body()))
+    assert cli.main(args, EN) == cli.EXIT_UNREADABLE
+    assert "every 10 seconds" in capsys.readouterr().err
+
+
+def test_record_refuses_a_body_over_the_limit(
+    registry: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr("sys.stdin", io.StringIO(" " * 20000))
+    args = ["monitoring", "record", "--data", str(tmp_path / "d"), "--registry", str(registry)]
+    assert cli.main([*args, "web.push"], EN) == cli.EXIT_UNREADABLE
+    assert "16384" in capsys.readouterr().err
+
+
+def test_a_bad_time_zone_is_a_clear_error_at_start(
+    registry: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv("MVD_MONITORING_TIMEZONE", "Mars/Olympus")
+    data = str(tmp_path / "d")
+    for command in (["run"], ["status"], ["record", "web.push"]):
+        monkeypatch.setattr("sys.stdin", io.StringIO(push_body()))
+        args = ["monitoring", command[0], "--data", data, "--registry", str(registry), *command[1:]]
+        assert cli.main(args, EN) == cli.EXIT_UNREADABLE
+        assert "MVD_MONITORING_TIMEZONE" in capsys.readouterr().err
+    serve = ["serve", "--data", data]
+    assert cli.main(serve, EN) == cli.EXIT_UNREADABLE
+    assert "MVD_MONITORING_TIMEZONE" in capsys.readouterr().err
+
+
+def test_status_shows_local_time_as_dd_mm_yyyy(
+    registry: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from mvd.app import monitoring_service
+
+    data = tmp_path / "data"
+    core = build_core(data)
+    try:
+        service = monitoring_service(core, registry)
+        with core.store.atomic():
+            service.ledger.open_incident(
+                "web.push", "web", 1, Status.FAILED, datetime(2026, 12, 11, 12, 5, tzinfo=UTC)
+            )
+    finally:
+        core.store.close()
+    monkeypatch.setenv("MVD_MONITORING_TIMEZONE", "Europe/Amsterdam")
+    args = ["monitoring", "status", "--data", str(data), "--registry", str(registry)]
+    assert cli.main(args, EN) == cli.EXIT_OK
+    assert "since 11-12-2026 13:05" in capsys.readouterr().out

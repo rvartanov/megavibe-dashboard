@@ -14,6 +14,7 @@ import os
 import sqlite3
 import sys
 from collections.abc import Callable, Mapping, Sequence
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -188,7 +189,7 @@ def _monitoring_run(args: argparse.Namespace, lang: str) -> int:
 
 
 def _monitoring_status(args: argparse.Namespace, lang: str) -> int:
-    from mvd.app import MONITORING_ERRORS, build_core, monitoring_service
+    from mvd.app import MONITORING_ERRORS, build_core, monitoring_local_text, monitoring_service
 
     def t(key: str, **params: object) -> str:
         return i18n.translate(key, lang, **params)
@@ -196,7 +197,9 @@ def _monitoring_status(args: argparse.Namespace, lang: str) -> int:
     core = build_core(args.data)
     try:
         try:
-            report = monitoring_service(core, _monitoring_registry_path(args)).status()
+            service = monitoring_service(core, _monitoring_registry_path(args))
+            zone = service.policy().timezone
+            report = service.status()
         except MONITORING_ERRORS as exc:
             print(t("cli.monitoring.error", reason=exc), file=sys.stderr)
             return EXIT_UNREADABLE
@@ -230,7 +233,7 @@ def _monitoring_status(args: argparse.Namespace, lang: str) -> int:
                 id=incident["id"],
                 check=incident["check"],
                 status=incident["status"],
-                since=incident["opened_at"],
+                since=monitoring_local_text(datetime.fromisoformat(incident["opened_at"]), zone),
             )
         )
     return EXIT_OK
@@ -238,10 +241,13 @@ def _monitoring_status(args: argparse.Namespace, lang: str) -> int:
 
 def _monitoring_record(args: argparse.Namespace, lang: str) -> int:
     """Record one observation (JSON on standard input) for a push check."""
-    from mvd.app import MONITORING_ERRORS, build_core, monitoring_service
+    from mvd.app import MONITORING_ERRORS, MONITORING_MAX_BODY, build_core, monitoring_service
 
     try:
-        body = json.load(sys.stdin)
+        text = sys.stdin.read(MONITORING_MAX_BODY + 1)
+        if len(text) > MONITORING_MAX_BODY:
+            raise ValueError(f"more than {MONITORING_MAX_BODY} bytes")
+        body = json.loads(text)
         if not isinstance(body, dict):
             raise ValueError("not an object")
     except ValueError as exc:
@@ -251,6 +257,7 @@ def _monitoring_record(args: argparse.Namespace, lang: str) -> int:
     try:
         service = monitoring_service(core, _monitoring_registry_path(args))
         try:
+            service.check_environment()
             with core.store.atomic():
                 registry, outcome = service.record(args.check, body)
                 core.audit.append(
@@ -307,8 +314,14 @@ def _init(args: argparse.Namespace, lang: str) -> int:
 def _serve(args: argparse.Namespace, lang: str) -> int:
     import uvicorn
 
-    from mvd.app import build_core, create_app
+    from mvd.app import MONITORING_ERRORS, build_core, check_monitoring_environment, create_app
     from mvd.core.passkeys import OriginError
+
+    try:
+        check_monitoring_environment()
+    except MONITORING_ERRORS as exc:
+        print(i18n.translate("cli.monitoring.error", lang, reason=exc), file=sys.stderr)
+        return EXIT_UNREADABLE
 
     try:
         core = build_core(
