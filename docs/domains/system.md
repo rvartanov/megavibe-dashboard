@@ -46,9 +46,11 @@ claims the place for DNS and the agent on each machine; those come later.
   and ACME certificates in the own Caddy storage (needs `openssl`), the expiry date. Tailscale
   certificates are managed by Tailscale; their expiry is not read. A valid configuration is
   not proof that a public route is reachable or that a certificate will be issued.
-- **Health.** `ok` when the managed Caddy answers and the last apply succeeded; `warning`
-  when a certificate expires within 14 days, the last apply failed, or no runtime is
-  configured; `down` when the configured Caddy does not answer or changes are paused.
+- **Health.** `ok` when the managed Caddy answers and the last apply succeeded, and also when
+  no runtime is configured (the reason says the routes are read only); `warning` when a
+  certificate expires within 14 days or the last apply failed; `down` when the configured
+  Caddy does not answer or changes are paused. The certificate expiry is read at most every
+  ten minutes, or again after a route change.
 
 ## Settings
 

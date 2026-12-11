@@ -634,15 +634,24 @@ def test_health_warns_for_an_expiring_certificate_and_is_down_without_an_answer(
     assert w.client.get("/health").json()["status"] == "warning"
     w.runtime.certs = [Certificate("app.example.test", "acme", "valid", NOW + timedelta(days=30))]
     assert health(w)[0] is Status.OK
+    # One service reuses its certificate answer for a while; a route change reads it again.
+    ops = operator(w.core)
+    service = Service(w.core, w.settings)
+    assert service.health().status is Status.OK
+    w.runtime.certs = [Certificate("app.example.test", "acme", "expiring", NOW + timedelta(days=9))]
+    assert service.health().status is Status.OK
+    assert save(w, ops).status_code == 200
+    assert service.health().status is Status.WARNING
+    w.runtime.certs = [Certificate("app.example.test", "acme", "valid", NOW + timedelta(days=30))]
     w.runtime.up = False
     assert health(w)[0] is Status.DOWN
-    assert w.client.get("/api/system/status", headers=operator(w.core)).json()["runtime"] == "down"
+    assert w.client.get("/api/system/status", headers=ops).json()["runtime"] == "down"
 
 
 # -- without a runtime ----------------------------------------------------------------------
 
 
-def test_without_caddy_the_stored_routes_are_read_only_and_health_warns(tmp_path: Path) -> None:
+def test_without_caddy_the_stored_routes_are_read_only_and_health_says_why(tmp_path: Path) -> None:
     w = build(tmp_path, configured=False)
     try:
         Ledger(w.core.store).commit(State(1, (model.parse_route(route(), "a" * 32),)), "import")
@@ -654,7 +663,7 @@ def test_without_caddy_the_stored_routes_are_read_only_and_health_warns(tmp_path
         refused = save(w, ops, path="/other")
         assert (refused.status_code, refused.json()["detail"]["code"]) == (409, "not_configured")
         assert w.client.get("/api/system/certificates", headers=ops).json() == []
-        assert health(w)[0] is Status.WARNING
+        assert health(w)[0] is Status.OK
         assert "no Caddy runtime" in health(w)[1]
     finally:
         w.core.store.close()

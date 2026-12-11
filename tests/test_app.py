@@ -39,8 +39,7 @@ def _auth(token: str) -> dict[str, str]:
 
 def test_health_is_public_and_has_the_shared_shape(client: TestClient) -> None:
     body = client.get("/health").json()
-    # Without a Caddy runtime the system domain warns (that is its job); the rest is ok.
-    assert body["status"] == "warning"
+    assert body["status"] == "ok"
     assert set(body) >= {"status", "reason", "time", "version"}
 
 
@@ -224,7 +223,7 @@ def test_reception_lists_the_estate_domains(core: Core, client: TestClient) -> N
     assert {r["domain"] for r in rows} == {
         d.name for d in DOMAINS if d.name not in ("core", "ui", "concierge")
     }
-    assert {r["domain"]: r["status"] for r in rows if r["status"] != "ok"} == {"system": "warning"}
+    assert all(r["status"] == "ok" for r in rows if r["moved"])
     # Only the domains that have moved into MVD report their own health.
     assert {r["domain"] for r in rows if r["moved"]} == {"monitoring", "system"}
 

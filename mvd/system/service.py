@@ -184,6 +184,9 @@ def address(route: Route, proxy_port: int) -> str:
     return f"https://{route.domain}:{route.edge_port}{route.path}"
 
 
+CERT_CACHE_SECONDS = 600.0
+
+
 class Service:
     """The routes, domains and certificates of one MVD installation."""
 
@@ -191,6 +194,9 @@ class Service:
         self.core = core
         self._settings = settings or settings_from_env(os.environ)
         self.ledger = Ledger(core.store)
+        # Certificate expiry changes slowly and reading it runs openssl per route, so health
+        # reuses the last answer for a while instead of reading the store on every call.
+        self._expiring: tuple[float, tuple[Route, ...], int] | None = None
 
     # -- wiring ---------------------------------------------------------------------------
 
@@ -486,23 +492,34 @@ class Service:
         except SystemProblem:
             return Health(Status.WARNING, "a system setting is not valid")
         if runtime is None:
-            return Health(Status.WARNING, "no Caddy runtime is configured; routes are read only")
+            # Not running a Caddy is a valid choice for an installation, not a problem.
+            return Health(Status.OK, "no Caddy runtime is configured; routes are read only")
         if not runtime.ping():
             return Health(Status.DOWN, "the managed Caddy does not answer")
         last = self.ledger.status()
         if last.frozen_reason is not None:
             return Health(Status.DOWN, "changes are paused: " + last.frozen_reason)
-        now = self._now()
-        soon = [
-            c
-            for c in runtime.certificates(self.ledger.current().routes, now)
-            if c.expires is not None and (c.days_left(now) or 0) <= EXPIRY_WARNING_DAYS
-        ]
+        soon = self._expiring_count(runtime)
         if soon:
-            return Health(Status.WARNING, f"{len(soon)} certificate(s) expire within 14 days")
+            return Health(Status.WARNING, f"{soon} certificate(s) expire within 14 days")
         if last.last_ok is False:
             return Health(Status.WARNING, "the last change was not applied")
         return Health(Status.OK)
+
+    def _expiring_count(self, runtime: Runtime) -> int:
+        routes = tuple(self.ledger.current().routes)
+        clock = time.monotonic()
+        cached = self._expiring
+        if cached is not None and cached[1] == routes and clock - cached[0] < CERT_CACHE_SECONDS:
+            return cached[2]
+        now = self._now()
+        count = sum(
+            1
+            for c in runtime.certificates(routes, now)
+            if c.expires is not None and (c.days_left(now) or 0) <= EXPIRY_WARNING_DAYS
+        )
+        self._expiring = (clock, routes, count)
+        return count
 
 
 def check_environment(environ: Mapping[str, str]) -> None:
