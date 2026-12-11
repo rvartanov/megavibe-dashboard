@@ -1,17 +1,18 @@
 """Monitor type `tls`: is the certificate valid, for the right name, and not about to expire.
 
-Settings: host (required), port (443), warn_days (30), fail_days (7), timeout_seconds (10).
+Settings: host (required), port (443), warn_days (30), fail_days (7), timeout_seconds (10,
+the total time).
 The certificate is checked the way a browser would: trusted chain and matching name.
 A certificate that fails that check is failed, whatever its dates.
 """
 
 from __future__ import annotations
 
-import socket
 import ssl
 from datetime import UTC, datetime
 
 from mvd.monitoring.model import Observation, Status
+from mvd.monitoring.monitors import net
 from mvd.monitoring.monitors.common import result, setting_int, timeout
 from mvd.monitoring.registry import Check
 
@@ -49,12 +50,15 @@ def run(check: Check, now: datetime) -> Observation:
     warn = setting_int(check, "warn_days", 30)
     fail = setting_int(check, "fail_days", 7)
     context = ssl.create_default_context()
+    deadline = net.Deadline(timeout(check))
     try:
-        with (
-            socket.create_connection((host, port), timeout=timeout(check)) as sock,
-            context.wrap_socket(sock, server_hostname=host) as tls,
-        ):
-            cert = tls.getpeercert()
+        sock = net.connect(host, port, deadline)
+        try:
+            sock.settimeout(deadline.remaining())
+            with context.wrap_socket(sock, server_hostname=host) as tls:
+                cert = tls.getpeercert()
+        finally:
+            sock.close()
     except ssl.SSLCertVerificationError as exc:
         reason = exc.verify_message or "verification failed"
         return result(

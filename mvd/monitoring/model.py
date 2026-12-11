@@ -88,6 +88,9 @@ class Observation:
     summary_nl: str
     metrics: dict[str, float] = field(default_factory=dict)
     facts: dict[str, str | int | float | bool] = field(default_factory=dict)
+    # Made by the domain itself (a pull measurement or a note of silence), never by a sender.
+    # It is not part of the contract: ``from_dict`` never reads it, ``to_dict`` never writes it.
+    generated: bool = False
 
     def __post_init__(self) -> None:
         if not self.resource_id or not self.source:

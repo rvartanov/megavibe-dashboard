@@ -8,34 +8,15 @@ followed: a redirect is a status code like any other, so a moved site is noticed
 from __future__ import annotations
 
 import time
-import urllib.error
-import urllib.request
 from datetime import datetime
-from email.message import Message
-from typing import IO
 
 from mvd.monitoring.model import Observation, Status
+from mvd.monitoring.monitors import net
 from mvd.monitoring.monitors.common import result, setting_int, timeout
 from mvd.monitoring.registry import Check
 
 MAX_BODY = 1_000_000
 USER_AGENT = "mvd-monitoring/0"
-
-
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(
-        self,
-        req: urllib.request.Request,
-        fp: IO[bytes],
-        code: int,
-        msg: str,
-        headers: Message,
-        newurl: str,
-    ) -> urllib.request.Request | None:
-        return None
-
-
-_OPENER = urllib.request.build_opener(_NoRedirect)
 
 
 def validate(check: Check) -> None:
@@ -50,24 +31,24 @@ def run(check: Check, now: datetime) -> Observation:
     expect = setting_int(check, "expect_status", 200)
     slow_ms = setting_int(check, "slow_ms", 3000)
     contains = check.settings.get("contains")
-    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})  # noqa: S310
     started = time.monotonic()
     body = b""
     try:
-        with _OPENER.open(request, timeout=timeout(check)) as response:
-            code = int(response.status)
-            if contains is not None:
-                body = response.read(MAX_BODY)
-    except urllib.error.HTTPError as exc:
-        code = int(exc.code)
-    except (urllib.error.URLError, OSError, TimeoutError) as exc:
-        reason = getattr(exc, "reason", exc)
+        response = net.get(
+            url,
+            net.Deadline(timeout(check)),
+            headers={"User-Agent": USER_AGENT},
+            max_bytes=MAX_BODY if contains is not None else 0,
+        )
+        code = response.status
+        body = response.body
+    except (OSError, ValueError) as exc:  # includes timeouts and the deadline
         return result(
             check,
             now,
             Status.FAILED,
-            f"No answer: {reason}",
-            f"Geen antwoord: {reason}",
+            f"No answer: {exc}",
+            f"Geen antwoord: {exc}",
         )
     ms = round((time.monotonic() - started) * 1000, 1)
     metrics = {"response_ms": ms}

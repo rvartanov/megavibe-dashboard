@@ -19,7 +19,8 @@ without AI. It replaces Argos (see [How Argos maps to MVD](#how-argos-maps-to-mv
   runs in a row. An open incident is announced again at most once an hour. Between 23:00 and
   08:00 (local time, `MVD_MONITORING_TIMEZONE`, default `Europe/Amsterdam`; an unknown zone is refused
 at start by `mvd serve` and the monitoring commands) only severity 1
-  goes out; the rest waits until the morning. A push check that stops reporting turns
+  goes out; the rest waits in the notice outbox until the morning (an opening, a worsening and
+  a recovery alike, also when the incident is closed by then). A push check that stops reporting turns
   `unknown` and opens an incident like any failure, after two silent intervals.
 - **Events.** `monitoring.incident.opened` and `monitoring.incident.closed` are published on
   the core event bus after the change is committed, for the communication domain to deliver.
@@ -58,9 +59,23 @@ Settings per type (everything else is refused when the registry loads):
 |---|---|
 | `http` | `url`, `expect_status` (200), `contains`, `slow_ms` (3000, slower is degraded), `timeout_seconds` (10). Redirects are not followed. |
 | `tls` | `host`, `port` (443), `warn_days` (30), `fail_days` (7), `timeout_seconds`. An untrusted or mismatched certificate is failed whatever its dates. |
-| `domain` | `name`, `warn_days`, `fail_days`, `timeout_seconds`. Some registries publish no expiry date; then only the status counts. |
+| `domain` | `name`, `warn_days`, `fail_days`, `timeout_seconds` (20). Some registries publish no expiry date; then only the status counts. An answer that is not an RDAP domain object (empty, wrong shape, bad date) is `unknown`. |
 | `dns` | `host`, `expect` (a list of addresses; the answer must be exactly this set). |
 | `push` | none. Reported with `mvd monitoring record` or `monitoring.observation.record`. |
+
+`timeout_seconds` is the total time of one check: resolving, connecting and the whole answer
+(a server that answers one byte at a time is cut off at the limit; name resolution runs in a
+worker with the same limit). A pass of the checks measures for at most 120 seconds; checks it
+does not reach are recorded as `unknown` with the reason, and a check that raises is `unknown`
+while the rest of the pass goes on.
+
+Targets of `http`, `tls` and `dns` are the operator's own and may be internal addresses:
+watching the inside of a network is the purpose. The `domain` type reaches out to addresses
+that it did not choose itself (the IANA server list and redirects): those must be `https` and
+resolve to public addresses only (no loopback, private, link-local, multicast, reserved or
+unspecified address, IPv4-mapped forms included), at most three redirects are followed by
+hand, and the connection goes to the address that was checked. Only an `rdap_base` that the
+operator wrote down is used as written.
 
 Mail settings are not part of the registry; a `[notify]` table is refused with a hint.
 
@@ -79,8 +94,13 @@ named by `MVD_MONITORING_MAIL_FILE` (the environment wins). Without `smtp_host` 
 
 The password is never in the environment or the registry: it comes from `password_file`, or from
 the systemd credential `smtp-password` when `CREDENTIALS_DIRECTORY` is set. One mail goes out
-per run, with every problem and recovery of that run. A mail that fails is logged, the notice
-time is forgotten and the next run tries again; `mvd monitoring run` then exits with 1.
+per run, with every problem and recovery of that run. Every notice is first written to an outbox table
+(`monitoring_notice`) in the same transaction as the incident change, and goes out when quiet
+hours allow. A mail that fails is logged and the notices stay in the outbox; the next run (or
+report) tries again, whether the incident is still open or not, and `mvd monitoring run` then
+exits with 1. The retry touches only the outbox rows, never the state of a check or an
+incident, so a close that happens meanwhile is never undone. Two senders never mail the same
+notice.
 
 ## Commands
 
@@ -93,9 +113,10 @@ mvd serve --data DIR --monitoring-registry FILE
 ```
 
 There is no scheduler inside the app. Run `mvd monitoring run` every minute from a systemd
-timer (checks that are not due again are skipped, so every minute is right). A run is audited
-only when it changed something (an incident opened, worsened or closed); `record` is always
-audited, as the actor `operator:cli`. Observations older than 30 days are dropped on each run,
+timer (checks that are not due again are skipped, so every minute is right). A run that wrote observations, and every run
+that failed, is audited with its outcome; a pass in which nothing was due writes nothing and is
+not audited. `record` is always audited, a refused report as `failed`, as the actor
+`operator:cli`. Observations older than 30 days are dropped on each run,
 except the latest of every check.
 
 ```ini
@@ -139,16 +160,21 @@ All routes are under `/api/monitoring` and go through `perform`, so each is chec
 | `POST /checks/{check}/observations` with an observation (schema version 2) | `monitoring.observation.record` |
 | `POST /incidents/{id}/close` with `{"reason": "..."}` | `monitoring.incident.close` |
 
-A caller who may not run checks never makes the server touch the network. The network is
-measured before the database transaction, so a slow check never holds the store. Only one pass
+A caller who may not run checks never makes the server touch the network (the refusal is
+audited). A run leaves two audit entries: the permitted attempt (`started`), then its outcome
+(`checks=... events=...`, or `failed`). The network is measured between the two, outside any
+database transaction, so a slow check never holds the store. Only one pass
 of the checks runs at a time on the machine: the pass holds a lock file (`monitoring.lock`,
 next to the store), so the timer, the API and any other worker exclude each other. The API
 answers 409 "a run is already going"; `mvd monitoring run` waits up to 30 seconds. When a
 pass applies its results, a measurement is dropped if a newer observation of that check was
 stored in the meantime. A push request body is at most 16 KiB (413 above that). A check
-takes a pushed observation at most once per `max(10 s, interval / 10)`, counted from the date
-of its previous observation; sooner is a 429 with `Retry-After` (`mvd monitoring record` keeps
-the same rule). `observed_at` may be at most 5 minutes ahead and 7 days behind. Text in an
+takes a pushed observation at most once per `max(10 s, interval / 10)`, counted from the moment
+the domain received the previous one (not the date the sender gave it); sooner is a 429 with
+`Retry-After` (`mvd monitoring record` keeps the same rule). The sources `monitoring.silence`
+and `argos.silence` are reserved: a report that names one is refused. Observations the domain
+makes itself (measurements, notes of silence) carry a `generated` flag in the store, which a
+sender cannot set. `observed_at` may be at most 5 minutes ahead and 7 days behind. Text in an
 observation (source, summaries, fact and metric names, fact values) and system names in the
 registry hold no control characters or line breaks. A push observation must
 belong to a push check and carry the check's system as `resource_id`; a pull check cannot be

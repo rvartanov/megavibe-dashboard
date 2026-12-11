@@ -29,9 +29,9 @@ from mvd.monitoring import engine, notify, runner
 from mvd.monitoring.model import Observation, ObservationError, Status, worst
 from mvd.monitoring.monitors import PULL, PUSH, PullType, known_types, validate
 from mvd.monitoring.registry import Check, Registry, RegistryError, load
-from mvd.monitoring.rules import Event, Policy
+from mvd.monitoring.rules import Event, Policy, in_quiet_hours
 from mvd.monitoring.runner import SILENCE_SOURCES, Measured, Outcome
-from mvd.monitoring.store import Incident, Ledger
+from mvd.monitoring.store import Incident, Ledger, Notice
 
 log = logging.getLogger(__name__)
 
@@ -47,6 +47,8 @@ LOCK_FILE = "monitoring.lock"
 LOCK_WAIT_SECONDS = 30.0
 # Pushed observations of one check come at most this often (or interval / 10, if longer).
 MIN_PUSH_SPACING = 10
+# A notice claimed for sending but never finished (a crash) is free again after this long.
+CLAIM_STALE = timedelta(minutes=10)
 
 
 class NotConfigured(LookupError):
@@ -95,6 +97,7 @@ class Settings:
     environ: Mapping[str, str] | None = None
     send: Callable[[notify.Mail, notify.MailConfig], None] = notify.send
     lock_wait: float = LOCK_WAIT_SECONDS
+    batch_seconds: float = runner.BATCH_SECONDS
 
 
 @dataclass(frozen=True)
@@ -327,7 +330,13 @@ class Service:
             raise UnknownCheck(only)
         now = self.now()
         measured = runner.measure(
-            registry, self.ledger, now, self.settings.pull, only, self.policy().timezone
+            registry,
+            self.ledger,
+            now,
+            self.settings.pull,
+            only,
+            self.policy().timezone,
+            budget=self.settings.batch_seconds,
         )
         return Batch(registry, now, measured)
 
@@ -344,22 +353,26 @@ class Service:
         if check.type not in PUSH:
             raise NotPushCheck(f"check {check_id} is measured by the domain itself")
         obs = Observation.from_dict(body)
+        if obs.source in SILENCE_SOURCES:
+            raise ObservationError(f"the source {obs.source!r} is reserved for the domain itself")
         if obs.resource_id != check.system:
             raise ObservationError(f"resource_id must be {check.system!r} for check {check_id}")
-        self._space(check, obs)
+        self._space(check)
         applied = engine.apply(self.ledger, check, obs, self.now(), self.policy())
         return registry, Outcome(check, obs, applied.events, applied.notify, applied.incident)
 
-    def _space(self, check: Check, obs: Observation) -> None:
-        """Pushed observations of one check keep a minimum distance between their dates,
-        so a source cannot flood the store or speed up the incident rules."""
+    def _space(self, check: Check) -> None:
+        """Pushed observations of one check keep a minimum distance between the moments the
+        domain received them, so a source cannot flood the store or speed up the incident
+        rules by choosing its own dates."""
         spacing = max(MIN_PUSH_SPACING, check.interval_seconds // 10)
-        last = self.ledger.latest(check.id)
-        if last is None or last.source in SILENCE_SOURCES:
+        last = self.ledger.last_received(check.id)
+        if last is None:
             return
-        due = last.observed_at + timedelta(seconds=spacing)
-        if obs.observed_at < due:
-            wait = max(1, math.ceil((due - self.now()).total_seconds()))
+        now = self.now()
+        due = last + timedelta(seconds=spacing)
+        if now < due:
+            wait = max(1, math.ceil((due - now).total_seconds()))
             raise TooSoon(
                 f"check {check.id} takes an observation every {spacing} seconds at most;"
                 f" try again in {wait} seconds",
@@ -414,55 +427,102 @@ class Service:
                     )
                 elif event is Event.RECOVERED and outcome.incident is not None:
                     self.incident_closed(outcome.incident, actor, "recovered")
-        return self._mail(registry, outcomes)
+        return self._mail(registry)
 
     def incident_closed(self, incident: Incident, actor: str, how: str) -> None:
         self.core.events.publish(
             "monitoring.incident.closed", actor, {**_event_data(incident), "how": how}
         )
 
-    def _mail(self, registry: Registry, outcomes: list[Outcome]) -> Delivery:
-        if not any(o.notify for o in outcomes):
-            return Delivery()
+    def _mail(self, registry: Registry) -> Delivery:
+        """Send the queued notices that may go out now, in one mail. Notices wait in the
+        outbox through quiet hours and mail failures; only their own rows change here, never
+        the state of a check or an incident."""
+        now = self.now()
         try:
+            policy = self.policy()
+            due = [
+                n
+                for n in self.ledger.pending_notices()
+                if n.severity == 1 or not in_quiet_hours(now, policy)
+            ]
+            if not due:
+                return Delivery()
             config = notify.config_from_environment(self.environ)
-            if config is None:
+        except Exception as exc:  # noqa: BLE001 - the notices stay queued
+            log.warning("monitoring mail not prepared: %s", exc)
+            reason = str(exc) if isinstance(exc, notify.NotifyError) else type(exc).__name__
+            return Delivery("failed", reason)
+        claimed_ids = self.ledger.claim_notices([n.id for n in due], now, CLAIM_STALE)
+        claimed = [n for n in due if n.id in claimed_ids]
+        if not claimed:
+            return Delivery()
+        sent = False
+        try:
+            if config is None:  # no mail is set up: nothing to send, nothing to keep
+                self.ledger.finish_notices(claimed_ids, now, sent=True)
                 return Delivery()
+            outcomes = [o for n in claimed if (o := _outcome(registry, n)) is not None]
             mail = notify.build(
-                outcomes, registry, self.now(), self.policy(), config.status_page, config.language
+                outcomes, registry, now, policy, config.status_page, config.language
             )
-            if mail is None:
-                return Delivery()
-            self.settings.send(mail, config)
+            if mail is not None:
+                self.settings.send(mail, config)
+            sent = True
         except Exception as exc:  # noqa: BLE001 - whatever went wrong, the notice must not be lost
-            # Not sent: forget the notice time so the next run tries again.
-            for outcome in outcomes:
-                if outcome.notify:
-                    self.ledger.reset_notice(outcome.check.id)
             log.warning("monitoring mail not sent: %s", exc)
             reason = str(exc) if isinstance(exc, notify.NotifyError) else type(exc).__name__
             return Delivery("failed", reason)
-        return Delivery("sent")
+        finally:
+            if config is not None:
+                self.ledger.finish_notices(claimed_ids, now, sent=sent)
+        return Delivery("sent" if mail is not None else "none")
 
     # -- for the command line -----------------------------------------------------
 
     def run(self, only: str | None = None) -> tuple[list[Outcome], Delivery]:
-        """Measure, apply and deliver in one go, as the operator on the machine."""
+        """Measure, apply and deliver in one go, as the operator on the machine.
+
+        A pass that wrote observations (or failed) is audited with its outcome; a pass in
+        which nothing was due writes nothing and is not audited (it runs every minute)."""
         self.check_environment()
-        with self.run_lock(self.settings.lock_wait):
-            batch = self.measure(only)
-            with self.core.store.atomic():
-                outcomes = self.apply(batch)
-                events = [e.value for o in outcomes for e in o.events]
-                if events:
-                    # A quiet pass is not audited (it runs every minute); a change is.
-                    self.core.audit.append(
-                        "operator:cli",
-                        "monitoring.check.run",
-                        f"monitoring checks={len(outcomes)} events={','.join(events)}",
-                        "ok",
-                    )
+        target = f"monitoring check:{only}" if only else "monitoring"
+        try:
+            with self.run_lock(self.settings.lock_wait):
+                batch = self.measure(only)
+                with self.core.store.atomic():
+                    outcomes = self.apply(batch)
+                    if outcomes:
+                        events = ",".join(e.value for o in outcomes for e in o.events)
+                        self.core.audit.append(
+                            "operator:cli",
+                            "monitoring.check.run",
+                            f"{target} checks={len(outcomes)} events={events}".rstrip(),
+                            "ok",
+                        )
+        except Exception:
+            self.core.audit.append("operator:cli", "monitoring.check.run", target, "failed")
+            raise
         return outcomes, self.deliver(batch.registry, outcomes, "operator:cli")
+
+
+def _outcome(registry: Registry, notice: Notice) -> Outcome | None:
+    """A queued notice as the mail builder takes it; None when its check left the registry."""
+    check = registry.checks.get(notice.check_id)
+    if check is None:
+        return None
+    obs = Observation(
+        resource_id=check.system,
+        source="monitoring.notice",
+        observed_at=notice.created_at,
+        fresh_for_seconds=1,
+        status=notice.status,
+        summary_en=notice.summary_en,
+        summary_nl=notice.summary_nl,
+        generated=True,
+    )
+    events = [] if notice.kind == "reminder" else [Event(notice.kind)]
+    return Outcome(check, obs, events, True)
 
 
 def _event_data(incident: Incident) -> dict[str, Any]:

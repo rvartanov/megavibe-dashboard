@@ -3,7 +3,9 @@ the engine, the runner and the mail notice. Synthetic data only."""
 
 from __future__ import annotations
 
+import json
 import smtplib
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from email.message import EmailMessage
 from pathlib import Path
@@ -559,3 +561,89 @@ def test_a_registry_name_with_a_line_break_is_refused() -> None:
     data = {"system": [{"id": "a", "kind": "machine", "name": "Server\nSubject: x"}]}
     with pytest.raises(RegistryError, match="control"):
         parse(data, frozenset())
+
+
+# -- review: runner isolation, the batch budget, the outbox, the migration ----------------
+
+WEB = Registry(
+    systems={"web-app": System(id="web-app", kind="service", name="Web <app>", parent=None)},
+    checks={
+        f"web-app.c{i}": Check(
+            id=f"web-app.c{i}", system="web-app", type="http", interval_seconds=60, severity=2
+        )
+        for i in range(3)
+    },
+)
+
+
+def test_a_check_that_raises_becomes_unknown_and_the_pass_goes_on(ledger: Ledger) -> None:
+    def run(check: Check, now: datetime) -> Observation:
+        if check.id == "web-app.c0":
+            raise RuntimeError("secret detail")
+        return replace(obs(Status.HEALTHY), resource_id="web-app")
+
+    got = measure(WEB, ledger, T0, {"http": PullType(run, lambda c: None)})
+    by_id = {m.check.id: m.observation for m in got}
+    assert set(by_id) == set(WEB.checks)
+    assert by_id["web-app.c0"].status is Status.UNKNOWN
+    assert "RuntimeError" in by_id["web-app.c0"].summary_en
+    assert "secret detail" not in by_id["web-app.c0"].summary_en
+    assert by_id["web-app.c1"].status is Status.HEALTHY
+    assert all(o.generated for o in by_id.values())
+
+
+def test_checks_not_reached_in_time_are_recorded_as_unknown_with_a_reason(
+    ledger: Ledger,
+) -> None:
+    clock = iter([0.0, 0.0, 10.0, 10.0, 10.0])  # the first check starts in time, the rest do not
+    ran: list[str] = []
+
+    def run(check: Check, now: datetime) -> Observation:
+        ran.append(check.id)
+        return replace(obs(Status.HEALTHY), resource_id="web-app")
+
+    got = measure(
+        WEB,
+        ledger,
+        T0,
+        {"http": PullType(run, lambda c: None)},
+        budget=5.0,
+        clock=lambda: next(clock),
+    )
+    assert ran == ["web-app.c0"]
+    assert [m.observation.status for m in got] == [Status.HEALTHY, Status.UNKNOWN, Status.UNKNOWN]
+    assert "ran out of time" in got[1].observation.summary_en
+    assert "geen tijd" in got[2].observation.summary_nl
+
+
+def test_the_migration_marks_old_generated_rows_and_adds_the_outbox(tmp_path: Path) -> None:
+    from mvd.monitoring.store import SCHEMA as FULL
+
+    old = Store(tmp_path / "old.db", [type(FULL)("monitoring", FULL.migrations[:1])])
+    with old.transaction() as conn:
+        for source in ("argos.silence", "backup-script", "monitoring.http"):
+            body = json.dumps({**obs(Status.HEALTHY).to_dict(), "source": source})
+            conn.execute(
+                "INSERT INTO monitoring_observation (check_id, observed_at, status, body)"
+                " VALUES ('web-app.c', ?, 'healthy', ?)",
+                (T0.isoformat(), body),
+            )
+    old.close()
+    ledger = Ledger(Store(tmp_path / "old.db", [FULL]))
+    with ledger._store.reading() as conn:
+        flags = conn.execute("SELECT generated FROM monitoring_observation ORDER BY id").fetchall()
+    assert [f[0] for f in flags] == [1, 0, 1]
+    assert ledger.pending_notices() == []
+
+
+def test_notices_are_claimed_once_and_given_back(ledger: Ledger) -> None:
+    ledger.add_notice("web-app.c0", None, "opened", 2, obs(Status.FAILED), T0)
+    (notice,) = ledger.pending_notices()
+    hour = timedelta(minutes=10)
+    assert ledger.claim_notices([notice.id], T0, hour) == [notice.id]
+    assert ledger.claim_notices([notice.id], T0, hour) == []  # someone has it
+    assert ledger.claim_notices([notice.id], T0 + timedelta(minutes=11), hour) == [notice.id]
+    ledger.finish_notices([notice.id], T0, sent=False)
+    assert ledger.claim_notices([notice.id], T0, hour) == [notice.id]
+    ledger.finish_notices([notice.id], T0, sent=True)
+    assert ledger.pending_notices() == []

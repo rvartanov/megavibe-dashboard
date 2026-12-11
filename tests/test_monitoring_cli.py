@@ -111,14 +111,15 @@ def test_run_opens_an_incident_after_two_silent_runs_and_status_shows_it(
     core = build_core(Path(data))
     try:
         run = [e for e in core.audit.entries() if e.action == "monitoring.check.run"]
-        # Only the pass that changed something is audited.
-        assert [(e.actor, e.outcome) for e in run] == [("operator:cli", "ok")]
-        assert "events=opened" in run[0].target
+        # Every pass that wrote an observation is audited, with its events.
+        assert [(e.actor, e.outcome) for e in run] == [("operator:cli", "ok")] * 2
+        assert run[0].target.endswith("checks=1 events=")
+        assert "events=opened" in run[1].target
     finally:
         core.store.close()
 
 
-def test_a_quiet_run_is_not_audited_and_unknown_checks_are_refused(
+def test_a_failed_run_attempt_is_audited_too(
     registry: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     data = str(tmp_path / "data")
@@ -129,7 +130,8 @@ def test_a_quiet_run_is_not_audited_and_unknown_checks_are_refused(
     assert "nope" in capsys.readouterr().err
     core = build_core(Path(data))
     try:
-        assert [e for e in core.audit.entries() if e.action == "monitoring.check.run"] == []
+        runs = [e for e in core.audit.entries() if e.action == "monitoring.check.run"]
+        assert [e.outcome for e in runs] == ["ok", "failed"]
     finally:
         core.store.close()
 
@@ -156,7 +158,10 @@ def test_a_mail_that_cannot_be_sent_makes_the_run_fail_and_is_retried(
 
         state = monitoring_service(core, registry).ledger.state("web.push")
         assert state.incident_open
-        assert state.last_notified is None
+        assert state.last_notified is not None  # the notice waits in the outbox instead
+        assert [n.kind for n in monitoring_service(core, registry).ledger.pending_notices()] == [
+            "opened"
+        ]
     finally:
         core.store.close()
 
@@ -332,3 +337,40 @@ def test_status_shows_local_time_as_dd_mm_yyyy(
     args = ["monitoring", "status", "--data", str(data), "--registry", str(registry)]
     assert cli.main(args, EN) == cli.EXIT_OK
     assert "since 11-12-2026 13:05" in capsys.readouterr().out
+
+
+def test_record_refuses_a_reserved_source_and_audits_the_attempt(
+    registry: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    data = str(tmp_path / "data")
+    args = ["monitoring", "record", "--data", data, "--registry", str(registry), "web.push"]
+    body = json.loads(push_body())
+    body["source"] = "monitoring.silence"
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(body)))
+    assert cli.main(args, EN) == cli.EXIT_UNREADABLE
+    assert "reserved" in capsys.readouterr().err
+    core = build_core(Path(data))
+    try:
+        rows = [e for e in core.audit.entries() if e.action == "monitoring.observation.record"]
+        assert [e.outcome for e in rows] == ["failed"]
+    finally:
+        core.store.close()
+
+
+def test_record_spaces_reports_by_receipt_time(
+    registry: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    data = str(tmp_path / "data")
+    args = ["monitoring", "record", "--data", data, "--registry", str(registry), "web.push"]
+    body = push_body()
+    monkeypatch.setattr("sys.stdin", io.StringIO(body))
+    assert cli.main(args, EN) == cli.EXIT_OK
+    monkeypatch.setattr("sys.stdin", io.StringIO(body))  # the identical date, at once
+    assert cli.main(args, EN) == cli.EXIT_UNREADABLE
+    assert "try again" in capsys.readouterr().err

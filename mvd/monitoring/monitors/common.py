@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from mvd.monitoring.model import Observation, Status, clean
+from mvd.monitoring.model import MAX_TEXT, Observation, Status, clean
 from mvd.monitoring.registry import Check
 
 MAX_TIMEOUT = 60.0
@@ -45,8 +45,11 @@ def result(
         observed_at=now,
         fresh_for_seconds=fresh_for(check),
         status=status,
-        summary_en=clean(en),
-        summary_nl=clean(nl),
+        summary_en=clean(en)[:MAX_TEXT],
+        summary_nl=clean(nl)[:MAX_TEXT],
         metrics=metrics or {},
-        facts=facts or {},
+        facts={
+            k: clean(v)[:MAX_TEXT] if isinstance(v, str) else v for k, v in (facts or {}).items()
+        },
+        generated=True,
     )

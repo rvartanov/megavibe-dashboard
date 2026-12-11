@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 
 from mvd.monitoring.model import Status
-from mvd.monitoring.monitors import dns, domain, http, tls
+from mvd.monitoring.monitors import dns, domain, http, net, tls
 from mvd.monitoring.registry import Check
 
 T0 = datetime(2026, 12, 11, 12, 0, tzinfo=UTC)
@@ -253,7 +253,7 @@ def test_dns_resolves_localhost() -> None:
 
 
 def test_dns_unexpected_address(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(dns, "resolve", lambda host: {"192.0.2.10"})
+    monkeypatch.setattr(dns, "resolve", lambda host, seconds=10.0: {"192.0.2.10"})
     same = check("dns", host="a.example.test", expect=["192.0.2.10"])
     other = check("dns", host="a.example.test", expect=["192.0.2.11"])
     assert dns.run(same, T0).status is Status.HEALTHY
@@ -268,3 +268,241 @@ def test_dns_does_not_resolve() -> None:
 def test_dns_invalid(expect: object) -> None:
     with pytest.raises(ValueError, match=r"expect|address"):
         dns.validate(check("dns", host="a.example.test", expect=expect))
+
+
+# -- review: public addresses, deadlines, malformed answers -------------------------------
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "127.0.0.1",
+        "10.1.2.3",
+        "172.16.0.1",
+        "192.168.1.1",
+        "169.254.1.1",
+        "100.64.0.1",
+        "224.0.0.1",
+        "240.0.0.1",
+        "0.0.0.0",  # noqa: S104
+        "::1",
+        "::",
+        "fe80::1",
+        "fc00::1",
+        "ff02::1",
+        "::ffff:127.0.0.1",
+        "::ffff:10.0.0.1",
+        "64:ff9b::7f00:1",
+        "2002:7f00:1::1",
+        "2001:0:4136:e378:8000:63bf:3fff:fdd2",
+    ],
+)
+def test_addresses_that_are_not_public(address: str) -> None:
+    assert net.is_public(address) is False
+
+
+@pytest.mark.parametrize("address", ["8.8.8.8", "93.184.216.34", "2606:4700:4700::1111"])
+def test_public_addresses(address: str) -> None:
+    assert net.is_public(address) is True
+
+
+def _resolver(monkeypatch: pytest.MonkeyPatch, table: dict[str, list[str]]) -> list[str]:
+    asked: list[str] = []
+
+    def getaddrinfo(host: str, port: object, proto: int = 0) -> list[Any]:
+        asked.append(host)
+        return [(socket.AF_INET, 0, 0, "", (a, 0)) for a in table[host]]
+
+    monkeypatch.setattr(net, "_getaddrinfo", getaddrinfo)
+    return asked
+
+
+def test_the_connection_goes_to_the_address_that_was_checked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    asked = _resolver(monkeypatch, {"rdap.example.test": ["8.8.8.8"]})
+    targets: list[object] = []
+
+    def refuse(address: tuple[str, int], timeout: float) -> socket.socket:
+        targets.append(address)
+        raise ConnectionRefusedError
+
+    monkeypatch.setattr(socket, "create_connection", refuse)
+    with pytest.raises(ConnectionRefusedError):
+        net.connect("rdap.example.test", 443, net.Deadline(5), public_only=True)
+    assert targets == [("8.8.8.8", 443)]
+    assert asked == ["rdap.example.test"]  # resolved once, so it cannot change before connecting
+
+
+def test_a_name_with_any_private_address_is_not_used(monkeypatch: pytest.MonkeyPatch) -> None:
+    _resolver(monkeypatch, {"mixed.example.test": ["8.8.8.8", "10.0.0.5"]})
+    called: list[object] = []
+    monkeypatch.setattr(socket, "create_connection", lambda *a, **k: called.append(a))
+    with pytest.raises(net.NotPublic):
+        net.connect("mixed.example.test", 443, net.Deadline(5), public_only=True)
+    assert called == []
+
+
+class Redirect(BaseHTTPRequestHandler):
+    target = ""
+
+    def do_GET(self) -> None:
+        self.send_response(302)
+        self.send_header("Location", Redirect.target)
+        self.end_headers()
+
+    def log_message(self, format: str, *args: object) -> None:
+        pass
+
+
+@pytest.fixture
+def redirect_url() -> Iterator[str]:
+    yield from _serve(Redirect)
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        "http://rdap.example.test/domain/example.test",  # not https
+        "https://internal.example.test/domain/example.test",  # resolves to a private address
+        "https://127.0.0.1/domain/example.test",
+        "https://[::ffff:10.0.0.1]/domain/example.test",
+    ],
+)
+def test_domain_does_not_follow_a_redirect_to_an_internal_or_plain_address(
+    redirect_url: str, monkeypatch: pytest.MonkeyPatch, target: str
+) -> None:
+    asked = _resolver(
+        monkeypatch, {"internal.example.test": ["10.0.0.5"], "rdap.example.test": ["8.8.8.8"]}
+    )
+    called: list[object] = []
+    real = socket.create_connection
+
+    def watch(address: tuple[str, int], timeout: float) -> socket.socket:
+        called.append(address[0])
+        return real(address, timeout=timeout)
+
+    monkeypatch.setattr(socket, "create_connection", watch)
+    Redirect.target = target
+    obs = domain.run(check("domain", name="example.test", rdap_base=redirect_url), T0)
+    assert obs.status is Status.UNKNOWN
+    assert called == ["127.0.0.1"]  # only the operator's own address was ever connected to
+    assert "rdap.example.test" not in asked or target.startswith("http://")
+
+
+def test_the_registry_list_must_resolve_to_public_addresses(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _resolver(monkeypatch, {"data.iana.org": ["10.0.0.5"]})
+    monkeypatch.setattr(domain, "_bootstrap", {})
+    obs = domain.run(check("domain", name="example.test"), T0)
+    assert obs.status is Status.UNKNOWN
+    assert "public" in obs.summary_en
+
+
+class Trickle(BaseHTTPRequestHandler):
+    def do_GET(self) -> None:
+        self.send_response(200)
+        self.send_header("Content-Length", "100000")
+        self.end_headers()
+        try:
+            for _ in range(200):
+                self.wfile.write(b"x")
+                self.wfile.flush()
+                time.sleep(0.1)
+        except OSError:
+            pass
+
+    def log_message(self, format: str, *args: object) -> None:
+        pass
+
+
+def test_a_trickled_answer_stops_at_the_total_deadline() -> None:
+    for url in _serve(Trickle):
+        started = time.monotonic()
+        obs = http.run(check("http", url=url, contains="never", timeout_seconds=0.5), T0)
+        assert time.monotonic() - started < 3
+        assert obs.status is Status.FAILED
+        assert "time limit" in obs.summary_en
+
+
+def test_a_trickled_registry_answer_is_unknown_at_the_deadline() -> None:
+    for url in _serve(Trickle):
+        started = time.monotonic()
+        obs = domain.run(
+            check("domain", name="example.test", rdap_base=url, timeout_seconds=0.5), T0
+        )
+        assert time.monotonic() - started < 3
+        assert obs.status is Status.UNKNOWN
+
+
+def test_a_resolver_that_hangs_cannot_hold_a_check(monkeypatch: pytest.MonkeyPatch) -> None:
+    release = threading.Event()
+    monkeypatch.setattr(net, "_getaddrinfo", lambda *a, **k: release.wait(10))
+    try:
+        for kind, extra in (
+            ("dns", {"host": "a.example.test"}),
+            ("http", {"url": "http://a.example.test/"}),
+            ("tls", {"host": "a.example.test"}),
+        ):
+            started = time.monotonic()
+            module = {"dns": dns, "http": http, "tls": tls}[kind]
+            obs = module.run(check(kind, timeout_seconds=0.3, **extra), T0)
+            assert time.monotonic() - started < 3
+            assert obs.status is Status.FAILED
+    finally:
+        release.set()
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        {},
+        [],
+        "text",
+        {"status": "active"},
+        {"status": [1, 2]},
+        {"status": ["active"], "events": "nope"},
+        {"status": ["active"], "events": ["nope"]},
+        {"events": [{"eventAction": "expiration", "eventDate": "not a date"}]},
+        {"events": [{"eventAction": "expiration", "eventDate": None}]},
+    ],
+)
+def test_a_malformed_rdap_answer_is_refused(data: Any) -> None:
+    with pytest.raises(domain.RdapError):
+        domain.judge_rdap(data, T0, 30, 7)
+
+
+class Odd(BaseHTTPRequestHandler):
+    def do_GET(self) -> None:
+        bodies = {
+            "/domain/empty.test": b"{}",
+            "/domain/shape.test": b'{"status": 5}',
+            "/domain/date.test": b'{"events": [{"eventAction": "expiration", "eventDate": "x"}]}',
+            "/domain/big.test": json.dumps(
+                {"status": ["active"] + ["z" * 400] * 100, "events": []}
+            ).encode(),
+            "/domain/deep.test": b"[" * 100000,
+            "/domain/junk.test": b"\xff\xfe",
+        }
+        body = bodies[self.path]
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, format: str, *args: object) -> None:
+        pass
+
+
+@pytest.mark.parametrize("name", ["empty", "shape", "date", "deep", "junk"])
+def test_domain_run_turns_an_odd_answer_into_unknown(name: str) -> None:
+    for url in _serve(Odd):
+        obs = domain.run(check("domain", name=f"{name}.test", rdap_base=url), T0)
+        assert obs.status is Status.UNKNOWN
+
+
+def test_domain_run_keeps_a_large_status_list_within_the_limits() -> None:
+    for url in _serve(Odd):
+        obs = domain.run(check("domain", name="big.test", rdap_base=url), T0)
+        assert obs.status is Status.HEALTHY
+        assert len(str(obs.facts["rdap_status"])) <= 500

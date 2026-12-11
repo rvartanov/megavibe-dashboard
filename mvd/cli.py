@@ -258,14 +258,21 @@ def _monitoring_record(args: argparse.Namespace, lang: str) -> int:
         service = monitoring_service(core, _monitoring_registry_path(args))
         try:
             service.check_environment()
-            with core.store.atomic():
-                registry, outcome = service.record(args.check, body)
+            try:
+                with core.store.atomic():
+                    registry, outcome = service.record(args.check, body)
+                    core.audit.append(
+                        "operator:cli",
+                        "monitoring.observation.record",
+                        f"check:{args.check} status={outcome.observation.status.value}",
+                        "ok",
+                    )
+            except Exception:
+                # A refused or failed report is an attempt too, as for the API.
                 core.audit.append(
-                    "operator:cli",
-                    "monitoring.observation.record",
-                    f"check:{args.check} status={outcome.observation.status.value}",
-                    "ok",
+                    "operator:cli", "monitoring.observation.record", f"check:{args.check}", "failed"
                 )
+                raise
             service.deliver(registry, [outcome], "operator:cli")
         except MONITORING_ERRORS as exc:
             print(i18n.translate("cli.monitoring.error", lang, reason=exc), file=sys.stderr)

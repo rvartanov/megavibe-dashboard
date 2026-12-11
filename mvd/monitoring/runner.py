@@ -8,8 +8,10 @@ observation, so a source that stops reporting opens an incident like any failure
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from dataclasses import dataclass
+import logging
+import time
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 
 from mvd.monitoring import engine
@@ -20,10 +22,14 @@ from mvd.monitoring.registry import Check, Registry
 from mvd.monitoring.rules import Event, Policy
 from mvd.monitoring.store import Incident, Ledger
 
+log = logging.getLogger(__name__)
+
 SILENCE = "monitoring.silence"
 # Argos named its silence observations this way; imported rows keep working.
 SILENCE_SOURCES = frozenset({SILENCE, "argos.silence"})
 KEEP_DAYS = 30
+# One pass measures for at most this long; checks it does not reach are noted as unknown.
+BATCH_SECONDS = 120.0
 
 
 @dataclass(frozen=True)
@@ -44,6 +50,24 @@ class Outcome:
     incident: Incident | None = None
 
 
+def is_silence(obs: Observation) -> bool:
+    """A note of silence made by the domain (or an imported Argos row of that kind)."""
+    return obs.source in SILENCE_SOURCES
+
+
+def _unknown(check: Check, now: datetime, en: str, nl: str) -> Observation:
+    return Observation(
+        resource_id=check.system,
+        source=f"monitoring.{check.type}",
+        observed_at=now,
+        fresh_for_seconds=fresh_for(check),
+        status=Status.UNKNOWN,
+        summary_en=en,
+        summary_nl=nl,
+        generated=True,
+    )
+
+
 def is_due(last: Observation | None, check: Check, now: datetime) -> bool:
     if last is None:
         return True
@@ -56,6 +80,7 @@ def _silence(check: Check, last: Observation | None, now: datetime, timezone: st
     return Observation(
         resource_id=check.system,
         source=SILENCE,
+        generated=True,
         observed_at=now,
         fresh_for_seconds=fresh_for(check),
         status=Status.UNKNOWN,
@@ -71,9 +96,16 @@ def measure(
     pull: Mapping[str, PullType] = PULL,
     only: str | None = None,
     timezone: str = "Europe/Amsterdam",
+    budget: float = BATCH_SECONDS,
+    clock: Callable[[], float] = time.monotonic,
 ) -> list[Measured]:
-    """Run the pull checks that are due and note the silent push checks."""
+    """Run the pull checks that are due and note the silent push checks.
+
+    A check that raises becomes an ``unknown`` observation and the pass goes on. After
+    ``budget`` seconds the checks not yet reached are recorded as ``unknown`` with a reason,
+    never dropped."""
     measured: list[Measured] = []
+    end = clock() + budget
     for check in registry.checks.values():
         if only is not None and check.id != only:
             continue
@@ -82,8 +114,25 @@ def measure(
             continue
         monitor = pull.get(check.type)
         if monitor is not None:
-            obs = monitor.run(check, now)
-        elif last is None or last.source in SILENCE_SOURCES or last.is_stale(now):
+            if clock() >= end:
+                obs = _unknown(
+                    check,
+                    now,
+                    "Not measured: the run ran out of time",
+                    "Niet gemeten: de ronde had geen tijd meer",
+                )
+            else:
+                try:
+                    obs = replace(monitor.run(check, now), generated=True)
+                except Exception as exc:  # noqa: BLE001 - one check never stops the pass
+                    log.warning("check %s failed to run: %s", check.id, type(exc).__name__)
+                    obs = _unknown(
+                        check,
+                        now,
+                        f"The check could not run ({type(exc).__name__})",
+                        f"De controle kon niet draaien ({type(exc).__name__})",
+                    )
+        elif last is None or is_silence(last) or last.is_stale(now):
             obs = _silence(check, last, now, timezone)
         else:
             continue

@@ -1,18 +1,19 @@
 """Monitor type `dns`: does a name resolve, and to the expected addresses.
 
-Settings: host (required), expect (list of addresses; if given, the answer must be
-exactly this set). Uses the system resolver, so it sees what the machine sees.
+Settings: host (required), timeout_seconds (10, the limit for resolving), expect (list of
+addresses; if given, the answer must be exactly this set). Uses the system resolver, so it
+sees what the machine sees.
 The expected addresses belong in the private register, not in Git.
 """
 
 from __future__ import annotations
 
 import ipaddress
-import socket
 from datetime import datetime
 
 from mvd.monitoring.model import Observation, Status
-from mvd.monitoring.monitors.common import result
+from mvd.monitoring.monitors import net
+from mvd.monitoring.monitors.common import result, timeout
 from mvd.monitoring.registry import Check
 
 
@@ -31,16 +32,16 @@ def validate(check: Check) -> None:
                 raise ValueError(f"check {check.id}: {value!r} is not an address") from exc
 
 
-def resolve(host: str) -> set[str]:
-    infos = socket.getaddrinfo(host, None, proto=socket.IPPROTO_TCP)
-    return {str(ipaddress.ip_address(info[4][0])) for info in infos}
+def resolve(host: str, seconds: float = 10.0) -> set[str]:
+    """The addresses of a name; the system resolver runs in a worker with a time limit."""
+    return set(net.resolve(host, 0, net.Deadline(seconds)))
 
 
 def run(check: Check, now: datetime) -> Observation:
     validate(check)
     host = str(check.settings["host"])
     try:
-        found = resolve(host)
+        found = resolve(host, timeout(check))
     except OSError as exc:
         return result(
             check, now, Status.FAILED, f"Does not resolve: {exc}", f"Naam lost niet op: {exc}"

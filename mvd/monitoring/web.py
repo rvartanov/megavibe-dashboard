@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Iterator
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
@@ -138,25 +138,34 @@ def router(core: Core, settings: Settings | None = None) -> APIRouter:
         only = body.check if body else None
         scope = None if only is None else _scope(only)
         svc = service()
-        # The network is touched only for a caller who may run checks, and never while
-        # the store is locked: measure first, then apply in the audited transaction.
-        permitted = core.permissions.allowed(who, actions.CHECK_RUN, scope)
+        target = scope or core.actions.get(actions.CHECK_RUN).domain
         batch: Batch | None = None
-        # One pass at a time on the machine, across processes: measure and apply together.
-        with _errors(), svc.run_lock() if permitted else nullcontext():
-            if permitted:
-                svc.check_environment()
-                batch = svc.measure(only)
-            outcomes = perform(
-                core,
-                who,
-                actions.CHECK_RUN,
-                lambda: svc.apply(batch) if batch is not None else [],
-                scope=scope,
-                outcome_detail=lambda done: (
-                    f"checks={len(done)} events={sum(len(o.events) for o in done)}"
-                ),
-            )
+        with _errors():
+            # Step 1, audited: the permission check. A refusal is recorded and the network is
+            # never touched; an allowed attempt leaves its own entry, whatever follows.
+            perform(core, who, actions.CHECK_RUN, lambda: None, scope=scope, detail="started")
+            # Step 2, outside any transaction: measure, one pass at a time on the machine.
+            applying = False
+            try:
+                with svc.run_lock():
+                    svc.check_environment()
+                    batch = svc.measure(only)
+                    # Step 3, one atomic step: store the results with the audit of the outcome.
+                    applying = True
+                    outcomes = perform(
+                        core,
+                        who,
+                        actions.CHECK_RUN,
+                        lambda: svc.apply(batch) if batch is not None else [],
+                        scope=scope,
+                        outcome_detail=lambda done: (
+                            f"checks={len(done)} events={sum(len(o.events) for o in done)}"
+                        ),
+                    )
+            except Exception:
+                if not applying:  # the apply step audits its own failure
+                    core.audit.append(who.actor, actions.CHECK_RUN, target, "failed")
+                raise
         delivery = svc.deliver(batch.registry, outcomes, who.actor) if batch else Delivery()
         return {"outcomes": [_outcome_json(o) for o in outcomes], "mail": delivery.mail}
 

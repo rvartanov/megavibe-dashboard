@@ -33,7 +33,7 @@ def apply(ledger: Ledger, check: Check, obs: Observation, now: datetime, policy:
         raise ObservationError("observed_at lies in the future; check the clock of the source")
     if (now - obs.observed_at).total_seconds() > MAX_AGE_SECONDS:
         raise ObservationError("observed_at lies more than 7 days in the past")
-    ledger.add_observation(check.id, obs)
+    ledger.add_observation(check.id, obs, received_at=now)
     old = ledger.state(check.id)
     new, events = step(old, obs.effective_status(now), policy)
     incident: Incident | None = None
@@ -49,7 +49,18 @@ def apply(ledger: Ledger, check: Check, obs: Observation, now: datetime, policy:
         elif event is Event.RECOVERED:
             incident = ledger.close_incident(check.id, now, by="monitoring", reason="recovered")
     notify = should_notify(new, events, now, policy, check.severity)
+    # Every event is queued, also in quiet hours: delivery decides when it goes out, so a
+    # recovery is never lost and a failed mail is retried.
+    for event in events:
+        ledger.add_notice(
+            check.id, incident.id if incident else None, event.value, check.severity, obs, now
+        )
     if notify:
         new = replace(new, last_notified=now)
+        if not events and not ledger.pending_notices(check.id):
+            open_now = ledger.open_incident_of(check.id)
+            ledger.add_notice(
+                check.id, open_now.id if open_now else None, "reminder", check.severity, obs, now
+            )
     ledger.save_state(check.id, new)
     return Applied(events, notify, incident)

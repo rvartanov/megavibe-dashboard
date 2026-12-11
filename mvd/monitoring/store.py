@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from mvd.core.storage import Migration, Schema, Store
@@ -53,6 +53,35 @@ SCHEMA = Schema(
                 ) STRICT""",
                 "CREATE INDEX monitoring_incident_open"
                 " ON monitoring_incident (check_id) WHERE closed_at IS NULL",
+            ),
+        ),
+        Migration(
+            2,
+            "generated flag, receipt time and the notice outbox",
+            (
+                "ALTER TABLE monitoring_observation"
+                " ADD COLUMN generated INTEGER NOT NULL DEFAULT 0",
+                "ALTER TABLE monitoring_observation ADD COLUMN received_at TEXT",
+                # Rows the domain made itself before the flag existed.
+                "UPDATE monitoring_observation SET generated = 1"
+                " WHERE json_extract(body, '$.source') IN"
+                " ('monitoring.silence', 'argos.silence', 'monitoring.http', 'monitoring.tls',"
+                " 'monitoring.domain', 'monitoring.dns')",
+                """CREATE TABLE monitoring_notice (
+                    id         INTEGER PRIMARY KEY,
+                    check_id   TEXT NOT NULL,
+                    incident_id INTEGER,
+                    kind       TEXT NOT NULL,
+                    severity   INTEGER NOT NULL,
+                    status     TEXT NOT NULL,
+                    summary_en TEXT NOT NULL,
+                    summary_nl TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    claimed_at TEXT,
+                    sent_at    TEXT
+                ) STRICT""",
+                "CREATE INDEX monitoring_notice_pending"
+                " ON monitoring_notice (id) WHERE sent_at IS NULL",
             ),
         ),
     ),
@@ -108,6 +137,41 @@ def _incident(row: tuple[Any, ...]) -> Incident:
     )
 
 
+@dataclass(frozen=True)
+class Notice:
+    """One queued notice: an incident event (``opened``, ``worsened``, ``recovered``) or a
+    ``reminder`` that an incident is still open."""
+
+    id: int
+    check_id: str
+    incident_id: int | None
+    kind: str
+    severity: int
+    status: Status
+    summary_en: str
+    summary_nl: str
+    created_at: datetime
+
+
+_NOTICE_COLUMNS = (
+    "id, check_id, incident_id, kind, severity, status, summary_en, summary_nl, created_at"
+)
+
+
+def _notice(row: tuple[Any, ...]) -> Notice:
+    return Notice(
+        id=int(row[0]),
+        check_id=str(row[1]),
+        incident_id=None if row[2] is None else int(row[2]),
+        kind=str(row[3]),
+        severity=int(row[4]),
+        status=Status(row[5]),
+        summary_en=str(row[6]),
+        summary_nl=str(row[7]),
+        created_at=datetime.fromisoformat(row[8]),
+    )
+
+
 class Ledger:
     """The monitoring tables in one core store. Writers join an open transaction."""
 
@@ -116,22 +180,46 @@ class Ledger:
             raise ValueError("the store was opened without the monitoring schema")
         self._store = store
 
-    def add_observation(self, check_id: str, obs: Observation) -> None:
+    def add_observation(
+        self, check_id: str, obs: Observation, received_at: datetime | None = None
+    ) -> None:
+        """Store an observation with the moment the domain received it (the sender's own
+        date is only what the sender claims)."""
         with self._store.transaction() as conn:
             conn.execute(
-                "INSERT INTO monitoring_observation (check_id, observed_at, status, body)"
-                " VALUES (?, ?, ?, ?)",
-                (check_id, ts(obs.observed_at), obs.status.value, json.dumps(obs.to_dict())),
+                "INSERT INTO monitoring_observation"
+                " (check_id, observed_at, status, body, generated, received_at)"
+                " VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    check_id,
+                    ts(obs.observed_at),
+                    obs.status.value,
+                    json.dumps(obs.to_dict()),
+                    int(obs.generated),
+                    None if received_at is None else ts(received_at),
+                ),
             )
 
     def latest(self, check_id: str) -> Observation | None:
         with self._store.reading() as conn:
             row = conn.execute(
-                "SELECT body FROM monitoring_observation WHERE check_id = ?"
+                "SELECT body, generated FROM monitoring_observation WHERE check_id = ?"
                 " ORDER BY observed_at DESC, id DESC LIMIT 1",
                 (check_id,),
             ).fetchone()
-        return None if row is None else Observation.from_dict(json.loads(row[0]))
+        if row is None:
+            return None
+        return replace(Observation.from_dict(json.loads(row[0])), generated=bool(row[1]))
+
+    def last_received(self, check_id: str) -> datetime | None:
+        """When the domain last received a pushed (not generated) observation of a check."""
+        with self._store.reading() as conn:
+            row = conn.execute(
+                "SELECT COALESCE(received_at, observed_at) AS at FROM monitoring_observation"
+                " WHERE check_id = ? AND generated = 0 ORDER BY at DESC LIMIT 1",
+                (check_id,),
+            ).fetchone()
+        return None if row is None else datetime.fromisoformat(row[0])
 
     def state(self, check_id: str) -> CheckState:
         with self._store.reading() as conn:
@@ -257,8 +345,84 @@ class Ledger:
             )
             return int(cursor.rowcount)
 
-    def reset_notice(self, check_id: str) -> None:
-        """Forget when a check was last announced, so the next run announces it again."""
-        state = self.state(check_id)
-        if state.last_notified is not None:
-            self.save_state(check_id, replace(state, last_notified=None))
+    # -- the notice outbox ----------------------------------------------------------
+
+    def add_notice(
+        self,
+        check_id: str,
+        incident_id: int | None,
+        kind: str,
+        severity: int,
+        obs: Observation,
+        at: datetime,
+    ) -> None:
+        """Queue a notice. Call it in the transaction that changes the incident, so a notice
+        is never lost to quiet hours or a mail failure and never queued for a change that
+        was rolled back."""
+        with self._store.transaction() as conn:
+            conn.execute(
+                "INSERT INTO monitoring_notice (check_id, incident_id, kind, severity, status,"
+                " summary_en, summary_nl, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    check_id,
+                    incident_id,
+                    kind,
+                    severity,
+                    obs.status.value,
+                    obs.summary_en,
+                    obs.summary_nl,
+                    ts(at),
+                ),
+            )
+
+    def pending_notices(self, check_id: str | None = None) -> list[Notice]:
+        """Notices not sent yet, oldest first (claimed ones included)."""
+        where = "" if check_id is None else " AND check_id = ?"
+        with self._store.reading() as conn:
+            rows = conn.execute(
+                f"SELECT {_NOTICE_COLUMNS} FROM monitoring_notice"  # noqa: S608
+                f" WHERE sent_at IS NULL{where} ORDER BY id",
+                () if check_id is None else (check_id,),
+            ).fetchall()
+        return [_notice(r) for r in rows]
+
+    def claim_notices(self, ids: list[int], at: datetime, stale_after: timedelta) -> list[int]:
+        """Take notices for sending. Only notices that are unsent and not claimed by someone
+        else (or claimed longer ago than ``stale_after``) are taken; the rest of the ids are
+        left out of the answer, so two senders never mail the same notice."""
+        taken = []
+        with self._store.transaction() as conn:
+            for notice_id in ids:
+                cursor = conn.execute(
+                    "UPDATE monitoring_notice SET claimed_at = ? WHERE id = ? AND sent_at IS NULL"
+                    " AND (claimed_at IS NULL OR claimed_at < ?)",
+                    (ts(at), notice_id, ts(at - stale_after)),
+                )
+                if cursor.rowcount:
+                    taken.append(notice_id)
+        return taken
+
+    def finish_notices(self, ids: list[int], at: datetime, *, sent: bool) -> None:
+        """Mark claimed notices as sent, or give the claim back so the next run retries.
+        This touches the notice rows only, never the state of a check or an incident."""
+        with self._store.transaction() as conn:
+            for notice_id in ids:
+                if sent:
+                    conn.execute(
+                        "UPDATE monitoring_notice SET sent_at = ? WHERE id = ? AND sent_at IS NULL",
+                        (ts(at), notice_id),
+                    )
+                else:
+                    conn.execute(
+                        "UPDATE monitoring_notice SET claimed_at = NULL WHERE id = ?"
+                        " AND sent_at IS NULL",
+                        (notice_id,),
+                    )
+
+    def prune_notices(self, before: datetime) -> int:
+        with self._store.transaction() as conn:
+            cursor = conn.execute(
+                "DELETE FROM monitoring_notice WHERE sent_at IS NOT NULL AND sent_at < ?",
+                (ts(before),),
+            )
+            return int(cursor.rowcount)
