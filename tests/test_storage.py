@@ -10,8 +10,8 @@ from pathlib import Path
 
 import pytest
 
-from led.common.paths import InsecurePathError
-from led.common.storage import (
+from mvd.core.paths import InsecurePathError
+from mvd.core.storage import (
     Migration,
     Schema,
     SchemaMismatchError,
@@ -84,7 +84,7 @@ def test_migrations_run_in_order_and_exactly_once(tmp_path: Path) -> None:
         assert store.versions()["demo"] == 2
         with store.reading() as conn:
             rows = conn.execute(
-                "SELECT version, migration_name FROM led_schema WHERE schema_name = 'demo' "
+                "SELECT version, migration_name FROM mvd_schema WHERE schema_name = 'demo' "
                 "ORDER BY version"
             ).fetchall()
             columns = [r[1] for r in conn.execute("PRAGMA table_info(items)")]
@@ -164,7 +164,7 @@ def test_snapshot_records_a_marker_and_copies_the_store(tmp_path: Path) -> None:
     copy = sqlite3.connect(info.path)
     try:
         assert copy.execute("SELECT name FROM items").fetchall() == [("example-host",)]
-        assert copy.execute("SELECT marker FROM led_snapshot_marker").fetchall() == [
+        assert copy.execute("SELECT marker FROM mvd_snapshot_marker").fetchall() == [
             ("backup-0001",)
         ]
     finally:
@@ -203,12 +203,12 @@ def test_a_failed_snapshot_can_be_retried_with_the_same_marker(
             store.snapshot("backup-0002", tmp_path / "bundle" / "again.db")
         with store.reading() as conn:
             rows = conn.execute(
-                "SELECT marker, completed_at IS NOT NULL FROM led_snapshot_marker"
+                "SELECT marker, completed_at IS NOT NULL FROM mvd_snapshot_marker"
             ).fetchall()
     assert rows == [("backup-0002", 1)]
     copy = sqlite3.connect(target)
     try:
-        assert copy.execute("SELECT marker FROM led_snapshot_marker").fetchall() == [
+        assert copy.execute("SELECT marker FROM mvd_snapshot_marker").fetchall() == [
             ("backup-0002",)
         ]
     finally:
@@ -237,7 +237,7 @@ def test_concurrent_openers_migrate_a_store_exactly_once(tmp_path: Path) -> None
     assert errors == []
     with Store(path, schemas) as store, store.reading() as conn:
         rows = conn.execute(
-            "SELECT version FROM led_schema WHERE schema_name = 'demo' ORDER BY version"
+            "SELECT version FROM mvd_schema WHERE schema_name = 'demo' ORDER BY version"
         ).fetchall()
         columns = [r[1] for r in conn.execute("PRAGMA table_info(items)")]
     assert rows == [(1,), (2,)]

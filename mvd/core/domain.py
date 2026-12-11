@@ -1,0 +1,69 @@
+"""The domain contract: what every domain hands to the app.
+
+A domain is a sub-package of ``mvd`` that exposes one ``DOMAIN`` object. The
+assembly (``mvd.app``) collects them, registers their actions, role templates
+and database schemas, mounts their routers under ``/api/<name>`` and builds
+the menu from their navigation entries. A domain never imports another
+domain; it talks to the rest through ``core`` (actions, events, the store).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from enum import StrEnum
+from typing import TYPE_CHECKING
+
+from fastapi import APIRouter
+
+from mvd.core.actions import Action
+from mvd.core.permissions import RoleTemplate
+from mvd.core.storage import Schema
+
+if TYPE_CHECKING:
+    from mvd.core.context import Core
+
+
+class Status(StrEnum):
+    OK = "ok"
+    WARNING = "warning"
+    DOWN = "down"
+
+
+@dataclass(frozen=True)
+class Health:
+    """The one status shape every domain (and later every machine) reports."""
+
+    status: Status
+    reason: str = ""
+    time: str = field(default_factory=lambda: datetime.now(UTC).isoformat(timespec="seconds"))
+
+    def to_json(self) -> dict[str, str]:
+        return {"status": self.status.value, "reason": self.reason, "time": self.time}
+
+
+@dataclass(frozen=True)
+class NavItem:
+    """One menu entry. ``label`` is an i18n key, ``icon`` a design-system icon name,
+    ``action`` the read action a principal needs to see it."""
+
+    path: str
+    label: str
+    icon: str
+    action: str
+
+
+@dataclass(frozen=True)
+class Domain:
+    name: str
+    label: str
+    icon: str
+    actions: Sequence[Action] = ()
+    roles: Sequence[RoleTemplate] = ()
+    schemas: Sequence[Schema] = ()
+    nav: Sequence[NavItem] = ()
+    router: Callable[[Core], APIRouter] | None = None
+    health: Callable[[Core], Health] | None = None
+    # Lower numbers come first in the menu.
+    order: int = 100

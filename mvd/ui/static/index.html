@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MegaVibe Dashboard</title>
+<link rel="stylesheet" href="/static/ds/css/tokens.css">
+<link rel="stylesheet" href="/static/ds/css/base.css">
+<link rel="stylesheet" href="/static/ds/css/semantic.css">
+<link rel="stylesheet" href="/static/app.css">
+<script type="module" src="/static/app.js"></script>
+</head>
+<body class="ds-shell ds-domain-shell">
+<a class="ds-skip" href="#main" data-i18n="shell.skip">Skip to content</a>
+<header class="ds-top">
+  <a class="ds-brand" href="#/reception"><span class="mvd-brand-name">MVD</span></a>
+  <span class="mvd-spacer"></span>
+  <button class="ds-bell mvd-concierge-open" type="button" aria-controls="concierge" aria-expanded="false" data-i18n-aria-label="concierge.open" aria-label="Open the Concierge" data-icon="concierge-bell"></button>
+  <button class="ds-theme" type="button" aria-label="Switch between system, light and dark theme" data-i18n-aria-label="shell.theme.label"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false"><circle cx="10" cy="10" r="7" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10 3a7 7 0 0 1 0 14z" fill="currentColor"/></svg></button>
+</header>
+<div id="route-status" class="ds-visually-hidden" role="status" aria-live="polite" aria-atomic="true"></div>
+<div class="ds-frame mvd-frame">
+  <nav class="ds-domains" aria-label="Domains" data-i18n-aria-label="shell.domains"></nav>
+  <main class="ds-main" id="main" tabindex="-1"></main>
+  <aside class="mvd-concierge" id="concierge" aria-labelledby="concierge-title">
+    <div class="mvd-concierge__head">
+      <h2 id="concierge-title" data-i18n="concierge.title">Concierge</h2>
+      <button class="ds-btn mvd-concierge-close" type="button" data-i18n="concierge.close">Close the Concierge</button>
+    </div>
+    <ol class="mvd-concierge__log" aria-live="polite"></ol>
+    <form class="mvd-concierge__form">
+      <label class="ds-visually-hidden" for="concierge-text" data-i18n="concierge.placeholder">Ask the Concierge</label>
+      <textarea class="ds-textarea" id="concierge-text" name="text" rows="2" maxlength="4000" required></textarea>
+      <button class="ds-btn ds-btn--primary" type="submit" data-i18n="concierge.send">Send</button>
+    </form>
+  </aside>
+</div>
+</body>
+</html>

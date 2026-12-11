@@ -9,9 +9,9 @@ from pathlib import Path
 
 import pytest
 
-from led.common import audit
-from led.common.audit import AuditChain, Checkpoint, verify_file
-from led.common.storage import Store
+from mvd.core import audit
+from mvd.core.audit import AuditChain, Checkpoint, verify_file
+from mvd.core.storage import Store
 
 
 @pytest.fixture

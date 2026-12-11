@@ -1,8 +1,9 @@
-"""Module boundaries: a top-level package may import only ``led.common`` and itself.
+"""Module boundaries: a top-level package may import only ``mvd.core`` and itself.
 
-Files directly under ``led/`` (the command, ``__main__``) may import
-``led.common`` and ``led`` itself only. ``led.common`` may import nothing but
-itself. The test reads the syntax tree of every ``.py`` file under ``led/``,
+Files directly under ``mvd/`` (the command, ``__main__``) may import
+``mvd.core``, ``mvd.app`` and ``mvd`` itself only; ``mvd.app``, the assembly,
+may import every domain. ``mvd.core`` may import nothing but
+itself. The test reads the syntax tree of every ``.py`` file under ``mvd/``,
 so a lazy import inside a function is caught as well, and so is
 ``importlib.import_module`` or ``__import__`` with a literal name.
 """
@@ -14,19 +15,22 @@ from pathlib import Path
 
 import pytest
 
-LED = Path(__file__).resolve().parent.parent / "led"
-ROOT = "led"
-SHARED = "common"
+MVD = Path(__file__).resolve().parent.parent / "mvd"
+ROOT = "mvd"
+SHARED = "core"
 EXPECTED_PACKAGES = {
-    "gateway",
-    "estate",
-    "reception",
+    "core",
+    "ui",
     "concierge",
-    "collector",
-    "operator",
-    "common",
-    "design",
+    "communication",
+    "docs",
+    "security",
+    "monitoring",
+    "system",
+    "ai",
 }
+# Files directly under mvd/ that may import every domain: the assembly of the app.
+ASSEMBLY = {"app"}
 
 
 def _module_name(root: Path, file: Path) -> list[str]:
@@ -35,7 +39,7 @@ def _module_name(root: Path, file: Path) -> list[str]:
 
 
 def _owner(root: Path, file: Path) -> str | None:
-    """The top-level package a file belongs to; None for files directly under led/."""
+    """The top-level package a file belongs to; None for files directly under mvd/."""
     relative = file.relative_to(root)
     return relative.parts[0] if len(relative.parts) > 1 else None
 
@@ -54,7 +58,7 @@ def _imported(tree: ast.AST, module: list[str], is_package: bool) -> list[tuple[
             else:
                 name = node.module or ""
             if name == ROOT:
-                # "from led import gateway" reaches into led.gateway
+                # "from mvd import monitoring" reaches into mvd.monitoring
                 found += [(node.lineno, f"{ROOT}.{alias.name}") for alias in node.names]
             else:
                 found.append((node.lineno, name))
@@ -88,9 +92,11 @@ def boundary_violations(root: Path) -> list[str]:
                 continue  # standard library or a third-party package
             target = parts[1] if len(parts) > 1 else None
             if target is None or (target.startswith("__") and target != "__main__"):
-                continue  # the root package itself, such as led.__version__
-            if owner is None:
-                allowed = target in (SHARED, "__main__", "cli")
+                continue  # the root package itself, such as mvd.__version__
+            if owner is None and module[-1] in ASSEMBLY:
+                allowed = True
+            elif owner is None:
+                allowed = target in (SHARED, "__main__", "cli", *ASSEMBLY)
             elif owner == SHARED:
                 allowed = target == SHARED
             else:
@@ -101,16 +107,16 @@ def boundary_violations(root: Path) -> list[str]:
 
 
 def test_the_layout_has_the_packages_of_the_design() -> None:
-    packages = {p.parent.name for p in LED.glob("*/__init__.py")}
+    packages = {p.parent.name for p in MVD.glob("*/__init__.py")}
     assert packages == EXPECTED_PACKAGES
 
 
 def test_no_import_crosses_a_module_boundary() -> None:
-    assert boundary_violations(LED) == []
+    assert boundary_violations(MVD) == []
 
 
 def _tree(tmp_path: Path, files: dict[str, str]) -> Path:
-    root = tmp_path / "led"
+    root = tmp_path / "mvd"
     for name, text in files.items():
         path = root / name
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -121,17 +127,17 @@ def _tree(tmp_path: Path, files: dict[str, str]) -> Path:
 @pytest.mark.parametrize(
     "source",
     [
-        "import led.vault\n",
-        "import led.vault.store as store\n",
-        "from led.vault import store\n",
-        "from led import vault\n",
-        "from led import common, vault\n",
-        "from ...vault import store\n",
-        "from ... import vault\n",
-        "def later():\n    from led.vault.store import key\n",
-        "import importlib\nimportlib.import_module('led.vault')\n",
-        "__import__('led.vault.store')\n",
-        "import importlib\nname = 'led.' + 'vault'\nimportlib.import_module(name)\n",
+        "import mvd.security\n",
+        "import mvd.security.store as store\n",
+        "from mvd.security import store\n",
+        "from mvd import security\n",
+        "from mvd import core, security\n",
+        "from ...security import store\n",
+        "from ... import security\n",
+        "def later():\n    from mvd.security.store import key\n",
+        "import importlib\nimportlib.import_module('mvd.security')\n",
+        "__import__('mvd.security.store')\n",
+        "import importlib\nname = 'mvd.' + 'security'\nimportlib.import_module(name)\n",
     ],
 )
 def test_an_import_across_a_boundary_fails(tmp_path: Path, source: str) -> None:
@@ -139,11 +145,11 @@ def test_an_import_across_a_boundary_fails(tmp_path: Path, source: str) -> None:
         tmp_path,
         {
             "__init__.py": "",
-            "gateway/__init__.py": "",
-            "gateway/web/__init__.py": "",
-            "gateway/web/page.py": source,
-            "vault/__init__.py": "",
-            "vault/store.py": "",
+            "monitoring/__init__.py": "",
+            "monitoring/web/__init__.py": "",
+            "monitoring/web/page.py": source,
+            "security/__init__.py": "",
+            "security/store.py": "",
         },
     )
     violations = boundary_violations(root)
@@ -151,10 +157,10 @@ def test_an_import_across_a_boundary_fails(tmp_path: Path, source: str) -> None:
     assert "page.py" in violations[0]
 
 
-def test_common_may_not_import_any_other_package(tmp_path: Path) -> None:
+def test_core_may_not_import_any_other_package(tmp_path: Path) -> None:
     root = _tree(
         tmp_path,
-        {"common/__init__.py": "", "common/x.py": "from led.gateway import app\n"},
+        {"core/__init__.py": "", "core/x.py": "from mvd.monitoring import app\n"},
     )
     assert len(boundary_violations(root)) == 1
 
@@ -163,23 +169,23 @@ def test_common_may_not_import_any_other_package(tmp_path: Path) -> None:
     "source",
     [
         "import json\nimport sqlite3\n",
-        "from led.common import audit\n",
-        "from led.common.storage import Store\n",
-        "from led.gateway import web\n",
+        "from mvd.core import audit\n",
+        "from mvd.core.storage import Store\n",
+        "from mvd.monitoring import web\n",
         "from . import web\n",
         "from .web import page\n",
-        "from ..common import i18n\n",
+        "from ..core import i18n\n",
     ],
 )
-def test_imports_of_common_and_the_own_package_pass(tmp_path: Path, source: str) -> None:
+def test_imports_of_core_and_the_own_package_pass(tmp_path: Path, source: str) -> None:
     root = _tree(
         tmp_path,
         {
             "__init__.py": "",
-            "common/__init__.py": "",
-            "gateway/__init__.py": "",
-            "gateway/web/__init__.py": "",
-            "gateway/app.py": source,
+            "core/__init__.py": "",
+            "monitoring/__init__.py": "",
+            "monitoring/web/__init__.py": "",
+            "monitoring/app.py": source,
         },
     )
     assert boundary_violations(root) == []
