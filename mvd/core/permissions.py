@@ -95,6 +95,22 @@ def _covers(pattern: str, name: str, risk: Risk) -> bool:
     return pattern_matches(pattern, name)
 
 
+def _is_wildcard(pattern: str) -> bool:
+    return pattern in SPECIAL or pattern.endswith(".*")
+
+
+def _within(inner: str, outer: str) -> bool:
+    """Whether every action ``inner`` can ever cover is also covered by ``outer``."""
+    if inner == outer or outer == "*":
+        return True
+    if outer == "*.read":
+        return False  # only "*.read" itself (handled above); exact names go through allowed()
+    if outer.endswith(".*"):
+        prefix = outer[:-1]
+        return inner.startswith(prefix) and inner != "*.read"
+    return False
+
+
 def _scope_covers(grant_scope: str | None, scope: str | None) -> bool:
     if grant_scope is None:
         return True
@@ -153,11 +169,9 @@ class Permissions:
             if by.id == principal.id:
                 raise GrantError("nobody grants rights to themselves")
             patterns = self._roles[role].patterns if role is not None else (pattern or "",)
-            for action in self._actions:
-                if any(_covers(p, action.name, action.risk) for p in patterns) and not self.allowed(
-                    by, action.name, scope
-                ):
-                    raise GrantError(f"you cannot grant what you do not hold: {action.name}")
+            for p in patterns:
+                if not self.holds(by, p, scope):
+                    raise GrantError(f"you cannot grant what you do not hold: {p}")
         grant = Grant("g_" + secrets.token_hex(8), principal.id, role, pattern, scope)
         with self._store.transaction() as conn:
             conn.execute(
@@ -171,10 +185,32 @@ class Permissions:
         with self._store.transaction() as conn:
             return conn.execute("DELETE FROM grant_entry WHERE id = ?", (grant_id,)).rowcount > 0
 
+    def holds(self, holder: Principal, pattern: str, scope: str | None) -> bool:
+        """Whether ``holder`` may hand ``pattern`` on, for objects under ``scope``.
+
+        An exact action name needs that action at that scope. A wildcard needs a
+        wildcard of the holder that contains it, so a delegated wildcard can never
+        grow past what the holder has when new actions are registered later.
+        Role templates are defined in code; changing one is a reviewed change.
+        """
+        if not holder.active or holder.restriction is not None:
+            # A restricted token acts, it does not delegate.
+            return False
+        if not _is_wildcard(pattern):
+            return pattern in self._actions and self.allowed(holder, pattern, scope)
+        return any(
+            _scope_covers(grant.scope, scope)
+            and any(_within(pattern, q) for q in self._patterns(grant))
+            for grant in self.grants(holder)
+        )
+
     def covers_all(self, holder: Principal, other: Principal) -> bool:
-        """Whether ``holder`` may do everything ``other`` may (unscoped view)."""
-        mine = set(self.allowed_actions(holder))
-        return set(self.allowed_actions(other)) <= mine
+        """Whether ``holder`` holds every grant of ``other``, pattern and scope alike."""
+        return all(
+            self.holds(holder, p, grant.scope)
+            for grant in self.grants(other)
+            for p in self._patterns(grant)
+        )
 
     def grants(self, principal: Principal) -> list[Grant]:
         with self._store.reading() as conn:
@@ -195,6 +231,12 @@ class Permissions:
             registered = self._actions.get(action)
         except UnknownActionError:
             return False
+        limit = principal.restriction
+        if limit is not None and not (
+            any(_covers(p, registered.name, registered.risk) for p in limit.patterns)
+            and _scope_covers(limit.scope, scope)
+        ):
+            return False
         for grant in self.grants(principal):
             if not _scope_covers(grant.scope, scope):
                 continue
@@ -213,4 +255,10 @@ class Permissions:
         if not principal.active:
             return []
         patterns = [p for g in self.grants(principal) for p in self._patterns(g)]
-        return [a.name for a in self._actions if any(_covers(p, a.name, a.risk) for p in patterns)]
+        limit = principal.restriction
+        return [
+            a.name
+            for a in self._actions
+            if any(_covers(p, a.name, a.risk) for p in patterns)
+            and (limit is None or any(_covers(p, a.name, a.risk) for p in limit.patterns))
+        ]

@@ -9,8 +9,9 @@ import pytest
 from fastapi.testclient import TestClient
 
 from mvd.app import DOMAINS, build_core, create_app
+from mvd.core.audit import Entry
 from mvd.core.context import Core
-from mvd.core.identity import Kind
+from mvd.core.identity import Kind, Restriction
 
 
 @pytest.fixture
@@ -100,8 +101,62 @@ def test_tokens_and_grants_need_an_explicit_risky_grant(core: Core, client: Test
     issued = client.post(url, json={"label": "x"}, headers=_auth(owner))
     assert issued.status_code == 201
     assert core.identities.authenticate(issued.json()["token"]) == target
-    outcomes = [e.outcome for e in core.audit.entries() if e.action == "core.token.issue"]
-    assert outcomes[-2:] == ["started", "ok"]
+    last = [e for e in core.audit.entries() if e.action == "core.token.issue"][-1]
+    assert last.outcome == "ok"
+    assert f"token={issued.json()['id']}" in last.target
+
+
+def test_a_scoped_issuer_cannot_mint_a_wider_token(core: Core, client: TestClient) -> None:
+    # The issuer may manage one object; the agent has the same action on every object.
+    issuer = _token(
+        core, "issuer", *RISKY, {"pattern": "core.principal.manage", "scope": "principal:x"}
+    )
+    agent = core.identities.add("agent-w", Kind.AGENT)
+    core.permissions.grant(agent, by=agent, pattern="core.principal.manage", bootstrap=True)
+    url = f"/api/core/principals/{agent.id}/tokens"
+    assert client.post(url, json={"label": "x"}, headers=_auth(issuer)).status_code == 403
+
+
+def test_a_restricted_token_does_only_what_it_says(core: Core, client: TestClient) -> None:
+    who = core.identities.add("agent-n", Kind.AGENT)
+    core.permissions.grant(who, by=who, role="admin", bootstrap=True)
+    restriction = Restriction(("core.principal.read",), None)
+    _, token = core.identities.issue_token(who.id, "narrow", restriction=restriction)
+    assert client.get("/api/core/principals", headers=_auth(token)).status_code == 200
+    created = client.post(
+        "/api/core/principals", json={"name": "x-1", "kind": "agent"}, headers=_auth(token)
+    )
+    assert created.status_code == 403
+    assert client.get("/api/core/audit", headers=_auth(token)).status_code == 403
+
+
+def test_a_failed_write_leaves_no_change_without_audit(core: Core, client: TestClient) -> None:
+    admin = _token(core, "admin", {"role": "admin"})
+    original = core.audit.append
+
+    def broken(actor: str, action: str, target: str, outcome: str) -> Entry:
+        if outcome == "ok":
+            raise RuntimeError("audit disk full")
+        return original(actor, action, target, outcome)
+
+    core.audit.append = broken  # type: ignore[method-assign]
+    with pytest.raises(RuntimeError):
+        client.post(
+            "/api/core/principals", json={"name": "ghost", "kind": "agent"}, headers=_auth(admin)
+        )
+    core.audit.append = original  # type: ignore[method-assign]
+    assert core.identities.by_name("ghost") is None
+    assert core.audit.entries()[-1].outcome == "failed"
+
+
+def test_failed_sign_ins_and_denied_reads_are_audited(core: Core, client: TestClient) -> None:
+    client.get("/api/core/me", headers=_auth("mvd_wrong"))
+    last = core.audit.entries()[-1]
+    assert (last.actor, last.outcome, last.target) == ("anonymous", "denied", "bearer")
+    nobody = _token(core, "nobody")
+    client.get("/api/core/audit", headers=_auth(nobody))
+    last = core.audit.entries()[-1]
+    assert (last.action, last.outcome) == ("core.audit.read", "denied")
 
 
 def test_nobody_grants_themselves_or_more_than_they_hold(core: Core, client: TestClient) -> None:

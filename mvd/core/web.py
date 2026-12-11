@@ -8,6 +8,8 @@ for people arrive in their own change and resolve to the same
 
 from __future__ import annotations
 
+import threading
+import time
 from collections.abc import Callable
 from typing import Annotated, Any, TypeVar
 
@@ -23,13 +25,47 @@ from mvd.core.identity import (
     IdentityError,
     Kind,
     Principal,
+    Restriction,
 )
-from mvd.core.permissions import Grant, GrantError
+from mvd.core.permissions import Grant, GrantError, valid_scope
 
 
 def core_of(request: Request) -> Core:
     core: Core = request.app.state.core
     return core
+
+
+# Failed sign-ins are audited, but at most this many per minute, so that
+# anonymous callers cannot grow the audit chain without bound.
+FAILED_AUTH_AUDIT_PER_MINUTE = 30
+
+
+class _FailedAuthBudget:
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._minute = 0
+        self._count = 0
+
+    def take(self) -> int:
+        """The number of this failure within the current minute."""
+        minute = int(time.time() // 60)
+        with self._lock:
+            if minute != self._minute:
+                self._minute, self._count = minute, 0
+            self._count += 1
+            return self._count
+
+
+_failed_auth = _FailedAuthBudget()
+
+
+def audit_failed_auth(core: Core, how: str) -> None:
+    """Record a refused sign-in without anything of the credential."""
+    count = _failed_auth.take()
+    if count <= FAILED_AUTH_AUDIT_PER_MINUTE:
+        core.audit.append("anonymous", "core.session.start", how, "denied")
+    elif count == FAILED_AUTH_AUDIT_PER_MINUTE + 1:
+        core.audit.append("anonymous", "core.session.start", how, "throttled")
 
 
 def caller(request: Request) -> Principal:
@@ -40,6 +76,7 @@ def caller(request: Request) -> Principal:
     if scheme.lower() == "bearer" and token:
         principal = core_of(request).identities.authenticate(token.strip())
     if principal is None:
+        audit_failed_auth(core_of(request), "bearer" if header else "none")
         raise HTTPException(
             status.HTTP_401_UNAUTHORIZED, "sign-in required", {"WWW-Authenticate": "Bearer"}
         )
@@ -60,10 +97,13 @@ def perform(
     run: Callable[[], T],
     scope: str | None = None,
     detail: str = "",
+    outcome_detail: Callable[[T], str] | None = None,
 ) -> T:
     """:meth:`Core.perform` with a refusal turned into HTTP 403."""
     try:
-        return core.perform(who, action, run, scope=scope, detail=detail)
+        return core.perform(
+            who, action, run, scope=scope, detail=detail, outcome_detail=outcome_detail
+        )
     except Forbidden:
         raise HTTPException(status.HTTP_403_FORBIDDEN, f"not allowed: {action}") from None
 
@@ -81,6 +121,7 @@ ACTIONS = (
     Action("core.token.revoke", Risk.WRITE, "action.core.token.revoke"),
     Action("core.grant.manage", Risk.RISKY, "action.core.grant.manage"),
     Action("core.audit.read", Risk.READ, "action.core.audit.read"),
+    Action("core.session.start", Risk.WRITE, "action.core.session.start"),
 )
 # The risky actions are never covered by a wildcard; the first administrator
 # gets them by name (``mvd init``).
@@ -99,6 +140,9 @@ class Activity(BaseModel):
 class NewToken(BaseModel):
     label: str = Field(min_length=1, max_length=100)
     days: int = Field(default=DEFAULT_TOKEN_DAYS, ge=1, le=MAX_TOKEN_DAYS)
+    # Optional narrowing: the token may only do these actions, under this scope.
+    patterns: list[str] | None = Field(default=None, max_length=50)
+    scope: str | None = None
 
 
 class NewGrant(BaseModel):
@@ -209,8 +253,15 @@ def router(core: Core) -> APIRouter:
                     "a token can only be issued for yourself "
                     "or for an agent with no more rights than you",
                 )
+            restriction = None
+            if body.patterns is not None:
+                if body.scope is not None and not valid_scope(body.scope):
+                    raise HTTPException(status.HTTP_400_BAD_REQUEST, "invalid scope")
+                restriction = Restriction(tuple(body.patterns), body.scope)
             try:
-                return core.identities.issue_token(target.id, body.label, body.days)
+                return core.identities.issue_token(
+                    target.id, body.label, body.days, restriction=restriction
+                )
             except IdentityError as exc:
                 raise bad_request(exc) from None
 
@@ -220,7 +271,9 @@ def router(core: Core) -> APIRouter:
             "core.token.issue",
             run,
             scope=f"principal:{principal_id}",
-            detail=f"label={body.label} days={body.days}",
+            detail=f"label={body.label} days={body.days} patterns={body.patterns} "
+            f"scope={body.scope}",
+            outcome_detail=lambda r: f"token={r[0]}",
         )
         return {"id": token_id, "token": token}
 
@@ -277,6 +330,7 @@ def router(core: Core) -> APIRouter:
             run,
             scope=f"principal:{principal_id}",
             detail=f"role={body.role} pattern={body.pattern} scope={body.scope}",
+            outcome_detail=lambda g: f"grant={g.id}",
         )
         return grant.__dict__
 

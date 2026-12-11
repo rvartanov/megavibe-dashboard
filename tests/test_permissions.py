@@ -132,3 +132,18 @@ def test_revoke(env: tuple[Permissions, Identities]) -> None:
     grant = perms.grant(who, by=who, bootstrap=True, role="viewer")
     perms.revoke(grant.id)
     assert not perms.allowed(who, "monitoring.incident.read")
+
+
+def test_a_delegated_wildcard_needs_the_wildcard_itself(
+    env: tuple[Permissions, Identities],
+) -> None:
+    perms, ids = env
+    boss, other = _who(ids, "boss"), _who(ids, "other")
+    # Holding every current incident action one by one is not holding "incident.*".
+    for name in ("monitoring.incident.read", "monitoring.incident.close"):
+        perms.grant(boss, by=boss, bootstrap=True, pattern=name)
+    with pytest.raises(GrantError, match="do not hold"):
+        perms.grant(other, by=boss, pattern="monitoring.incident.*")
+    perms.grant(boss, by=boss, bootstrap=True, pattern="monitoring.*")
+    perms.grant(other, by=boss, pattern="monitoring.incident.*")
+    assert perms.allowed(other, "monitoring.incident.close")

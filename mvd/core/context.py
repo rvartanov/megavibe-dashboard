@@ -13,7 +13,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import TypeVar
 
-from mvd.core.actions import ActionRegistry, Risk
+from mvd.core.actions import ActionRegistry
 from mvd.core.audit import AuditChain
 from mvd.core.domain import Domain
 from mvd.core.events import EventBus
@@ -51,30 +51,32 @@ class Core:
         *,
         scope: str | None = None,
         detail: str = "",
+        outcome_detail: Callable[[T], str] | None = None,
     ) -> T:
         """Check, run and audit one action. Raises :class:`Forbidden` when refused.
 
-        ``detail`` says what exactly was done (a role, a token id) and goes into
-        the audit target. A ``risky`` action is recorded as ``started`` before
-        it runs, so a crash between the action and its outcome still leaves a
-        trace.
+        ``detail`` says what was asked (a role, a label) and ``outcome_detail``
+        what came of it (the new id); both go into the audit target. Write and
+        risky actions run inside one store transaction together with their
+        audit entry. Refusals are always recorded, also for reads.
         """
         registered = self.actions.get(action)
         target = scope or registered.domain
         if detail:
             target = f"{target} {detail}"
         if not self.permissions.allowed(principal, action, scope):
-            if registered.audited:
-                self.audit.append(principal.actor, action, target, "denied")
+            # Every refusal is recorded, reads included.
+            self.audit.append(principal.actor, action, target, "denied")
             raise Forbidden(action, scope)
-        if registered.risk is Risk.RISKY:
-            self.audit.append(principal.actor, action, target, "started")
+        if not registered.audited:
+            return run()
         try:
-            result = run()
+            # The action and its audit entry commit together or not at all.
+            with self.store.atomic():
+                result = run()
+                extra = outcome_detail(result) if outcome_detail else ""
+                self.audit.append(principal.actor, action, f"{target} {extra}".strip(), "ok")
         except Exception:
-            if registered.audited:
-                self.audit.append(principal.actor, action, target, "failed")
+            self.audit.append(principal.actor, action, target, "failed")
             raise
-        if registered.audited:
-            self.audit.append(principal.actor, action, target, "ok")
         return result

@@ -82,16 +82,21 @@ def _init(args: argparse.Namespace, lang: str) -> int:
             return EXIT_PROBLEMS
         admin = core.identities.add(args.admin, Kind.PERSON)
         # The first administrator is the one grant nobody else could give.
-        core.permissions.grant(admin, by=admin, role="admin", bootstrap=True)
         # Risky actions are never in a template or wildcard: grant them by name.
-        for name in RISKY_ACTIONS:
+        grants = [core.permissions.grant(admin, by=admin, role="admin", bootstrap=True)]
+        grants += [
             core.permissions.grant(admin, by=admin, pattern=name, bootstrap=True)
+            for name in RISKY_ACTIONS
+        ]
         token_id, token = core.identities.issue_token(admin.id, "init")
-        core.audit.append(admin.actor, "core.principal.manage", f"principal:{admin.id}", "ok")
-        core.audit.append(
-            admin.actor, "core.grant.manage", f"principal:{admin.id} role=admin bootstrap", "ok"
-        )
-        core.audit.append(admin.actor, "core.token.issue", f"principal:{admin.id} {token_id}", "ok")
+        target = f"principal:{admin.id}"
+        core.audit.append(admin.actor, "core.principal.manage", f"{target} bootstrap", "ok")
+        for grant in grants:
+            what = f"role={grant.role}" if grant.role else f"pattern={grant.pattern}"
+            core.audit.append(
+                admin.actor, "core.grant.manage", f"{target} {what} grant={grant.id}", "ok"
+            )
+        core.audit.append(admin.actor, "core.token.issue", f"{target} token={token_id}", "ok")
         print(i18n.translate("cli.init.done", lang, name=admin.name))
         print(token)
     finally:

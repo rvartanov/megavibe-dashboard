@@ -176,6 +176,7 @@ class Store:
         ensure_private_dir(self.path.parent)
         ensure_private_file(self.path)
         self._lock = threading.RLock()
+        self._joinable = 0
         self._conn = _connect(self.path)
         try:
             self._migrate()
@@ -198,9 +199,34 @@ class Store:
     # -- transactions -----------------------------------------------------
 
     @contextmanager
+    def atomic(self) -> Iterator[sqlite3.Connection]:
+        """One write transaction that the transactions and reads inside it join.
+
+        Used by :meth:`Core.perform` so an action and its audit entry commit
+        together or not at all. Only the thread that opened it can join it.
+        """
+        with self._lock:
+            if self._conn.in_transaction:
+                raise StorageError("transactions do not nest")
+            self._conn.execute("BEGIN IMMEDIATE")
+            self._joinable += 1
+            try:
+                yield self._conn
+                self._conn.execute("COMMIT")
+            except BaseException:
+                if self._conn.in_transaction:
+                    self._conn.execute("ROLLBACK")
+                raise
+            finally:
+                self._joinable -= 1
+
+    @contextmanager
     def transaction(self) -> Iterator[sqlite3.Connection]:
         """A short write transaction (BEGIN IMMEDIATE), committed on success."""
         with self._lock:
+            if self._joinable:
+                yield self._conn  # part of the surrounding atomic()
+                return
             if self._conn.in_transaction:
                 raise StorageError("transactions do not nest")
             self._conn.execute("BEGIN IMMEDIATE")
@@ -216,6 +242,9 @@ class Store:
     def reading(self) -> Iterator[sqlite3.Connection]:
         """A read transaction that sees one consistent state."""
         with self._lock:
+            if self._joinable:
+                yield self._conn
+                return
             if self._conn.in_transaction:
                 raise StorageError("transactions do not nest")
             self._conn.execute("BEGIN")

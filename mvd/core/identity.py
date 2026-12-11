@@ -15,10 +15,11 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import re
 import secrets
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 
@@ -51,7 +52,9 @@ SCHEMA = Schema(
                     label       TEXT NOT NULL,
                     created_at  TEXT NOT NULL,
                     expires_at  TEXT,
-                    revoked_at  TEXT
+                    revoked_at  TEXT,
+                    patterns    TEXT,
+                    scope       TEXT
                 ) STRICT""",
             ),
         ),
@@ -65,11 +68,22 @@ class Kind(StrEnum):
 
 
 @dataclass(frozen=True)
+class Restriction:
+    """What one token may do, within its principal's rights: action patterns
+    and an optional scope. A token without a restriction acts as its principal."""
+
+    patterns: tuple[str, ...]
+    scope: str | None = None
+
+
+@dataclass(frozen=True)
 class Principal:
     id: str
     name: str
     kind: Kind
     active: bool
+    # Set when the principal acts through a restricted token.
+    restriction: Restriction | None = None
 
     @property
     def actor(self) -> str:
@@ -143,7 +157,11 @@ class Identities:
     # -- tokens -----------------------------------------------------------
 
     def issue_token(
-        self, principal_id: str, label: str, days: int = DEFAULT_TOKEN_DAYS
+        self,
+        principal_id: str,
+        label: str,
+        days: int = DEFAULT_TOKEN_DAYS,
+        restriction: Restriction | None = None,
     ) -> tuple[str, str]:
         """A new token for an active principal: ``(token_id, token)``.
 
@@ -156,7 +174,10 @@ class Identities:
             raise IdentityError("tokens are only issued to active principals")
         token = new_token()
         expires = datetime.now(UTC) + timedelta(days=days)
-        return self.import_token_hash(principal_id, token_hash(token), label, expires), token
+        token_id = self.import_token_hash(
+            principal_id, token_hash(token), label, expires, restriction=restriction
+        )
+        return token_id, token
 
     def import_token_hash(
         self,
@@ -165,11 +186,14 @@ class Identities:
         label: str,
         expires_at: datetime | None,
         revoked_at: datetime | None = None,
+        restriction: Restriction | None = None,
     ) -> str:
         """Store a token by its SHA-256 digest, keeping its expiry and revocation.
 
         Used by migrations (the hub stores the same digest), so an imported token
-        keeps exactly the life it had. Times must carry a time zone.
+        keeps exactly the life and reach it had: its expiry, revocation and, with
+        ``restriction``, the actions and scope it was limited to. Times must
+        carry a time zone.
         """
         if not re.fullmatch(r"[0-9a-f]{64}", digest):
             raise IdentityError("a token digest is 64 lowercase hex characters")
@@ -187,7 +211,7 @@ class Identities:
             with self._store.transaction() as conn:
                 conn.execute(
                     "INSERT INTO token (id, principal, hash, label, created_at, expires_at,"
-                    " revoked_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    " revoked_at, patterns, scope) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         token_id,
                         principal_id,
@@ -196,6 +220,8 @@ class Identities:
                         utc_now(),
                         iso(expires_at),
                         iso(revoked_at),
+                        json.dumps(list(restriction.patterns)) if restriction else None,
+                        restriction.scope if restriction else None,
                     ),
                 )
         except sqlite3.IntegrityError:
@@ -233,7 +259,8 @@ class Identities:
         digest = token_hash(token)
         with self._store.reading() as conn:
             row = conn.execute(
-                "SELECT p.id, p.name, p.kind, p.active, t.hash, t.expires_at, t.revoked_at"
+                "SELECT p.id, p.name, p.kind, p.active, t.hash, t.expires_at, t.revoked_at,"
+                " t.patterns, t.scope"
                 " FROM token t JOIN principal p ON p.id = t.principal WHERE t.hash = ?",
                 (digest,),
             ).fetchone()
@@ -251,4 +278,10 @@ class Identities:
             if when.tzinfo is None or when <= datetime.now(UTC):
                 return None
         principal = _row(row)
-        return principal if principal.active else None
+        if not principal.active:
+            return None
+        if row[7] is not None:
+            patterns = tuple(str(p) for p in json.loads(str(row[7])))
+            scope = str(row[8]) if row[8] is not None else None
+            principal = replace(principal, restriction=Restriction(patterns, scope))
+        return principal
