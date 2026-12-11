@@ -426,6 +426,77 @@ def test_a_trickled_answer_stops_at_the_total_deadline() -> None:
         assert "time limit" in obs.summary_en
 
 
+class TrickleHeaders(BaseHTTPRequestHandler):
+    """Sends the header block one byte every 0.2 s, each well inside any socket timeout."""
+
+    def do_GET(self) -> None:
+        try:
+            self.wfile.write(b"HTTP/1.1 200 OK\r\n")
+            for _ in range(200):
+                self.wfile.write(b"X")
+                self.wfile.flush()
+                time.sleep(0.2)
+        except OSError:
+            pass
+
+    def log_message(self, format: str, *args: object) -> None:
+        pass
+
+
+def test_trickled_headers_stop_at_the_total_deadline() -> None:
+    for url in _serve(TrickleHeaders):
+        started = time.monotonic()
+        obs = http.run(check("http", url=url, contains="never", timeout_seconds=1), T0)
+        assert time.monotonic() - started < 2.5
+        assert obs.status is Status.FAILED
+        assert "time limit" in obs.summary_en
+
+
+def test_a_trickled_tls_handshake_stops_at_the_total_deadline() -> None:
+    # A server that starts a TLS handshake record and then sends it a byte at a time.
+    server = socket.socket()
+    server.bind(("127.0.0.1", 0))
+    server.listen(1)
+    port = server.getsockname()[1]
+    stop = threading.Event()
+
+    def drip() -> None:
+        conn, _ = server.accept()
+        try:
+            # The header of a handshake record of 16 KiB, then its body one byte at a time.
+            conn.sendall(b"\x16\x03\x03\x40\x00")
+            while not stop.is_set():
+                conn.sendall(b"\x00")
+                time.sleep(0.2)
+        except OSError:
+            pass
+        finally:
+            conn.close()
+
+    threading.Thread(target=drip, daemon=True).start()
+    try:
+        started = time.monotonic()
+        obs = tls.run(check("tls", host="127.0.0.1", port=port, timeout_seconds=1), T0)
+        assert time.monotonic() - started < 2.5
+        assert obs.status is Status.FAILED
+    finally:
+        stop.set()
+        server.close()
+
+
+def test_the_watchdog_cuts_a_wrapped_socket_and_reports_the_deadline() -> None:
+    a, b = socket.socketpair()
+    try:
+        started = time.monotonic()
+        a.settimeout(5)
+        with pytest.raises(net.DeadlineExceeded), net.watchdog(a, net.Deadline(0.3)):
+            a.recv(1)
+        assert time.monotonic() - started < 2
+    finally:
+        a.close()
+        b.close()
+
+
 def test_a_trickled_registry_answer_is_unknown_at_the_deadline() -> None:
     for url in _serve(Trickle):
         started = time.monotonic()

@@ -20,7 +20,8 @@ import ssl
 import threading
 import time
 import urllib.parse
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -135,6 +136,41 @@ def connect(
     raise last or OSError("no address to connect to")
 
 
+@contextmanager
+def watchdog(sock: socket.socket, deadline: Deadline) -> Iterator[None]:
+    """Cut the connection when the deadline passes, whatever the socket is doing.
+
+    A socket timeout counts per operation, so a server that sends one byte just inside each
+    timeout (in the headers, or during a TLS handshake) could hold a check far past its
+    deadline. A timer shuts the socket down at the deadline; the error that follows becomes
+    :class:`DeadlineExceeded`.
+    """
+    fired = threading.Event()
+    # A duplicate of the descriptor: wrapping the socket in TLS detaches the original object,
+    # but a shutdown through any descriptor of the connection ends it for all of them.
+    handle = sock.dup()
+
+    def cut() -> None:
+        fired.set()
+        with suppress(OSError):
+            handle.shutdown(socket.SHUT_RDWR)
+
+    timer = threading.Timer(deadline.remaining(), cut)
+    timer.daemon = True
+    timer.start()
+    try:
+        yield
+    except (OSError, ssl.SSLError, http.client.HTTPException) as exc:
+        if fired.is_set():
+            raise DeadlineExceeded("the check took longer than its time limit") from None
+        raise exc
+    finally:
+        timer.cancel()
+        handle.close()
+    if fired.is_set():
+        raise DeadlineExceeded("the check took longer than its time limit")
+
+
 @dataclass
 class Response:
     status: int
@@ -165,6 +201,28 @@ def get(
     path = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
     sock = connect(host, port, deadline, public_only=public_only)
     try:
+        with watchdog(sock, deadline):
+            return _exchange(sock, host, port, path, secure, deadline, headers, max_bytes, context)
+    except TimeoutError as exc:
+        if isinstance(exc, DeadlineExceeded):
+            raise
+        raise DeadlineExceeded("the check took longer than its time limit") from None
+    finally:
+        sock.close()
+
+
+def _exchange(
+    sock: socket.socket,
+    host: str,
+    port: int,
+    path: str,
+    secure: bool,
+    deadline: Deadline,
+    headers: dict[str, str] | None,
+    max_bytes: int,
+    context: ssl.SSLContext | None,
+) -> Response:
+    try:
         sock.settimeout(deadline.remaining())
         if secure:
             sock = (context or ssl.create_default_context()).wrap_socket(sock, server_hostname=host)
@@ -191,10 +249,6 @@ def get(
             out.truncated = bool(response.read1(1))
         out.body = bytes(body)
         return out
-    except TimeoutError as exc:
-        if isinstance(exc, DeadlineExceeded):
-            raise
-        raise DeadlineExceeded("the check took longer than its time limit") from None
     finally:
         sock.close()
 

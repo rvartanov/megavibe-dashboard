@@ -54,9 +54,10 @@ def run(check: Check, now: datetime) -> Observation:
     try:
         sock = net.connect(host, port, deadline)
         try:
-            sock.settimeout(deadline.remaining())
-            with context.wrap_socket(sock, server_hostname=host) as tls:
-                cert = tls.getpeercert()
+            with net.watchdog(sock, deadline):
+                sock.settimeout(deadline.remaining())
+                with context.wrap_socket(sock, server_hostname=host) as tls:
+                    cert = tls.getpeercert()
         finally:
             sock.close()
     except ssl.SSLCertVerificationError as exc:
