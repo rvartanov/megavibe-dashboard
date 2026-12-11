@@ -1,56 +1,35 @@
-# Luxor: Estate Dashboard for Humans and AI (LED)
+# MegaVibe Dashboard (MVD)
 
-<img src="assets/hotel-luxor.png" width="240" alt="Hotel Luxor in groene pixelstijl, met een oranje bord, een robotconciërge, een dakschotel en een incheckterminal">
+**Eén dashboard voor het hele estate, voor mensen en AI-agents.** Een MegaVibe-project.
 
-**Een dashboard op je eigen infrastructuur voor het beheer van een AI-estate.** Een MegaVibe-project.
+MVD brengt communicatie tussen mensen en agents, de estate wiki, login en geheimen,
+monitoring, routes en machinediensten, en de AI-agents zelf samen in één app, met één login,
+één rechtenmodel en één uiterlijk. Het vervangt het Luxor Estate Dashboard (LED) en neemt de
+hub, de Secrets Service, Laddy en Argos op.
 
-LED brengt AI-diensten, agents, modellen, applicaties en de hardware waarop ze draaien bij elkaar. Begin met één machine of sluit een heel estate aan, lokaal en bij externe aanbieders. Zie eerst wat aandacht vraagt, daarna wat er draait, waarvan het afhankelijk is en waar je het beheert.
+[Read in English](README.md)
 
-[English](README.md)
+## Status
 
-## Eén product, één voordeur
+Vroege ontwikkeling. Er draait nog niets in productie; bestaande diensten draaien door vanaf
+hun eigen installatie tot MVD ze een voor een doorzichtig overneemt.
 
-Sinds 5 december 2026 is LED het ene product: Laddy the Caddy (routes), Secrets Service (kluis) en Simple A2A Hub (samenwerking tussen agents) zijn modules van LED, met één aanmelding, één API met tokens, één MCP-server en een Conciërge: een AI die het estate in de gaten houdt en helpt sturen. Sinds 11 december 2026 houdt elke module een eigen repo en sluit aan via een modulecontract (een manifest met naam, versie, UI, API, gezondheid en scopes); deze repo bevat het portaal, de Conciërge, het contract en de gedeelde code.
+## Domeinen
 
-**[Het ontwerp in het kort (Nederlands)](docs/ONTWERP.nl.md)** · [Volledig ontwerp (Engels)](docs/design/README.md)
-
-## Productstatus
-
-Ontwerprepo, nog geen installatiepakket of productie-uitrol. De eerste geplande prerelease is `v0.0.1-alpha.1`, zodra de zelfstandige alleen-lezen MVP te installeren en getest is. Deze repo bevat geen echte inventaris of configuratie van een estate.
-
-## Wat je ziet
-
-| Rubriek | Inhoud |
+| Domein | Vraag |
 |---|---|
-| Overzicht | Incidenten, verouderde metingen, vastgelopen taken en open goedkeuringen |
-| AI | Aanbieders, lokale modelruntimes, agents, taken, beschikbaarheid en gemeten verbruik |
-| Diensten en apps | Status, versie, toegang en afhankelijkheden, met links naar het juiste beheerscherm |
-| Hardware en netwerk | Hosts, accelerators, capaciteit, opslag en netwerkstatus |
-| Toegang en audit | Rechten van koppelingen, beheerhandelingen en status van geheimen zonder waarden |
+| Receptie | Wat heeft mij nodig, gaat er iets mis? |
+| Communicatie | Wie praat met wie, mens en agent? |
+| Documentatie | Hoe werkt het en wat is besloten? (de estate wiki) |
+| Beveiliging en toegang | Wie mag wat, wat staat open? |
+| Monitoring | Is alles gezond? |
+| Systeemdiensten | Wat draait er op elke machine en hoe bereik ik het? |
+| AI | Wie werkt voor mij, met welk model, tegen welke kosten? |
 
-## Los koppelen of als één pakket installeren
+- Besluit: [ADR 0001](docs/adr/0001-mvd-monorepo.nl.md)
+- Werkregels: [AGENTS.md](AGENTS.md)
+- Eerder LED-ontwerp (achtergrond): [docs/design](docs/design/README.md)
 
-Koppel bestaande diensten met alleen-lezen adapters. Of installeer één pakket waarin LED, Secrets Service, Laddy en Simple A2A Hub samen worden ingericht. In beide vormen gelden dezelfde adapters en veiligheidsgrenzen. Koppelingen staan standaard uit en voeren geen willekeurige scripts uit.
+## Licentie
 
-- [Architectuur en koppelingen](docs/ARCHITECTURE.nl.md) · [EN](docs/ARCHITECTURE.md)
-- [Roadmap en acceptatiechecks (EN/NL)](ROADMAP.md)
-- [Veiligheid en melden (EN/NL)](SECURITY.md)
-- [Fictieve voorbeeldmeting](examples/observation.json)
-- [MIT-licentie](LICENSE)
-
-## Ontwikkelen
-
-LED wordt beheerd met [uv](https://docs.astral.sh/uv/). Python 3.11 of nieuwer; de code staat in `led/`, de tests in `tests/`.
-
-```sh
-uv sync --locked              # LED en de ontwikkeltools installeren uit uv.lock
-uv run pytest                 # de tests
-uv run ruff check             # lint
-uv run ruff format --check    # opmaak
-uv run mypy                   # typecontrole (strikt voor het pakket led)
-uv run led --version
-```
-
-CI draait dezelfde controles bij elke pull request, op x86-64 en arm64 met Python 3.11 en 3.13, plus een controle dat `uv.lock` actueel is en een scan van de afhankelijkheden met pip-audit. Drie tests bewaken het ontwerp: een pakket mag alleen `led.common` en zichzelf importeren, elke tekst bestaat in het Engels en het Nederlands, en geen stylesheet of template buiten `led/design/` gebruikt een losse kleurwaarde.
-
-De eerste zelfstandige installatie beschrijft vereisten, configuratie, back-up en herstel. Plaats geen privé-URL's, geheimen, verbruiksexports, modellogs of apparaatgegevens in issues of pull requests.
+MIT, zie [LICENSE](LICENSE).
