@@ -41,6 +41,7 @@
   "cli.help.origin": "A public https address this server answers on, for passkeys. May be given more than once.",
   "cli.help.port": "Port to listen on.",
   "cli.help.serve": "Run the dashboard.",
+  "cli.help.trusted_proxy": "Address of the reverse proxy whose X-Forwarded-For is trusted (repeatable).",
   "cli.help.version": "Show the version of MVD and stop.",
   "cli.init.done": "Administrator {name} created. The token below is shown once:",
   "cli.init.exists": "This data directory already has people or agents; nothing changed.",

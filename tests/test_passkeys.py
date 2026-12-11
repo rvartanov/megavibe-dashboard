@@ -1052,3 +1052,16 @@ def test_a_sign_in_link_needs_a_same_origin_origin_header(core: Core, client: Te
     assert "set-cookie" not in client.post(url, json={"secret": secret}).headers
     # A refused request does not spend the link.
     assert client.post(url, json={"secret": secret}, headers={"Origin": MVD}).status_code == 200
+
+
+def test_a_valid_token_is_never_throttled_and_ipv6_counts_per_64() -> None:
+    from starlette.requests import Request as StarletteRequest
+
+    from mvd.core.web import client_key
+
+    def req(host: str) -> StarletteRequest:
+        return StarletteRequest({"type": "http", "client": (host, 1), "headers": []})
+
+    assert client_key(req("2001:db8:1:2::5")) == client_key(req("2001:db8:1:2:ffff::9"))
+    assert client_key(req("2001:db8:1:3::5")) != client_key(req("2001:db8:1:2::5"))
+    assert client_key(req("192.0.2.7")) == "192.0.2.7"

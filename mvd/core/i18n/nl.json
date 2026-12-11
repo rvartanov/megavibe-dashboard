@@ -41,6 +41,7 @@
   "cli.help.origin": "Een openbaar https-adres waarop deze server antwoordt, voor passkeys. Mag vaker worden opgegeven.",
   "cli.help.port": "Poort om op te luisteren.",
   "cli.help.serve": "Start het dashboard.",
+  "cli.help.trusted_proxy": "Adres van de reverse proxy waarvan X-Forwarded-For vertrouwd wordt (herhaalbaar).",
   "cli.help.version": "Toon de versie van MVD en stop.",
   "cli.init.done": "Beheerder {name} gemaakt. Het token hieronder wordt één keer getoond:",
   "cli.init.exists": "Deze datamap heeft al mensen of agents; er is niets gewijzigd.",

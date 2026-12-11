@@ -234,3 +234,11 @@ def test_every_label_and_action_text_exists_in_both_languages(client: TestClient
         for key in keys:
             assert key in en, key
             assert key in nl, key
+
+
+def test_a_valid_token_still_works_after_many_bad_ones(core: Core, client: TestClient) -> None:
+    good = _token(core, "viewer", {"role": "viewer"})
+    for _ in range(40):
+        client.get("/api/core/me", headers=_auth("mvd_wrong"))
+    assert client.get("/api/core/me", headers=_auth("mvd_wrong")).status_code == 429
+    assert client.get("/api/core/me", headers=_auth(good)).status_code == 200

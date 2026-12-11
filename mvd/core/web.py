@@ -17,6 +17,7 @@ address; ``X-Forwarded-For`` is not trusted) and their audit is bounded per minu
 
 from __future__ import annotations
 
+import ipaddress
 import threading
 import time
 from collections import OrderedDict
@@ -155,8 +156,20 @@ def guards_of(request: Request) -> Guards:
 
 
 def client_key(request: Request) -> str:
-    """The client address of the connection. ``X-Forwarded-For`` is not trusted."""
-    return request.client.host if request.client else "unknown"
+    """The client for throttling: its address, an IPv6 address by its /64.
+
+    The address is the connection's, or the one a trusted proxy forwarded
+    (``mvd serve --trusted-proxy``); other ``X-Forwarded-For`` headers are ignored.
+    One IPv6 host usually owns a whole /64, so rotating inside it gains nothing.
+    """
+    host = request.client.host if request.client else "unknown"
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return host
+    if address.version == 6:
+        return str(ipaddress.ip_network(f"{address}/64", strict=False))
+    return host
 
 
 def too_many() -> HTTPException:
@@ -217,17 +230,20 @@ def caller(request: Request) -> Principal:
     header = request.headers.get("authorization")
     sid = request.cookies.get(COOKIE)
     if header is not None:
-        refuse_if_throttled(request)
         scheme, _, token = header.partition(" ")
         if scheme.lower() == "bearer" and token:
             principal = core.identities.authenticate(token.strip())
+        # A valid token always works; only a client that keeps failing is slowed down.
+        if principal is None:
+            refuse_if_throttled(request)
     else:
         principal = core.sessions.principal(sid) if sid else None
         if principal is not None and request.method in UNSAFE_METHODS:
             require_same_origin(request)
     if principal is None:
         audit_failed_auth(request, "bearer" if header else "none")
-        if header is not None or sid:
+        # An expired session cookie is not an attack; only bad tokens count.
+        if header is not None:
             guards_of(request).failures.add(client_key(request))
         raise HTTPException(
             status.HTTP_401_UNAUTHORIZED, "sign-in required", {"WWW-Authenticate": "Bearer"}
@@ -249,8 +265,6 @@ def browser_session(request: Request) -> Principal:
     live = core.sessions.lookup(sid) if sid else None
     if live is None:
         audit_failed_auth(request, "none")
-        if sid:
-            guards_of(request).failures.add(client_key(request))
         raise HTTPException(
             status.HTTP_401_UNAUTHORIZED, "sign-in required", {"WWW-Authenticate": "Bearer"}
         )

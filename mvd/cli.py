@@ -72,6 +72,13 @@ def build_parser(lang: str) -> argparse.ArgumentParser:
         metavar="URL",
         help=t("cli.help.origin"),
     )
+    serve.add_argument(
+        "--trusted-proxy",
+        action="append",
+        default=[],
+        metavar="ADDRESS",
+        help=t("cli.help.trusted_proxy"),
+    )
     serve.set_defaults(func=_serve)
 
     link = commands.add_parser("link", help=t("cli.help.link"))
@@ -129,7 +136,15 @@ def _serve(args: argparse.Namespace, lang: str) -> int:
         print(i18n.translate("cli.serve.bad_origin", lang, origin=exc), file=sys.stderr)
         return EXIT_UNREADABLE
     try:
-        uvicorn.run(create_app(core), host=args.host, port=args.port, proxy_headers=False)
+        trusted = ",".join(args.trusted_proxy)
+        uvicorn.run(
+            create_app(core),
+            host=args.host,
+            port=args.port,
+            # Only a proxy named here may tell us the client address (for throttling).
+            proxy_headers=bool(trusted),
+            forwarded_allow_ips=trusted or None,
+        )
     finally:
         core.store.close()
     return EXIT_OK
