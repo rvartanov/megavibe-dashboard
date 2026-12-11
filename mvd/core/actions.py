@@ -1,0 +1,99 @@
+"""The action registry: everything a person or agent can do in MVD has a name.
+
+An action is named ``<domain>.<object>.<verb>``, for example
+``monitoring.incident.close``. Each domain registers its actions with a risk
+level when the app is assembled. Permissions, the audit log, the API and the
+MCP server all work from this one list, so there is one path to every action.
+
+Risk levels:
+
+- ``read``: looks only; not written to the audit log.
+- ``write``: changes something; always audited.
+- ``risky``: changes something that is hard to undo or reaches outside;
+  always audited, and role templates grant it only on purpose.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable, Iterator
+from dataclasses import dataclass
+from enum import StrEnum
+
+_PART = r"[a-z][a-z0-9_]*"
+ACTION_NAME = re.compile(rf"{_PART}\.{_PART}\.{_PART}")
+
+
+class Risk(StrEnum):
+    READ = "read"
+    WRITE = "write"
+    RISKY = "risky"
+
+
+@dataclass(frozen=True)
+class Action:
+    """One thing that can be done. ``label`` is an i18n key."""
+
+    name: str
+    risk: Risk
+    label: str
+
+    def __post_init__(self) -> None:
+        if not ACTION_NAME.fullmatch(self.name):
+            raise ValueError(f"action name must be domain.object.verb: {self.name!r}")
+
+    @property
+    def domain(self) -> str:
+        return self.name.split(".", 1)[0]
+
+    @property
+    def audited(self) -> bool:
+        return self.risk is not Risk.READ
+
+
+class UnknownActionError(KeyError):
+    """No action with this name is registered."""
+
+
+class ActionRegistry:
+    """All registered actions. A name can be registered once."""
+
+    def __init__(self) -> None:
+        self._actions: dict[str, Action] = {}
+
+    def register(self, actions: Iterable[Action], *, domain: str) -> None:
+        for action in actions:
+            if action.domain != domain:
+                raise ValueError(f"{action.name} does not belong to domain {domain}")
+            if action.name in self._actions:
+                raise ValueError(f"action {action.name} is registered twice")
+            self._actions[action.name] = action
+
+    def get(self, name: str) -> Action:
+        try:
+            return self._actions[name]
+        except KeyError:
+            raise UnknownActionError(name) from None
+
+    def __contains__(self, name: object) -> bool:
+        return name in self._actions
+
+    def __iter__(self) -> Iterator[Action]:
+        return iter(sorted(self._actions.values(), key=lambda a: a.name))
+
+    def matching(self, pattern: str) -> list[Action]:
+        """Actions matched by a grant pattern (see :func:`pattern_matches`)."""
+        return [a for a in self if pattern_matches(pattern, a.name)]
+
+
+def pattern_matches(pattern: str, name: str) -> bool:
+    """Whether a grant pattern covers an action name.
+
+    A pattern is an exact action name, or a prefix ending in ``.*``
+    (``monitoring.*``, ``monitoring.incident.*``), or ``*`` for everything.
+    """
+    if pattern == "*":
+        return True
+    if pattern.endswith(".*"):
+        return name.startswith(pattern[:-1])
+    return pattern == name

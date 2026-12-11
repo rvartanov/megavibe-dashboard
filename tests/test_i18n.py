@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from led.common import i18n
+from mvd.core import i18n
 
 CATALOGUES = Path(i18n.__file__).parent
 

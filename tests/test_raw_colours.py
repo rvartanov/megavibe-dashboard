@@ -1,8 +1,8 @@
 """No raw colours: stylesheets and templates use the design system's tokens.
 
-Every stylesheet and template under ``led/`` is scanned for hex colours and
+Every stylesheet and template under ``mvd/`` is scanned for hex colours and
 colour functions (``rgb()``, ``hsl()`` and their relatives). Only
-``led/design/``, the vendored design system, may define raw colours.
+``mvd/ui/static/ds/``, the vendored design system, may define raw colours.
 
 Known limit: a CSS id selector spelled like a hex colour (``#bad``) is
 reported too; choose another id.
@@ -15,8 +15,8 @@ from pathlib import Path
 
 import pytest
 
-LED = Path(__file__).resolve().parent.parent / "led"
-EXEMPT = "design"
+MVD = Path(__file__).resolve().parent.parent / "mvd"
+EXEMPT = ("ui", "static", "ds")
 SUFFIXES = {".css", ".scss", ".sass", ".less", ".html", ".htm", ".jinja", ".jinja2", ".j2", ".svg"}
 
 # Values of href, src and action may hold fragments such as "#add"; they are
@@ -38,7 +38,7 @@ def colour_violations(root: Path) -> list[str]:
     for file in sorted(root.rglob("*")):
         if not file.is_file() or file.suffix.lower() not in SUFFIXES:
             continue
-        if file.relative_to(root).parts[0] == EXEMPT:
+        if file.relative_to(root).parts[:3] == EXEMPT:
             continue
         for number, line in enumerate(file.read_text(encoding="utf-8").splitlines(), 1):
             violations += [f"{file}:{number}: {found}" for found in raw_colours(line)]
@@ -46,7 +46,7 @@ def colour_violations(root: Path) -> list[str]:
 
 
 def test_no_stylesheet_or_template_under_led_has_a_raw_colour() -> None:
-    assert colour_violations(LED) == []
+    assert colour_violations(MVD) == []
 
 
 @pytest.mark.parametrize(
@@ -75,7 +75,7 @@ def test_a_raw_colour_fails(tmp_path: Path, name: str, text: str) -> None:
 @pytest.mark.parametrize(
     "text",
     [
-        "a { color: var(--led-text); background: var(--led-surface); }",
+        "a { color: var(--mvd-text); background: var(--mvd-surface); }",
         '<a href="#add">Add</a> <a href="#fed">Fed</a>',
         "<p>Ticket &#123; and &#x1F600;</p>",
         "a { color: currentColor; border-color: transparent; }",
@@ -91,7 +91,7 @@ def test_tokens_links_and_entities_pass(tmp_path: Path, text: str) -> None:
 
 
 def test_the_vendored_design_system_may_hold_raw_colours(tmp_path: Path) -> None:
-    path = tmp_path / EXEMPT / "tokens.css"
+    path = tmp_path.joinpath(*EXEMPT, "tokens.css")
     path.parent.mkdir(parents=True)
-    path.write_text(":root { --led-text: #1a1a1a; --led-ok: rgb(0 120 60); }", encoding="utf-8")
+    path.write_text(":root { --mvd-text: #1a1a1a; --mvd-ok: rgb(0 120 60); }", encoding="utf-8")
     assert colour_violations(tmp_path) == []

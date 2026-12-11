@@ -2,6 +2,9 @@
 
 ## Unreleased / Niet uitgebracht
 
+- MVD skeleton: the `mvd` package with a sub-package per domain and the `mvd-agent` workspace member; core with the action registry, role templates and scoped grants, principals and tokens (hub-compatible digests), one checked and audited path per action, events and the domain contract; FastAPI app with security headers, `/health`, the core API, the shell in the design-system domain layout with the Reception and the Concierge chat panel (answers without AI); commands `mvd init` and `mvd serve`. Removed the old `led` package, the Unix-socket protocol and the module stubs. Opening a new store no longer fails when several processes switch it to WAL at once.
+- MVD-skelet: het pakket `mvd` met een deelpakket per domein en `mvd-agent` als workspace-lid; core met acties, rolsjablonen en grants met scope, mensen en agents met tokens (compatibel met de hub), één gecontroleerd en geaudit pad per actie, events en het domeincontract; FastAPI-app met beveiligingsheaders, `/health`, de core-API, de shell in de domeinindeling van het design system met de Receptie en het Concierge-chatvenster (antwoordt ook zonder AI); commando's `mvd init` en `mvd serve`. Het oude pakket `led`, het Unix-socketprotocol en de modulestubs zijn weg. Een nieuwe opslag openen faalt niet meer als meerdere processen tegelijk naar WAL schakelen.
+
 - ADR 0001: LED becomes the MegaVibe Dashboard (MVD), one monorepo and one app with domains, one sign-in, one permission model and the VibeSynergy look. New README and agent rules.
 - ADR 0001: LED wordt de MegaVibe Dashboard (MVD), één monorepo en één app met domeinen, één login, één rechtenmodel en het uiterlijk van VibeSynergy. Nieuwe README en agentregels.
 

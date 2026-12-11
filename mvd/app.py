@@ -1,0 +1,113 @@
+"""The assembly: the only module that imports every domain.
+
+:func:`build_core` opens the store with every schema and registers every
+action and role template; :func:`create_app` puts the FastAPI app around it.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable, Sequence
+from pathlib import Path
+
+from fastapi import FastAPI, Request, Response
+from fastapi.staticfiles import StaticFiles
+
+from mvd import __version__, ai, communication, concierge, docs, monitoring, security, system, ui
+from mvd.core import audit, identity, permissions
+from mvd.core import web as core_web
+from mvd.core.actions import ActionRegistry
+from mvd.core.audit import AuditChain
+from mvd.core.context import Core
+from mvd.core.domain import Domain, Health, Status
+from mvd.core.events import EventBus
+from mvd.core.identity import Identities
+from mvd.core.permissions import Permissions
+from mvd.core.storage import Store
+
+DOMAINS: tuple[Domain, ...] = tuple(
+    sorted(
+        (
+            ui.DOMAIN,
+            communication.DOMAIN,
+            docs.DOMAIN,
+            security.DOMAIN,
+            monitoring.DOMAIN,
+            system.DOMAIN,
+            ai.DOMAIN,
+            concierge.DOMAIN,
+            core_web.DOMAIN,
+        ),
+        key=lambda d: (d.order, d.name),
+    )
+)
+
+DATABASE = "mvd.db"
+
+# No inline script, no eval, nothing from another origin (AGENTS.md).
+CSP = (
+    "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
+    "connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; "
+    "form-action 'self'"
+)
+SECURITY_HEADERS = {
+    "Content-Security-Policy": CSP,
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+}
+
+
+def build_core(data_dir: Path, domains: Sequence[Domain] = DOMAINS) -> Core:
+    schemas = [audit.SCHEMA, identity.SCHEMA, permissions.SCHEMA]
+    for domain in domains:
+        schemas.extend(domain.schemas)
+    store = Store(Path(data_dir) / DATABASE, schemas)
+    actions = ActionRegistry()
+    for domain in domains:
+        actions.register(domain.actions, domain=domain.name)
+    perms = Permissions(store, actions)
+    for domain in domains:
+        perms.add_roles(domain.roles)
+    return Core(
+        store=store,
+        actions=actions,
+        identities=Identities(store),
+        permissions=perms,
+        audit=AuditChain(store),
+        events=EventBus(),
+        domains=tuple(domains),
+    )
+
+
+def create_app(core: Core) -> FastAPI:
+    app = FastAPI(title="MegaVibe Dashboard", version=__version__, docs_url=None, redoc_url=None)
+    app.state.core = core
+
+    @app.middleware("http")
+    async def security_headers(
+        request: Request, call_next: Callable[[Request], Awaitable[Response]]
+    ) -> Response:
+        response = await call_next(request)
+        for name, value in SECURITY_HEADERS.items():
+            response.headers.setdefault(name, value)
+        if request.url.path.startswith("/api/"):
+            response.headers.setdefault("Cache-Control", "no-store")
+        return response
+
+    @app.get("/health")
+    def health() -> dict[str, object]:
+        overall = Health(Status.OK)
+        for domain in core.domains:
+            if domain.health and domain.health(core).status is not Status.OK:
+                overall = Health(Status.WARNING, "a domain reports a problem")
+                break
+        return {**overall.to_json(), "version": __version__}
+
+    for domain in core.domains:
+        if domain.router is not None:
+            app.include_router(domain.router(core), prefix=f"/api/{domain.name}")
+
+    app.add_api_route("/", ui.index, include_in_schema=False)
+    app.mount("/static", StaticFiles(directory=ui.STATIC), name="static")
+    return app

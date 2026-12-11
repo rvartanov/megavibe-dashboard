@@ -1,0 +1,23 @@
+/* MVD layout on top of the vendored design system. Tokens only, no raw colours. */
+.mvd-spacer{flex:1}
+.mvd-brand-name{font-weight:700;letter-spacing:.04em}
+.ds-domain-shell .ds-frame.mvd-frame{grid-template-columns:var(--domains-width) minmax(0,1fr) minmax(280px,22rem)}
+.ds-domain-shell .mvd-concierge{position:sticky;top:0;align-self:stretch;display:flex;flex-direction:column;gap:var(--space-3);max-height:100vh;padding:var(--space-3);background:var(--surface);border-inline-start:1px solid var(--ring)}
+.mvd-concierge__head{display:flex;align-items:center;justify-content:space-between;gap:var(--space-2)}
+.mvd-concierge__head h2{margin:0;font-size:var(--type-h3, var(--type-body))}
+.mvd-concierge__log{flex:1;overflow:auto;list-style:none;margin:0;padding:0;display:grid;align-content:start;gap:var(--space-2)}
+.mvd-concierge__log li{padding:var(--space-2) var(--space-3);border-radius:var(--radius-s);background:var(--subtle)}
+.mvd-concierge__log li.mvd-mine{background:var(--wash);justify-self:end}
+.mvd-concierge__form{display:grid;gap:var(--space-2)}
+.mvd-concierge-close{display:none}
+.mvd-health{display:grid;gap:var(--space-3);grid-template-columns:repeat(auto-fill,minmax(14rem,1fr));list-style:none;margin:0;padding:0}
+.mvd-health .ds-card{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-3)}
+.mvd-signin{max-width:var(--entry-width);margin-inline:auto}
+@media (max-width:1100px){
+  .ds-domain-shell .ds-frame.mvd-frame{grid-template-columns:var(--domains-width) minmax(0,1fr)}
+  .ds-domain-shell .mvd-concierge{display:none;position:fixed;inset:0;z-index:var(--z1);max-height:none;border:0}
+  .ds-domain-shell .mvd-concierge.mvd-open{display:flex}
+  .mvd-concierge-close{display:inline-flex}
+}
+@media (min-width:1101px){.ds-domain-shell .mvd-concierge-open{display:none}}
+@media (max-width:600px){.ds-domain-shell .ds-frame.mvd-frame{grid-template-columns:minmax(0,1fr)}}
