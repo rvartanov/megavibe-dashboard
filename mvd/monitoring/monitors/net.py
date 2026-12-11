@@ -145,28 +145,38 @@ def watchdog(sock: socket.socket, deadline: Deadline) -> Iterator[None]:
     deadline. A timer shuts the socket down at the deadline; the error that follows becomes
     :class:`DeadlineExceeded`.
     """
+    seconds = deadline.remaining()
     fired = threading.Event()
+    lock = threading.Lock()
+    done = False
     # A duplicate of the descriptor: wrapping the socket in TLS detaches the original object,
     # but a shutdown through any descriptor of the connection ends it for all of them.
     handle = sock.dup()
 
     def cut() -> None:
-        fired.set()
-        with suppress(OSError):
-            handle.shutdown(socket.SHUT_RDWR)
+        # Under the lock, so the handle cannot be closed (and its number reused by another
+        # connection) between the check and the shutdown.
+        with lock:
+            if done:
+                return
+            fired.set()
+            with suppress(OSError):
+                handle.shutdown(socket.SHUT_RDWR)
 
-    timer = threading.Timer(deadline.remaining(), cut)
+    timer = threading.Timer(seconds, cut)
     timer.daemon = True
-    timer.start()
     try:
+        timer.start()
         yield
-    except (OSError, ssl.SSLError, http.client.HTTPException) as exc:
+    except (OSError, ssl.SSLError, http.client.HTTPException):
         if fired.is_set():
             raise DeadlineExceeded("the check took longer than its time limit") from None
-        raise exc
+        raise
     finally:
         timer.cancel()
-        handle.close()
+        with lock:
+            done = True
+            handle.close()
     if fired.is_set():
         raise DeadlineExceeded("the check took longer than its time limit")
 
@@ -203,6 +213,8 @@ def get(
     try:
         with watchdog(sock, deadline):
             return _exchange(sock, host, port, path, secure, deadline, headers, max_bytes, context)
+    except http.client.HTTPException as exc:
+        raise OSError(f"not a valid HTTP answer ({type(exc).__name__})") from None
     except TimeoutError as exc:
         if isinstance(exc, DeadlineExceeded):
             raise
@@ -242,6 +254,8 @@ def _exchange(
             sock.settimeout(deadline.remaining())
             chunk = response.read1(min(CHUNK, max_bytes - len(body)))
             if not chunk:
+                if response.length:  # the server promised more than it sent
+                    raise OSError("the answer ended before its announced length")
                 break
             body += chunk
         if len(body) >= max_bytes > 0:

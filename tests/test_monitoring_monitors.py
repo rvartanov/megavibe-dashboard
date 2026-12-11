@@ -484,7 +484,7 @@ def test_a_trickled_tls_handshake_stops_at_the_total_deadline() -> None:
         server.close()
 
 
-def test_the_watchdog_cuts_a_wrapped_socket_and_reports_the_deadline() -> None:
+def test_the_watchdog_cuts_a_waiting_socket_and_reports_the_deadline() -> None:
     a, b = socket.socketpair()
     try:
         started = time.monotonic()
@@ -495,6 +495,39 @@ def test_the_watchdog_cuts_a_wrapped_socket_and_reports_the_deadline() -> None:
     finally:
         a.close()
         b.close()
+
+
+def _raw_server(answer: bytes) -> Iterator[str]:
+    server = socket.socket()
+    server.bind(("127.0.0.1", 0))
+    server.listen(4)
+
+    def serve() -> None:
+        while True:
+            try:
+                conn, _ = server.accept()
+            except OSError:
+                return
+            with conn:
+                conn.recv(4096)
+                conn.sendall(answer)
+
+    threading.Thread(target=serve, daemon=True).start()
+    yield f"http://127.0.0.1:{server.getsockname()[1]}/"
+    server.close()
+
+
+def test_a_broken_http_answer_is_a_failure_not_a_crash() -> None:
+    for url in _raw_server(b"NOT HTTP AT ALL\r\n\r\n"):
+        obs = http.run(check("http", url=url, contains="hello"), T0)
+        assert obs.status is Status.FAILED
+
+
+def test_a_body_shorter_than_its_length_is_not_healthy() -> None:
+    answer = b"HTTP/1.1 200 OK\r\nContent-Length: 50\r\nConnection: close\r\n\r\nhello"
+    for url in _raw_server(answer):
+        obs = http.run(check("http", url=url, contains="hello"), T0)
+        assert obs.status is Status.FAILED
 
 
 def test_a_trickled_registry_answer_is_unknown_at_the_deadline() -> None:

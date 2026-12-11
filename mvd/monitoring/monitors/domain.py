@@ -90,7 +90,10 @@ def _get_json(url: str, deadline: net.Deadline, *, trusted: bool = False) -> Any
                 wait = 5.0
             if not math.isfinite(wait):
                 wait = 5.0
-            _sleep(min(max(wait, 0.0), MAX_WAIT, deadline.remaining()))
+            wait = min(max(wait, 0.0), MAX_WAIT)
+            if wait >= deadline.remaining():
+                raise  # waiting would only end at the time limit; give up now
+            _sleep(wait)
     raise AssertionError("unreachable")
 
 
