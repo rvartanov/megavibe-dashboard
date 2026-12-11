@@ -1,0 +1,513 @@
+"""Passkeys for people (WebAuthn), with the py_webauthn library.
+
+A person adds a passkey while signed in and from then on signs in with it.
+Agents and MCP clients keep bearer tokens.
+
+- Relying parties: the server is started with a list of public https origins.
+  The RP ID of a request is the host of the request's ``Origin``, and only an
+  origin in that list counts. Each passkey stores the RP ID it was registered
+  with and is verified against that one only, so passkeys moved in from
+  another service keep their original RP ID (ADR 0001, migration gate).
+- Each passkey owns a token row (a random secret that is never shown). A
+  session started with the passkey is bound to that token, so removing the
+  passkey revokes the token and ends its sessions.
+- A challenge is single use: stored as SHA-256, valid for five minutes, bound
+  to its purpose, its RP ID and (for sign-in) to a cookie of the browser that
+  asked, and deleted as soon as an answer names it, also when the check then
+  fails. The number of open challenges is capped per purpose: when the sign-in
+  cap is full the oldest sign-in challenge is dropped (anonymous callers cannot
+  starve anyone), registration refuses instead.
+- Sign-in answers must carry the user handle of the passkey (discoverable
+  credentials) and it must equal the stored one. A credential id is unique per
+  RP ID.
+"""
+
+from __future__ import annotations
+
+import hmac
+import ipaddress
+import json
+import secrets
+import sqlite3
+from collections.abc import Iterable
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import Any
+from urllib.parse import urlsplit
+
+from webauthn import (
+    generate_authentication_options,
+    generate_registration_options,
+    options_to_json,
+    verify_authentication_response,
+    verify_registration_response,
+)
+from webauthn.helpers import (
+    base64url_to_bytes,
+    bytes_to_base64url,
+    parse_authentication_credential_json,
+    parse_client_data_json,
+    parse_registration_credential_json,
+)
+from webauthn.helpers.cose import COSEAlgorithmIdentifier
+from webauthn.helpers.exceptions import WebAuthnException
+from webauthn.helpers.structs import (
+    AuthenticatorSelectionCriteria,
+    PublicKeyCredentialDescriptor,
+    ResidentKeyRequirement,
+    UserVerificationRequirement,
+)
+
+from mvd.core.identity import Identities, Kind, Principal
+from mvd.core.sessions import SessionError, Sessions, digest, end_token_sessions, iso
+from mvd.core.storage import Migration, Schema, Store, utc_now
+
+CHALLENGE_MINUTES = 5
+NAME_MAX = 60
+MAX_PER_PERSON = 10
+CREDENTIAL_MAX = 20_000  # a real answer is a few kB
+OPEN_CHALLENGES_MAX = 1000  # unanswered challenges at once per purpose, for everyone
+RP_NAME = "MVD"
+ALGORITHMS = [
+    COSEAlgorithmIdentifier.ECDSA_SHA_256,
+    COSEAlgorithmIdentifier.EDDSA,
+    COSEAlgorithmIdentifier.RSASSA_PKCS1_v1_5_SHA_256,
+]
+LOGIN, REGISTER = "login", "register"
+
+SCHEMA = Schema(
+    "passkeys",
+    (
+        Migration(
+            1,
+            "passkeys and challenges",
+            (
+                """CREATE TABLE passkey (
+                    id            TEXT PRIMARY KEY,
+                    principal     TEXT NOT NULL REFERENCES principal(id),
+                    credential_id TEXT NOT NULL,
+                    public_key    BLOB NOT NULL,
+                    sign_count    INTEGER NOT NULL DEFAULT 0,
+                    user_handle   BLOB NOT NULL,
+                    rp_id         TEXT NOT NULL,
+                    name          TEXT NOT NULL,
+                    token         TEXT NOT NULL REFERENCES token(id),
+                    created_at    TEXT NOT NULL,
+                    last_used_at  TEXT,
+                    UNIQUE (rp_id, credential_id)
+                ) STRICT""",
+                "CREATE INDEX passkey_principal ON passkey (principal)",
+                """CREATE TABLE passkey_challenge (
+                    hash       TEXT PRIMARY KEY,
+                    purpose    TEXT NOT NULL CHECK (purpose IN ('login', 'register')),
+                    principal  TEXT,
+                    binding    TEXT,
+                    rp_id      TEXT NOT NULL,
+                    expires_at TEXT NOT NULL
+                ) STRICT""",
+                "CREATE INDEX passkey_challenge_expires ON passkey_challenge (expires_at)",
+            ),
+        ),
+    ),
+)
+
+
+class OriginError(ValueError):
+    """A configured origin is not a public https origin with a host name; it is the text."""
+
+
+@dataclass(frozen=True)
+class RelyingParty:
+    """A configured origin and the RP ID that goes with it (its host)."""
+
+    origin: str
+    rp_id: str
+
+
+def normalize_origin(value: str, schemes: tuple[str, ...] = ("https",)) -> str | None:
+    """``scheme://host[:port]`` in lower case, or None when it is not a plain origin."""
+    try:
+        parts = urlsplit(value.strip())
+        port = parts.port
+        host = parts.hostname
+    except ValueError:
+        return None
+    if (
+        parts.scheme not in schemes
+        or not host
+        or parts.username is not None
+        or parts.password is not None
+        or parts.path not in ("", "/")
+        or parts.query
+        or parts.fragment
+    ):
+        return None
+    if ":" in host:  # an IPv6 address keeps its brackets
+        host = f"[{host}]"
+    if port is None or (parts.scheme, port) in (("https", 443), ("http", 80)):
+        return f"{parts.scheme}://{host}"
+    return f"{parts.scheme}://{host}:{port}"
+
+
+class Origins:
+    """The public https origins this server answers for. Empty means no passkeys."""
+
+    def __init__(self, origins: Iterable[str] = ()) -> None:
+        self._rps: dict[str, RelyingParty] = {}
+        for text in origins:
+            origin = normalize_origin(text)
+            host = urlsplit(origin).hostname if origin else None
+            if origin is None or host is None:
+                raise OriginError(text)
+            try:
+                ipaddress.ip_address(host)
+            except ValueError:
+                pass
+            else:
+                raise OriginError(text)
+            self._rps[origin] = RelyingParty(origin, host)
+
+    @property
+    def enabled(self) -> bool:
+        return bool(self._rps)
+
+    def __contains__(self, origin: object) -> bool:
+        return isinstance(origin, str) and normalize_origin(origin) in self._rps
+
+    def match(self, origin: str | None) -> RelyingParty | None:
+        """The relying party for a request's ``Origin`` header, if it is configured."""
+        normal = normalize_origin(origin) if origin else None
+        return self._rps.get(normal) if normal else None
+
+    def all(self) -> tuple[str, ...]:
+        return tuple(self._rps)
+
+
+class PasskeyError(Exception):
+    """Base class for passkey failures."""
+
+
+class PasskeyFailed(PasskeyError):
+    """The device's answer does not check out. No details go out."""
+
+    def __init__(self, principal: Principal | None = None) -> None:
+        super().__init__("the passkey could not be checked")
+        self.principal = principal  # who it was meant for, when known (for the audit log)
+
+
+class PasskeyNotAllowed(PasskeyError):
+    """Only people have passkeys."""
+
+
+class PasskeyInvalid(PasskeyError):
+    """The request is not acceptable (limit, size, duplicate)."""
+
+
+class PasskeyNotFound(PasskeyError):
+    """The person has no such passkey."""
+
+
+def _check_size(credential: Any) -> str:
+    text = credential if isinstance(credential, str) else json.dumps(credential)
+    if len(text) > CREDENTIAL_MAX:
+        raise PasskeyInvalid("credential too large")
+    return text
+
+
+def _person(who: Principal) -> None:
+    if who.kind is not Kind.PERSON:
+        raise PasskeyNotAllowed("passkeys are for people; agents use tokens")
+
+
+class Passkeys:
+    """Passkeys and their challenges in one store."""
+
+    def __init__(self, store: Store, identities: Identities, sessions: Sessions) -> None:
+        if SCHEMA.name not in {s.name for s in store.schemas}:
+            raise ValueError("the store was opened without the passkeys schema")
+        self._store = store
+        self._identities = identities
+        self._sessions = sessions
+
+    # -- challenges -------------------------------------------------------
+
+    def _new_challenge(
+        self, purpose: str, rp_id: str, principal_id: str | None, binding: str | None
+    ) -> bytes:
+        challenge = secrets.token_bytes(32)
+        expires = iso(datetime.now(UTC) + timedelta(minutes=CHALLENGE_MINUTES))
+        with self._store.transaction() as conn:
+            conn.execute("DELETE FROM passkey_challenge WHERE expires_at < ?", (utc_now(),))
+            (open_now,) = conn.execute(
+                "SELECT COUNT(*) FROM passkey_challenge WHERE purpose = ?", (purpose,)
+            ).fetchone()
+            if open_now >= OPEN_CHALLENGES_MAX:
+                if purpose != LOGIN:
+                    raise PasskeyInvalid("too many passkey requests at once; try again in a minute")
+                # Sign-in challenges come from anyone: make room by dropping the oldest.
+                conn.execute(
+                    "DELETE FROM passkey_challenge WHERE hash IN (SELECT hash FROM"
+                    " passkey_challenge WHERE purpose = ? ORDER BY rowid LIMIT ?)",
+                    (purpose, open_now - OPEN_CHALLENGES_MAX + 1),
+                )
+            conn.execute(
+                "INSERT INTO passkey_challenge (hash, purpose, principal, binding, rp_id,"
+                " expires_at) VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    digest(challenge.hex()),
+                    purpose,
+                    principal_id,
+                    digest(binding) if binding else None,
+                    rp_id,
+                    expires,
+                ),
+            )
+        return challenge
+
+    def _take_challenge(
+        self,
+        client_data: bytes,
+        purpose: str,
+        rp_id: str,
+        principal_id: str | None,
+        binding: str | None,
+    ) -> bytes:
+        """The challenge named in an answer, if it is ours, still valid and for this
+        purpose, RP ID and person or browser. Always deleted once found."""
+        try:
+            challenge = parse_client_data_json(client_data).challenge
+        except (WebAuthnException, ValueError, KeyError, TypeError):
+            raise PasskeyFailed from None
+        key = digest(challenge.hex())
+        with self._store.transaction() as conn:
+            row = conn.execute(
+                "SELECT purpose, principal, binding, rp_id, expires_at FROM passkey_challenge"
+                " WHERE hash = ?",
+                (key,),
+            ).fetchone()
+            if row is None:
+                raise PasskeyFailed
+            conn.execute("DELETE FROM passkey_challenge WHERE hash = ?", (key,))
+        if (
+            row[0] != purpose
+            or row[3] != rp_id
+            or row[4] < utc_now()
+            or (purpose == REGISTER and (principal_id is None or row[1] != principal_id))
+            or (purpose == LOGIN and (not binding or row[2] != digest(binding)))
+        ):
+            raise PasskeyFailed
+        return challenge
+
+    # -- registration -----------------------------------------------------
+
+    def register_options(self, who: Principal, rp: RelyingParty) -> dict[str, Any]:
+        """Options for ``navigator.credentials.create()``: a discoverable passkey."""
+        _person(who)
+        existing = self._credential_ids(who.id, rp.rp_id)
+        if self._count(who.id) >= MAX_PER_PERSON:
+            raise PasskeyInvalid(f"at most {MAX_PER_PERSON} passkeys per person")
+        challenge = self._new_challenge(REGISTER, rp.rp_id, who.id, None)
+        options = generate_registration_options(
+            rp_id=rp.rp_id,
+            rp_name=RP_NAME,
+            user_id=who.id.encode(),
+            user_name=who.name,
+            user_display_name=who.name,
+            challenge=challenge,
+            timeout=CHALLENGE_MINUTES * 60 * 1000,
+            authenticator_selection=AuthenticatorSelectionCriteria(
+                resident_key=ResidentKeyRequirement.REQUIRED,
+                user_verification=UserVerificationRequirement.REQUIRED,
+            ),
+            supported_pub_key_algs=ALGORITHMS,
+            exclude_credentials=[
+                PublicKeyCredentialDescriptor(id=base64url_to_bytes(c)) for c in existing
+            ],
+        )
+        out: dict[str, Any] = json.loads(options_to_json(options))
+        return out
+
+    def register(
+        self, who: Principal, rp: RelyingParty, credential: Any, name: str
+    ) -> dict[str, Any]:
+        """Check the device's answer and keep the passkey with the RP ID it was made for."""
+        _person(who)
+        name = (name or "").strip()[:NAME_MAX] or "Passkey"
+        text = _check_size(credential)
+        try:
+            parsed = parse_registration_credential_json(text)
+        except (WebAuthnException, ValueError, KeyError, TypeError):
+            raise PasskeyFailed from None
+        challenge = self._take_challenge(
+            parsed.response.client_data_json, REGISTER, rp.rp_id, who.id, None
+        )
+        try:
+            checked = verify_registration_response(
+                credential=parsed,
+                expected_challenge=challenge,
+                expected_rp_id=rp.rp_id,
+                expected_origin=rp.origin,
+                require_user_verification=True,
+                supported_pub_key_algs=ALGORITHMS,
+            )
+        except WebAuthnException:
+            raise PasskeyFailed from None
+        cred_id = bytes_to_base64url(checked.credential_id)
+        if self._exists(rp.rp_id, cred_id) or self._count(who.id) >= MAX_PER_PERSON:
+            raise PasskeyInvalid("this passkey is already added, or the limit is reached")
+        # The passkey's own token: a secret nobody ever sees. It lives as long as a token can.
+        token_id, _unused = self._identities.issue_token(who.id, f"passkey: {name}", 3650)
+        pk_id = "pk_" + secrets.token_hex(8)
+        now = utc_now()
+        try:
+            with self._store.transaction() as conn:
+                conn.execute(
+                    "INSERT INTO passkey (id, principal, credential_id, public_key, sign_count,"
+                    " user_handle, rp_id, name, token, created_at)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        pk_id,
+                        who.id,
+                        cred_id,
+                        checked.credential_public_key,
+                        checked.sign_count,
+                        who.id.encode(),
+                        rp.rp_id,
+                        name,
+                        token_id,
+                        now,
+                    ),
+                )
+        except sqlite3.IntegrityError:
+            self._identities.revoke_token(token_id)
+            raise PasskeyInvalid("this passkey is already added") from None
+        return {"id": pk_id, "name": name, "created_at": now, "rp_id": rp.rp_id}
+
+    # -- sign-in ----------------------------------------------------------
+
+    def login_options(self, rp: RelyingParty) -> tuple[dict[str, Any], str]:
+        """Options for ``navigator.credentials.get()`` and the browser binding value."""
+        binding = secrets.token_urlsafe(32)
+        challenge = self._new_challenge(LOGIN, rp.rp_id, None, binding)
+        options = generate_authentication_options(
+            rp_id=rp.rp_id,
+            challenge=challenge,
+            timeout=CHALLENGE_MINUTES * 60 * 1000,
+            user_verification=UserVerificationRequirement.REQUIRED,
+        )
+        out: dict[str, Any] = json.loads(options_to_json(options))
+        return out, binding
+
+    def login(
+        self, rp: RelyingParty, credential: Any, binding: str | None
+    ) -> tuple[str, Principal, datetime]:
+        """Check a sign-in answer: ``(session id, person, session expiry)``."""
+        text = _check_size(credential)
+        try:
+            parsed = parse_authentication_credential_json(text)
+        except (WebAuthnException, ValueError, KeyError, TypeError):
+            raise PasskeyFailed from None
+        challenge = self._take_challenge(
+            parsed.response.client_data_json, LOGIN, rp.rp_id, None, binding
+        )
+        with self._store.reading() as conn:
+            row = conn.execute(
+                "SELECT id, principal, public_key, sign_count, user_handle, rp_id, token"
+                " FROM passkey WHERE rp_id = ? AND credential_id = ?",
+                (rp.rp_id, bytes_to_base64url(parsed.raw_id)),
+            ).fetchone()
+        if row is None:
+            raise PasskeyFailed
+        owner = self._identities.get(str(row[1]))
+        # A passkey is only checked against the RP ID it was registered with.
+        if owner is None or row[5] != rp.rp_id:
+            raise PasskeyFailed(owner)
+        try:
+            checked = verify_authentication_response(
+                credential=parsed,
+                expected_challenge=challenge,
+                expected_rp_id=str(row[5]),
+                expected_origin=rp.origin,
+                credential_public_key=bytes(row[2]),
+                credential_current_sign_count=int(row[3]),
+                require_user_verification=True,
+            )
+        except WebAuthnException:
+            raise PasskeyFailed(owner) from None
+        handle = parsed.response.user_handle
+        # Discoverable credentials always answer with the user handle: require it.
+        if not handle or not hmac.compare_digest(handle, bytes(row[4])):
+            raise PasskeyFailed(owner)
+        with self._store.transaction() as conn:
+            # Only if nobody signed in with this passkey meanwhile: the counter we
+            # checked against must still be the stored one (clone detection).
+            moved = conn.execute(
+                "UPDATE passkey SET sign_count = ?, last_used_at = ? WHERE id = ?"
+                " AND sign_count = ?",
+                (checked.new_sign_count, utc_now(), row[0], row[3]),
+            ).rowcount
+        if moved != 1:
+            raise PasskeyFailed(owner)
+        try:
+            return self._sessions.start(str(row[6]))
+        except SessionError:
+            raise PasskeyFailed(owner) from None
+
+    # -- own passkeys -----------------------------------------------------
+
+    def list_own(self, who: Principal) -> list[dict[str, Any]]:
+        _person(who)
+        with self._store.reading() as conn:
+            rows = conn.execute(
+                "SELECT id, name, rp_id, created_at, last_used_at FROM passkey"
+                " WHERE principal = ? ORDER BY created_at",
+                (who.id,),
+            ).fetchall()
+        keys = ("id", "name", "rp_id", "created_at", "last_used_at")
+        return [dict(zip(keys, r, strict=True)) for r in rows]
+
+    def remove(self, who: Principal, pk_id: str) -> str:
+        """Remove one of your own passkeys: its token is revoked, its sessions end.
+
+        Returns the passkey's name.
+        """
+        _person(who)
+        with self._store.transaction() as conn:
+            row = conn.execute(
+                "SELECT token, name FROM passkey WHERE id = ? AND principal = ?",
+                (pk_id, who.id),
+            ).fetchone()
+            if row is None:
+                raise PasskeyNotFound("no such passkey")
+            conn.execute(
+                "UPDATE token SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL",
+                (utc_now(), row[0]),
+            )
+            end_token_sessions(conn, str(row[0]))
+            conn.execute("DELETE FROM passkey WHERE id = ?", (pk_id,))
+        return str(row[1])
+
+    # -- helpers ----------------------------------------------------------
+
+    def _count(self, principal_id: str) -> int:
+        with self._store.reading() as conn:
+            (count,) = conn.execute(
+                "SELECT COUNT(*) FROM passkey WHERE principal = ?", (principal_id,)
+            ).fetchone()
+        return int(count)
+
+    def _exists(self, rp_id: str, credential_id: str) -> bool:
+        with self._store.reading() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM passkey WHERE rp_id = ? AND credential_id = ?",
+                (rp_id, credential_id),
+            ).fetchone()
+        return row is not None
+
+    def _credential_ids(self, principal_id: str, rp_id: str) -> list[str]:
+        with self._store.reading() as conn:
+            rows = conn.execute(
+                "SELECT credential_id FROM passkey WHERE principal = ? AND rp_id = ?",
+                (principal_id, rp_id),
+            ).fetchall()
+        return [str(r[0]) for r in rows]

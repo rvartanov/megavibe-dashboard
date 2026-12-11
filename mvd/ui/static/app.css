@@ -21,3 +21,8 @@
 }
 @media (min-width:1101px){.ds-domain-shell .mvd-concierge-open{display:none}}
 @media (max-width:600px){.ds-domain-shell .ds-frame.mvd-frame{grid-template-columns:minmax(0,1fr)}}
+.mvd-passkeys{display:grid;gap:var(--space-3);list-style:none;margin:0 0 var(--space-4);padding:0}
+.mvd-passkeys .ds-card{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--space-3)}
+.mvd-passkey-add{display:grid;gap:var(--space-3);max-width:var(--entry-width);margin-bottom:var(--space-4)}
+.mvd-signin form{display:grid;gap:var(--space-3);margin-top:var(--space-4)}
+.mvd-account[hidden]{display:none}

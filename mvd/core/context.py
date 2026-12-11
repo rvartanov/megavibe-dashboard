@@ -18,7 +18,9 @@ from mvd.core.audit import AuditChain
 from mvd.core.domain import Domain
 from mvd.core.events import EventBus
 from mvd.core.identity import Identities, Principal
+from mvd.core.passkeys import Origins, Passkeys
 from mvd.core.permissions import Permissions
+from mvd.core.sessions import Sessions
 from mvd.core.storage import Store
 
 T = TypeVar("T")
@@ -41,7 +43,10 @@ class Core:
     permissions: Permissions
     audit: AuditChain
     events: EventBus
+    sessions: Sessions
+    passkeys: Passkeys
     domains: Sequence[Domain] = field(default_factory=tuple)
+    origins: Origins = field(default_factory=Origins)
 
     def perform(
         self,

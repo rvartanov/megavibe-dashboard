@@ -1,20 +1,87 @@
-// MVD shell: sign-in, the domain menu from /api/core/nav, the Reception and the Concierge panel.
+// MVD shell: sign-in (passkey, token or one-time link), the domain menu from /api/core/nav, the Reception and the Concierge panel.
 // Plain ES module, no build step, no eval (AGENTS.md).
 import { boot, esc, markCurrent, pageFromHash } from "/static/ds/js/nav.js";
-import { createI18n } from "/static/ds/js/i18n.js";
+import { createI18n, formatDay } from "/static/ds/js/i18n.js";
 
-const TOKEN_KEY = "mvd.token";
+// Signed-in browsers hold an HttpOnly session cookie; script never sees a secret.
+const OLD_TOKEN_KEY = "mvd.token";
+sessionStorage.removeItem(OLD_TOKEN_KEY);
 const icons = new Map();
 
 async function json(url, options = {}) {
-  const token = sessionStorage.getItem(TOKEN_KEY);
   const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
-  if (token) headers.Authorization = `Bearer ${token}`;
   const response = await fetch(url, { ...options, headers });
-  if (response.status === 401) sessionStorage.removeItem(TOKEN_KEY);
-  if (response.status === 401) throw Object.assign(new Error("signin"), { signin: true });
-  if (!response.ok) throw new Error(String(response.status));
+  if (response.status === 401 && !options.keepOn401) throw Object.assign(new Error("signin"), { signin: true });
+  if (!response.ok) throw Object.assign(new Error(String(response.status)), { status: response.status });
   return response.json();
+}
+
+// WebAuthn speaks ArrayBuffers; the server speaks base64url.
+const fromB64u = (text) => {
+  const padded = text.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(text.length / 4) * 4, "=");
+  return Uint8Array.from(atob(padded), (c) => c.charCodeAt(0)).buffer;
+};
+const toB64u = (buffer) =>
+  btoa(String.fromCharCode(...new Uint8Array(buffer))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+
+const passkeysSupported = () => Boolean(window.PublicKeyCredential && navigator.credentials);
+
+async function signInWithPasskey() {
+  const options = await json("/api/core/session/passkey/options", { method: "POST", keepOn401: true });
+  const credential = await navigator.credentials.get({
+    publicKey: {
+      ...options,
+      challenge: fromB64u(options.challenge),
+      allowCredentials: (options.allowCredentials || []).map((c) => ({ ...c, id: fromB64u(c.id) })),
+    },
+  });
+  const r = credential.response;
+  await json("/api/core/session/passkey", {
+    method: "POST",
+    keepOn401: true,
+    body: JSON.stringify({
+      credential: {
+        id: credential.id,
+        rawId: toB64u(credential.rawId),
+        type: credential.type,
+        response: {
+          clientDataJSON: toB64u(r.clientDataJSON),
+          authenticatorData: toB64u(r.authenticatorData),
+          signature: toB64u(r.signature),
+          userHandle: r.userHandle ? toB64u(r.userHandle) : null,
+        },
+      },
+    }),
+  });
+}
+
+async function addPasskey(name) {
+  const options = await json("/api/core/passkeys/options", { method: "POST" });
+  const credential = await navigator.credentials.create({
+    publicKey: {
+      ...options,
+      challenge: fromB64u(options.challenge),
+      user: { ...options.user, id: fromB64u(options.user.id) },
+      excludeCredentials: (options.excludeCredentials || []).map((c) => ({ ...c, id: fromB64u(c.id) })),
+    },
+  });
+  const r = credential.response;
+  await json("/api/core/passkeys", {
+    method: "POST",
+    body: JSON.stringify({
+      name,
+      credential: {
+        id: credential.id,
+        rawId: toB64u(credential.rawId),
+        type: credential.type,
+        response: {
+          clientDataJSON: toB64u(r.clientDataJSON),
+          attestationObject: toB64u(r.attestationObject),
+          transports: r.getTransports ? r.getTransports() : [],
+        },
+      },
+    }),
+  });
 }
 
 async function loadIcon(name) {
@@ -43,19 +110,88 @@ const t = i18n.t;
 const main = document.getElementById("main");
 const header = document.querySelector(".ds-top");
 
-function showSignin(failed = false) {
+function setSignedIn(signedIn) {
+  for (const el of document.querySelectorAll(".mvd-account")) el.hidden = !signedIn;
+}
+
+// problem: "token", "passkey", "link", "throttled" or "" (nothing failed yet)
+function showSignin(problem = "") {
+  setSignedIn(false);
+  const message = { token: "signin.failed", passkey: "signin.passkey_failed", link: "signin.link_failed", throttled: "signin.too_many" }[problem];
   main.innerHTML = `<section class="mvd-signin ds-card">
     <h1>${esc(t("signin.title"))}</h1>
-    <p>${esc(t("signin.later"))}</p>
-    ${failed ? `<p class="ds-callout ds-callout--danger" role="alert">${esc(t("signin.failed"))}</p>` : ""}
-    <form><label class="ds-field"><span class="ds-label">${esc(t("signin.token"))}</span>
+    <p>${esc(t("signin.intro"))}</p>
+    ${message ? `<p class="ds-callout ds-callout--danger" role="alert">${esc(t(message))}</p>` : ""}
+    ${passkeysSupported() ? `<button class="ds-btn ds-btn--primary mvd-passkey-signin" type="button">${esc(t("signin.passkey"))}</button>` : ""}
+    <form><label class="ds-field"><span class="ds-label">${esc(t("signin.or_token"))}</span>
     <input class="ds-input" name="token" type="password" autocomplete="off" required></label>
-    <button class="ds-btn ds-btn--primary" type="submit">${esc(t("signin.submit"))}</button></form></section>`;
+    <button class="ds-btn" type="submit">${esc(t("signin.submit"))}</button></form></section>`;
+  main.querySelector(".mvd-passkey-signin")?.addEventListener("click", () => {
+    signInWithPasskey().then(start).catch((error) => showSignin(error.status === 429 ? "throttled" : "passkey"));
+  });
   main.querySelector("form").addEventListener("submit", (event) => {
     event.preventDefault();
-    sessionStorage.setItem(TOKEN_KEY, new FormData(event.target).get("token").trim());
-    start().catch(() => showSignin(true));
+    const token = new FormData(event.target).get("token").trim();
+    json("/api/core/session", { method: "POST", keepOn401: true, body: JSON.stringify({ token }) })
+      .then(start)
+      .catch((error) => showSignin(error.status === 429 ? "throttled" : "token"));
   });
+}
+
+async function signOut() {
+  await fetch("/api/core/session", { method: "DELETE" }).catch(() => null);
+  location.hash = "#/reception";
+  showSignin();
+}
+
+async function showPasskeys() {
+  let rows;
+  try {
+    rows = await json("/api/core/passkeys");
+  } catch (error) {
+    if (error.status !== 403) throw error;
+    // Only a fresh, full browser session manages passkeys: say so and offer a new sign-in.
+    main.innerHTML = `<h1>${esc(t("passkeys.title"))}</h1><p role="alert">${esc(t("passkeys.sign_in_again"))}</p>
+      <button class="ds-btn ds-btn--primary" type="button">${esc(t("passkeys.sign_in_again_button"))}</button>`;
+    main.querySelector("button").addEventListener("click", signOut);
+    return;
+  }
+  const list = rows.length
+    ? `<ul class="mvd-passkeys" aria-label="${esc(t("passkeys.list"))}">${rows.map((p) => `<li class="ds-card">
+        <span><strong>${esc(p.name)}</strong><br><span class="ds-muted">${esc(p.last_used_at ? t("passkeys.last_used", { date: formatDay(p.last_used_at) }) : t("passkeys.never_used"))}</span></span>
+        <button class="ds-btn" type="button" data-id="${esc(p.id)}" aria-label="${esc(t("passkeys.remove_named", { name: p.name }))}">${esc(t("passkeys.remove"))}</button></li>`).join("")}</ul>`
+    : `<p>${esc(t("passkeys.empty"))}</p>`;
+  main.innerHTML = `<h1>${esc(t("passkeys.title"))}</h1><p>${esc(t("passkeys.intro"))}</p>
+    <p id="passkeys-status" role="status"></p>${list}
+    <form class="mvd-passkey-add"><label class="ds-field"><span class="ds-label">${esc(t("passkeys.name"))}</span>
+    <input class="ds-input" name="name" maxlength="60" autocomplete="off"><span class="ds-hint">${esc(t("passkeys.name_hint"))}</span></label>
+    <button class="ds-btn ds-btn--primary" type="submit"${passkeysSupported() ? "" : " disabled"}>${esc(t("passkeys.add"))}</button></form>
+    <p class="ds-muted">${esc(t("passkeys.recovery"))}</p>`;
+  const status = (key) => { document.getElementById("passkeys-status").textContent = t(key); };
+  main.querySelector("form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const name = new FormData(event.target).get("name").trim();
+    try {
+      await addPasskey(name);
+      await showPasskeys();
+      status("passkeys.added");
+    } catch (error) {
+      if (error.signin) return showSignin();
+      status({ 404: "passkeys.unavailable", 403: "passkeys.sign_in_again" }[error.status] || "passkeys.add_failed");
+    }
+  });
+  for (const button of main.querySelectorAll("button[data-id]")) {
+    button.addEventListener("click", async () => {
+      try {
+        await json(`/api/core/passkeys/${encodeURIComponent(button.dataset.id)}`, { method: "DELETE" });
+        await showPasskeys();
+        status("passkeys.removed");
+      } catch (error) {
+        if (error.signin) return showSignin();
+        status(error.status === 403 ? "passkeys.sign_in_again" : "error.load");
+      }
+    });
+  }
 }
 
 async function renderNav(menu) {
@@ -94,6 +230,7 @@ async function route() {
   markCurrent(document.querySelector(".ds-domains"), page);
   try {
     if (page === "reception") await showReception();
+    else if (page === "passkeys") await showPasskeys();
     else showDomain(page);
   } catch (error) {
     if (error.signin) return showSignin();
@@ -135,11 +272,28 @@ function bindConcierge() {
 
 async function start() {
   const menu = await json("/api/core/nav");
+  setSignedIn(true);
   await renderNav(menu);
   i18n.apply(document);
   await route();
 }
 
+// A one-time sign-in link carries its secret in the fragment (never sent to a server).
+async function redeemLink() {
+  const secret = new URLSearchParams(location.hash.slice(1)).get("link");
+  if (!secret) return true;
+  history.replaceState(null, "", location.pathname + location.search);
+  try {
+    await json("/api/core/session/link", { method: "POST", keepOn401: true, body: JSON.stringify({ secret }) });
+    location.hash = "#/passkeys";
+    return true;
+  } catch (error) {
+    showSignin(error.status === 429 ? "throttled" : "link");
+    return false;
+  }
+}
+
 bindConcierge();
+document.getElementById("signout").addEventListener("click", signOut);
 window.addEventListener("hashchange", route);
-start().catch((error) => (error.signin ? showSignin() : null));
+if (await redeemLink()) start().catch((error) => (error.signin ? showSignin() : null));
