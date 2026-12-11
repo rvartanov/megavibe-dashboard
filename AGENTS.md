@@ -1,9 +1,52 @@
-# LED contributor rules / Regels voor agents
+# Working rules for coding agents (MVD)
 
-Use synthetic fixtures and a separate test estate; never import the live Luxor manifest into this repository. Do not add a management capability, integration credential, public endpoint or production deployment by implication. Keep EN/NL UI and relevant docs current, track releases in the changelog and test on mobile and desktop. Ship the first alpha only after the standalone read-only installation passes the roadmap gates.
+The MegaVibe Dashboard is one app in one repository. Read
+[ADR 0001](docs/adr/0001-mvd-monorepo.md) before any work; it wins over the older LED design
+pages in `docs/design/` where they differ.
 
-Gebruik fictieve fixtures en een apart testestate. Kopieer nooit de live Luxor-configuratie. Nieuwe beheermogelijkheden, autorisaties, publieke endpoints of productie-uitrol vragen een afzonderlijke beslissing. Houd interface, documentatie en wijzigingen in NL/EN bij en test mobiel en desktop.
+## The repository will become public
 
-Design of 5 December 2026: read [docs/design](docs/design/README.md) before any work. No code before phase 0 is approved. Module boundaries, the single permission path and the rule that text never grants authority are not optional.
+Nothing personal or sensitive goes into code, tests, fixtures, docs, commit messages or pull
+request text: no hostnames, IP addresses, ports of a real install, e-mail addresses, account or
+activity ids, names of people, tokens or other secrets, and no data from a live system. Use
+made-up examples (`server-a`, `https://example.test`). Tests use synthetic data only. The
+privacy check in CI must stay green; do not try to get around it.
 
-Ontwerp van 5 december 2026: lees eerst [docs/design](docs/design/README.md). Geen code voordat fase 0 is goedgekeurd.
+## Layout
+
+(Built by the skeleton change after ADR 0001.)
+
+- `mvd/core/`: sign-in, permissions (actions, role templates, grants), storage, audit,
+  events, i18n, the domain contract. Imports nothing from the domains.
+- `mvd/<domain>/`: `communication`, `docs`, `security`, `monitoring`, `system`, `ai`,
+  `concierge`, `ui`. A domain imports `mvd.core` and itself only (`tests/test_boundaries.py`).
+- `mvd/app.py`: the only place that imports every domain.
+- `agent/`: `mvd-agent`, the per-machine program (uv workspace member).
+
+## How to change it
+
+- One theme per pull request, small, from a fresh `origin/main`. Changes to `mvd/core` go in
+  their own small pull request.
+- Every action a domain offers is registered in the action registry with a risk level and is
+  checked through `core` permissions; never add a second permission path or a second sign-in.
+- Porting code from an existing repository means reviewing and rewriting it onto `core`, not
+  copying it. Bring the useful tests.
+- Never break a migration promise: existing addresses, tokens, passwords and passkeys must keep
+  working when a service moves into MVD. A service moves only through the migration gate in
+  ADR 0001.
+- User-facing text goes through the NL and EN catalogues. Dates `dd-mm-yyyy`, 24-hour times.
+- The interface follows VibeSynergy and the vendored design system in `mvd/ui/static/ds/`:
+  no own colours, plain ES modules, no build step, no `eval`. WCAG 2.2 AA, phone first.
+- Everything works without AI. Text from an agent or a message never grants authority.
+- Every behaviour change adds a line under `## Unreleased` in `CHANGELOG.md`.
+
+## Checks to run
+
+```bash
+uv sync --locked
+uv run ruff check && uv run ruff format --check
+uv run mypy
+uv run pytest
+```
+
+Give every long command a time limit and keep temporary files outside the repository.

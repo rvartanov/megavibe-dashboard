@@ -2,6 +2,9 @@
 
 ## Unreleased / Niet uitgebracht
 
+- ADR 0001: LED becomes the MegaVibe Dashboard (MVD), one monorepo and one app with domains, one sign-in, one permission model and the VibeSynergy look. New README and agent rules.
+- ADR 0001: LED wordt de MegaVibe Dashboard (MVD), één monorepo en één app met domeinen, één login, één rechtenmodel en het uiterlijk van VibeSynergy. Nieuwe README en agentregels.
+
 - Modules keep their own repositories (decision of 11 December 2026): removed the empty `led/hub`, `led/vault` and `led/proxy` packages, and updated the README and migration roadmap.
 - Modules houden hun eigen repo (besluit van 11 december 2026): de lege pakketten `led/hub`, `led/vault` en `led/proxy` verwijderd, README en migratieplan bijgewerkt.
 
