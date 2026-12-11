@@ -1,7 +1,8 @@
 """The ``mvd`` command.
 
 Subcommands: ``mvd --version``, ``mvd init``, ``mvd serve`` and
-``mvd link``, ``mvd audit verify <path>`` and ``mvd monitoring validate|run|status|record``.
+``mvd link``, ``mvd audit verify <path>``, ``mvd monitoring validate|run|status|record`` and
+``mvd system routes|preview|apply|rollback``.
 Messages come from the i18n catalogues; the language follows ``MVD_LANG``,
 then ``LC_ALL``, ``LC_MESSAGES`` and ``LANG``.
 """
@@ -87,9 +88,22 @@ def build_parser(lang: str) -> argparse.ArgumentParser:
         metavar="FILE",
         help=t("cli.help.monitoring_registry"),
     )
+    serve.add_argument(
+        "--system-caddy",
+        type=Path,
+        metavar="PATH",
+        help=t("cli.help.serve_system_caddy"),
+    )
+    serve.add_argument(
+        "--system-tailscale",
+        type=Path,
+        metavar="PATH",
+        help=t("cli.help.system_tailscale"),
+    )
     serve.set_defaults(func=_serve)
 
     _monitoring_parsers(commands, t)
+    _system_parsers(commands, t)
 
     link = commands.add_parser("link", help=t("cli.help.link"))
     link.add_argument("--data", type=Path, required=True, help=t("cli.help.data"))
@@ -124,6 +138,171 @@ def _monitoring_parsers(commands: Any, t: Callable[[str], str]) -> None:
     common(record)
     record.add_argument("check", help=t("cli.help.monitoring_record_check"))
     record.set_defaults(func=_monitoring_record)
+
+
+def _system_parsers(commands: Any, t: Callable[[str], str]) -> None:
+    group = commands.add_parser("system", help=t("cli.help.system"))
+    sub = group.add_subparsers(dest="system_command", metavar="COMMAND")
+
+    def common(parser: argparse.ArgumentParser) -> None:
+        parser.add_argument("--data", type=Path, required=True, help=t("cli.help.data"))
+        parser.add_argument("--caddy", type=Path, metavar="PATH", help=t("cli.help.system_caddy"))
+        parser.add_argument(
+            "--tailscale", type=Path, metavar="PATH", help=t("cli.help.system_tailscale")
+        )
+
+    def route(parser: argparse.ArgumentParser) -> None:
+        parser.add_argument("--remove", metavar="ID", help=t("cli.help.system_remove"))
+        parser.add_argument("--id", metavar="ID", help=t("cli.help.system_id"))
+        parser.add_argument("--domain", help=t("cli.help.system_domain"))
+        parser.add_argument("--path", help=t("cli.help.system_path"))
+        parser.add_argument("--port", type=int, help=t("cli.help.system_port"))
+        parser.add_argument("--transport", help=t("cli.help.system_transport"))
+        parser.add_argument("--access", help=t("cli.help.system_access"))
+        parser.add_argument("--edge-port", type=int, help=t("cli.help.system_edge_port"))
+
+    routes = sub.add_parser("routes", help=t("cli.help.system_routes"))
+    common(routes)
+    routes.set_defaults(func=_system_routes)
+    preview = sub.add_parser("preview", help=t("cli.help.system_preview"))
+    common(preview)
+    route(preview)
+    preview.set_defaults(func=_system_preview)
+    apply = sub.add_parser("apply", help=t("cli.help.system_apply"))
+    common(apply)
+    route(apply)
+    apply.add_argument("--confirm-public", action="store_true", help=t("cli.help.system_confirm"))
+    apply.set_defaults(func=_system_apply)
+    rollback = sub.add_parser("rollback", help=t("cli.help.system_rollback"))
+    common(rollback)
+    rollback.add_argument(
+        "--preview", action="store_true", help=t("cli.help.system_rollback_preview")
+    )
+    rollback.add_argument(
+        "--confirm-public", action="store_true", help=t("cli.help.system_confirm")
+    )
+    rollback.set_defaults(func=_system_rollback)
+
+
+def _system_change(args: argparse.Namespace) -> Any:
+    """The change the route options describe; None when they describe nothing."""
+    from mvd.app import system_change
+
+    return system_change(args)
+
+
+def _system_with(args: argparse.Namespace, lang: str, work: Callable[[Any], int]) -> int:
+    """Open the store, build the service from flags and environment, run ``work``."""
+    from mvd.app import SYSTEM_ERRORS, build_core, system_service, system_settings_from
+
+    def t(key: str, **params: object) -> str:
+        return i18n.translate(key, lang, **params)
+
+    def problem(exc: Exception) -> int:
+        code = getattr(exc, "code", None)
+        reason = t(f"system.error.{code}") if code else str(exc)
+        print(t("cli.system.error", reason=reason), file=sys.stderr)
+        return EXIT_UNREADABLE
+
+    try:
+        settings = system_settings_from(args.caddy, args.tailscale)
+    except SYSTEM_ERRORS as exc:
+        return problem(exc)
+    core = build_core(args.data)
+    try:
+        try:
+            return work(system_service(core, settings))
+        except SYSTEM_ERRORS as exc:
+            return problem(exc)
+    finally:
+        core.store.close()
+
+
+def _system_routes(args: argparse.Namespace, lang: str) -> int:
+    def work(service: Any) -> int:
+        def t(key: str, **params: object) -> str:
+            return i18n.translate(key, lang, **params)
+
+        report = service.routes()
+        if not service.status()["configured"]:
+            print(t("cli.system.read_only"), file=sys.stderr)
+        if not report["routes"]:
+            print(t("cli.system.routes.none"))
+        for route in report["routes"]:
+            print(
+                t(
+                    "cli.system.routes.line",
+                    id=route["id"],
+                    access=t(f"system.access.{route['access']}"),
+                    address=route["address"],
+                    target=f"{route['transport']}://127.0.0.1:{route['port']}",
+                )
+            )
+        return EXIT_OK
+
+    return _system_with(args, lang, work)
+
+
+def _print_plan(plan: dict[str, Any], lang: str) -> None:
+    def t(key: str, **params: object) -> str:
+        return i18n.translate(key, lang, **params)
+
+    print(
+        t(
+            "cli.system.plan",
+            changed=len(plan["changed"]),
+            removed=len(plan["removed"]),
+            revision=plan["revision"],
+            new=plan["new_revision"],
+        )
+    )
+    for note in plan["notes"]:
+        print("- " + t(f"system.note.{note}"))
+    print(plan["diff"], end="")
+
+
+def _system_preview(args: argparse.Namespace, lang: str) -> int:
+    change = _system_change(args)
+
+    def work(service: Any) -> int:
+        if change is None:
+            print(i18n.translate("cli.system.no_change", lang), file=sys.stderr)
+            return EXIT_UNREADABLE
+        _print_plan(service.plan(change, service.revision()).to_json(), lang)
+        return EXIT_OK
+
+    return _system_with(args, lang, work)
+
+
+def _system_apply_with(args: argparse.Namespace, lang: str, change: Any) -> int:
+    def work(service: Any) -> int:
+        if change is None:
+            print(i18n.translate("cli.system.no_change", lang), file=sys.stderr)
+            return EXIT_UNREADABLE
+        done = service.apply_as_operator(change, acknowledge=args.confirm_public)
+        print(
+            i18n.translate("cli.system.applied", lang, revision=done.revision, routes=done.routes)
+        )
+        return EXIT_OK
+
+    return _system_with(args, lang, work)
+
+
+def _system_apply(args: argparse.Namespace, lang: str) -> int:
+    return _system_apply_with(args, lang, _system_change(args))
+
+
+def _system_rollback(args: argparse.Namespace, lang: str) -> int:
+    from mvd.app import system_rollback
+
+    if not args.preview:
+        return _system_apply_with(args, lang, system_rollback())
+
+    def work(service: Any) -> int:
+        _print_plan(service.plan(system_rollback(), service.revision()).to_json(), lang)
+        return EXIT_OK
+
+    return _system_with(args, lang, work)
 
 
 def _monitoring_registry_path(args: argparse.Namespace) -> Path | None:
@@ -321,7 +500,15 @@ def _init(args: argparse.Namespace, lang: str) -> int:
 def _serve(args: argparse.Namespace, lang: str) -> int:
     import uvicorn
 
-    from mvd.app import MONITORING_ERRORS, build_core, check_monitoring_environment, create_app
+    from mvd.app import (
+        MONITORING_ERRORS,
+        SYSTEM_ERRORS,
+        build_core,
+        check_monitoring_environment,
+        create_app,
+        start_system,
+        system_settings_from,
+    )
     from mvd.core.passkeys import OriginError
 
     try:
@@ -331,13 +518,29 @@ def _serve(args: argparse.Namespace, lang: str) -> int:
         return EXIT_UNREADABLE
 
     try:
+        system = system_settings_from(args.system_caddy, args.system_tailscale)
+    except SYSTEM_ERRORS as exc:
+        reason = i18n.translate(f"system.error.{getattr(exc, 'code', '')}", lang)
+        print(i18n.translate("cli.system.error", lang, reason=reason), file=sys.stderr)
+        return EXIT_UNREADABLE
+    try:
         core = build_core(
-            args.data, origins=args.origin, monitoring_registry=args.monitoring_registry
+            args.data,
+            origins=args.origin,
+            monitoring_registry=args.monitoring_registry,
+            system_settings=system,
         )
     except OriginError as exc:
         print(i18n.translate("cli.serve.bad_origin", lang, origin=exc), file=sys.stderr)
         return EXIT_UNREADABLE
+    runtime = None
     try:
+        # The server must come up even when Caddy does not: sign-in may sit behind it.
+        try:
+            runtime = start_system(core, system)
+        except SYSTEM_ERRORS as exc:
+            reason = i18n.translate(f"system.error.{getattr(exc, 'code', '')}", lang)
+            print(i18n.translate("cli.system.error", lang, reason=reason), file=sys.stderr)
         trusted = ",".join(args.trusted_proxy)
         uvicorn.run(
             create_app(core),
@@ -348,6 +551,8 @@ def _serve(args: argparse.Namespace, lang: str) -> int:
             forwarded_allow_ips=trusted or None,
         )
     finally:
+        if runtime is not None:
+            runtime.stop()
         core.store.close()
     return EXIT_OK
 

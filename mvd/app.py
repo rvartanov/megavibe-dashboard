@@ -6,6 +6,7 @@ action and role template; :func:`create_app` puts the FastAPI app around it.
 
 from __future__ import annotations
 
+import argparse
 import os
 from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
@@ -27,6 +28,7 @@ from mvd.core.permissions import Permissions
 from mvd.core.sessions import Sessions
 from mvd.core.storage import Store
 from mvd.monitoring import model as monitoring_model
+from mvd.system import model as system_model
 
 DOMAINS: tuple[Domain, ...] = tuple(
     sorted(
@@ -70,13 +72,17 @@ def build_core(
     domains: Sequence[Domain] = DOMAINS,
     origins: Sequence[str] = (),
     monitoring_registry: Path | None = None,
+    system_settings: system.Settings | None = None,
 ) -> Core:
     """Open the store and wire the core. ``origins`` are the public https origins that
     passkeys work on; none means passkeys are off and tokens still work.
-    ``monitoring_registry`` is the monitoring registry file (default: the environment)."""
+    ``monitoring_registry`` is the monitoring registry file (default: the environment);
+    ``system_settings`` say where Caddy and Tailscale are (default: the environment)."""
     if monitoring_registry is not None:
         settings = monitoring.Settings(registry=monitoring_registry)
         domains = [monitoring.domain(settings) if d.name == "monitoring" else d for d in domains]
+    if system_settings is not None:
+        domains = [system.domain(system_settings) if d.name == "system" else d for d in domains]
     allowed = Origins(origins)
     schemas = [
         audit.SCHEMA,
@@ -113,6 +119,48 @@ def build_core(
 def monitoring_service(core: Core, registry: Path | None = None) -> monitoring.Service:
     """The monitoring service for the command line (``mvd monitoring``)."""
     return monitoring.Service(core, monitoring.Settings(registry=registry))
+
+
+SYSTEM_ERRORS = system.USER_ERRORS
+
+
+def system_service(core: Core, settings: system.Settings | None = None) -> system.Service:
+    """The system service for the command line (``mvd system``)."""
+    return system.Service(core, settings)
+
+
+def system_settings_from(
+    caddy: Path | None = None, tailscale: Path | None = None
+) -> system.Settings:
+    """The system settings from the environment; a path given here wins. Raises
+    ``system.SystemProblem`` (one of ``SYSTEM_ERRORS``) for a bad setting."""
+    return system.settings_from_env(os.environ, caddy=caddy, tailscale=tailscale)
+
+
+def system_change(args: argparse.Namespace) -> system_model.Change | None:
+    """The route change that the options of ``mvd system preview|apply`` describe."""
+    if args.remove:
+        return system_model.Change("remove_route", route_id=args.remove)
+    wanted = {
+        "id": args.id,
+        "domain": args.domain,
+        "path": args.path,
+        "port": args.port,
+        "transport": args.transport,
+        "access": args.access,
+        "edge_port": args.edge_port,
+    }
+    values = {key: value for key, value in wanted.items() if value is not None}
+    return system_model.Change("save_route", values) if values else None
+
+
+def system_rollback() -> system_model.Change:
+    return system_model.Change("rollback")
+
+
+def start_system(core: Core, settings: system.Settings) -> system.RuntimeHandle | None:
+    """Start (or adopt) the managed Caddy for ``mvd serve``; the handle stops it again."""
+    return system.start(core, settings)
 
 
 MONITORING_MAX_BODY = monitoring_model.MAX_BODY_BYTES

@@ -1,0 +1,224 @@
+"""The API under ``/api/system``. Every route goes through ``perform``."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from typing import Any, Literal
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, ConfigDict, Field, StrictInt
+
+from mvd.core.context import Core
+from mvd.core.identity import Principal
+from mvd.core.web import CallerDep, perform
+from mvd.system import actions
+from mvd.system.errors import RouteError, SystemProblem
+from mvd.system.model import Change
+from mvd.system.service import Applied, Hooks, Plan, Service, Settings
+
+# How a problem code is told over HTTP. Input problems are 400, the rest of the known ones 409.
+STATUS = {
+    "runtime_down": 503,
+    "restore_failed": 503,
+    "settings_invalid": 503,
+    "caddy_rejected": 400,
+    "public_not_enabled": 400,
+    "domain_unknown": 404,
+    "route_unknown": 404,
+}
+
+
+def problem(exc: SystemProblem) -> HTTPException:
+    code = STATUS.get(exc.code, 400 if isinstance(exc, RouteError) else 409)
+    return HTTPException(code, {"code": exc.code, "message": str(exc), "reason": exc.detail})
+
+
+@contextmanager
+def _errors() -> Iterator[None]:
+    """Domain problems as HTTP answers with a code the interface translates."""
+    try:
+        yield
+    except SystemProblem as exc:
+        raise problem(exc) from None
+
+
+class Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class RouteBody(Strict):
+    id: str | None = Field(default=None, max_length=32)
+    domain: str = Field(max_length=253)
+    path: str = Field(default="/", max_length=255)
+    port: StrictInt
+    transport: str = Field(default="http", max_length=8)
+    access: str = Field(max_length=16)
+    edge_port: StrictInt | None = None
+
+
+class PreviewBody(Strict):
+    action: Literal["save_route", "remove_route", "rollback"]
+    revision: StrictInt
+    route: RouteBody | None = None
+    route_id: str | None = Field(default=None, max_length=32)
+
+
+class ApplyBody(Strict):
+    action: Literal["save_route", "remove_route"]
+    revision: StrictInt
+    route: RouteBody | None = None
+    route_id: str | None = Field(default=None, max_length=32)
+    plan_id: str | None = Field(default=None, max_length=64)
+    acknowledge_public: bool = False
+
+
+class RollbackBody(Strict):
+    revision: StrictInt
+    plan_id: str | None = Field(default=None, max_length=64)
+    acknowledge_public: bool = False
+
+
+class DomainBody(Strict):
+    domain: str = Field(max_length=253)
+    mode: Literal["existing", "new"]
+
+
+def _change(action: str, route: RouteBody | None, route_id: str | None) -> Change:
+    values = route.model_dump() if route else None
+    return Change(action, values, route_id)
+
+
+def _need(core: Core, who: Principal, action: str) -> None:
+    """Refuse (and record the refusal) when the caller does not hold ``action``."""
+    if not core.permissions.allowed(who, action):
+        perform(core, who, action, lambda: None)  # records the refusal and answers 403
+
+
+def router(core: Core, settings: Settings | None = None) -> APIRouter:
+    api = APIRouter()
+
+    def service() -> Service:
+        return Service(core, settings)
+
+    def hooks(who: Principal, base: str) -> Hooks:
+        def authorize(plan: Plan) -> None:
+            if plan.public:
+                _need(core, who, actions.ROUTE_PUBLISH)
+
+        def audited(plan: Plan, run: Callable[[], Applied]) -> Applied:
+            action = actions.ROUTE_PUBLISH if plan.public else base
+            return perform(
+                core,
+                who,
+                action,
+                run,
+                detail=f"revision={plan.old.revision}",
+                outcome_detail=lambda done: (
+                    f"revision={done.revision} routes={done.routes} public={done.public}".lower()
+                ),
+            )
+
+        def failed(plan: Plan, code: str) -> None:
+            action = actions.ROUTE_PUBLISH if plan.public else base
+            core.audit.append(
+                who.actor, action, f"system revision={plan.old.revision} {code}", "failed"
+            )
+
+        return Hooks(authorize, audited, failed)
+
+    def applied(
+        who: Principal,
+        base: str,
+        change: Change,
+        revision: int,
+        plan_id: str | None,
+        acknowledge: bool,
+    ) -> dict[str, Any]:
+        _need(core, who, base)
+        with _errors():
+            done = service().apply(
+                change,
+                revision,
+                plan=plan_id,
+                acknowledge=acknowledge,
+                actor=who.actor,
+                hooks=hooks(who, base),
+            )
+        return {"revision": done.revision, "routes": done.routes, "public": done.public}
+
+    @api.get("/status")
+    def read_status(who: CallerDep) -> dict[str, Any]:
+        with _errors():
+            return perform(core, who, actions.ROUTE_READ, service().status)
+
+    @api.get("/routes")
+    def read_routes(who: CallerDep) -> dict[str, Any]:
+        with _errors():
+            return perform(core, who, actions.ROUTE_READ, service().routes)
+
+    @api.get("/discovery")
+    def read_discovery(who: CallerDep) -> dict[str, Any]:
+        with _errors():
+            return perform(core, who, actions.ROUTE_PREVIEW, service().discovery)
+
+    @api.post("/routes/preview")
+    def preview(body: PreviewBody, who: CallerDep) -> dict[str, Any]:
+        change = _change(body.action, body.route, body.route_id)
+
+        def run() -> dict[str, Any]:
+            return service().plan(change, body.revision).to_json()
+
+        with _errors():
+            return perform(core, who, actions.ROUTE_PREVIEW, run)
+
+    @api.post("/routes/apply")
+    def apply(body: ApplyBody, who: CallerDep) -> dict[str, Any]:
+        change = _change(body.action, body.route, body.route_id)
+        return applied(
+            who, actions.ROUTE_APPLY, change, body.revision, body.plan_id, body.acknowledge_public
+        )
+
+    @api.post("/routes/rollback")
+    def rollback(body: RollbackBody, who: CallerDep) -> dict[str, Any]:
+        return applied(
+            who,
+            actions.ROUTE_ROLLBACK,
+            Change("rollback"),
+            body.revision,
+            body.plan_id,
+            body.acknowledge_public,
+        )
+
+    @api.get("/domains")
+    def read_domains(who: CallerDep) -> list[dict[str, str]]:
+        with _errors():
+            return perform(core, who, actions.DOMAIN_READ, service().domains)
+
+    @api.post("/domains")
+    def save_domain(body: DomainBody, who: CallerDep) -> dict[str, str]:
+        with _errors():
+            return perform(
+                core,
+                who,
+                actions.DOMAIN_MANAGE,
+                lambda: service().save_domain(body.domain, body.mode),
+                detail="save",
+                outcome_detail=lambda done: f"mode={done['mode']}",
+            )
+
+    @api.delete("/domains/{name}")
+    def remove_domain(name: str, who: CallerDep) -> dict[str, bool]:
+        def run() -> dict[str, bool]:
+            service().remove_domain(name)
+            return {"removed": True}
+
+        with _errors():
+            return perform(core, who, actions.DOMAIN_MANAGE, run, detail="remove")
+
+    @api.get("/certificates")
+    def read_certificates(who: CallerDep) -> list[dict[str, Any]]:
+        with _errors():
+            return perform(core, who, actions.CERTIFICATE_READ, service().certificates)
+
+    return api
