@@ -1,21 +1,68 @@
-"""Monitoring: Checks, incidents, alerts, the status tree, servers and backups.
+"""Monitoring: the watchdog of the estate.
 
-Not moved into MVD yet; this domain only claims its place in the menu. Its
-code arrives, rewritten onto ``mvd.core``, in its own change.
+It watches systems (network > machine > service) through checks of named monitor types.
+When a check stays wrong, it opens an incident, tells the rest of MVD through the core
+events ``monitoring.incident.opened`` and ``monitoring.incident.closed`` and sends a
+notice. Checks and alerts work without AI. See ``docs/domains/monitoring.md``.
 """
 
 from __future__ import annotations
 
-from mvd.core.actions import Action, Risk
-from mvd.core.domain import Domain, NavItem
+from fastapi import APIRouter
 
-ACTIONS = (Action("monitoring.overview.read", Risk.READ, "action.monitoring.overview.read"),)
-
-DOMAIN = Domain(
-    name="monitoring",
-    label="domain.monitoring",
-    icon="activity",
-    actions=ACTIONS,
-    nav=(NavItem("/monitoring", "domain.monitoring", "activity", "monitoring.overview.read"),),
-    order=50,
+from mvd.core.context import Core
+from mvd.core.domain import Domain, Health, NavItem
+from mvd.monitoring import web
+from mvd.monitoring.actions import ACTIONS, ROLES, STATUS_READ
+from mvd.monitoring.model import ObservationError
+from mvd.monitoring.registry import Registry, RegistryError
+from mvd.monitoring.service import (
+    Busy,
+    NotConfigured,
+    NotPushCheck,
+    Service,
+    Settings,
+    UnknownCheck,
+    load_registry,
 )
+from mvd.monitoring.store import SCHEMA
+
+# What the command line reports as a plain message instead of a traceback.
+USER_ERRORS = (RegistryError, NotConfigured, UnknownCheck, NotPushCheck, Busy, ObservationError)
+
+__all__ = [
+    "DOMAIN",
+    "USER_ERRORS",
+    "Registry",
+    "RegistryError",
+    "Service",
+    "Settings",
+    "domain",
+    "load_registry",
+]
+
+
+def domain(settings: Settings | None = None) -> Domain:
+    """The domain; ``settings`` choose the registry and replace the outside world in tests."""
+
+    def router(core: Core) -> APIRouter:
+        return web.router(core, settings)
+
+    def health(core: Core) -> Health:
+        return Service(core, settings).health()
+
+    return Domain(
+        name="monitoring",
+        label="domain.monitoring",
+        icon="activity",
+        actions=ACTIONS,
+        roles=ROLES,
+        schemas=(SCHEMA,),
+        nav=(NavItem("/monitoring", "domain.monitoring", "activity", STATUS_READ),),
+        router=router,
+        health=health,
+        order=50,
+    )
+
+
+DOMAIN = domain()

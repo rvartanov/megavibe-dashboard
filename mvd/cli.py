@@ -1,7 +1,7 @@
 """The ``mvd`` command.
 
 Subcommands: ``mvd --version``, ``mvd init``, ``mvd serve`` and
-``mvd link`` and ``mvd audit verify <path>``.
+``mvd link``, ``mvd audit verify <path>`` and ``mvd monitoring validate|run|status|record``.
 Messages come from the i18n catalogues; the language follows ``MVD_LANG``,
 then ``LC_ALL``, ``LC_MESSAGES`` and ``LANG``.
 """
@@ -13,8 +13,9 @@ import json
 import os
 import sqlite3
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
+from typing import Any
 
 from mvd import __version__
 from mvd.core import audit, i18n
@@ -79,7 +80,15 @@ def build_parser(lang: str) -> argparse.ArgumentParser:
         metavar="ADDRESS",
         help=t("cli.help.trusted_proxy"),
     )
+    serve.add_argument(
+        "--monitoring-registry",
+        type=Path,
+        metavar="FILE",
+        help=t("cli.help.monitoring_registry"),
+    )
     serve.set_defaults(func=_serve)
+
+    _monitoring_parsers(commands, t)
 
     link = commands.add_parser("link", help=t("cli.help.link"))
     link.add_argument("--data", type=Path, required=True, help=t("cli.help.data"))
@@ -87,6 +96,177 @@ def build_parser(lang: str) -> argparse.ArgumentParser:
     link.add_argument("name", help=t("cli.help.link_name"))
     link.set_defaults(func=_link)
     return parser
+
+
+def _monitoring_parsers(commands: Any, t: Callable[[str], str]) -> None:
+    group = commands.add_parser("monitoring", help=t("cli.help.monitoring"))
+    sub = group.add_subparsers(dest="monitoring_command", metavar="COMMAND")
+
+    def common(parser: argparse.ArgumentParser, *, data: bool = True) -> None:
+        if data:
+            parser.add_argument("--data", type=Path, required=True, help=t("cli.help.data"))
+        parser.add_argument(
+            "--registry", type=Path, help=t("cli.help.monitoring_registry"), metavar="FILE"
+        )
+
+    validate = sub.add_parser("validate", help=t("cli.help.monitoring_validate"))
+    common(validate, data=False)
+    validate.set_defaults(func=_monitoring_validate)
+    run = sub.add_parser("run", help=t("cli.help.monitoring_run"))
+    common(run)
+    run.add_argument("check", nargs="?", help=t("cli.help.monitoring_run_check"))
+    run.set_defaults(func=_monitoring_run)
+    status = sub.add_parser("status", help=t("cli.help.monitoring_status"))
+    common(status)
+    status.set_defaults(func=_monitoring_status)
+    record = sub.add_parser("record", help=t("cli.help.monitoring_record"))
+    common(record)
+    record.add_argument("check", help=t("cli.help.monitoring_record_check"))
+    record.set_defaults(func=_monitoring_record)
+
+
+def _monitoring_registry_path(args: argparse.Namespace) -> Path | None:
+    if args.registry:
+        return Path(args.registry)
+    value = os.environ.get("MVD_MONITORING_REGISTRY")
+    return Path(value) if value else None
+
+
+def _monitoring_validate(args: argparse.Namespace, lang: str) -> int:
+    from mvd.app import MONITORING_ERRORS, load_monitoring_registry
+
+    path = _monitoring_registry_path(args)
+    if path is None:
+        print(i18n.translate("cli.monitoring.no_registry", lang), file=sys.stderr)
+        return EXIT_UNREADABLE
+    try:
+        registry = load_monitoring_registry(path)
+    except MONITORING_ERRORS as exc:
+        print(i18n.translate("cli.monitoring.error", lang, reason=exc), file=sys.stderr)
+        return EXIT_UNREADABLE
+    print(
+        i18n.translate(
+            "cli.monitoring.valid", lang, systems=len(registry.systems), checks=len(registry.checks)
+        )
+    )
+    return EXIT_OK
+
+
+def _monitoring_run(args: argparse.Namespace, lang: str) -> int:
+    """Run the checks that are due (or one check now); meant for a systemd timer."""
+    from mvd.app import MONITORING_ERRORS, build_core, monitoring_service
+
+    core = build_core(args.data)
+    try:
+        service = monitoring_service(core, _monitoring_registry_path(args))
+        try:
+            outcomes, delivery = service.run(args.check)
+        except MONITORING_ERRORS as exc:
+            print(i18n.translate("cli.monitoring.error", lang, reason=exc), file=sys.stderr)
+            return EXIT_UNREADABLE
+    finally:
+        core.store.close()
+    for o in outcomes:
+        print(
+            json.dumps(
+                {
+                    "check": o.check.id,
+                    "status": o.observation.status.value,
+                    "summary": o.observation.summary_en,
+                    "events": [e.value for e in o.events],
+                    "notify": o.notify,
+                }
+            )
+        )
+    if delivery.mail == "failed":
+        print(
+            i18n.translate("cli.monitoring.mail_failed", lang, reason=delivery.error),
+            file=sys.stderr,
+        )
+        return EXIT_PROBLEMS
+    return EXIT_OK
+
+
+def _monitoring_status(args: argparse.Namespace, lang: str) -> int:
+    from mvd.app import MONITORING_ERRORS, build_core, monitoring_service
+
+    def t(key: str, **params: object) -> str:
+        return i18n.translate(key, lang, **params)
+
+    core = build_core(args.data)
+    try:
+        try:
+            report = monitoring_service(core, _monitoring_registry_path(args)).status()
+        except MONITORING_ERRORS as exc:
+            print(t("cli.monitoring.error", reason=exc), file=sys.stderr)
+            return EXIT_UNREADABLE
+    finally:
+        core.store.close()
+    if not report["configured"]:
+        print(t("cli.monitoring.no_registry"), file=sys.stderr)
+        return EXIT_UNREADABLE
+
+    def show(nodes: list[dict[str, Any]], depth: int) -> None:
+        for node in nodes:
+            total = sum(node["counts"].values())
+            bad = total - node["counts"]["healthy"]
+            print(
+                "  " * depth
+                + t(
+                    "cli.monitoring.status.node",
+                    status=node["status"],
+                    id=node["id"],
+                    bad=bad,
+                    total=total,
+                )
+            )
+            show(node["children"], depth + 1)
+
+    show(report["tree"], 0)
+    for incident in report["incidents"]:
+        print(
+            t(
+                "cli.monitoring.status.incident",
+                id=incident["id"],
+                check=incident["check"],
+                status=incident["status"],
+                since=incident["opened_at"],
+            )
+        )
+    return EXIT_OK
+
+
+def _monitoring_record(args: argparse.Namespace, lang: str) -> int:
+    """Record one observation (JSON on standard input) for a push check."""
+    from mvd.app import MONITORING_ERRORS, build_core, monitoring_service
+
+    try:
+        body = json.load(sys.stdin)
+        if not isinstance(body, dict):
+            raise ValueError("not an object")
+    except ValueError as exc:
+        print(i18n.translate("cli.monitoring.bad_input", lang, reason=exc), file=sys.stderr)
+        return EXIT_UNREADABLE
+    core = build_core(args.data)
+    try:
+        service = monitoring_service(core, _monitoring_registry_path(args))
+        try:
+            with core.store.atomic():
+                registry, outcome = service.record(args.check, body)
+                core.audit.append(
+                    "operator:cli",
+                    "monitoring.observation.record",
+                    f"check:{args.check} status={outcome.observation.status.value}",
+                    "ok",
+                )
+            service.deliver(registry, [outcome], "operator:cli")
+        except MONITORING_ERRORS as exc:
+            print(i18n.translate("cli.monitoring.error", lang, reason=exc), file=sys.stderr)
+            return EXIT_UNREADABLE
+    finally:
+        core.store.close()
+    print(json.dumps({"events": [e.value for e in outcome.events], "notify": outcome.notify}))
+    return EXIT_OK
 
 
 def _init(args: argparse.Namespace, lang: str) -> int:
@@ -131,7 +311,9 @@ def _serve(args: argparse.Namespace, lang: str) -> int:
     from mvd.core.passkeys import OriginError
 
     try:
-        core = build_core(args.data, origins=args.origin)
+        core = build_core(
+            args.data, origins=args.origin, monitoring_registry=args.monitoring_registry
+        )
     except OriginError as exc:
         print(i18n.translate("cli.serve.bad_origin", lang, origin=exc), file=sys.stderr)
         return EXIT_UNREADABLE

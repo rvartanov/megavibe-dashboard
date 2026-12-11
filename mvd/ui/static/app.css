@@ -26,3 +26,19 @@
 .mvd-passkey-add{display:grid;gap:var(--space-3);max-width:var(--entry-width);margin-bottom:var(--space-4)}
 .mvd-signin form{display:grid;gap:var(--space-3);margin-top:var(--space-4)}
 .mvd-account[hidden]{display:none}
+/* Monitoring: the status tree, phone first. Tokens only. */
+.mvd-state{display:inline-flex;flex:none;color:var(--tone,var(--secondary))}
+.mvd-state .ds-i{width:20px;height:20px}
+.mvd-state--healthy{--tone:var(--state-healthy)}
+.mvd-state--degraded{--tone:var(--state-degraded)}
+.mvd-state--failed{--tone:var(--state-failed)}
+.mvd-state--unknown{--tone:var(--state-unknown)}
+.mvd-state--stale{--tone:var(--state-stale)}
+.mvd-tree,.mvd-checks,.mvd-incidents{list-style:none;margin:0;padding:0}
+.mvd-tree .mvd-tree,.mvd-tree .mvd-checks{margin-inline-start:var(--space-4)}
+.mvd-tree summary{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2);min-height:var(--control);cursor:pointer}
+.mvd-check{display:flex;align-items:flex-start;gap:var(--space-2);padding:var(--space-2) 0;border-top:1px solid var(--subtle)}
+.mvd-check__body{display:grid;gap:var(--space-1);min-width:0;overflow-wrap:anywhere}
+.mvd-incidents{display:grid;gap:var(--space-3);margin-bottom:var(--space-4)}
+.mvd-incident{display:flex;align-items:flex-start;gap:var(--space-3)}
+.mvd-run{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-3)}

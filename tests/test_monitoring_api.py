@@ -1,0 +1,593 @@
+"""The monitoring domain through the assembled app: permissions, audit, incidents, events,
+notices, health. Synthetic data only; the network and the clock are fakes."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+from mvd import monitoring
+from mvd.app import DOMAINS, build_core, create_app
+from mvd.core.audit import Entry
+from mvd.core.context import Core
+from mvd.core.domain import Status as Health
+from mvd.core.events import Event
+from mvd.core.identity import Kind, Restriction
+from mvd.monitoring import notify
+from mvd.monitoring.model import Observation, Status
+from mvd.monitoring.monitors import PullType
+from mvd.monitoring.registry import Check
+from mvd.monitoring.service import RUN_LOCK
+
+T0 = datetime(2026, 12, 11, 12, 0, tzinfo=UTC)  # 13:00 in Amsterdam: not quiet
+REGISTRY = """
+[[system]]
+id = "home-net"
+kind = "network"
+name = "Home network"
+
+[[system]]
+id = "server-a"
+kind = "machine"
+name = "Server A"
+parent = "home-net"
+
+[[system]]
+id = "web-app"
+kind = "service"
+name = "Example web app"
+parent = "server-a"
+
+[[check]]
+id = "web-app.http"
+system = "web-app"
+type = "http"
+url = "https://app.example.test/health"
+interval_seconds = 60
+severity = 1
+
+[[check]]
+id = "web-app.backup"
+system = "web-app"
+type = "push"
+interval_seconds = 3600
+
+[[check]]
+id = "web-app.nightly"
+system = "web-app"
+type = "push"
+interval_seconds = 3600
+"""
+
+
+@dataclass
+class World:
+    root: Path
+    now: datetime = T0
+    http: Status = Status.HEALTHY
+    measured: list[str] = field(default_factory=list)
+    mails: list[notify.Mail] = field(default_factory=list)
+    mail_fails: bool = False
+    events: list[Event] = field(default_factory=list)
+
+    def measure(self, check: Check, now: datetime) -> Observation:
+        self.measured.append(check.id)
+        return Observation(
+            resource_id=check.system,
+            source="monitoring.http",
+            observed_at=now,
+            fresh_for_seconds=600,
+            status=self.http,
+            summary_en=f"Answer is {self.http.value}",
+            summary_nl=f"Antwoord is {self.http.value}",
+        )
+
+    def send(self, mail: notify.Mail, config: notify.MailConfig) -> None:
+        if self.mail_fails:
+            raise notify.NotifyError("sending failed: OSError")
+        self.mails.append(mail)
+
+    def push(
+        self, check_id: str = "web-app.backup", status: Status = Status.HEALTHY
+    ) -> dict[str, Any]:
+        return Observation(
+            resource_id="web-app",
+            source="backup-script",
+            observed_at=self.now,
+            fresh_for_seconds=3600,
+            status=status,
+            summary_en="Backup finished",
+            summary_nl="Back-up klaar",
+        ).to_dict()
+
+
+def build(root: Path, registry: str | None = REGISTRY, mail: bool = True) -> tuple[World, Core]:
+    world = World(root)
+    registry_file = None
+    if registry is not None:
+        registry_file = root / "monitoring.toml"
+        registry_file.write_text(registry)
+    environ = {}
+    if mail:
+        (root / "pw").write_text("pw\n")
+        environ = {
+            "MVD_MONITORING_SMTP_HOST": "smtp.example.test",
+            "MVD_MONITORING_SMTP_USER": "alerts@example.test",
+            "MVD_MONITORING_MAIL_SENDER": "alerts@example.test",
+            "MVD_MONITORING_MAIL_RECIPIENT": "owner@example.test",
+            "MVD_MONITORING_SMTP_PASSWORD_FILE": str(root / "pw"),
+            "MVD_MONITORING_MAIL_LANGUAGE": "en",
+        }
+    settings = monitoring.Settings(
+        registry=registry_file,
+        pull={"http": PullType(world.measure, lambda check: None)},
+        clock=lambda: world.now,
+        environ=environ,
+        send=world.send,
+    )
+    domains = [monitoring.domain(settings) if d.name == "monitoring" else d for d in DOMAINS]
+    core = build_core(root / "data", domains=domains)
+    core.events.subscribe("*", world.events.append)
+    return world, core
+
+
+@pytest.fixture
+def world(tmp_path: Path) -> Iterator[tuple[World, Core, TestClient]]:
+    built, core = build(tmp_path)
+    yield built, core, TestClient(create_app(core))
+    core.store.close()
+
+
+def person(core: Core, name: str, *grants: dict[str, str]) -> dict[str, str]:
+    who = core.identities.add(name, Kind.PERSON)
+    for grant in grants:
+        core.permissions.grant(who, by=who, bootstrap=True, **grant)
+    return {"Authorization": f"Bearer {core.identities.issue_token(who.id, 't')[1]}"}
+
+
+def last_audit(core: Core) -> Entry:
+    return core.audit.entries()[-1]
+
+
+def run_twice(w: World, client: TestClient, auth: dict[str, str]) -> None:
+    """Two runs a minute apart: a failing check opens its incident on the second."""
+    assert client.post("/api/monitoring/checks/run", headers=auth).status_code == 200
+    w.now += timedelta(seconds=60)
+    assert client.post("/api/monitoring/checks/run", headers=auth).status_code == 200
+
+
+# -- permissions --------------------------------------------------------------------------
+
+
+def test_a_watcher_reads_but_cannot_run_close_or_record(
+    world: tuple[World, Core, TestClient],
+) -> None:
+    w, core, client = world
+    watcher = person(core, "watcher", {"role": "monitoring-watcher"})
+    assert client.get("/api/monitoring/status", headers=watcher).status_code == 200
+    assert client.get("/api/monitoring/incidents", headers=watcher).json() == []
+    assert client.post("/api/monitoring/checks/run", headers=watcher).status_code == 403
+    assert last_audit(core).outcome == "denied"
+    assert last_audit(core).action == "monitoring.check.run"
+    closing = client.post(
+        "/api/monitoring/incidents/1/close", json={"reason": "x"}, headers=watcher
+    )
+    assert closing.status_code == 403
+    body = w.push()
+    url = "/api/monitoring/checks/web-app.backup/observations"
+    assert client.post(url, json=body, headers=watcher).status_code == 403
+    assert w.measured == []  # a refused caller never makes the server touch the network
+
+
+def test_an_operator_runs_and_closes_but_does_not_record(
+    world: tuple[World, Core, TestClient],
+) -> None:
+    w, core, client = world
+    operator = person(core, "operator", {"role": "monitoring-operator"})
+    assert client.post("/api/monitoring/checks/run", headers=operator).status_code == 200
+    url = "/api/monitoring/checks/web-app.backup/observations"
+    assert client.post(url, json=w.push(), headers=operator).status_code == 403
+
+
+def test_nobody_without_a_grant_sees_anything(world: tuple[World, Core, TestClient]) -> None:
+    _, core, client = world
+    nobody = person(core, "nobody")
+    assert client.get("/api/monitoring/status", headers=nobody).status_code == 403
+    assert client.get("/api/monitoring/status").status_code == 401
+    assert client.get("/api/core/nav", headers=nobody).json() == []
+
+
+def test_a_viewer_sees_monitoring_in_the_menu(world: tuple[World, Core, TestClient]) -> None:
+    _, core, client = world
+    viewer = person(core, "viewer", {"role": "viewer"})
+    names = [d["domain"] for d in client.get("/api/core/nav", headers=viewer).json()]
+    assert "monitoring" in names
+    me = client.get("/api/core/me", headers=viewer).json()
+    assert "monitoring.status.read" in me["actions"]
+    assert "monitoring.check.run" not in me["actions"]
+
+
+def test_a_restricted_token_reports_for_its_own_check_only(
+    world: tuple[World, Core, TestClient],
+) -> None:
+    w, core, client = world
+    agent = core.identities.add("agent-backup", Kind.AGENT)
+    scope = "check:web-app.backup"
+    core.permissions.grant(
+        agent, by=agent, bootstrap=True, pattern="monitoring.observation.record", scope=scope
+    )
+    restriction = Restriction(("monitoring.observation.record",), scope)
+    token = core.identities.issue_token(agent.id, "backup", restriction=restriction)[1]
+    auth = {"Authorization": f"Bearer {token}"}
+    mine = "/api/monitoring/checks/web-app.backup/observations"
+    other = "/api/monitoring/checks/web-app.nightly/observations"
+    pulled = "/api/monitoring/checks/web-app.http/observations"
+    answer = client.post(mine, json=w.push(), headers=auth)
+    assert answer.status_code == 200
+    assert answer.json()["status"] == "healthy"
+    entry = last_audit(core)
+    assert (entry.actor, entry.action, entry.outcome) == (
+        "agent:agent-backup",
+        "monitoring.observation.record",
+        "ok",
+    )
+    assert entry.target.startswith("check:web-app.backup")
+    for check_id, url in (("web-app.nightly", other), ("web-app.http", pulled)):
+        assert client.post(url, json=w.push(), headers=auth).status_code == 403
+        assert last_audit(core).outcome == "denied"
+        assert last_audit(core).target.startswith(f"check:{check_id}")
+    # The same token cannot read, run or close.
+    assert client.get("/api/monitoring/status", headers=auth).status_code == 403
+    assert client.post("/api/monitoring/checks/run", headers=auth).status_code == 403
+    assert w.measured == []
+
+
+def test_a_grant_scoped_to_one_check_runs_that_check_only(
+    world: tuple[World, Core, TestClient],
+) -> None:
+    w, core, client = world
+    scoped = person(
+        core, "scoped", {"pattern": "monitoring.check.run", "scope": "check:web-app.http"}
+    )
+    assert client.post("/api/monitoring/checks/run", headers=scoped).status_code == 403
+    one = client.post("/api/monitoring/checks/run", json={"check": "web-app.http"}, headers=scoped)
+    assert one.status_code == 200
+    assert [o["check"] for o in one.json()["outcomes"]] == ["web-app.http"]
+    other = client.post(
+        "/api/monitoring/checks/run", json={"check": "web-app.backup"}, headers=scoped
+    )
+    assert other.status_code == 403
+    assert w.measured == ["web-app.http"]
+
+
+# -- recording ----------------------------------------------------------------------------
+
+
+def test_recording_is_checked_before_it_is_stored(world: tuple[World, Core, TestClient]) -> None:
+    w, core, client = world
+    admin = person(core, "admin", {"role": "admin"})
+    url = "/api/monitoring/checks/web-app.backup/observations"
+    # A pull check is measured by the domain itself: nobody can push for it.
+    pulled = client.post(
+        "/api/monitoring/checks/web-app.http/observations", json=w.push(), headers=admin
+    )
+    assert pulled.status_code == 400
+    wrong = w.push() | {"resource_id": "other-system"}
+    assert client.post(url, json=wrong, headers=admin).status_code == 400
+    future = w.push() | {"observed_at": (T0 + timedelta(hours=1)).isoformat()}
+    assert client.post(url, json=future, headers=admin).status_code == 400
+    assert client.post(url, json={"status": "healthy"}, headers=admin).status_code == 400
+    assert (
+        client.post(
+            "/api/monitoring/checks/nope/observations", json=w.push(), headers=admin
+        ).status_code
+        == 404
+    )
+    assert (
+        client.post(
+            "/api/monitoring/checks/Bad Id/observations", json=w.push(), headers=admin
+        ).status_code
+        == 404
+    )
+    assert client.get("/api/monitoring/status", headers=admin).json()["counts"]["healthy"] == 0
+    assert client.post(url, json=w.push(), headers=admin).status_code == 200
+    assert client.get("/api/monitoring/status", headers=admin).json()["counts"]["healthy"] == 1
+
+
+def test_a_pushed_failure_opens_an_incident_after_two_reports(
+    world: tuple[World, Core, TestClient],
+) -> None:
+    w, core, client = world
+    admin = person(core, "admin", {"role": "admin"})
+    url = "/api/monitoring/checks/web-app.nightly/observations"
+    first = client.post(url, json=w.push(status=Status.FAILED), headers=admin).json()
+    assert first["events"] == []
+    assert first["incident"] is None
+    second = client.post(url, json=w.push(status=Status.FAILED), headers=admin).json()
+    assert second["events"] == ["opened"]
+    assert second["incident"] == 1
+    assert [e.name for e in w.events] == ["monitoring.incident.opened"]
+    assert len(w.mails) == 1
+
+
+# -- running, incidents, events, notices --------------------------------------------------
+
+
+def test_running_opens_and_closes_an_incident_with_events_and_mail(
+    world: tuple[World, Core, TestClient],
+) -> None:
+    w, core, client = world
+    operator = person(core, "operator", {"role": "monitoring-operator"})
+    w.http = Status.FAILED
+    run_twice(w, client, operator)
+    opened = [e for e in w.events if e.name == "monitoring.incident.opened"]
+    assert [(e.data["check"], e.data["severity"], e.actor) for e in opened] == [
+        ("web-app.http", 1, "person:operator")
+    ]
+    incidents = client.get("/api/monitoring/incidents", headers=operator).json()
+    assert [i["check"] for i in incidents] == ["web-app.http"]
+    assert len(w.mails) == 1
+    assert w.mails[0].subject == "MVD: Problem: Example web app"
+    # The first pass measured all three checks, the second only the one that was due again.
+    runs = [e for e in core.audit.entries() if e.action == "monitoring.check.run"]
+    assert [e.outcome for e in runs] == ["ok", "ok"]
+    assert "checks=3 events=0" in runs[0].target
+    assert "checks=1 events=1" in runs[1].target
+    # Two good runs close the http incident again.
+    w.http = Status.HEALTHY
+    for _ in range(2):
+        w.now += timedelta(seconds=60)
+        client.post("/api/monitoring/checks/run", headers=operator)
+    closed = [e for e in w.events if e.name == "monitoring.incident.closed"]
+    assert [(e.data["check"], e.data["how"]) for e in closed] == [("web-app.http", "recovered")]
+    still_open = client.get("/api/monitoring/incidents", headers=operator).json()
+    assert "web-app.http" not in {i["check"] for i in still_open}
+    done = client.get("/api/monitoring/incidents?state=closed", headers=operator).json()
+    assert [(i["check"], i["close_reason"]) for i in done] == [("web-app.http", "recovered")]
+    assert client.get("/api/monitoring/incidents?limit=0", headers=operator).status_code == 422
+
+
+def test_the_status_tree_has_the_state_per_node(world: tuple[World, Core, TestClient]) -> None:
+    w, core, client = world
+    operator = person(core, "operator", {"role": "monitoring-operator"})
+    w.http = Status.FAILED
+    run_twice(w, client, operator)
+    report = client.get("/api/monitoring/status", headers=operator).json()
+    assert report["configured"] is True
+    assert report["status"] == "failed"
+    net = report["tree"][0]
+    assert (net["id"], net["kind"], net["status"]) == ("home-net", "network", "failed")
+    machine = net["children"][0]
+    service = machine["children"][0]
+    assert (machine["id"], service["id"]) == ("server-a", "web-app")
+    checks = {c["id"]: c for c in service["checks"]}
+    assert checks["web-app.http"]["status"] == "failed"
+    assert checks["web-app.http"]["incident"] is not None
+    assert checks["web-app.http"]["summary"]["nl"] == "Antwoord is failed"
+    assert checks["web-app.backup"]["status"] == "unknown"
+    assert {i["system_name"] for i in report["incidents"]} == {"Example web app"}
+
+
+def test_a_stale_observation_shows_as_stale_and_unknown(
+    world: tuple[World, Core, TestClient],
+) -> None:
+    w, core, client = world
+    operator = person(core, "operator", {"role": "monitoring-operator"})
+    client.post("/api/monitoring/checks/run", headers=operator)
+    w.now += timedelta(hours=1)
+    report = client.get("/api/monitoring/status", headers=operator).json()
+    http = next(
+        c
+        for c in report["tree"][0]["children"][0]["children"][0]["checks"]
+        if c["id"] == "web-app.http"
+    )
+    assert (http["status"], http["stale"]) == ("unknown", True)
+
+
+def test_closing_an_incident_by_hand(world: tuple[World, Core, TestClient]) -> None:
+    w, core, client = world
+    operator = person(core, "operator", {"role": "monitoring-operator"})
+    w.http = Status.FAILED
+    run_twice(w, client, operator)
+    incident = next(
+        i
+        for i in client.get("/api/monitoring/incidents", headers=operator).json()
+        if i["check"] == "web-app.http"
+    )
+    url = f"/api/monitoring/incidents/{incident['id']}/close"
+    assert client.post(url, json={"reason": ""}, headers=operator).status_code == 422
+    assert client.post(url, json={"reason": "  "}, headers=operator).status_code == 400
+    closed = client.post(url, json={"reason": "Planned maintenance"}, headers=operator)
+    assert closed.status_code == 200
+    assert (closed.json()["closed_by"], closed.json()["close_reason"]) == (
+        "person:operator",
+        "Planned maintenance",
+    )
+    entry = last_audit(core)
+    assert (entry.action, entry.outcome) == ("monitoring.incident.close", "ok")
+    assert f"incident={incident['id']}" in entry.target
+    assert "Planned maintenance" not in entry.target
+    event = [e for e in w.events if e.name == "monitoring.incident.closed"][-1]
+    assert (event.data["how"], event.actor) == ("manual", "person:operator")
+    assert "reason" not in event.data
+    assert client.post(url, json={"reason": "again"}, headers=operator).status_code == 409
+    assert (
+        client.post(
+            "/api/monitoring/incidents/999/close", json={"reason": "x"}, headers=operator
+        ).status_code
+        == 404
+    )
+    # The check starts afresh: one more bad run does not reopen it.
+    w.now += timedelta(seconds=60)
+    client.post("/api/monitoring/checks/run", json={"check": "web-app.http"}, headers=operator)
+    assert "web-app.http" not in {
+        i["check"] for i in client.get("/api/monitoring/incidents", headers=operator).json()
+    }
+
+
+def test_a_mail_problem_never_fails_the_run_and_is_retried(
+    world: tuple[World, Core, TestClient],
+) -> None:
+    w, core, client = world
+    operator = person(core, "operator", {"role": "monitoring-operator"})
+    w.http = Status.FAILED
+    w.mail_fails = True
+    assert client.post("/api/monitoring/checks/run", headers=operator).json()["mail"] == "none"
+    w.now += timedelta(seconds=60)
+    answer = client.post("/api/monitoring/checks/run", headers=operator)
+    assert answer.status_code == 200
+    assert answer.json()["mail"] == "failed"
+    assert w.mails == []
+    w.mail_fails = False
+    w.now += timedelta(seconds=60)
+    assert client.post("/api/monitoring/checks/run", headers=operator).json()["mail"] == "sent"
+    assert len(w.mails) == 1
+
+
+def test_quiet_hours_hold_back_mail_except_severity_one(
+    world: tuple[World, Core, TestClient],
+) -> None:
+    w, core, client = world
+    operator = person(core, "operator", {"role": "monitoring-operator"})
+    w.now = datetime(2026, 12, 11, 23, 30, tzinfo=UTC)  # 00:30 in Amsterdam
+    w.http = Status.FAILED
+    run_twice(w, client, operator)
+    assert len(w.mails) == 1
+    lines = [line for item in w.mails[0].items for line in item.lines]
+    assert any("web-app.http" in line for line in lines)
+    assert not any("web-app.backup" in line for line in lines)  # severity 2 waits for the morning
+
+
+def test_a_run_never_overlaps_another(world: tuple[World, Core, TestClient]) -> None:
+    w, core, client = world
+    operator = person(core, "operator", {"role": "monitoring-operator"})
+    assert RUN_LOCK.acquire(blocking=False)
+    try:
+        assert client.post("/api/monitoring/checks/run", headers=operator).status_code == 409
+    finally:
+        RUN_LOCK.release()
+    assert w.measured == []
+
+
+def test_an_unknown_check_to_run_is_404_and_a_bad_id_too(
+    world: tuple[World, Core, TestClient],
+) -> None:
+    _, core, client = world
+    operator = person(core, "operator", {"role": "monitoring-operator"})
+    run = "/api/monitoring/checks/run"
+    assert client.post(run, json={"check": "nope"}, headers=operator).status_code == 404
+    assert client.post(run, json={"check": "Bad Id"}, headers=operator).status_code == 404
+
+
+def test_a_run_and_its_audit_entry_commit_together(
+    world: tuple[World, Core, TestClient],
+) -> None:
+    w, core, client = world
+    operator = person(core, "operator", {"role": "monitoring-operator"})
+    original = core.audit.append
+
+    def broken(actor: str, action: str, target: str, outcome: str) -> Entry:
+        if outcome == "ok":
+            raise RuntimeError("audit disk full")
+        return original(actor, action, target, outcome)
+
+    core.audit.append = broken  # type: ignore[method-assign]
+    w.http = Status.FAILED
+    with pytest.raises(RuntimeError):
+        client.post("/api/monitoring/checks/run", headers=operator)
+    core.audit.append = original  # type: ignore[method-assign]
+    # Nothing was stored and nothing was announced.
+    assert client.get("/api/monitoring/status", headers=operator).json()["counts"]["failed"] == 0
+    assert w.events == []
+    assert w.mails == []
+
+
+# -- health and the reception -------------------------------------------------------------
+
+
+def test_health_follows_the_open_incidents(world: tuple[World, Core, TestClient]) -> None:
+    w, core, client = world
+    operator = person(core, "operator", {"role": "monitoring-operator"})
+    service = monitoring.Service(core, monitoring.Settings(registry=w.root / "monitoring.toml"))
+    assert service.health().status is Health.OK
+    # Only a severity 2 incident (the silent push check): a warning.
+    client.post("/api/monitoring/checks/run", headers=operator)
+    w.now += timedelta(seconds=60)
+    client.post("/api/monitoring/checks/run", json={"check": "web-app.backup"}, headers=operator)
+    assert service.health().status is Health.WARNING
+    # Then the severity 1 check fails: down.
+    w.http = Status.FAILED
+    for _ in range(2):
+        w.now += timedelta(seconds=60)
+        client.post("/api/monitoring/checks/run", json={"check": "web-app.http"}, headers=operator)
+    assert service.health().status is Health.DOWN
+    viewer = person(core, "viewer", {"role": "viewer"})
+    rows = client.get("/api/ui/reception", headers=viewer).json()
+    row = next(r for r in rows if r["domain"] == "monitoring")
+    assert (row["status"], row["moved"]) == ("down", True)
+    assert client.get("/health").json()["status"] == "warning"
+
+
+def test_without_a_registry_health_is_ok_and_nothing_runs(tmp_path: Path) -> None:
+    _w, core = build(tmp_path, registry=None)
+    client = TestClient(create_app(core))
+    try:
+        operator = person(core, "operator", {"role": "monitoring-operator"})
+        report = client.get("/api/monitoring/status", headers=operator).json()
+        assert report["configured"] is False
+        assert report["tree"] == []
+        domain = next(d for d in core.domains if d.name == "monitoring")
+        assert domain.health is not None
+        health = domain.health(core)
+        assert (health.status, health.reason) == (Health.OK, "no registry")
+        assert client.post("/api/monitoring/checks/run", headers=operator).status_code == 409
+        viewer = person(core, "viewer", {"role": "viewer"})
+        rows = client.get("/api/ui/reception", headers=viewer).json()
+        assert next(r for r in rows if r["domain"] == "monitoring")["moved"] is True
+    finally:
+        core.store.close()
+
+
+def test_a_broken_registry_is_a_warning_and_a_503(tmp_path: Path) -> None:
+    _w, core = build(tmp_path, registry="[[system]]\nid = 'Bad Id'\nkind = 'machine'\n")
+    client = TestClient(create_app(core))
+    try:
+        operator = person(core, "operator", {"role": "monitoring-operator"})
+        assert client.get("/api/monitoring/status", headers=operator).status_code == 503
+        domain = next(d for d in core.domains if d.name == "monitoring")
+        assert domain.health is not None
+        assert domain.health(core).status is Health.WARNING
+    finally:
+        core.store.close()
+
+
+def test_the_registry_is_read_afresh_on_every_call(tmp_path: Path) -> None:
+    _w, core = build(tmp_path)
+    client = TestClient(create_app(core))
+    try:
+        operator = person(core, "operator", {"role": "monitoring-operator"})
+        assert len(client.get("/api/monitoring/status", headers=operator).json()["tree"]) == 1
+        (tmp_path / "monitoring.toml").write_text(
+            REGISTRY + '\n[[system]]\nid = "net-b"\nkind = "network"\n'
+        )
+        assert len(client.get("/api/monitoring/status", headers=operator).json()["tree"]) == 2
+    finally:
+        core.store.close()
+
+
+def test_the_texts_exist_in_both_languages(world: tuple[World, Core, TestClient]) -> None:
+    _, core, client = world
+    viewer = person(core, "viewer", {"role": "viewer"})
+    en = client.get("/api/ui/i18n/en", headers=viewer).json()
+    nl = client.get("/api/ui/i18n/nl", headers=viewer).json()
+    domain = next(d for d in core.domains if d.name == "monitoring")
+    keys = [a.label for a in domain.actions] + [r.label for r in domain.roles]
+    for key in keys:
+        assert key in en
+        assert key in nl
