@@ -1,0 +1,61 @@
+# Example monitoring registry with made-up names. The real registry lives outside Git; point
+# the server and the timer at it with MVD_MONITORING_REGISTRY (or --registry and
+# --monitoring-registry). Mail settings are not part of this file: see
+# docs/domains/monitoring.md.
+
+[[system]]
+id = "home-net"
+kind = "network"
+name = "Home network"
+
+[[system]]
+id = "server-a"
+kind = "machine"
+name = "Server A"
+parent = "home-net"
+
+[[system]]
+id = "web-app"
+kind = "service"
+name = "Example web app"
+parent = "server-a"
+
+# A push check: the service (or a script) reports with `mvd monitoring record` or the
+# monitoring.observation.record action. When the reports stop, the check turns unknown.
+[[check]]
+id = "web-app.backup"
+system = "web-app"
+type = "push"
+interval_seconds = 3600
+severity = 2
+
+[[check]]
+id = "web-app.http"
+system = "web-app"
+type = "http"
+url = "https://app.example.test/health"
+contains = "ok"
+interval_seconds = 60
+severity = 1
+
+[[check]]
+id = "web-app.tls"
+system = "web-app"
+type = "tls"
+host = "app.example.test"
+interval_seconds = 21600
+
+[[check]]
+id = "web-app.dns"
+system = "web-app"
+type = "dns"
+host = "app.example.test"
+interval_seconds = 3600
+
+[[check]]
+id = "web-app.domain"
+system = "web-app"
+type = "domain"
+name = "example.test"
+interval_seconds = 86400
+severity = 3

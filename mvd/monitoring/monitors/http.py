@@ -1,0 +1,88 @@
+"""Monitor type `http`: is a web address answering as expected, seen from outside.
+
+Settings: url (required), expect_status (200), contains (text that must be in the
+body), slow_ms (3000; slower is degraded), timeout_seconds (10). Redirects are not
+followed: a redirect is a status code like any other, so a moved site is noticed.
+"""
+
+from __future__ import annotations
+
+import time
+from datetime import datetime
+
+from mvd.monitoring.model import Observation, Status
+from mvd.monitoring.monitors import net
+from mvd.monitoring.monitors.common import result, setting_int, timeout
+from mvd.monitoring.registry import Check
+
+MAX_BODY = 1_000_000
+USER_AGENT = "mvd-monitoring/0"
+
+
+def validate(check: Check) -> None:
+    url = check.settings.get("url")
+    if not isinstance(url, str) or not url.startswith(("https://", "http://")):
+        raise ValueError(f"check {check.id}: url must start with https:// or http://")
+
+
+def run(check: Check, now: datetime) -> Observation:
+    validate(check)
+    url = str(check.settings["url"])
+    expect = setting_int(check, "expect_status", 200)
+    slow_ms = setting_int(check, "slow_ms", 3000)
+    contains = check.settings.get("contains")
+    started = time.monotonic()
+    body = b""
+    try:
+        response = net.get(
+            url,
+            net.Deadline(timeout(check)),
+            headers={"User-Agent": USER_AGENT},
+            max_bytes=MAX_BODY if contains is not None else 0,
+        )
+        code = response.status
+        body = response.body
+    except (OSError, ValueError) as exc:  # includes timeouts and the deadline
+        return result(
+            check,
+            now,
+            Status.FAILED,
+            f"No answer: {exc}",
+            f"Geen antwoord: {exc}",
+        )
+    ms = round((time.monotonic() - started) * 1000, 1)
+    metrics = {"response_ms": ms}
+    facts: dict[str, str | int | float | bool] = {"status_code": code}
+    if code != expect:
+        return result(
+            check,
+            now,
+            Status.FAILED,
+            f"Answered {code}, expected {expect}",
+            f"Antwoordde {code}, verwacht {expect}",
+            metrics,
+            facts,
+        )
+    if contains is not None and str(contains).encode() not in body:
+        return result(
+            check,
+            now,
+            Status.FAILED,
+            "Page answered, but the expected text is missing",
+            "Pagina antwoordt, maar de verwachte tekst ontbreekt",
+            metrics,
+            facts,
+        )
+    if ms > slow_ms:
+        return result(
+            check,
+            now,
+            Status.DEGRADED,
+            f"Slow: {ms:.0f} ms",
+            f"Traag: {ms:.0f} ms",
+            metrics,
+            facts,
+        )
+    return result(
+        check, now, Status.HEALTHY, f"OK in {ms:.0f} ms", f"OK in {ms:.0f} ms", metrics, facts
+    )

@@ -2,6 +2,7 @@
 // Plain ES module, no build step, no eval (AGENTS.md).
 import { boot, esc, markCurrent, pageFromHash } from "/static/ds/js/nav.js";
 import { createI18n, formatDay } from "/static/ds/js/i18n.js";
+import { showMonitoring } from "/static/monitoring.js";
 
 // Signed-in browsers hold an HttpOnly session cookie; script never sees a secret.
 const OLD_TOKEN_KEY = "mvd.token";
@@ -231,6 +232,7 @@ async function route() {
   try {
     if (page === "reception") await showReception();
     else if (page === "passkeys") await showPasskeys();
+    else if (page === "monitoring") await showMonitoring({ main, t, i18n, json, icons, loadIcon });
     else showDomain(page);
   } catch (error) {
     if (error.signin) return showSignin();

@@ -1,0 +1,649 @@
+"""Monitoring without the web: the observation contract, the alert rules, the registry,
+the engine, the runner and the mail notice. Synthetic data only."""
+
+from __future__ import annotations
+
+import json
+import smtplib
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from email.message import EmailMessage
+from pathlib import Path
+from typing import Any, ClassVar
+
+import pytest
+
+from mvd.core.storage import Store
+from mvd.monitoring import engine, notify
+from mvd.monitoring.model import Observation, ObservationError, Status, worst
+from mvd.monitoring.monitors import PullType, known_types, validate
+from mvd.monitoring.registry import Check, Registry, RegistryError, System, load, parse
+from mvd.monitoring.rules import CheckState, Event, Policy, in_quiet_hours, should_notify, step
+from mvd.monitoring.runner import SILENCE, Measured, apply_all, is_due, measure
+from mvd.monitoring.store import SCHEMA, Ledger
+
+T0 = datetime(2026, 12, 11, 12, 0, tzinfo=UTC)  # 13:00 in Amsterdam
+P = Policy()
+NIGHT = datetime(2026, 12, 11, 23, 30, tzinfo=UTC)  # 00:30 in Amsterdam
+EXAMPLE = Path(__file__).parent.parent / "examples" / "monitoring.toml"
+
+
+def obs(status: Status, at: datetime = T0, fresh: int = 600) -> Observation:
+    return Observation(
+        resource_id="web-app",
+        source="test",
+        observed_at=at,
+        fresh_for_seconds=fresh,
+        status=status,
+        summary_en="example",
+        summary_nl="voorbeeld",
+        metrics={"ms": 12.5},
+    )
+
+
+@pytest.fixture
+def ledger(tmp_path: Path) -> Ledger:
+    return Ledger(Store(tmp_path / "m.db", [SCHEMA]))
+
+
+CHECK = Check(id="web-app.backup", system="web-app", type="push", interval_seconds=60, severity=2)
+
+
+# -- model --------------------------------------------------------------------------------
+
+
+def test_observation_round_trip() -> None:
+    o = obs(Status.DEGRADED)
+    assert Observation.from_dict(o.to_dict()) == o
+
+
+def test_a_stale_observation_counts_as_unknown() -> None:
+    o = obs(Status.HEALTHY, fresh=60)
+    assert o.effective_status(T0 + timedelta(seconds=30)) is Status.HEALTHY
+    assert o.effective_status(T0 + timedelta(seconds=61)) is Status.UNKNOWN
+
+
+def test_worst_of_nothing_is_unknown_and_unknown_beats_degraded() -> None:
+    assert worst([]) is Status.UNKNOWN
+    assert worst([Status.HEALTHY, Status.UNKNOWN, Status.DEGRADED]) is Status.UNKNOWN
+    assert worst([Status.UNKNOWN, Status.FAILED]) is Status.FAILED
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"schema_version": 1},
+        {"status": "fine"},
+        {"fresh_for_seconds": 0},
+        {"fresh_for_seconds": 10**9},
+        {"observed_at": "2026-12-11T12:00:00"},
+        {"metrics": {"x": "high"}},
+        {"metrics": {"x": float("nan")}},
+        {"metrics": {f"m{i}": 1 for i in range(51)}},
+        {"facts": {"x": [1]}},
+        {"facts": {"x": "y" * 501}},
+        {"summary": {"en": "y" * 501}},
+        {"resource_id": ""},
+    ],
+)
+def test_invalid_observations_are_refused(change: dict[str, Any]) -> None:
+    with pytest.raises(ObservationError):
+        Observation.from_dict(obs(Status.HEALTHY).to_dict() | change)
+
+
+def test_the_summary_follows_the_language_with_a_fallback() -> None:
+    o = obs(Status.HEALTHY)
+    assert (o.summary("nl"), o.summary("en")) == ("voorbeeld", "example")
+    only_en = Observation.from_dict(o.to_dict() | {"summary": {"en": "only"}})
+    assert only_en.summary("nl") == "only"
+
+
+# -- rules --------------------------------------------------------------------------------
+
+
+def run(statuses: list[Status], state: CheckState | None = None) -> tuple[CheckState, list[Event]]:
+    s = state or CheckState()
+    events: list[Event] = []
+    for status in statuses:
+        s, new = step(s, status, P)
+        events += new
+    return s, events
+
+
+def test_one_failure_opens_nothing() -> None:
+    s, events = run([Status.FAILED, Status.HEALTHY])
+    assert events == []
+    assert not s.incident_open
+
+
+def test_two_bad_runs_open_and_two_good_runs_close() -> None:
+    s, events = run([Status.FAILED, Status.FAILED])
+    assert events == [Event.OPENED]
+    assert s.incident_status is Status.FAILED
+    s, events = run([Status.HEALTHY], s)
+    assert events == []
+    assert s.incident_open
+    s, events = run([Status.HEALTHY], s)
+    assert events == [Event.RECOVERED]
+    assert not s.incident_open
+
+
+def test_unknown_is_never_healthy() -> None:
+    assert run([Status.UNKNOWN, Status.UNKNOWN])[1] == [Event.OPENED]
+
+
+def test_worsening_is_reported_once() -> None:
+    s, _ = run([Status.DEGRADED, Status.DEGRADED])
+    s, events = run([Status.FAILED, Status.FAILED], s)
+    assert events == [Event.WORSENED]
+    assert s.incident_status is Status.FAILED
+
+
+def test_flapping_does_not_close() -> None:
+    s, _ = run([Status.FAILED, Status.FAILED])
+    s, events = run([Status.HEALTHY, Status.FAILED, Status.HEALTHY], s)
+    assert events == []
+    assert s.incident_open
+
+
+def test_quiet_hours_are_local_time() -> None:
+    assert not in_quiet_hours(T0, P)
+    assert in_quiet_hours(NIGHT, P)
+    assert in_quiet_hours(datetime(2026, 12, 12, 6, 59, tzinfo=UTC), P)  # 07:59 local
+    assert not in_quiet_hours(datetime(2026, 12, 12, 7, 0, tzinfo=UTC), P)  # 08:00 local
+
+
+def test_notice_rules_quiet_hours_and_hourly_reminder() -> None:
+    open_state = CheckState(incident_open=True, incident_status=Status.FAILED, last_notified=T0)
+    assert should_notify(open_state, [Event.OPENED], T0, P, severity=2)
+    assert not should_notify(open_state, [Event.OPENED], NIGHT, P, severity=2)
+    assert should_notify(open_state, [Event.OPENED], NIGHT, P, severity=1)
+    assert not should_notify(open_state, [], T0 + timedelta(minutes=59), P, severity=2)
+    assert should_notify(open_state, [], T0 + timedelta(minutes=60), P, severity=2)
+    assert not should_notify(CheckState(), [], T0, P, severity=2)
+
+
+# -- registry -----------------------------------------------------------------------------
+
+
+def base() -> dict[str, Any]:
+    return {
+        "system": [
+            {"id": "net", "kind": "network"},
+            {"id": "box", "kind": "machine", "parent": "net"},
+            {"id": "app", "kind": "service", "parent": "box"},
+        ],
+        "check": [{"id": "app.ping", "system": "app", "type": "push", "note": "kept"}],
+    }
+
+
+def test_the_example_registry_loads_and_validates() -> None:
+    registry = load(EXAMPLE, known_types())
+    validate(registry)
+    assert registry.ancestors("web-app") == ["server-a", "home-net"]
+    assert len(registry.checks) == 5
+
+
+def test_settings_and_defaults() -> None:
+    check = parse(base(), known_types()).checks["app.ping"]
+    assert check.settings == {"note": "kept"}
+    assert (check.interval_seconds, check.severity) == (300, 2)
+
+
+@pytest.mark.parametrize(
+    ("path", "value"),
+    [
+        (("system", 1, "parent"), "nowhere"),
+        (("system", 0, "parent"), "app"),
+        (("system", 0, "kind"), "planet"),
+        (("system", 0, "id"), "Has Spaces"),
+        (("check", 0, "type"), "shell"),
+        (("check", 0, "system"), "nowhere"),
+        (("check", 0, "interval_seconds"), 5),
+        (("check", 0, "interval_seconds"), True),
+        (("check", 0, "severity"), 9),
+    ],
+)
+def test_an_invalid_registry_is_refused(path: tuple[str, int, str], value: object) -> None:
+    data = base()
+    data[path[0]][path[1]][path[2]] = value
+    with pytest.raises(RegistryError):
+        parse(data, known_types())
+
+
+def test_duplicate_ids_and_stray_tables_are_refused() -> None:
+    data = base()
+    data["check"].append(dict(data["check"][0]))
+    with pytest.raises(RegistryError, match="duplicate"):
+        parse(data, known_types())
+    with pytest.raises(RegistryError, match="mail settings moved"):
+        parse({**base(), "notify": {"recipient": "x"}}, known_types())
+
+
+def test_a_missing_or_broken_file_is_a_registry_error(tmp_path: Path) -> None:
+    with pytest.raises(RegistryError, match="cannot read"):
+        load(tmp_path / "missing.toml", known_types())
+    broken = tmp_path / "broken.toml"
+    broken.write_text("[[system\n")
+    with pytest.raises(RegistryError):
+        load(broken, known_types())
+
+
+def test_a_pull_check_with_bad_settings_is_refused_on_validate() -> None:
+    registry = parse(
+        {**base(), "check": [{"id": "app.web", "system": "app", "type": "http", "url": "ftp://x"}]},
+        known_types(),
+    )
+    with pytest.raises(RegistryError, match="url"):
+        validate(registry)
+
+
+# -- engine and ledger ----------------------------------------------------------------------
+
+
+def test_the_incident_lifecycle_is_stored(ledger: Ledger) -> None:
+    t = T0
+    results = []
+    for status in [Status.FAILED, Status.FAILED, Status.HEALTHY, Status.HEALTHY]:
+        results.append(engine.apply(ledger, CHECK, obs(status, at=t), t, P))
+        t += timedelta(minutes=1)
+    assert results[1].events == [Event.OPENED]
+    assert results[1].notify
+    assert results[1].incident is not None
+    assert results[1].incident.severity == 2
+    assert results[3].events == [Event.RECOVERED]
+    assert ledger.open_incidents() == []
+    closed = ledger.incidents("closed", 10)
+    assert [(i.close_reason, i.closed_by) for i in closed] == [("recovered", "monitoring")]
+    assert ledger.latest(CHECK.id) == obs(Status.HEALTHY, at=T0 + timedelta(minutes=3))
+
+
+def test_state_survives_reopening_the_store(tmp_path: Path) -> None:
+    path = tmp_path / "m.db"
+    first = Ledger(Store(path, [SCHEMA]))
+    engine.apply(first, CHECK, obs(Status.FAILED), T0, P)
+    first._store.close()
+    second = Ledger(Store(path, [SCHEMA]))
+    applied = engine.apply(second, CHECK, obs(Status.FAILED), T0, P)
+    assert applied.events == [Event.OPENED]
+    assert [i.check_id for i in second.open_incidents()] == [CHECK.id]
+
+
+def test_a_future_dated_observation_is_refused(ledger: Ledger) -> None:
+    with pytest.raises(ObservationError, match="future"):
+        engine.apply(ledger, CHECK, obs(Status.HEALTHY, at=T0 + timedelta(hours=1)), T0, P)
+    assert ledger.latest(CHECK.id) is None
+
+
+def test_a_little_clock_skew_is_tolerated(ledger: Ledger) -> None:
+    engine.apply(ledger, CHECK, obs(Status.HEALTHY, at=T0 + timedelta(seconds=120)), T0, P)
+    assert ledger.latest(CHECK.id) is not None
+
+
+def test_prune_keeps_the_latest_observation_of_a_check(ledger: Ledger) -> None:
+    ledger.add_observation(CHECK.id, obs(Status.HEALTHY, at=T0 - timedelta(days=40)))
+    ledger.add_observation(CHECK.id, obs(Status.FAILED, at=T0 - timedelta(days=39)))
+    assert ledger.prune(T0 - timedelta(days=30)) == 1
+    latest = ledger.latest(CHECK.id)
+    assert latest is not None
+    assert latest.status is Status.FAILED
+    assert ledger.prune(T0) == 0
+
+
+# -- runner -------------------------------------------------------------------------------
+
+
+def failing(check: Check, now: datetime) -> Observation:
+    return obs(Status.FAILED, at=now)
+
+
+FAKE = {"fake": PullType(failing, lambda check: None)}
+SYSTEMS = {"web-app": System(id="web-app", kind="service", name="Web <app>")}
+PULL_CHECK = Check(id="site.fake", system="web-app", type="fake", interval_seconds=60, severity=2)
+REGISTRY = Registry(SYSTEMS, {c.id: c for c in (PULL_CHECK, CHECK)})
+
+
+def run_once(ledger: Ledger, now: datetime, only: str | None = None) -> list[Any]:
+    return apply_all(ledger, measure(REGISTRY, ledger, now, FAKE, only), now, P)
+
+
+def test_due_checks_run_once_per_interval(ledger: Ledger) -> None:
+    first = run_once(ledger, T0)
+    assert {o.check.id for o in first} == {"site.fake", CHECK.id}
+    assert run_once(ledger, T0 + timedelta(seconds=30)) == []
+    second = run_once(ledger, T0 + timedelta(seconds=60))
+    fake = next(o for o in second if o.check.id == "site.fake")
+    assert fake.events == [Event.OPENED]
+
+
+def test_a_silent_push_check_becomes_unknown_and_opens(ledger: Ledger) -> None:
+    first = run_once(ledger, T0, only=CHECK.id)
+    assert first[0].observation.status is Status.UNKNOWN
+    assert first[0].observation.source == SILENCE
+    assert first[0].observation.summary_nl.startswith("Geen melding")
+    second = run_once(ledger, T0 + timedelta(seconds=60), only=CHECK.id)
+    assert second[0].events == [Event.OPENED]
+
+
+def test_a_fresh_push_report_is_left_alone(ledger: Ledger) -> None:
+    ledger.add_observation(CHECK.id, obs(Status.HEALTHY, at=T0, fresh=600))
+    assert run_once(ledger, T0 + timedelta(seconds=120), only=CHECK.id) == []
+
+
+def test_is_due() -> None:
+    assert is_due(None, CHECK, T0)
+    assert not is_due(obs(Status.HEALTHY), CHECK, T0 + timedelta(seconds=59))
+    assert is_due(obs(Status.HEALTHY), CHECK, T0 + timedelta(seconds=60))
+
+
+def test_measured_results_are_applied_in_one_batch(ledger: Ledger) -> None:
+    done = apply_all(ledger, [Measured(PULL_CHECK, obs(Status.HEALTHY))], T0, P)
+    assert [o.events for o in done] == [[]]
+
+
+# -- notices ------------------------------------------------------------------------------
+
+
+def outcome(status: Status, events: list[Event], notify_: bool = True) -> Any:
+    from mvd.monitoring.runner import Outcome
+
+    return Outcome(PULL_CHECK, obs(status), events, notify_)
+
+
+def test_nothing_to_send() -> None:
+    assert notify.build([outcome(Status.FAILED, [], False)], REGISTRY, T0, P) is None
+
+
+def test_a_problem_and_a_recovery_share_one_mail() -> None:
+    mail = notify.build(
+        [outcome(Status.FAILED, [Event.OPENED]), outcome(Status.HEALTHY, [Event.RECOVERED])],
+        REGISTRY,
+        T0,
+        P,
+        link="https://status.example.test/",
+        language="en",
+    )
+    assert mail is not None
+    assert mail.subject == "MVD: 1 to look at, 1 recovered"
+    assert [i.mark for i in mail.items] == ["bad", "ok"]
+    assert mail.when == "11-12-2026 13:00"  # local time, dd-mm-yyyy
+    text = notify.render_text(mail)
+    assert "\N{BLACK CIRCLE} Web <app>" in text
+    assert "status.example.test" in text
+    page = notify.render_html(mail)
+    assert "Web &lt;app&gt;" in page
+    assert "<app>" not in page
+
+
+def test_the_mail_is_dutch_by_default_and_marks_worsening() -> None:
+    mail = notify.build([outcome(Status.FAILED, [Event.WORSENED])], REGISTRY, T0, P)
+    assert mail is not None
+    assert mail.items[0].mark == "worse"
+    assert mail.subject == "MVD: Probleem: Web <app>"
+    assert "ERGER GEWORDEN" in notify.render_text(mail)
+
+
+def mail_env(tmp_path: Path, **extra: str) -> dict[str, str]:
+    return {
+        "MVD_MONITORING_SMTP_HOST": "smtp.example.test",
+        "MVD_MONITORING_SMTP_USER": "alerts@example.test",
+        "MVD_MONITORING_MAIL_SENDER": "alerts@example.test",
+        "MVD_MONITORING_MAIL_RECIPIENT": "owner@example.test",
+        "MVD_MONITORING_SMTP_PASSWORD_FILE": str(tmp_path / "pw"),
+        **extra,
+    }
+
+
+def test_no_smtp_host_means_no_mail() -> None:
+    assert notify.config_from_environment({}) is None
+
+
+def test_the_mail_settings_come_from_the_environment_or_a_file(tmp_path: Path) -> None:
+    config = notify.config_from_environment(mail_env(tmp_path, MVD_MONITORING_MAIL_LANGUAGE="en"))
+    assert config is not None
+    assert config.language == "en"
+    assert config.port == 465
+    file = tmp_path / "mail.toml"
+    file.write_text(
+        'smtp_host = "smtp.example.test"\nsmtp_user = "u"\nsender = "a@example.test"\n'
+        f'recipient = "b@example.test"\npassword_file = "{tmp_path / "pw"}"\nsmtp_port = 587\n'
+    )
+    from_file = notify.config_from_environment(
+        {"MVD_MONITORING_MAIL_FILE": str(file), "MVD_MONITORING_SMTP_PORT": "2465"}
+    )
+    assert from_file is not None
+    assert from_file.port == 2465
+    assert from_file.sender == "a@example.test"
+
+
+def test_incomplete_mail_settings_are_an_error(tmp_path: Path) -> None:
+    env = mail_env(tmp_path)
+    del env["MVD_MONITORING_MAIL_RECIPIENT"]
+    with pytest.raises(notify.NotifyError, match="incomplete"):
+        notify.config_from_environment(env)
+    env = mail_env(tmp_path)
+    del env["MVD_MONITORING_SMTP_PASSWORD_FILE"]
+    with pytest.raises(notify.NotifyError, match="password"):
+        notify.config_from_environment(env)
+    credentials = {**env, "CREDENTIALS_DIRECTORY": "/run/credentials/mvd.service"}
+    config = notify.config_from_environment(credentials)
+    assert config is not None
+    assert config.password_file == Path("/run/credentials/mvd.service/smtp-password")
+    with pytest.raises(notify.NotifyError, match="invalid"):
+        notify.config_from_environment({**mail_env(tmp_path), "MVD_MONITORING_MAIL_LANGUAGE": "fr"})
+
+
+class FakeSMTP:
+    sent: ClassVar[list[EmailMessage]] = []
+    fail: ClassVar[bool] = False
+
+    def __init__(self, host: str, port: int, **kwargs: Any) -> None:
+        if FakeSMTP.fail:
+            raise OSError("refused")
+
+    def __enter__(self) -> FakeSMTP:
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        pass
+
+    def login(self, user: str, password: str) -> None:
+        assert password == "pw"
+
+    def send_message(self, msg: EmailMessage) -> None:
+        FakeSMTP.sent.append(msg)
+
+
+def test_send_over_a_fake_smtp_server(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "pw").write_text("pw\n")
+    config = notify.config_from_environment(mail_env(tmp_path, MVD_MONITORING_MAIL_LANGUAGE="en"))
+    assert config is not None
+    mail = notify.build([outcome(Status.FAILED, [Event.OPENED])], REGISTRY, T0, P, language="en")
+    assert mail is not None
+    monkeypatch.setattr(smtplib, "SMTP_SSL", FakeSMTP)
+    notify.send(mail, config)
+    message = FakeSMTP.sent[-1]
+    assert message["Subject"] == "MVD: Problem: Web <app>"
+    assert message.is_multipart()
+    FakeSMTP.fail = True
+    try:
+        with pytest.raises(notify.NotifyError, match="OSError"):
+            notify.send(mail, config)
+    finally:
+        FakeSMTP.fail = False
+
+
+# -- review fixes ---------------------------------------------------------------------------
+
+
+def test_a_measurement_is_dropped_when_a_newer_observation_was_stored_meanwhile(
+    ledger: Ledger,
+) -> None:
+    # Two overlapping runs measure the same due check; the second must not apply it again.
+    first = measure(REGISTRY, ledger, T0, FAKE, PULL_CHECK.id)
+    second = measure(REGISTRY, ledger, T0 + timedelta(seconds=1), FAKE, PULL_CHECK.id)
+    assert len(apply_all(ledger, first, T0, P)) == 1
+    assert apply_all(ledger, second, T0 + timedelta(seconds=1), P) == []
+    assert ledger.state(PULL_CHECK.id).bad_streak == 1  # one failure, not two: no incident
+    assert ledger.open_incidents() == []
+
+
+def test_a_measurement_of_a_check_with_a_newer_report_is_dropped(ledger: Ledger) -> None:
+    seen_nothing = Measured(PULL_CHECK, obs(Status.FAILED))
+    ledger.add_observation(PULL_CHECK.id, obs(Status.HEALTHY, at=T0))
+    assert apply_all(ledger, [seen_nothing], T0, P) == []
+    unchanged = Measured(PULL_CHECK, obs(Status.FAILED), T0)
+    assert len(apply_all(ledger, [unchanged], T0, P)) == 1
+
+
+def test_control_characters_are_refused_in_text_that_reaches_the_mail() -> None:
+    base = obs(Status.HEALTHY).to_dict()
+    for change in (
+        {"source": "x\nSubject: spoof"},
+        {"resource_id": "web-app\r"},
+        {"summary": {"en": "ok\nFAILED all", "nl": ""}},
+        {"summary": {"en": "", "nl": "a\tb"}},
+        {"summary": {"en": f"a{chr(0x2028)}b", "nl": ""}},
+        {"facts": {"k": "line\nbreak"}},
+        {"facts": {"k\n": "v"}},
+        {"metrics": {"m\x00": 1}},
+    ):
+        with pytest.raises(ObservationError, match="control"):
+            Observation.from_dict({**base, **change})
+
+
+def test_values_out_of_range_are_validation_errors_not_crashes() -> None:
+    base = obs(Status.HEALTHY).to_dict()
+    for change in (
+        {"metrics": {"m": 10**400}},
+        {"fresh_for_seconds": float("inf")},
+        {"fresh_for_seconds": 10**400},
+        {"observed_at": "0001-01-01T00:00:00+05:00"},
+    ):
+        with pytest.raises(ObservationError):
+            Observation.from_dict({**base, **change})
+
+
+def test_an_observation_older_than_a_week_is_refused(ledger: Ledger) -> None:
+    old = obs(Status.HEALTHY, at=T0 - timedelta(days=8))
+    with pytest.raises(ObservationError, match="past"):
+        engine.apply(ledger, CHECK, old, T0, P)
+    engine.apply(ledger, CHECK, obs(Status.HEALTHY, at=T0 - timedelta(days=6)), T0, P)
+
+
+def test_an_imported_argos_silence_row_counts_as_silence(ledger: Ledger) -> None:
+    silent = Observation(
+        resource_id="web-app",
+        source="argos.silence",
+        observed_at=T0,
+        fresh_for_seconds=600,
+        status=Status.UNKNOWN,
+        summary_en="No report",
+        summary_nl="Geen melding",
+    )
+    ledger.add_observation(CHECK.id, silent)
+    # Still fresh, yet it is silence: the runner notes the silence again, as for its own rows.
+    again = measure(REGISTRY, ledger, T0 + timedelta(seconds=60), FAKE, CHECK.id)
+    assert [m.observation.source for m in again] == [SILENCE]
+
+
+def test_the_silence_summary_shows_the_local_time_as_dd_mm_yyyy(ledger: Ledger) -> None:
+    ledger.add_observation(CHECK.id, obs(Status.HEALTHY, at=T0, fresh=1))
+    later = T0 + timedelta(seconds=120)
+    [item] = measure(REGISTRY, ledger, later, FAKE, CHECK.id, "Europe/Amsterdam")
+    assert item.observation.summary_en == "No report received (last: 11-12-2026 13:00)"
+    assert "11-12-2026 13:00" in item.observation.summary_nl
+    [other] = measure(REGISTRY, ledger, later, FAKE, CHECK.id, "UTC")
+    assert "11-12-2026 12:00" in other.observation.summary_en
+
+
+def test_a_registry_name_with_a_line_break_is_refused() -> None:
+    data = {"system": [{"id": "a", "kind": "machine", "name": "Server\nSubject: x"}]}
+    with pytest.raises(RegistryError, match="control"):
+        parse(data, frozenset())
+
+
+# -- review: runner isolation, the batch budget, the outbox, the migration ----------------
+
+WEB = Registry(
+    systems={"web-app": System(id="web-app", kind="service", name="Web <app>", parent=None)},
+    checks={
+        f"web-app.c{i}": Check(
+            id=f"web-app.c{i}", system="web-app", type="http", interval_seconds=60, severity=2
+        )
+        for i in range(3)
+    },
+)
+
+
+def test_a_check_that_raises_becomes_unknown_and_the_pass_goes_on(ledger: Ledger) -> None:
+    def run(check: Check, now: datetime) -> Observation:
+        if check.id == "web-app.c0":
+            raise RuntimeError("secret detail")
+        return replace(obs(Status.HEALTHY), resource_id="web-app")
+
+    got = measure(WEB, ledger, T0, {"http": PullType(run, lambda c: None)})
+    by_id = {m.check.id: m.observation for m in got}
+    assert set(by_id) == set(WEB.checks)
+    assert by_id["web-app.c0"].status is Status.UNKNOWN
+    assert "RuntimeError" in by_id["web-app.c0"].summary_en
+    assert "secret detail" not in by_id["web-app.c0"].summary_en
+    assert by_id["web-app.c1"].status is Status.HEALTHY
+    assert all(o.generated for o in by_id.values())
+
+
+def test_checks_not_reached_in_time_are_recorded_as_unknown_with_a_reason(
+    ledger: Ledger,
+) -> None:
+    clock = iter([0.0, 0.0, 10.0, 10.0, 10.0])  # the first check starts in time, the rest do not
+    ran: list[str] = []
+
+    def run(check: Check, now: datetime) -> Observation:
+        ran.append(check.id)
+        return replace(obs(Status.HEALTHY), resource_id="web-app")
+
+    got = measure(
+        WEB,
+        ledger,
+        T0,
+        {"http": PullType(run, lambda c: None)},
+        budget=5.0,
+        clock=lambda: next(clock),
+    )
+    assert ran == ["web-app.c0"]
+    assert [m.observation.status for m in got] == [Status.HEALTHY, Status.UNKNOWN, Status.UNKNOWN]
+    assert "ran out of time" in got[1].observation.summary_en
+    assert "geen tijd" in got[2].observation.summary_nl
+
+
+def test_the_migration_marks_old_generated_rows_and_adds_the_outbox(tmp_path: Path) -> None:
+    from mvd.monitoring.store import SCHEMA as FULL
+
+    old = Store(tmp_path / "old.db", [type(FULL)("monitoring", FULL.migrations[:1])])
+    with old.transaction() as conn:
+        for source in ("argos.silence", "backup-script", "monitoring.http"):
+            body = json.dumps({**obs(Status.HEALTHY).to_dict(), "source": source})
+            conn.execute(
+                "INSERT INTO monitoring_observation (check_id, observed_at, status, body)"
+                " VALUES ('web-app.c', ?, 'healthy', ?)",
+                (T0.isoformat(), body),
+            )
+    old.close()
+    ledger = Ledger(Store(tmp_path / "old.db", [FULL]))
+    with ledger._store.reading() as conn:
+        flags = conn.execute("SELECT generated FROM monitoring_observation ORDER BY id").fetchall()
+    assert [f[0] for f in flags] == [1, 0, 1]
+    assert ledger.pending_notices() == []
+
+
+def test_notices_are_claimed_once_and_given_back(ledger: Ledger) -> None:
+    ledger.add_notice("web-app.c0", None, "opened", 2, obs(Status.FAILED), T0)
+    (notice,) = ledger.pending_notices()
+    hour = timedelta(minutes=10)
+    assert ledger.claim_notices([notice.id], T0, hour) == [notice.id]
+    assert ledger.claim_notices([notice.id], T0, hour) == []  # someone has it
+    assert ledger.claim_notices([notice.id], T0 + timedelta(minutes=11), hour) == [notice.id]
+    ledger.finish_notices([notice.id], T0, sent=False)
+    assert ledger.claim_notices([notice.id], T0, hour) == [notice.id]
+    ledger.finish_notices([notice.id], T0, sent=True)
+    assert ledger.pending_notices() == []

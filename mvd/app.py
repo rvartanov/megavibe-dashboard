@@ -6,6 +6,7 @@ action and role template; :func:`create_app` puts the FastAPI app around it.
 
 from __future__ import annotations
 
+import os
 from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
 
@@ -25,6 +26,7 @@ from mvd.core.passkeys import Origins, Passkeys
 from mvd.core.permissions import Permissions
 from mvd.core.sessions import Sessions
 from mvd.core.storage import Store
+from mvd.monitoring import model as monitoring_model
 
 DOMAINS: tuple[Domain, ...] = tuple(
     sorted(
@@ -44,6 +46,7 @@ DOMAINS: tuple[Domain, ...] = tuple(
 )
 
 DATABASE = "mvd.db"
+MONITORING_ERRORS = monitoring.USER_ERRORS
 
 # No inline script, no eval, nothing from another origin (AGENTS.md).
 CSP = (
@@ -63,10 +66,17 @@ SECURITY_HEADERS = {
 
 
 def build_core(
-    data_dir: Path, domains: Sequence[Domain] = DOMAINS, origins: Sequence[str] = ()
+    data_dir: Path,
+    domains: Sequence[Domain] = DOMAINS,
+    origins: Sequence[str] = (),
+    monitoring_registry: Path | None = None,
 ) -> Core:
     """Open the store and wire the core. ``origins`` are the public https origins that
-    passkeys work on; none means passkeys are off and tokens still work."""
+    passkeys work on; none means passkeys are off and tokens still work.
+    ``monitoring_registry`` is the monitoring registry file (default: the environment)."""
+    if monitoring_registry is not None:
+        settings = monitoring.Settings(registry=monitoring_registry)
+        domains = [monitoring.domain(settings) if d.name == "monitoring" else d for d in domains]
     allowed = Origins(origins)
     schemas = [
         audit.SCHEMA,
@@ -98,6 +108,26 @@ def build_core(
         domains=tuple(domains),
         origins=allowed,
     )
+
+
+def monitoring_service(core: Core, registry: Path | None = None) -> monitoring.Service:
+    """The monitoring service for the command line (``mvd monitoring``)."""
+    return monitoring.Service(core, monitoring.Settings(registry=registry))
+
+
+MONITORING_MAX_BODY = monitoring_model.MAX_BODY_BYTES
+monitoring_local_text = monitoring_model.local_text
+
+
+def check_monitoring_environment() -> None:
+    """Refuse a broken monitoring setting (the time zone) at start; raises
+    ``monitoring.BadTimezone`` (one of ``MONITORING_ERRORS``)."""
+    monitoring.check_environment(os.environ)
+
+
+def load_monitoring_registry(path: Path) -> monitoring.Registry:
+    """Read and validate a monitoring registry file; raises ``monitoring.RegistryError``."""
+    return monitoring.load_registry(path)
 
 
 def create_app(core: Core) -> FastAPI:

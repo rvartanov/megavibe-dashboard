@@ -1,0 +1,536 @@
+"""The monitoring service: what the actions, the API and the command line all call.
+
+Nothing here checks permissions; callers do that, through ``Core.perform`` for the API and
+as the operator on the machine for the command line. The methods that write
+(:meth:`Service.apply`, :meth:`Service.record`, :meth:`Service.close_incident`) are meant to
+run inside one transaction, so they commit together with their audit entry. Events and mail
+go out afterwards, in :meth:`Service.deliver`, so nothing is announced that was rolled back.
+"""
+
+from __future__ import annotations
+
+import fcntl
+import logging
+import math
+import os
+import time
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+from mvd.core.context import Core
+from mvd.core.domain import Health
+from mvd.core.domain import Status as Health_
+from mvd.core.paths import ensure_private_file
+from mvd.monitoring import engine, notify, runner
+from mvd.monitoring.model import Observation, ObservationError, Status, worst
+from mvd.monitoring.monitors import PULL, PUSH, PullType, known_types, validate
+from mvd.monitoring.registry import Check, Registry, RegistryError, load
+from mvd.monitoring.rules import Event, Policy, in_quiet_hours
+from mvd.monitoring.runner import SILENCE_SOURCES, Measured, Outcome
+from mvd.monitoring.store import Incident, Ledger, Notice
+
+log = logging.getLogger(__name__)
+
+ENV_REGISTRY = "MVD_MONITORING_REGISTRY"
+ENV_TIMEZONE = "MVD_MONITORING_TIMEZONE"
+MAX_REASON = 500
+ORDER = [Status.FAILED, Status.UNKNOWN, Status.DEGRADED, Status.HEALTHY]
+
+# One pass of the checks at a time on the machine: a lock file next to the store, so the
+# timer process, the API and any other worker exclude each other.
+LOCK_FILE = "monitoring.lock"
+# How long the command line waits for a pass that is already going.
+LOCK_WAIT_SECONDS = 30.0
+# Pushed observations of one check come at most this often (or interval / 10, if longer).
+MIN_PUSH_SPACING = 10
+# A notice claimed for sending but never finished (a crash) is free again after this long.
+CLAIM_STALE = timedelta(minutes=10)
+
+
+class NotConfigured(LookupError):
+    """No registry is configured."""
+
+
+class UnknownCheck(LookupError):
+    """The registry has no check with this id."""
+
+
+class UnknownIncident(LookupError):
+    """There is no incident with this id."""
+
+
+class NotPushCheck(ValueError):
+    """Only a check of a push type takes observations from outside."""
+
+
+class AlreadyClosed(ValueError):
+    """The incident is closed already."""
+
+
+class Busy(RuntimeError):
+    """A pass of the checks is already running."""
+
+
+class TooSoon(RuntimeError):
+    """A pushed observation came sooner after the previous one than the check allows."""
+
+    def __init__(self, message: str, retry_after: int) -> None:
+        super().__init__(message)
+        self.retry_after = retry_after
+
+
+class BadTimezone(ValueError):
+    """``MVD_MONITORING_TIMEZONE`` does not name a time zone."""
+
+
+@dataclass(frozen=True)
+class Settings:
+    """Where the registry is and how the outside world is reached. Tests replace the parts."""
+
+    registry: Path | None = None
+    pull: Mapping[str, PullType] = field(default_factory=lambda: PULL)
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC)
+    environ: Mapping[str, str] | None = None
+    send: Callable[[notify.Mail, notify.MailConfig], None] = notify.send
+    lock_wait: float = LOCK_WAIT_SECONDS
+    batch_seconds: float = runner.BATCH_SECONDS
+
+
+@dataclass(frozen=True)
+class Batch:
+    """Measured checks together with the registry they were measured against."""
+
+    registry: Registry
+    now: datetime
+    measured: list[Measured]
+
+
+@dataclass(frozen=True)
+class Delivery:
+    """What happened to the notices of one pass: ``sent``, ``failed`` or ``none``."""
+
+    mail: str = "none"
+    error: str | None = None
+
+
+def load_registry(path: Path) -> Registry:
+    """Read and validate a registry file; raises :class:`RegistryError`."""
+    registry = load(path, known_types())
+    validate(registry)
+    return registry
+
+
+def policy_from(environ: Mapping[str, str]) -> Policy:
+    """The notice policy for an environment; :class:`BadTimezone` for an unknown time zone."""
+    zone = environ.get(ENV_TIMEZONE)
+    if not zone:
+        return Policy()
+    try:
+        return Policy(timezone=zone)
+    except (KeyError, ValueError, OSError):  # unknown key (a KeyError), malformed key, no data
+        raise BadTimezone(f"{ENV_TIMEZONE} is not a known time zone") from None
+
+
+def check_environment(environ: Mapping[str, str]) -> None:
+    """Refuse a broken monitoring setting at start; raises :class:`BadTimezone`."""
+    policy_from(environ)
+
+
+def _iso(value: datetime) -> str:
+    return value.astimezone(UTC).isoformat().replace("+00:00", "Z")
+
+
+class Service:
+    def __init__(self, core: Core, settings: Settings | None = None) -> None:
+        self.core = core
+        self.settings = settings or Settings()
+        self.ledger = Ledger(core.store)
+
+    # -- configuration ------------------------------------------------------------
+
+    @property
+    def environ(self) -> Mapping[str, str]:
+        return os.environ if self.settings.environ is None else self.settings.environ
+
+    def registry_path(self) -> Path | None:
+        if self.settings.registry is not None:
+            return self.settings.registry
+        value = self.environ.get(ENV_REGISTRY)
+        return Path(value) if value else None
+
+    def registry(self) -> Registry | None:
+        """The registry, read afresh; None when none is configured."""
+        path = self.registry_path()
+        return None if path is None else load_registry(path)
+
+    def require_registry(self) -> Registry:
+        registry = self.registry()
+        if registry is None:
+            raise NotConfigured("no registry is configured")
+        return registry
+
+    def policy(self) -> Policy:
+        return policy_from(self.environ)
+
+    def check_environment(self) -> None:
+        """Refuse a broken setting at start, with a plain error; raises :class:`BadTimezone`."""
+        self.policy()
+
+    @contextmanager
+    def run_lock(self, wait: float = 0.0) -> Iterator[None]:
+        """Hold the machine-wide lock for one pass; :class:`Busy` when it stays taken
+        for ``wait`` seconds (0: do not wait)."""
+        path = ensure_private_file(self.core.store.path.parent / LOCK_FILE)
+        fd = os.open(path, os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | os.O_CLOEXEC)
+        try:
+            deadline = time.monotonic() + wait
+            while True:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() >= deadline:
+                        raise Busy("a run is already going") from None
+                    time.sleep(0.1)
+            try:
+                yield
+            finally:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
+
+    def now(self) -> datetime:
+        return self.settings.clock()
+
+    # -- reading ------------------------------------------------------------------
+
+    def status(self) -> dict[str, Any]:
+        """The tree with the current state per node, and the open incidents."""
+        registry = self.registry()
+        now = self.now()
+        if registry is None:
+            return {
+                "configured": False,
+                "generated_at": _iso(now),
+                "status": Status.UNKNOWN.value,
+                "counts": {s.value: 0 for s in Status},
+                "incidents": [],
+                "tree": [],
+            }
+        open_incidents = self.ledger.open_incidents()
+        by_check = {i.check_id: i.id for i in open_incidents}
+        checks: dict[str, list[dict[str, Any]]] = {sid: [] for sid in registry.systems}
+        for check in registry.checks.values():
+            obs = self.ledger.latest(check.id)
+            status = Status.UNKNOWN if obs is None else obs.effective_status(now)
+            entry: dict[str, Any] = {
+                "id": check.id,
+                "type": check.type,
+                "severity": check.severity,
+                "status": status.value,
+                "summary": {"en": "", "nl": ""},
+                "observed_at": None,
+                "stale": obs is not None and obs.is_stale(now),
+                "measured": obs is not None,
+                "metrics": {},
+                "facts": {},
+                "incident": by_check.get(check.id),
+            }
+            if obs is not None:
+                entry["summary"] = {"en": obs.summary_en, "nl": obs.summary_nl}
+                entry["observed_at"] = _iso(obs.observed_at)
+                entry["metrics"] = dict(obs.metrics)
+                entry["facts"] = dict(obs.facts)
+            checks[check.system].append(entry)
+
+        children: dict[str | None, list[str]] = {}
+        for sid, system in registry.systems.items():
+            children.setdefault(system.parent, []).append(sid)
+
+        def node(sid: str) -> dict[str, Any]:
+            system = registry.systems[sid]
+            kids = [node(k) for k in sorted(children.get(sid, []))]
+            own = sorted(checks[sid], key=lambda c: (ORDER.index(Status(c["status"])), c["id"]))
+            counts = {s.value: 0 for s in Status}
+            for c in own:
+                counts[c["status"]] += 1
+            for k in kids:
+                for s, n in k["counts"].items():
+                    counts[s] += n
+            statuses = [Status(s) for s, n in counts.items() for _ in range(n)]
+            return {
+                "id": sid,
+                "kind": system.kind,
+                "name": system.name,
+                "status": worst(statuses).value,
+                "counts": counts,
+                "checks": own,
+                "children": kids,
+            }
+
+        tree = [node(sid) for sid in sorted(children.get(None, []))]
+        total = {s.value: 0 for s in Status}
+        for top in tree:
+            for s, n in top["counts"].items():
+                total[s] += n
+        return {
+            "configured": True,
+            "generated_at": _iso(now),
+            "status": worst([Status(s) for s, n in total.items() for _ in range(n)]).value,
+            "counts": total,
+            "incidents": self._incident_rows(open_incidents, registry),
+            "tree": tree,
+        }
+
+    def incidents(self, which: str = "open", limit: int = 50) -> list[dict[str, Any]]:
+        try:
+            registry = self.registry()
+        except RegistryError:
+            registry = None
+        return self._incident_rows(self.ledger.incidents(which, limit), registry)
+
+    @staticmethod
+    def _incident_rows(
+        incidents: list[Incident], registry: Registry | None
+    ) -> list[dict[str, Any]]:
+        rows = []
+        for incident in incidents:
+            row = incident.to_json()
+            system = registry.systems.get(incident.system_id) if registry else None
+            row["system_name"] = system.name if system else None
+            rows.append(row)
+        return rows
+
+    def health(self) -> Health:
+        try:
+            registry = self.registry()
+        except RegistryError:
+            return Health(Health_.WARNING, "registry invalid")
+        if registry is None:
+            return Health(Health_.OK, "no registry")
+        open_incidents = self.ledger.open_incidents()
+        if not open_incidents:
+            return Health(Health_.OK)
+        urgent = sum(1 for i in open_incidents if i.severity == 1)
+        if urgent:
+            return Health(Health_.DOWN, f"{urgent} incident(s) of severity 1 open")
+        return Health(Health_.WARNING, f"{len(open_incidents)} incident(s) open")
+
+    # -- running checks -----------------------------------------------------------
+
+    def measure(self, only: str | None = None) -> Batch:
+        """Run the pull checks that are due (or one check now). Touches the network, so
+        call it outside a transaction."""
+        registry = self.require_registry()
+        if only is not None and only not in registry.checks:
+            raise UnknownCheck(only)
+        now = self.now()
+        measured = runner.measure(
+            registry,
+            self.ledger,
+            now,
+            self.settings.pull,
+            only,
+            self.policy().timezone,
+            budget=self.settings.batch_seconds,
+        )
+        return Batch(registry, now, measured)
+
+    def apply(self, batch: Batch) -> list[Outcome]:
+        """Store the measurements and update incidents. Run inside one transaction."""
+        return runner.apply_all(self.ledger, batch.measured, batch.now, self.policy())
+
+    def record(self, check_id: str, body: dict[str, Any]) -> tuple[Registry, Outcome]:
+        """Take one pushed observation for a push check. Run inside one transaction."""
+        registry = self.require_registry()
+        check = registry.checks.get(check_id)
+        if check is None:
+            raise UnknownCheck(check_id)
+        if check.type not in PUSH:
+            raise NotPushCheck(f"check {check_id} is measured by the domain itself")
+        obs = Observation.from_dict(body)
+        if obs.source in SILENCE_SOURCES:
+            raise ObservationError(f"the source {obs.source!r} is reserved for the domain itself")
+        if obs.resource_id != check.system:
+            raise ObservationError(f"resource_id must be {check.system!r} for check {check_id}")
+        self._space(check)
+        applied = engine.apply(self.ledger, check, obs, self.now(), self.policy())
+        return registry, Outcome(check, obs, applied.events, applied.notify, applied.incident)
+
+    def _space(self, check: Check) -> None:
+        """Pushed observations of one check keep a minimum distance between the moments the
+        domain received them, so a source cannot flood the store or speed up the incident
+        rules by choosing its own dates."""
+        spacing = max(MIN_PUSH_SPACING, check.interval_seconds // 10)
+        last = self.ledger.last_received(check.id)
+        if last is None:
+            return
+        now = self.now()
+        due = last + timedelta(seconds=spacing)
+        if now < due:
+            wait = max(1, math.ceil((due - now).total_seconds()))
+            raise TooSoon(
+                f"check {check.id} takes an observation every {spacing} seconds at most;"
+                f" try again in {wait} seconds",
+                wait,
+            )
+
+    def close_incident(self, incident_id: int, reason: str, actor: str) -> Incident:
+        """Close an open incident by hand. Run inside one transaction."""
+        reason = reason.strip()
+        if not reason or len(reason) > MAX_REASON:
+            raise ValueError(f"a reason of 1 to {MAX_REASON} characters is required")
+        incident = self.ledger.incident(incident_id)
+        if incident is None:
+            raise UnknownIncident(str(incident_id))
+        if incident.closed_at is not None:
+            raise AlreadyClosed(str(incident_id))
+        now = self.now()
+        closed = self.ledger.close_incident(incident.check_id, now, by=actor, reason=reason)
+        if closed is None:  # pragma: no cover - the row was open a moment ago
+            raise AlreadyClosed(str(incident_id))
+        # The check starts afresh: it takes two bad runs again to open a new incident.
+        state = self.ledger.state(incident.check_id)
+        self.ledger.save_state(
+            incident.check_id,
+            replace(
+                state,
+                bad_streak=0,
+                good_streak=0,
+                incident_open=False,
+                incident_status=Status.HEALTHY,
+            ),
+        )
+        return closed
+
+    # -- after the commit ---------------------------------------------------------
+
+    def deliver(self, registry: Registry, outcomes: list[Outcome], actor: str) -> Delivery:
+        """Publish the incident events and send the mail. Never raises for a mail problem."""
+        for outcome in outcomes:
+            for event in outcome.events:
+                if event is Event.OPENED and outcome.incident is not None:
+                    self.core.events.publish(
+                        "monitoring.incident.opened",
+                        actor,
+                        {
+                            **_event_data(outcome.incident),
+                            "summary": {
+                                "en": outcome.observation.summary_en,
+                                "nl": outcome.observation.summary_nl,
+                            },
+                        },
+                    )
+                elif event is Event.RECOVERED and outcome.incident is not None:
+                    self.incident_closed(outcome.incident, actor, "recovered")
+        return self._mail(registry)
+
+    def incident_closed(self, incident: Incident, actor: str, how: str) -> None:
+        self.core.events.publish(
+            "monitoring.incident.closed", actor, {**_event_data(incident), "how": how}
+        )
+
+    def _mail(self, registry: Registry) -> Delivery:
+        """Send the queued notices that may go out now, in one mail. Notices wait in the
+        outbox through quiet hours and mail failures; only their own rows change here, never
+        the state of a check or an incident."""
+        now = self.now()
+        try:
+            policy = self.policy()
+            due = [
+                n
+                for n in self.ledger.pending_notices()
+                if n.severity == 1 or not in_quiet_hours(now, policy)
+            ]
+            if not due:
+                return Delivery()
+            config = notify.config_from_environment(self.environ)
+        except Exception as exc:  # noqa: BLE001 - the notices stay queued
+            log.warning("monitoring mail not prepared: %s", exc)
+            reason = str(exc) if isinstance(exc, notify.NotifyError) else type(exc).__name__
+            return Delivery("failed", reason)
+        claimed_ids = self.ledger.claim_notices([n.id for n in due], now, CLAIM_STALE)
+        claimed = [n for n in due if n.id in claimed_ids]
+        if not claimed:
+            return Delivery()
+        sent = False
+        try:
+            if config is None:  # no mail is set up: nothing to send, nothing to keep
+                self.ledger.finish_notices(claimed_ids, now, sent=True)
+                return Delivery()
+            outcomes = [o for n in claimed if (o := _outcome(registry, n)) is not None]
+            mail = notify.build(
+                outcomes, registry, now, policy, config.status_page, config.language
+            )
+            if mail is not None:
+                self.settings.send(mail, config)
+            sent = True
+        except Exception as exc:  # noqa: BLE001 - whatever went wrong, the notice must not be lost
+            log.warning("monitoring mail not sent: %s", exc)
+            reason = str(exc) if isinstance(exc, notify.NotifyError) else type(exc).__name__
+            return Delivery("failed", reason)
+        finally:
+            if config is not None:
+                self.ledger.finish_notices(claimed_ids, now, sent=sent)
+        return Delivery("sent" if mail is not None else "none")
+
+    # -- for the command line -----------------------------------------------------
+
+    def run(self, only: str | None = None) -> tuple[list[Outcome], Delivery]:
+        """Measure, apply and deliver in one go, as the operator on the machine.
+
+        A pass that wrote observations (or failed) is audited with its outcome; a pass in
+        which nothing was due writes nothing and is not audited (it runs every minute)."""
+        self.check_environment()
+        target = f"monitoring check:{only}" if only else "monitoring"
+        try:
+            with self.run_lock(self.settings.lock_wait):
+                batch = self.measure(only)
+                with self.core.store.atomic():
+                    outcomes = self.apply(batch)
+                    if outcomes:
+                        events = ",".join(e.value for o in outcomes for e in o.events)
+                        self.core.audit.append(
+                            "operator:cli",
+                            "monitoring.check.run",
+                            f"{target} checks={len(outcomes)} events={events}".rstrip(),
+                            "ok",
+                        )
+        except Exception:
+            self.core.audit.append("operator:cli", "monitoring.check.run", target, "failed")
+            raise
+        return outcomes, self.deliver(batch.registry, outcomes, "operator:cli")
+
+
+def _outcome(registry: Registry, notice: Notice) -> Outcome | None:
+    """A queued notice as the mail builder takes it; None when its check left the registry."""
+    check = registry.checks.get(notice.check_id)
+    if check is None:
+        return None
+    obs = Observation(
+        resource_id=check.system,
+        source="monitoring.notice",
+        observed_at=notice.created_at,
+        fresh_for_seconds=1,
+        status=notice.status,
+        summary_en=notice.summary_en,
+        summary_nl=notice.summary_nl,
+        generated=True,
+    )
+    events = [] if notice.kind == "reminder" else [Event(notice.kind)]
+    return Outcome(check, obs, events, True)
+
+
+def _event_data(incident: Incident) -> dict[str, Any]:
+    return {
+        "incident": incident.id,
+        "check": incident.check_id,
+        "system": incident.system_id,
+        "severity": incident.severity,
+        "status": incident.status.value,
+        "opened_at": incident.opened_at,
+    }

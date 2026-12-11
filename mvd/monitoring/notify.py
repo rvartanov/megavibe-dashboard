@@ -1,0 +1,303 @@
+"""Notices: one mail per run, plain text and HTML.
+
+The mail settings come from the environment, or from a TOML file outside the repository
+named by ``MVD_MONITORING_MAIL_FILE``; the environment wins. No secret is ever read from
+the registry or kept in code: the password comes from a file (a systemd credential called
+``smtp-password`` when no file is named).
+
+Settings (file key, or environment variable ``MVD_MONITORING_<NAME>``):
+
+- ``smtp_host`` (``SMTP_HOST``), ``smtp_port`` (``SMTP_PORT``, default 465), ``smtp_user``
+  (``SMTP_USER``), ``sender`` (``MAIL_SENDER``), ``recipient`` (``MAIL_RECIPIENT``)
+- ``password_file`` (``SMTP_PASSWORD_FILE``)
+- ``status_page`` (``STATUS_URL``, optional link in the mail)
+- ``language`` (``MAIL_LANGUAGE``, ``nl`` or ``en``; default ``nl``)
+
+Without ``smtp_host`` no mail is sent. Transport is plain SMTP over TLS. The HTML uses inline
+styles because mail programs ignore stylesheets and design-system variables; the values are
+the design-system tokens of the light and dark theme.
+"""
+
+from __future__ import annotations
+
+import html
+import os
+import smtplib
+import ssl
+import tomllib
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import datetime
+from email.message import EmailMessage
+from email.utils import make_msgid
+from pathlib import Path
+from typing import Any
+from zoneinfo import ZoneInfo
+
+from mvd.core import i18n
+from mvd.monitoring.registry import Registry
+from mvd.monitoring.rules import Event, Policy
+from mvd.monitoring.runner import Outcome
+
+PREFIX = "MVD_MONITORING_"
+DEFAULT_LANGUAGE = "nl"
+MARK_TEXT = {
+    "bad": "\N{BLACK CIRCLE} ",
+    "worse": "\N{BLACK UP-POINTING TRIANGLE} ",
+    "ok": "\N{CHECK MARK} ",
+}
+TONE = {
+    "bad": ("bad", "#fff0f1", "#a32632", "#a32632"),
+    "worse": ("bad", "#fff0f1", "#a32632", "#a32632"),
+    "ok": ("ok", "#ecfbf1", "#169d43", "#117934"),
+}
+
+
+class NotifyError(RuntimeError):
+    pass
+
+
+@dataclass(frozen=True)
+class MailConfig:
+    host: str
+    port: int
+    user: str
+    sender: str
+    recipient: str
+    password_file: Path
+    status_page: str | None = None
+    language: str = DEFAULT_LANGUAGE
+
+
+def config_from_environment(environ: Mapping[str, str] | None = None) -> MailConfig | None:
+    """The mail settings, or None when mail is not set up (no ``smtp_host``)."""
+    env = os.environ if environ is None else environ
+    table: dict[str, Any] = {}
+    file = env.get(PREFIX + "MAIL_FILE")
+    if file:
+        try:
+            with Path(file).open("rb") as fh:
+                table = tomllib.load(fh)
+        except (OSError, tomllib.TOMLDecodeError) as exc:
+            raise NotifyError(f"cannot read the mail file ({type(exc).__name__})") from exc
+    names = {
+        "smtp_host": "SMTP_HOST",
+        "smtp_port": "SMTP_PORT",
+        "smtp_user": "SMTP_USER",
+        "sender": "MAIL_SENDER",
+        "recipient": "MAIL_RECIPIENT",
+        "password_file": "SMTP_PASSWORD_FILE",
+        "status_page": "STATUS_URL",
+        "language": "MAIL_LANGUAGE",
+    }
+    for key, name in names.items():
+        if env.get(PREFIX + name):
+            table[key] = env[PREFIX + name]
+    if not table.get("smtp_host"):
+        return None
+    return config_from_table(table, env)
+
+
+def config_from_table(table: Mapping[str, Any], env: Mapping[str, str]) -> MailConfig:
+    password = str(table.get("password_file") or "")
+    if not password and env.get("CREDENTIALS_DIRECTORY"):
+        password = str(Path(env["CREDENTIALS_DIRECTORY"]) / "smtp-password")
+    if not password:
+        raise NotifyError("mail settings need password_file or a systemd credential")
+    try:
+        language = str(table.get("language") or DEFAULT_LANGUAGE)
+        if language not in i18n.LANGUAGES:
+            raise ValueError(language)
+        return MailConfig(
+            host=str(table["smtp_host"]),
+            port=int(table.get("smtp_port", 465)),
+            user=str(table["smtp_user"]),
+            sender=str(table["sender"]),
+            recipient=str(table["recipient"]),
+            password_file=Path(password),
+            status_page=str(table["status_page"]) if table.get("status_page") else None,
+            language=language,
+        )
+    except (KeyError, TypeError, ValueError) as exc:
+        raise NotifyError(f"mail settings are incomplete or invalid: {exc!r}") from exc
+
+
+@dataclass(frozen=True)
+class Item:
+    mark: str
+    title: str
+    lines: list[str]
+
+
+@dataclass(frozen=True)
+class Mail:
+    subject: str
+    head: str
+    when: str
+    items: list[Item]
+    link: str | None
+    footer: str
+    language: str
+
+
+def _mark(outcome: Outcome) -> str:
+    if Event.RECOVERED in outcome.events:
+        return "ok"
+    if Event.WORSENED in outcome.events:
+        return "worse"
+    return "bad"
+
+
+def build(
+    outcomes: list[Outcome],
+    registry: Registry,
+    now: datetime,
+    policy: Policy,
+    link: str | None = None,
+    language: str = DEFAULT_LANGUAGE,
+) -> Mail | None:
+    def t(key: str, **params: object) -> str:
+        return i18n.translate(key, language, **params)
+
+    chosen = [o for o in outcomes if o.notify]
+    if not chosen:
+        return None
+    items = []
+    for o in chosen:
+        system = registry.systems[o.check.system].name
+        lines = [
+            o.observation.summary(language),
+            t("mail.line.check", check=o.check.id, type=o.check.type),
+        ]
+        mark = _mark(o)
+        if mark != "ok":
+            lines.append(t("mail.line.status", status=t(f"mail.status.{o.observation.status}")))
+        items.append(Item(mark, system, lines))
+    bad = sum(1 for i in items if i.mark != "ok")
+    good = len(items) - bad
+    if bad and good:
+        head = t("mail.head.mixed", bad=bad, good=good)
+    elif bad:
+        head = (
+            t("mail.head.one_bad", name=items[0].title)
+            if bad == 1
+            else t("mail.head.bad", count=bad)
+        )
+    else:
+        head = (
+            t("mail.head.one_ok", name=items[0].title)
+            if good == 1
+            else t("mail.head.ok", count=good)
+        )
+    local = now.astimezone(ZoneInfo(policy.timezone))
+    start, end = policy.quiet_start.strftime("%H:%M"), policy.quiet_end.strftime("%H:%M")
+    return Mail(
+        subject=t("mail.subject", head=head),
+        head=head,
+        when=local.strftime("%d-%m-%Y %H:%M"),
+        items=items,
+        link=link,
+        footer=t("mail.footer", start=start, end=end),
+        language=language,
+    )
+
+
+def render_text(mail: Mail) -> str:
+    def t(key: str, **params: object) -> str:
+        return i18n.translate(key, mail.language, **params)
+
+    out = [f"{mail.head}, {mail.when}", ""]
+    for it in mail.items:
+        prefix = MARK_TEXT[it.mark] + (t("mail.text.worse") if it.mark == "worse" else "")
+        out += [prefix + it.title] + ["  " + x for x in it.lines] + [""]
+    if mail.link:
+        out += [t("mail.text.status_page", url=mail.link), ""]
+    out.append(mail.footer)
+    return "\n".join(out)
+
+
+def _esc(x: object) -> str:
+    return html.escape(str(x), quote=True)
+
+
+LINE_STYLE = "font-size:14px;line-height:1.5;color:#48606a;"
+FONT = "font-family:system-ui,-apple-system,'Segoe UI',sans-serif;"
+HTML_HEAD = (
+    '<!doctype html><html lang="{lang}"><head><meta charset="utf-8">'
+    '<meta name="viewport" content="width=device-width,initial-scale=1">'
+    '<meta name="color-scheme" content="light dark">'
+    '<meta name="supported-color-schemes" content="light dark">'
+    "<style>@media (prefers-color-scheme: dark){{.pg{{background:#101b22!important}}"
+    ".card{{background:#182932!important;border-color:#223c44!important}}"
+    ".ink{{color:#eff5f5!important}}.sec{{color:#b5c8cd!important}}"
+    ".t-bad{{background:#43272e!important;border-color:#ffb2ba!important}}"
+    ".t-ok{{background:#1b3925!important;border-color:#259349!important}}"
+    ".w-bad{{color:#ffb2ba!important}}.w-ok{{color:#24bb56!important}}"
+    ".btn{{background:#73d9bd!important;color:#102c27!important}}}}</style></head>"
+)
+
+
+def render_html(mail: Mail) -> str:
+    def t(key: str) -> str:
+        return i18n.translate(key, mail.language)
+
+    parts = [
+        f'<h1 class="ink" style="margin:0 0 4px;font-size:20px;line-height:1.35;'
+        f'color:#172b35;">{_esc(mail.head)}</h1>',
+        f'<p class="sec" style="margin:0 0 16px;font-size:14px;line-height:1.5;'
+        f'color:#48606a;">{_esc(mail.when)}</p>',
+    ]
+    for it in mail.items:
+        cls, tint, edge, word = TONE[it.mark]
+        lines = "".join(f'<div class="sec" style="{LINE_STYLE}">{_esc(x)}</div>' for x in it.lines)
+        parts.append(
+            '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
+            'style="margin:0 0 12px;"><tr>'
+            f'<td class="t-{cls}" style="background:{tint};border-left:4px solid {edge};'
+            'border-radius:8px;padding:12px 14px;">'
+            f'<div class="w-{cls}" style="font-size:12px;font-weight:700;letter-spacing:.04em;'
+            f'text-transform:uppercase;color:{word};">{_esc(t(f"mail.mark.{it.mark}"))}</div>'
+            '<div class="ink" style="font-size:16px;line-height:1.5;font-weight:600;'
+            f'color:#172b35;">{_esc(it.title)}</div>{lines}</td></tr></table>'
+        )
+    if mail.link:
+        parts.append(
+            f'<p style="margin:20px 0 0;"><a class="btn" href="{_esc(mail.link)}" '
+            'style="display:inline-block;background:#006b5b;color:#ffffff;font-size:16px;'
+            "font-weight:600;line-height:1.25;padding:12px 18px;border-radius:8px;"
+            f'text-decoration:none;">{_esc(t("mail.link"))}</a></p>'
+        )
+    return (
+        HTML_HEAD.format(lang=_esc(mail.language))
+        + f'<body class="pg" style="margin:0;padding:0;background:#f4f6f5;{FONT}">'
+        '<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>'
+        '<td align="center" style="padding:16px 12px;">'
+        '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
+        f'style="max-width:560px;{FONT}">'
+        '<tr><td class="sec" style="padding:0 4px 8px;font-size:12px;font-weight:700;'
+        f'letter-spacing:.06em;text-transform:uppercase;color:#48606a;">{_esc(t("mail.brand"))}'
+        "</td></tr>"
+        '<tr><td class="card" style="background:#ffffff;border:1px solid #e9f0ee;'
+        'border-radius:12px;padding:20px;">' + "".join(parts) + "</td></tr>"
+        '<tr><td class="sec" style="padding:12px 4px 0;font-size:12px;line-height:1.5;'
+        f'color:#48606a;">{_esc(mail.footer)}</td></tr>'
+        "</table></td></tr></table></body></html>"
+    )
+
+
+def send(mail: Mail, cfg: MailConfig) -> None:
+    msg = EmailMessage()
+    msg["Subject"] = mail.subject
+    msg["From"] = cfg.sender
+    msg["To"] = cfg.recipient
+    msg["Message-ID"] = make_msgid(domain=cfg.sender.rsplit("@", 1)[-1])
+    msg.set_content(render_text(mail))
+    msg.add_alternative(render_html(mail), subtype="html")
+    try:
+        password = cfg.password_file.read_text().strip()
+        context = ssl.create_default_context()
+        with smtplib.SMTP_SSL(cfg.host, cfg.port, context=context, timeout=30) as smtp:
+            smtp.login(cfg.user, password)
+            smtp.send_message(msg)
+    except (OSError, smtplib.SMTPException) as exc:
+        raise NotifyError(f"sending failed: {type(exc).__name__}") from exc
