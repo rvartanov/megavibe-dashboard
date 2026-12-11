@@ -14,6 +14,8 @@ privacy check in CI must stay green; do not try to get around it.
 
 ## Layout
 
+(Built by the skeleton change after ADR 0001.)
+
 - `mvd/core/`: sign-in, permissions (actions, role templates, grants), storage, audit,
   events, i18n, the domain contract. Imports nothing from the domains.
 - `mvd/<domain>/`: `communication`, `docs`, `security`, `monitoring`, `system`, `ai`,
@@ -30,7 +32,8 @@ privacy check in CI must stay green; do not try to get around it.
 - Porting code from an existing repository means reviewing and rewriting it onto `core`, not
   copying it. Bring the useful tests.
 - Never break a migration promise: existing addresses, tokens, passwords and passkeys must keep
-  working when a service moves into MVD.
+  working when a service moves into MVD. A service moves only through the migration gate in
+  ADR 0001.
 - User-facing text goes through the NL and EN catalogues. Dates `dd-mm-yyyy`, 24-hour times.
 - The interface follows VibeSynergy and the vendored design system in `mvd/ui/static/ds/`:
   no own colours, plain ES modules, no build step, no `eval`. WCAG 2.2 AA, phone first.

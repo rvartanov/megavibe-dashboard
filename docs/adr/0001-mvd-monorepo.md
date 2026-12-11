@@ -26,9 +26,12 @@ maintainer wants one dashboard for the whole estate.
 3. **Only `core` is shared.** A domain imports `mvd.core` and itself, nothing else. Only
    `mvd.app` (the assembly) imports all domains. A test reads every import and fails on a
    crossing. Domains tell each other things through core events, never through internals.
-4. **One sign-in.** People sign in with passkeys (WebAuthn); agents use bearer tokens; MCP
-   clients use OAuth on top of the same identities. Tokens are stored as SHA-256 digests, the
-   format the hub already uses, so existing tokens keep working after migration.
+4. **One sign-in, owned by `core`.** People sign in with passkeys (WebAuthn); agents use bearer
+   tokens; MCP clients use OAuth on top of the same identities. Tokens are stored as SHA-256
+   digests, the format the hub already uses. Where a source service has passwords today, `core`
+   verifies them with the stored hash and its original parameters for as long as they are in
+   use; passkeys stay the way forward. Until the hub moves, the old services keep their own
+   sign-in; a domain that has moved into MVD uses `core` sign-in from day one.
 5. **One permission model.** Each domain registers its actions (`monitoring.incident.close`)
    with a risk level (`read`, `write`, `risky`). Role templates bundle action patterns, so the
    maintainer does not set hundreds of switches. Grants give a role or a single action to a
@@ -50,7 +53,10 @@ maintainer wants one dashboard for the whole estate.
 9. **Storage.** One SQLite database per installation (WAL, strict file modes, ordered
    migrations per domain, the backup marker) and the hash-chained audit log, both from the
    LED foundation. The security domain keeps its secrets encrypted under its own key
-   (the Secrets Service envelope format), never readable by other domains.
+   (the Secrets Service envelope format). The key lives outside the repository and outside the
+   database, with the same custody, backup and recovery as today. Other domains reach secrets
+   only through security actions and grants; inside one process that is an application rule,
+   not an operating-system boundary, and the tests check it.
 10. **mvd-agent.** The only part installed separately, because it runs on other machines: one
     small program per machine (checks, the Aria tunnel, estate peers). It lives in the same
     repository as a uv workspace member (`agent/`) and ships in the same release. It reaches MVD
@@ -59,10 +65,37 @@ maintainer wants one dashboard for the whole estate.
     one domain per pull request, onto `core` and the permission model. Useful tests come along.
 12. **Migration is transparent and per service** (Argos, then Laddy, the Secrets Service, and
     last the hub with the estate wiki). The same addresses, tokens, passwords and passkeys keep
-    working: MVD answers on the old host names with the old API paths (for example the hub's
-    `/v0`), imports token digests unchanged, and verifies each passkey against the relying
-    party ID it was registered with. The old service stays installed until MVD has taken over;
-    until it is switched off, rolling back is pointing the route back.
+    working. A service moves only when it passes the migration gate below; until then its
+    source repository stays maintained.
+
+## Migration gate (per service)
+
+A service counts as moved, and its old installation and repository may be retired, only when
+a written migration plan for that service shows each point, tested with synthetic data and
+rehearsed once on the test machine:
+
+1. **Credentials and authority.** Every user, agent and token maps to a principal; each
+   imported token keeps exactly its old expiry, revocation and reach (audience and scopes) and
+   gains nothing in other domains. Old roles map to grants with the same allow and deny
+   results, checked by compatibility tests; name collisions are resolved in the plan.
+2. **Passkeys.** Credential ids, public keys, sign counters and user handles move unchanged.
+   MVD keeps serving the original origin for each relying party ID, so the browser still
+   offers the passkey; a change of RP ID needs a separate enrolment step.
+3. **Passwords and sessions.** Password hashes move with their parameters. Session continuity
+   per origin is decided explicitly (cookie name, domain, path, flags, signing keys), or the
+   plan states that people sign in once more.
+4. **OAuth.** Client registrations, exact redirect URIs, authorization-server metadata,
+   resource audiences, signing keys and live grants keep working for existing MCP clients.
+5. **Legacy interfaces.** Old host names and API paths (for example the hub's `/v0`) are
+   served by compatibility handlers with the same methods, formats, headers, streaming and
+   errors; redirects only where a client is known to follow them. Routing and certificates for
+   the old names stay in place.
+6. **Deliveries.** Webhook callback paths, subscriptions, signing secrets, queues, retries and
+   de-duplication move without loss or double effects; one side owns delivery at any moment.
+7. **Data and rollback.** Cutover is a consistent snapshot with a short write freeze, followed
+   by a reconciliation check. Rollback covers data written after cutover (exported back, or
+   replayed into the old service) within a stated window, and is rehearsed before cutover.
+   Only after that window may the old service be switched off.
 
 ## Consequences
 
@@ -73,5 +106,6 @@ maintainer wants one dashboard for the whole estate.
 - The source repositories are archived with a pointer once MVD has taken over their work.
   vibesynergy, runsynergy, slurp-garmin-mcp, share-gpt, design-system, one-ops and
   handbook-copy stay separate; MVD shows only their health and repository.
-- The old `led` package, the internal Unix-socket protocol and the empty module stubs are
-  removed; they remain in the git history.
+- To do in the skeleton change: remove the old `led` package, the internal Unix-socket protocol
+  and the empty module stubs (they remain in the git history), and add the `mvd` layout and
+  boundary test described in AGENTS.md.

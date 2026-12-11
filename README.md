@@ -12,7 +12,8 @@ absorbs the hub, the Secrets Service, Laddy and Argos.
 ## Status
 
 Early development. Nothing here runs in production yet; existing services keep running from
-their own installations until MVD takes each one over, transparently.
+their own installations, and their repositories stay maintained, until MVD takes each one over
+through the migration gate in ADR 0001.
 
 ## Domains
 

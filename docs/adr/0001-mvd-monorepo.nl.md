@@ -23,4 +23,7 @@
   en release.
 - Bestaande code wordt per domein herzien en herschreven, niet gekopieerd.
 - Overstappen gaat per dienst en is doorzichtig: dezelfde adressen, tokens, wachtwoorden en
-  passkeys blijven werken. Terugdraaien kan zolang de oude dienst nog niet uit staat.
+  passkeys blijven werken. Een dienst gaat pas over als hij de migratiepoort haalt: tokens en
+  rechten precies gelijk, passkeys op hun oorspronkelijke adres, wachtwoorden en sessies,
+  OAuth-clients, oude adressen en paden, webhooks, en een geoefende terugweg die ook data
+  van na de overstap meeneemt. Tot dan wordt de oude repo onderhouden.

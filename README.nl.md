@@ -12,7 +12,8 @@ hub, de Secrets Service, Laddy en Argos op.
 ## Status
 
 Vroege ontwikkeling. Er draait nog niets in productie; bestaande diensten draaien door vanaf
-hun eigen installatie tot MVD ze een voor een doorzichtig overneemt.
+hun eigen installatie, en hun repo's worden onderhouden, tot MVD ze een voor een via de
+migratiepoort uit ADR 0001 overneemt.
 
 ## Domeinen
 
