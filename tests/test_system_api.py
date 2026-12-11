@@ -242,6 +242,15 @@ def test_a_viewer_reads_but_cannot_review_apply_or_go_back(world: World) -> None
     assert len(w.runtime.loaded) == 1  # only the operator's apply reached Caddy
 
 
+def test_the_core_viewer_role_cannot_preview_or_see_the_listening_ports(world: World) -> None:
+    w = world
+    reader = person(w.core, "reader", {"role": "viewer"})
+    assert w.client.get("/api/system/routes", headers=reader).status_code == 200
+    body = {"action": "save_route", "revision": 0, "route": route(path="/x")}
+    assert w.client.post("/api/system/routes/preview", json=body, headers=reader).status_code == 403
+    assert w.client.get("/api/system/discovery", headers=reader).status_code == 403
+
+
 def test_nobody_without_a_grant_sees_anything(world: World) -> None:
     w = world
     nobody = person(w.core, "nobody")
@@ -353,9 +362,8 @@ def test_preview_changes_nothing_and_apply_stores_loads_and_audits(world: World)
     assert '"domain": "app.example.test"' in plan["diff"]
     assert w.runtime.loaded == []
     assert w.client.get("/api/system/routes", headers=ops).json()["routes"] == []
-    assert not any(
-        e.action == "system.route.preview" for e in w.core.audit.entries()
-    )  # reads are not audited
+    # A preview runs programs on the machine, so it is a write-level action and audited.
+    assert any(e.action == "system.route.preview" for e in w.core.audit.entries())
     done = save(w, ops)
     assert done.status_code == 200
     assert len(w.runtime.loaded) == 1

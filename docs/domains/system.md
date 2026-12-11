@@ -43,8 +43,9 @@ claims the place for DNS and the agent on each machine; those come later.
   switched off again, also when it could not be confirmed; an entry that was not there to
   begin with is not recreated, and one that MVD did not make is never touched. If the restore
   cannot be confirmed, changes are paused (health `down`) until the server is restarted and
-  finds Caddy and Tailscale as the stored routes expect: a pause after a failed restore is
-  only lifted when the Tailscale entries match the stored routes exactly. A route whose
+  finds Caddy and Tailscale as the stored routes expect: no pause is lifted while the
+  Tailscale status cannot be read, and a pause after a failed restore is only lifted when the
+  Tailscale entries match the stored routes exactly. A route whose
   Tailscale entry is already gone can be removed.
 - **Domains.** A list for your own overview (`existing`, or `new` = still to register). MVD does
   not buy domains, contact a registry or change DNS, and it refuses to remove a domain that a
@@ -109,7 +110,7 @@ audited. A change that makes a route public needs `--confirm-public` and is audi
 | Action | Risk | Meaning |
 |---|---|---|
 | `system.route.read` | read | Routes, status, last apply. |
-| `system.route.preview` | read | Review a change (runs `caddy validate`), and read the discovered ports. |
+| `system.route.preview` | write | Review a change (runs `caddy validate`), and read the discovered ports. Not covered by the `viewer` role. |
 | `system.route.apply` | write | Apply a change that does not make a route public. |
 | `system.route.publish` | **risky** | Apply or go back to a change that makes a route public. |
 | `system.route.rollback` | write | Go back to the previous routes. |

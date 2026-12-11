@@ -367,6 +367,17 @@ def test_a_failed_restore_stays_when_tailscale_cannot_be_read(tmp_path: Path) ->
         core.store.close()
 
 
+@pytest.mark.parametrize("reason", ["edge_orphan", "edge_mismatch"])
+def test_an_edge_pause_stays_when_tailscale_cannot_be_read(tmp_path: Path, reason: str) -> None:
+    stub = TailscaleStub()
+    stub.unreadable = True
+    core, _, _ = start_with(tmp_path, stub, frozen=reason)
+    try:
+        assert frozen_reason(core) == reason
+    finally:
+        core.store.close()
+
+
 def test_a_failed_restore_is_lifted_when_the_entries_match_the_routes_exactly(
     tmp_path: Path,
 ) -> None:

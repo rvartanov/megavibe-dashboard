@@ -556,7 +556,9 @@ class Service:
             else:
                 reason = EDGE_MISMATCH if mismatch else EDGE_ORPHAN
             self.ledger.set_frozen(reason)
-        elif before == RESTORE_FAILED and not readable:
+        elif before is not None and not readable:
+            # Any pause (a failed restore, an orphan, a mismatch) stays until the Tailscale
+            # status can be read and compared.
             log.warning("changes stay paused: the Tailscale status cannot be compared")
         else:
             self.ledger.set_frozen(None)

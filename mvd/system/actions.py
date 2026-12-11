@@ -22,7 +22,7 @@ CERTIFICATE_READ = "system.certificate.read"
 
 ACTIONS = (
     Action(ROUTE_READ, Risk.READ, "action.system.route.read"),
-    Action(ROUTE_PREVIEW, Risk.READ, "action.system.route.preview"),
+    Action(ROUTE_PREVIEW, Risk.WRITE, "action.system.route.preview"),
     Action(ROUTE_APPLY, Risk.WRITE, "action.system.route.apply"),
     Action(ROUTE_PUBLISH, Risk.RISKY, "action.system.route.publish"),
     Action(ROUTE_ROLLBACK, Risk.WRITE, "action.system.route.rollback"),
