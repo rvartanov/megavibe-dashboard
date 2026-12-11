@@ -73,6 +73,7 @@ def _init(args: argparse.Namespace, lang: str) -> int:
     """Create the first administrator and print its token once."""
     from mvd.app import build_core
     from mvd.core.identity import Kind
+    from mvd.core.web import RISKY_ACTIONS
 
     core = build_core(args.data)
     try:
@@ -80,12 +81,17 @@ def _init(args: argparse.Namespace, lang: str) -> int:
             print(i18n.translate("cli.init.exists", lang), file=sys.stderr)
             return EXIT_PROBLEMS
         admin = core.identities.add(args.admin, Kind.PERSON)
-        core.permissions.grant(admin, by=admin, role="admin")
-        # Risky actions are never in a template by "*": grant them on purpose.
-        for pattern in ("core.*",):
-            core.permissions.grant(admin, by=admin, pattern=pattern)
-        token = core.identities.issue_token(admin.id, "init")
-        core.audit.append(admin.actor, "core.principal.manage", admin.name, "ok")
+        # The first administrator is the one grant nobody else could give.
+        core.permissions.grant(admin, by=admin, role="admin", bootstrap=True)
+        # Risky actions are never in a template or wildcard: grant them by name.
+        for name in RISKY_ACTIONS:
+            core.permissions.grant(admin, by=admin, pattern=name, bootstrap=True)
+        token_id, token = core.identities.issue_token(admin.id, "init")
+        core.audit.append(admin.actor, "core.principal.manage", f"principal:{admin.id}", "ok")
+        core.audit.append(
+            admin.actor, "core.grant.manage", f"principal:{admin.id} role=admin bootstrap", "ok"
+        )
+        core.audit.append(admin.actor, "core.token.issue", f"principal:{admin.id} {token_id}", "ok")
         print(i18n.translate("cli.init.done", lang, name=admin.name))
         print(token)
     finally:

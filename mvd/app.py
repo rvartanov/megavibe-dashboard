@@ -55,6 +55,8 @@ SECURITY_HEADERS = {
     "Referrer-Policy": "no-referrer",
     "Cross-Origin-Opener-Policy": "same-origin",
     "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+    # Browsers ignore this over plain http; behind the https proxy it pins https.
+    "Strict-Transport-Security": "max-age=31536000",
 }
 
 

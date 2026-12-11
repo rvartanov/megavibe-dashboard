@@ -240,6 +240,15 @@ class AuditChain:
         with self._store.reading() as conn:
             return list(_read_entries(conn))
 
+    def recent(self, limit: int) -> list[Entry]:
+        """The newest ``limit`` entries, newest first."""
+        with self._store.reading() as conn:
+            rows = conn.execute(
+                f"SELECT {', '.join(_FIELDS)} FROM audit_log ORDER BY seq DESC LIMIT ?",  # noqa: S608
+                (limit,),
+            ).fetchall()
+        return [Entry(int(r[0]), *(str(v) for v in r[1:])) for r in rows]
+
     def verify(self, checkpoints: Sequence[Checkpoint] = ()) -> VerifyResult:
         with self._store.reading() as conn:
             return verify_entries(_read_entries(conn), checkpoints)

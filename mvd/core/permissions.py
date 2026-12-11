@@ -8,11 +8,14 @@
   monitored service). A grant without a scope covers every object.
 - The answer is deny unless some grant covers the action and the object.
 
-``read`` patterns in a template never stretch to ``write`` or ``risky``
-actions: a template lists those on purpose. ``risky`` actions are only
-covered by a pattern that names their domain or the action itself, never by
-``*`` alone, so the ``admin`` template does not hand out risky actions by
-accident; they are granted explicitly.
+``*.read`` covers read actions only. A ``risky`` action is covered only by a
+pattern that names it exactly, never by ``*`` or ``domain.*``, so no template
+or wildcard hands out risky actions by accident.
+
+Nobody can grant more than they hold: every action a new grant covers must
+already be allowed to the granter at the same or a wider scope, and nobody
+grants to themselves. Only ``bootstrap`` (the first administrator, created by
+``mvd init``) skips that check.
 """
 
 from __future__ import annotations
@@ -28,7 +31,9 @@ from mvd.core.storage import Migration, Schema, Store, utc_now
 
 # Patterns beyond exact names and "prefix.*": every action, and every read action.
 SPECIAL = ("*", "*.read")
-SCOPE = re.compile(r"[A-Za-z0-9_.:/-]{1,200}")
+# A scope is "type:path", path segments separated by "/"; no empty, "." or ".." segment.
+_SEGMENT = r"[A-Za-z0-9_][A-Za-z0-9_.-]*"
+SCOPE = re.compile(rf"[a-z][a-z0-9_]*:{_SEGMENT}(?:/{_SEGMENT})*")
 
 SCHEMA = Schema(
     "permissions",
@@ -85,8 +90,8 @@ CORE_ROLES = (
 def _covers(pattern: str, name: str, risk: Risk) -> bool:
     if pattern == "*.read":
         return risk is Risk.READ
-    if risk is Risk.RISKY and pattern == "*":
-        return False
+    if risk is Risk.RISKY:
+        return pattern == name
     return pattern_matches(pattern, name)
 
 
@@ -95,7 +100,11 @@ def _scope_covers(grant_scope: str | None, scope: str | None) -> bool:
         return True
     if scope is None:
         return False
-    return scope == grant_scope or scope.startswith(grant_scope.rstrip("/") + "/")
+    return scope == grant_scope or scope.startswith(grant_scope + "/")
+
+
+def valid_scope(scope: str) -> bool:
+    return len(scope) <= 200 and SCOPE.fullmatch(scope) is not None and ".." not in scope.split("/")
 
 
 class Permissions:
@@ -130,6 +139,7 @@ class Permissions:
         role: str | None = None,
         pattern: str | None = None,
         scope: str | None = None,
+        bootstrap: bool = False,
     ) -> Grant:
         if (role is None) == (pattern is None):
             raise GrantError("give either a role or an action pattern")
@@ -137,8 +147,17 @@ class Permissions:
             raise GrantError(f"unknown role template: {role}")
         if pattern is not None and pattern not in SPECIAL and not self._actions.matching(pattern):
             raise GrantError(f"pattern matches no action: {pattern}")
-        if scope is not None and not SCOPE.fullmatch(scope):
+        if scope is not None and not valid_scope(scope):
             raise GrantError("invalid scope")
+        if not bootstrap:
+            if by.id == principal.id:
+                raise GrantError("nobody grants rights to themselves")
+            patterns = self._roles[role].patterns if role is not None else (pattern or "",)
+            for action in self._actions:
+                if any(_covers(p, action.name, action.risk) for p in patterns) and not self.allowed(
+                    by, action.name, scope
+                ):
+                    raise GrantError(f"you cannot grant what you do not hold: {action.name}")
         grant = Grant("g_" + secrets.token_hex(8), principal.id, role, pattern, scope)
         with self._store.transaction() as conn:
             conn.execute(
@@ -148,9 +167,14 @@ class Permissions:
             )
         return grant
 
-    def revoke(self, grant_id: str) -> None:
+    def revoke(self, grant_id: str) -> bool:
         with self._store.transaction() as conn:
-            conn.execute("DELETE FROM grant_entry WHERE id = ?", (grant_id,))
+            return conn.execute("DELETE FROM grant_entry WHERE id = ?", (grant_id,)).rowcount > 0
+
+    def covers_all(self, holder: Principal, other: Principal) -> bool:
+        """Whether ``holder`` may do everything ``other`` may (unscoped view)."""
+        mine = set(self.allowed_actions(holder))
+        return set(self.allowed_actions(other)) <= mine
 
     def grants(self, principal: Principal) -> list[Grant]:
         with self._store.reading() as conn:

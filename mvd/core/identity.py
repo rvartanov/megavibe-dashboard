@@ -26,6 +26,8 @@ from mvd.core.storage import Migration, Schema, Store, utc_now
 
 TOKEN_PREFIX = "mvd_"  # noqa: S105 (a prefix, not a secret)
 MAX_TOKEN_LENGTH = 200
+DEFAULT_TOKEN_DAYS = 90
+MAX_TOKEN_DAYS = 3650
 NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,47}")
 
 SCHEMA = Schema(
@@ -140,42 +142,89 @@ class Identities:
 
     # -- tokens -----------------------------------------------------------
 
-    def issue_token(self, principal_id: str, label: str, days: int | None = None) -> str:
-        """A new token for a principal. The token is returned once and never stored."""
+    def issue_token(
+        self, principal_id: str, label: str, days: int = DEFAULT_TOKEN_DAYS
+    ) -> tuple[str, str]:
+        """A new token for an active principal: ``(token_id, token)``.
+
+        The token is returned once and never stored. Tokens always expire.
+        """
+        if not 1 <= days <= MAX_TOKEN_DAYS:
+            raise IdentityError(f"a token lasts between 1 and {MAX_TOKEN_DAYS} days")
+        principal = self.get(principal_id)
+        if principal is None or not principal.active:
+            raise IdentityError("tokens are only issued to active principals")
         token = new_token()
-        self.import_token_hash(principal_id, token_hash(token), label, days)
-        return token
+        expires = datetime.now(UTC) + timedelta(days=days)
+        return self.import_token_hash(principal_id, token_hash(token), label, expires), token
 
     def import_token_hash(
-        self, principal_id: str, digest: str, label: str, days: int | None = None
+        self,
+        principal_id: str,
+        digest: str,
+        label: str,
+        expires_at: datetime | None,
+        revoked_at: datetime | None = None,
     ) -> str:
-        """Store an existing token by its SHA-256 digest (migration from the hub)."""
+        """Store a token by its SHA-256 digest, keeping its expiry and revocation.
+
+        Used by migrations (the hub stores the same digest), so an imported token
+        keeps exactly the life it had. Times must carry a time zone.
+        """
         if not re.fullmatch(r"[0-9a-f]{64}", digest):
             raise IdentityError("a token digest is 64 lowercase hex characters")
         if not label or len(label) > 100:
             raise IdentityError("a token needs a label of at most 100 characters")
-        if days is not None and not 1 <= days <= 3650:
-            raise IdentityError("a token lasts between 1 and 3650 days")
-        now = datetime.now(UTC)
-        expires = (now + timedelta(days=days)).isoformat(timespec="seconds") if days else None
+        for value in (expires_at, revoked_at):
+            if value is not None and value.tzinfo is None:
+                raise IdentityError("token times need a time zone")
+
+        def iso(value: datetime | None) -> str | None:
+            return value.astimezone(UTC).isoformat(timespec="seconds") if value else None
+
         token_id = "t_" + secrets.token_hex(8)
         try:
             with self._store.transaction() as conn:
                 conn.execute(
-                    "INSERT INTO token (id, principal, hash, label, created_at, expires_at)"
-                    " VALUES (?, ?, ?, ?, ?, ?)",
-                    (token_id, principal_id, digest, label, utc_now(), expires),
+                    "INSERT INTO token (id, principal, hash, label, created_at, expires_at,"
+                    " revoked_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        token_id,
+                        principal_id,
+                        digest,
+                        label,
+                        utc_now(),
+                        iso(expires_at),
+                        iso(revoked_at),
+                    ),
                 )
         except sqlite3.IntegrityError:
             raise IdentityError("unknown principal or duplicate token") from None
         return token_id
 
-    def revoke_token(self, token_id: str) -> None:
+    def tokens(self, principal_id: str) -> list[dict[str, str | None]]:
+        """The tokens of a principal, without their digests."""
+        with self._store.reading() as conn:
+            rows = conn.execute(
+                "SELECT id, label, created_at, expires_at, revoked_at FROM token"
+                " WHERE principal = ? ORDER BY created_at",
+                (principal_id,),
+            ).fetchall()
+        keys = ("id", "label", "created_at", "expires_at", "revoked_at")
+        return [dict(zip(keys, row, strict=True)) for row in rows]
+
+    def token_owner(self, token_id: str) -> str | None:
+        with self._store.reading() as conn:
+            row = conn.execute("SELECT principal FROM token WHERE id = ?", (token_id,)).fetchone()
+        return str(row[0]) if row else None
+
+    def revoke_token(self, token_id: str) -> bool:
         with self._store.transaction() as conn:
-            conn.execute(
+            changed = conn.execute(
                 "UPDATE token SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL",
                 (utc_now(), token_id),
-            )
+            ).rowcount
+        return changed > 0
 
     def authenticate(self, token: str) -> Principal | None:
         """The active principal a token belongs to, or None."""
@@ -193,7 +242,13 @@ class Identities:
         expires, revoked = row[5], row[6]
         if revoked is not None:
             return None
-        if expires is not None and datetime.fromisoformat(str(expires)) <= datetime.now(UTC):
-            return None
+        if expires is not None:
+            try:
+                when = datetime.fromisoformat(str(expires))
+            except ValueError:
+                return None
+            # A time without a zone cannot be compared safely: treat it as expired.
+            if when.tzinfo is None or when <= datetime.now(UTC):
+                return None
         principal = _row(row)
         return principal if principal.active else None

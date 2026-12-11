@@ -45,10 +45,30 @@ def test_default_is_deny(env: tuple[Permissions, Identities]) -> None:
 def test_viewer_reads_but_never_writes(env: tuple[Permissions, Identities]) -> None:
     perms, ids = env
     who = _who(ids, "a")
-    perms.grant(who, by=who, role="viewer")
+    perms.grant(who, by=who, bootstrap=True, role="viewer")
     assert perms.allowed(who, "monitoring.incident.read")
     assert perms.allowed(who, "security.secret.read")
     assert not perms.allowed(who, "monitoring.incident.close")
+
+
+def test_wildcards_never_cover_risky_actions(env: tuple[Permissions, Identities]) -> None:
+    perms, ids = env
+    who = _who(ids, "a")
+    perms.grant(who, by=who, bootstrap=True, pattern="monitoring.*")
+    assert perms.allowed(who, "monitoring.incident.close")
+    assert not perms.allowed(who, "monitoring.config.wipe")
+
+
+def test_grants_cannot_exceed_the_granter(env: tuple[Permissions, Identities]) -> None:
+    perms, ids = env
+    boss, other = _who(ids, "boss"), _who(ids, "other")
+    perms.grant(boss, by=boss, bootstrap=True, role="watcher", scope="service:web")
+    with pytest.raises(GrantError, match="themselves"):
+        perms.grant(boss, by=boss, role="viewer")
+    with pytest.raises(GrantError, match="do not hold"):
+        perms.grant(other, by=boss, role="watcher")
+    perms.grant(other, by=boss, role="watcher", scope="service:web/disk")
+    assert perms.allowed(other, "monitoring.incident.close", "service:web/disk")
 
 
 def test_admin_template_does_not_hand_out_risky_actions(
@@ -56,22 +76,22 @@ def test_admin_template_does_not_hand_out_risky_actions(
 ) -> None:
     perms, ids = env
     who = _who(ids, "a")
-    perms.grant(who, by=who, role="admin")
+    perms.grant(who, by=who, bootstrap=True, role="admin")
     assert perms.allowed(who, "monitoring.incident.close")
     assert not perms.allowed(who, "monitoring.config.wipe")
-    perms.grant(who, by=who, pattern="monitoring.config.wipe")
+    perms.grant(who, by=who, bootstrap=True, pattern="monitoring.config.wipe")
     assert perms.allowed(who, "monitoring.config.wipe")
 
 
 def test_domain_templates_and_scopes(env: tuple[Permissions, Identities]) -> None:
     perms, ids = env
     who = _who(ids, "a")
-    perms.grant(who, by=who, role="watcher", scope="service/web")
-    assert perms.allowed(who, "monitoring.incident.close", "service/web")
-    assert perms.allowed(who, "monitoring.incident.close", "service/web/disk")
-    assert not perms.allowed(who, "monitoring.incident.close", "service/webshop")
+    perms.grant(who, by=who, bootstrap=True, role="watcher", scope="service:web")
+    assert perms.allowed(who, "monitoring.incident.close", "service:web")
+    assert perms.allowed(who, "monitoring.incident.close", "service:web/disk")
+    assert not perms.allowed(who, "monitoring.incident.close", "service:webshop")
     assert not perms.allowed(who, "monitoring.incident.close")
-    assert not perms.allowed(who, "security.secret.read", "service/web")
+    assert not perms.allowed(who, "security.secret.read", "service:web")
 
 
 def test_unknown_actions_and_inactive_principals_are_refused(
@@ -79,7 +99,7 @@ def test_unknown_actions_and_inactive_principals_are_refused(
 ) -> None:
     perms, ids = env
     who = _who(ids, "a")
-    perms.grant(who, by=who, role="admin")
+    perms.grant(who, by=who, bootstrap=True, role="admin")
     assert not perms.allowed(who, "monitoring.unknown.read")
     ids.set_active(who.id, False)
     inactive = ids.get(who.id)
@@ -103,12 +123,12 @@ def test_bad_grants_are_refused(
     perms, ids = env
     who = _who(ids, "a")
     with pytest.raises(GrantError):
-        perms.grant(who, by=who, **kwargs)
+        perms.grant(who, by=who, bootstrap=True, **kwargs)
 
 
 def test_revoke(env: tuple[Permissions, Identities]) -> None:
     perms, ids = env
     who = _who(ids, "a")
-    grant = perms.grant(who, by=who, role="viewer")
+    grant = perms.grant(who, by=who, bootstrap=True, role="viewer")
     perms.revoke(grant.id)
     assert not perms.allowed(who, "monitoring.incident.read")

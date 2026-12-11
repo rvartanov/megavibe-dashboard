@@ -13,7 +13,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import TypeVar
 
-from mvd.core.actions import ActionRegistry
+from mvd.core.actions import ActionRegistry, Risk
 from mvd.core.audit import AuditChain
 from mvd.core.domain import Domain
 from mvd.core.events import EventBus
@@ -50,14 +50,25 @@ class Core:
         run: Callable[[], T],
         *,
         scope: str | None = None,
+        detail: str = "",
     ) -> T:
-        """Check, run and audit one action. Raises :class:`Forbidden` when refused."""
+        """Check, run and audit one action. Raises :class:`Forbidden` when refused.
+
+        ``detail`` says what exactly was done (a role, a token id) and goes into
+        the audit target. A ``risky`` action is recorded as ``started`` before
+        it runs, so a crash between the action and its outcome still leaves a
+        trace.
+        """
         registered = self.actions.get(action)
         target = scope or registered.domain
+        if detail:
+            target = f"{target} {detail}"
         if not self.permissions.allowed(principal, action, scope):
             if registered.audited:
                 self.audit.append(principal.actor, action, target, "denied")
             raise Forbidden(action, scope)
+        if registered.risk is Risk.RISKY:
+            self.audit.append(principal.actor, action, target, "started")
         try:
             result = run()
         except Exception:

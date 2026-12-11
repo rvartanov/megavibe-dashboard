@@ -17,8 +17,14 @@ from pydantic import BaseModel, Field
 from mvd.core.actions import Action, Risk
 from mvd.core.context import Core, Forbidden
 from mvd.core.domain import Domain
-from mvd.core.identity import IdentityError, Kind, Principal
-from mvd.core.permissions import GrantError
+from mvd.core.identity import (
+    DEFAULT_TOKEN_DAYS,
+    MAX_TOKEN_DAYS,
+    IdentityError,
+    Kind,
+    Principal,
+)
+from mvd.core.permissions import Grant, GrantError
 
 
 def core_of(request: Request) -> Core:
@@ -48,25 +54,37 @@ T = TypeVar("T")
 
 
 def perform(
-    core: Core, who: Principal, action: str, run: Callable[[], T], scope: str | None = None
+    core: Core,
+    who: Principal,
+    action: str,
+    run: Callable[[], T],
+    scope: str | None = None,
+    detail: str = "",
 ) -> T:
     """:meth:`Core.perform` with a refusal turned into HTTP 403."""
     try:
-        return core.perform(who, action, run, scope=scope)
+        return core.perform(who, action, run, scope=scope, detail=detail)
     except Forbidden:
         raise HTTPException(status.HTTP_403_FORBIDDEN, f"not allowed: {action}") from None
+
+
+def bad_request(exc: Exception) -> HTTPException:
+    return HTTPException(status.HTTP_400_BAD_REQUEST, str(exc))
 
 
 # -- the core domain ----------------------------------------------------------
 
 ACTIONS = (
-    Action("core.self.read", Risk.READ, "action.core.self.read"),
     Action("core.principal.read", Risk.READ, "action.core.principal.read"),
     Action("core.principal.manage", Risk.WRITE, "action.core.principal.manage"),
     Action("core.token.issue", Risk.RISKY, "action.core.token.issue"),
+    Action("core.token.revoke", Risk.WRITE, "action.core.token.revoke"),
     Action("core.grant.manage", Risk.RISKY, "action.core.grant.manage"),
     Action("core.audit.read", Risk.READ, "action.core.audit.read"),
 )
+# The risky actions are never covered by a wildcard; the first administrator
+# gets them by name (``mvd init``).
+RISKY_ACTIONS = tuple(a.name for a in ACTIONS if a.risk is Risk.RISKY)
 
 
 class NewPrincipal(BaseModel):
@@ -74,9 +92,13 @@ class NewPrincipal(BaseModel):
     kind: Kind
 
 
+class Activity(BaseModel):
+    active: bool
+
+
 class NewToken(BaseModel):
     label: str = Field(min_length=1, max_length=100)
-    days: int | None = Field(default=None, ge=1, le=3650)
+    days: int = Field(default=DEFAULT_TOKEN_DAYS, ge=1, le=MAX_TOKEN_DAYS)
 
 
 class NewGrant(BaseModel):
@@ -92,10 +114,17 @@ def _principal_json(p: Principal) -> dict[str, Any]:
 def router(core: Core) -> APIRouter:
     api = APIRouter()
 
+    def target_of(principal_id: str) -> Principal:
+        """The principal a route acts on; 404 only after the permission check."""
+        found = core.identities.get(principal_id)
+        if found is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "unknown principal")
+        return found
+
     @api.get("/me")
     def me(who: CallerDep) -> dict[str, Any]:
-        allowed = core.permissions.allowed_actions(who)
-        return {**_principal_json(who), "actions": allowed}
+        # Everyone may see their own account and rights; nothing else is shown.
+        return {**_principal_json(who), "actions": core.permissions.allowed_actions(who)}
 
     @api.get("/nav")
     def nav(who: CallerDep) -> list[dict[str, Any]]:
@@ -131,52 +160,136 @@ def router(core: Core) -> APIRouter:
                 who,
                 "core.principal.manage",
                 lambda: core.identities.add(body.name, body.kind),
-                scope=body.name,
+                scope=f"principal:{body.name}",
             )
         except IdentityError as exc:
-            raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from None
+            raise bad_request(exc) from None
         return _principal_json(p)
 
-    def _target(principal_id: str) -> Principal:
-        found = core.identities.get(principal_id)
-        if found is None:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, "unknown principal")
-        return found
+    @api.put("/principals/{principal_id}/active")
+    def set_active(principal_id: str, body: Activity, who: CallerDep) -> dict[str, Any]:
+        def run() -> Principal:
+            target = target_of(principal_id)
+            if target.id == who.id:
+                raise HTTPException(status.HTTP_400_BAD_REQUEST, "you cannot block yourself")
+            core.identities.set_active(target.id, body.active)
+            return target
+
+        target = perform(
+            core,
+            who,
+            "core.principal.manage",
+            run,
+            scope=f"principal:{principal_id}",
+            detail=f"active={body.active}",
+        )
+        return {**_principal_json(target), "active": body.active}
+
+    @api.get("/principals/{principal_id}/tokens")
+    def tokens(principal_id: str, who: CallerDep) -> list[dict[str, Any]]:
+        return perform(
+            core,
+            who,
+            "core.principal.read",
+            lambda: core.identities.tokens(target_of(principal_id).id),
+            scope=f"principal:{principal_id}",
+        )
 
     @api.post("/principals/{principal_id}/tokens", status_code=201)
     def issue_token(principal_id: str, body: NewToken, who: CallerDep) -> dict[str, str]:
-        target = _target(principal_id)
-        token = perform(
+        def run() -> tuple[str, str]:
+            target = target_of(principal_id)
+            # A token acts as its principal. Only issue one for yourself, or for an
+            # agent that can do nothing you cannot; never for another person.
+            if target.id != who.id and (
+                target.kind is Kind.PERSON or not core.permissions.covers_all(who, target)
+            ):
+                raise HTTPException(
+                    status.HTTP_403_FORBIDDEN,
+                    "a token can only be issued for yourself "
+                    "or for an agent with no more rights than you",
+                )
+            try:
+                return core.identities.issue_token(target.id, body.label, body.days)
+            except IdentityError as exc:
+                raise bad_request(exc) from None
+
+        token_id, token = perform(
             core,
             who,
             "core.token.issue",
-            lambda: core.identities.issue_token(target.id, body.label, body.days),
-            scope=target.name,
+            run,
+            scope=f"principal:{principal_id}",
+            detail=f"label={body.label} days={body.days}",
         )
-        return {"token": token}
+        return {"id": token_id, "token": token}
+
+    @api.delete("/tokens/{token_id}")
+    def revoke_token(token_id: str, who: CallerDep) -> dict[str, bool]:
+        owner = core.identities.token_owner(token_id) or "unknown"
+        # Revoking your own token needs no grant: anyone may switch their own key off.
+        action_scope = f"principal:{owner}"
+        if owner == who.id:
+            revoked = core.identities.revoke_token(token_id)
+            core.audit.append(
+                who.actor, "core.token.revoke", f"{action_scope} token={token_id}", "ok"
+            )
+            return {"revoked": revoked}
+        revoked = perform(
+            core,
+            who,
+            "core.token.revoke",
+            lambda: core.identities.revoke_token(token_id),
+            scope=action_scope,
+            detail=f"token={token_id}",
+        )
+        return {"revoked": revoked}
 
     @api.get("/principals/{principal_id}/grants")
     def grants(principal_id: str, who: CallerDep) -> list[dict[str, Any]]:
-        target = _target(principal_id)
-        found = perform(core, who, "core.principal.read", lambda: core.permissions.grants(target))
+        found = perform(
+            core,
+            who,
+            "core.principal.read",
+            lambda: core.permissions.grants(target_of(principal_id)),
+            scope=f"principal:{principal_id}",
+        )
         return [g.__dict__ for g in found]
 
     @api.post("/principals/{principal_id}/grants", status_code=201)
     def add_grant(principal_id: str, body: NewGrant, who: CallerDep) -> dict[str, Any]:
-        target = _target(principal_id)
-        try:
-            grant = perform(
-                core,
-                who,
-                "core.grant.manage",
-                lambda: core.permissions.grant(
-                    target, by=who, role=body.role, pattern=body.pattern, scope=body.scope
-                ),
-                scope=target.name,
-            )
-        except GrantError as exc:
-            raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from None
+        def run() -> Grant:
+            try:
+                return core.permissions.grant(
+                    target_of(principal_id),
+                    by=who,
+                    role=body.role,
+                    pattern=body.pattern,
+                    scope=body.scope,
+                )
+            except GrantError as exc:
+                raise bad_request(exc) from None
+
+        grant = perform(
+            core,
+            who,
+            "core.grant.manage",
+            run,
+            scope=f"principal:{principal_id}",
+            detail=f"role={body.role} pattern={body.pattern} scope={body.scope}",
+        )
         return grant.__dict__
+
+    @api.delete("/grants/{grant_id}")
+    def revoke_grant(grant_id: str, who: CallerDep) -> dict[str, bool]:
+        removed = perform(
+            core,
+            who,
+            "core.grant.manage",
+            lambda: core.permissions.revoke(grant_id),
+            detail=f"revoke={grant_id}",
+        )
+        return {"revoked": removed}
 
     @api.get("/roles")
     def roles(who: CallerDep) -> list[dict[str, Any]]:
@@ -185,8 +298,10 @@ def router(core: Core) -> APIRouter:
 
     @api.get("/audit")
     def audit(who: CallerDep, limit: int = 100) -> list[dict[str, Any]]:
-        entries = perform(core, who, "core.audit.read", core.audit.entries)
-        return [e.__dict__ for e in entries[-max(1, min(limit, 1000)) :]][::-1]
+        entries = perform(
+            core, who, "core.audit.read", lambda: core.audit.recent(max(1, min(limit, 1000)))
+        )
+        return [e.__dict__ for e in entries]
 
     return api
 

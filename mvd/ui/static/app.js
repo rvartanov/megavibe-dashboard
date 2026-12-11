@@ -11,6 +11,7 @@ async function json(url, options = {}) {
   const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
   if (token) headers.Authorization = `Bearer ${token}`;
   const response = await fetch(url, { ...options, headers });
+  if (response.status === 401) sessionStorage.removeItem(TOKEN_KEY);
   if (response.status === 401) throw Object.assign(new Error("signin"), { signin: true });
   if (!response.ok) throw new Error(String(response.status));
   return response.json();
@@ -80,7 +81,7 @@ async function showReception() {
   main.innerHTML = `<h1>${esc(t("reception.title"))}</h1><p>${esc(t("reception.intro"))}</p>
     <ul class="mvd-health">${rows.map((r) => `<li class="ds-card">${icons.get(r.icon) || ""}
       <span>${esc(t(r.label))}</span>
-      <span class="ds-status ds-status--${r.moved ? state[r.status] || "info" : "info"}">${esc(t(r.moved ? `status.${r.status}` : "status.not_moved"))}</span></li>`).join("")}</ul>`;
+      <span class="ds-status ds-status--${r.moved && Object.hasOwn(state, r.status) ? state[r.status] : "info"}">${esc(t(r.moved ? `status.${r.status}` : "status.not_moved"))}</span></li>`).join("")}</ul>`;
 }
 
 function showDomain(name) {

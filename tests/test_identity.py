@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import hashlib
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 
 from mvd.core import identity
-from mvd.core.identity import Identities, IdentityError, Kind
+from mvd.core.identity import Identities, IdentityError, Kind, token_hash
 from mvd.core.storage import Store
 
 
@@ -19,7 +20,7 @@ def ids(tmp_path: Path) -> Identities:
 
 def test_a_token_is_shown_once_and_stored_as_its_digest(ids: Identities) -> None:
     agent = ids.add("agent-a", Kind.AGENT)
-    token = ids.issue_token(agent.id, "test")
+    _, token = ids.issue_token(agent.id, "test")
     assert token.startswith("mvd_")
     assert ids.authenticate(token) == agent
     assert ids.authenticate(token + "x") is None
@@ -28,19 +29,47 @@ def test_a_token_is_shown_once_and_stored_as_its_digest(ids: Identities) -> None
 def test_an_imported_hub_digest_keeps_working(ids: Identities) -> None:
     agent = ids.add("agent-b", Kind.AGENT)
     old = "hub_" + "A" * 43  # made-up token in the hub's format
-    ids.import_token_hash(agent.id, hashlib.sha256(old.encode()).hexdigest(), "from hub")
+    ids.import_token_hash(agent.id, hashlib.sha256(old.encode()).hexdigest(), "from hub", None)
     assert ids.authenticate(old) == agent
+
+
+def test_an_imported_token_keeps_its_expiry_and_revocation(ids: Identities) -> None:
+    agent = ids.add("agent-c", Kind.AGENT)
+    past = datetime.now(UTC) - timedelta(days=1)
+    for n, (expires, revoked) in enumerate([(past, None), (None, past)]):
+        token = f"hub_{n}" + "B" * 42
+        ids.import_token_hash(agent.id, token_hash(token), "old", expires, revoked)
+        assert ids.authenticate(token) is None
+    with pytest.raises(IdentityError, match="time zone"):
+        ids.import_token_hash(agent.id, "0" * 64, "x", datetime(2030, 1, 1))
+
+
+def test_a_stored_time_without_zone_counts_as_expired(ids: Identities) -> None:
+    agent = ids.add("agent-d", Kind.AGENT)
+    token_id, token = ids.issue_token(agent.id, "t")
+    with ids._store.transaction() as conn:
+        conn.execute(
+            "UPDATE token SET expires_at = '2999-01-01T00:00:00' WHERE id = ?", (token_id,)
+        )
+    assert ids.authenticate(token) is None
+
+
+def test_tokens_always_expire_and_need_an_active_owner(ids: Identities) -> None:
+    agent = ids.add("agent-e", Kind.AGENT)
+    with pytest.raises(IdentityError):
+        ids.issue_token(agent.id, "t", days=0)
+    ids.set_active(agent.id, False)
+    with pytest.raises(IdentityError, match="active"):
+        ids.issue_token(agent.id, "t")
 
 
 def test_revoked_or_inactive_means_no_access(ids: Identities) -> None:
     person = ids.add("person-a", Kind.PERSON)
-    token = ids.issue_token(person.id, "t")
+    token_id, token = ids.issue_token(person.id, "t")
     ids.set_active(person.id, False)
     assert ids.authenticate(token) is None
     ids.set_active(person.id, True)
-    with ids._store.reading() as conn:
-        token_id = conn.execute("SELECT id FROM token").fetchone()[0]
-    ids.revoke_token(token_id)
+    assert ids.revoke_token(token_id)
     assert ids.authenticate(token) is None
 
 
