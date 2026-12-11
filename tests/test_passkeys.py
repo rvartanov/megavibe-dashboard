@@ -5,9 +5,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sqlite3
 import struct
+import time
 from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import cbor2
@@ -20,15 +24,17 @@ from webauthn.helpers import base64url_to_bytes, bytes_to_base64url
 from mvd import cli
 from mvd.app import build_core, create_app
 from mvd.core import passkeys as passkeys_module
+from mvd.core import web as web_module
 from mvd.core.context import Core
-from mvd.core.identity import Kind, Principal
+from mvd.core.identity import Kind, Principal, Restriction
 from mvd.core.passkeys import OriginError, Origins
-from mvd.core.sessions import SessionError
+from mvd.core.sessions import SessionError, iso
 
 MVD = "https://mvd.example.test"
 HUB = "https://hub.example.test"
 EVIL = "https://evil.example.test"
 SESSION = "/api/core/session"
+SESSION_COOKIE = "__Host-mvd_session"
 
 
 def b64(data: bytes) -> str:
@@ -171,7 +177,7 @@ def test_token_sign_in_sets_a_locked_down_cookie(core: Core, client: TestClient)
     response = sign_in_token(client, token)
     assert response.status_code == 200
     cookie = response.headers["set-cookie"].lower()
-    assert cookie.startswith("mvd_session=")
+    assert cookie.startswith("__host-mvd_session=")
     for flag in ("httponly", "secure", "samesite=strict", "path=/"):
         assert flag in cookie
     assert "max-age=" in cookie
@@ -180,7 +186,7 @@ def test_token_sign_in_sets_a_locked_down_cookie(core: Core, client: TestClient)
 
 def test_the_store_keeps_only_a_digest_of_the_session_id(core: Core, client: TestClient) -> None:
     _, token = person(core)
-    sid = sign_in_token(client, token).cookies["mvd_session"]
+    sid = sign_in_token(client, token).cookies[SESSION_COOKIE]
     with core.store.reading() as conn:
         hashes_ = [r[0] for r in conn.execute("SELECT hash FROM web_session")]
     assert hashes_ == [hashlib.sha256(sid.encode()).hexdigest()]
@@ -190,22 +196,22 @@ def test_the_store_keeps_only_a_digest_of_the_session_id(core: Core, client: Tes
 def test_a_new_sign_in_replaces_the_older_session_of_that_browser(core: Core) -> None:
     _, token = person(core)
     first = browser(core)
-    old = sign_in_token(first, token).cookies["mvd_session"]
+    old = sign_in_token(first, token).cookies[SESSION_COOKIE]
     sign_in_token(first, token)
     stale = browser(core)
-    stale.cookies.set("mvd_session", old)
+    stale.cookies.set(SESSION_COOKIE, old)
     assert stale.get("/api/core/me").status_code == 401
     assert first.get("/api/core/me").status_code == 200
 
 
 def test_sign_out_ends_the_session_and_clears_the_cookie(core: Core) -> None:
     client, _ = signed_in(core)
-    sid = client.cookies["mvd_session"]
+    sid = client.cookies[SESSION_COOKIE]
     response = client.delete(SESSION, headers={"Origin": MVD})
     assert response.status_code == 200
     assert "max-age=0" in response.headers["set-cookie"].lower()
     other = browser(core)
-    other.cookies.set("mvd_session", sid)
+    other.cookies.set(SESSION_COOKIE, sid)
     assert other.get("/api/core/me").status_code == 401
 
 
@@ -334,7 +340,7 @@ def test_register_a_passkey_then_sign_in_with_it(core: Core) -> None:
     assert response.json()["name"] == "person-a"
     assert fresh.get("/api/core/me").json()["id"] == who.id
     cookie = response.headers.get_list("set-cookie")
-    assert any("mvd_session=" in c and "httponly" in c.lower() for c in cookie)
+    assert any("__Host-mvd_session=" in c and "httponly" in c.lower() for c in cookie)
     outcomes = [(e.action, e.outcome) for e in core.audit.entries()]
     assert ("core.passkey.add", "ok") in outcomes
     assert outcomes[-1] == ("core.session.start", "ok")
@@ -407,7 +413,7 @@ def test_a_sign_in_challenge_belongs_to_the_browser_that_asked(core: Core) -> No
     asker, thief = browser(core), browser(core)
     headers = {"Origin": MVD}
     opts = asker.post(f"{SESSION}/passkey/options", headers=headers).json()
-    assert "mvd_passkey_binding" in asker.cookies
+    assert "__Secure-mvd_passkey_binding" in asker.cookies
     body = {"credential": device.get(opts)}
     assert thief.post(f"{SESSION}/passkey", json=body, headers=headers).status_code == 401
     # The asker's challenge was used up by the thief's try; it cannot be replayed.
@@ -580,7 +586,7 @@ def test_the_number_of_passkeys_and_open_challenges_is_capped(
         other.post(f"{SESSION}/passkey/options", headers={"Origin": MVD}).status_code
         for _ in range(3)
     ]
-    assert statuses == [200, 200, 400]
+    assert statuses == [200, 200, 200]  # sign-in makes room instead of refusing
 
 
 def test_an_oversized_credential_is_refused(core: Core, client: TestClient) -> None:
@@ -625,7 +631,7 @@ def test_a_sign_in_link_works_once(core: Core, client: TestClient) -> None:
     assert response.status_code == 200
     assert client.get("/api/core/me").json()["id"] == who.id
     assert core.audit.entries()[-1].action == "core.session.start"
-    again = browser(core).post(f"{SESSION}/link", json={"secret": secret})
+    again = browser(core).post(f"{SESSION}/link", json={"secret": secret}, headers={"Origin": MVD})
     assert again.status_code == 401
     assert core.audit.entries()[-1].outcome == "failed"
 
@@ -634,7 +640,8 @@ def test_a_sign_in_link_expires(core: Core, client: TestClient) -> None:
     who, _ = person(core)
     secret = core.sessions.new_link(who.id)
     sql(core, "UPDATE signin_link SET expires_at = '2000-01-01T00:00:00.000000+00:00'")
-    assert client.post(f"{SESSION}/link", json={"secret": secret}).status_code == 401
+    response = client.post(f"{SESSION}/link", json={"secret": secret}, headers={"Origin": MVD})
+    assert response.status_code == 401
 
 
 def test_a_link_is_only_for_active_people(core: Core) -> None:
@@ -656,7 +663,9 @@ def test_mvd_link_prints_a_link_that_signs_in(
     secret = lines[-1].split("#link=")[1]
     reopened = build_core(Path(data), origins=[MVD])
     try:
-        response = browser(reopened).post(f"{SESSION}/link", json={"secret": secret})
+        response = browser(reopened).post(
+            f"{SESSION}/link", json={"secret": secret}, headers={"Origin": MVD}
+        )
         assert response.status_code == 200
         assert reopened.audit.verify().ok
         assert any(e.action == "core.session.link" for e in reopened.audit.entries())
@@ -685,3 +694,361 @@ def test_serve_refuses_a_bad_origin(tmp_path: Path, capsys: pytest.CaptureFixtur
     code = cli.main(["serve", "--data", str(tmp_path / "d"), "--origin", "http://x"], {})
     assert code == cli.EXIT_UNREADABLE
     assert "http://x" in capsys.readouterr().err
+
+
+# -- passkeys are managed from a fresh, full browser session ----------------------
+
+NEEDS_FRESH = "/api/core/passkeys"
+
+
+def age_sessions(core: Core, minutes: int) -> None:
+    then = iso(datetime.now(UTC) - timedelta(minutes=minutes))
+    sql(
+        core,
+        "UPDATE web_session SET created_at = ?, last_seen_at = ?",
+        then,
+        iso(datetime.now(UTC)),
+    )
+
+
+def restricted_token(core: Core, who: Principal) -> str:
+    restriction = Restriction(("core.principal.read",), None)
+    return core.identities.issue_token(who.id, "narrow", restriction=restriction)[1]
+
+
+def test_a_bearer_token_never_manages_passkeys_not_even_an_unrestricted_one(core: Core) -> None:
+    who, token = person(core)
+    narrow = restricted_token(core, who)
+    for secret in (token, narrow):
+        headers = {"Authorization": f"Bearer {secret}", "Origin": MVD}
+        client = browser(core)
+        assert client.get(NEEDS_FRESH, headers=headers).status_code == 403
+        assert client.post(f"{NEEDS_FRESH}/options", headers=headers).status_code == 403
+        body = {"credential": {"id": "x"}, "name": "x"}
+        assert client.post(NEEDS_FRESH, json=body, headers=headers).status_code == 403
+        assert client.delete(f"{NEEDS_FRESH}/pk_x", headers=headers).status_code == 403
+
+
+def test_a_session_from_a_restricted_token_carries_the_restriction(core: Core) -> None:
+    who, _ = person(core)
+    client = browser(core)
+    response = sign_in_token(client, restricted_token(core, who))
+    assert response.status_code == 200
+    live = core.sessions.lookup(client.cookies[SESSION_COOKIE])
+    assert live is not None
+    assert live.principal.restriction == Restriction(("core.principal.read",), None)
+    # It sees only what its token allows, and cannot manage passkeys.
+    assert client.get("/api/core/me").json()["actions"] == []
+    assert client.get(NEEDS_FRESH).status_code == 403
+    assert client.post(f"{NEEDS_FRESH}/options", headers={"Origin": MVD}).status_code == 403
+    body = {"credential": {"id": "x"}, "name": "x"}
+    assert client.post(NEEDS_FRESH, json=body, headers={"Origin": MVD}).status_code == 403
+
+
+def test_a_restricted_session_cannot_remove_passkeys(core: Core) -> None:
+    client, who = signed_in(core)
+    added = add_passkey(client, Device())
+    narrow = browser(core)
+    assert sign_in_token(narrow, restricted_token(core, who)).status_code == 200
+    response = narrow.delete(f"{NEEDS_FRESH}/{added['id']}", headers={"Origin": MVD})
+    assert response.status_code == 403
+    assert len(client.get(NEEDS_FRESH).json()) == 1
+
+
+def test_an_old_session_cannot_manage_passkeys_until_it_signs_in_again(core: Core) -> None:
+    client, who = signed_in(core)
+    added = add_passkey(client, Device())
+    age_sessions(core, 16)
+    headers = {"Origin": MVD}
+    assert client.get("/api/core/me").status_code == 200  # still a session
+    for response in (
+        client.get(NEEDS_FRESH),
+        client.post(f"{NEEDS_FRESH}/options", headers=headers),
+        client.post(NEEDS_FRESH, json={"credential": {"id": "x"}, "name": "x"}, headers=headers),
+        client.delete(f"{NEEDS_FRESH}/{added['id']}", headers=headers),
+    ):
+        assert response.status_code == 403
+        assert "sign in again" in response.json()["detail"]
+    token = core.identities.issue_token(who.id, "again")[1]
+    assert sign_in_token(client, token).status_code == 200
+    assert client.get(NEEDS_FRESH).status_code == 200
+
+
+def test_a_session_just_inside_the_fresh_window_still_manages_passkeys(core: Core) -> None:
+    client, _ = signed_in(core)
+    age_sessions(core, 14)
+    assert client.get(NEEDS_FRESH).status_code == 200
+
+
+def test_a_passkey_sign_in_is_a_fresh_session(core: Core) -> None:
+    client, _ = signed_in(core)
+    device = Device()
+    add_passkey(client, device)
+    other = browser(core)
+    assert passkey_sign_in(other, device).status_code == 200
+    assert other.get(NEEDS_FRESH).status_code == 200
+
+
+def test_the_cookie_needs_a_signed_in_browser_for_passkeys(core: Core, client: TestClient) -> None:
+    assert client.get(NEEDS_FRESH).status_code == 401
+
+
+# -- cookie names -------------------------------------------------------------------
+
+
+def test_the_session_cookie_has_the_host_prefix_and_no_domain(
+    core: Core, client: TestClient
+) -> None:
+    _, token = person(core)
+    cookie = sign_in_token(client, token).headers["set-cookie"].lower()
+    assert cookie.startswith("__host-mvd_session=")
+    assert "domain" not in cookie
+    for flag in ("secure", "path=/;", "httponly", "samesite=strict"):
+        assert flag in cookie
+    # Signing out clears the same cookie.
+    cleared = client.delete(SESSION, headers={"Origin": MVD}).headers["set-cookie"].lower()
+    assert cleared.startswith("__host-mvd_session=")
+
+
+def test_the_binding_cookie_has_the_secure_prefix(core: Core, client: TestClient) -> None:
+    response = client.post(f"{SESSION}/passkey/options", headers={"Origin": MVD})
+    assert response.headers["set-cookie"].lower().startswith("__secure-mvd_passkey_binding=")
+
+
+# -- idle timeout -------------------------------------------------------------------
+
+
+def last_seen(core: Core) -> str:
+    with core.store.reading() as conn:
+        return str(conn.execute("SELECT last_seen_at FROM web_session").fetchone()[0])
+
+
+def test_a_session_ends_after_thirty_minutes_without_requests(core: Core) -> None:
+    client, _ = signed_in(core)
+    sql(
+        core,
+        "UPDATE web_session SET last_seen_at = ?",
+        iso(datetime.now(UTC) - timedelta(minutes=31)),
+    )
+    assert client.get("/api/core/me").status_code == 401
+
+
+def test_a_session_within_the_idle_limit_lives_on_and_is_seen(core: Core) -> None:
+    client, _ = signed_in(core)
+    old = iso(datetime.now(UTC) - timedelta(minutes=29))
+    sql(core, "UPDATE web_session SET last_seen_at = ?", old)
+    assert client.get("/api/core/me").status_code == 200
+    assert last_seen(core) > old
+
+
+def test_last_seen_is_written_at_most_once_a_minute(core: Core) -> None:
+    client, _ = signed_in(core)
+    recent = iso(datetime.now(UTC) - timedelta(seconds=20))
+    sql(core, "UPDATE web_session SET last_seen_at = ?", recent)
+    client.get("/api/core/me")
+    client.get("/api/core/me")
+    assert last_seen(core) == recent  # no write for a visit within the minute
+    stale = iso(datetime.now(UTC) - timedelta(seconds=90))
+    sql(core, "UPDATE web_session SET last_seen_at = ?", stale)
+    client.get("/api/core/me")
+    assert last_seen(core) > stale
+
+
+# -- failed sign-ins: audit budget and throttle -----------------------------------
+
+
+def failed_sign_ins(core: Core) -> list[Any]:
+    return [e for e in core.audit.entries() if e.action == "core.session.start"]
+
+
+def test_every_failed_sign_in_shares_one_bounded_audit_budget(
+    core: Core, client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(web_module, "FAILED_AUTH_AUDIT_PER_MINUTE", 4)
+    monkeypatch.setattr(web_module, "THROTTLE_LIMIT", 1000)
+    monkeypatch.setattr(
+        web_module, "time", SimpleNamespace(time=lambda: 6000.0, monotonic=time.monotonic)
+    )
+    headers = {"Origin": MVD}
+    for _ in range(3):
+        sign_in_token(client, "mvd_nope")
+        client.post(f"{SESSION}/link", json={"secret": "nope"}, headers=headers)
+        client.get("/api/core/me", headers={"Authorization": "Bearer mvd_nope"})
+        passkey_sign_in(client, _unregistered())
+    entries = failed_sign_ins(core)
+    assert [e.outcome for e in entries].count("throttled") == 1
+    assert len(entries) == 4 + 1  # the budget, then one marker; nothing more
+
+
+def test_a_client_is_throttled_after_thirty_failed_sign_ins(core: Core) -> None:
+    _, token = person(core)
+    client = browser(core)
+    for _ in range(30):
+        assert sign_in_token(client, "mvd_nope").status_code == 401
+    blocked = sign_in_token(client, "mvd_nope")
+    assert blocked.status_code == 429
+    assert blocked.headers["retry-after"] == "600"
+    # Even the right token waits, on every sign-in route.
+    assert sign_in_token(client, token).status_code == 429
+    assert (
+        client.post(f"{SESSION}/link", json={"secret": "x"}, headers={"Origin": MVD}).status_code
+        == 429
+    )
+    assert client.post(f"{SESSION}/passkey/options", headers={"Origin": MVD}).status_code == 429
+    # Another address is not affected, and X-Forwarded-For does not move the count.
+    shared = TestClient(client.app, base_url=MVD, client=("203.0.113.9", 5000))
+    assert sign_in_token(shared, token).status_code == 200
+    spoofed = client.post(
+        SESSION,
+        json={"token": token},
+        headers={"Origin": MVD, "X-Forwarded-For": "203.0.113.77"},
+    )
+    assert spoofed.status_code == 429
+
+
+def test_passkey_sign_in_options_are_throttled_per_client(core: Core) -> None:
+    client = browser(core)
+    headers = {"Origin": MVD}
+    for _ in range(30):
+        assert client.post(f"{SESSION}/passkey/options", headers=headers).status_code == 200
+    response = client.post(f"{SESSION}/passkey/options", headers=headers)
+    assert response.status_code == 429
+    assert response.headers["retry-after"] == "600"
+    other = TestClient(client.app, base_url=MVD, client=("203.0.113.9", 5000))
+    assert other.post(f"{SESSION}/passkey/options", headers=headers).status_code == 200
+
+
+def test_the_throttle_forgets_old_events_and_keeps_a_bounded_size() -> None:
+    throttle = web_module.Throttle(2, 600.0, max_keys=5)
+    for n in range(50):
+        throttle.add(f"198.51.100.{n}")
+    assert throttle.size() <= 5
+    throttle.add("a")
+    throttle.add("a")
+    assert throttle.blocked("a")
+    short = web_module.Throttle(1, 0.0)
+    short.add("a")
+    assert not short.blocked("a")
+
+
+# -- challenge caps -----------------------------------------------------------------
+
+
+def open_challenges(core: Core, purpose: str) -> int:
+    with core.store.reading() as conn:
+        return int(
+            conn.execute(
+                "SELECT COUNT(*) FROM passkey_challenge WHERE purpose = ?", (purpose,)
+            ).fetchone()[0]
+        )
+
+
+def test_a_full_sign_in_cap_drops_the_oldest_challenge_and_never_starves_registration(
+    core: Core, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(passkeys_module, "OPEN_CHALLENGES_MAX", 2)
+    monkeypatch.setattr(web_module, "THROTTLE_LIMIT", 1000)
+    client, _ = signed_in(core)
+    device = Device()
+    add_passkey(client, device)
+    sql(core, "DELETE FROM passkey_challenge")
+    headers = {"Origin": MVD}
+    askers = [browser(core) for _ in range(4)]
+    options = [a.post(f"{SESSION}/passkey/options", headers=headers) for a in askers]
+    assert [o.status_code for o in options] == [200, 200, 200, 200]
+    assert open_challenges(core, "login") == 2
+    # Registration has its own room, even with the sign-in cap full.
+    assert client.post(f"{NEEDS_FRESH}/options", headers=headers).status_code == 200
+    # The oldest sign-in challenge was dropped; the newest still works.
+    oldest = askers[0].post(
+        f"{SESSION}/passkey", json={"credential": device.get(options[0].json())}, headers=headers
+    )
+    assert oldest.status_code == 401
+    newest = askers[3].post(
+        f"{SESSION}/passkey", json={"credential": device.get(options[3].json())}, headers=headers
+    )
+    assert newest.status_code == 200
+
+
+def test_a_full_registration_cap_refuses(core: Core, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(passkeys_module, "OPEN_CHALLENGES_MAX", 1)
+    client, _ = signed_in(core)
+    headers = {"Origin": MVD}
+    assert client.post(f"{NEEDS_FRESH}/options", headers=headers).status_code == 200
+    assert client.post(f"{NEEDS_FRESH}/options", headers=headers).status_code == 400
+
+
+# -- origin ---------------------------------------------------------------------------
+
+
+def test_with_configured_origins_the_host_header_does_not_count(core: Core) -> None:
+    _, token = person(core)
+    # A request that reaches us on an unconfigured host and claims that origin.
+    stranger = browser(core, EVIL)
+    assert sign_in_token(stranger, token, None).status_code == 200
+    url = "/api/core/principals"
+    assert stranger.post(url, json={}, headers={"Origin": EVIL}).status_code == 403
+    assert stranger.post(url, json={}, headers={"Origin": MVD}).status_code != 403
+    # Sign-in from that origin is refused as well.
+    assert sign_in_token(browser(core, EVIL), token, EVIL).status_code == 403
+
+
+# -- credential ids and user handles --------------------------------------------------
+
+COPY = (
+    "INSERT INTO passkey (id, principal, credential_id, public_key, sign_count, user_handle,"
+    " rp_id, name, token, created_at) SELECT ?, principal, credential_id, public_key,"
+    " sign_count, user_handle, ?, name, token, created_at FROM passkey"
+)
+
+
+def test_a_credential_id_is_unique_per_rp_id(core: Core) -> None:
+    client, _ = signed_in(core)
+    add_passkey(client, Device())
+    sql(core, COPY, "pk_other_rp", "hub.example.test")  # same credential id, another RP ID
+    with pytest.raises(sqlite3.IntegrityError):
+        sql(core, COPY, "pk_same_rp", "mvd.example.test")
+
+
+def test_the_same_credential_id_may_exist_for_another_rp_id(core: Core) -> None:
+    client, _ = signed_in(core)
+    device = Device()
+    add_passkey(client, device)
+    sql(core, COPY, "pk_other_rp", "hub.example.test")
+    # Sign-in looks up by RP ID and credential id together.
+    assert passkey_sign_in(browser(core), device).status_code == 200
+    # Adding it again for the same RP ID is still refused; the copy does not confuse it.
+    opts = client.post(f"{NEEDS_FRESH}/options", headers={"Origin": MVD}).json()
+    body = {"credential": device.create(opts), "name": "again"}
+    assert client.post(NEEDS_FRESH, json=body, headers={"Origin": MVD}).status_code == 400
+
+
+def test_sign_in_needs_the_user_handle(core: Core) -> None:
+    client, _ = signed_in(core)
+    device = Device()
+    add_passkey(client, device)
+    other = browser(core)
+    headers = {"Origin": MVD}
+    opts = other.post(f"{SESSION}/passkey/options", headers=headers).json()
+    answer = device.get(opts)
+    del answer["response"]["userHandle"]
+    refused = other.post(f"{SESSION}/passkey", json={"credential": answer}, headers=headers)
+    assert refused.status_code == 401
+    assert core.audit.entries()[-1].actor == "person:person-a"
+    empty = passkey_sign_in(browser(core), device, handle=b"")
+    assert empty.status_code == 401
+
+
+# -- sign-in link origin ---------------------------------------------------------------
+
+
+def test_a_sign_in_link_needs_a_same_origin_origin_header(core: Core, client: TestClient) -> None:
+    who, _ = person(core)
+    secret = core.sessions.new_link(who.id)
+    url = f"{SESSION}/link"
+    assert client.post(url, json={"secret": secret}).status_code == 403
+    assert client.post(url, json={"secret": secret}, headers={"Origin": "null"}).status_code == 403
+    assert client.post(url, json={"secret": secret}, headers={"Origin": EVIL}).status_code == 403
+    assert "set-cookie" not in client.post(url, json={"secret": secret}).headers
+    # A refused request does not spend the link.
+    assert client.post(url, json={"secret": secret}, headers={"Origin": MVD}).status_code == 200

@@ -14,11 +14,17 @@ Agents and MCP clients keep bearer tokens.
 - A challenge is single use: stored as SHA-256, valid for five minutes, bound
   to its purpose, its RP ID and (for sign-in) to a cookie of the browser that
   asked, and deleted as soon as an answer names it, also when the check then
-  fails. The number of open challenges is capped.
+  fails. The number of open challenges is capped per purpose: when the sign-in
+  cap is full the oldest sign-in challenge is dropped (anonymous callers cannot
+  starve anyone), registration refuses instead.
+- Sign-in answers must carry the user handle of the passkey (discoverable
+  credentials) and it must equal the stored one. A credential id is unique per
+  RP ID.
 """
 
 from __future__ import annotations
 
+import hmac
 import ipaddress
 import json
 import secrets
@@ -60,7 +66,7 @@ CHALLENGE_MINUTES = 5
 NAME_MAX = 60
 MAX_PER_PERSON = 10
 CREDENTIAL_MAX = 20_000  # a real answer is a few kB
-OPEN_CHALLENGES_MAX = 1000  # unanswered challenges at once, for everyone together
+OPEN_CHALLENGES_MAX = 1000  # unanswered challenges at once per purpose, for everyone
 RP_NAME = "MVD"
 ALGORITHMS = [
     COSEAlgorithmIdentifier.ECDSA_SHA_256,
@@ -79,7 +85,7 @@ SCHEMA = Schema(
                 """CREATE TABLE passkey (
                     id            TEXT PRIMARY KEY,
                     principal     TEXT NOT NULL REFERENCES principal(id),
-                    credential_id TEXT NOT NULL UNIQUE,
+                    credential_id TEXT NOT NULL,
                     public_key    BLOB NOT NULL,
                     sign_count    INTEGER NOT NULL DEFAULT 0,
                     user_handle   BLOB NOT NULL,
@@ -87,7 +93,8 @@ SCHEMA = Schema(
                     name          TEXT NOT NULL,
                     token         TEXT NOT NULL REFERENCES token(id),
                     created_at    TEXT NOT NULL,
-                    last_used_at  TEXT
+                    last_used_at  TEXT,
+                    UNIQUE (rp_id, credential_id)
                 ) STRICT""",
                 "CREATE INDEX passkey_principal ON passkey (principal)",
                 """CREATE TABLE passkey_challenge (
@@ -231,9 +238,18 @@ class Passkeys:
         expires = iso(datetime.now(UTC) + timedelta(minutes=CHALLENGE_MINUTES))
         with self._store.transaction() as conn:
             conn.execute("DELETE FROM passkey_challenge WHERE expires_at < ?", (utc_now(),))
-            (open_now,) = conn.execute("SELECT COUNT(*) FROM passkey_challenge").fetchone()
+            (open_now,) = conn.execute(
+                "SELECT COUNT(*) FROM passkey_challenge WHERE purpose = ?", (purpose,)
+            ).fetchone()
             if open_now >= OPEN_CHALLENGES_MAX:
-                raise PasskeyInvalid("too many passkey requests at once; try again in a minute")
+                if purpose != LOGIN:
+                    raise PasskeyInvalid("too many passkey requests at once; try again in a minute")
+                # Sign-in challenges come from anyone: make room by dropping the oldest.
+                conn.execute(
+                    "DELETE FROM passkey_challenge WHERE hash IN (SELECT hash FROM"
+                    " passkey_challenge WHERE purpose = ? ORDER BY rowid LIMIT ?)",
+                    (purpose, open_now - OPEN_CHALLENGES_MAX + 1),
+                )
             conn.execute(
                 "INSERT INTO passkey_challenge (hash, purpose, principal, binding, rp_id,"
                 " expires_at) VALUES (?, ?, ?, ?, ?, ?)",
@@ -337,7 +353,7 @@ class Passkeys:
         except WebAuthnException:
             raise PasskeyFailed from None
         cred_id = bytes_to_base64url(checked.credential_id)
-        if self._exists(cred_id) or self._count(who.id) >= MAX_PER_PERSON:
+        if self._exists(rp.rp_id, cred_id) or self._count(who.id) >= MAX_PER_PERSON:
             raise PasskeyInvalid("this passkey is already added, or the limit is reached")
         # The passkey's own token: a secret nobody ever sees. It lives as long as a token can.
         token_id, _unused = self._identities.issue_token(who.id, f"passkey: {name}", 3650)
@@ -397,8 +413,8 @@ class Passkeys:
         with self._store.reading() as conn:
             row = conn.execute(
                 "SELECT id, principal, public_key, sign_count, user_handle, rp_id, token"
-                " FROM passkey WHERE credential_id = ?",
-                (bytes_to_base64url(parsed.raw_id),),
+                " FROM passkey WHERE rp_id = ? AND credential_id = ?",
+                (rp.rp_id, bytes_to_base64url(parsed.raw_id)),
             ).fetchone()
         if row is None:
             raise PasskeyFailed
@@ -419,7 +435,8 @@ class Passkeys:
         except WebAuthnException:
             raise PasskeyFailed(owner) from None
         handle = parsed.response.user_handle
-        if handle is not None and handle != bytes(row[4]):
+        # Discoverable credentials always answer with the user handle: require it.
+        if not handle or not hmac.compare_digest(handle, bytes(row[4])):
             raise PasskeyFailed(owner)
         with self._store.transaction() as conn:
             # Only if nobody signed in with this passkey meanwhile: the counter we
@@ -479,10 +496,11 @@ class Passkeys:
             ).fetchone()
         return int(count)
 
-    def _exists(self, credential_id: str) -> bool:
+    def _exists(self, rp_id: str, credential_id: str) -> bool:
         with self._store.reading() as conn:
             row = conn.execute(
-                "SELECT 1 FROM passkey WHERE credential_id = ?", (credential_id,)
+                "SELECT 1 FROM passkey WHERE rp_id = ? AND credential_id = ?",
+                (rp_id, credential_id),
             ).fetchone()
         return row is not None
 

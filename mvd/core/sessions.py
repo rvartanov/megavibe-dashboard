@@ -3,7 +3,9 @@
 A session is a random id kept in an ``HttpOnly`` cookie; the store keeps only
 its SHA-256 digest. Every session is bound to a token row: it ends when that
 token is revoked or expires, when the person is blocked, and never lasts
-longer than the token. A passkey owns such a token row (see ``passkeys``), so
+longer than the token. It also ends after ``IDLE_MINUTES`` without a request (the
+last-seen time is written at most once a minute). A session started from a
+restricted token carries that restriction. A passkey owns such a token row (see ``passkeys``), so
 removing the passkey ends the sessions it started.
 
 Only people get sessions. Agents and MCP clients use bearer tokens.
@@ -17,13 +19,17 @@ from __future__ import annotations
 import hashlib
 import secrets
 import sqlite3
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 from mvd.core.identity import Identities, Kind, Principal
 from mvd.core.storage import Migration, Schema, Store, utc_now
 
-COOKIE = "mvd_session"
+COOKIE = "__Host-mvd_session"
 SESSION_HOURS = 12
+IDLE_MINUTES = 30
+TOUCH_SECONDS = 60
+FRESH_MINUTES = 15  # how young a session must be to manage credentials
 LINK_MINUTES = 15
 LINK_TOKEN_DAYS = 1
 MAX_SECRET_LENGTH = 200
@@ -41,6 +47,7 @@ SCHEMA = Schema(
                     principal  TEXT NOT NULL REFERENCES principal(id),
                     token      TEXT NOT NULL REFERENCES token(id),
                     created_at TEXT NOT NULL,
+                    last_seen_at TEXT NOT NULL,
                     expires_at TEXT NOT NULL,
                     ended_at   TEXT
                 ) STRICT""",
@@ -56,6 +63,18 @@ SCHEMA = Schema(
         ),
     ),
 )
+
+
+@dataclass(frozen=True)
+class LiveSession:
+    """A live session: the person (with the restriction of its token, if any) and when
+    the session was started."""
+
+    principal: Principal
+    started_at: datetime
+
+    def fresh(self, now: datetime | None = None) -> bool:
+        return (now or datetime.now(UTC)) - self.started_at <= timedelta(minutes=FRESH_MINUTES)
 
 
 class SessionError(Exception):
@@ -111,9 +130,9 @@ class Sessions:
             conn.execute("DELETE FROM web_session WHERE expires_at < ?", (cutoff,))
             conn.execute("DELETE FROM signin_link WHERE expires_at < ?", (cutoff,))
             conn.execute(
-                "INSERT INTO web_session (hash, principal, token, created_at, expires_at)"
-                " VALUES (?, ?, ?, ?, ?)",
-                (digest(sid), person.id, token_id, iso(now), iso(expires)),
+                "INSERT INTO web_session (hash, principal, token, created_at, last_seen_at,"
+                " expires_at) VALUES (?, ?, ?, ?, ?, ?)",
+                (digest(sid), person.id, token_id, iso(now), iso(now), iso(expires)),
             )
         return sid, person, expires
 
@@ -124,21 +143,38 @@ class Sessions:
             raise SessionError("unknown, expired or revoked token")
         return self.start(found[0])
 
-    def principal(self, sid: str) -> Principal | None:
-        """The person a session id belongs to, if the session is still live."""
+    def lookup(self, sid: str) -> LiveSession | None:
+        """The live session a session id names, or None. Ends by expiry, idleness, a
+        revoked token or a blocked person. Counts as a visit (written once a minute)."""
         if not sid or len(sid) > MAX_SECRET_LENGTH:
             return None
+        key = digest(sid)
         with self._store.reading() as conn:
             row = conn.execute(
-                "SELECT principal, token, expires_at, ended_at FROM web_session WHERE hash = ?",
-                (digest(sid),),
+                "SELECT principal, token, expires_at, ended_at, created_at, last_seen_at"
+                " FROM web_session WHERE hash = ?",
+                (key,),
             ).fetchone()
-        if row is None or row[3] is not None or str(row[2]) <= utc_now():
+        now = datetime.now(UTC)
+        if row is None or row[3] is not None or str(row[2]) <= iso(now):
+            return None
+        if str(row[5]) <= iso(now - timedelta(minutes=IDLE_MINUTES)):
             return None
         found = self._identities.token_principal(str(row[1]))
         if found is None or found[0].id != str(row[0]) or found[0].kind is not Kind.PERSON:
             return None
-        return found[0]
+        if str(row[5]) <= iso(now - timedelta(seconds=TOUCH_SECONDS)):
+            with self._store.transaction() as conn:
+                conn.execute(
+                    "UPDATE web_session SET last_seen_at = ? WHERE hash = ? AND ended_at IS NULL",
+                    (iso(now), key),
+                )
+        return LiveSession(found[0], datetime.fromisoformat(str(row[4])))
+
+    def principal(self, sid: str) -> Principal | None:
+        """The person a session id belongs to, if the session is still live."""
+        live = self.lookup(sid)
+        return live.principal if live else None
 
     def end(self, sid: str) -> bool:
         with self._store.transaction() as conn:

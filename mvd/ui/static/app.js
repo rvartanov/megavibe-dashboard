@@ -114,10 +114,10 @@ function setSignedIn(signedIn) {
   for (const el of document.querySelectorAll(".mvd-account")) el.hidden = !signedIn;
 }
 
-// problem: "token", "passkey", "link" or "" (nothing failed yet)
+// problem: "token", "passkey", "link", "throttled" or "" (nothing failed yet)
 function showSignin(problem = "") {
   setSignedIn(false);
-  const message = { token: "signin.failed", passkey: "signin.passkey_failed", link: "signin.link_failed" }[problem];
+  const message = { token: "signin.failed", passkey: "signin.passkey_failed", link: "signin.link_failed", throttled: "signin.too_many" }[problem];
   main.innerHTML = `<section class="mvd-signin ds-card">
     <h1>${esc(t("signin.title"))}</h1>
     <p>${esc(t("signin.intro"))}</p>
@@ -127,14 +127,14 @@ function showSignin(problem = "") {
     <input class="ds-input" name="token" type="password" autocomplete="off" required></label>
     <button class="ds-btn" type="submit">${esc(t("signin.submit"))}</button></form></section>`;
   main.querySelector(".mvd-passkey-signin")?.addEventListener("click", () => {
-    signInWithPasskey().then(start).catch(() => showSignin("passkey"));
+    signInWithPasskey().then(start).catch((error) => showSignin(error.status === 429 ? "throttled" : "passkey"));
   });
   main.querySelector("form").addEventListener("submit", (event) => {
     event.preventDefault();
     const token = new FormData(event.target).get("token").trim();
     json("/api/core/session", { method: "POST", keepOn401: true, body: JSON.stringify({ token }) })
       .then(start)
-      .catch(() => showSignin("token"));
+      .catch((error) => showSignin(error.status === 429 ? "throttled" : "token"));
   });
 }
 
@@ -145,7 +145,17 @@ async function signOut() {
 }
 
 async function showPasskeys() {
-  const rows = await json("/api/core/passkeys");
+  let rows;
+  try {
+    rows = await json("/api/core/passkeys");
+  } catch (error) {
+    if (error.status !== 403) throw error;
+    // Only a fresh, full browser session manages passkeys: say so and offer a new sign-in.
+    main.innerHTML = `<h1>${esc(t("passkeys.title"))}</h1><p role="alert">${esc(t("passkeys.sign_in_again"))}</p>
+      <button class="ds-btn ds-btn--primary" type="button">${esc(t("passkeys.sign_in_again_button"))}</button>`;
+    main.querySelector("button").addEventListener("click", signOut);
+    return;
+  }
   const list = rows.length
     ? `<ul class="mvd-passkeys" aria-label="${esc(t("passkeys.list"))}">${rows.map((p) => `<li class="ds-card">
         <span><strong>${esc(p.name)}</strong><br><span class="ds-muted">${esc(p.last_used_at ? t("passkeys.last_used", { date: formatDay(p.last_used_at) }) : t("passkeys.never_used"))}</span></span>
@@ -167,7 +177,7 @@ async function showPasskeys() {
       status("passkeys.added");
     } catch (error) {
       if (error.signin) return showSignin();
-      status(error.status === 404 ? "passkeys.unavailable" : "passkeys.add_failed");
+      status({ 404: "passkeys.unavailable", 403: "passkeys.sign_in_again" }[error.status] || "passkeys.add_failed");
     }
   });
   for (const button of main.querySelectorAll("button[data-id]")) {
@@ -178,7 +188,7 @@ async function showPasskeys() {
         status("passkeys.removed");
       } catch (error) {
         if (error.signin) return showSignin();
-        status("error.load");
+        status(error.status === 403 ? "passkeys.sign_in_again" : "error.load");
       }
     });
   }
@@ -277,8 +287,8 @@ async function redeemLink() {
     await json("/api/core/session/link", { method: "POST", keepOn401: true, body: JSON.stringify({ secret }) });
     location.hash = "#/passkeys";
     return true;
-  } catch {
-    showSignin("link");
+  } catch (error) {
+    showSignin(error.status === 429 ? "throttled" : "link");
     return false;
   }
 }
