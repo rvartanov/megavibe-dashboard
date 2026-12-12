@@ -343,7 +343,7 @@ def public_candidate(w: World) -> int:
     route, no pause, a pending intent, the candidate live in Caddy."""
     w.ledger.commit(State(1, (local_route(),)), "import")
     public = model.parse_route(
-        {"domain": "pub.example-site.org", "port": 8090, "access": "public"}, "d" * 32
+        {"domain": "pub.example.nl", "port": 8090, "access": "public"}, "d" * 32
     )
     w.runtime.loaded.append(w.runtime.config(State(2, (local_route(), public))))
     assert w.paused is None
@@ -359,12 +359,12 @@ def test_abandon_with_no_pause_requires_a_reconcile_that_reloads_caddy(world: Wo
     assert done.json()["paused"] == "reconcile_required"
     assert w.paused == "reconcile_required"
     assert w.runtime.loaded == [candidate]  # abandon touches nothing
-    assert "pub.example-site.org" in str(w.runtime.loaded[-1])
+    assert "pub.example.nl" in str(w.runtime.loaded[-1])
     with pytest.raises(StateError) as frozen:
         w.service.plan(removal(LOCAL_ID), 1)
     assert frozen.value.code == "reconcile_required"
     assert w.service.recheck() == {"paused": None, "readable": True}
-    assert "pub.example-site.org" not in str(w.runtime.loaded[-1])  # only the stored config
+    assert "pub.example.nl" not in str(w.runtime.loaded[-1])  # only the stored config
     assert w.runtime.loaded[-1] == w.runtime.config(w.ledger.current())
     assert w.paused is None
 
@@ -377,7 +377,7 @@ def test_the_reconcile_pause_stays_while_caddy_cannot_be_loaded(world: World) ->
     with pytest.raises(RuntimeFailure):
         w.service.recheck()
     assert w.paused == "reconcile_required"
-    assert "pub.example-site.org" in str(w.runtime.loaded[-1])
+    assert "pub.example.nl" in str(w.runtime.loaded[-1])
     w.runtime.always_fail_after = None
     assert w.service.recheck()["paused"] is None
 
@@ -389,7 +389,7 @@ def test_a_stricter_pause_is_kept_and_the_recheck_still_reloads(world: World) ->
     w.service.abandon_as_operator(intent)
     assert w.paused == "restore_failed"
     assert w.service.recheck()["paused"] is None
-    assert "pub.example-site.org" not in str(w.runtime.loaded[-1])
+    assert "pub.example.nl" not in str(w.runtime.loaded[-1])
 
 
 def test_an_interrupt_during_the_recheck_leaves_the_pause_and_the_started_entry(
@@ -407,7 +407,7 @@ def test_an_interrupt_during_the_recheck_leaves_the_pause_and_the_started_entry(
     monkeypatch.setattr(Ledger, "set_frozen", interrupted)
     with pytest.raises(KeyboardInterrupt):
         w.service.recheck_as_operator()
-    assert "pub.example-site.org" not in str(w.runtime.loaded[-1])  # Caddy was loaded ...
+    assert "pub.example.nl" not in str(w.runtime.loaded[-1])  # Caddy was loaded ...
     assert w.paused == "reconcile_required"  # ... the pause was not lifted
     rechecks = [e for e in w.audit() if e[1] == "system.route.recheck"]
     assert [(e[2], "started" in e[3]) for e in rechecks] == [("ok", True)]
