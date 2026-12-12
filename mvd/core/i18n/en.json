@@ -309,6 +309,7 @@
   "system.error.tls_conflict": "Use different host names for the encrypted local route and the public one.",
   "system.error.too_many_routes": "There are too many routes. Remove one first.",
   "system.error.transport_invalid": "The connection to the service is plain or encrypted.",
+  "system.error.unfinished_change": "An earlier change did not finish and could not be undone yet. Changes are paused: check Caddy and Tailscale, then restart the server.",
   "system.field.access": "Who can reach it",
   "system.field.domain": "Host name",
   "system.field.domain.hint": "For example app.example.test. A name, not an address.",

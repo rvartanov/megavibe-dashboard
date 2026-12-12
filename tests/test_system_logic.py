@@ -543,3 +543,44 @@ def test_a_symlink_in_place_of_the_admin_socket_is_not_followed(
         runtime.start(State())
     assert problem.value.code == "runtime_down"
     assert target.read_text() == "keep"
+
+
+# -- Tailscale names are not direct public names; funnel routes shadow nothing -------------------
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "ts.net",
+        "node-a.tail-example.ts.net",
+        "NODE-A.Tail-Example.TS.NET",
+        "x.ts.net",
+        "a.b.c.ts.net",
+    ],
+)
+def test_a_direct_public_route_cannot_use_a_tailscale_name(name: str) -> None:
+    with pytest.raises(RouteError) as problem:
+        save(State(), domain=name, access="public")
+    assert problem.value.code == "public_name_needed"
+    assert save(State(), domain=name, access="funnel", edge_port=8443, path="/").routes
+
+
+def test_a_trailing_dot_does_not_get_a_tailscale_name_past_the_checks() -> None:
+    with pytest.raises(RouteError):
+        save(State(), domain="node-a.tail-example.ts.net.", access="public")
+
+
+def test_names_that_only_end_like_ts_net_stay_allowed_for_direct_public() -> None:
+    assert save(State(), domain="site.notts.net", access="public").routes
+    assert save(State(), domain="ts.net.example.nl", access="public").routes
+
+
+def test_a_funnel_route_does_not_shadow_a_direct_public_route_on_the_same_host() -> None:
+    both = save(State(), domain="site.example.nl", access="public", path="/", port=3000)
+    both = save(both, domain="site.example.nl", access="funnel", edge_port=8443, path="/admin")
+    funnel_route = next(r for r in both.routes if r.access == "funnel")
+    removed = model.propose(both, Change("remove_route", route_id=funnel_route.id))
+    assert not model.exposed(both, removed)  # its own Tailscale port: nothing falls through
+    root = next(r for r in both.routes if r.access == "public")
+    gone = model.propose(both, Change("remove_route", route_id=root.id))
+    assert not model.exposed(both, gone)  # the funnel route is not on the Caddy host

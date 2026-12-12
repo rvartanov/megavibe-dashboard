@@ -789,7 +789,7 @@ def test_the_audit_names_the_routes_that_changed_without_host_names(world: World
     Service(w.core, w.settings).apply_as_operator(
         Change("save_route", route(path="/cli", port=8181)), acknowledge=False
     )
-    assert len(w.core.audit.entries()) == CLI_BEFORE + 1
+    assert len(w.core.audit.entries()) == CLI_BEFORE + 2  # started, then ok
     assert ":local_http:-" in last_audit(w.core).target
 
 

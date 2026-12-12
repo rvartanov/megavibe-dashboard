@@ -44,8 +44,28 @@ SCHEMA = Schema(
                 ) STRICT""",
             ),
         ),
+        Migration(
+            2,
+            "operation intents: what an apply is about to change outside the store",
+            (
+                """CREATE TABLE system_intent (
+                    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+                    actor            TEXT NOT NULL,
+                    planned_revision INTEGER NOT NULL,
+                    summary          TEXT NOT NULL,
+                    journal          TEXT NOT NULL,
+                    status           TEXT NOT NULL CHECK (
+                        status IN ('pending', 'done', 'aborted', 'recovered')
+                    ),
+                    created_at       TEXT NOT NULL,
+                    finished_at      TEXT
+                ) STRICT""",
+            ),
+        ),
     ),
 )
+
+PENDING = "pending"
 
 
 @dataclass(frozen=True)
@@ -71,6 +91,18 @@ def _state(row: tuple[Any, ...] | None) -> model.State | None:
         return None
     routes = tuple(model.Route(**item) for item in json.loads(row[1]))
     return model.State(int(row[0]), routes)
+
+
+@dataclass(frozen=True)
+class Intent:
+    """A change that was announced before Caddy or Tailscale were touched."""
+
+    id: int
+    actor: str
+    planned_revision: int
+    summary: str
+    added: tuple[dict[str, Any], ...]  # Tailscale entries the apply may have made
+    removed: tuple[dict[str, Any], ...]  # Tailscale entries the apply switched off
 
 
 class Ledger:
@@ -157,6 +189,66 @@ class Ledger:
                 raise RouteError("domain_in_use")
             if conn.execute("DELETE FROM system_domain WHERE domain = ?", (name,)).rowcount == 0:
                 raise RouteError("domain_unknown")
+
+    # -- operation intents ----------------------------------------------------------------
+
+    def begin_intent(self, actor: str, planned_revision: int, summary: str) -> int:
+        """Record that an apply is about to change the outside world; joins an open transaction."""
+        with self._store.transaction() as conn:
+            cursor = conn.execute(
+                "INSERT INTO system_intent (actor, planned_revision, summary, journal, status,"
+                " created_at) VALUES (?, ?, ?, ?, 'pending', ?)",
+                (
+                    actor,
+                    planned_revision,
+                    summary,
+                    json.dumps({"added": [], "removed": []}),
+                    utc_now(),
+                ),
+            )
+            return int(cursor.lastrowid or 0)
+
+    def save_journal(
+        self, intent: int, added: list[dict[str, Any]], removed: list[dict[str, Any]]
+    ) -> None:
+        body = json.dumps({"added": added, "removed": removed}, sort_keys=True)
+        with self._store.transaction() as conn:
+            conn.execute(
+                "UPDATE system_intent SET journal = ? WHERE id = ? AND status = 'pending'",
+                (body, intent),
+            )
+
+    def finish_intent(self, intent: int, status: str) -> None:
+        """Close an intent (``done``, ``aborted`` or ``recovered``); joins an open transaction."""
+        if status not in ("done", "aborted", "recovered"):
+            raise ValueError(status)
+        with self._store.transaction() as conn:
+            conn.execute(
+                "UPDATE system_intent SET status = ?, finished_at = ?"
+                " WHERE id = ? AND status = 'pending'",
+                (status, utc_now(), intent),
+            )
+
+    def pending_intents(self) -> list[Intent]:
+        with self._store.reading() as conn:
+            rows = conn.execute(
+                "SELECT id, actor, planned_revision, summary, journal FROM system_intent"
+                " WHERE status = 'pending' ORDER BY id"
+            ).fetchall()
+        found: list[Intent] = []
+        for row in rows:
+            journal = json.loads(row[4])
+            found.append(
+                Intent(
+                    int(row[0]),
+                    row[1],
+                    int(row[2]),
+                    row[3],
+                    tuple(journal.get("added", [])),
+                    tuple(journal.get("removed", [])),
+                )
+            )
+        return found
 
     # -- status ---------------------------------------------------------------------------
 

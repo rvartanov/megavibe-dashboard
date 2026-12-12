@@ -93,7 +93,7 @@ def test_preview_apply_list_and_go_back(
     assert run("apply", *common, *NAME, "--access", "local_http") == cli.EXIT_OK
     assert "Applied: revision 1, 1 routes." in capsys.readouterr().out
     assert "127.0.0.1:8080" in (running.directory / "loaded.json").read_text()
-    assert audit(data) == [("operator:cli", "system.route.apply", "ok")]
+    assert audit(data) == [("operator:cli", "system.route.apply", "ok")] * 2  # started, done
     assert run("routes", *common) == cli.EXIT_OK
     line = capsys.readouterr().out
     assert "This machine, plain" in line
@@ -152,7 +152,7 @@ def test_a_public_change_needs_confirmation_and_is_audited_as_publishing(
     assert "Confirm first that this makes the route public." in capsys.readouterr().err
     assert audit(data) == []
     assert run("apply", *args, "--confirm-public") == cli.EXIT_OK
-    assert audit(data) == [("operator:cli", "system.route.publish", "ok")]
+    assert audit(data) == [("operator:cli", "system.route.publish", "ok")] * 2  # started, done
     assert "0.0.0.0:18843" in (running.directory / "loaded.json").read_text()
 
 

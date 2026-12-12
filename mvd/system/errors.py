@@ -51,6 +51,7 @@ MESSAGES = {
     "tailscale_port_used": "Tailscale already uses the chosen port. It is not taken over.",
     "tailscale_unconfirmed": "The Tailscale entry could not be confirmed.",
     "apply_failed": "The change was not applied; the previous configuration was restored.",
+    "unfinished_change": "An earlier change was not finished and not undone. Changes are paused.",
     "restore_failed": "The previous configuration could not be confirmed. Changes are paused.",
 }
 

@@ -48,6 +48,7 @@ _RESERVED_PUBLIC = (
     "onion",
     "arpa",
     "lan",
+    "ts.net",  # Tailscale's own names: those go through tailnet and funnel, never direct public
     "example.com",
     "example.net",
     "example.org",
@@ -266,17 +267,23 @@ def exposed(old: State, new: State) -> bool:
     """Whether the change decides what the public sees (so it needs the publish action).
 
     That is the case when a route is public that was not exactly this public before, and when
-    a public route is removed or made private while its host keeps another public route: a
-    request for the removed path then falls through to the less specific route that is left.
+    a direct public route is removed or made private while its host keeps another direct
+    public route: a request for the removed path then falls through to the less specific route
+    that is left. Only direct public routes (access ``public``) can shadow each other on a
+    host; a funnel route has its own Tailscale port and shadows nothing.
     """
     before = old.by_id()
     if any(r.public and before.get(r.id) != r for r in new.routes):
         return True
     after = new.by_id()
-    still_public = {r.domain for r in new.routes if r.public}
+    still_public = {r.domain for r in new.routes if r.access == PUBLIC}
     for r in old.routes:
         kept = after.get(r.id)
-        if r.public and (kept is None or not kept.public) and r.domain in still_public:
+        if (
+            r.access == PUBLIC
+            and (kept is None or kept.access != PUBLIC)
+            and r.domain in still_public
+        ):
             return True
     return False
 

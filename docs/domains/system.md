@@ -22,9 +22,12 @@ claims the place for DNS and the agent on each machine; those come later.
   | `funnel` | Anyone on the internet, through Tailscale (port 8443 or 10000; 443 is left alone) | Tailscale |
   | `public` | Anyone on the internet who can reach the ingress | Caddy requests and renews an ACME certificate for your domain |
 
-  `funnel` and `public` make a route **public**. Taking a public route away, or making it
-  private, also counts as a public change when its host keeps another public route: a request
-  for the removed path would then be answered by the less specific route that is left.
+  `funnel` and `public` make a route **public**. Taking a direct public (`public`) route away,
+  or making it private, also counts as a public change when its host keeps another direct
+  public route: a request for the removed path would then be answered by the less specific
+  route that is left. A funnel route has its own Tailscale port and shadows nothing. A direct
+  public route cannot use a Tailscale name (`ts.net` or any name under it, in any letter
+  case): those go through `tailnet` and `funnel` (`public_name_needed`).
 - **Discovery.** The route form suggests the TCP ports that listen on this machine, read from
   `ss`. It never connects to a port it finds, scans a network or keeps a process id.
 - **Save, preview, apply.** A change is checked by the model, validated by Caddy itself
@@ -42,11 +45,25 @@ claims the place for DNS and the agent on each machine; those come later.
   the change is reported as not applied. A Tailscale entry that a step may have made is
   switched off again, also when it could not be confirmed; an entry that was not there to
   begin with is not recreated, and one that MVD did not make is never touched. If the restore
-  cannot be confirmed, changes are paused (health `down`) until the server is restarted and
+  cannot be confirmed (any error from the undo counts), changes are paused (health `down`) until the server is restarted and
   finds Caddy and Tailscale as the stored routes expect: no pause is lifted while the
   Tailscale status cannot be read, and a pause after a failed restore is only lifted when the
   Tailscale entries match the stored routes exactly. A route whose
   Tailscale entry is already gone can be removed.
+- **Crashes are recoverable.** Before an apply changes Tailscale or Caddy it stores an
+  *operation intent* (table `system_intent`: actor, planned revision, a summary without host
+  names, and a journal of the Tailscale entries it switched off or may have made, saved before
+  each change) and writes an audit entry with the detail `started`, in one transaction. The
+  intent is closed (`done`) in the same transaction as the new routes and their audit entry; a
+  failure that was undone closes it as `aborted`. If the process dies in between, the intent
+  stays `pending`. The next apply, and the start of `mvd serve`, undo it first, under the same
+  lock: the stored routes are the truth, so the Tailscale entries the intent made are switched
+  off (unless the stored routes want exactly that entry), the ones it switched off are made
+  again when the stored routes still want them, and Caddy gets the stored routes. The intent
+  becomes `recovered` and is audited by the actor `system:recovery`. If that fails, changes
+  are paused with `unfinished_change` and every apply is refused until a retry works. A crash
+  in the few milliseconds between the journal write and a foreign process taking the same
+  Tailscale port is not told apart from our own entry; the port is then switched off.
 - **Domains.** A list for your own overview (`existing`, or `new` = still to register). MVD does
   not buy domains, contact a registry or change DNS, and it refuses to remove a domain that a
   route uses.
@@ -82,6 +99,13 @@ a Caddy that stops later: restart the server. The admin interface is a Unix sock
 0600; no TCP admin port exists. Requests to it carry `Host: 127.0.0.1`, which Caddy accepts on
 a Unix socket. A change of the configuration may take up to 30 seconds; asking whether Caddy
 answers, 4.
+
+The whole start (reading the stored routes, undoing an unfinished change, the Tailscale checks,
+the decision to pause and starting or loading Caddy) runs under the lock of the apply, so a
+change that commits meanwhile is never overwritten by routes read before it. When the lock is
+not free within 30 seconds the start does nothing and reports `busy` (the server still comes up
+and the domain reports `down`; restart it): loading possibly outdated routes would be worse. A
+pause is lifted only after Caddy has started with the routes.
 
 At start, Tailscale is compared with the stored routes. An entry that differs from a stored
 route pauses changes (`edge_mismatch`) and Caddy starts with the routes that do not use
@@ -169,7 +193,8 @@ and the certificates.
 | `laddy/runtime.py` (own Caddy, admin socket, certificates) | `mvd/system/runtime.py`; same directory layout (`admin.sock`, `caddy-config`, `caddy-data`) |
 | `laddy/edge.py` (Tailscale ownership checks) | `mvd/system/edge.py` (same checks and ports) |
 | `laddy/discovery.py` | `mvd/system/discovery.py`: listeners only (no Tailscale services view, no tool inventory) |
-| `state.json`, `previous.json`, `pending.json` | `system_state` (slots `current` and `previous`), `system_domain` and `system_status` in the one MVD store; the journal is replaced by the apply order and the pause flag |
+| `state.json`, `previous.json`, `pending.json` | `system_state` (slots `current` and `previous`), `system_domain` and `system_status` in the one MVD store; the journal is replaced by the operation intent, the apply order and the pause flag |
+| `pending.json` journal | the operation intent in `system_intent` (see "Crashes are recoverable") |
 | `laddy/web.py` plan with token | a plan id over the revision and the routes; nothing is kept on the server |
 | `laddy/web.py` apply with `ack_public` | `system.route.publish` plus `acknowledge_public` |
 | `laddy/browser_auth.py`, `web-password`, `web-username` | **replaced** by MVD sign-in and permissions; not imported |
