@@ -110,6 +110,13 @@ class FakeEdge:
     def owned_now(self, mapping: dict[str, Any]) -> bool:
         return bool(self.entries.get(mapping["edge_port"]) == mapping["access"])
 
+    def contradicted_ports(self, mappings: list[dict[str, Any]]) -> set[int]:
+        return {
+            m["edge_port"]
+            for m in mappings
+            if self.entries.get(m["edge_port"]) not in (None, m["access"])
+        }
+
 
 @dataclass
 class World:
@@ -789,7 +796,7 @@ def test_the_audit_names_the_routes_that_changed_without_host_names(world: World
     Service(w.core, w.settings).apply_as_operator(
         Change("save_route", route(path="/cli", port=8181)), acknowledge=False
     )
-    assert len(w.core.audit.entries()) == CLI_BEFORE + 1
+    assert len(w.core.audit.entries()) == CLI_BEFORE + 2  # started, then ok
     assert ":local_http:-" in last_audit(w.core).target
 
 
@@ -839,20 +846,17 @@ def test_a_route_whose_tailscale_entry_is_already_gone_can_be_removed(tmp_path: 
         core.store.close()
 
 
-def test_a_serve_that_is_not_confirmed_is_switched_off_again(tmp_path: Path) -> None:
+def test_a_serve_that_is_not_confirmed_is_left_alone_and_freezes(tmp_path: Path) -> None:
     stub = TailscaleStub()
-    stub.wrong_result = True  # tailscale made an entry, but not the one that was asked for
+    stub.wrong_result = True  # an entry is there after our serve, but not the one asked for
     service, _, core = real_edge_world(tmp_path, stub)
     try:
         with pytest.raises(RuntimeFailure) as problem:
             service.apply_as_operator(Change("save_route", funnel()), acknowledge=True)
-        assert (problem.value.code, problem.value.detail) == (
-            "apply_failed",
-            "tailscale_unconfirmed",
-        )
-        assert stub.doc["TCP"] == {}
-        assert stub.doc["Web"] == {}
-        assert service.status()["last_apply"]["frozen"] is False
+        assert problem.value.code == "restore_failed"  # the undo finds the entry is not ours
+        assert [c for c in stub.calls if c[-1] == "off"] == []  # never switched off
+        assert stub.doc["TCP"] != {}
+        assert service.status()["last_apply"]["frozen"] is True
         assert service.revision() == 0
     finally:
         core.store.close()

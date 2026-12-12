@@ -37,7 +37,7 @@ from mvd.system.edge import Edge, EdgePort
 from mvd.system.errors import RouteError, RuntimeFailure, StateError, SystemProblem
 from mvd.system.model import Change, Route, State
 from mvd.system.runtime import EXPIRY_WARNING_DAYS, CaddyRuntime, Certificate, Runtime
-from mvd.system.store import Ledger
+from mvd.system.store import Intent, Ledger
 
 log = logging.getLogger(__name__)
 
@@ -53,7 +53,11 @@ LOCK_FILE = "system.lock"
 LOCK_WAIT_SECONDS = 30.0
 EDGE_MISMATCH = "edge_mismatch"
 EDGE_ORPHAN = "edge_orphan"
+EDGE_CONFLICT = "edge_conflict"
 RESTORE_FAILED = "restore_failed"
+UNFINISHED = "unfinished_change"
+RECOVERY_ACTOR = "system:recovery"
+SUMMARY_MAX = 600
 
 
 @dataclass(frozen=True)
@@ -161,6 +165,17 @@ class Journal:
 
     removed: list[dict[str, Any]] = field(default_factory=list)  # entries that were switched off
     added: list[dict[str, Any]] = field(default_factory=list)  # ports this call may have changed
+    # Called after every change of the lists and before the change they announce, so the
+    # operation intent in the store always names what may be live outside.
+    save: Callable[[Journal], None] | None = None
+    intent: int | None = None
+    # True only once the undo ran to its end (or nothing had been touched yet). An intent is
+    # closed as ``aborted`` only then; in every other case it stays ``pending``.
+    undone: bool = False
+
+    def persist(self) -> None:
+        if self.save is not None:
+            self.save(self)
 
 
 def route_effects(plan: Plan) -> str:
@@ -179,13 +194,22 @@ def route_effects(plan: Plan) -> str:
 class Hooks:
     """How a caller makes an apply permitted and audited.
 
-    ``authorize`` runs after the plan is known and before anything changes; ``audited`` runs
-    the store step as the audited action; ``failed`` records a change that did not happen.
+    ``authorize`` runs after the plan is known and before anything changes; ``started`` runs
+    the given step (which stores the operation intent) as an audited step, before Caddy or
+    Tailscale are touched; ``audited`` runs the store step as the audited action; ``failed``
+    records a change that did not happen.
     """
 
     authorize: Callable[[Plan], None]
+    started: Callable[[Plan, Callable[[], None]], None]
     audited: Callable[[Plan, Callable[[], Applied]], Applied]
     failed: Callable[[Plan, str], None]
+
+
+def summary(plan: Plan) -> str:
+    """What an operation intent says about its plan: revisions and route effects, no hosts."""
+    text = f"revision={plan.old.revision}>{plan.new.revision} public={str(plan.public).lower()}"
+    return (text + route_effects(plan))[:SUMMARY_MAX]
 
 
 def plan_id(old: State, new: State) -> str:
@@ -306,6 +330,7 @@ class Service:
             "revision": state.revision,
             "routes": len(state.routes),
             "rollback_available": self.ledger.previous() is not None,
+            "pending_changes": len(self.ledger.pending_intents()),
             "last_apply": self.ledger.status().to_json(),
             "capabilities": {
                 "tailscale": s.tailscale is not None or s.edge is not None,
@@ -409,47 +434,104 @@ class Service:
     ) -> Applied:
         """Apply a change; ``plan`` is the id of the preview the caller reviewed (if any)."""
         with self.lock():
+            # A change that an earlier process announced and did not finish is undone first;
+            # until that works, nothing new is accepted.
+            self._reconcile_pending()
             current = self.plan(change, revision)
             if plan is not None and current.id != plan:
                 raise StateError("plan_changed")
             hooks.authorize(current)  # before asking for a confirmation nobody may give
             if current.public and not acknowledge:
                 raise StateError("acknowledge_public")
-            journal = Journal()
+            # Announce the change (store and audit, one transaction) before anything outside
+            # changes: after a crash the intent says what may be live.
+            begun: list[int] = []
+            hooks.started(
+                current,
+                lambda: begun.append(
+                    self.ledger.begin_intent(actor, current.new.revision, summary(current))
+                ),
+            )
+            if not begun:
+                raise RuntimeError("the start hook did not store the operation intent")
+            intent = begun[0]
+            journal = Journal(
+                save=lambda j: self.ledger.save_journal(intent, j.added, j.removed), intent=intent
+            )
             try:
                 self._execute(current, journal)
             except SystemProblem as problem:
                 self.ledger.record_apply(False, problem.detail or problem.code)
+                if journal.undone:  # only a confirmed undo closes the intent
+                    self.ledger.finish_intent(intent, "aborted")
                 hooks.failed(current, problem.code)
                 raise
-            try:
-                return hooks.audited(current, lambda: self._commit(current, actor))
             except BaseException:
-                self._undo_or_freeze(current, journal)
-                self.ledger.record_apply(False, "commit")
+                # Not a problem we know. The intent is closed only when the undo is confirmed
+                # (an interrupt during the undo leaves it pending for the next recovery).
+                self.ledger.record_apply(False, "unexpected")
+                if journal.undone:
+                    self.ledger.finish_intent(intent, "aborted")
+                self._audit_failed(hooks, current, "unexpected")
+                raise
+            try:
+                return hooks.audited(current, lambda: self._commit(current, actor, intent))
+            except BaseException:
+                if self.ledger.current().revision == current.new.revision:
+                    raise  # an interrupt after the commit landed: the change stands, no undo
+                code = "commit"
+                try:
+                    self._undo_or_freeze(current, journal)
+                    self.ledger.finish_intent(intent, "aborted")
+                except BaseException as undo_error:
+                    code = (
+                        undo_error.code if isinstance(undo_error, SystemProblem) else "unexpected"
+                    )
+                    if isinstance(undo_error, Exception):  # not an interrupt or a dying process
+                        self.ledger.record_apply(False, code)
+                        self._audit_failed(hooks, current, code)
+                    raise
+                self.ledger.record_apply(False, code)
+                self._audit_failed(hooks, current, code)
                 raise
 
-    def _commit(self, plan: Plan, actor: str) -> Applied:
+    @staticmethod
+    def _audit_failed(hooks: Hooks, plan: Plan, code: str) -> None:
+        try:
+            hooks.failed(plan, code)
+        except Exception:  # noqa: BLE001 - auditing must not hide the original error
+            log.error("the failed change could not be audited")
+
+    def _commit(self, plan: Plan, actor: str, intent: int) -> Applied:
+        # The intent is closed in the same transaction as the routes and their audit entry.
         self.ledger.commit(plan.new, actor)
+        self.ledger.finish_intent(intent, "done")
         self.ledger.record_apply(True)
         return Applied(plan.new.revision, len(plan.new.routes), plan.public)
 
     def _execute(self, plan: Plan, journal: Journal) -> None:
-        runtime = self._need_runtime()
-        edge = self._edge()
+        try:
+            runtime = self._need_runtime()
+            edge = self._edge()
+        except BaseException:
+            journal.undone = True  # nothing has been touched yet
+            raise
         try:
             for mapping in plan.remove:
                 if edge.owned_now(mapping):
                     journal.removed.append(mapping)
+                    journal.persist()
                 edge.change(mapping, False)  # an entry that is already gone counts as done
             runtime.load(plan.new_config)
             for mapping in plan.add:
                 journal.added.append(mapping)
+                journal.persist()
                 try:
                     edge.change(mapping, True)
                 except SystemProblem as problem:
                     if problem.code == "tailscale_port_used":
                         journal.added.pop()  # not ours: this call never touched that port
+                        journal.persist()
                     raise
         except (SystemProblem, OSError) as exc:
             cause = exc.code if isinstance(exc, SystemProblem) else "runtime_down"
@@ -464,21 +546,278 @@ class Service:
     def _undo_or_freeze(self, plan: Plan, journal: Journal) -> None:
         try:
             self._undo(plan, journal)
-        except (SystemProblem, OSError):
+        except Exception as exc:  # noqa: BLE001 - whatever went wrong, the old state is not confirmed
             log.error("the previous system configuration could not be confirmed")
-            self.ledger.set_frozen(RESTORE_FAILED)
+            if isinstance(exc, RuntimeFailure) and exc.code == EDGE_CONFLICT:
+                self._freeze_for(EDGE_CONFLICT)
+                self._audit_conflict(journal.intent)
+            else:
+                self.ledger.set_frozen(RESTORE_FAILED)
             raise RuntimeFailure("restore_failed") from None
+        except BaseException:
+            self.ledger.set_frozen(RESTORE_FAILED)
+            raise
+        journal.undone = True
 
     def _undo(self, plan: Plan, journal: Journal) -> None:
-        """Put the old Caddy configuration and Tailscale entries back (safe to repeat)."""
+        """Put the old Caddy configuration and Tailscale entries back (safe to repeat).
+
+        Three phases, in this order: switch off the entries this apply made (only entries that
+        are provably MVD's own), put the old Caddy configuration back, and only then switch on
+        the entries this apply had switched off. When a phase fails the next ones do not run,
+        so an old entry never points at a Caddy that still holds the new configuration.
+        """
         runtime = self._need_runtime()
         edge = self._edge()
-        for mapping in reversed(journal.added):
-            edge.discard(mapping)
-        runtime.load(plan.old_config)
+        try:
+            for mapping in reversed(journal.added):
+                edge.discard(mapping)
+        except Exception:
+            # Phase a failed: the candidate configuration must not stay loaded. Load what is
+            # safe of the old state (best effort), skip phase c and report the failure.
+            try:
+                runtime.load(runtime.config(self._safe_state(edge, plan.old)))
+            except Exception:  # noqa: BLE001 - the first error is the one to report
+                log.error("the reduced configuration could not be loaded")
+            raise
+        # Phase b loads only the routes whose Tailscale entry is not contradicted by what is
+        # live now; the full old state only when the entries are confirmed after phase c.
+        safe = self._safe_state(edge, plan.old)
+        runtime.load(plan.old_config if safe == plan.old else runtime.config(safe))
         for mapping in reversed(journal.removed):
             if not edge.owned_now(mapping):
-                edge.change(mapping, True)
+                self._switch_on(edge, mapping)
+        if safe != plan.old:
+            edge.plan(plan.old, plan.old)  # raises unless every old entry is exactly as stored
+            runtime.load(plan.old_config)
+
+    @staticmethod
+    def _switch_on(edge: EdgePort, mapping: dict[str, Any]) -> None:
+        try:
+            edge.change(mapping, True)
+        except SystemProblem as problem:
+            if problem.code == "tailscale_port_used":  # someone else holds the port now
+                raise RuntimeFailure(EDGE_CONFLICT) from None
+            raise
+
+    def _audit_conflict(self, intent: int | None) -> None:
+        label = "unknown" if intent is None else str(intent)
+        try:
+            self.core.audit.append(
+                RECOVERY_ACTOR,
+                actions.ROUTE_APPLY,
+                f"system intent={label} {EDGE_CONFLICT}",
+                "failed",
+            )
+        except Exception:  # noqa: BLE001 - auditing must not hide the original error
+            log.error("the Tailscale conflict could not be audited")
+
+    def _freeze_for(self, code: str) -> None:
+        """Pause changes for a failed recovery, never replacing a stricter pause."""
+        before = self.ledger.status().frozen_reason
+        if code == EDGE_CONFLICT and before in (None, UNFINISHED):
+            self.ledger.set_frozen(EDGE_CONFLICT)
+        elif code != EDGE_CONFLICT:
+            self._unfinished(before)
+
+    # -- unfinished changes (recovery after a crash) -----------------------------------------
+
+    def _recover(
+        self, intents: list[Intent], state: State, load: Callable[[State], object]
+    ) -> str | None:
+        """Undo what unfinished changes left behind, in three phases (call with the lock held).
+
+        a. switch off the Tailscale entries the intents made, only where the entry is provably
+           MVD's own (exactly its proxy target and access type); anything else is left alone;
+        b. restore the stored Caddy configuration with ``load``, but only the SAFE state: the
+           stored routes minus those whose Tailscale entry is contradicted by what is live now
+           (all Tailscale routes when Tailscale cannot be read). The caller loads the full
+           state only after it has compared the entries with the stored routes. When phase a
+           fails the safe state is still loaded (best effort) so that the configuration of the
+           unfinished change does not stay loaded; phase c is skipped;
+        c. only then switch on the entries the intents had switched off.
+
+        Stored routes are the truth: an entry that the stored routes want exactly is never
+        switched off, and one they want is made again. Safe to repeat; a phase that fails stops
+        the ones after it. Returns None when all three worked, else the problem code
+        (``edge_conflict`` or ``unfinished_change``); changes are then paused and the intents
+        stay pending. An attempt is audited before the first external change and again with
+        its outcome (``ok`` or ``failed`` with the phase and the intent).
+        """
+        ids = ",".join(str(i.id) for i in intents)
+        step = {"phase": "start", "intent": ""}
+        try:
+            self._audit_recovery(f"system recovery started intents={ids}", "ok")
+            step["phase"] = "a"
+            try:
+                self._remove_candidates(intents, step)
+            except Exception:
+                try:
+                    load(self._safe_state(self._edge(), state))
+                except Exception:  # noqa: BLE001 - the first error is the one to report
+                    log.error("the reduced configuration could not be loaded")
+                raise
+            step["phase"] = "b"
+            load(self._safe_state(self._edge(), state))
+            step["phase"] = "c"
+            self._restore_removed(intents, step)
+        except BaseException as exc:  # audited and paused; an interrupt is passed on
+            code = EDGE_CONFLICT if _is_conflict(exc) else UNFINISHED
+            log.error("an unfinished system change could not be undone (phase %s)", step["phase"])
+            reason = exc.code if isinstance(exc, SystemProblem) else "error"
+            who = f" intent={step['intent']}" if step["intent"] else ""
+            try:
+                self._audit_recovery(
+                    f"system recovery intents={ids}{who} failed phase={step['phase']}"
+                    f" reason={reason}",
+                    "failed",
+                )
+            except Exception:  # noqa: BLE001 - auditing must not hide the original error
+                log.error("the failed recovery could not be audited")
+            self._freeze_for(code)
+            if not isinstance(exc, Exception):
+                raise
+            return code
+        return None
+
+    def _audit_recovery(self, text: str, outcome: str) -> None:
+        self.core.audit.append(RECOVERY_ACTOR, actions.ROUTE_APPLY, text[:900], outcome)
+
+    def _wanted(self) -> dict[int, dict[str, Any]]:
+        return {m["edge_port"]: m for m in model.ingress(self.ledger.current().routes)}
+
+    @staticmethod
+    def _same(a: dict[str, Any], b: dict[str, Any] | None) -> bool:
+        return b is not None and (a["edge_port"], a["access"]) == (b["edge_port"], b["access"])
+
+    def _remove_candidates(self, intents: list[Intent], step: dict[str, str]) -> None:
+        edge = self._edge()
+        wanted = self._wanted()
+        for intent in reversed(intents):
+            for mapping in reversed(intent.added):
+                stored = wanted.get(mapping["edge_port"])
+                if self._same(mapping, stored):
+                    continue
+                if stored is not None and edge.owned_now(stored):
+                    continue  # the entry of the stored route is live (an earlier recovery step)
+                step["intent"] = str(intent.id)
+                edge.discard(mapping)  # refuses (edge_conflict) what is not provably ours
+
+    def _restore_removed(self, intents: list[Intent], step: dict[str, str]) -> None:
+        edge = self._edge()
+        wanted = self._wanted()
+        for intent in reversed(intents):
+            for mapping in reversed(intent.removed):
+                if self._same(mapping, wanted.get(mapping["edge_port"])) and not edge.owned_now(
+                    mapping
+                ):
+                    step["intent"] = str(intent.id)
+                    self._switch_on(edge, mapping)
+
+    def _close_intents(self, intents: list[Intent]) -> None:
+        with self.core.store.atomic():
+            for intent in intents:
+                self.ledger.finish_intent(intent.id, "recovered")
+                self.core.audit.append(
+                    RECOVERY_ACTOR,
+                    actions.ROUTE_APPLY,
+                    f"system intent={intent.id} {intent.summary} recovered"[:900],
+                    "ok",
+                )
+
+    def _unfinished(self, reason: str | None) -> None:
+        """Pause changes because a change did not finish (never replaces a stricter pause)."""
+        if reason is None:
+            self.ledger.set_frozen(UNFINISHED)
+
+    def _reconcile_pending(self) -> None:
+        """Undo what an unfinished change left behind (call with the lock held).
+
+        The three phases of :meth:`_recover`, then the same comparison as at start: Caddy gets
+        the full stored state only when every stored entry is exactly as stored, otherwise the
+        reduced one, and a pause is lifted only when the comparison is clean. On failure changes
+        are paused (``unfinished_change`` or ``edge_conflict``) and the call raises; the intent
+        stays pending so the next try starts again.
+        """
+        intents = self.ledger.pending_intents()
+        if not intents:
+            return
+        runtime = self._need_runtime()  # before anything outside changes
+        state = self.ledger.current()
+        loaded: list[State] = []
+
+        def load(safe: State) -> None:
+            loaded.append(safe)
+            runtime.load(runtime.config(safe))
+
+        failed = self._recover(intents, state, load)
+        if failed is not None:
+            raise StateError(failed)
+        found = self._compare(state)
+        final = self._final_state(state, found)
+        if final != loaded[-1]:
+            try:
+                runtime.load(runtime.config(final))
+            except Exception:  # noqa: BLE001 - paused as unfinished, whatever the cause
+                log.error("the stored configuration could not be loaded after the recovery")
+                self._unfinished(self.ledger.status().frozen_reason)
+                raise StateError(UNFINISHED) from None
+        self._close_intents(intents)
+        self._settle(found, True, True)
+
+    def _compare(self, state: State) -> Comparison:
+        """Tailscale against the stored routes: a differing entry, entries of MVD's shape that
+        no route accounts for, and whether the status could be read at all."""
+        edge = self._edge()
+        mismatch = False
+        if model.ingress(state.routes):
+            try:
+                edge.plan(state, state)
+            except SystemProblem:
+                mismatch = True
+        readable = True
+        orphans: tuple[int, ...] = ()
+        try:
+            orphans = tuple(edge.orphans(state))
+        except SystemProblem as problem:
+            readable = problem.code == "tailscale_off"  # no Tailscale: nothing of ours there
+        return Comparison(mismatch, orphans, readable)
+
+    @staticmethod
+    def _final_state(state: State, found: Comparison) -> State:
+        """What Caddy may hold once the entries are compared: the full stored state when they
+        match, else only the routes that do not use Tailscale."""
+        if found.mismatch:
+            return replace(state, routes=tuple(r for r in state.routes if r.edge_port is None))
+        return state
+
+    def _settle(self, found: Comparison, recovered: bool, ran: bool) -> None:
+        """Set or lift the pause from a fresh comparison (never lifted without one).
+
+        ``ran``: an unfinished change was recovered in this call (a pause from the conflict it
+        met is then stale and gives way to what the comparison shows).
+        """
+        before = self.ledger.status().frozen_reason
+        reason: str | None = None
+        lift = False
+        if found.mismatch or found.orphans:
+            if before == RESTORE_FAILED or (before == EDGE_CONFLICT and not (ran and recovered)):
+                reason = before
+            else:
+                reason = EDGE_MISMATCH if found.mismatch else EDGE_ORPHAN
+        elif not recovered:
+            reason = before or UNFINISHED
+        elif before is not None and not found.readable:
+            # Any pause (a failed restore, an orphan, a mismatch) stays until the Tailscale
+            # status can be read and compared.
+            log.warning("changes stay paused: the Tailscale status cannot be compared")
+        else:
+            lift = before is not None
+        if reason is not None:
+            if reason != before:
+                self.ledger.set_frozen(reason)  # pausing is safe at any time
+        elif lift:
+            self.ledger.set_frozen(None)
 
     def revision(self) -> int:
         return self.ledger.current().revision
@@ -508,12 +847,22 @@ class Service:
                 )
             return done
 
+        def started(plan: Plan, record: Callable[[], None]) -> None:
+            with self.core.store.atomic():
+                record()
+                self.core.audit.append(
+                    actor,
+                    action_of(plan),
+                    (f"system revision={plan.old.revision} started" + route_effects(plan))[:900],
+                    "ok",
+                )
+
         def failed(plan: Plan, code: str) -> None:
             self.core.audit.append(
                 actor, action_of(plan), f"system revision={plan.old.revision} {code}", "failed"
             )
 
-        hooks = Hooks(lambda plan: None, audited, failed)
+        hooks = Hooks(lambda plan: None, started, audited, failed)
         return self.apply(
             change, self.revision(), plan=None, acknowledge=acknowledge, actor=actor, hooks=hooks
         )
@@ -526,46 +875,77 @@ class Service:
         Returns the runtime when this call started the process, so the caller stops it at the
         end; None when there is none to stop.
 
-        Tailscale is reconciled with the stored routes first. An entry that is not as the
+        All of it runs under the same lock as an apply, so a change that commits meanwhile is
+        never overwritten by the routes read before it: the stored routes are read after the
+        lock is taken. When the lock cannot be taken in time the call raises ``busy`` and
+        nothing is started or loaded (the server still comes up and the domain reports
+        ``down``); that is safer than loading routes that may be out of date.
+
+        A change that an earlier process announced and did not finish (an operation intent
+        that is still pending) is undone first, in three phases: the Tailscale entries it
+        made are switched off (only entries that are provably MVD's own), Caddy is started or
+        adopted with the stored routes, and only then the entries it had switched off are
+        made again. If that fails, changes are paused (``unfinished_change``, or
+        ``edge_conflict`` for an entry that is not MVD's) and stay paused.
+
+        Tailscale is reconciled with the stored routes next. An entry that is not as the
         routes expect pauses changes and Caddy starts without the Tailscale routes (the other
         routes keep serving). An entry of MVD's shape that no stored route accounts for pauses
         changes too. A pause from a restore that could not be confirmed stays until the
-        entries are proven to match the stored routes exactly.
+        entries are proven to match the stored routes exactly. A pause is lifted only after
+        Caddy has started with the routes.
         """
         runtime = self.runtime()
         if not isinstance(runtime, CaddyRuntime):
             return None
+        with self.lock():
+            return self._start_locked(runtime)
+
+    def _start_locked(self, runtime: CaddyRuntime) -> CaddyRuntime | None:
+        intents = self.ledger.pending_intents()
         state = self.ledger.current()
-        edge = self._edge()
-        mismatch = False
-        if model.ingress(state.routes):
-            try:
-                edge.plan(state, state)
-            except SystemProblem:
-                mismatch = True
-        readable = True
-        orphans: list[int] = []
-        try:
-            orphans = edge.orphans(state)
-        except SystemProblem as problem:
-            readable = problem.code == "tailscale_off"  # no Tailscale: nothing of ours there
-        before = self.ledger.status().frozen_reason
-        if mismatch or orphans:
-            if before == RESTORE_FAILED:
-                reason = RESTORE_FAILED
-            else:
-                reason = EDGE_MISMATCH if mismatch else EDGE_ORPHAN
-            self.ledger.set_frozen(reason)
-        elif before is not None and not readable:
-            # Any pause (a failed restore, an orphan, a mismatch) stays until the Tailscale
-            # status can be read and compared.
-            log.warning("changes stay paused: the Tailscale status cannot be compared")
+        recovered = True
+        begun: list[bool] = []
+        loaded: list[State] = []
+        if intents:
+            # Phase b of the recovery is the start (or the adoption) of Caddy with the stored
+            # routes; it runs after the candidate entries are gone and before any are restored.
+            # Caddy is started with the routes whose Tailscale entry is not contradicted by what
+            # is live at that moment (after phase a): never a backend behind a foreign entry.
+            def start_safely(safe: State) -> None:
+                loaded.append(safe)
+                begun.append(runtime.start(safe))
+
+            recovered = self._recover(intents, state, start_safely) is None
+        found = self._compare(state)
+        final = self._final_state(state, found)
+        if begun:
+            if final != loaded[0]:  # only a state proven to match (or smaller) is ever loaded
+                runtime.load(runtime.config(final))
+            started = begun[0]
         else:
-            self.ledger.set_frozen(None)
-        if mismatch:
-            state = replace(state, routes=tuple(r for r in state.routes if r.edge_port is None))
-        started = runtime.start(state)
+            started = runtime.start(final)
+        # Only now that Caddy runs with the stored routes is the unfinished change closed and
+        # a pause lifted: a start that failed leaves both as they were.
+        if intents and recovered:
+            self._close_intents(intents)
+        self._settle(found, recovered, bool(intents))
         return runtime if started else None
+
+    @staticmethod
+    def _safe_state(edge: EdgePort, state: State) -> State:
+        """The state without the routes whose edge port holds an entry that is not exactly as
+        the route wants it (another access type, another target, another service). A port with
+        no entry is fine: nothing is exposed there. When Tailscale cannot be read, every route
+        that needs it is left out."""
+        wanted = model.ingress(state.routes)
+        if not wanted:
+            return state
+        try:
+            bad = edge.contradicted_ports(wanted)  # one status snapshot for all of them
+        except SystemProblem:
+            return replace(state, routes=tuple(r for r in state.routes if r.edge_port is None))
+        return replace(state, routes=tuple(r for r in state.routes if r.edge_port not in bad))
 
     # -- health ---------------------------------------------------------------------------
 
@@ -574,6 +954,8 @@ class Service:
             runtime = self.runtime()
         except SystemProblem:
             return Health(Status.WARNING, "a system setting is not valid")
+        if self.ledger.pending_intents():  # no lock: reading the table is enough
+            return Health(Status.DOWN, "an unfinished change waits for recovery")
         if runtime is None:
             # Not running a Caddy is a valid choice for an installation, not a problem.
             return Health(Status.OK, "no Caddy runtime is configured; routes are read only")
@@ -608,6 +990,19 @@ class Service:
             )
             self._expiring = (clock, routes, count)
             return count
+
+
+@dataclass(frozen=True)
+class Comparison:
+    """What Tailscale shows against the stored routes."""
+
+    mismatch: bool
+    orphans: tuple[int, ...]
+    readable: bool
+
+
+def _is_conflict(exc: BaseException) -> bool:
+    return isinstance(exc, RuntimeFailure) and exc.code == EDGE_CONFLICT
 
 
 def check_environment(environ: Mapping[str, str]) -> None:

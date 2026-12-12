@@ -127,13 +127,25 @@ def router(
                 ),
             )
 
+        def started(plan: Plan, record: Callable[[], None]) -> None:
+            # The intent and its audit entry commit together, before anything outside changes
+            # (the same two-step pattern as a started monitoring run).
+            action = actions.ROUTE_PUBLISH if plan.public else base
+            perform(
+                core,
+                who,
+                action,
+                record,
+                detail=f"revision={plan.old.revision} started" + route_effects(plan)[:800],
+            )
+
         def failed(plan: Plan, code: str) -> None:
             action = actions.ROUTE_PUBLISH if plan.public else base
             core.audit.append(
                 who.actor, action, f"system revision={plan.old.revision} {code}", "failed"
             )
 
-        return Hooks(authorize, audited, failed)
+        return Hooks(authorize, started, audited, failed)
 
     def applied(
         who: Principal,

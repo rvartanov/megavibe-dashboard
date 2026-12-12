@@ -22,9 +22,12 @@ claims the place for DNS and the agent on each machine; those come later.
   | `funnel` | Anyone on the internet, through Tailscale (port 8443 or 10000; 443 is left alone) | Tailscale |
   | `public` | Anyone on the internet who can reach the ingress | Caddy requests and renews an ACME certificate for your domain |
 
-  `funnel` and `public` make a route **public**. Taking a public route away, or making it
-  private, also counts as a public change when its host keeps another public route: a request
-  for the removed path would then be answered by the less specific route that is left.
+  `funnel` and `public` make a route **public**. Taking a direct public (`public`) route away,
+  or making it private, also counts as a public change when its host keeps another direct
+  public route: a request for the removed path would then be answered by the less specific
+  route that is left. A funnel route has its own Tailscale port and shadows nothing. A direct
+  public route cannot use a Tailscale name (`ts.net` or any name under it, in any letter
+  case): those go through `tailnet` and `funnel` (`public_name_needed`).
 - **Discovery.** The route form suggests the TCP ports that listen on this machine, read from
   `ss`. It never connects to a port it finds, scans a network or keeps a process id.
 - **Save, preview, apply.** A change is checked by the model, validated by Caddy itself
@@ -40,13 +43,60 @@ claims the place for DNS and the agent on each machine; those come later.
 - **Failures put things back.** Tailscale entries and the Caddy configuration are changed
   under a lock file; when a step fails, including an unexpected error, both are restored and
   the change is reported as not applied. A Tailscale entry that a step may have made is
-  switched off again, also when it could not be confirmed; an entry that was not there to
-  begin with is not recreated, and one that MVD did not make is never touched. If the restore
-  cannot be confirmed, changes are paused (health `down`) until the server is restarted and
+  switched off again only while it is provably MVD's own: when the entry found after our own
+  `serve` fails the ownership check (another service took or changed the port after the
+  free-port check) it is left as it is, the call fails with `edge_conflict` and changes are
+  paused; an entry that was not there to begin with is not recreated, and one that MVD did not
+  make is never touched. If the restore
+  cannot be confirmed (any error from the undo counts), changes are paused (health `down`) until the server is restarted and
   finds Caddy and Tailscale as the stored routes expect: no pause is lifted while the
   Tailscale status cannot be read, and a pause after a failed restore is only lifted when the
   Tailscale entries match the stored routes exactly. A route whose
   Tailscale entry is already gone can be removed.
+- **Crashes are recoverable.** Before an apply changes Tailscale or Caddy it stores an
+  *operation intent* (table `system_intent`: actor, planned revision, a summary without host
+  names, and a journal of the Tailscale entries it switched off or may have made, saved before
+  each change) and writes an audit entry with the detail `started`, in one transaction. The
+  intent is closed (`done`) in the same transaction as the new routes and their audit entry; a
+  failure that was undone *and confirmed* closes it as `aborted`; an interrupted or failed undo
+  never closes it. If the process dies in between, the intent stays `pending`. The next apply,
+  and the start of `mvd serve`, recover first, under the same lock, in three phases:
+  (a) switch off the Tailscale entries the intent made, (b) put the stored routes back in
+  Caddy and confirm it (the start or adoption of Caddy at `mvd serve`), and only then
+  (c) switch on again the entries the intent had switched off. A phase that fails stops the
+  ones after it, so a stored public entry never comes back while Caddy may still hold a
+  changed upstream of the unfinished change. The stored routes are the truth: an entry they
+  want exactly is never switched off. The intent becomes `recovered` together with its audit
+  entry (actor `system:recovery`). Every attempt is audited: `recovery started` with the intent
+  ids before the first external change, then `recovered` (ok), or `failed` with the intent,
+  the phase (`a`, `b`, `c`) and the reason. If recovery fails, changes are paused with
+  `unfinished_change`, every apply is refused until a retry works, and the intent stays pending.
+  Until it is recovered, health reports `down` ("an unfinished change waits for recovery") and
+  the status shows `pending_changes`. A commit that landed is never undone: if the process is
+  interrupted right after the commit, the change stands. A failed commit on the command line is
+  audited as `failed`, also when the restore after it fails.
+- **Ownership of Tailscale entries.** MVD removes an entry only when it is provably its own:
+  the handler is exactly the proxy target MVD pairs with that port (`http://127.0.0.1:<port +
+  20000>`) and the Funnel flag matches the access type that was planned. A journal that names a
+  port is not proof (the port is recorded before it is checked to be free), so this holds for
+  the undo of an apply and for recovery alike. An entry that is anything else (another
+  service, a repurposed port, an ambiguous shape) is left untouched, also when it sits where
+  recovery wants to restore an entry: the intent stays pending, changes are paused with
+  `edge_conflict` and the conflict is audited with the intent id. A foreign entry that has
+  exactly MVD's shape cannot be told apart from MVD's own.
+- **No private backend behind a foreign entry.** At the start of `mvd serve` the surviving
+  Tailscale entries are read before any Caddy configuration is loaded (also in recovery phase
+  b). A route whose edge port holds an entry that is not exactly what the route wants (for
+  example a Funnel entry on the port of a tailnet-only route) is left out of what Caddy
+  loads; a port with no entry is not a risk; when Tailscale cannot be read, every route that
+  needs it is left out. The entries are read once (one status) for all routes. This is one
+  rule for every caller of the recovery: the start, the recovery before an apply, and the undo
+  of a failed apply (also when its first phase fails: the configuration of the failed change
+  never stays loaded). Only after phase c, when the entries match the stored routes exactly,
+  is the full stored state loaded; otherwise Caddy keeps the reduced configuration (only the
+  routes that do not use Tailscale after a mismatch) and changes stay paused
+  (`edge_mismatch`, `edge_orphan`). Recovery before an apply never loads more than the start
+  would, and it lifts a pause only after the same comparison as the start came out clean.
 - **Domains.** A list for your own overview (`existing`, or `new` = still to register). MVD does
   not buy domains, contact a registry or change DNS, and it refuses to remove a domain that a
   route uses.
@@ -83,11 +133,30 @@ a Caddy that stops later: restart the server. The admin interface is a Unix sock
 a Unix socket. A change of the configuration may take up to 30 seconds; asking whether Caddy
 answers, 4.
 
+The whole start (reading the stored routes, undoing an unfinished change, the Tailscale checks,
+the decision to pause and starting or loading Caddy) runs under the lock of the apply, so a
+change that commits meanwhile is never overwritten by routes read before it. When the lock is
+not free within 30 seconds the start does nothing and reports `busy` (the server still comes up
+and the domain reports `down`; restart it): loading possibly outdated routes would be worse. A
+pause is lifted only after Caddy has started with the routes. When an unfinished change
+is recovered at start, Caddy is started (or adopted) with the stored routes between the
+removal of the entries the change made and the restoring of the ones it removed.
+
 At start, Tailscale is compared with the stored routes. An entry that differs from a stored
 route pauses changes (`edge_mismatch`) and Caddy starts with the routes that do not use
 Tailscale, so those keep serving. An entry that proxies to the port MVD pairs with its own
 (Tailscale port plus 20000) but belongs to no stored route pauses changes too
-(`edge_orphan`); the routes are kept as they are. If the system directory or the Caddy
+(`edge_orphan`); the routes are kept as they are. A pause is never lifted without that
+comparison, at start or in the recovery before an apply; a pause from an earlier conflict
+gives way to what the comparison shows (`edge_mismatch` or `edge_orphan`).
+
+**Leaving a persistent `edge_conflict`.** The pause stays while an entry that is not MVD's
+sits on a port that MVD needs. The operator removes the foreign entry (for example with
+`tailscale serve --https=<port> off`, only after checking that it is not wanted), then restarts
+`mvd serve`: the recovery runs again and the pause is lifted when the comparison is clean. There
+is no command yet to abandon the unfinished change or to accept the foreign entry; until one
+exists, an operator who wants to keep the foreign entry has to change the routes in the store
+by hand. TODO: a deliberate "abandon" command (audited, with confirmation) for this case. If the system directory or the Caddy
 program cannot be used, the server still starts and the domain reports `down`.
 
 ## Commands
@@ -169,7 +238,8 @@ and the certificates.
 | `laddy/runtime.py` (own Caddy, admin socket, certificates) | `mvd/system/runtime.py`; same directory layout (`admin.sock`, `caddy-config`, `caddy-data`) |
 | `laddy/edge.py` (Tailscale ownership checks) | `mvd/system/edge.py` (same checks and ports) |
 | `laddy/discovery.py` | `mvd/system/discovery.py`: listeners only (no Tailscale services view, no tool inventory) |
-| `state.json`, `previous.json`, `pending.json` | `system_state` (slots `current` and `previous`), `system_domain` and `system_status` in the one MVD store; the journal is replaced by the apply order and the pause flag |
+| `state.json`, `previous.json`, `pending.json` | `system_state` (slots `current` and `previous`), `system_domain` and `system_status` in the one MVD store; the journal is replaced by the operation intent, the apply order and the pause flag |
+| `pending.json` journal | the operation intent in `system_intent` (see "Crashes are recoverable") |
 | `laddy/web.py` plan with token | a plan id over the revision and the routes; nothing is kept on the server |
 | `laddy/web.py` apply with `ack_public` | `system.route.publish` plus `acknowledge_public` |
 | `laddy/browser_auth.py`, `web-password`, `web-username` | **replaced** by MVD sign-in and permissions; not imported |

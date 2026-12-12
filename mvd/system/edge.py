@@ -8,6 +8,7 @@ changes and removes entries that it owns on dedicated ports (exact mapping of th
 from __future__ import annotations
 
 import json
+import logging
 import re
 import shutil
 import subprocess
@@ -16,6 +17,8 @@ from typing import Any, Protocol
 
 from mvd.system import model
 from mvd.system.errors import RuntimeFailure
+
+log = logging.getLogger(__name__)
 
 TIMEOUT = 12
 MAX_OUTPUT = 1_000_000
@@ -32,6 +35,8 @@ class EdgePort(Protocol):
     def change(self, mapping: dict[str, Any], on: bool) -> None: ...
 
     def owned_now(self, mapping: dict[str, Any]) -> bool: ...
+
+    def contradicted_ports(self, mappings: list[dict[str, Any]]) -> set[int]: ...
 
     def discard(self, mapping: dict[str, Any]) -> None: ...
 
@@ -162,6 +167,15 @@ class Edge:
     def owned_now(self, mapping: dict[str, Any]) -> bool:
         return owned(self.snapshot(), mapping)
 
+    def contradicted_ports(self, mappings: list[dict[str, Any]]) -> set[int]:
+        """The ports where an entry sits that is not exactly what the mapping wants.
+
+        One Tailscale status is read for all of them, so the answer is one consistent view.
+        """
+        doc = self.snapshot()
+        present = ports(doc)
+        return {m["edge_port"] for m in mappings if m["edge_port"] in present and not owned(doc, m)}
+
     def plan(
         self, old: model.State, new: model.State
     ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
@@ -198,7 +212,15 @@ class Edge:
             if seen:
                 raise RuntimeFailure("tailscale_port_used")
             self.run([mode, "--bg", flag, target(mapping)])
-            if not owned(self.snapshot(), mapping):
+            after = self.snapshot()
+            if not owned(after, mapping):
+                # The free-port check does not prove who owns the entry now: another service
+                # may have taken or changed it before this confirmation. An entry that fails
+                # the ownership check is never switched off here; it is left as it is and the
+                # caller pauses changes (``edge_conflict``). Nothing there: not confirmed.
+                if mapping["edge_port"] in ports(after):
+                    log.error("a Tailscale entry that is not MVD's own was left alone")
+                    raise RuntimeFailure("edge_conflict")
                 raise RuntimeFailure("tailscale_unconfirmed")
         else:
             if not seen:
@@ -210,18 +232,25 @@ class Edge:
                 raise RuntimeFailure("tailscale_unconfirmed")
 
     def discard(self, mapping: dict[str, Any]) -> None:
-        """Switch off the entry on this port, whatever it holds (undo of a change this call made).
+        """Switch off the entry of this mapping, but only when it is provably MVD's own.
 
-        Only for a port that :meth:`change` found free just before it ran ``serve --bg``: what
-        is there now was put there by that call, even when it could not be confirmed.
+        Provably ours: the handler is exactly the proxy target MVD pairs with this port and
+        the Funnel flag matches the access type. An entry on that port that is anything else
+        (foreign, ambiguous, a port that was repurposed) is never touched: the call raises
+        ``edge_conflict``. A port with no entry is already as wanted. A journal that names a
+        port is not proof of ownership: MVD records a port before it checks that it is free.
         """
-        mode = "funnel" if mapping["access"] == model.FUNNEL else "serve"
-        port = mapping["edge_port"]
-        if port not in ports(self.snapshot()):
+        doc = self.snapshot()
+        if mapping["edge_port"] not in ports(doc):
             return
-        self.run([mode, f"--https={port}", "off"])
-        if port in ports(self.snapshot()):
-            raise RuntimeFailure("tailscale_unconfirmed")
+        if not owned(doc, mapping):
+            raise RuntimeFailure("edge_conflict")
+        try:
+            self.change(mapping, False)  # checks again and confirms the entry is gone
+        except RuntimeFailure as problem:
+            if problem.code == "tailscale_drift":  # it changed between the two readings
+                raise RuntimeFailure("edge_conflict") from None
+            raise
 
     def orphans(self, state: model.State) -> list[int]:
         """Tailscale ports with an entry of MVD's shape that no stored route accounts for."""
