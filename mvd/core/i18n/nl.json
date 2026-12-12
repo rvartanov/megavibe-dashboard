@@ -310,6 +310,7 @@
   "system.error.ports_clash": "Twee luisterpoorten van de beheerde Caddy zijn gelijk. Kies andere poorten.",
   "system.error.public_name_needed": "Een rechtstreeks publieke route heeft een eigen publieke DNS-naam nodig.",
   "system.error.public_not_enabled": "Rechtstreeks publiek HTTPS staat niet aan op deze installatie.",
+  "system.error.reconcile_required": "Een onafgemaakte wijziging is losgelaten, dus Caddy kan nog bevatten wat die achterliet. Wijzigen staat stil: voer een recheck uit om de opgeslagen routes te laden.",
   "system.error.restore_failed": "De vorige routes konden niet worden bevestigd. Wijzigen staat stil: herstart de server.",
   "system.error.route_duplicate": "Er bestaat al een route met deze toegang, hostnaam en dit pad.",
   "system.error.route_id_invalid": "De route is niet geldig.",

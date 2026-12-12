@@ -183,7 +183,14 @@ the operator takes responsibility for every entry the change left behind. It is 
 intent id and the journal ports. Afterwards Tailscale is compared with the stored routes and the
 pause becomes what that shows (for example `edge_orphan` when entries of MVD's shape remain). It
 never lifts a pause by itself: run `mvd system recheck` once the entries are as you want them. Only a
-pending change can be abandoned.
+pending change can be abandoned. When no pause was set (a crash may have left a candidate loaded in
+Caddy, for example a direct public route that was never stored), abandoning pauses changes as
+`reconcile_required`, in the same transaction as the intent and its audit entry; an earlier pause
+(for example `restore_failed` or `edge_conflict`) is kept. The recheck then always loads the stored
+routes into Caddy first (whenever any pause is set) and lifts the pause only after that load worked
+and the comparison is clean and readable; if the load fails the pause stays. Abandoning waits for
+the apply lock and answers `busy` when another process holds it, changing nothing. The recheck
+writes an audited `started` entry before it touches anything, then its outcome.
 If the system directory or the Caddy
 program cannot be used, the server still starts and the domain reports `down`.
 

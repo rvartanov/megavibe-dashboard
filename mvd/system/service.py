@@ -56,6 +56,7 @@ EDGE_ORPHAN = "edge_orphan"
 EDGE_CONFLICT = "edge_conflict"
 RESTORE_FAILED = "restore_failed"
 UNFINISHED = "unfinished_change"
+RECONCILE_REQUIRED = "reconcile_required"
 RECOVERY_ACTOR = "system:recovery"
 SUMMARY_MAX = 600
 
@@ -416,7 +417,7 @@ class Service:
         runtime = self._need_runtime()
         reason = self.ledger.status().frozen_reason
         if reason is not None and reason != EDGE_MISMATCH:
-            raise StateError("frozen")
+            raise StateError(RECONCILE_REQUIRED if reason == RECONCILE_REQUIRED else "frozen")
         old = self.ledger.current()
         try:
             new = self._next_state(old, change, revision)
@@ -906,6 +907,8 @@ class Service:
             state = self.ledger.current()
             found = self._compare(state)
             clean = not (found.mismatch or found.orphans)
+            # Never an early return while any pause is set (``reconcile_required`` included):
+            # Caddy is loaded with the stored routes first, the pause is lifted only after that.
             if clean and self.ledger.status().frozen_reason is None:
                 return {"paused": None, "readable": found.readable}
             try:
@@ -933,6 +936,9 @@ class Service:
         Afterwards Tailscale is compared with the stored routes: what the comparison shows
         (``edge_mismatch``, ``edge_orphan``) becomes the pause. A pause is never lifted here;
         a clean comparison leaves it for :meth:`recheck`, which also loads the full routes.
+        Abandoning with no pause set (a crash may have left a candidate loaded in Caddy)
+        pauses changes as ``reconcile_required`` in the same transaction as the audit entry;
+        a recheck loads the stored routes into Caddy and lifts it. An earlier pause stays.
         """
         with self.lock():
             pending = self.ledger.pending_intents()
@@ -944,7 +950,14 @@ class Service:
                 f"intent={intent.id} {intent.summary} added_ports={shown['added_ports']}"
                 f" removed_ports={shown['removed_ports']}"
             )
-            audit(detail[:900], lambda: self.ledger.finish_intent(intent.id, "abandoned"))
+            before = self.ledger.status().frozen_reason
+
+            def mark() -> None:
+                self.ledger.finish_intent(intent.id, "abandoned")
+                if before is None:  # a stricter or earlier pause is kept as it is
+                    self.ledger.set_frozen(RECONCILE_REQUIRED)
+
+            audit(detail[:900], mark)
             found = self._compare(self.ledger.current())
             if found.mismatch or found.orphans:
                 self._settle(found, len(pending) == 1, True)
@@ -966,6 +979,7 @@ class Service:
     def recheck_as_operator(self) -> dict[str, Any]:
         """Recheck as the operator on the machine (the command line), audited."""
         actor = "operator:cli"
+        self.core.audit.append(actor, actions.ROUTE_RECHECK, "system recheck started", "ok")
         try:
             done = self.recheck()
         except SystemProblem as problem:

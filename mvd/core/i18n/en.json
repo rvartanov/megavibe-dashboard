@@ -310,6 +310,7 @@
   "system.error.ports_clash": "Two listening ports of the managed Caddy are the same. Choose other ports.",
   "system.error.public_name_needed": "A direct public route needs a public DNS name of your own.",
   "system.error.public_not_enabled": "Direct public HTTPS is not enabled on this installation.",
+  "system.error.reconcile_required": "An unfinished change was abandoned, so Caddy may still hold what it left. Changes are paused: run a recheck to load the stored routes.",
   "system.error.restore_failed": "The previous routes could not be confirmed. Changes are paused: restart the server.",
   "system.error.route_duplicate": "A route with this access, host name and path exists already.",
   "system.error.route_id_invalid": "The route is not valid.",

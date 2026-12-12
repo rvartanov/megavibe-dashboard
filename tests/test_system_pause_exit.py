@@ -4,6 +4,8 @@ only."""
 
 from __future__ import annotations
 
+import fcntl
+import os
 import sqlite3
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -21,7 +23,7 @@ from mvd.app import build_core, create_app
 from mvd.core.context import Core
 from mvd.core.storage import Schema, Store
 from mvd.system import model
-from mvd.system.errors import StateError, SystemProblem
+from mvd.system.errors import RuntimeFailure, StateError, SystemProblem
 from mvd.system.model import Change, State
 from mvd.system.service import Service
 from mvd.system.store import SCHEMA, Ledger
@@ -334,6 +336,113 @@ def test_abandon_does_not_lift_a_pause_on_its_own(world: World) -> None:
     done = w.service.abandon_as_operator(intent)
     assert done["paused"] == "edge_conflict"
     assert w.service.recheck()["paused"] is None  # the recheck compares, loads and lifts
+
+
+def public_candidate(w: World) -> int:
+    """A crash after Caddy loaded a direct public route and before the commit: no stored
+    route, no pause, a pending intent, the candidate live in Caddy."""
+    w.ledger.commit(State(1, (local_route(),)), "import")
+    public = model.parse_route(
+        {"domain": "pub.example-site.org", "port": 8090, "access": "public"}, "d" * 32
+    )
+    w.runtime.loaded.append(w.runtime.config(State(2, (local_route(), public))))
+    assert w.paused is None
+    return unfinished(w, [], [])
+
+
+def test_abandon_with_no_pause_requires_a_reconcile_that_reloads_caddy(world: World) -> None:
+    w = world
+    intent = public_candidate(w)
+    candidate = w.runtime.loaded[-1]
+    done = abandon(w, exact_grant(w.core, "system.intent.abandon"), intent)
+    assert done.status_code == 200, done.json()
+    assert done.json()["paused"] == "reconcile_required"
+    assert w.paused == "reconcile_required"
+    assert w.runtime.loaded == [candidate]  # abandon touches nothing
+    assert "pub.example-site.org" in str(w.runtime.loaded[-1])
+    with pytest.raises(StateError) as frozen:
+        w.service.plan(removal(LOCAL_ID), 1)
+    assert frozen.value.code == "reconcile_required"
+    assert w.service.recheck() == {"paused": None, "readable": True}
+    assert "pub.example-site.org" not in str(w.runtime.loaded[-1])  # only the stored config
+    assert w.runtime.loaded[-1] == w.runtime.config(w.ledger.current())
+    assert w.paused is None
+
+
+def test_the_reconcile_pause_stays_while_caddy_cannot_be_loaded(world: World) -> None:
+    w = world
+    intent = public_candidate(w)
+    w.service.abandon_as_operator(intent)
+    w.runtime.always_fail_after = 0
+    with pytest.raises(RuntimeFailure):
+        w.service.recheck()
+    assert w.paused == "reconcile_required"
+    assert "pub.example-site.org" in str(w.runtime.loaded[-1])
+    w.runtime.always_fail_after = None
+    assert w.service.recheck()["paused"] is None
+
+
+def test_a_stricter_pause_is_kept_and_the_recheck_still_reloads(world: World) -> None:
+    w = world
+    intent = public_candidate(w)
+    w.ledger.set_frozen("restore_failed")
+    w.service.abandon_as_operator(intent)
+    assert w.paused == "restore_failed"
+    assert w.service.recheck()["paused"] is None
+    assert "pub.example-site.org" not in str(w.runtime.loaded[-1])
+
+
+def test_an_interrupt_during_the_recheck_leaves_the_pause_and_the_started_entry(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    w = world
+    w.service.abandon_as_operator(public_candidate(w))
+    lift = Ledger.set_frozen
+
+    def interrupted(self: Ledger, reason: str | None) -> None:
+        if reason is None:
+            raise KeyboardInterrupt
+        lift(self, reason)
+
+    monkeypatch.setattr(Ledger, "set_frozen", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        w.service.recheck_as_operator()
+    assert "pub.example-site.org" not in str(w.runtime.loaded[-1])  # Caddy was loaded ...
+    assert w.paused == "reconcile_required"  # ... the pause was not lifted
+    rechecks = [e for e in w.audit() if e[1] == "system.route.recheck"]
+    assert [(e[2], "started" in e[3]) for e in rechecks] == [("ok", True)]
+
+
+def test_the_api_recheck_audits_a_started_entry_before_the_result(world: World) -> None:
+    w = world
+    assert w.client.post("/api/system/recheck", headers=operator(w.core)).status_code == 200
+    rechecks = [e for e in w.audit() if e[1] == "system.route.recheck"]
+    assert ["started" in e[3] for e in rechecks] == [True, False]
+
+
+def test_abandon_waits_for_the_apply_lock_and_changes_nothing(world: World) -> None:
+    w = world
+    intent = public_candidate(w)
+    holder = world_lock(w)
+    try:
+        with pytest.raises(StateError) as busy:
+            w.service.abandon_as_operator(intent)
+        assert busy.value.code == "busy"
+    finally:
+        os.close(holder)
+    assert [i.id for i in w.ledger.pending_intents()] == [intent]
+    assert w.paused is None
+    assert not any(e[1] == "system.intent.abandon" for e in w.audit())
+
+
+def world_lock(w: World) -> int:
+    """Hold the apply lock of the machine, as another process would."""
+    with w.service.lock():
+        pass
+    (path,) = list(w.service.directory.glob("system.lock"))
+    fd = os.open(path, os.O_RDWR)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    return fd
 
 
 def test_only_a_pending_intent_can_be_abandoned(world: World) -> None:

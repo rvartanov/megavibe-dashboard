@@ -217,6 +217,8 @@ def router(
     @api.post("/recheck")
     def recheck(who: CallerDep) -> dict[str, Any]:
         _need(core, who, actions.ROUTE_RECHECK)
+        # Audited before anything outside changes (the same two steps as an apply).
+        perform(core, who, actions.ROUTE_RECHECK, lambda: None, detail="started")
         with _errors():
             try:
                 done = service().recheck()

@@ -53,6 +53,7 @@ MESSAGES = {
     "edge_conflict": "A Tailscale entry on a port of MVD is not MVD's own. Nothing is touched.",
     "apply_failed": "The change was not applied; the previous configuration was restored.",
     "unfinished_change": "An earlier change was not finished and not undone. Changes are paused.",
+    "reconcile_required": "An unfinished change was abandoned. Changes are paused until a recheck.",
     "intent_not_pending": "This unfinished change does not exist or is no longer pending.",
     "acknowledge_abandon": "Confirm first that you take over what the change left behind.",
     "restore_failed": "The previous configuration could not be confirmed. Changes are paused.",
