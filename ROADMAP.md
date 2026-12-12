@@ -1,9 +1,13 @@
 # Roadmap / Fasering
 
-The phases, their gates and the risks are in [docs/design/07-migration-roadmap.md](docs/design/07-migration-roadmap.md). A phase is done when its gate passes. No changes to any running estate are implied by this roadmap.
+MVD is built domain by domain, in the order of [ADR 0001](docs/adr/0001-mvd-monorepo.md):
+skeleton, core sign-in and permissions, monitoring, system, then security, communication and
+docs. A service moves into MVD only when it passes the migration gate in that ADR. No changes to
+any running service are implied by this roadmap. The earlier LED phases are kept in
+[docs/history/led](docs/history/led/README.md).
 
-De fasen, hun toetsen en de risico's staan in [docs/design/07-migration-roadmap.md](docs/design/07-migration-roadmap.md); een Nederlandse samenvatting staat in [docs/ONTWERP.nl.md](docs/ONTWERP.nl.md). Een fase is klaar als de toets slaagt. Deze fasering wijzigt niets aan een draaiend estate.
-
-How phase 1 is built: [docs/plan/phase-1.md](docs/plan/phase-1.md).
-
-Hoe fase 1 gebouwd wordt: [docs/plan/phase-1.md](docs/plan/phase-1.md).
+MVD wordt domein voor domein gebouwd, in de volgorde van
+[ADR 0001](docs/adr/0001-mvd-monorepo.nl.md): skelet, core-aanmelding en rechten, bewaking,
+systeem, daarna beveiliging, communicatie en documentatie. Een dienst gaat pas over naar MVD als
+hij de migratiepoort uit die ADR haalt. Deze fasering wijzigt niets aan een draaiende dienst. De
+eerdere LED-fasen staan in [docs/history/led](docs/history/led/README.md).

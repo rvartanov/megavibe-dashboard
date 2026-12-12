@@ -2,7 +2,7 @@
 
 The MegaVibe Dashboard is one app in one repository. Read
 [ADR 0001](docs/adr/0001-mvd-monorepo.md) before any work; it wins over the older LED design
-pages in `docs/design/` where they differ.
+pages in `docs/history/led/` where they differ.
 
 ## The repository will become public
 
