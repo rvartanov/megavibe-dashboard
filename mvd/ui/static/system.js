@@ -7,6 +7,7 @@ const ACTION = {
   preview: "system.route.preview",
   publish: "system.route.publish",
   rollback: "system.route.rollback",
+  recheck: "system.route.recheck",
   apply: "system.route.apply",
   manageDomains: "system.domain.manage",
   readDomains: "system.domain.read",
@@ -174,6 +175,7 @@ async function load(ctx, message = "") {
     edit: configured && !status.last_apply.frozen && has(ACTION.preview) && (has(ACTION.apply) || has(ACTION.publish)),
     publish: has(ACTION.publish),
     rollback: configured && !status.last_apply.frozen && has(ACTION.preview) && has(ACTION.rollback),
+    recheck: configured && status.last_apply.frozen && has(ACTION.recheck),
     tailscale: status.capabilities.tailscale,
     publicPorts: status.capabilities.public,
     manageDomains: has(ACTION.manageDomains),
@@ -189,6 +191,7 @@ async function load(ctx, message = "") {
   main.innerHTML = `<h1>${esc(t("domain.system"))}</h1><p>${esc(t("system.intro"))}</p>
     ${banner(ctx, status)}
     <p id="system-message" role="status">${esc(message)}</p>
+    ${can.recheck ? `<p class="mvd-form-actions"><button class="ds-btn" type="button" id="system-recheck">${esc(t("system.recheck.button"))}</button></p>` : ""}
     <h2>${esc(t("system.routes.title"))}</h2>
     ${routes.routes.length ? `<ul class="mvd-routes" aria-label="${esc(t("system.routes.title"))}">${routes.routes.map((r) => routeRow(ctx, r, can.edit)).join("")}</ul>` : `<p>${esc(t("system.routes.none"))}</p>`}
     <p class="mvd-form-actions">
@@ -204,6 +207,16 @@ async function load(ctx, message = "") {
   const page = { ctx, can, revision: routes.revision, routes: routes.routes };
   if (can.edit) bindEditor(page);
   ctx.main.querySelector("#system-rollback")?.addEventListener("click", () => review(page, { action: "rollback" }, "/api/system/routes/rollback"));
+  ctx.main.querySelector("#system-recheck")?.addEventListener("click", async () => {
+    try {
+      await ctx.json("/api/system/recheck", { method: "POST", body: "{}" });
+    } catch (error) {
+      if (error.signin) return location.reload();
+      ctx.main.querySelector("#system-message").textContent = errorText(ctx, error);
+      return null;
+    }
+    return load(ctx, ctx.t("system.recheck.done"));
+  });
   bindDomains(page);
 }
 

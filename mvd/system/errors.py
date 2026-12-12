@@ -33,7 +33,7 @@ MESSAGES = {
     "settings_invalid": "A system setting is not valid (a port, or a path to a program).",
     "not_configured": "No Caddy runtime is configured: the stored routes can only be read.",
     "runtime_down": "The managed Caddy does not answer.",
-    "frozen": "A change could not be confirmed. Changes are paused until the runtime is restarted.",
+    "frozen": "A change could not be confirmed. Changes are paused until the state is checked.",
     "stale": "The routes changed meanwhile. Reload and try again.",
     "plan_changed": "The reviewed change is out of date. Review the change again.",
     "nothing_changed": "Nothing changes.",
@@ -53,6 +53,8 @@ MESSAGES = {
     "edge_conflict": "A Tailscale entry on a port of MVD is not MVD's own. Nothing is touched.",
     "apply_failed": "The change was not applied; the previous configuration was restored.",
     "unfinished_change": "An earlier change was not finished and not undone. Changes are paused.",
+    "intent_not_pending": "This unfinished change does not exist or is no longer pending.",
+    "acknowledge_abandon": "Confirm first that you take over what the change left behind.",
     "restore_failed": "The previous configuration could not be confirmed. Changes are paused.",
 }
 

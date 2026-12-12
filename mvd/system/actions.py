@@ -1,9 +1,10 @@
 """The actions of the system domain and the role templates over them.
 
-``system.route.publish`` is the one ``risky`` action: any change that makes a route public
-(access ``funnel`` or ``public``), through apply or through rollback. Core grants it only by its
-exact name, so no role template, no ``system.*`` and no ``*`` ever hands it out. Everything
-else stays inside the machine or the tailnet.
+``system.route.publish`` is a ``risky`` action: any change that makes a route public
+(access ``funnel`` or ``public``), through apply or through rollback. ``system.intent.abandon``
+is the other: it gives up an unfinished change without undoing it. Core grants a risky action
+only by its exact name, so no role template, no ``system.*`` and no ``*`` ever hands it out.
+Everything else stays inside the machine or the tailnet.
 """
 
 from __future__ import annotations
@@ -16,6 +17,8 @@ ROUTE_PREVIEW = "system.route.preview"
 ROUTE_APPLY = "system.route.apply"
 ROUTE_PUBLISH = "system.route.publish"
 ROUTE_ROLLBACK = "system.route.rollback"
+ROUTE_RECHECK = "system.route.recheck"
+INTENT_ABANDON = "system.intent.abandon"
 DOMAIN_READ = "system.domain.read"
 DOMAIN_MANAGE = "system.domain.manage"
 CERTIFICATE_READ = "system.certificate.read"
@@ -26,6 +29,8 @@ ACTIONS = (
     Action(ROUTE_APPLY, Risk.WRITE, "action.system.route.apply"),
     Action(ROUTE_PUBLISH, Risk.RISKY, "action.system.route.publish"),
     Action(ROUTE_ROLLBACK, Risk.WRITE, "action.system.route.rollback"),
+    Action(ROUTE_RECHECK, Risk.WRITE, "action.system.route.recheck"),
+    Action(INTENT_ABANDON, Risk.RISKY, "action.system.intent.abandon"),
     Action(DOMAIN_READ, Risk.READ, "action.system.domain.read"),
     Action(DOMAIN_MANAGE, Risk.WRITE, "action.system.domain.manage"),
     Action(CERTIFICATE_READ, Risk.READ, "action.system.certificate.read"),
@@ -38,6 +43,6 @@ ROLES = (
     RoleTemplate(
         "system-operator",
         "role.system_operator",
-        (*READ_ACTIONS, ROUTE_PREVIEW, ROUTE_APPLY, ROUTE_ROLLBACK, DOMAIN_MANAGE),
+        (*READ_ACTIONS, ROUTE_PREVIEW, ROUTE_APPLY, ROUTE_ROLLBACK, ROUTE_RECHECK, DOMAIN_MANAGE),
     ),
 )

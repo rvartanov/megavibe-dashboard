@@ -2,7 +2,7 @@
 
 Subcommands: ``mvd --version``, ``mvd init``, ``mvd serve`` and
 ``mvd link``, ``mvd audit verify <path>``, ``mvd monitoring validate|run|status|record`` and
-``mvd system routes|preview|apply|rollback``.
+``mvd system routes|preview|apply|rollback|status|recheck|abandon``.
 Messages come from the i18n catalogues; the language follows ``MVD_LANG``,
 then ``LC_ALL``, ``LC_MESSAGES`` and ``LANG``.
 """
@@ -186,6 +186,19 @@ def _system_parsers(commands: Any, t: Callable[[str], str]) -> None:
         "--confirm-public", action="store_true", help=t("cli.help.system_confirm")
     )
     rollback.set_defaults(func=_system_rollback)
+    status = sub.add_parser("status", help=t("cli.help.system_status"))
+    common(status)
+    status.set_defaults(func=_system_status)
+    recheck = sub.add_parser("recheck", help=t("cli.help.system_recheck"))
+    common(recheck)
+    recheck.set_defaults(func=_system_recheck)
+    abandon = sub.add_parser("abandon", help=t("cli.help.system_abandon"))
+    common(abandon)
+    abandon.add_argument("intent", type=int, metavar="INTENT_ID", help=t("cli.help.system_intent"))
+    abandon.add_argument(
+        "--confirm", action="store_true", help=t("cli.help.system_abandon_confirm")
+    )
+    abandon.set_defaults(func=_system_abandon)
 
 
 def _system_change(args: argparse.Namespace) -> Any:
@@ -304,6 +317,60 @@ def _system_rollback(args: argparse.Namespace, lang: str) -> int:
 
     def work(service: Any) -> int:
         _print_plan(service.plan(system_rollback(), service.revision()).to_json(), lang)
+        return EXIT_OK
+
+    return _system_with(args, lang, work)
+
+
+def _system_status(args: argparse.Namespace, lang: str) -> int:
+    def work(service: Any) -> int:
+        def t(key: str, **params: object) -> str:
+            return i18n.translate(key, lang, **params)
+
+        report = service.status()
+        print(
+            t(
+                "cli.system.status.line",
+                runtime=t(f"system.runtime.{report['runtime']}"),
+                revision=report["revision"],
+                routes=report["routes"],
+            )
+        )
+        paused = report["paused"]
+        print(t("cli.system.status.paused", reason=paused) if paused else t("cli.system.status.ok"))
+        for item in report["pending"]:
+            print(
+                t(
+                    "cli.system.status.intent",
+                    id=item["id"],
+                    summary=item["summary"],
+                    added=",".join(map(str, item["added_ports"])) or "-",
+                    removed=",".join(map(str, item["removed_ports"])) or "-",
+                )
+            )
+        return EXIT_OK
+
+    return _system_with(args, lang, work)
+
+
+def _system_recheck(args: argparse.Namespace, lang: str) -> int:
+    def work(service: Any) -> int:
+        done = service.recheck_as_operator()
+        key = "cli.system.recheck.paused" if done["paused"] else "cli.system.recheck.ok"
+        print(i18n.translate(key, lang, reason=done["paused"]))
+        return EXIT_OK
+
+    return _system_with(args, lang, work)
+
+
+def _system_abandon(args: argparse.Namespace, lang: str) -> int:
+    def work(service: Any) -> int:
+        if not args.confirm:
+            print(i18n.translate("cli.system.abandon.confirm", lang), file=sys.stderr)
+            return EXIT_UNREADABLE
+        done = service.abandon_as_operator(args.intent)
+        key = "cli.system.abandon.paused" if done["paused"] else "cli.system.abandon.ok"
+        print(i18n.translate(key, lang, id=done["id"], reason=done["paused"]))
         return EXIT_OK
 
     return _system_with(args, lang, work)

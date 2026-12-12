@@ -2,6 +2,9 @@
 
 ## Unreleased / Niet uitgebracht
 
+- System: `mvd system recheck` (API `POST /api/system/recheck`, action `system.route.recheck`, a button on the page) compares Tailscale with the routes again and lifts a pause without a restart; while paused for `edge_mismatch` a change that only removes Tailscale routes is allowed (a foreign or missing entry is left alone); `mvd system abandon` (API `POST /api/system/intents/{id}/abandon`, risky action `system.intent.abandon`, new intent status `abandoned`, migration 3) gives up an unfinished change without touching Tailscale or Caddy; `mvd system status` lists pending changes with their ports.
+- Systeem: `mvd system recheck` (API `POST /api/system/recheck`, actie `system.route.recheck`, een knop op de pagina) vergelijkt Tailscale opnieuw met de routes en heft een pauze op zonder herstart; bij een pauze om `edge_mismatch` mag een wijziging die alleen Tailscale-routes weghaalt (een vreemde of ontbrekende ingang blijft ongemoeid); `mvd system abandon` (API `POST /api/system/intents/{id}/abandon`, risicovolle actie `system.intent.abandon`, nieuwe intentiestatus `abandoned`, migratie 3) geeft een onafgemaakte wijziging op zonder Tailscale of Caddy aan te raken; `mvd system status` toont openstaande wijzigingen met hun poorten.
+
 - System: the confirmation for a public change now says it changes what the public can reach (also when a public path is removed); docs on which Tailscale entries count as orphans.
 - Systeem: de bevestiging bij een publieke wijziging zegt nu dat die verandert wat publiek bereikbaar is (ook bij het weghalen van een publiek pad); docs over welke Tailscale-items als wees tellen.
 
