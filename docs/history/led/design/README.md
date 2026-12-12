@@ -1,4 +1,4 @@
-> Superseded in part by [ADR 0001](../adr/0001-mvd-monorepo.md) (11-12-2026): LED is now the MegaVibe Dashboard, one monorepo and one app. These pages remain background; the ADR wins where they differ.
+> Superseded in part by [ADR 0001](../../../adr/0001-mvd-monorepo.md) (11-12-2026): LED is now the MegaVibe Dashboard, one monorepo and one app. These pages remain background; the ADR wins where they differ.
 
 # LED design: one estate, one front door
 
