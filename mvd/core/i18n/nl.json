@@ -272,6 +272,7 @@
   "system.error.domain_in_use": "Een route gebruikt dit domein nog.",
   "system.error.domain_mode_invalid": "Zeg of het domein al geregistreerd is.",
   "system.error.domain_unknown": "Dit domein staat niet in de lijst.",
+  "system.error.edge_conflict": "Een Tailscale-ingang op een poort die MVD gebruikte is niet van MVD zelf en is dus met rust gelaten. Wijzigen staat stil: controleer Tailscale en herstart de server.",
   "system.error.edge_port_invalid": "De Tailscale-poort is niet toegestaan. Gebruik een poort van 1024 tot 45535.",
   "system.error.edge_port_not_allowed": "Alleen een route op je privénetwerk of publiek via Tailscale heeft een Tailscale-poort.",
   "system.error.edge_port_taken": "Een andere route gebruikt deze Tailscale-poort.",

@@ -497,13 +497,31 @@ def test_orphans_are_entries_of_the_shape_of_ours_that_no_route_accounts_for() -
     assert stub.orphans(funnel_state()) == []
 
 
-def test_discard_switches_off_whatever_is_on_the_port_and_confirms() -> None:
+def test_discard_switches_off_only_an_entry_that_is_provably_ours() -> None:
     mapping = model.ingress(funnel_state().routes)[0]
-    stub = TailscaleStub(entry(8443, True, backend=1234))
+    stub = TailscaleStub(entry(8443, True))
     stub.discard(mapping)
     assert stub.calls == [["funnel", "--https=8443", "off"]]
     stub.discard(mapping)  # nothing left: no second call
     assert len(stub.calls) == 1
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        entry(8443, True, backend=1234),  # another service on this port
+        entry(8443, False),  # the right target, but not public: not the planned entry
+    ],
+)
+def test_discard_leaves_anything_else_on_the_port_untouched(other: dict[str, Any]) -> None:
+    mapping = model.ingress(funnel_state().routes)[0]
+    stub = TailscaleStub(other)
+    before = stub.snapshot()
+    with pytest.raises(RuntimeFailure) as problem:
+        stub.discard(mapping)
+    assert problem.value.code == "edge_conflict"
+    assert stub.calls == []
+    assert stub.snapshot() == before
 
 
 def test_the_admin_socket_wants_the_loopback_host_and_a_load_may_take_longer(

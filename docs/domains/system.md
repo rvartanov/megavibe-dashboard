@@ -55,15 +55,28 @@ claims the place for DNS and the agent on each machine; those come later.
   names, and a journal of the Tailscale entries it switched off or may have made, saved before
   each change) and writes an audit entry with the detail `started`, in one transaction. The
   intent is closed (`done`) in the same transaction as the new routes and their audit entry; a
-  failure that was undone closes it as `aborted`. If the process dies in between, the intent
-  stays `pending`. The next apply, and the start of `mvd serve`, undo it first, under the same
-  lock: the stored routes are the truth, so the Tailscale entries the intent made are switched
-  off (unless the stored routes want exactly that entry), the ones it switched off are made
-  again when the stored routes still want them, and Caddy gets the stored routes. The intent
-  becomes `recovered` and is audited by the actor `system:recovery`. If that fails, changes
-  are paused with `unfinished_change` and every apply is refused until a retry works. A crash
-  in the few milliseconds between the journal write and a foreign process taking the same
-  Tailscale port is not told apart from our own entry; the port is then switched off.
+  failure that was undone *and confirmed* closes it as `aborted`; an interrupted or failed undo
+  never closes it. If the process dies in between, the intent stays `pending`. The next apply,
+  and the start of `mvd serve`, recover first, under the same lock, in three phases:
+  (a) switch off the Tailscale entries the intent made, (b) put the stored routes back in
+  Caddy and confirm it (the start or adoption of Caddy at `mvd serve`), and only then
+  (c) switch on again the entries the intent had switched off. A phase that fails stops the
+  ones after it, so a stored public entry never comes back while Caddy may still hold a
+  changed upstream of the unfinished change. The stored routes are the truth: an entry they
+  want exactly is never switched off. The intent becomes `recovered` together with its audit
+  entry (actor `system:recovery`). Every attempt is audited: `recovery started` with the intent
+  ids before the first external change, then `recovered` (ok), or `failed` with the intent,
+  the phase (`a`, `b`, `c`) and the reason. If recovery fails, changes are paused with
+  `unfinished_change`, every apply is refused until a retry works, and the intent stays pending.
+- **Ownership of Tailscale entries.** MVD removes an entry only when it is provably its own:
+  the handler is exactly the proxy target MVD pairs with that port (`http://127.0.0.1:<port +
+  20000>`) and the Funnel flag matches the access type that was planned. A journal that names a
+  port is not proof (the port is recorded before it is checked to be free), so this holds for
+  the undo of an apply and for recovery alike. An entry that is anything else (another
+  service, a repurposed port, an ambiguous shape) is left untouched, also when it sits where
+  recovery wants to restore an entry: the intent stays pending, changes are paused with
+  `edge_conflict` and the conflict is audited with the intent id. A foreign entry that has
+  exactly MVD's shape cannot be told apart from MVD's own.
 - **Domains.** A list for your own overview (`existing`, or `new` = still to register). MVD does
   not buy domains, contact a registry or change DNS, and it refuses to remove a domain that a
   route uses.
@@ -105,7 +118,9 @@ the decision to pause and starting or loading Caddy) runs under the lock of the 
 change that commits meanwhile is never overwritten by routes read before it. When the lock is
 not free within 30 seconds the start does nothing and reports `busy` (the server still comes up
 and the domain reports `down`; restart it): loading possibly outdated routes would be worse. A
-pause is lifted only after Caddy has started with the routes.
+pause is lifted only after Caddy has started with the routes. When an unfinished change
+is recovered at start, Caddy is started (or adopted) with the stored routes between the
+removal of the entries the change made and the restoring of the ones it removed.
 
 At start, Tailscale is compared with the stored routes. An entry that differs from a stored
 route pauses changes (`edge_mismatch`) and Caddy starts with the routes that do not use

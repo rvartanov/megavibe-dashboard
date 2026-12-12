@@ -50,6 +50,7 @@ MESSAGES = {
     "tailscale_drift": "A Tailscale entry was changed outside MVD. Nothing is overwritten.",
     "tailscale_port_used": "Tailscale already uses the chosen port. It is not taken over.",
     "tailscale_unconfirmed": "The Tailscale entry could not be confirmed.",
+    "edge_conflict": "A Tailscale entry on a port of MVD is not MVD's own. Nothing is touched.",
     "apply_failed": "The change was not applied; the previous configuration was restored.",
     "unfinished_change": "An earlier change was not finished and not undone. Changes are paused.",
     "restore_failed": "The previous configuration could not be confirmed. Changes are paused.",

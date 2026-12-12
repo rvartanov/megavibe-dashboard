@@ -8,6 +8,7 @@ changes and removes entries that it owns on dedicated ports (exact mapping of th
 from __future__ import annotations
 
 import json
+import logging
 import re
 import shutil
 import subprocess
@@ -16,6 +17,8 @@ from typing import Any, Protocol
 
 from mvd.system import model
 from mvd.system.errors import RuntimeFailure
+
+log = logging.getLogger(__name__)
 
 TIMEOUT = 12
 MAX_OUTPUT = 1_000_000
@@ -199,6 +202,13 @@ class Edge:
                 raise RuntimeFailure("tailscale_port_used")
             self.run([mode, "--bg", flag, target(mapping)])
             if not owned(self.snapshot(), mapping):
+                # The port was free just before this call, so what is there came from it:
+                # take it back (when that fails, the undo finds a foreign-looking entry and
+                # pauses changes instead of guessing).
+                try:
+                    self.run([mode, flag, "off"])
+                except RuntimeFailure:
+                    log.error("an unconfirmed Tailscale entry could not be switched off")
                 raise RuntimeFailure("tailscale_unconfirmed")
         else:
             if not seen:
@@ -210,18 +220,20 @@ class Edge:
                 raise RuntimeFailure("tailscale_unconfirmed")
 
     def discard(self, mapping: dict[str, Any]) -> None:
-        """Switch off the entry on this port, whatever it holds (undo of a change this call made).
+        """Switch off the entry of this mapping, but only when it is provably MVD's own.
 
-        Only for a port that :meth:`change` found free just before it ran ``serve --bg``: what
-        is there now was put there by that call, even when it could not be confirmed.
+        Provably ours: the handler is exactly the proxy target MVD pairs with this port and
+        the Funnel flag matches the access type. An entry on that port that is anything else
+        (foreign, ambiguous, a port that was repurposed) is never touched: the call raises
+        ``edge_conflict``. A port with no entry is already as wanted. A journal that names a
+        port is not proof of ownership: MVD records a port before it checks that it is free.
         """
-        mode = "funnel" if mapping["access"] == model.FUNNEL else "serve"
-        port = mapping["edge_port"]
-        if port not in ports(self.snapshot()):
+        doc = self.snapshot()
+        if mapping["edge_port"] not in ports(doc):
             return
-        self.run([mode, f"--https={port}", "off"])
-        if port in ports(self.snapshot()):
-            raise RuntimeFailure("tailscale_unconfirmed")
+        if not owned(doc, mapping):
+            raise RuntimeFailure("edge_conflict")
+        self.change(mapping, False)  # checks again and confirms the entry is gone
 
     def orphans(self, state: model.State) -> list[int]:
         """Tailscale ports with an entry of MVD's shape that no stored route accounts for."""

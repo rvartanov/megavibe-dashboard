@@ -322,10 +322,10 @@ def test_a_recovery_that_fails_without_any_other_sign_pauses_as_unfinished(
 ) -> None:
     Ledger(core.store).begin_intent("operator:cli", 1, "revision=0>1")
 
-    def broken(self: Service, intents: Any) -> None:
+    def broken(self: Service, intents: Any, step: Any) -> None:
         raise OSError("tailscale")
 
-    monkeypatch.setattr(Service, "_undo_intents", broken)
+    monkeypatch.setattr(Service, "_remove_candidates", broken)
     service = Service(core, stand_in(tmp_path, TailscaleStub()))
     handle = service.start_runtime()
     try:
@@ -411,3 +411,404 @@ def test_any_error_from_the_undo_freezes(core: Core, error: Exception) -> None:
     assert problem.value.code == "restore_failed"
     assert Ledger(core.store).status().frozen_reason == "restore_failed"
     assert len(Ledger(core.store).pending_intents()) == 1  # the next start retries the undo
+
+
+# -- recovery order, ownership, interrupts and crashes between recovery steps --------------------
+
+PRIVATE_PORT = 9777  # the upstream the new (tailnet-only) version of the route points to
+LOCAL = Change("save_route", {"domain": "app.example.test", "port": 8080, "access": "local_http"})
+
+
+class Watch:
+    """Counts the external calls (Tailscale ``run`` and Caddy ``load``), can die at one of them
+    and notes whether a funnel entry is ever live while Caddy holds the private upstream."""
+
+    def __init__(self, stub: TailscaleStub, runtime: FakeRuntime) -> None:
+        self.stub, self.runtime = stub, runtime
+        self.events: list[str] = []
+        self.die_at: int | None = None
+        self.count = 0
+        self.exposed: list[str] = []
+        self.arm = False
+        run, load = stub.run, runtime.load
+
+        def spy_run(args: list[str]) -> bytes:
+            self.tick("before")
+            out = run(args)
+            self.events.append("off" if args[-1] == "off" else "on")
+            self.check()
+            self.tick("after")
+            return out
+
+        def spy_load(doc: dict[str, Any]) -> None:
+            self.tick("before")
+            load(doc)
+            self.events.append("load")
+            self.check()
+            self.tick("after")
+
+        stub.run = spy_run  # type: ignore[method-assign]
+        runtime.load = spy_load  # type: ignore[method-assign]
+
+    def tick(self, _: str) -> None:
+        if not self.arm:
+            return
+        if self.die_at == self.count:
+            self.count += 1
+            raise Crash
+        self.count += 1
+
+    def check(self) -> None:
+        funnel_live = any(self.stub.doc["AllowFunnel"].values())
+        last = str(self.runtime.loaded[-1]) if self.runtime.loaded else ""
+        if funnel_live and str(PRIVATE_PORT) in last:
+            self.exposed.append("funnel entry live while Caddy has the private upstream")
+
+
+def switch_to_private(core: Core, stub: TailscaleStub, runtime: FakeRuntime) -> Watch:
+    """A funnel route is stored and live; an apply makes it tailnet-only with a new upstream,
+    Caddy loads it, and the process dies before the tailnet entry and the commit."""
+    stored = model.parse_route(funnel(), "c" * 32)
+    Ledger(core.store).commit(State(1, (stored,)), "import")
+    stub.put(entry(8443, True))
+    runtime.loaded.append(runtime.config(State(1, (stored,))))
+    watch = Watch(stub, runtime)
+    service = Service(core, settings_for(stub, runtime))
+    edge = service._edge()
+    change = edge.change
+
+    def die_on_add(mapping: dict[str, Any], on: bool) -> None:
+        if on:
+            raise Crash
+        change(mapping, on)
+
+    edge.change = die_on_add  # type: ignore[method-assign]
+
+    def die(*_: object) -> None:
+        raise Crash
+
+    service._undo_or_freeze = die  # type: ignore[method-assign, assignment]
+    private = Change(
+        "save_route",
+        funnel(id="c" * 32, access="tailnet", port=PRIVATE_PORT, edge_port=8443),
+    )
+    with pytest.raises(Crash):
+        service.apply_as_operator(private, acknowledge=False)
+    del edge.change
+    assert not stub.doc["TCP"]  # the funnel entry is off, Caddy has the candidate
+    assert str(PRIVATE_PORT) in str(runtime.loaded[-1])
+    return watch
+
+
+def reconcile(core: Core, stub: TailscaleStub, runtime: FakeRuntime) -> None:
+    service = Service(core, settings_for(stub, runtime))
+    with service.lock():
+        service._reconcile_pending()
+
+
+def recovery_entries(core: Core) -> list[str]:
+    return [e.target for e in core.audit.entries() if e.actor == RECOVERY_ACTOR]
+
+
+def test_recovery_restores_caddy_before_the_funnel_entry_comes_back(core: Core) -> None:
+    stub, runtime = TailscaleStub(), FakeRuntime()
+    watch = switch_to_private(core, stub, runtime)
+    watch.arm = True
+    watch.events.clear()
+    reconcile(core, stub, runtime)
+    assert watch.events == ["load", "on"]  # Caddy first, then the stored entry
+    assert watch.exposed == []
+    assert any(stub.doc["AllowFunnel"].values())
+    assert str(PRIVATE_PORT) not in str(runtime.loaded[-1])
+    assert Ledger(core.store).pending_intents() == []
+
+
+def test_when_caddy_cannot_be_restored_the_funnel_entry_stays_off(core: Core) -> None:
+    stub, runtime = TailscaleStub(), FakeRuntime()
+    watch = switch_to_private(core, stub, runtime)
+    watch.arm = True
+    runtime.always_fail_after = runtime.calls
+    with pytest.raises(StateError) as problem:
+        reconcile(core, stub, runtime)
+    assert problem.value.code == "unfinished_change"
+    assert stub.doc["TCP"] == {}  # never re-enabled while Caddy holds the candidate
+    assert watch.exposed == []
+    assert len(Ledger(core.store).pending_intents()) == 1
+    assert Ledger(core.store).status().frozen_reason == "unfinished_change"
+    assert "failed phase=b" in recovery_entries(core)[-1]
+    runtime.always_fail_after = None
+    reconcile(core, stub, runtime)
+    assert any(stub.doc["AllowFunnel"].values())
+    assert Ledger(core.store).status().frozen_reason is None
+
+
+@pytest.mark.parametrize("die_at", range(4))
+def test_a_crash_between_recovery_steps_never_exposes_the_private_upstream(
+    core: Core, die_at: int
+) -> None:
+    stub, runtime = TailscaleStub(), FakeRuntime()
+    watch = switch_to_private(core, stub, runtime)
+    watch.arm, watch.die_at = True, die_at  # events: before/after the load, before/after the on
+    with pytest.raises(Crash):
+        reconcile(core, stub, runtime)
+    assert len(Ledger(core.store).pending_intents()) == 1  # a crash never closes the intent
+    started = [t for t in recovery_entries(core) if "started" in t]
+    assert len(started) == 1
+    assert "intents=1" in started[0]
+    watch.die_at = None
+    reconcile(core, stub, runtime)  # a fresh service finishes the job
+    assert watch.exposed == []
+    assert Ledger(core.store).pending_intents() == []
+    assert any(stub.doc["AllowFunnel"].values())
+    assert str(PRIVATE_PORT) not in str(runtime.loaded[-1])
+    assert "recovered" in recovery_entries(core)[-1]
+    assert len([t for t in recovery_entries(core) if "started" in t]) == 2
+    assert Ledger(core.store).status().frozen_reason in (None, "unfinished_change")
+
+
+def crashed_apply_with_public_entry(core: Core, stub: TailscaleStub, runtime: FakeRuntime) -> Watch:
+    watch = Watch(stub, runtime)
+    crash_during_apply(core, stub, runtime)
+    assert "8443" in stub.doc["TCP"]
+    return watch
+
+
+@pytest.mark.parametrize("die_at", range(4))
+def test_a_crash_between_recovery_steps_switches_off_before_it_restores_caddy(
+    core: Core, die_at: int
+) -> None:
+    stub, runtime = TailscaleStub(), FakeRuntime()
+    watch = crashed_apply_with_public_entry(core, stub, runtime)
+    watch.events.clear()
+    watch.arm, watch.die_at = True, die_at  # events: before/after the off, before/after the load
+    with pytest.raises(Crash):
+        reconcile(core, stub, runtime)
+    assert len(Ledger(core.store).pending_intents()) == 1
+    watch.die_at = None
+    reconcile(core, stub, runtime)
+    assert watch.events.index("off") < watch.events.index("load")
+    assert stub.doc["TCP"] == {}
+    assert "9520" not in str(runtime.loaded[-1])
+    assert Ledger(core.store).pending_intents() == []
+    assert "recovered" in recovery_entries(core)[-1]
+
+
+def test_a_recovery_is_audited_before_the_first_change_and_after_a_failure(core: Core) -> None:
+    stub, runtime = TailscaleStub(), FakeRuntime()
+    crash_during_apply(core, stub, runtime)
+    first: list[list[str]] = []
+    stuck_off(stub)
+    refused = stub.run
+
+    def spy(args: list[str]) -> bytes:
+        first.append(recovery_entries(core))
+        return refused(args)
+
+    stub.run = spy  # type: ignore[method-assign]
+    with pytest.raises(StateError):
+        reconcile(core, stub, runtime)
+    assert first == [["system recovery started intents=1"]]  # there before the first change
+    _, failed = recovery_entries(core)
+    assert "intent=1" in failed
+    assert "failed phase=a" in failed
+    assert "tailscale_failed" in failed
+    outcomes = [e.outcome for e in core.audit.entries() if e.actor == RECOVERY_ACTOR]
+    assert outcomes == ["ok", "failed"]
+
+
+# -- an interrupted undo never closes the intent -------------------------------------------------
+
+
+@pytest.fixture
+def commit_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken(self: Ledger, new: State, by: str) -> None:
+        raise ValueError("commit")
+
+    monkeypatch.setattr(Ledger, "commit", broken)
+
+
+def interrupt_when(target: Any, name: str, test: Any) -> None:
+    original = getattr(target, name)
+
+    def wrapper(*args: Any) -> Any:
+        if test(*args):
+            raise KeyboardInterrupt
+        return original(*args)
+
+    setattr(target, name, wrapper)
+
+
+@pytest.mark.usefixtures("commit_fails")
+def test_an_interrupt_during_the_ingress_cleanup_of_an_undo_keeps_the_intent_pending(
+    core: Core,
+) -> None:
+    stub, runtime = TailscaleStub(), FakeRuntime()
+    service = Service(core, settings_for(stub, runtime))
+    interrupt_when(stub, "run", lambda args: args[-1] == "off")
+    with pytest.raises(KeyboardInterrupt):
+        service.apply_as_operator(PUBLIC_ROUTE, acknowledge=True)
+    assert len(Ledger(core.store).pending_intents()) == 1
+    assert Ledger(core.store).status().frozen_reason == "restore_failed"
+    assert "8443" in stub.doc["TCP"]  # still live: nothing was undone
+    del stub.run
+    reconcile(core, stub, runtime)  # the next recovery sees the intent and its journal
+    assert stub.doc["TCP"] == {}
+    assert Ledger(core.store).pending_intents() == []
+
+
+@pytest.mark.usefixtures("commit_fails")
+def test_an_interrupt_while_caddy_is_restored_by_an_undo_keeps_the_intent_pending(
+    core: Core,
+) -> None:
+    stub, runtime = TailscaleStub(), FakeRuntime()
+    service = Service(core, settings_for(stub, runtime))
+    interrupt_when(runtime, "load", lambda doc: runtime.calls == 1)  # the undo's load
+    with pytest.raises(KeyboardInterrupt):
+        service.apply_as_operator(PUBLIC_ROUTE, acknowledge=True)
+    assert len(Ledger(core.store).pending_intents()) == 1
+    assert stub.doc["TCP"] == {}  # phase a was done; Caddy still has the candidate
+    del runtime.load
+    reconcile(core, stub, runtime)
+    assert "9520" not in str(runtime.loaded[-1])
+    assert Ledger(core.store).pending_intents() == []
+
+
+def test_an_interrupt_after_a_confirmed_undo_still_closes_the_intent(core: Core) -> None:
+    stub, runtime = TailscaleStub(), FakeRuntime()
+    seen: list[int] = []
+
+    def first_only(doc: dict[str, Any]) -> bool:
+        seen.append(1)
+        return len(seen) == 1
+
+    interrupt_when(runtime, "load", first_only)  # the apply's own load; the undo's goes through
+    with pytest.raises(KeyboardInterrupt):
+        Service(core, settings_for(stub, runtime)).apply_as_operator(PUBLIC_ROUTE, acknowledge=True)
+    assert Ledger(core.store).pending_intents() == []  # the undo worked: nothing is left
+
+
+def test_an_interrupt_during_the_first_recovery_phase_keeps_the_intent_pending(core: Core) -> None:
+    stub, runtime = TailscaleStub(), FakeRuntime()
+    crash_during_apply(core, stub, runtime)
+    interrupt_when(stub, "run", lambda args: args[-1] == "off")
+    with pytest.raises(KeyboardInterrupt):
+        reconcile(core, stub, runtime)
+    assert len(Ledger(core.store).pending_intents()) == 1
+    assert "failed phase=a" in recovery_entries(core)[-1]
+    del stub.run
+    reconcile(core, stub, runtime)
+    assert stub.doc["TCP"] == {}
+    assert Ledger(core.store).pending_intents() == []
+
+
+def test_an_interrupt_during_the_caddy_phase_of_a_recovery_keeps_the_intent_pending(
+    core: Core,
+) -> None:
+    stub, runtime = TailscaleStub(), FakeRuntime()
+    crash_during_apply(core, stub, runtime)
+    interrupt_when(runtime, "load", lambda doc: True)
+    with pytest.raises(KeyboardInterrupt):
+        reconcile(core, stub, runtime)
+    assert len(Ledger(core.store).pending_intents()) == 1
+    assert "failed phase=b" in recovery_entries(core)[-1]
+    del runtime.load
+    reconcile(core, stub, runtime)
+    assert Ledger(core.store).pending_intents() == []
+
+
+# -- a Tailscale entry that is not provably ours is never removed --------------------------------
+
+
+def foreign_on_our_port(core: Core, stub: TailscaleStub) -> None:
+    """The journal names port 8443 (recorded before the free-port check); someone else has it."""
+    ledger = Ledger(core.store)
+    intent = ledger.begin_intent("operator:cli", 1, "revision=0>1")
+    mapping = model.ingress((model.parse_route(funnel(), "d" * 32),))[0]
+    ledger.save_journal(intent, [mapping], [])
+    stub.put(entry(8443, True, backend=9999))
+
+
+def test_recovery_leaves_a_foreign_entry_alone_and_freezes_with_edge_conflict(core: Core) -> None:
+    stub, runtime = TailscaleStub(), FakeRuntime()
+    foreign_on_our_port(core, stub)
+    before = stub.snapshot()
+    with pytest.raises(StateError) as problem:
+        reconcile(core, stub, runtime)
+    assert problem.value.code == "edge_conflict"
+    assert stub.calls == []
+    assert stub.snapshot() == before
+    assert len(Ledger(core.store).pending_intents()) == 1
+    assert Ledger(core.store).status().frozen_reason == "edge_conflict"
+    assert runtime.loaded == []  # phase b did not run either
+    started, failed = recovery_entries(core)
+    assert "started intents=1" in started
+    assert "intent=1" in failed
+    assert "edge_conflict" in failed
+    assert "phase=a" in failed
+    assert HOST not in failed
+    stub.drop(8443)  # its owner removes it: the next recovery can finish
+    reconcile(core, stub, runtime)
+    assert Ledger(core.store).pending_intents() == []
+    assert Ledger(core.store).status().frozen_reason is None
+
+
+def test_the_start_leaves_a_foreign_entry_alone_and_stays_paused(
+    tmp_path: Path, core: Core
+) -> None:
+    stub = TailscaleStub()
+    foreign_on_our_port(core, stub)
+    handle = Service(core, stand_in(tmp_path, stub)).start_runtime()
+    try:
+        assert stub.calls == []
+        assert "8443" in stub.doc["TCP"]
+        assert Ledger(core.store).status().frozen_reason == "edge_conflict"
+        assert len(Ledger(core.store).pending_intents()) == 1
+        assert (tmp_path / "s" / "loaded.json").exists()  # Caddy still serves the stored routes
+    finally:
+        if handle is not None:
+            handle.stop()
+
+
+def test_recovery_does_not_take_a_port_over_that_was_repurposed_while_down(core: Core) -> None:
+    stored = model.parse_route(funnel(), "c" * 32)
+    ledger = Ledger(core.store)
+    ledger.commit(State(1, (stored,)), "import")
+    intent = ledger.begin_intent("operator:cli", 2, "revision=1>2")
+    mapping = model.ingress((stored,))[0]
+    ledger.save_journal(intent, [], [mapping])  # the apply had switched our entry off
+    stub = TailscaleStub(entry(8443, True, backend=9999))  # someone else took the port
+    before = stub.snapshot()
+    with pytest.raises(StateError) as problem:
+        reconcile(core, stub, FakeRuntime())
+    assert problem.value.code == "edge_conflict"
+    assert stub.calls == []
+    assert stub.snapshot() == before
+    assert Ledger(core.store).status().frozen_reason == "edge_conflict"
+    assert "phase=c" in recovery_entries(core)[-1]
+
+
+def test_an_undo_does_not_remove_a_foreign_entry_on_a_journaled_port(core: Core) -> None:
+    stub, runtime = TailscaleStub(), FakeRuntime()
+    service = Service(core, settings_for(stub, runtime))
+    original = Ledger.commit
+
+    def swap(self: Ledger, new: State, by: str) -> None:
+        stub.drop(8443)  # our entry vanishes and a foreign one takes the port
+        stub.put(entry(8443, True, backend=9999))
+        raise ValueError("commit")
+
+    Ledger.commit = swap  # type: ignore[method-assign]
+    try:
+        with pytest.raises(RuntimeFailure) as problem:
+            service.apply_as_operator(PUBLIC_ROUTE, acknowledge=True)
+    finally:
+        Ledger.commit = original  # type: ignore[method-assign]
+    assert problem.value.code == "restore_failed"
+    assert stub.doc["Web"]  # the foreign entry is still there
+    assert [c for c in stub.calls if c[-1] == "off"] == []
+    assert Ledger(core.store).status().frozen_reason == "edge_conflict"
+    assert len(Ledger(core.store).pending_intents()) == 1
+    last = core.audit.entries()[-1]
+    assert (last.actor, last.outcome) == (RECOVERY_ACTOR, "failed")
+    assert "intent=1" in last.target
+    assert "edge_conflict" in last.target
