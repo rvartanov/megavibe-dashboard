@@ -43,8 +43,11 @@ claims the place for DNS and the agent on each machine; those come later.
 - **Failures put things back.** Tailscale entries and the Caddy configuration are changed
   under a lock file; when a step fails, including an unexpected error, both are restored and
   the change is reported as not applied. A Tailscale entry that a step may have made is
-  switched off again, also when it could not be confirmed; an entry that was not there to
-  begin with is not recreated, and one that MVD did not make is never touched. If the restore
+  switched off again only while it is provably MVD's own: when the entry found after our own
+  `serve` fails the ownership check (another service took or changed the port after the
+  free-port check) it is left as it is, the call fails with `edge_conflict` and changes are
+  paused; an entry that was not there to begin with is not recreated, and one that MVD did not
+  make is never touched. If the restore
   cannot be confirmed (any error from the undo counts), changes are paused (health `down`) until the server is restarted and
   finds Caddy and Tailscale as the stored routes expect: no pause is lifted while the
   Tailscale status cannot be read, and a pause after a failed restore is only lifted when the
@@ -77,6 +80,12 @@ claims the place for DNS and the agent on each machine; those come later.
   recovery wants to restore an entry: the intent stays pending, changes are paused with
   `edge_conflict` and the conflict is audited with the intent id. A foreign entry that has
   exactly MVD's shape cannot be told apart from MVD's own.
+- **No private backend behind a foreign entry.** At the start of `mvd serve` the surviving
+  Tailscale entries are read before any Caddy configuration is loaded (also in recovery phase
+  b). A route whose edge port holds an entry that is not exactly what the route wants (for
+  example a Funnel entry on the port of a tailnet-only route) is left out of what Caddy
+  loads; a port with no entry is not a risk. Only when the entries match the stored routes is
+  the full stored state loaded.
 - **Domains.** A list for your own overview (`existing`, or `new` = still to register). MVD does
   not buy domains, contact a registry or change DNS, and it refuses to remove a domain that a
   route uses.

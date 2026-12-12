@@ -796,10 +796,17 @@ class Service:
         state = self.ledger.current()
         recovered = True
         begun: list[bool] = []
+        loaded: list[State] = []
         if intents:
             # Phase b of the recovery is the start (or the adoption) of Caddy with the stored
             # routes; it runs after the candidate entries are gone and before any are restored.
-            recovered = self._recover(intents, lambda: begun.append(runtime.start(state))) is None
+            # Caddy is started with the routes whose Tailscale entry is not contradicted by what
+            # is live at that moment (after phase a): never a backend behind a foreign entry.
+            def start_safely() -> None:
+                loaded.append(self._safe_state(self._edge(), state))
+                begun.append(runtime.start(loaded[-1]))
+
+            recovered = self._recover(intents, start_safely) is None
         edge = self._edge()
         mismatch = False
         if model.ingress(state.routes):
@@ -834,7 +841,7 @@ class Service:
         if mismatch:
             state = replace(state, routes=tuple(r for r in state.routes if r.edge_port is None))
         if begun:
-            if mismatch:
+            if state != loaded[0]:  # only a state proven to match (or smaller) is ever loaded
                 runtime.load(runtime.config(state))
             started = begun[0]
         else:
@@ -846,6 +853,21 @@ class Service:
         if lift:
             self.ledger.set_frozen(None)
         return runtime if started else None
+
+    @staticmethod
+    def _safe_state(edge: EdgePort, state: State) -> State:
+        """The state without the routes whose edge port holds an entry that is not exactly as
+        the route wants it (another access type, another target, another service). A port with
+        no entry is fine: nothing is exposed there. When Tailscale cannot be read, every route
+        that needs it is left out."""
+        wanted = model.ingress(state.routes)
+        if not wanted:
+            return state
+        try:
+            bad = {m["edge_port"] for m in wanted if edge.contradicted(m)}
+        except SystemProblem:
+            return replace(state, routes=tuple(r for r in state.routes if r.edge_port is None))
+        return replace(state, routes=tuple(r for r in state.routes if r.edge_port not in bad))
 
     # -- health ---------------------------------------------------------------------------
 

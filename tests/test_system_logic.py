@@ -319,6 +319,11 @@ def test_a_change_touches_exactly_the_chosen_port_and_checks_the_result() -> Non
     with pytest.raises(RuntimeFailure) as problem:
         never_confirmed.change(mapping, True)
     assert problem.value.code == "tailscale_unconfirmed"
+    replaced = ScriptedEdge({}, serve_status(8443, 9999, True))  # someone else's entry after ours
+    with pytest.raises(RuntimeFailure) as foreign:
+        replaced.change(mapping, True)
+    assert foreign.value.code == "edge_conflict"
+    assert replaced.calls == [["funnel", "--bg", "--https=8443", "http://127.0.0.1:28443"]]
 
 
 def test_without_a_tailscale_program_publishing_is_off() -> None:

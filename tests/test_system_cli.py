@@ -215,6 +215,9 @@ class DriftedEdge:
     def owned_now(self, mapping: dict[str, object]) -> bool:
         return False
 
+    def contradicted(self, mapping: dict[str, object]) -> bool:
+        return True
+
     def discard(self, mapping: dict[str, object]) -> None:
         raise AssertionError("nothing may be changed")
 

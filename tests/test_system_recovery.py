@@ -158,7 +158,14 @@ def test_the_journal_is_saved_before_each_tailscale_change(core: Core) -> None:
 
 def test_a_failed_apply_that_was_undone_closes_its_intent(core: Core) -> None:
     stub = TailscaleStub()
-    stub.wrong_result = True
+    run = stub.run
+
+    def refuse_serve(args: list[str]) -> bytes:
+        if args[-1] != "off":
+            raise RuntimeFailure("tailscale_failed")
+        return run(args)
+
+    stub.run = refuse_serve  # type: ignore[method-assign]
     service = Service(core, settings_for(stub))
     with pytest.raises(RuntimeFailure):
         service.apply_as_operator(PUBLIC_ROUTE, acknowledge=True)
@@ -812,3 +819,102 @@ def test_an_undo_does_not_remove_a_foreign_entry_on_a_journaled_port(core: Core)
     assert (last.actor, last.outcome) == (RECOVERY_ACTOR, "failed")
     assert "intent=1" in last.target
     assert "edge_conflict" in last.target
+
+
+# -- ownership is checked again after our own serve; the start never loads behind a bad entry ----
+
+
+def replace_after_serve(stub: TailscaleStub) -> None:
+    """Another service takes the port between our free-port check and our confirmation."""
+    run = stub.run
+
+    def swap(args: list[str]) -> bytes:
+        out = run(args)
+        if args[-1] != "off":
+            stub.drop(8443)
+            stub.put(entry(8443, True, backend=9999))
+        return out
+
+    stub.run = swap  # type: ignore[method-assign]
+
+
+def test_recovery_phase_c_leaves_an_entry_that_changed_before_confirmation(core: Core) -> None:
+    stored = model.parse_route(funnel(), "c" * 32)
+    ledger = Ledger(core.store)
+    ledger.commit(State(1, (stored,)), "import")
+    intent = ledger.begin_intent("operator:cli", 2, "revision=1>2")
+    ledger.save_journal(intent, [], [model.ingress((stored,))[0]])  # our entry was switched off
+    stub, runtime = TailscaleStub(), FakeRuntime()
+    replace_after_serve(stub)
+    with pytest.raises(StateError) as problem:
+        reconcile(core, stub, runtime)
+    assert problem.value.code == "edge_conflict"
+    assert [c for c in stub.calls if c[-1] == "off"] == []
+    assert stub.doc["Web"][f"{HOST}:8443"]["Handlers"]["/"]["Proxy"].endswith(":9999")
+    assert Ledger(core.store).status().frozen_reason == "edge_conflict"
+    assert len(Ledger(core.store).pending_intents()) == 1
+    assert "phase=c" in recovery_entries(core)[-1]
+    assert "edge_conflict" in recovery_entries(core)[-1]
+
+
+def test_an_apply_leaves_an_entry_that_changed_before_confirmation(core: Core) -> None:
+    stub = TailscaleStub()
+    replace_after_serve(stub)
+    service = Service(core, settings_for(stub))
+    with pytest.raises(RuntimeFailure) as problem:
+        service.apply_as_operator(PUBLIC_ROUTE, acknowledge=True)
+    assert problem.value.code == "restore_failed"  # the undo finds the entry is not ours
+    assert [c for c in stub.calls if c[-1] == "off"] == []
+    assert stub.doc["Web"][f"{HOST}:8443"]["Handlers"]["/"]["Proxy"].endswith(":9999")
+    assert Ledger(core.store).status().frozen_reason == "edge_conflict"
+    assert len(Ledger(core.store).pending_intents()) == 1
+    assert service.revision() == 0
+    assert any("edge_conflict" in t for t in recovery_entries(core))
+
+
+def spy_caddy(monkeypatch: pytest.MonkeyPatch, stub: TailscaleStub) -> list[str]:
+    """Notes every moment Caddy gets the private backend while a funnel entry is live."""
+    exposed: list[str] = []
+
+    def note(text: str) -> None:
+        if str(PRIVATE_PORT) in text and any(stub.doc["AllowFunnel"].values()):
+            exposed.append("private backend loaded behind a live funnel entry")
+
+    start, load = CaddyRuntime.start, CaddyRuntime.load
+
+    def spy_start(self: CaddyRuntime, state: State) -> bool:
+        note(str(self.config(state)))
+        return start(self, state)
+
+    def spy_load(self: CaddyRuntime, doc: dict[str, Any]) -> None:
+        note(str(doc))
+        load(self, doc)
+
+    monkeypatch.setattr(CaddyRuntime, "start", spy_start)
+    monkeypatch.setattr(CaddyRuntime, "load", spy_load)
+    return exposed
+
+
+@pytest.mark.parametrize("pending", [True, False])
+def test_the_start_never_loads_a_private_backend_behind_a_mismatched_entry(
+    tmp_path: Path, core: Core, monkeypatch: pytest.MonkeyPatch, pending: bool
+) -> None:
+    stored = model.parse_route(
+        funnel(id="c" * 32, access="tailnet", port=PRIVATE_PORT, edge_port=8443), "c" * 32
+    )
+    ledger = Ledger(core.store)
+    ledger.commit(State(1, (stored,)), "import")
+    if pending:
+        ledger.begin_intent("operator:cli", 2, "revision=1>2")  # empty journal
+    stub = TailscaleStub(entry(8443, True))  # a funnel entry on the private route's edge port
+    exposed = spy_caddy(monkeypatch, stub)
+    handle = Service(core, stand_in(tmp_path, stub)).start_runtime()
+    try:
+        assert exposed == []
+        assert stub.calls == []  # the entry is not ours to touch
+        assert "8443" in stub.doc["TCP"]
+        assert str(PRIVATE_PORT) not in (tmp_path / "s" / "loaded.json").read_text()
+        assert Ledger(core.store).status().frozen_reason is not None
+    finally:
+        if handle is not None:
+            handle.stop()

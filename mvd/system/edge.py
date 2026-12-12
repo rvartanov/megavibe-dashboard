@@ -36,6 +36,8 @@ class EdgePort(Protocol):
 
     def owned_now(self, mapping: dict[str, Any]) -> bool: ...
 
+    def contradicted(self, mapping: dict[str, Any]) -> bool: ...
+
     def discard(self, mapping: dict[str, Any]) -> None: ...
 
     def orphans(self, state: model.State) -> list[int]: ...
@@ -165,6 +167,11 @@ class Edge:
     def owned_now(self, mapping: dict[str, Any]) -> bool:
         return owned(self.snapshot(), mapping)
 
+    def contradicted(self, mapping: dict[str, Any]) -> bool:
+        """An entry sits on the port of this mapping and is not exactly what it wants."""
+        doc = self.snapshot()
+        return mapping["edge_port"] in ports(doc) and not owned(doc, mapping)
+
     def plan(
         self, old: model.State, new: model.State
     ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
@@ -201,14 +208,15 @@ class Edge:
             if seen:
                 raise RuntimeFailure("tailscale_port_used")
             self.run([mode, "--bg", flag, target(mapping)])
-            if not owned(self.snapshot(), mapping):
-                # The port was free just before this call, so what is there came from it:
-                # take it back (when that fails, the undo finds a foreign-looking entry and
-                # pauses changes instead of guessing).
-                try:
-                    self.run([mode, flag, "off"])
-                except RuntimeFailure:
-                    log.error("an unconfirmed Tailscale entry could not be switched off")
+            after = self.snapshot()
+            if not owned(after, mapping):
+                # The free-port check does not prove who owns the entry now: another service
+                # may have taken or changed it before this confirmation. An entry that fails
+                # the ownership check is never switched off here; it is left as it is and the
+                # caller pauses changes (``edge_conflict``). Nothing there: not confirmed.
+                if mapping["edge_port"] in ports(after):
+                    log.error("a Tailscale entry that is not MVD's own was left alone")
+                    raise RuntimeFailure("edge_conflict")
                 raise RuntimeFailure("tailscale_unconfirmed")
         else:
             if not seen:
