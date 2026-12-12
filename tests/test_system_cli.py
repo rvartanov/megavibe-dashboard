@@ -215,8 +215,8 @@ class DriftedEdge:
     def owned_now(self, mapping: dict[str, object]) -> bool:
         return False
 
-    def contradicted(self, mapping: dict[str, object]) -> bool:
-        return True
+    def contradicted_ports(self, mappings: list[dict[str, object]]) -> set[int]:
+        return {int(str(m["edge_port"])) for m in mappings}
 
     def discard(self, mapping: dict[str, object]) -> None:
         raise AssertionError("nothing may be changed")

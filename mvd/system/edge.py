@@ -36,7 +36,7 @@ class EdgePort(Protocol):
 
     def owned_now(self, mapping: dict[str, Any]) -> bool: ...
 
-    def contradicted(self, mapping: dict[str, Any]) -> bool: ...
+    def contradicted_ports(self, mappings: list[dict[str, Any]]) -> set[int]: ...
 
     def discard(self, mapping: dict[str, Any]) -> None: ...
 
@@ -167,10 +167,14 @@ class Edge:
     def owned_now(self, mapping: dict[str, Any]) -> bool:
         return owned(self.snapshot(), mapping)
 
-    def contradicted(self, mapping: dict[str, Any]) -> bool:
-        """An entry sits on the port of this mapping and is not exactly what it wants."""
+    def contradicted_ports(self, mappings: list[dict[str, Any]]) -> set[int]:
+        """The ports where an entry sits that is not exactly what the mapping wants.
+
+        One Tailscale status is read for all of them, so the answer is one consistent view.
+        """
         doc = self.snapshot()
-        return mapping["edge_port"] in ports(doc) and not owned(doc, mapping)
+        present = ports(doc)
+        return {m["edge_port"] for m in mappings if m["edge_port"] in present and not owned(doc, m)}
 
     def plan(
         self, old: model.State, new: model.State
@@ -241,7 +245,12 @@ class Edge:
             return
         if not owned(doc, mapping):
             raise RuntimeFailure("edge_conflict")
-        self.change(mapping, False)  # checks again and confirms the entry is gone
+        try:
+            self.change(mapping, False)  # checks again and confirms the entry is gone
+        except RuntimeFailure as problem:
+            if problem.code == "tailscale_drift":  # it changed between the two readings
+                raise RuntimeFailure("edge_conflict") from None
+            raise
 
     def orphans(self, state: model.State) -> list[int]:
         """Tailscale ports with an entry of MVD's shape that no stored route accounts for."""

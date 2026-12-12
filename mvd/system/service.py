@@ -330,6 +330,7 @@ class Service:
             "revision": state.revision,
             "routes": len(state.routes),
             "rollback_available": self.ledger.previous() is not None,
+            "pending_changes": len(self.ledger.pending_intents()),
             "last_apply": self.ledger.status().to_json(),
             "capabilities": {
                 "tailscale": s.tailscale is not None or s.edge is not None,
@@ -476,9 +477,22 @@ class Service:
             try:
                 return hooks.audited(current, lambda: self._commit(current, actor, intent))
             except BaseException:
-                self._undo_or_freeze(current, journal)
-                self.ledger.finish_intent(intent, "aborted")
-                self.ledger.record_apply(False, "commit")
+                if self.ledger.current().revision == current.new.revision:
+                    raise  # an interrupt after the commit landed: the change stands, no undo
+                code = "commit"
+                try:
+                    self._undo_or_freeze(current, journal)
+                    self.ledger.finish_intent(intent, "aborted")
+                except BaseException as undo_error:
+                    code = (
+                        undo_error.code if isinstance(undo_error, SystemProblem) else "unexpected"
+                    )
+                    if isinstance(undo_error, Exception):  # not an interrupt or a dying process
+                        self.ledger.record_apply(False, code)
+                        self._audit_failed(hooks, current, code)
+                    raise
+                self.ledger.record_apply(False, code)
+                self._audit_failed(hooks, current, code)
                 raise
 
     @staticmethod
@@ -555,12 +569,27 @@ class Service:
         """
         runtime = self._need_runtime()
         edge = self._edge()
-        for mapping in reversed(journal.added):
-            edge.discard(mapping)
-        runtime.load(plan.old_config)
+        try:
+            for mapping in reversed(journal.added):
+                edge.discard(mapping)
+        except Exception:
+            # Phase a failed: the candidate configuration must not stay loaded. Load what is
+            # safe of the old state (best effort), skip phase c and report the failure.
+            try:
+                runtime.load(runtime.config(self._safe_state(edge, plan.old)))
+            except Exception:  # noqa: BLE001 - the first error is the one to report
+                log.error("the reduced configuration could not be loaded")
+            raise
+        # Phase b loads only the routes whose Tailscale entry is not contradicted by what is
+        # live now; the full old state only when the entries are confirmed after phase c.
+        safe = self._safe_state(edge, plan.old)
+        runtime.load(plan.old_config if safe == plan.old else runtime.config(safe))
         for mapping in reversed(journal.removed):
             if not edge.owned_now(mapping):
                 self._switch_on(edge, mapping)
+        if safe != plan.old:
+            edge.plan(plan.old, plan.old)  # raises unless every old entry is exactly as stored
+            runtime.load(plan.old_config)
 
     @staticmethod
     def _switch_on(edge: EdgePort, mapping: dict[str, Any]) -> None:
@@ -593,12 +622,19 @@ class Service:
 
     # -- unfinished changes (recovery after a crash) -----------------------------------------
 
-    def _recover(self, intents: list[Intent], restore_caddy: Callable[[], object]) -> str | None:
+    def _recover(
+        self, intents: list[Intent], state: State, load: Callable[[State], object]
+    ) -> str | None:
         """Undo what unfinished changes left behind, in three phases (call with the lock held).
 
         a. switch off the Tailscale entries the intents made, only where the entry is provably
            MVD's own (exactly its proxy target and access type); anything else is left alone;
-        b. restore the stored Caddy configuration (``restore_caddy`` loads it and confirms);
+        b. restore the stored Caddy configuration with ``load``, but only the SAFE state: the
+           stored routes minus those whose Tailscale entry is contradicted by what is live now
+           (all Tailscale routes when Tailscale cannot be read). The caller loads the full
+           state only after it has compared the entries with the stored routes. When phase a
+           fails the safe state is still loaded (best effort) so that the configuration of the
+           unfinished change does not stay loaded; phase c is skipped;
         c. only then switch on the entries the intents had switched off.
 
         Stored routes are the truth: an entry that the stored routes want exactly is never
@@ -613,9 +649,16 @@ class Service:
         try:
             self._audit_recovery(f"system recovery started intents={ids}", "ok")
             step["phase"] = "a"
-            self._remove_candidates(intents, step)
+            try:
+                self._remove_candidates(intents, step)
+            except Exception:
+                try:
+                    load(self._safe_state(self._edge(), state))
+                except Exception:  # noqa: BLE001 - the first error is the one to report
+                    log.error("the reduced configuration could not be loaded")
+                raise
             step["phase"] = "b"
-            restore_caddy()
+            load(self._safe_state(self._edge(), state))
             step["phase"] = "c"
             self._restore_removed(intents, step)
         except BaseException as exc:  # audited and paused; an interrupt is passed on
@@ -690,23 +733,90 @@ class Service:
     def _reconcile_pending(self) -> None:
         """Undo what an unfinished change left behind (call with the lock held).
 
-        The three phases of :meth:`_recover`. On failure changes are paused
-        (``unfinished_change`` or ``edge_conflict``) and the call raises; the intent stays
-        pending so the next try starts again.
+        The three phases of :meth:`_recover`, then the same comparison as at start: Caddy gets
+        the full stored state only when every stored entry is exactly as stored, otherwise the
+        reduced one, and a pause is lifted only when the comparison is clean. On failure changes
+        are paused (``unfinished_change`` or ``edge_conflict``) and the call raises; the intent
+        stays pending so the next try starts again.
         """
         intents = self.ledger.pending_intents()
         if not intents:
             return
+        runtime = self._need_runtime()  # before anything outside changes
+        state = self.ledger.current()
+        loaded: list[State] = []
 
-        def restore_caddy() -> None:
-            runtime = self._need_runtime()
-            runtime.load(runtime.config(self.ledger.current()))
+        def load(safe: State) -> None:
+            loaded.append(safe)
+            runtime.load(runtime.config(safe))
 
-        failed = self._recover(intents, restore_caddy)
+        failed = self._recover(intents, state, load)
         if failed is not None:
             raise StateError(failed)
+        found = self._compare(state)
+        final = self._final_state(state, found)
+        if final != loaded[-1]:
+            try:
+                runtime.load(runtime.config(final))
+            except Exception:  # noqa: BLE001 - paused as unfinished, whatever the cause
+                log.error("the stored configuration could not be loaded after the recovery")
+                self._unfinished(self.ledger.status().frozen_reason)
+                raise StateError(UNFINISHED) from None
         self._close_intents(intents)
-        if self.ledger.status().frozen_reason in (UNFINISHED, EDGE_CONFLICT):
+        self._settle(found, True, True)
+
+    def _compare(self, state: State) -> Comparison:
+        """Tailscale against the stored routes: a differing entry, entries of MVD's shape that
+        no route accounts for, and whether the status could be read at all."""
+        edge = self._edge()
+        mismatch = False
+        if model.ingress(state.routes):
+            try:
+                edge.plan(state, state)
+            except SystemProblem:
+                mismatch = True
+        readable = True
+        orphans: tuple[int, ...] = ()
+        try:
+            orphans = tuple(edge.orphans(state))
+        except SystemProblem as problem:
+            readable = problem.code == "tailscale_off"  # no Tailscale: nothing of ours there
+        return Comparison(mismatch, orphans, readable)
+
+    @staticmethod
+    def _final_state(state: State, found: Comparison) -> State:
+        """What Caddy may hold once the entries are compared: the full stored state when they
+        match, else only the routes that do not use Tailscale."""
+        if found.mismatch:
+            return replace(state, routes=tuple(r for r in state.routes if r.edge_port is None))
+        return state
+
+    def _settle(self, found: Comparison, recovered: bool, ran: bool) -> None:
+        """Set or lift the pause from a fresh comparison (never lifted without one).
+
+        ``ran``: an unfinished change was recovered in this call (a pause from the conflict it
+        met is then stale and gives way to what the comparison shows).
+        """
+        before = self.ledger.status().frozen_reason
+        reason: str | None = None
+        lift = False
+        if found.mismatch or found.orphans:
+            if before == RESTORE_FAILED or (before == EDGE_CONFLICT and not (ran and recovered)):
+                reason = before
+            else:
+                reason = EDGE_MISMATCH if found.mismatch else EDGE_ORPHAN
+        elif not recovered:
+            reason = before or UNFINISHED
+        elif before is not None and not found.readable:
+            # Any pause (a failed restore, an orphan, a mismatch) stays until the Tailscale
+            # status can be read and compared.
+            log.warning("changes stay paused: the Tailscale status cannot be compared")
+        else:
+            lift = before is not None
+        if reason is not None:
+            if reason != before:
+                self.ledger.set_frozen(reason)  # pausing is safe at any time
+        elif lift:
             self.ledger.set_frozen(None)
 
     def revision(self) -> int:
@@ -802,56 +912,24 @@ class Service:
             # routes; it runs after the candidate entries are gone and before any are restored.
             # Caddy is started with the routes whose Tailscale entry is not contradicted by what
             # is live at that moment (after phase a): never a backend behind a foreign entry.
-            def start_safely() -> None:
-                loaded.append(self._safe_state(self._edge(), state))
-                begun.append(runtime.start(loaded[-1]))
+            def start_safely(safe: State) -> None:
+                loaded.append(safe)
+                begun.append(runtime.start(safe))
 
-            recovered = self._recover(intents, start_safely) is None
-        edge = self._edge()
-        mismatch = False
-        if model.ingress(state.routes):
-            try:
-                edge.plan(state, state)
-            except SystemProblem:
-                mismatch = True
-        readable = True
-        orphans: list[int] = []
-        try:
-            orphans = edge.orphans(state)
-        except SystemProblem as problem:
-            readable = problem.code == "tailscale_off"  # no Tailscale: nothing of ours there
-        before = self.ledger.status().frozen_reason
-        reason: str | None = None
-        lift = False
-        if mismatch or orphans:
-            if before in (RESTORE_FAILED, EDGE_CONFLICT):
-                reason = before
-            else:
-                reason = EDGE_MISMATCH if mismatch else EDGE_ORPHAN
-        elif not recovered:
-            reason = before or UNFINISHED
-        elif before is not None and not readable:
-            # Any pause (a failed restore, an orphan, a mismatch) stays until the Tailscale
-            # status can be read and compared.
-            log.warning("changes stay paused: the Tailscale status cannot be compared")
-        else:
-            lift = before is not None
-        if reason is not None:
-            self.ledger.set_frozen(reason)  # pausing is safe at any time
-        if mismatch:
-            state = replace(state, routes=tuple(r for r in state.routes if r.edge_port is None))
+            recovered = self._recover(intents, state, start_safely) is None
+        found = self._compare(state)
+        final = self._final_state(state, found)
         if begun:
-            if state != loaded[0]:  # only a state proven to match (or smaller) is ever loaded
-                runtime.load(runtime.config(state))
+            if final != loaded[0]:  # only a state proven to match (or smaller) is ever loaded
+                runtime.load(runtime.config(final))
             started = begun[0]
         else:
-            started = runtime.start(state)
+            started = runtime.start(final)
         # Only now that Caddy runs with the stored routes is the unfinished change closed and
         # a pause lifted: a start that failed leaves both as they were.
         if intents and recovered:
             self._close_intents(intents)
-        if lift:
-            self.ledger.set_frozen(None)
+        self._settle(found, recovered, bool(intents))
         return runtime if started else None
 
     @staticmethod
@@ -864,7 +942,7 @@ class Service:
         if not wanted:
             return state
         try:
-            bad = {m["edge_port"] for m in wanted if edge.contradicted(m)}
+            bad = edge.contradicted_ports(wanted)  # one status snapshot for all of them
         except SystemProblem:
             return replace(state, routes=tuple(r for r in state.routes if r.edge_port is None))
         return replace(state, routes=tuple(r for r in state.routes if r.edge_port not in bad))
@@ -876,6 +954,8 @@ class Service:
             runtime = self.runtime()
         except SystemProblem:
             return Health(Status.WARNING, "a system setting is not valid")
+        if self.ledger.pending_intents():  # no lock: reading the table is enough
+            return Health(Status.DOWN, "an unfinished change waits for recovery")
         if runtime is None:
             # Not running a Caddy is a valid choice for an installation, not a problem.
             return Health(Status.OK, "no Caddy runtime is configured; routes are read only")
@@ -910,6 +990,15 @@ class Service:
             )
             self._expiring = (clock, routes, count)
             return count
+
+
+@dataclass(frozen=True)
+class Comparison:
+    """What Tailscale shows against the stored routes."""
+
+    mismatch: bool
+    orphans: tuple[int, ...]
+    readable: bool
 
 
 def _is_conflict(exc: BaseException) -> bool:

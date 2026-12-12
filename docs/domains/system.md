@@ -71,6 +71,10 @@ claims the place for DNS and the agent on each machine; those come later.
   ids before the first external change, then `recovered` (ok), or `failed` with the intent,
   the phase (`a`, `b`, `c`) and the reason. If recovery fails, changes are paused with
   `unfinished_change`, every apply is refused until a retry works, and the intent stays pending.
+  Until it is recovered, health reports `down` ("an unfinished change waits for recovery") and
+  the status shows `pending_changes`. A commit that landed is never undone: if the process is
+  interrupted right after the commit, the change stands. A failed commit on the command line is
+  audited as `failed`, also when the restore after it fails.
 - **Ownership of Tailscale entries.** MVD removes an entry only when it is provably its own:
   the handler is exactly the proxy target MVD pairs with that port (`http://127.0.0.1:<port +
   20000>`) and the Funnel flag matches the access type that was planned. A journal that names a
@@ -84,8 +88,15 @@ claims the place for DNS and the agent on each machine; those come later.
   Tailscale entries are read before any Caddy configuration is loaded (also in recovery phase
   b). A route whose edge port holds an entry that is not exactly what the route wants (for
   example a Funnel entry on the port of a tailnet-only route) is left out of what Caddy
-  loads; a port with no entry is not a risk. Only when the entries match the stored routes is
-  the full stored state loaded.
+  loads; a port with no entry is not a risk; when Tailscale cannot be read, every route that
+  needs it is left out. The entries are read once (one status) for all routes. This is one
+  rule for every caller of the recovery: the start, the recovery before an apply, and the undo
+  of a failed apply (also when its first phase fails: the configuration of the failed change
+  never stays loaded). Only after phase c, when the entries match the stored routes exactly,
+  is the full stored state loaded; otherwise Caddy keeps the reduced configuration (only the
+  routes that do not use Tailscale after a mismatch) and changes stay paused
+  (`edge_mismatch`, `edge_orphan`). Recovery before an apply never loads more than the start
+  would, and it lifts a pause only after the same comparison as the start came out clean.
 - **Domains.** A list for your own overview (`existing`, or `new` = still to register). MVD does
   not buy domains, contact a registry or change DNS, and it refuses to remove a domain that a
   route uses.
@@ -135,7 +146,17 @@ At start, Tailscale is compared with the stored routes. An entry that differs fr
 route pauses changes (`edge_mismatch`) and Caddy starts with the routes that do not use
 Tailscale, so those keep serving. An entry that proxies to the port MVD pairs with its own
 (Tailscale port plus 20000) but belongs to no stored route pauses changes too
-(`edge_orphan`); the routes are kept as they are. If the system directory or the Caddy
+(`edge_orphan`); the routes are kept as they are. A pause is never lifted without that
+comparison, at start or in the recovery before an apply; a pause from an earlier conflict
+gives way to what the comparison shows (`edge_mismatch` or `edge_orphan`).
+
+**Leaving a persistent `edge_conflict`.** The pause stays while an entry that is not MVD's
+sits on a port that MVD needs. The operator removes the foreign entry (for example with
+`tailscale serve --https=<port> off`, only after checking that it is not wanted), then restarts
+`mvd serve`: the recovery runs again and the pause is lifted when the comparison is clean. There
+is no command yet to abandon the unfinished change or to accept the foreign entry; until one
+exists, an operator who wants to keep the foreign entry has to change the routes in the store
+by hand. TODO: a deliberate "abandon" command (audited, with confirmation) for this case. If the system directory or the Caddy
 program cannot be used, the server still starts and the domain reports `down`.
 
 ## Commands

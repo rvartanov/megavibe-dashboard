@@ -110,9 +110,12 @@ class FakeEdge:
     def owned_now(self, mapping: dict[str, Any]) -> bool:
         return bool(self.entries.get(mapping["edge_port"]) == mapping["access"])
 
-    def contradicted(self, mapping: dict[str, Any]) -> bool:
-        seen = self.entries.get(mapping["edge_port"])
-        return seen is not None and seen != mapping["access"]
+    def contradicted_ports(self, mappings: list[dict[str, Any]]) -> set[int]:
+        return {
+            m["edge_port"]
+            for m in mappings
+            if self.entries.get(m["edge_port"]) not in (None, m["access"])
+        }
 
 
 @dataclass

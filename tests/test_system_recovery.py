@@ -15,11 +15,12 @@ from test_system_api import NOW, FakeRuntime, funnel
 
 from mvd.app import build_core
 from mvd.core.context import Core
+from mvd.core.domain import Status
 from mvd.system import model
-from mvd.system.errors import RuntimeFailure, StateError
+from mvd.system.errors import RuntimeFailure, StateError, SystemProblem
 from mvd.system.model import Change, State
 from mvd.system.runtime import CaddyRuntime
-from mvd.system.service import RECOVERY_ACTOR, Service, Settings
+from mvd.system.service import RECOVERY_ACTOR, Applied, Hooks, Service, Settings
 from mvd.system.store import Ledger
 
 FAKE_CADDY = Path(__file__).parent / "fake_caddy.py"
@@ -746,7 +747,8 @@ def test_recovery_leaves_a_foreign_entry_alone_and_freezes_with_edge_conflict(co
     assert stub.snapshot() == before
     assert len(Ledger(core.store).pending_intents()) == 1
     assert Ledger(core.store).status().frozen_reason == "edge_conflict"
-    assert runtime.loaded == []  # phase b did not run either
+    # phase a failed: the reduced stored configuration is loaded, phase c did not run
+    assert len(runtime.loaded) == 1
     started, failed = recovery_entries(core)
     assert "started intents=1" in started
     assert "intent=1" in failed
@@ -815,10 +817,11 @@ def test_an_undo_does_not_remove_a_foreign_entry_on_a_journaled_port(core: Core)
     assert [c for c in stub.calls if c[-1] == "off"] == []
     assert Ledger(core.store).status().frozen_reason == "edge_conflict"
     assert len(Ledger(core.store).pending_intents()) == 1
-    last = core.audit.entries()[-1]
+    *_, last, failed = core.audit.entries()
     assert (last.actor, last.outcome) == (RECOVERY_ACTOR, "failed")
     assert "intent=1" in last.target
     assert "edge_conflict" in last.target
+    assert (failed.actor, failed.outcome) == ("operator:cli", "failed")  # the apply itself
 
 
 # -- ownership is checked again after our own serve; the start never loads behind a bad entry ----
@@ -918,3 +921,302 @@ def test_the_start_never_loads_a_private_backend_behind_a_mismatched_entry(
     finally:
         if handle is not None:
             handle.stop()
+
+
+# -- apply-time recovery and undo load only what the live entries do not contradict -------------
+
+
+def private_route() -> model.Route:
+    return model.parse_route(
+        funnel(id="c" * 32, access="tailnet", port=PRIVATE_PORT, edge_port=8443), "c" * 32
+    )
+
+
+def other_mapping() -> dict[str, Any]:
+    route = model.parse_route(funnel(access="tailnet", port=9521, edge_port=8444), "e" * 32)
+    return model.ingress((route,))[0]
+
+
+def funnel_live(stub: TailscaleStub) -> bool:
+    return any(stub.doc["AllowFunnel"].values())
+
+
+def loaded_text(tmp_path: Path) -> str:
+    return (tmp_path / "s" / "loaded.json").read_text()
+
+
+def test_apply_time_recovery_never_loads_a_private_backend_behind_a_funnel_entry(
+    core: Core,
+) -> None:
+    stored = private_route()
+    ledger = Ledger(core.store)
+    ledger.commit(State(1, (stored,)), "import")
+    intent = ledger.begin_intent("operator:cli", 2, "revision=1>2")
+    ledger.save_journal(intent, [], [model.ingress((stored,))[0]])  # died after the "off"
+    stub, runtime = TailscaleStub(entry(8443, True)), FakeRuntime()  # a funnel took the port
+    with pytest.raises(StateError):
+        reconcile(core, stub, runtime)
+    assert runtime.loaded
+    assert all(str(PRIVATE_PORT) not in str(config) for config in runtime.loaded)
+    assert ledger.status().frozen_reason == "edge_conflict"
+    assert len(ledger.pending_intents()) == 1
+
+
+def test_apply_time_recovery_does_not_reload_what_the_start_withheld(
+    tmp_path: Path, core: Core
+) -> None:
+    ledger = Ledger(core.store)
+    ledger.commit(State(1, (private_route(),)), "import")
+    intent = ledger.begin_intent("operator:cli", 2, "revision=1>2")
+    ledger.save_journal(intent, [other_mapping()], [])
+    stub = TailscaleStub(entry(8443, True))
+    stub.unreadable = True  # Tailscale cannot be read while the server starts
+    handle = Service(core, stand_in(tmp_path, stub)).start_runtime()
+    try:
+        assert str(PRIVATE_PORT) not in loaded_text(tmp_path)
+        stub.unreadable = False
+        with pytest.raises(SystemProblem):
+            Service(core, stand_in(tmp_path, stub)).apply_as_operator(LOCAL, acknowledge=False)
+        assert str(PRIVATE_PORT) not in loaded_text(tmp_path)
+        assert ledger.status().frozen_reason is not None
+    finally:
+        if handle is not None:
+            handle.stop()
+
+
+def test_a_conflict_pause_does_not_hide_a_mismatch_from_the_apply_time_recovery(
+    tmp_path: Path, core: Core
+) -> None:
+    ledger = Ledger(core.store)
+    ledger.commit(State(1, (private_route(),)), "import")
+    intent = ledger.begin_intent("operator:cli", 2, "revision=1>2")
+    ledger.save_journal(intent, [other_mapping()], [])
+    stub = TailscaleStub(entry(8443, True), entry(8444, True, backend=9999))
+    handle = Service(core, stand_in(tmp_path, stub)).start_runtime()
+    try:
+        assert str(PRIVATE_PORT) not in loaded_text(tmp_path)
+        assert ledger.status().frozen_reason == "edge_conflict"
+        stub.drop(8444)  # the foreign owner leaves; the funnel on 8443 is still there
+        with pytest.raises(SystemProblem) as problem:
+            Service(core, stand_in(tmp_path, stub)).apply_as_operator(LOCAL, acknowledge=False)
+        assert problem.value.code == "frozen"
+        assert str(PRIVATE_PORT) not in loaded_text(tmp_path)
+        assert ledger.status().frozen_reason == "edge_mismatch"  # not lifted, not forgotten
+        assert ledger.pending_intents() == []
+    finally:
+        if handle is not None:
+            handle.stop()
+
+
+def test_a_pause_is_lifted_by_apply_time_recovery_only_after_a_clean_comparison(
+    core: Core,
+) -> None:
+    ledger = Ledger(core.store)
+    ledger.commit(State(1, (private_route(),)), "import")
+    intent = ledger.begin_intent("operator:cli", 2, "revision=1>2")
+    ledger.save_journal(intent, [other_mapping()], [])
+    ledger.set_frozen("edge_conflict")
+    stub, runtime = TailscaleStub(entry(8443)), FakeRuntime()  # entries are as stored
+    reconcile(core, stub, runtime)
+    assert ledger.pending_intents() == []
+    assert ledger.status().frozen_reason is None
+    assert str(PRIVATE_PORT) in str(runtime.loaded[-1])  # the full state, once confirmed
+
+
+def test_an_orphan_keeps_the_pause_after_apply_time_recovery(core: Core) -> None:
+    ledger = Ledger(core.store)
+    ledger.commit(State(1, ()), "import")
+    intent = ledger.begin_intent("operator:cli", 2, "revision=1>2")
+    ledger.save_journal(intent, [], [])
+    ledger.set_frozen("edge_conflict")
+    stub = TailscaleStub(entry(8445, True))  # an entry of MVD's shape no route accounts for
+    reconcile(core, stub, FakeRuntime())
+    assert ledger.status().frozen_reason == "edge_orphan"
+
+
+def test_an_undo_never_loads_a_private_backend_behind_a_funnel_entry(core: Core) -> None:
+    stored = private_route()
+    ledger = Ledger(core.store)
+    ledger.commit(State(1, (stored,)), "import")
+    stub, runtime = TailscaleStub(entry(8443)), FakeRuntime()
+    service = Service(core, settings_for(stub, runtime))
+    original = Ledger.commit
+
+    def swap(self: Ledger, new: State, by: str) -> None:
+        stub.put(entry(8443, True))  # appears after our entry was switched off
+        raise ValueError("commit")
+
+    Ledger.commit = swap  # type: ignore[method-assign]
+    try:
+        with pytest.raises(RuntimeFailure) as problem:
+            service.apply_as_operator(Change("remove_route", route_id="c" * 32), acknowledge=False)
+    finally:
+        Ledger.commit = original  # type: ignore[method-assign]
+    assert problem.value.code == "restore_failed"
+    assert all(str(PRIVATE_PORT) not in str(config) for config in runtime.loaded[1:])
+    assert ledger.status().frozen_reason == "edge_conflict"
+
+
+def test_a_failed_phase_a_of_an_undo_still_replaces_the_candidate_configuration(
+    core: Core,
+) -> None:
+    stub, runtime = TailscaleStub(), FakeRuntime()
+    service = Service(core, settings_for(stub, runtime))
+    original = Ledger.commit
+
+    def swap(self: Ledger, new: State, by: str) -> None:
+        stub.drop(8443)  # our entry vanishes and a foreign one takes the port
+        stub.put(entry(8443, True, backend=9999))
+        raise ValueError("commit")
+
+    Ledger.commit = swap  # type: ignore[method-assign]
+    try:
+        with pytest.raises(RuntimeFailure):
+            service.apply_as_operator(PUBLIC_ROUTE, acknowledge=True)
+    finally:
+        Ledger.commit = original  # type: ignore[method-assign]
+    candidate, restored = runtime.loaded[0], runtime.loaded[-1]
+    assert restored != candidate  # the uncommitted public route does not stay loaded
+    assert "app.example.test" not in str(restored)
+
+
+def test_the_safe_state_reads_one_tailscale_snapshot() -> None:
+    routes = tuple(
+        model.parse_route(
+            funnel(
+                id=f"{n}" * 32, access="tailnet", port=9600 + n, edge_port=8440 + n, domain=HOST
+            ),
+            f"{n}" * 32,
+        )
+        for n in (1, 2, 3)
+    )
+    stub = TailscaleStub(entry(8441, True))
+    reads: list[int] = []
+    original = stub.snapshot
+
+    def counting() -> dict[str, Any]:
+        reads.append(1)
+        return original()
+
+    stub.snapshot = counting  # type: ignore[method-assign]
+    safe = Service._safe_state(stub, State(1, routes))
+    assert len(reads) == 1
+    assert [r.edge_port for r in safe.routes] == [8442, 8443]  # 8441 holds another entry
+
+
+# -- a commit that landed is never undone; failures are audited; health shows a pending change ---
+
+
+def test_an_interrupt_after_the_commit_landed_does_not_undo_it(core: Core) -> None:
+    stored = model.parse_route(funnel(), "c" * 32)
+    ledger = Ledger(core.store)
+    ledger.commit(State(1, (stored,)), "import")
+    stub, runtime = TailscaleStub(entry(8443, True)), FakeRuntime()
+    service = Service(core, settings_for(stub, runtime))
+
+    def started(plan: Any, record: Any) -> None:
+        with core.store.atomic():
+            record()
+
+    def audited(plan: Any, run: Any) -> Applied:
+        with core.store.atomic():
+            run()
+        raise KeyboardInterrupt  # arrives right after COMMIT
+
+    hooks = Hooks(lambda p: None, started, audited, lambda p, c: None)
+    with pytest.raises(KeyboardInterrupt):
+        service.apply(
+            Change("remove_route", route_id="c" * 32),
+            1,
+            plan=None,
+            acknowledge=True,
+            actor="operator:cli",
+            hooks=hooks,
+        )
+    assert ledger.current().routes == ()
+    assert not funnel_live(stub)  # the world matches the committed state
+    assert ledger.pending_intents() == []
+    assert ledger.status().frozen_reason is None
+
+
+def test_a_failed_commit_on_the_command_line_is_audited(core: Core) -> None:
+    stub, runtime = TailscaleStub(), FakeRuntime()
+    service = Service(core, settings_for(stub, runtime))
+    original = Ledger.commit
+
+    def boom(self: Ledger, new: State, by: str) -> None:
+        raise ValueError("commit")
+
+    Ledger.commit = boom  # type: ignore[method-assign]
+    try:
+        with pytest.raises(ValueError, match="commit"):
+            service.apply_as_operator(Change("save_route", funnel()), acknowledge=True)
+    finally:
+        Ledger.commit = original  # type: ignore[method-assign]
+    rows = [(e.actor, e.outcome) for e in core.audit.entries()]
+    assert rows == [("operator:cli", "ok"), ("operator:cli", "failed")]  # started, then failed
+
+
+def test_a_restore_that_fails_after_a_failed_commit_is_audited_too(core: Core) -> None:
+    stub, runtime = TailscaleStub(), FakeRuntime()
+    service = Service(core, settings_for(stub, runtime))
+    original = Ledger.commit
+
+    def swap(self: Ledger, new: State, by: str) -> None:
+        stub.drop(8443)
+        stub.put(entry(8443, True, backend=9999))  # a foreign entry: the undo cannot finish
+        raise ValueError("commit")
+
+    Ledger.commit = swap  # type: ignore[method-assign]
+    try:
+        with pytest.raises(RuntimeFailure):
+            service.apply_as_operator(PUBLIC_ROUTE, acknowledge=True)
+    finally:
+        Ledger.commit = original  # type: ignore[method-assign]
+    last = core.audit.entries()[-1]
+    assert (last.actor, last.outcome) == ("operator:cli", "failed")
+
+
+def test_health_and_status_report_an_unfinished_change(core: Core) -> None:
+    stub, runtime = TailscaleStub(), FakeRuntime()
+    crash_during_apply(core, stub, runtime)
+    service = Service(core, settings_for(stub, runtime))
+    health = service.health()
+    assert health.status is Status.DOWN
+    assert health.reason == "an unfinished change waits for recovery"
+    assert service.status()["pending_changes"] == 1
+
+
+def test_a_command_line_without_caddy_changes_nothing_while_a_change_is_pending(
+    core: Core,
+) -> None:
+    stub = TailscaleStub()
+    crash_during_apply(core, stub, FakeRuntime())
+    before = stub.snapshot()
+    service = Service(core, Settings(edge=stub, lock_wait=0.3))
+    with pytest.raises(SystemProblem):
+        service.apply_as_operator(LOCAL, acknowledge=False)
+    assert stub.calls == [c for c in stub.calls if c[-1] != "off"]  # nothing switched off
+    assert stub.snapshot() == before
+    assert Ledger(core.store).status().frozen_reason is None  # not half-recovered, not paused
+
+
+def test_a_change_between_the_two_snapshots_of_a_discard_is_a_conflict(core: Core) -> None:
+    stub = TailscaleStub(entry(8443, True))
+    mapping = model.ingress((model.parse_route(funnel(), "c" * 32),))[0]
+    original = stub.snapshot
+    reads: list[int] = []
+
+    def changing() -> dict[str, Any]:
+        reads.append(1)
+        doc = original()
+        if len(reads) == 2:  # the second reading (inside the switch-off) sees a new entry
+            stub.drop(8443)
+            stub.put(entry(8443, True, backend=9999))
+            return original()
+        return doc
+
+    stub.snapshot = changing  # type: ignore[method-assign]
+    with pytest.raises(RuntimeFailure) as problem:
+        stub.discard(mapping)
+    assert problem.value.code == "edge_conflict"
