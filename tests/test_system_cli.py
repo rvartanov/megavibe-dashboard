@@ -149,7 +149,7 @@ def test_a_public_change_needs_confirmation_and_is_audited_as_publishing(
         "public",
     ]
     assert run("apply", *args) == cli.EXIT_UNREADABLE
-    assert "Confirm first that this makes the route public." in capsys.readouterr().err
+    assert "Confirm first that this changes what the public can reach." in capsys.readouterr().err
     assert audit(data) == []
     assert run("apply", *args, "--confirm-public") == cli.EXIT_OK
     assert audit(data) == [("operator:cli", "system.route.publish", "ok")] * 2  # started, done

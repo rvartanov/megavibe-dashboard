@@ -146,7 +146,8 @@ At start, Tailscale is compared with the stored routes. An entry that differs fr
 route pauses changes (`edge_mismatch`) and Caddy starts with the routes that do not use
 Tailscale, so those keep serving. An entry that proxies to the port MVD pairs with its own
 (Tailscale port plus 20000) but belongs to no stored route pauses changes too
-(`edge_orphan`); the routes are kept as they are. A pause is never lifted without that
+(`edge_orphan`); the routes are kept as they are. An entry of any other shape is not recognised as
+MVD's and is left alone: it is not reported as an orphan. A pause is never lifted without that
 comparison, at start or in the recovery before an apply; a pause from an earlier conflict
 gives way to what the comparison shows (`edge_mismatch` or `edge_orphan`).
 

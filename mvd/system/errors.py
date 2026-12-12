@@ -38,7 +38,7 @@ MESSAGES = {
     "plan_changed": "The reviewed change is out of date. Review the change again.",
     "nothing_changed": "Nothing changes.",
     "no_previous": "There is no earlier version to go back to.",
-    "acknowledge_public": "Confirm first that this makes the route public.",
+    "acknowledge_public": "Confirm first that this changes what the public can reach.",
     "busy": "Another change is being applied. Try again in a moment.",
     "caddy_rejected": "Caddy rejects this configuration. Nothing was applied.",
     "public_not_enabled": "Direct public HTTPS is not enabled for this installation.",
