@@ -56,6 +56,7 @@ EDGE_ORPHAN = "edge_orphan"
 EDGE_CONFLICT = "edge_conflict"
 RESTORE_FAILED = "restore_failed"
 UNFINISHED = "unfinished_change"
+RECONCILE_REQUIRED = "reconcile_required"
 RECOVERY_ACTOR = "system:recovery"
 SUMMARY_MAX = 600
 
@@ -231,6 +232,43 @@ def address(route: Route, proxy_port: int) -> str:
     return f"https://{route.domain}:{route.edge_port}{route.path}"
 
 
+def plan_removed(old: State, new: State) -> tuple[Route, ...]:
+    kept = {r.id for r in new.routes}
+    return tuple(r for r in old.routes if r.id not in kept)
+
+
+def _removal_only(old: State, new: State) -> bool:
+    """Whether the change only takes routes with a Tailscale port away: nothing is added or
+    changed, and every route that stays is exactly as it was."""
+    gone = plan_removed(old, new)
+    before = old.by_id()
+    return (
+        bool(gone)
+        and all(r.edge_port is not None for r in gone)
+        and all(before.get(r.id) == r for r in new.routes)
+    )
+
+
+def _without_edge(state: State) -> State:
+    return replace(state, routes=tuple(r for r in state.routes if r.edge_port is None))
+
+
+def _ports(mappings: tuple[dict[str, Any], ...]) -> list[int]:
+    return [int(m["edge_port"]) for m in mappings if "edge_port" in m]
+
+
+def _intent_json(intent: Intent) -> dict[str, Any]:
+    """An unfinished change as the status shows it: its id and the Tailscale ports of its
+    journal (never host names)."""
+    return {
+        "id": intent.id,
+        "revision": intent.planned_revision,
+        "summary": intent.summary,
+        "added_ports": _ports(intent.added),
+        "removed_ports": _ports(intent.removed),
+    }
+
+
 CERT_CACHE_SECONDS = 600.0
 
 
@@ -331,6 +369,8 @@ class Service:
             "routes": len(state.routes),
             "rollback_available": self.ledger.previous() is not None,
             "pending_changes": len(self.ledger.pending_intents()),
+            "paused": self.ledger.status().frozen_reason,
+            "pending": [_intent_json(i) for i in self.ledger.pending_intents()],
             "last_apply": self.ledger.status().to_json(),
             "capabilities": {
                 "tailscale": s.tailscale is not None or s.edge is not None,
@@ -375,31 +415,38 @@ class Service:
     def plan(self, change: Change, revision: int) -> Plan:
         """Check a change and have Caddy and Tailscale validate it. Applies nothing."""
         runtime = self._need_runtime()
-        if self.ledger.status().frozen_reason is not None:
-            raise StateError("frozen")
+        reason = self.ledger.status().frozen_reason
+        if reason is not None and reason != EDGE_MISMATCH:
+            raise StateError(RECONCILE_REQUIRED if reason == RECONCILE_REQUIRED else "frozen")
         old = self.ledger.current()
-        if old.revision != revision:
-            raise StateError("stale")
-        if change.action == "rollback":
-            previous = self.ledger.previous()
-            if previous is None:
-                raise StateError("no_previous")
-            new = State(old.revision + 1, previous.routes)
-            model.check_state(new.routes)
-        else:
-            new = model.propose(old, change)
+        try:
+            new = self._next_state(old, change, revision)
+            if reason is not None and not _removal_only(old, new):
+                raise StateError("frozen")
+        except SystemProblem:
+            if reason is not None:
+                raise StateError("frozen") from None  # paused: one answer, whatever else is wrong
+            raise
         if new.routes == old.routes:
             raise StateError("nothing_changed")
-        old_config = runtime.config(old)
-        new_config = runtime.config(new)
+        paused = reason is not None
+        # While paused for a Tailscale mismatch Caddy holds only the routes without Tailscale,
+        # and a change may only take Tailscale routes away: the configuration stays that small.
+        old_config = runtime.config(_without_edge(old) if paused else old)
+        new_config = runtime.config(_without_edge(new) if paused else new)
         runtime.validate(new_config)
-        remove, add = self._edge().plan(old, new)
+        if paused:
+            remove, add = self._removal_plan(old, new)
+        else:
+            remove, add = self._edge().plan(old, new)
         public = model.exposed(old, new)
         notes = ["validated", "own_caddy"]
         before = old.by_id()
         touched = [r for r in new.routes if before.get(r.id) != r]
         if public:
             notes.append("public")
+        if paused and len(remove) < len(plan_removed(old, new)):
+            notes.append("entry_left")
         if any(r.access in model.EDGE_ACCESS for r in touched):
             notes.append("tailnet_name")
         if any(r.access == model.LOCAL_HTTPS for r in touched):
@@ -419,6 +466,29 @@ class Service:
             tuple(notes),
             model.diff(old, new),
         )
+
+    def _next_state(self, old: State, change: Change, revision: int) -> State:
+        if old.revision != revision:
+            raise StateError("stale")
+        if change.action == "rollback":
+            previous = self.ledger.previous()
+            if previous is None:
+                raise StateError("no_previous")
+            new = State(old.revision + 1, previous.routes)
+            model.check_state(new.routes)
+            return new
+        return model.propose(old, change)
+
+    def _removal_plan(
+        self, old: State, new: State
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """Paused for a mismatch: switch off only the entries of removed routes that are
+        provably MVD's own. An entry that is foreign, changed or already gone is left alone
+        (the route is only dropped from the stored routes); nothing is ever added. Needs a
+        readable Tailscale status (``owned_now`` raises otherwise)."""
+        edge = self._edge()
+        gone = model.ingress(plan_removed(old, new))
+        return [m for m in gone if edge.owned_now(m)], []
 
     # -- applying -------------------------------------------------------------------------
 
@@ -818,6 +888,109 @@ class Service:
                 self.ledger.set_frozen(reason)  # pausing is safe at any time
         elif lift:
             self.ledger.set_frozen(None)
+
+    # -- leaving a pause without a restart ----------------------------------------------------
+
+    def recheck(self) -> dict[str, Any]:
+        """Run the comparison of the start again, now (the lock is taken here).
+
+        An unfinished change is recovered first, exactly as before an apply (a failure pauses
+        and raises, the intent stays pending). Then Tailscale is compared with the stored
+        routes: when it can be read and everything matches, Caddy gets the full stored routes
+        and a pause is lifted; otherwise the pause is kept or set to what the comparison shows
+        and Caddy keeps only the routes without Tailscale. Nothing in Tailscale is changed
+        except by the recovery, under its ownership rules.
+        """
+        runtime = self._need_runtime()
+        with self.lock():
+            self._reconcile_pending()
+            state = self.ledger.current()
+            found = self._compare(state)
+            clean = not (found.mismatch or found.orphans)
+            # Never an early return while any pause is set (``reconcile_required`` included):
+            # Caddy is loaded with the stored routes first, the pause is lifted only after that.
+            if clean and self.ledger.status().frozen_reason is None:
+                return {"paused": None, "readable": found.readable}
+            try:
+                runtime.load(runtime.config(self._final_state(state, found)))
+            except SystemProblem:
+                if not clean:
+                    self._settle(found, True, False)  # pausing is safe at any time
+                raise
+            except Exception:  # noqa: BLE001 - whatever the cause, the pause stays
+                log.error("the stored configuration could not be loaded at the recheck")
+                if not clean:
+                    self._settle(found, True, False)
+                raise RuntimeFailure("runtime_down") from None
+            self._settle(found, True, False)
+            return {"paused": self.ledger.status().frozen_reason, "readable": found.readable}
+
+    def abandon(
+        self, intent_id: int, audit: Callable[[str, Callable[[], None]], None]
+    ) -> dict[str, Any]:
+        """Give up an unfinished change without undoing it (the lock is taken here).
+
+        Only a pending intent. Tailscale and Caddy are NOT touched: whatever the change left
+        behind stays, and the operator is responsible for it. ``audit(detail, mark)`` must
+        run ``mark`` (which closes the intent as ``abandoned``) together with an audit entry.
+        Afterwards Tailscale is compared with the stored routes: what the comparison shows
+        (``edge_mismatch``, ``edge_orphan``) becomes the pause. A pause is never lifted here;
+        a clean comparison leaves it for :meth:`recheck`, which also loads the full routes.
+        Abandoning with no pause set (a crash may have left a candidate loaded in Caddy)
+        pauses changes as ``reconcile_required`` in the same transaction as the audit entry;
+        a recheck loads the stored routes into Caddy and lifts it. An earlier pause stays.
+        """
+        with self.lock():
+            pending = self.ledger.pending_intents()
+            intent = next((i for i in pending if i.id == intent_id), None)
+            if intent is None:
+                raise StateError("intent_not_pending")
+            shown = _intent_json(intent)
+            detail = (
+                f"intent={intent.id} {intent.summary} added_ports={shown['added_ports']}"
+                f" removed_ports={shown['removed_ports']}"
+            )
+            before = self.ledger.status().frozen_reason
+
+            def mark() -> None:
+                self.ledger.finish_intent(intent.id, "abandoned")
+                if before is None:  # a stricter or earlier pause is kept as it is
+                    self.ledger.set_frozen(RECONCILE_REQUIRED)
+
+            audit(detail[:900], mark)
+            found = self._compare(self.ledger.current())
+            if found.mismatch or found.orphans:
+                self._settle(found, len(pending) == 1, True)
+            return {**shown, "paused": self.ledger.status().frozen_reason}
+
+    def abandon_as_operator(self, intent_id: int) -> dict[str, Any]:
+        """Abandon as the operator on the machine (the command line): audited as
+        ``operator:cli`` under ``system.intent.abandon``."""
+
+        def audit(detail: str, mark: Callable[[], None]) -> None:
+            with self.core.store.atomic():
+                mark()
+                self.core.audit.append(
+                    "operator:cli", actions.INTENT_ABANDON, f"system {detail}"[:900], "ok"
+                )
+
+        return self.abandon(intent_id, audit)
+
+    def recheck_as_operator(self) -> dict[str, Any]:
+        """Recheck as the operator on the machine (the command line), audited."""
+        actor = "operator:cli"
+        self.core.audit.append(actor, actions.ROUTE_RECHECK, "system recheck started", "ok")
+        try:
+            done = self.recheck()
+        except SystemProblem as problem:
+            self.core.audit.append(
+                actor, actions.ROUTE_RECHECK, f"system recheck {problem.code}", "failed"
+            )
+            raise
+        self.core.audit.append(
+            actor, actions.ROUTE_RECHECK, f"system recheck paused={done['paused']}", "ok"
+        )
+        return done
 
     def revision(self) -> int:
         return self.ledger.current().revision

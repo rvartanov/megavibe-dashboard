@@ -62,6 +62,29 @@ SCHEMA = Schema(
                 ) STRICT""",
             ),
         ),
+        Migration(
+            3,
+            "operation intents: the status abandoned",
+            (
+                # A CHECK constraint cannot be changed in place: rebuild the table with the new
+                # list of statuses and keep every row and its id.
+                """CREATE TABLE system_intent_new (
+                    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+                    actor            TEXT NOT NULL,
+                    planned_revision INTEGER NOT NULL,
+                    summary          TEXT NOT NULL,
+                    journal          TEXT NOT NULL,
+                    status           TEXT NOT NULL CHECK (
+                        status IN ('pending', 'done', 'aborted', 'recovered', 'abandoned')
+                    ),
+                    created_at       TEXT NOT NULL,
+                    finished_at      TEXT
+                ) STRICT""",
+                "INSERT INTO system_intent_new SELECT * FROM system_intent",
+                "DROP TABLE system_intent",
+                "ALTER TABLE system_intent_new RENAME TO system_intent",
+            ),
+        ),
     ),
 )
 
@@ -219,8 +242,9 @@ class Ledger:
             )
 
     def finish_intent(self, intent: int, status: str) -> None:
-        """Close an intent (``done``, ``aborted`` or ``recovered``); joins an open transaction."""
-        if status not in ("done", "aborted", "recovered"):
+        """Close an intent (``done``, ``aborted``, ``recovered`` or ``abandoned``); joins an open
+        transaction. Only a pending intent changes."""
+        if status not in ("done", "aborted", "recovered", "abandoned"):
             raise ValueError(status)
         with self._store.transaction() as conn:
             conn.execute(

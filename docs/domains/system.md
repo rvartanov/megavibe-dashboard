@@ -48,7 +48,7 @@ claims the place for DNS and the agent on each machine; those come later.
   free-port check) it is left as it is, the call fails with `edge_conflict` and changes are
   paused; an entry that was not there to begin with is not recreated, and one that MVD did not
   make is never touched. If the restore
-  cannot be confirmed (any error from the undo counts), changes are paused (health `down`) until the server is restarted and
+  cannot be confirmed (any error from the undo counts), changes are paused (health `down`) until a recheck or a restart
   finds Caddy and Tailscale as the stored routes expect: no pause is lifted while the
   Tailscale status cannot be read, and a pause after a failed restore is only lifted when the
   Tailscale entries match the stored routes exactly. A route whose
@@ -151,13 +151,47 @@ MVD's and is left alone: it is not reported as an orphan. A pause is never lifte
 comparison, at start or in the recovery before an apply; a pause from an earlier conflict
 gives way to what the comparison shows (`edge_mismatch` or `edge_orphan`).
 
-**Leaving a persistent `edge_conflict`.** The pause stays while an entry that is not MVD's
-sits on a port that MVD needs. The operator removes the foreign entry (for example with
-`tailscale serve --https=<port> off`, only after checking that it is not wanted), then restarts
-`mvd serve`: the recovery runs again and the pause is lifted when the comparison is clean. There
-is no command yet to abandon the unfinished change or to accept the foreign entry; until one
-exists, an operator who wants to keep the foreign entry has to change the routes in the store
-by hand. TODO: a deliberate "abandon" command (audited, with confirmation) for this case. If the system directory or the Caddy
+**Leaving a pause without a restart.** `mvd system recheck` (API `POST /api/system/recheck`,
+action `system.route.recheck`, also a button on the page while paused) runs the comparison of the
+start again, under the lock of the apply. An unfinished change is recovered first, as before an
+apply. When Tailscale can be read and every entry matches the stored routes, Caddy gets the full
+routes and the pause is lifted; otherwise the pause stays or becomes what the comparison shows
+(`edge_mismatch`, `edge_orphan`) and Caddy keeps only the routes without Tailscale. A pause with an
+unfinished change that cannot be recovered (`edge_conflict`, `unfinished_change`,
+`restore_failed`) stays. Typical use: Tailscale was not up yet at boot.
+
+While paused for `edge_mismatch` only, a change that **only removes** routes that have a Tailscale
+port is allowed (the plan adds and changes nothing, every route that stays is as stored). It goes
+through the normal apply with an intent and a journal, and needs a readable Tailscale status. An
+entry is switched off only when it is provably MVD's own; a removed route whose entry is foreign,
+changed or already gone is only dropped from the stored routes and the entry is left as it is (the
+plan notes this, the audit lists the route and its port). Caddy keeps the reduced configuration
+and the pause stays until a recheck succeeds.
+
+**Leaving a persistent `edge_conflict`.** The pause stays while an entry that is not MVD's sits on a
+port that MVD needs. Either the operator removes the foreign entry (for example with
+`tailscale serve --https=<port> off`, only after checking that it is not wanted) and runs
+`mvd system recheck` (or restarts `mvd serve`), or gives up the unfinished change:
+
+**Abandoning an unfinished change.** `mvd system status` lists the pending changes with their ids
+and the Tailscale ports of their journal (ports made and switched off, no host names); inspect the
+live entries with `tailscale serve status` before you decide.
+`mvd system abandon <intent-id> --confirm` (API `POST /api/system/intents/{id}/abandon` with
+`{"acknowledge": true}`; action `system.intent.abandon`, risky: exact grant only) closes one
+pending change as `abandoned`. It does **not** touch Tailscale or Caddy and does not undo anything:
+the operator takes responsibility for every entry the change left behind. It is audited with the
+intent id and the journal ports. Afterwards Tailscale is compared with the stored routes and the
+pause becomes what that shows (for example `edge_orphan` when entries of MVD's shape remain). It
+never lifts a pause by itself: run `mvd system recheck` once the entries are as you want them. Only a
+pending change can be abandoned. When no pause was set (a crash may have left a candidate loaded in
+Caddy, for example a direct public route that was never stored), abandoning pauses changes as
+`reconcile_required`, in the same transaction as the intent and its audit entry; an earlier pause
+(for example `restore_failed` or `edge_conflict`) is kept. The recheck then always loads the stored
+routes into Caddy first (whenever any pause is set) and lifts the pause only after that load worked
+and the comparison is clean and readable; if the load fails the pause stays. Abandoning waits for
+the apply lock and answers `busy` when another process holds it, changing nothing. The recheck
+writes an audited `started` entry before it touches anything, then its outcome.
+If the system directory or the Caddy
 program cannot be used, the server still starts and the domain reports `down`.
 
 ## Commands
@@ -167,6 +201,9 @@ mvd system routes   --data DIR [--caddy PATH]
 mvd system preview  --data DIR --caddy PATH (--remove ID | --domain H --port N [--path P] [--transport http|https] --access A [--edge-port N] [--id ID])
 mvd system apply    --data DIR --caddy PATH (same options) [--confirm-public]
 mvd system rollback --data DIR --caddy PATH [--preview] [--confirm-public]
+mvd system status   --data DIR
+mvd system recheck  --data DIR --caddy PATH [--tailscale PATH]
+mvd system abandon  --data DIR INTENT_ID --confirm [--tailscale PATH]
 mvd serve --data DIR --system-caddy PATH [--system-tailscale PATH]
 ```
 
@@ -184,12 +221,14 @@ audited. A change that makes a route public needs `--confirm-public` and is audi
 | `system.route.apply` | write | Apply a change that does not make a route public. |
 | `system.route.publish` | **risky** | Apply or go back to a change that makes a route public. |
 | `system.route.rollback` | write | Go back to the previous routes. |
+| `system.route.recheck` | write | Compare Tailscale with the routes again and lift a pause that no longer applies. |
+| `system.intent.abandon` | **risky** | Give up an unfinished change without undoing it. Exact grant only; not in any role. |
 | `system.domain.read` | read | The list of domains. |
 | `system.domain.manage` | write | Save and remove domains in the list. |
 | `system.certificate.read` | read | Certificates and expiry. |
 
 Role templates: `system-viewer` (the three read actions that show state) and `system-operator`
-(viewer, preview, apply, rollback and domain management). Neither holds `system.route.publish`.
+(viewer, preview, apply, rollback, recheck and domain management). Neither holds `system.route.publish` or `system.intent.abandon`.
 Core grants a risky action only by its exact name, never through `*`, `system.*` or a role
 template, so publishing needs its own grant: the pattern `system.route.publish` on the person.
 A change that makes a route
@@ -211,6 +250,8 @@ A problem is `{"detail": {"code", "message", "reason"}}`; the interface translat
 | `GET /discovery`, `POST /routes/preview` with `{action, revision, route / route_id}` | `system.route.preview` |
 | `POST /routes/apply` with the same plus `plan_id` and `acknowledge_public` | `system.route.apply`, and `system.route.publish` when the plan is public |
 | `POST /routes/rollback` with `{revision, plan_id, acknowledge_public}` | `system.route.rollback`, and `system.route.publish` when the plan is public |
+| `POST /recheck` | `system.route.recheck` |
+| `POST /intents/{id}/abandon` with `{acknowledge: true}` | `system.intent.abandon` |
 | `GET /domains`, `POST /domains` `{domain, mode}`, `DELETE /domains/{name}` | `system.domain.read`, `system.domain.manage` |
 | `GET /certificates` | `system.certificate.read` |
 

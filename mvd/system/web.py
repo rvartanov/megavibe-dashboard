@@ -14,7 +14,7 @@ from mvd.core.identity import Principal
 from mvd.core.paths import InsecurePathError
 from mvd.core.web import CallerDep, perform
 from mvd.system import actions
-from mvd.system.errors import RouteError, RuntimeFailure, SystemProblem
+from mvd.system.errors import RouteError, RuntimeFailure, StateError, SystemProblem
 from mvd.system.model import Change
 from mvd.system.service import Applied, Hooks, Plan, Service, Settings, SharedService, route_effects
 
@@ -81,6 +81,10 @@ class RollbackBody(Strict):
     revision: StrictInt
     plan_id: str | None = Field(default=None, max_length=64)
     acknowledge_public: bool = False
+
+
+class AbandonBody(Strict):
+    acknowledge: bool = False
 
 
 class DomainBody(Strict):
@@ -209,6 +213,39 @@ def router(
             body.plan_id,
             body.acknowledge_public,
         )
+
+    @api.post("/recheck")
+    def recheck(who: CallerDep) -> dict[str, Any]:
+        _need(core, who, actions.ROUTE_RECHECK)
+        # Audited before anything outside changes (the same two steps as an apply).
+        perform(core, who, actions.ROUTE_RECHECK, lambda: None, detail="started")
+        with _errors():
+            try:
+                done = service().recheck()
+            except SystemProblem as exc:
+                core.audit.append(
+                    who.actor, actions.ROUTE_RECHECK, f"system recheck {exc.code}", "failed"
+                )
+                raise
+        return perform(
+            core,
+            who,
+            actions.ROUTE_RECHECK,
+            lambda: done,
+            outcome_detail=lambda d: f"paused={d['paused']}",
+        )
+
+    @api.post("/intents/{intent_id}/abandon")
+    def abandon(intent_id: int, body: AbandonBody, who: CallerDep) -> dict[str, Any]:
+        _need(core, who, actions.INTENT_ABANDON)
+        if not body.acknowledge:
+            raise problem(StateError("acknowledge_abandon"))
+
+        def audit(detail: str, mark: Callable[[], None]) -> None:
+            perform(core, who, actions.INTENT_ABANDON, mark, detail=detail)
+
+        with _errors():
+            return service().abandon(intent_id, audit)
 
     @api.get("/domains")
     def read_domains(who: CallerDep) -> list[dict[str, str]]:
