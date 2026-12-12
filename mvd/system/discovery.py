@@ -1,7 +1,7 @@
 """Read-only discovery of the ports that listen on this machine.
 
 It only reads what ``ss`` reports. It never connects to a port it finds, never scans a
-network and never keeps a process id or command line.
+network and never keeps a process id or command line; it shows the process name only.
 """
 
 from __future__ import annotations

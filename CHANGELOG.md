@@ -2,6 +2,9 @@
 
 ## Unreleased / Niet uitgebracht
 
+- System: the confirmation for a public change now says it changes what the public can reach (also when a public path is removed); docs on which Tailscale entries count as orphans.
+- Systeem: de bevestiging bij een publieke wijziging zegt nu dat die verandert wat publiek bereikbaar is (ook bij het weghalen van een publiek pad); docs over welke Tailscale-items als wees tellen.
+
 - The LED design pages moved to `docs/history/led/`; the README, roadmap and agent rules point to the MVD documentation.
 - De LED-ontwerppagina's staan nu in `docs/history/led/`; README, fasering en agentregels verwijzen naar de MVD-documentatie.
 
