@@ -25,22 +25,25 @@ geregeld wordt.
      scope. Een rol heeft geen inloggegevens en logt nooit in. Rollen en entiteiten zijn
      principals van verschillende soort met gescheiden namen (`role:director`,
      `agent:service-a`).
-   - Een **entiteit** is wie de rol invult: een persoon, of een AI-dienst zoals een gehoste
-     assistent of een lokaal model. Een entiteit heeft een eigen identiteit en een eigen manier van
+   - Een **entiteit** is een account of een token met rollen eraan: een persoon, een AI-dienst
+     zoals een gehoste assistent of een lokaal model, of een dienst. Een entiteit heeft een eigen identiteit en een eigen manier van
      inloggen (een passkey voor een persoon, een token of OAuth-client voor een dienst; hoe een
      dienst MVD bereikt is een koppeling onder ADR 0002). Een AI-entiteit heeft zelf geen rechten,
      behalve het eigen profiel lezen. Een persoon houdt de eigen rechten. Diensten die geen rol
      invullen, zoals `mvd-agent` op een machine, blijven principals met hun eigen smalle rechten.
-   - Een **groep** is een benoemde verzameling entiteiten en rollen (bijvoorbeeld "huishouden"
-     of "beheeragents"). Rechten van een groep gelden voor haar leden. Groepen zitten in deze
-     eerste versie niet in elkaar, en een groep logt nooit in.
-   - Een **toewijzing** koppelt één entiteit aan één rol, eventueel tot een genoemd tijdstip. Alleen
-     een toewijzing geeft een entiteit de rechten van een rol.
+   - Een **groep** is een benoemde verzameling entiteiten (bijvoorbeeld "huishouden" of
+     "beheeragents"). Een groep kan rechten en rollen krijgen; die gelden voor elk lid, en elk
+     gebruik wordt per lid geaudit. Groepen bevatten nooit groepen; om groepen te bundelen is er
+     een aparte soort, de **koepelgroep**, met groepen als leden en die zelf nooit lid is, zodat
+     nesten één laag diep blijft. Een groep logt nooit in.
+   - Een **toewijzing** koppelt één entiteit of groep aan één rol, eventueel tot een genoemd
+     tijdstip, altijd met alle rechten van de rol; is er minder nodig, dan komt er een eigen,
+     kleinere rol. Alleen een toewijzing geeft een entiteit de rechten van een rol.
    Toegang tot een middel kan dus aan een rol, een groep of een entiteit gegeven worden. Een
    entiteit kan lid zijn van groepen en via toewijzingen rollen hebben.
 2. **Een sessie handelt als één rol, of als zichzelf.** Als zichzelf heeft een entiteit de eigen
-   rechten plus die van haar groepen; als rol heeft ze de rechten van de rol plus die van de
-   groepen van de rol, en niets van zichzelf. Een token voor een entiteit hoort bij één
+   rechten plus die van haar groepen; als rol (een eigen rol of een rol van een van haar
+   groepen) heeft ze alleen de rechten van de rol, en niets van zichzelf. Een token voor een entiteit hoort bij één
    toewijzing, draagt dus precies één rol en kan verder worden ingeperkt (beperkte tokens uit
    ADR 0001), nooit verruimd; een verzoek dat een andere rol noemt wordt geweigerd en geaudit.
    Een persoon handelt per sessie als zichzelf of als één gekozen rol, nooit allebei tegelijk.
@@ -92,10 +95,13 @@ geregeld wordt.
    en niets meer: de tools voor de acties die zijn rechten toestaan, de huisregels en
    handboekpagina's voor die rol, zijn briefing en context, open werk, en de stand van zijn
    wachtende goedkeuringen (die hij nooit zelf kan geven). Elke aanroep wordt aan de rechten
-   getoetst, niet alleen de lijst met tools. Voor de beheerder is dit één stap: "geef
-   MCP-toegang tot rol X" maakt een entiteit en een toewijzing en geeft een sleutel of inloglink
-   die aan die rol hangt, één keer getoond. Een inloglink is eenmalig, kortlevend en wordt door
-   de beheerder met een passkey bevestigd. De aanbieder hoeft alleen MCP te spreken.
+   getoetst, niet alleen de lijst met tools. Een MCP-koppeling is een entiteit, op een van drie
+   manieren ingericht: (a) OAuth, waarbij de beheerder bij het koppelen inlogt en de rol kiest;
+   (b) een token dat bij het koppelen wordt ingevoerd, aan een rol hangt en één keer getoond
+   wordt; (c) een geheime URL die aan een rol hangt, voor clients die alleen een URL aannemen.
+   Een geheime URL is een bearer-inloggegeven: hij blijft uit logs, is altijd in te trekken en te
+   vervangen, en wordt alleen aangeboden waar de client niets beters kan. De aanbieder hoeft
+   alleen MCP te spreken.
 10. **Inloggegevens zijn kortlevend; machines krijgen ze nooit.** Met de sleutel of link uit
     besluit 9 haalt de entiteit alleen kortlevende inloggegevens voor zijn toewijzing op (minuten,
     geen dagen), vernieuwd zolang de toewijzing actief is. Een machine of dienst die een actie
@@ -124,13 +130,14 @@ geregeld wordt.
     machine, niveau, begin, einde en de verstuurde commando's. Het recht of de toewijzing
     beëindigen sluit open sessies en haalt de rechten bij de volgende synchronisatie van de
     machine weg.
-12. **Eén boom van middelen.** MVD houdt één hiërarchie bij van wat er in de estate is:
+12. **Eén boom van middelen per estate.** MVD houdt één hiërarchie bij van wat er in een estate is:
     netwerken, machines, de diensten erop, en daarnaast domeinen, routes en mappen met geheimen
     (de boom die het bewakingsregister al gebruikt voor netwerk, machine en dienst). Scopes zijn
     paden in die boom (`resource:home-net/server-a/service-x`), dus een recht op een knoop dekt
     alles eronder, en de rolpagina toont per knoop welke toegang een rol heeft, geërfd of direct.
     Een machine of dienst aan de boom toevoegen maakt hem meteen toe te kennen; weghalen beëindigt
-    de rechten erop. Een `risky`-actie heeft nog steeds zijn exacte naam nodig, wat de scope ook is.
+    de rechten erop. De wortel van de boom is de estate, zodat één installatie later meerdere
+    estates of huishoudens kan bedienen, elk met een eigen boom, rollen en groepen. Een `risky`-actie heeft nog steeds zijn exacte naam nodig, wat de scope ook is.
 13. **Hub en MVD delen één model.** De identiteiten van de hub (personen, agents en hun
     profielen) worden onder de migratiepoort entiteiten en rollen: een bestaande agentidentiteit
     wordt een rol, met één toewijzing per bekende houder van een token. Geïmporteerde tokens
@@ -188,9 +195,6 @@ geregeld wordt.
 - De lijst met beheeracties, hun risiconiveaus en standaardstanden voor de rol directeur; die
   komt uit het ontwerp van het veilige actiepad en gebruikt deze rollen, niet sessies of sleutels.
   Tot MVD rollen heeft, houdt dat ontwerp de huidige tokens aan als inloggegeven van de rol.
-- Of een rol aan een hele groep kan worden toegewezen, en of groepen in elkaar mogen zitten.
-- Of een toewijzing beperkt kan worden tot een deel van de rechten van de rol (een entiteit "in
-  opleiding").
 
 ## Gevolgen
 

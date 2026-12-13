@@ -24,22 +24,25 @@ of access to management and to information. The hub and MVD are where that is ma
      optional scope. A role has no credentials and never signs in. Roles and entities are
      principals of different kinds with separate names (`role:director`,
      `agent:service-a`).
-   - An **entity** is who fills a role: a person, or an AI service such as a hosted assistant
-     or a local model. An entity has its own identity and its own way to sign in (a passkey for
+   - An **entity** is an account or a token, with roles hung on it: a person, an AI service
+     such as a hosted assistant or a local model, or a service. An entity has its own identity and its own way to sign in (a passkey for
      a person, a token or OAuth client for a service; how a service reaches MVD is a
      connection under ADR 0002). An AI entity has no rights of its own beyond reading its own
      profile. A person keeps their own grants. Services that are not filling a role, such as
      `mvd-agent` on a machine, stay principals with their own narrow grants as today.
-   - A **group** is a named set of entities and roles (for example "household" or
-     "operations agents"). Grants given to a group apply to its members. Groups do not nest
-     in this first version, and a group never signs in.
-   - An **assignment** links one entity to one role, optionally until a stated time. It is
-     the only thing that gives an entity the rights of a role.
+   - A **group** is a named set of entities (for example "household" or "operations
+     agents"). A group can get grants and can be assigned roles; they apply to every member,
+     each use audited per member. Groups never contain groups; to bundle groups there is a
+     separate kind, the **umbrella group**, whose members are groups and which is never itself
+     a member, so nesting stays one level deep. A group never signs in.
+   - An **assignment** links one entity or group to one role, optionally until a stated
+     time, always with all of the role's grants; a smaller need gets its own smaller role. It
+     is the only thing that gives an entity the rights of a role.
    Access to a resource can thus be given to a role, a group or an entity. An entity can be
    a member of groups and can hold roles through assignments.
 2. **A session acts as one role, or as itself.** Acting as itself, an entity has its own
-   grants plus those of its groups; acting as a role, it has the role's grants plus those of
-   the role's groups, and nothing of its own. A token issued to an entity is bound to one
+   grants plus those of its groups; acting as a role (its own or one assigned to one of its
+   groups), it has only the role's grants, and nothing of its own. A token issued to an entity is bound to one
    assignment, so it carries exactly one role and can be narrowed further (ADR 0001 restricted
    tokens), never widened; a request that names another role is refused and audited. A person
    acts either as themselves or as one chosen role per session, never as both at once. Rights
@@ -89,10 +92,12 @@ of access to management and to information. The hub and MVD are where that is ma
    role needs and nothing more: the tools for the actions its grants allow, the house rules
    and handbook pages for that role, its briefing and context, open work, and the state of its
    pending approvals (which it can never give). Every call is checked against the grants, not
-   only the tool list. For the maintainer this is one step: "give MCP access to role X"
-   creates an entity and an assignment and hands out a key or a sign-in link hung on that
-   role, shown once. A sign-in link is single use, short-lived and confirmed by the maintainer
-   with a passkey. The provider only needs to speak MCP.
+   only the tool list. An MCP connection is an entity, set up in one of three ways: (a) OAuth,
+   where the maintainer signs in while connecting and picks the role the connection gets;
+   (b) a token entered when connecting, hung on a role and shown once; (c) a secret URL
+   hung on a role, for clients that take only a URL. A secret URL is a bearer credential:
+   it is kept out of logs, can be revoked and replaced at any time, and is only offered
+   where the client supports nothing better. The provider only needs to speak MCP.
 10. **Credentials are short-lived; hosts never get them.** The key or link of decision 9 only
     lets the entity obtain short-lived credentials for its assignment (minutes, not days),
     renewed while the assignment is active. A machine or service that carries out an action
@@ -121,13 +126,15 @@ of access to management and to information. The hub and MVD are where that is ma
     receives them. Every shell session is audited with the role, entity, machine, level, start,
     end and the commands sent. Ending the grant or the assignment closes open sessions and
     removes the rights on the machine at its next sync.
-12. **One tree of resources.** MVD keeps one hierarchy of what exists in the estate: networks,
+12. **One tree of resources per estate.** MVD keeps one hierarchy of what exists in an estate: networks,
     machines, the services on them, and next to them domains, routes and secret folders (the
     tree the monitoring registry already uses for network, machine and service). Scopes are
     paths in that tree (`resource:home-net/server-a/service-x`), so a grant on a node covers
     everything below it, and the role page shows per node which access a role has, inherited
     or direct. Adding a machine or service to the tree makes it grantable at once; removing it
-    ends the grants on it. A `risky` action still needs its exact name, whatever the scope.
+    ends the grants on it. The root of the tree is the estate, so one installation can later
+    serve several estates or households, each with its own tree, roles and groups. A `risky`
+    action still needs its exact name, whatever the scope.
 13. **Hub and MVD share one model.** The hub's identities (people, agents and their profiles)
     map to entities and roles under the migration gate: an existing agent identity becomes a
     role, with one assignment per known token holder. Imported tokens keep their expiry,
@@ -184,8 +191,6 @@ of access to management and to information. The hub and MVD are where that is ma
 - The list of management actions, their risk levels and default modes for the director role;
   that comes from the design of the safe action path and uses these roles, not sessions or
   keys. Until MVD has roles, that design keeps today's tokens as the role credential.
-- Whether a role can be assigned to a whole group, and whether groups may nest.
-- Whether an assignment can be limited to a subset of the role's grants (a "trainee" entity).
 
 ## Consequences
 
