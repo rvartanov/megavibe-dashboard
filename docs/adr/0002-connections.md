@@ -45,9 +45,17 @@ outside provider described, and how does a person, agent or service get a token 
    A consent names who asks, which connection, which actions or scopes, and how long. MVD
    hands out the narrowest credential it can: a short-lived token derived from the secret
    (an OAuth access token, a scoped API token) rather than the secret itself. Where a provider
-   only offers a long-lived key, the requesting service gets the request performed on its
-   behalf (MVD acts as the caller) where that is possible, and the key itself only where it is
-   not, with a `risky` grant.
+   only offers a long-lived key, MVD performs the request on the service's behalf (MVD acts as
+   the caller), so every use still passes the consent check and the audit.
+   **Exported credentials.** A credential that leaves MVD can be used without asking MVD
+   again, so the consent limits, revocation at next use (decision 8) and per-use audit
+   (decision 6) cannot be enforced for it. MVD therefore hands a credential out directly only
+   when the provider itself enforces a lifetime, a scope and revocation no longer and no wider
+   than the consent (for example a short-lived OAuth access token). Handing out a raw
+   long-lived key is an export: it needs a `risky` grant of the maintainer, is audited as an
+   export (the handover, not later uses), is shown on the connection as exported, and
+   revoking it means rotating the key at the provider, which MVD asks for and tracks. Until
+   then the key counts as in the hands of the service that received it.
 5. **Who may consent.** Granting a consent is an action in the permission model: a person
    consents for their own connections; the maintainer consents for installation and service
    connections. An agent can ask, never consent. Text from an agent, a message or a manifest
@@ -61,7 +69,8 @@ outside provider described, and how does a person, agent or service get a token 
    unchanged under the migration gate. A connection owner and a requester are always one of
    those principals, and a service is a principal of its own kind.
 8. **Revocation is immediate and visible.** Revoking a consent or a connection stops every
-   token derived from it at the next use; a revoked token is refused with a clear reason. The
+   use through MVD and every token MVD derived from it at the next use (for an exported key
+   see decision 4: only rotation at the provider stops it); a revoked token is refused with a clear reason. The
    UI shows per connection who has which consent and when it was last used.
 
 ## What this ADR does not decide yet

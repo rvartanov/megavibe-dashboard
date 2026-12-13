@@ -48,9 +48,18 @@ dienst daar een token voor".
    Een toestemming noemt wie vraagt, welke koppeling, welke acties of scopes en hoe lang. MVD
    geeft het smalste inloggegeven dat kan: een kortlevend token afgeleid van het geheim (een
    OAuth-accesstoken, een API-token met beperkte scope) in plaats van het geheim zelf. Als een
-   aanbieder alleen een langlevende sleutel kent, voert MVD het verzoek waar mogelijk namens de
-   vragende dienst uit (MVD is de aanroeper), en geeft de sleutel zelf alleen waar dat niet kan,
-   met een `risky`-recht.
+   aanbieder alleen een langlevende sleutel kent, voert MVD het verzoek namens de dienst uit
+   (MVD is de aanroeper), zodat elk gebruik toch langs de toestemmingscontrole en de audit gaat.
+   **Geëxporteerde inloggegevens.** Een inloggegeven dat MVD verlaat kan gebruikt worden zonder
+   MVD opnieuw te vragen, dus de grenzen van de toestemming, intrekken bij het volgende gebruik
+   (besluit 8) en audit per gebruik (besluit 6) zijn daarvoor niet af te dwingen. MVD geeft een
+   inloggegeven daarom alleen rechtstreeks uit als de aanbieder zelf een looptijd, scope en
+   intrekking afdwingt die niet langer en niet ruimer zijn dan de toestemming (bijvoorbeeld een
+   kortlevend OAuth-accesstoken). Een kale langlevende sleutel uitgeven is een export: daarvoor
+   is een `risky`-recht van de beheerder nodig, het wordt geaudit als export (de overdracht,
+   niet het latere gebruik), de koppeling toont hem als geëxporteerd, en intrekken betekent de
+   sleutel bij de aanbieder roteren, waar MVD om vraagt en wat MVD bijhoudt. Tot dan geldt de
+   sleutel als in handen van de dienst die hem kreeg.
 5. **Wie toestemming mag geven.** Een toestemming geven is een actie in het rechtenmodel: een
    persoon geeft toestemming voor de eigen koppelingen; de beheerder voor koppelingen van de
    installatie en van diensten. Een agent kan vragen, nooit toestemming geven. Tekst van een
@@ -64,7 +73,8 @@ dienst daar een token voor".
    ongewijzigd over onder de migratiepoort. Een eigenaar van een koppeling en een vrager zijn
    altijd een van die principals, en een dienst is een principal van een eigen soort.
 8. **Intrekken werkt meteen en is zichtbaar.** Een toestemming of koppeling intrekken stopt
-   elk daarvan afgeleid token bij het volgende gebruik; een ingetrokken token wordt geweigerd
+   elk gebruik via MVD en elk token dat MVD ervan afleidde bij het volgende gebruik (voor een
+   geëxporteerde sleutel zie besluit 4: alleen roteren bij de aanbieder stopt die); een ingetrokken token wordt geweigerd
    met een duidelijke reden. De interface toont per koppeling wie welke toestemming heeft en
    wanneer die het laatst is gebruikt.
 
