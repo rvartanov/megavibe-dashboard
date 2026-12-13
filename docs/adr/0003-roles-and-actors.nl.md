@@ -98,7 +98,7 @@ geregeld wordt.
 11. **De hele toegangsladder is per rol toe te kennen.** Elke soort toegang in de estate is een
     geregistreerde actie die een rol via een recht kan krijgen, op elke machine of elk object,
     elk met een eigen scope en stand (besluit 6). Voor machines is de ladder, van laag naar hoog,
-    met scope `machine:<naam>`:
+    met als scope de knoop van de machine in de boom van middelen (besluit 12):
     - `system.machine.read`: status, logs en inventaris;
     - `system.machine.files`: lezen en schrijven in genoemde mappen;
     - `system.machine.actions`: toegestane beheeracties;
@@ -116,7 +116,14 @@ geregeld wordt.
     machine, niveau, begin, einde en de verstuurde commando's. Het recht of de toewijzing
     beëindigen sluit open sessies en haalt de rechten bij de volgende synchronisatie van de
     machine weg.
-12. **Hub en MVD delen één model.** De identiteiten van de hub (personen, agents en hun
+12. **Eén boom van middelen.** MVD houdt één hiërarchie bij van wat er in de estate is:
+    netwerken, machines, de diensten erop, en daarnaast domeinen, routes en mappen met geheimen
+    (de boom die het bewakingsregister al gebruikt voor netwerk, machine en dienst). Scopes zijn
+    paden in die boom (`resource:home-net/server-a/service-x`), dus een recht op een knoop dekt
+    alles eronder, en de rolpagina toont per knoop welke toegang een rol heeft, geërfd of direct.
+    Een machine of dienst aan de boom toevoegen maakt hem meteen toe te kennen; weghalen beëindigt
+    de rechten erop. Een `risky`-actie heeft nog steeds zijn exacte naam nodig, wat de scope ook is.
+13. **Hub en MVD delen één model.** De identiteiten van de hub (personen, agents en hun
     profielen) worden onder de migratiepoort actoren en rollen: een bestaande agentidentiteit
     wordt een rol, met één toewijzing per bekende houder van een token. Geïmporteerde tokens
     houden hun vervaltijd, beperking en bereik, handelen als hun ene rol met stand `free` voor
@@ -124,7 +131,7 @@ geregeld wordt.
     toewijst. Tot de hub naar MVD verhuist, regelt de hub de toegang tot de hub en MVD de toegang
     tot MVD, allebei met deze begrippen, en de interface zegt dat een toewijzing in MVD beëindigen
     de toegang tot de hub niet beëindigt; na de verhuizing is er één plek.
-13. **Alles wordt geaudit.** Een rol aanmaken of uitzetten, zijn rechten of standen wijzigen, een
+14. **Alles wordt geaudit.** Een rol aanmaken of uitzetten, zijn rechten of standen wijzigen, een
     toewijzing aanmaken, voor het eerst gebruiken en beëindigen, een goedkeuring vragen, geven,
     gebruiken en laten verlopen, en elke opdracht aan een machine zijn auditregels. Elke actie
     legt zowel de rol als de actor vast.

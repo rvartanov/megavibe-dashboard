@@ -113,7 +113,14 @@ of access to management and to information. The hub and MVD are where that is ma
     receives them. Every shell session is audited with the role, actor, machine, level, start,
     end and the commands sent. Ending the grant or the assignment closes open sessions and
     removes the rights on the machine at its next sync.
-12. **Hub and MVD share one model.** The hub's identities (people, agents and their profiles)
+12. **One tree of resources.** MVD keeps one hierarchy of what exists in the estate: networks,
+    machines, the services on them, and next to them domains, routes and secret folders (the
+    tree the monitoring registry already uses for network, machine and service). Scopes are
+    paths in that tree (`resource:home-net/server-a/service-x`), so a grant on a node covers
+    everything below it, and the role page shows per node which access a role has, inherited
+    or direct. Adding a machine or service to the tree makes it grantable at once; removing it
+    ends the grants on it. A `risky` action still needs its exact name, whatever the scope.
+13. **Hub and MVD share one model.** The hub's identities (people, agents and their profiles)
     map to actors and roles under the migration gate: an existing agent identity becomes a
     role, with one assignment per known token holder. Imported tokens keep their expiry,
     restriction and reach, act as their one role with mode `free` for what they can do today,
@@ -121,7 +128,7 @@ of access to management and to information. The hub and MVD are where that is ma
     moves into MVD, the hub manages access to the hub and MVD manages access to MVD, both with
     these terms, and the UI says that ending an assignment in MVD does not end hub access;
     after the move there is one place.
-13. **Everything is audited.** Creating or disabling a role, changing its grants or modes,
+14. **Everything is audited.** Creating or disabling a role, changing its grants or modes,
     creating, using for the first time and ending an assignment, asking for, giving, using and
     expiring an approval, and every order to a host are audit entries. Every action records
     both the role and the actor.
