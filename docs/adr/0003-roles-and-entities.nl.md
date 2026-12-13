@@ -47,11 +47,13 @@ geregeld wordt.
    toewijzing, draagt dus precies één rol en kan verder worden ingeperkt (beperkte tokens uit
    ADR 0001), nooit verruimd; een verzoek dat een andere rol noemt wordt geweigerd en geaudit.
    Een persoon handelt per sessie als zichzelf of als één gekozen rol, nooit allebei tegelijk.
-   Rechten via een toewijzing worden gebruikt, nooit doorgegeven aan iemand anders.
+   Rechten via een toewijzing worden gebruikt, nooit doorgegeven aan iemand anders; een rol deelt
+   alleen iets uit via een delegatieregel (besluit 16) of een aanvraagbaar recht (besluit 17), en
+   dan is het gezag dat van de beheerder, niet van de rol.
 3. **Toewijzen en intrekken op één plek.** Een toewijzing aanmaken, wijzigen of beëindigen, en een lid aan een
    groep toevoegen, is een `risky`-actie. Een toewijzing of groepslidmaatschap telt als het geven van de rechten van de rol of groep: wie
    hem maakt moet elk recht van die rol of groep op dezelfde of een ruimere scope hebben, en is nooit zelf de entiteit
-   of degene die de entiteit aanmaakte. Een rol naar een andere aanbieder verhuizen is: de nieuwe
+   of degene die de entiteit aanmaakte (behalve binnen een delegatieregel, besluit 16). Een rol naar een andere aanbieder verhuizen is: de nieuwe
    entiteit toewijzen, controleren, de oude toewijzing beëindigen; rechten, geschiedenis en audit
    van de rol blijven.
 4. **Intrekken is volledig.** Een toewijzing beëindigen, de rol of de entiteit uitzetten, of een
@@ -176,6 +178,17 @@ geregeld wordt.
     uitdelen dan hij zelf heeft, niets aan zichzelf of aan een rol die hij invult geven, en nooit
     de eigen delegatieregels wijzigen. Alleen de beheerder stelt delegatieregels in of wijzigt ze,
     met een passkey; zonder regel blijft de standaard: zulke wijzigingen gaan naar een persoon.
+    Hoe het gecontroleerd wordt: een delegatieregel is zelf een recht van de beheerder, getoetst
+    bij het instellen en opnieuw bij elk gebruik aan wat de beheerder dan heeft. Wat een rol eronder
+    uitdeelt, wordt vastgelegd als gegeven door de beheerder via die regel
+    (`person:<beheerder> via rule:<id>, namens role:<rol>`), dus de controle "niemand geeft meer dan
+    hij heeft" loopt tegen de beheerder en het plafond van de regel, nooit tegen de eigen rechten van
+    de rol. Het verbod om toe te wijzen aan een entiteit die je zelf aanmaakte vervalt alleen voor
+    entiteiten die onder dezelfde regel zijn aangemaakt, en die moeten een einde hebben (een tijd of
+    een taak). De rol kan nooit iets geven aan zichzelf, aan een entiteit die hem invult, of aan zijn
+    eigen rol of groepen. De regel beëindigen of versmallen beëindigt of versmalt alles wat eronder
+    is uitgedeeld. Aanvraagbare rechten (besluit 17) worden net zo getoetst: het gezag is de lijst
+    van de beheerder, de concierge beslist alleen dat een aanvraag erin past.
 
 17. **Rechten die een rol kan aanvragen.** Naast wat een rol heeft, kan de beheerder rechten
     vastleggen die de rol kan aanvragen als dat nodig is, als deel van de rol (bijvoorbeeld
@@ -210,7 +223,8 @@ geregeld wordt.
   verandert.
 - Core krijgt een principalsoort voor rollen, tabellen voor toewijzingen en goedkeuringen, en een
   controle die eerst "entiteit handelt als rol" bepaalt en dan het recht; `holds()` telt rechten via
-  een toewijzing niet mee, en de auditnaam krijgt de rol erbij.
+  een toewijzing niet mee (delegatieregels en aanvraagbare rechten worden tegen de beheerder
+  getoetst, besluit 16), en de auditnaam krijgt de rol erbij.
 - De agentidentiteiten van de hub hebben een vertaling nodig in het migratieplan, zodat bestaande
   tokens en adressen geldig blijven.
 - Een gelekt entiteitstoken is beperkt tot één toewijzing en stopt door die te beëindigen, zonder de

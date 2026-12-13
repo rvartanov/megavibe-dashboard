@@ -46,11 +46,14 @@ of access to management and to information. The hub and MVD are where that is ma
    assignment, so it carries exactly one role and can be narrowed further (ADR 0001 restricted
    tokens), never widened; a request that names another role is refused and audited. A person
    acts either as themselves or as one chosen role per session, never as both at once. Rights
-   held through an assignment are used, never granted onward to anyone.
+   held through an assignment are used, never granted onward to anyone; the only ways a
+   role hands anything out are a delegation rule (decision 16) and a requestable right
+   (decision 17), where the authority is the maintainer's, not the role's.
 3. **Assign and revoke in one place.** Creating, changing or ending an assignment, and adding a member to
    a group, is a `risky` action. An assignment or a group membership counts as a grant of the role's or group's rights: the
    person who makes it must hold every grant of that role or group at the same or a wider scope, and is never the
-   assignee or the one who created the assignee. Moving a role to another provider is: assign
+   assignee or the one who created the assignee (except within a delegation rule, decision
+   16). Moving a role to another provider is: assign
    the new entity, check, end the old assignment; the role's grants, history and audit stay.
 4. **Revocation is complete.** Ending an assignment, disabling the role or the entity, or
    removing a grant from the role stops, at the next request: every credential bound to that
@@ -173,6 +176,17 @@ of access to management and to information. The hub and MVD are where that is ma
     or to a role it fills, or change its own delegation rules. Delegation rules are set and
     changed only by the maintainer with a passkey, and without one the default stays: such
     changes go to a person.
+    How it is checked: a delegation rule is itself a grant by the maintainer, checked when it
+    is set and again at each use against what the maintainer holds then. Whatever a role hands
+    out under it is recorded as granted by the maintainer through that rule
+    (`person:<maintainer> via rule:<id>, acting role:<role>`), so the "nobody grants more than
+    they hold" check runs against the maintainer and the rule's ceiling, never against the
+    role's own rights. The usual ban on assigning to an entity one created is lifted only for
+    entities created under the same rule, which must carry an end (a time or a task). The role
+    can still never hand anything to itself, to an entity that fills it, or to its own role or
+    groups. Ending or narrowing the rule ends or narrows everything handed out under it.
+    Requestable rights (decision 17) are checked the same way: the authority is the
+    maintainer's listing, and the concierge only decides that a request fits it.
 
 17. **Rights a role can request.** Besides what a role holds, the maintainer can list rights
     the role may request when needed, as part of the role (for example "`system.machine.root`
@@ -205,7 +219,8 @@ of access to management and to information. The hub and MVD are where that is ma
 - Switching an AI provider for a job no longer touches rights; only the assignment changes.
 - Core needs a principal kind for roles, tables for assignments and approvals, and a check
   that resolves "entity acting as role" before the permission check; `holds()` must ignore
-  rights held through an assignment, and the audit entity gains the role.
+  rights held through an assignment (delegation rules and requestable rights are checked
+  against the maintainer, decision 16), and the audit entity gains the role.
 - The hub's agent identities need a mapping in its migration plan, so existing tokens and
   addresses stay valid.
 - A leaked entity token is limited to one assignment and is stopped by ending it, without
