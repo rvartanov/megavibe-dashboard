@@ -2,6 +2,9 @@
 
 ## Unreleased / Niet uitgebracht
 
+- ADR 0003 (proposed): a role (a job in the estate) is separate from the actor that fills it (a person or any AI service); an assignment links them and is assigned and revoked in one place; grants carry a mode (`free`, `report`, `approve`); the role's home is the MVD MCP server. Design only.
+- ADR 0003 (voorgesteld): een rol (een functie in de estate) staat los van de actor die hem invult (een persoon of welke AI-dienst ook); een toewijzing koppelt ze en wordt op één plek gegeven en ingetrokken; rechten hebben een stand (`free`, `report`, `approve`); de rol woont in de MCP-server van MVD. Alleen ontwerp.
+
 - ADR 0002 (proposed): one way to connect services: every service registers with a manifest, a connection is a record with a reference to a secret in the security domain, tokens are handed out through consent (once, temporary or standing) with audit, identities come from the hub. Design only.
 - ADR 0002 (voorgesteld): één manier om diensten te koppelen: elke dienst meldt zich aan met een manifest, een koppeling is een record met een verwijzing naar een geheim in het domein Beveiliging, tokens gaan via toestemming (eenmalig, tijdelijk of doorlopend) met audit, identiteiten komen uit de hub. Alleen ontwerp.
 
