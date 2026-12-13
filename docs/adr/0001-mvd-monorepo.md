@@ -1,7 +1,7 @@
 # ADR 0001: MegaVibe Dashboard (MVD) as one monorepo and one app
 
 - Status: accepted by the maintainer, 11-12-2026
-- Replaces: the module-per-repository model of [design page 17](../design/17-module-contract.md)
+- Replaces: the module-per-repository model of [design page 17](../history/led/design/17-module-contract.md)
   and the "own repositories" decision of 11-12-2026.
 - Nederlands: [0001-mvd-monorepo.nl.md](0001-mvd-monorepo.nl.md)
 
