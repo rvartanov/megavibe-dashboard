@@ -3,7 +3,7 @@
 - Status: proposed, 13-12-2026 (design only; nothing is built from this ADR yet)
 - Builds on: [ADR 0001](0001-mvd-monorepo.md) decisions 4, 5 and 8 and the migration gate,
   [ADR 0002](0002-connections.md)
-- Nederlands: [0003-roles-and-actors.nl.md](0003-roles-and-actors.nl.md)
+- Nederlands: [0003-roles-and-entities.nl.md](0003-roles-and-entities.nl.md)
 
 ## Context
 
@@ -17,39 +17,46 @@ of access to management and to information. The hub and MVD are where that is ma
 
 ## Decision
 
-1. **Three things, kept apart.**
+1. **Four things, kept apart.**
    - A **role** is a named job in the estate (for example `director`, `finance`,
      `assistant`). It has a description, an owner (the maintainer) and grants, like any
      principal in ADR 0001 decision 5: role templates and single actions, each with an
-     optional scope. A role has no credentials and never signs in. Roles and actors are
+     optional scope. A role has no credentials and never signs in. Roles and entities are
      principals of different kinds with separate names (`role:director`,
      `agent:service-a`).
-   - An **actor** is who fills a role: a person, or an AI service such as a hosted assistant
-     or a local model. An actor has its own identity and its own way to sign in (a passkey for
+   - An **entity** is who fills a role: a person, or an AI service such as a hosted assistant
+     or a local model. An entity has its own identity and its own way to sign in (a passkey for
      a person, a token or OAuth client for a service; how a service reaches MVD is a
-     connection under ADR 0002). An AI actor has no rights of its own beyond reading its own
+     connection under ADR 0002). An AI entity has no rights of its own beyond reading its own
      profile. A person keeps their own grants. Services that are not filling a role, such as
      `mvd-agent` on a machine, stay principals with their own narrow grants as today.
-   - An **assignment** links one actor to one role, optionally until a stated time. It is
-     the only thing that gives an actor the rights of a role.
-2. **A session acts as one role, or as itself.** A token issued to an actor is bound to one
+   - A **group** is a named set of entities and roles (for example "household" or
+     "operations agents"). Grants given to a group apply to its members. Groups do not nest
+     in this first version, and a group never signs in.
+   - An **assignment** links one entity to one role, optionally until a stated time. It is
+     the only thing that gives an entity the rights of a role.
+   Access to a resource can thus be given to a role, a group or an entity. An entity can be
+   a member of groups and can hold roles through assignments.
+2. **A session acts as one role, or as itself.** Acting as itself, an entity has its own
+   grants plus those of its groups; acting as a role, it has the role's grants plus those of
+   the role's groups, and nothing of its own. A token issued to an entity is bound to one
    assignment, so it carries exactly one role and can be narrowed further (ADR 0001 restricted
    tokens), never widened; a request that names another role is refused and audited. A person
    acts either as themselves or as one chosen role per session, never as both at once. Rights
    held through an assignment are used, never granted onward to anyone.
-3. **Assign and revoke in one place.** Creating, changing or ending an assignment is a
-   `risky` action. An assignment counts as a grant of the role's rights: the person who makes
-   it must hold every grant of the role at the same or a wider scope, and is never the
+3. **Assign and revoke in one place.** Creating, changing or ending an assignment, and adding a member to
+   a group, is a `risky` action. An assignment or a group membership counts as a grant of the role's or group's rights: the
+   person who makes it must hold every grant of that role or group at the same or a wider scope, and is never the
    assignee or the one who created the assignee. Moving a role to another provider is: assign
-   the new actor, check, end the old assignment; the role's grants, history and audit stay.
-4. **Revocation is complete.** Ending an assignment, disabling the role or the actor, or
+   the new entity, check, end the old assignment; the role's grants, history and audit stay.
+4. **Revocation is complete.** Ending an assignment, disabling the role or the entity, or
    removing a grant from the role stops, at the next request: every credential bound to that
    assignment (including refresh credentials and open MCP sessions), its pending approvals and
    queued orders, and the ADR 0002 consents obtained through it. Credentials that were
-   exported to that actor under ADR 0002 are listed for rotation. Disabling a role stops all
-   its actors at once.
-5. **Several actors can fill one role.** Each assignment is separate and audited on its own,
-   so the audit shows which actor did what (`role:director via agent:service-a`, with the
+   exported to that entity under ADR 0002 are listed for rotation. Disabling a role stops all
+   its entities at once.
+5. **Several entities can fill one role.** Each assignment is separate and audited on its own,
+   so the audit shows which entity did what (`role:director via agent:service-a`, with the
    session). Ending one assignment leaves the others. Consents under ADR 0002 belong to one
    assignment, not to the role as a whole.
 6. **Access levels are grants on the role, each with a mode.** What a role may see and manage
@@ -64,31 +71,31 @@ of access to management and to information. The hub and MVD are where that is ma
    - `approve`: each use waits for a person's approval (decision 7).
    When several grants cover one action, the strictest mode wins; a restricted token can make
    a mode stricter, never looser. Changing assignments, grants or modes, granting consents
-   and exporting a secret are never `free` or `report` for an AI actor. So a trusted role can
+   and exporting a secret are never `free` or `report` for an AI entity. So a trusted role can
    work without interruptions where the maintainer chooses that, and asks only where the
    maintainer wants to be asked.
 7. **An approval covers one request.** An approval names the action, a digest of the exact
-   parameters, the scope, the role, the actor and the assignment. It is single use, expires,
+   parameters, the scope, the role, the entity and the assignment. It is single use, expires,
    and is consumed in the same transaction as the action. MVD shows the approver the real
    parameters it will run, never an agent's description of them. The approver is a person
    who holds the action, signs in with a passkey, and did not ask for it.
-8. **A role cannot widen itself.** Nobody grants to themselves (ADR 0001); no actor can create
+8. **A role cannot widen itself.** Nobody grants to themselves (ADR 0001); no entity can create
    or change an assignment, grant or mode for a role it acts as, or edit the rules that role
    is served. Text from an agent, a message, a manifest or a served page never assigns a role
    or grants anything (ADR 0001 decision 8, ADR 0002 decision 5).
 9. **The role's home is the MVD MCP server.** Assigning a role to an AI service means giving
-   that actor access to the MVD MCP server as that role. Through it the actor finds what the
+   that entity access to the MVD MCP server as that role. Through it the entity finds what the
    role needs and nothing more: the tools for the actions its grants allow, the house rules
    and handbook pages for that role, its briefing and context, open work, and the state of its
    pending approvals (which it can never give). Every call is checked against the grants, not
    only the tool list. For the maintainer this is one step: "give MCP access to role X"
-   creates an actor and an assignment and hands out a key or a sign-in link hung on that
+   creates an entity and an assignment and hands out a key or a sign-in link hung on that
    role, shown once. A sign-in link is single use, short-lived and confirmed by the maintainer
    with a passkey. The provider only needs to speak MCP.
 10. **Credentials are short-lived; hosts never get them.** The key or link of decision 9 only
-    lets the actor obtain short-lived credentials for its assignment (minutes, not days),
+    lets the entity obtain short-lived credentials for its assignment (minutes, not days),
     renewed while the assignment is active. A machine or service that carries out an action
-    for a role (for example the per-machine agent) never receives the actor's credential:
+    for a role (for example the per-machine agent) never receives the entity's credential:
     MVD sends it a single-use order bound to that host, the action, the parameter digest and
     an expiry. The host checks the order live with MVD using its own read-only token, does not
     cache the answer, and refuses when it cannot check.
@@ -109,8 +116,8 @@ of access to management and to information. The hub and MVD are where that is ma
     further steps; for machines it is carried by the per-machine agent and its tunnel
     module, which turns the grants into the machine's own accounts, sudo rules and folder
     permissions. SSH keys and passwords stay in the security domain: MVD opens a session on
-    the role's behalf (ADR 0002 decision 4, MVD acts as the caller) and the actor never
-    receives them. Every shell session is audited with the role, actor, machine, level, start,
+    the role's behalf (ADR 0002 decision 4, MVD acts as the caller) and the entity never
+    receives them. Every shell session is audited with the role, entity, machine, level, start,
     end and the commands sent. Ending the grant or the assignment closes open sessions and
     removes the rights on the machine at its next sync.
 12. **One tree of resources.** MVD keeps one hierarchy of what exists in the estate: networks,
@@ -121,7 +128,7 @@ of access to management and to information. The hub and MVD are where that is ma
     or direct. Adding a machine or service to the tree makes it grantable at once; removing it
     ends the grants on it. A `risky` action still needs its exact name, whatever the scope.
 13. **Hub and MVD share one model.** The hub's identities (people, agents and their profiles)
-    map to actors and roles under the migration gate: an existing agent identity becomes a
+    map to entities and roles under the migration gate: an existing agent identity becomes a
     role, with one assignment per known token holder. Imported tokens keep their expiry,
     restriction and reach, act as their one role with mode `free` for what they can do today,
     and gain nothing new (no new MCP reach) until the maintainer reassigns them. Until the hub
@@ -131,24 +138,25 @@ of access to management and to information. The hub and MVD are where that is ma
 14. **Everything is audited.** Creating or disabling a role, changing its grants or modes,
     creating, using for the first time and ending an assignment, asking for, giving, using and
     expiring an approval, and every order to a host are audit entries. Every action records
-    both the role and the actor.
+    both the role and the entity.
 
 ## What this ADR does not decide yet
 
 - The storage and API of roles, assignments and approvals, the exact credential lifetime,
-  and how the UI shows them (a role page with its actors, grants and last use).
+  and how the UI shows them (a role page with its entities, grants and last use).
 - The list of management actions, their risk levels and default modes for the director role;
   that comes from the design of the safe action path and uses these roles, not sessions or
   keys. Until MVD has roles, that design keeps today's tokens as the role credential.
-- Whether an assignment can be limited to a subset of the role's grants (a "trainee" actor).
+- Whether a role can be assigned to a whole group, and whether groups may nest.
+- Whether an assignment can be limited to a subset of the role's grants (a "trainee" entity).
 
 ## Consequences
 
 - Switching an AI provider for a job no longer touches rights; only the assignment changes.
 - Core needs a principal kind for roles, tables for assignments and approvals, and a check
-  that resolves "actor acting as role" before the permission check; `holds()` must ignore
-  rights held through an assignment, and the audit actor gains the role.
+  that resolves "entity acting as role" before the permission check; `holds()` must ignore
+  rights held through an assignment, and the audit entity gains the role.
 - The hub's agent identities need a mapping in its migration plan, so existing tokens and
   addresses stay valid.
-- A leaked actor token is limited to one assignment and is stopped by ending it, without
-  touching the role or its other actors.
+- A leaked entity token is limited to one assignment and is stopped by ending it, without
+  touching the role or its other entities.
