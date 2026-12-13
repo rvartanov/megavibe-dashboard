@@ -167,6 +167,16 @@ of access to management and to information. The hub and MVD are where that is ma
     changed only by the maintainer with a passkey, and without one the default stays: such
     changes go to a person.
 
+17. **Rights a role can request.** Besides what a role holds, the maintainer can list rights
+    the role may request when needed, as part of the role (for example "`system.machine.root`
+    on the servers it manages, for one task, at most four hours"). Such a request goes to the
+    concierge or straight to the task, as the maintainer set it: the concierge (or, where
+    set, MVD itself) checks that it fits the listed right and the task, and then the right is
+    given for that task and time only and ends by itself. Because the maintainer decided it in
+    advance, the concierge does not need to hold the right itself; it only checks the fit and
+    can refuse or pass the request to the maintainer. Every request, decision, use and end is
+    audited.
+
 ## What this ADR does not decide yet
 
 - The storage and API of roles, assignments and approvals, the exact credential lifetime,

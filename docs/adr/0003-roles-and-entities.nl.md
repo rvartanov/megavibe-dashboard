@@ -170,6 +170,16 @@ geregeld wordt.
     de eigen delegatieregels wijzigen. Alleen de beheerder stelt delegatieregels in of wijzigt ze,
     met een passkey; zonder regel blijft de standaard: zulke wijzigingen gaan naar een persoon.
 
+17. **Rechten die een rol kan aanvragen.** Naast wat een rol heeft, kan de beheerder rechten
+    vastleggen die de rol kan aanvragen als dat nodig is, als deel van de rol (bijvoorbeeld
+    "`system.machine.root` op de servers die hij beheert, voor één taak, hoogstens vier uur").
+    Zo'n aanvraag gaat naar de concierge of direct naar de taak, zoals de beheerder het instelde:
+    de concierge (of, waar ingesteld, MVD zelf) controleert dat het past bij het vastgelegde recht
+    en de taak, en dan krijgt de rol het recht alleen voor die taak en tijd, waarna het vanzelf
+    eindigt. Omdat de beheerder het vooraf besliste, hoeft de concierge het recht niet zelf te
+    hebben; hij controleert alleen of het past en kan weigeren of de aanvraag aan de beheerder
+    voorleggen. Elke aanvraag, beslissing, gebruik en einde wordt geaudit.
+
 ## Wat deze ADR nog niet beslist
 
 - De opslag en API van rollen, toewijzingen en goedkeuringen, de precieze levensduur van
