@@ -72,8 +72,9 @@ geregeld wordt.
      de auditlog en weigert de actie als de melding niet in de wachtrij kan;
    - `approve`: elk gebruik wacht op goedkeuring van een persoon (besluit 7).
    Dekken meerdere rechten één actie, dan wint de strengste stand; een beperkt token kan een
-   stand strenger maken, nooit losser. Toewijzingen, rechten of standen wijzigen, toestemmingen
-   geven en een geheim exporteren zijn voor een AI-entiteit nooit `free` of `report`. Zo kan een
+   stand strenger maken, nooit losser. Toewijzingen, groepen, rechten of standen wijzigen,
+   toestemmingen geven en een geheim exporteren gaan naar een persoon, tenzij een
+   delegatieregel (besluit 16) die wijziging voor de rol toestaat. Zo kan een
    vertrouwde rol zonder onderbrekingen werken waar de beheerder dat kiest, en vraagt hij alleen
    waar de beheerder gevraagd wil worden.
 7. **Een goedkeuring geldt voor één verzoek.** Een goedkeuring noemt de actie, een digest van de
@@ -151,9 +152,23 @@ geregeld wordt.
     Goedkeuren betekent dat de actie precies zo wordt uitgevoerd als voorgesteld, onder het
     gezag en de stand van wie goedkeurt: de concierge kan alleen goedkeuren wat zijn eigen rechten
     op die scope toestaan, en een actie met stand `approve`, of die toewijzingen, groepen, rechten
-    of standen wijzigt, gaat altijd naar een persoon. Wie een voorstel indient kan het niet zelf
+    of standen wijzigt buiten zijn delegatieregels (besluit 16), gaat naar een persoon. In plaats
+    van doorzetten kan de concierge ook antwoorden met een ander voorstel (een andere route naar
+    hetzelfde doel) dat de indiener of de volgende beslisser kan overnemen. Wie een voorstel indient kan het niet zelf
     goedkeuren, en het wordt geaudit van indienen tot uitkomst, met indiener, elke beslisser en
     de gegeven reden.
+
+16. **Alles is in te stellen met delegatieregels.** De beheerder kan een rol een delegatieregel
+    geven: binnen een genoemd plafond mag de rol zelf entiteiten aanmaken (bijvoorbeeld een
+    beperkt account voor één taak), ze aan groepen toevoegen, rollen toewijzen en rechten geven,
+    met een eigen stand (`free`, `report` of `approve`). Een plafond noemt welke acties, scopes en
+    niveaus mogen worden uitgedeeld (bijvoorbeeld "mappen en toegestane acties op elke machine
+    onder dit netwerk, nooit `sudo` of `root`"), hoe lang hoogstens, en of het aan een taak moet
+    hangen, waarna het vanzelf eindigt. Alles boven het plafond gaat als voorstel naar de
+    beheerder, of de rol stelt een andere route voor. Een delegatieregel laat een rol nooit meer
+    uitdelen dan hij zelf heeft, niets aan zichzelf of aan een rol die hij invult geven, en nooit
+    de eigen delegatieregels wijzigen. Alleen de beheerder stelt delegatieregels in of wijzigt ze,
+    met een passkey; zonder regel blijft de standaard: zulke wijzigingen gaan naar een persoon.
 
 ## Wat deze ADR nog niet beslist
 

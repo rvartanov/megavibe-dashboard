@@ -70,8 +70,9 @@ of access to management and to information. The hub and MVD are where that is ma
      report from the audit log, and refuses the action when the report cannot be queued;
    - `approve`: each use waits for a person's approval (decision 7).
    When several grants cover one action, the strictest mode wins; a restricted token can make
-   a mode stricter, never looser. Changing assignments, grants or modes, granting consents
-   and exporting a secret are never `free` or `report` for an AI entity. So a trusted role can
+   a mode stricter, never looser. Changing assignments, groups, grants or modes, granting
+   consents and exporting a secret go to a person, unless a delegation rule (decision 16)
+   allows that change for the role. So a trusted role can
    work without interruptions where the maintainer chooses that, and asks only where the
    maintainer wants to be asked.
 7. **An approval covers one request.** An approval names the action, a digest of the exact
@@ -147,9 +148,24 @@ of access to management and to information. The hub and MVD are where that is ma
     decider (the maintainer, or a person the maintainer names per scope). Approving means the
     action runs exactly as proposed, under the authority and mode of the one who approves:
     the concierge can only approve what its own grants allow at that scope, and an action
-    whose mode is `approve`, or that changes assignments, groups, grants or modes, always goes
-    to a person. A proposal cannot be approved by the entity that filed it, and is audited
+    whose mode is `approve`, or that changes assignments, groups, grants or modes beyond its
+    delegation rules (decision 16), goes to a person. Instead of passing a proposal on, the
+    concierge can also answer with another proposal (a different route to the same goal)
+    that the proposer or the next decider can take up. A proposal cannot be approved by the entity that filed it, and is audited
     from filing to outcome with the proposer, every decider and the reason given.
+
+16. **Everything is configurable through delegation rules.** The maintainer can give a role
+    a delegation rule: within a stated ceiling the role may itself create entities (for
+    example a limited account for one task), add them to groups, assign roles and give
+    grants, with a mode of its own (`free`, `report` or `approve`). A ceiling names which
+    actions, scopes and levels may be handed out (for example "files and allowlisted actions
+    on any machine under this network, never `sudo` or `root`"), for how long at most, and
+    whether it must be tied to a task, after which it ends by itself. Everything above the
+    ceiling goes to the maintainer as a proposal, or the role proposes another route. A
+    delegation rule never lets a role hand out more than it holds, give anything to itself
+    or to a role it fills, or change its own delegation rules. Delegation rules are set and
+    changed only by the maintainer with a passkey, and without one the default stays: such
+    changes go to a person.
 
 ## What this ADR does not decide yet
 
