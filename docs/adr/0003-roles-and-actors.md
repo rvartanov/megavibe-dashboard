@@ -94,8 +94,8 @@ of access to management and to information. The hub and MVD are where that is ma
     cache the answer, and refuses when it cannot check.
 11. **The whole access ladder is grantable per role.** Every kind of access in the estate is
     a registered action that a role can get by grant, on any machine or object, each with its
-    own scope and mode (decision 6). For machines the ladder is, from low to high, with scope
-    `machine:<name>`:
+    own scope and mode (decision 6). For machines the ladder is, from low to high, with the machine's node in
+    the resource tree (decision 12) as scope:
     - `system.machine.read`: status, logs and inventory;
     - `system.machine.files`: read and write in listed folders;
     - `system.machine.actions`: allowlisted management actions;
