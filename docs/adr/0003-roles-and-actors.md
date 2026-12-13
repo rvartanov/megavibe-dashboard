@@ -72,6 +72,10 @@ of access to management and to information. The hub and MVD are where that is ma
    the tools for the actions its grants allow, the house rules and handbook pages for that
    role, its briefing and context, open work and pending approvals. No separate setup per
    provider is needed; the provider only needs to speak MCP.
+   For the maintainer this is one step: "give MCP access to role X" creates a key (or an
+   OAuth sign-in link) hung on that role, shown once. Underneath it is an actor with one
+   assignment, so the key can be revoked on its own, is audited as itself and never outlives
+   the role.
 10. **Credentials are short-lived and can be verified.** An actor receives a short-lived
     credential for its assignment, renewed while the assignment is active. A machine or
     service that acts on a request (for example the per-machine agent) can check with MVD,

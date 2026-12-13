@@ -73,6 +73,10 @@ geregeld wordt.
    voor de acties die zijn rechten toestaan, de huisregels en handboekpagina's voor die rol, zijn
    briefing en context, open werk en wachtende goedkeuringen. Per aanbieder is geen eigen
    inrichting nodig; de aanbieder hoeft alleen MCP te spreken.
+   Voor de beheerder is dit één stap: "geef MCP-toegang tot rol X" maakt een sleutel (of een
+   OAuth-inloglink) die aan die rol hangt en één keer getoond wordt. Daaronder is het een actor
+   met één toewijzing, zodat de sleutel los in te trekken is, apart geaudit wordt en nooit langer
+   leeft dan de rol.
 10. **Inloggegevens zijn kortlevend en controleerbaar.** Een actor krijgt een kortlevend
     inloggegeven voor zijn toewijzing, dat vernieuwd wordt zolang de toewijzing actief is. Een
     machine of dienst die een verzoek uitvoert (bijvoorbeeld de agent per machine) kan bij MVD met
