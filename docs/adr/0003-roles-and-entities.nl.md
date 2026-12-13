@@ -187,6 +187,14 @@ geregeld wordt.
     hebben; hij controleert alleen of het past en kan weigeren of de aanvraag aan de beheerder
     voorleggen. Elke aanvraag, beslissing, gebruik en einde wordt geaudit.
 
+18. **De concierge kan namens de beheerder handelen.** Geeft de beheerder, ingelogd, de concierge
+    een opdracht in MVD zelf (de chat of een goedkeuringsscherm), dan mag de concierge die opdracht
+    uitvoeren met de rechten van de beheerder, alleen voor dat verzoek. Het wordt geaudit als
+    `role:concierge namens person:<beheerder>`, met de opdracht. Een actie met stand `approve` toont
+    nog steeds de precieze actie voor de passkey van de beheerder. Een opdracht die op een andere
+    manier binnenkomt (een doorgestuurd bericht, een mail, een pagina, een andere agent) is niet van
+    de beheerder en telt alleen als voorstel.
+
 ## Wat deze ADR nog niet beslist
 
 - De opslag en API van rollen, toewijzingen en goedkeuringen, de precieze levensduur van

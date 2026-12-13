@@ -184,6 +184,14 @@ of access to management and to information. The hub and MVD are where that is ma
     can refuse or pass the request to the maintainer. Every request, decision, use and end is
     audited.
 
+18. **The concierge can act for the maintainer.** When the maintainer, signed in, gives the
+    concierge an instruction in MVD itself (its chat or an approval screen), the concierge
+    may carry out that instruction with the maintainer's rights, for that request only. It
+    is audited as `role:concierge on behalf of person:<maintainer>` with the instruction.
+    An action whose mode is `approve` still shows the exact action for the maintainer's
+    passkey. An instruction that arrives any other way (a relayed message, a mail, a page,
+    another agent) is not the maintainer's and counts only as a proposal.
+
 ## What this ADR does not decide yet
 
 - The storage and API of roles, assignments and approvals, the exact credential lifetime,
