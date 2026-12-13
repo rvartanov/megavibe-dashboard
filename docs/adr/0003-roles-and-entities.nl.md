@@ -143,6 +143,18 @@ geregeld wordt.
     gebruiken en laten verlopen, en elke opdracht aan een machine zijn auditregels. Elke actie
     legt zowel de rol als de entiteit vast.
 
+15. **Zonder recht: een voorstel doen.** Een entiteit die een actie niet mag, kan er een voorstel
+    voor indienen: de precieze actie, parameters (met digest) en scope, plus een reden. Een
+    voorstel is gegevens en geeft niets. Het gaat naar de rol `concierge` (ingevuld door een
+    persoon of een AI-dienst, zoals elke rol), die het kan goedkeuren, afkeuren of voorleggen aan
+    een hogere beslisser (de beheerder, of een persoon die de beheerder per scope aanwijst).
+    Goedkeuren betekent dat de actie precies zo wordt uitgevoerd als voorgesteld, onder het
+    gezag en de stand van wie goedkeurt: de concierge kan alleen goedkeuren wat zijn eigen rechten
+    op die scope toestaan, en een actie met stand `approve`, of die toewijzingen, groepen, rechten
+    of standen wijzigt, gaat altijd naar een persoon. Wie een voorstel indient kan het niet zelf
+    goedkeuren, en het wordt geaudit van indienen tot uitkomst, met indiener, elke beslisser en
+    de gegeven reden.
+
 ## Wat deze ADR nog niet beslist
 
 - De opslag en API van rollen, toewijzingen en goedkeuringen, de precieze levensduur van

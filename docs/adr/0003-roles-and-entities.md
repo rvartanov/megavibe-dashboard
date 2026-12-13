@@ -140,6 +140,17 @@ of access to management and to information. The hub and MVD are where that is ma
     expiring an approval, and every order to a host are audit entries. Every action records
     both the role and the entity.
 
+15. **Without the right, propose.** An entity that may not do an action can file a proposal
+    for it: the exact action, parameters (with their digest) and scope, plus a reason. A
+    proposal is data and grants nothing. It goes to the `concierge` role (filled by a person
+    or an AI service like any role), which can approve, reject or pass it to a higher
+    decider (the maintainer, or a person the maintainer names per scope). Approving means the
+    action runs exactly as proposed, under the authority and mode of the one who approves:
+    the concierge can only approve what its own grants allow at that scope, and an action
+    whose mode is `approve`, or that changes assignments, groups, grants or modes, always goes
+    to a person. A proposal cannot be approved by the entity that filed it, and is audited
+    from filing to outcome with the proposer, every decider and the reason given.
+
 ## What this ADR does not decide yet
 
 - The storage and API of roles, assignments and approvals, the exact credential lifetime,
