@@ -1,0 +1,95 @@
+# ADR 0002: One way to connect services, and to grant their credentials
+
+- Status: proposed, 13-12-2026 (design only; nothing is built from this ADR yet)
+- Builds on: [ADR 0001](0001-mvd-monorepo.md), decisions 4, 5, 8 and 9 and the migration gate
+- Nederlands: [0002-connections.nl.md](0002-connections.nl.md)
+
+## Context
+
+More and more services and apps need to talk to each other and to outside providers: the hub,
+the monitoring checks, a voice relay app, a device bridge for a headset, agents, and later
+spaces. Each of them tends to grow its own settings screen, its own key store and its own
+sign-in for outside providers. Every copy is another place where a secret can leak, another
+place to rotate, and another place with no audit. ADR 0001 already says that there is one
+sign-in, one permission model, and that secrets live only in the security domain. What is
+missing is one shared answer to "how does a service join MVD, how is a connection to an
+outside provider described, and how does a person, agent or service get a token for it".
+
+## Decision
+
+1. **Every service registers with a manifest.** A service or app that works with MVD (a
+   domain inside MVD, a program on another machine, or an outside app) describes itself in a
+   manifest: a name, a version, what it offers (its actions with risk levels and their input
+   and output schemas), what it needs (the connections and actions it wants to use), its
+   health endpoint in the shared status shape, and how it is reached. A manifest is data: it
+   asks, it never grants. Registering a manifest is itself a risky action of the maintainer;
+   a later version of the manifest that asks for more needs the same approval again.
+2. **A connection is a record, not a secret.** A connection names a service (a provider or
+   one of the registered services), a sign-in type and a reference to a secret: `api_key`,
+   `oauth` (client registration, scopes, refresh token), `session` (a sign-in that holds a
+   session for a site or app) or `sdk` (a pairing or token that a vendor SDK issues). The
+   connection holds no secret value; it holds a reference to an item in the security domain.
+   Who owns a connection (a person, an agent, a service, or the installation) is part of the
+   record, and so is its scope.
+3. **Secrets stay in the security domain.** Secret values are written, read and rotated only
+   through security actions, under the envelope encryption of ADR 0001 decision 9. No other
+   domain, service or app keeps its own key store; a value is never written to the audit log,
+   a log line, an error message, a manifest or the UI after it is entered.
+4. **Tokens are handed out through consent.** When a person, an agent or a service needs to
+   act through a connection, it asks MVD. The answer is one of three consents:
+   - `once`: a single use, for one stated action;
+   - `temporary`: until a stated time, at most the length the maintainer allows for that
+     connection;
+   - `standing`: until revoked, only for services and agents the maintainer trusts for that
+     connection, and shown on a list that can be reviewed and revoked at any time.
+   A consent names who asks, which connection, which actions or scopes, and how long. MVD
+   hands out the narrowest credential it can: a short-lived token derived from the secret
+   (an OAuth access token, a scoped API token) rather than the secret itself. Where a provider
+   only offers a long-lived key, MVD performs the request on the service's behalf (MVD acts as
+   the caller), so every use still passes the consent check and the audit.
+   **Exported credentials.** A credential that leaves MVD can be used without asking MVD
+   again, so the consent limits, revocation at next use (decision 8) and per-use audit
+   (decision 6) cannot be enforced for it. MVD therefore hands a credential out directly only
+   when the provider itself enforces a lifetime, a scope and revocation no longer and no wider
+   than the consent (for example a short-lived OAuth access token). Handing out a raw
+   long-lived key is an export: it needs a `risky` grant of the maintainer, is audited as an
+   export (the handover, not later uses), is shown on the connection as exported, and
+   revoking it means rotating the key at the provider, which MVD asks for and tracks. Until
+   then the key counts as in the hands of the service that received it.
+5. **Who may consent.** Granting a consent is an action in the permission model: a person
+   consents for their own connections; the maintainer consents for installation and service
+   connections. An agent can ask, never consent. Text from an agent, a message or a manifest
+   never counts as consent (ADR 0001 decision 8).
+6. **Everything is audited.** Registering a manifest, creating or changing a connection,
+   entering or rotating a secret, asking, granting, refusing, using and revoking a consent are
+   all audit entries, with the connection, the requester and the consent, never the value.
+   Each use of a `standing` consent is audited too.
+7. **Identities come from the hub.** People, agents and their profiles are the identities the
+   hub already uses; when the hub moves into MVD (communication domain), core takes them over
+   unchanged under the migration gate. A connection owner and a requester are always one of
+   those principals, and a service is a principal of its own kind.
+8. **Revocation is immediate and visible.** Revoking a consent or a connection stops every
+   use through MVD and every token MVD derived from it at the next use (for an exported key
+   see decision 4: only rotation at the provider stops it); a revoked token is refused with a clear reason. The
+   UI shows per connection who has which consent and when it was last used.
+
+## What this ADR does not decide yet
+
+- The exact manifest schema and the API paths. They follow in a design page and the first
+  implementation pull request, which gets a security review.
+- Which providers are supported first. The first users are expected to be the voice relay
+  app (spoken conversations with agents) and the device bridge, both of which move into MVD
+  later as parts of the `ai` or `communication` domain.
+- How a `session` connection keeps a session alive without storing a password where a
+  provider offers no token flow.
+
+## Consequences
+
+- Services stop building their own settings screens and key stores; work that does so outside
+  MVD now is temporary and will be dropped when the service moves.
+- The security domain becomes a dependency of every connection, so it moves before any
+  service that needs connections, with backups and a tested key recovery first.
+- Every migration plan under ADR 0001 lists the connections and secrets of the service and how
+  each maps to a connection record and a consent, so existing tokens keep working.
+- A compromised service can only use what its consents allow, and the audit log shows what it
+  did.
