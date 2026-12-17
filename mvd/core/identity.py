@@ -59,6 +59,59 @@ SCHEMA = Schema(
                 ) STRICT""",
             ),
         ),
+        Migration(
+            2,
+            "roles, groups and assignments",
+            (
+                # ADR 0003: a role is a job, filled by entities through assignments.
+                """CREATE TABLE role (
+                    id          TEXT PRIMARY KEY,
+                    name        TEXT NOT NULL UNIQUE,
+                    description TEXT NOT NULL DEFAULT '',
+                    active      INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
+                    created_by  TEXT NOT NULL,
+                    created_at  TEXT NOT NULL
+                ) STRICT""",
+                # A group holds principals; an umbrella group holds groups. One level only.
+                """CREATE TABLE principal_group (
+                    id         TEXT PRIMARY KEY,
+                    name       TEXT NOT NULL UNIQUE,
+                    kind       TEXT NOT NULL CHECK (kind IN ('group', 'umbrella')),
+                    created_by TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                ) STRICT""",
+                """CREATE TABLE group_member (
+                    grp       TEXT NOT NULL REFERENCES principal_group(id),
+                    principal TEXT NOT NULL REFERENCES principal(id),
+                    added_by  TEXT NOT NULL,
+                    added_at  TEXT NOT NULL,
+                    PRIMARY KEY (grp, principal)
+                ) STRICT""",
+                """CREATE TABLE umbrella_member (
+                    umbrella TEXT NOT NULL REFERENCES principal_group(id),
+                    grp      TEXT NOT NULL REFERENCES principal_group(id),
+                    added_by TEXT NOT NULL,
+                    added_at TEXT NOT NULL,
+                    PRIMARY KEY (umbrella, grp)
+                ) STRICT""",
+                """CREATE TABLE assignment (
+                    id         TEXT PRIMARY KEY,
+                    role       TEXT NOT NULL REFERENCES role(id),
+                    principal  TEXT REFERENCES principal(id),
+                    grp        TEXT REFERENCES principal_group(id),
+                    created_by TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    ends_at    TEXT,
+                    ended_at   TEXT,
+                    CHECK ((principal IS NULL) <> (grp IS NULL))
+                ) STRICT""",
+                "CREATE INDEX assignment_by_role ON assignment (role)",
+                # Who created a principal: an assignment never goes to one's own creation.
+                "ALTER TABLE principal ADD COLUMN created_by TEXT",
+                # A token bound to an assignment acts as that one role, nothing else.
+                "ALTER TABLE token ADD COLUMN assignment TEXT REFERENCES assignment(id)",
+            ),
+        ),
     ),
 )
 
@@ -85,11 +138,16 @@ class Principal:
     active: bool
     # Set when the principal acts through a restricted token.
     restriction: Restriction | None = None
+    # Set when the principal acts as a role through a token bound to an
+    # assignment (ADR 0003 decision 2): the assignment id and the role's name.
+    assignment: str | None = None
+    role: str | None = None
 
     @property
     def actor(self) -> str:
         """How the principal is named in the audit log."""
-        return f"{self.kind.value}:{self.name}"
+        own = f"{self.kind.value}:{self.name}"
+        return f"role:{self.role} via {own}" if self.role is not None else own
 
 
 class IdentityError(ValueError):
@@ -108,6 +166,53 @@ def _row(row: sqlite3.Row | tuple[object, ...]) -> Principal:
     return Principal(str(row[0]), str(row[1]), Kind(str(row[2])), bool(row[3]))
 
 
+def principal_groups(conn: sqlite3.Connection, principal_id: str) -> list[str]:
+    """The ids of the groups a principal is in, and of the umbrella groups over them."""
+    rows = conn.execute(
+        "SELECT grp FROM group_member WHERE principal = ?"
+        " UNION SELECT u.umbrella FROM umbrella_member u"
+        " JOIN group_member m ON m.grp = u.grp WHERE m.principal = ?",
+        (principal_id, principal_id),
+    ).fetchall()
+    return sorted(str(r[0]) for r in rows)
+
+
+def _not_past(value: object) -> bool:
+    if value is None:
+        return True
+    try:
+        when = datetime.fromisoformat(str(value))
+    except ValueError:
+        return False
+    # A time without a zone cannot be compared safely: treat it as past.
+    return when.tzinfo is not None and when > datetime.now(UTC)
+
+
+def live_assignment(
+    conn: sqlite3.Connection, assignment_id: str, principal_id: str
+) -> tuple[str, str] | None:
+    """``(role_id, role_name)`` while the assignment still gives the principal its role.
+
+    It must not be ended or past its end, its role must be active, and the
+    principal must be its assignee or a member of the assigned group (directly
+    or through an umbrella group). Checked at every request, so ending any of
+    these stops the role at once (ADR 0003 decision 4).
+    """
+    row = conn.execute(
+        "SELECT r.id, r.name, a.principal, a.grp, a.ends_at FROM assignment a"
+        " JOIN role r ON r.id = a.role"
+        " WHERE a.id = ? AND a.ended_at IS NULL AND r.active = 1",
+        (assignment_id,),
+    ).fetchone()
+    if row is None or not _not_past(row[4]):
+        return None
+    if row[2] is not None:
+        holder = str(row[2]) == principal_id
+    else:
+        holder = str(row[3]) in principal_groups(conn, principal_id)
+    return (str(row[0]), str(row[1])) if holder else None
+
+
 class Identities:
     """Principals and tokens in one store."""
 
@@ -116,15 +221,17 @@ class Identities:
             raise ValueError("the store was opened without the identity schema")
         self._store = store
 
-    def add(self, name: str, kind: Kind) -> Principal:
+    def add(self, name: str, kind: Kind, *, created_by: str | None = None) -> Principal:
+        """A new principal. ``created_by`` is the actor who made it, if any."""
         if not NAME.fullmatch(name):
             raise IdentityError(f"invalid name: {name!r}")
         principal = Principal("p_" + secrets.token_hex(8), name, kind, True)
         try:
             with self._store.transaction() as conn:
                 conn.execute(
-                    "INSERT INTO principal (id, name, kind, created_at) VALUES (?, ?, ?, ?)",
-                    (principal.id, name, kind.value, utc_now()),
+                    "INSERT INTO principal (id, name, kind, created_at, created_by)"
+                    " VALUES (?, ?, ?, ?, ?)",
+                    (principal.id, name, kind.value, utc_now(), created_by),
                 )
         except sqlite3.IntegrityError:
             raise IdentityError(f"name already in use: {name!r}") from None
@@ -149,6 +256,14 @@ class Identities:
             rows = conn.execute("SELECT id, name, kind, active FROM principal ORDER BY name")
             return [_row(r) for r in rows]
 
+    def created_by(self, principal_id: str) -> str | None:
+        """The actor who created a principal, if recorded."""
+        with self._store.reading() as conn:
+            row = conn.execute(
+                "SELECT created_by FROM principal WHERE id = ?", (principal_id,)
+            ).fetchone()
+        return str(row[0]) if row and row[0] is not None else None
+
     def set_active(self, principal_id: str, active: bool) -> None:
         with self._store.transaction() as conn:
             conn.execute(
@@ -163,20 +278,32 @@ class Identities:
         label: str,
         days: int = DEFAULT_TOKEN_DAYS,
         restriction: Restriction | None = None,
+        assignment: str | None = None,
     ) -> tuple[str, str]:
         """A new token for an active principal: ``(token_id, token)``.
 
         The token is returned once and never stored. Tokens always expire.
+        With ``assignment`` the token acts as that assignment's role only; the
+        assignment must currently give the principal its role.
         """
         if not 1 <= days <= MAX_TOKEN_DAYS:
             raise IdentityError(f"a token lasts between 1 and {MAX_TOKEN_DAYS} days")
         principal = self.get(principal_id)
         if principal is None or not principal.active:
             raise IdentityError("tokens are only issued to active principals")
+        if assignment is not None:
+            with self._store.reading() as conn:
+                if live_assignment(conn, assignment, principal_id) is None:
+                    raise IdentityError("the assignment does not give this principal a role")
         token = new_token()
         expires = datetime.now(UTC) + timedelta(days=days)
         token_id = self.import_token_hash(
-            principal_id, token_hash(token), label, expires, restriction=restriction
+            principal_id,
+            token_hash(token),
+            label,
+            expires,
+            restriction=restriction,
+            assignment=assignment,
         )
         return token_id, token
 
@@ -188,6 +315,7 @@ class Identities:
         expires_at: datetime | None,
         revoked_at: datetime | None = None,
         restriction: Restriction | None = None,
+        assignment: str | None = None,
     ) -> str:
         """Store a token by its SHA-256 digest, keeping its expiry and revocation.
 
@@ -212,7 +340,8 @@ class Identities:
             with self._store.transaction() as conn:
                 conn.execute(
                     "INSERT INTO token (id, principal, hash, label, created_at, expires_at,"
-                    " revoked_at, patterns, scope) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    " revoked_at, patterns, scope, assignment)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         token_id,
                         principal_id,
@@ -223,10 +352,11 @@ class Identities:
                         iso(revoked_at),
                         json.dumps(list(restriction.patterns)) if restriction else None,
                         restriction.scope if restriction else None,
+                        assignment,
                     ),
                 )
         except sqlite3.IntegrityError:
-            raise IdentityError("unknown principal or duplicate token") from None
+            raise IdentityError("unknown principal, assignment or duplicate token") from None
         return token_id
 
     def tokens(self, principal_id: str) -> list[dict[str, str | None]]:
@@ -266,13 +396,13 @@ class Identities:
         with self._store.reading() as conn:
             row = conn.execute(
                 "SELECT p.id, p.name, p.kind, p.active, t.hash, t.expires_at, t.revoked_at, t.id,"
-                " t.patterns, t.scope"
+                " t.patterns, t.scope, t.assignment"
                 " FROM token t JOIN principal p ON p.id = t.principal WHERE t.hash = ?",
                 (digest,),
             ).fetchone()
-        if row is None or not hmac.compare_digest(str(row[4]), digest):
-            return None
-        return _live(row, str(row[7]))
+            if row is None or not hmac.compare_digest(str(row[4]), digest):
+                return None
+            return _live(conn, row, str(row[7]))
 
     def token_principal(self, token_id: str) -> tuple[Principal, datetime | None] | None:
         """The active principal of a token that is still valid, with the token's expiry.
@@ -282,30 +412,30 @@ class Identities:
         with self._store.reading() as conn:
             row = conn.execute(
                 "SELECT p.id, p.name, p.kind, p.active, t.hash, t.expires_at, t.revoked_at, t.id,"
-                " t.patterns, t.scope"
+                " t.patterns, t.scope, t.assignment"
                 " FROM token t JOIN principal p ON p.id = t.principal WHERE t.id = ?",
                 (token_id,),
             ).fetchone()
-        live = None if row is None else _live(row, token_id)
+            live = None if row is None else _live(conn, row, token_id)
         if live is None:
             return None
         expires = datetime.fromisoformat(str(row[5])) if row[5] is not None else None
         return live[1], expires
 
 
-def _live(row: sqlite3.Row | tuple[object, ...], token_id: str) -> tuple[str, Principal] | None:
-    """The token and principal of a joined row, unless revoked, expired or blocked."""
+def _live(
+    conn: sqlite3.Connection, row: sqlite3.Row | tuple[object, ...], token_id: str
+) -> tuple[str, Principal] | None:
+    """The token and principal of a joined row, unless revoked, expired or blocked.
+
+    A token bound to an assignment is refused once that assignment no longer
+    gives the principal its role.
+    """
     expires, revoked = row[5], row[6]
     if revoked is not None:
         return None
-    if expires is not None:
-        try:
-            when = datetime.fromisoformat(str(expires))
-        except ValueError:
-            return None
-        # A time without a zone cannot be compared safely: treat it as expired.
-        if when.tzinfo is None or when <= datetime.now(UTC):
-            return None
+    if expires is not None and not _not_past(expires):
+        return None
     principal = _row(row)
     if not principal.active:
         return None
@@ -313,4 +443,9 @@ def _live(row: sqlite3.Row | tuple[object, ...], token_id: str) -> tuple[str, Pr
         patterns = tuple(str(p) for p in json.loads(str(row[8])))
         scope = str(row[9]) if row[9] is not None else None
         principal = replace(principal, restriction=Restriction(patterns, scope))
+    if row[10] is not None:
+        role = live_assignment(conn, str(row[10]), principal.id)
+        if role is None:
+            return None
+        principal = replace(principal, assignment=str(row[10]), role=role[1])
     return (token_id, principal)

@@ -1,6 +1,6 @@
 # ADR 0003: Een rol staat los van de AI-dienst of persoon die hem invult
 
-- Status: voorgesteld, 13-12-2026 (alleen ontwerp; er is nog niets op deze ADR gebouwd)
+- Status: voorgesteld, 13-12-2026; besluiten 1 tot 5 gebouwd in de kern (rollen, groepen, toewijzingen)
 - Bouwt op: [ADR 0001](0001-mvd-monorepo.nl.md) besluiten 4, 5 en 8 en de migratiepoort,
   [ADR 0002](0002-connections.nl.md)
 - English: [0003-roles-and-entities.md](0003-roles-and-entities.md) (bij verschil geldt de Engelse tekst)

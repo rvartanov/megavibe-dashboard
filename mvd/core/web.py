@@ -329,6 +329,8 @@ ACTIONS = (
     Action("core.token.issue", Risk.RISKY, "action.core.token.issue"),
     Action("core.token.revoke", Risk.WRITE, "action.core.token.revoke"),
     Action("core.grant.manage", Risk.RISKY, "action.core.grant.manage"),
+    Action("core.role.read", Risk.READ, "action.core.role.read"),
+    Action("core.role.manage", Risk.RISKY, "action.core.role.manage"),
     Action("core.audit.read", Risk.READ, "action.core.audit.read"),
     # Sign-in, a person's own passkeys and sign-in links are audited directly: they are
     # the authentication itself or a person's own credentials, so no grant stands in front.

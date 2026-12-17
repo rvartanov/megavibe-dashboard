@@ -25,6 +25,7 @@ from mvd.core.events import EventBus
 from mvd.core.identity import Identities
 from mvd.core.passkeys import Origins, Passkeys
 from mvd.core.permissions import Permissions
+from mvd.core.roles import Roles
 from mvd.core.sessions import Sessions
 from mvd.core.storage import Store
 from mvd.monitoring import model as monitoring_model
@@ -111,6 +112,7 @@ def build_core(
         events=EventBus(),
         sessions=web_sessions,
         passkeys=Passkeys(store, identities, web_sessions),
+        roles=Roles(store, identities, perms),
         domains=tuple(domains),
         origins=allowed,
     )
