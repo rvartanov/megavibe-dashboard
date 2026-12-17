@@ -11,13 +11,25 @@ once and expires.
 
 The request's digest and the text shown to the approver come from the transport (the
 web layer hashes method, path, query and body), so the approver sees the real request,
-never an agent's description of it. Without a digest an action in mode ``approve`` is
+never an agent's description of it: the whole body, with values under secret-like keys
+masked (the digest still binds them). A body that cannot be shown whole (too long, not
+UTF-8, or JSON with a repeated key) cannot be approved. Without a digest (the command
+line, the Concierge and MCP until they carry one) an action in mode ``approve`` is
 refused.
+
+The decider is checked again when the approval is used: still active, still holding
+the action in a mode looser than ``approve``.
+
+One approval clears one action on one scope for the rest of its request, so a route
+that records "started" and then the result runs once. A route whose later step needs
+another action or scope in mode ``approve`` cannot complete; no route does that today.
 """
 
 from __future__ import annotations
 
 import hashlib
+import json
+import re
 import secrets
 import sqlite3
 from collections.abc import Iterator
@@ -27,11 +39,14 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
 from mvd.core.identity import Kind, Principal
-from mvd.core.permissions import Permissions
+from mvd.core.permissions import Mode, Permissions
 from mvd.core.storage import Store, utc_now
 
 LIFETIME = timedelta(hours=24)
-SUMMARY_LIMIT = 4000
+BODY_LIMIT = 64 * 1024
+PENDING_LIMIT = 20  # open requests per principal
+SECRET_KEY = re.compile(r"(?i)(password|passphrase|secret|token|key|credential)")
+MASK = "•••"
 
 
 class ApprovalRequired(Exception):
@@ -56,6 +71,7 @@ class RequestContext:
     digest: str
     summary: str
     approval: str | None = None
+    body: bytes = b""
     # (principal, assignment, action, scope) cleared by an approval in this request,
     # so the later steps of one approved request do not ask again.
     cleared: set[tuple[str, str | None, str, str | None]] = field(default_factory=set)
@@ -128,6 +144,39 @@ def _approval(row: sqlite3.Row | tuple[object, ...]) -> Approval:
     )
 
 
+class _Duplicate(ValueError):
+    pass
+
+
+def _pairs(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    found: dict[str, object] = {}
+    for key, value in pairs:
+        if key in found:
+            raise _Duplicate(key)
+        found[key] = MASK if SECRET_KEY.search(key) and value is not None else value
+    return found
+
+
+def shown(context: RequestContext) -> str | None:
+    """What the approver reads: the request line and the whole body, secrets masked.
+    None when the body cannot be shown whole."""
+    if len(context.body) > BODY_LIMIT:
+        return None
+    if not context.body:
+        return context.summary
+    try:
+        text = context.body.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    try:
+        parsed = json.loads(text, object_pairs_hook=_pairs)
+    except _Duplicate:
+        return None
+    except ValueError:
+        return f"{context.summary}\n{text}"
+    return f"{context.summary}\n{json.dumps(parsed, ensure_ascii=False, indent=1)}"
+
+
 def _live(expires_at: object) -> bool:
     try:
         return datetime.fromisoformat(str(expires_at)) > datetime.now(UTC)
@@ -144,10 +193,31 @@ class Approvals:
 
     def file(
         self, principal: Principal, action: str, scope: str | None, context: RequestContext
-    ) -> str:
+    ) -> str | None:
+        """File a request, or return the open one for the same exact request. None when
+        it cannot be filed (a body that cannot be shown whole, too many open requests)."""
+        summary = shown(context)
+        if summary is None:
+            return None
         approval_id = "ap_" + secrets.token_hex(12)
         now = datetime.now(UTC)
         with self._store.transaction() as conn:
+            rows = conn.execute(
+                "SELECT id, assignment, action, scope, digest, expires_at FROM approval"
+                " WHERE principal = ? AND status = 'pending'",
+                (principal.id,),
+            ).fetchall()
+            live = [r for r in rows if _live(r[5])]
+            for r in live:
+                if (r[1], r[2], r[3], r[4]) == (
+                    principal.assignment,
+                    action,
+                    scope,
+                    context.digest,
+                ):
+                    return str(r[0])
+            if len(live) >= PENDING_LIMIT:
+                return None
             conn.execute(
                 "INSERT INTO approval (id, principal, assignment, actor, action, scope, summary,"
                 " status, created_at, expires_at, digest)"
@@ -159,7 +229,7 @@ class Approvals:
                     principal.actor,
                     action,
                     scope,
-                    context.summary[:SUMMARY_LIMIT],
+                    summary,
                     now.isoformat(timespec="microseconds"),
                     (now + LIFETIME).isoformat(timespec="microseconds"),
                     context.digest,
@@ -205,11 +275,12 @@ class Approvals:
             if not self._may_decide(decider, found):
                 raise ApprovalError("you may not decide on this request")
             conn.execute(
-                "UPDATE approval SET status = ?, decided_by = ?, decided_at = ?, reason = ?"
-                " WHERE id = ? AND status = 'pending'",
+                "UPDATE approval SET status = ?, decided_by = ?, decider = ?, decided_at = ?,"
+                " reason = ? WHERE id = ? AND status = 'pending'",
                 (
                     "approved" if approve else "rejected",
                     decider.actor,
+                    decider.id,
                     utc_now(),
                     reason[:500],
                     approval_id,
@@ -221,14 +292,19 @@ class Approvals:
         return decided
 
     def _may_decide(self, decider: Principal, request: Approval) -> bool:
-        # A person acting as themselves, who holds the action and did not ask for it.
+        # A person acting as themselves, who did not ask for it, is not the object it
+        # changes, and holds the action as their own in a mode looser than approve (so
+        # nobody approves through a proxy what they would need approval for).
+        mode = self._permissions.own_mode(decider, request.action, request.scope)
         return (
             decider.active
             and decider.kind is Kind.PERSON
             and decider.assignment is None
             and decider.restriction is None
             and decider.id != request.principal
-            and self._permissions.holds(decider, request.action, request.scope)
+            and request.scope != f"principal:{decider.id}"
+            and mode is not None
+            and mode is not Mode.APPROVE
         )
 
     def use(
@@ -242,11 +318,11 @@ class Approvals:
     ) -> bool:
         """Mark a matching approved request used; inside the action's transaction."""
         row = conn.execute(
-            "SELECT principal, assignment, action, scope, digest, status, expires_at"
+            "SELECT principal, assignment, action, scope, digest, status, expires_at, decider"
             " FROM approval WHERE id = ?",
             (approval_id,),
         ).fetchone()
-        if row is None:
+        if row is None or row[7] is None:
             return False
         matches = (
             str(row[0]) == principal.id
@@ -258,6 +334,18 @@ class Approvals:
             and _live(row[6])
         )
         if not matches:
+            return False
+        # The decider must still be allowed to decide now.
+        drow = conn.execute(
+            "SELECT id, name, kind, active FROM principal WHERE id = ?", (str(row[7]),)
+        ).fetchone()
+        decider = (
+            Principal(str(drow[0]), str(drow[1]), Kind(str(drow[2])), bool(drow[3]))
+            if drow
+            else None
+        )
+        found = self.get(approval_id)
+        if decider is None or found is None or not self._may_decide(decider, found):
             return False
         return (
             conn.execute(

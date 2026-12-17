@@ -202,19 +202,19 @@ def create_app(core: Core) -> FastAPI:
         context = None
         if request.method in APPROVABLE_METHODS and request.url.path.startswith("/api/"):
             length = request.headers.get("content-length")
-            if (length is None and request.method == "DELETE") or (
+            no_body = length is None and "transfer-encoding" not in request.headers
+            if no_body or (
                 length is not None and length.isdigit() and int(length) <= APPROVAL_BODY_LIMIT
             ):
-                body = await request.body()
+                # Only a declared, bounded body is read here; a streamed one gets no context.
+                body = b"" if no_body else await request.body()
                 query = request.url.query
                 approval = request.headers.get(APPROVAL_HEADER)
-                summary = f"{request.method} {request.url.path}{'?' + query if query else ''}"
-                if body:
-                    summary += "\n" + body.decode("utf-8", "replace")
                 context = RequestContext(
                     request_digest(request.method, request.url.path, query, body),
-                    summary,
+                    f"{request.method} {request.url.path}{'?' + query if query else ''}",
                     approval if approval and APPROVAL_ID.fullmatch(approval) else None,
+                    body=body,
                 )
         with serving(context):
             return await call_next(request)

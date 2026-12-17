@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -214,3 +215,97 @@ def test_without_a_request_digest_approve_mode_refuses(core: Core) -> None:
     with pytest.raises(ApprovalRequired) as caught:
         core.perform(agent, "core.principal.manage", lambda: None)
     assert caught.value.approval is None
+
+
+def _ask(core: Core, token: str, body: object, approval: str | None = None) -> Any:
+    headers = _auth(token) if approval is None else {**_auth(token), "MVD-Approval": approval}
+    return _client(core).post("/api/core/principals", json=body, headers=headers)
+
+
+def test_a_body_that_cannot_be_shown_whole_cannot_be_approved(core: Core) -> None:
+    admin, _ = _admin(core)
+    _, token = _agent_with(core, admin, "core.principal.manage", Mode.APPROVE)
+    raw = '{"name": "agent-x", "kind": "agent", "name": "agent-evil"}'
+    sent = _client(core).post(
+        "/api/core/principals",
+        content=raw,
+        headers={**_auth(token), "Content-Type": "application/json"},
+    )
+    assert sent.status_code == 409  # a repeated key is never shown, so never approved
+
+
+def test_long_bodies_are_shown_whole_and_secrets_masked(core: Core) -> None:
+    admin, _ = _admin(core)
+    agent, token = _agent_with(core, admin, "core.principal.manage", Mode.APPROVE)
+    body = {"name": "agent-x", "kind": "agent", "note": " " * 5000, "token": "s3cret"}
+    asked = _ask(core, token, body)
+    approval = core.approvals.get(asked.json()["detail"]["approval"])
+    assert approval is not None
+    assert len(approval.summary) > 5000
+    assert "s3cret" not in approval.summary
+    # The same request again does not file a second request.
+    again = _ask(core, token, body)
+    assert again.json()["detail"]["approval"] == approval.id
+    assert len(core.approvals.requested_by(agent)) == 1
+
+
+def test_nobody_approves_what_they_would_need_approval_for(core: Core) -> None:
+    admin, _ = _admin(core)
+    person = core.identities.add("person-p", Kind.PERSON)
+    core.permissions.grant(person, by=admin, pattern="core.principal.manage", mode=Mode.APPROVE)
+    core.permissions.grant(person, by=admin, pattern="core.grant.manage")
+    agent = core.identities.add("agent-a", Kind.AGENT)
+    core.permissions.grant(agent, by=person, pattern="core.principal.manage", mode=Mode.APPROVE)
+    token = core.identities.issue_token(agent.id, "t")[1]
+    approval = _ask(core, token, {"name": "agent-x", "kind": "agent"}).json()["detail"]["approval"]
+    browser = _browser(core, core.identities.issue_token(person.id, "t")[1])
+    assert browser.get("/api/core/approvals").json()["to_decide"] == []
+    refused = browser.post(
+        f"/api/core/approvals/{approval}/decision", json={"approve": True}, headers={"Origin": MVD}
+    )
+    assert refused.status_code == 400
+
+
+def test_an_approval_stops_working_when_the_decider_loses_the_right(core: Core) -> None:
+    admin, _ = _admin(core)
+    decider = core.identities.add("person-d", Kind.PERSON)
+    grant = core.permissions.grant(decider, by=admin, pattern="core.principal.manage")
+    _, token = _agent_with(core, admin, "core.principal.manage", Mode.APPROVE)
+    body = {"name": "agent-x", "kind": "agent"}
+    approval = _ask(core, token, body).json()["detail"]["approval"]
+    browser = _browser(core, core.identities.issue_token(decider.id, "t")[1])
+    assert (
+        browser.post(
+            f"/api/core/approvals/{approval}/decision",
+            json={"approve": True},
+            headers={"Origin": MVD},
+        ).status_code
+        == 200
+    )
+    core.permissions.revoke(grant.id)
+    assert _ask(core, token, body, approval).status_code == 403
+
+
+def test_removing_a_strict_grant_is_checked_like_loosening_it(core: Core) -> None:
+    admin, _ = _admin(core)
+    person = core.identities.add("person-p", Kind.PERSON)
+    core.permissions.grant(person, by=admin, pattern="core.principal.manage")
+    strict = core.permissions.grant(person, by=admin, pattern="core.*", mode=Mode.APPROVE)
+    with pytest.raises(GrantError):
+        core.permissions.revoke(strict.id, by=person)
+    assert core.permissions.revoke(strict.id, by=admin)
+
+
+def test_a_streamed_body_gets_no_approval(core: Core) -> None:
+    admin, _ = _admin(core)
+    _, token = _agent_with(core, admin, "core.principal.manage", Mode.APPROVE)
+
+    def chunks() -> Iterator[bytes]:
+        yield b'{"name": "agent-x", "kind": "agent"}'
+
+    sent = _client(core).post(
+        "/api/core/principals",
+        content=chunks(),
+        headers={**_auth(token), "Content-Type": "application/json"},
+    )
+    assert sent.status_code == 409

@@ -822,6 +822,9 @@ def router(core: Core) -> APIRouter:
                     decided.status,
                 )
         except ApprovalError as exc:
+            core.audit.append(
+                who.actor, "core.approval.decide", f"approval={approval_id}", "denied"
+            )
             raise bad_request(exc) from None
         return decided.__dict__
 
@@ -833,11 +836,17 @@ def router(core: Core) -> APIRouter:
 
     @api.delete("/grants/{grant_id}")
     def revoke_grant(grant_id: str, who: CallerDep) -> dict[str, bool]:
+        def revoke_checked(grant_id: str) -> bool:
+            try:
+                return core.permissions.revoke(grant_id, by=who)
+            except GrantError as exc:
+                raise bad_request(exc) from None
+
         removed = perform(
             core,
             who,
             "core.grant.manage",
-            lambda: core.permissions.revoke(grant_id),
+            lambda: revoke_checked(grant_id),
             detail=f"revoke={grant_id}",
         )
         return {"revoked": removed}
