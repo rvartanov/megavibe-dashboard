@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt
 from mvd.core.context import Core
 from mvd.core.identity import Principal
 from mvd.core.paths import InsecurePathError
-from mvd.core.web import CallerDep, perform
+from mvd.core.web import CallerDep, perform, require
 from mvd.system import actions
 from mvd.system.errors import RouteError, RuntimeFailure, StateError, SystemProblem
 from mvd.system.model import Change
@@ -98,9 +98,10 @@ def _change(action: str, route: RouteBody | None, route_id: str | None) -> Chang
 
 
 def _need(core: Core, who: Principal, action: str) -> None:
-    """Refuse (and record the refusal) when the caller does not hold ``action``."""
-    if not core.permissions.allowed(who, action):
-        perform(core, who, action, lambda: None)  # records the refusal and answers 403
+    """Refuse (and record the refusal) when the caller does not hold ``action``, and apply
+    its mode (approval or report) before anything changes, whatever action the later
+    steps are recorded under."""
+    require(core, who, action)
 
 
 def router(

@@ -332,6 +332,13 @@ def perform(
         ) from None
 
 
+def require(core: Core, who: Principal, action: str, scope: str | None = None) -> None:
+    """:meth:`Core.require` with refusals and approvals answered like :func:`perform`."""
+    mode = core.permissions.mode(who, action, scope)
+    if mode is None or mode is not Mode.FREE:
+        perform(core, who, action, lambda: None, scope=scope, detail="authorized")
+
+
 def bad_request(exc: Exception) -> HTTPException:
     return HTTPException(status.HTTP_400_BAD_REQUEST, str(exc))
 

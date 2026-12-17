@@ -902,3 +902,20 @@ def test_when_the_switch_off_cannot_be_confirmed_changes_are_paused(tmp_path: Pa
         assert service.status()["last_apply"]["frozen"] is True
     finally:
         core.store.close()
+
+
+def test_an_apply_in_approve_mode_waits_even_when_publishing_is_free(world: World) -> None:
+    w = world
+    admin = w.core.identities.add("admin-m", Kind.PERSON)
+    w.core.permissions.grant(admin, by=admin, bootstrap=True, role="admin")
+    w.core.permissions.grant(admin, by=admin, bootstrap=True, pattern="system.route.publish")
+    agent = w.core.identities.add("agent-m", Kind.AGENT)
+    w.core.permissions.grant(agent, by=admin, role="system-viewer")
+    w.core.permissions.grant(agent, by=admin, pattern="system.route.preview")
+    w.core.permissions.grant(agent, by=admin, pattern="system.route.apply", mode="approve")
+    w.core.permissions.grant(agent, by=admin, pattern="system.route.publish")
+    auth = {"Authorization": f"Bearer {w.core.identities.issue_token(agent.id, 't')[1]}"}
+    asked = apply(w, auth, {"action": "save_route", "route": funnel()}, ack=True)
+    assert asked.status_code == 202
+    assert w.runtime.loaded == []
+    assert w.edge.entries == {}
