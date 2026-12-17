@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt
 from mvd.core.context import Core
 from mvd.core.identity import Principal
 from mvd.core.paths import InsecurePathError
+from mvd.core.permissions import Mode, strictest
 from mvd.core.web import CallerDep, perform, require
 from mvd.system import actions
 from mvd.system.errors import RouteError, RuntimeFailure, StateError, SystemProblem
@@ -113,10 +114,29 @@ def router(
     def service() -> Service:
         return held.get(core)
 
-    def hooks(who: Principal, base: str) -> Hooks:
+    def hooks(who: Principal, base: str, acknowledge: bool = True) -> Hooks:
         def authorize(plan: Plan) -> None:
-            if plan.public:
-                _need(core, who, actions.ROUTE_PUBLISH)
+            # One change, one decision: a public change is recorded under publish and
+            # carries the stricter mode of the base action and publish, so one approval
+            # (by someone who holds publish) or one report covers it.
+            if plan.public and not acknowledge:
+                # The service asks for the confirmation next; only refuse what is not allowed.
+                if not core.permissions.allowed(who, actions.ROUTE_PUBLISH):
+                    perform(core, who, actions.ROUTE_PUBLISH, lambda: None)
+                return
+            action = actions.ROUTE_PUBLISH if plan.public else base
+            own = core.permissions.mode(who, action)
+            floor = strictest([m for m in (core.permissions.mode(who, base), own) if m is not None])
+            # The started and result steps report under ``action`` by themselves; only an
+            # approval, or a report that ``action`` would not make, needs a step here.
+            if floor is Mode.APPROVE or (floor is Mode.REPORT and own is Mode.FREE):
+                require(
+                    core,
+                    who,
+                    action,
+                    at_least=floor,
+                    detail=f"revision={plan.old.revision} authorized" + route_effects(plan)[:600],
+                )
 
         def audited(plan: Plan, run: Callable[[], Applied]) -> Applied:
             action = actions.ROUTE_PUBLISH if plan.public else base
@@ -160,7 +180,8 @@ def router(
         plan_id: str | None,
         acknowledge: bool,
     ) -> dict[str, Any]:
-        _need(core, who, base)
+        if not core.permissions.allowed(who, base):
+            perform(core, who, base, lambda: None)  # records the refusal and answers 403
         with _errors():
             done = service().apply(
                 change,
@@ -168,7 +189,7 @@ def router(
                 plan=plan_id,
                 acknowledge=acknowledge,
                 actor=who.actor,
-                hooks=hooks(who, base),
+                hooks=hooks(who, base, acknowledge),
             )
         return {"revision": done.revision, "routes": done.routes, "public": done.public}
 

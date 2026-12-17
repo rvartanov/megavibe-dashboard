@@ -23,7 +23,7 @@ from mvd.core.domain import Domain
 from mvd.core.events import EventBus
 from mvd.core.identity import Identities, Principal
 from mvd.core.passkeys import Origins, Passkeys
-from mvd.core.permissions import Mode, Permissions
+from mvd.core.permissions import Mode, Permissions, strictest
 from mvd.core.roles import Roles
 from mvd.core.sessions import Sessions
 from mvd.core.storage import Store, utc_now
@@ -64,6 +64,7 @@ class Core:
         scope: str | None = None,
         detail: str = "",
         outcome_detail: Callable[[T], str] | None = None,
+        at_least: Mode = Mode.FREE,
     ) -> T:
         """Check, run and audit one action. Raises :class:`Forbidden` when refused.
 
@@ -77,6 +78,10 @@ class Core:
         if detail:
             target = f"{target} {detail}"
         mode = self.permissions.mode(principal, action, scope)
+        if mode is not None and registered.audited:
+            # A route that does one change under several action names passes the
+            # strictest mode of all of them, so the recorded action carries it.
+            mode = strictest([mode, at_least])
         if mode is None:
             # Every refusal is recorded, reads included.
             self.audit.append(principal.actor, action, target, "denied")

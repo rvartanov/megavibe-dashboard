@@ -21,8 +21,11 @@ The decider is checked again when the approval is used: still active, still hold
 the action in a mode looser than ``approve``.
 
 One approval clears one action on one scope for the rest of its request, so a route
-that records "started" and then the result runs once. A route whose later step needs
-another action or scope in mode ``approve`` cannot complete; no route does that today.
+that records "started" and then the result runs once. A route that does one change under
+several action names records it under one of them with the strictest of their modes
+(``require(at_least=...)``), so one approval covers the change. The approval is used when
+the route has checked the request and is about to change things; a later failure
+(for example a runtime error) leaves it used, and the requester asks again.
 """
 
 from __future__ import annotations

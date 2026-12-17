@@ -24,7 +24,7 @@ from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Annotated, Any, TypeVar
+from typing import Annotated, Any, NoReturn, TypeVar
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
@@ -51,7 +51,7 @@ from mvd.core.passkeys import (
     RelyingParty,
     normalize_origin,
 )
-from mvd.core.permissions import Grant, GrantError, Mode, valid_scope
+from mvd.core.permissions import Grant, GrantError, Mode, strictest, valid_scope
 from mvd.core.sessions import COOKIE, FRESH_MINUTES, SessionError
 
 BINDING_COOKIE = "__Secure-mvd_passkey_binding"
@@ -312,11 +312,18 @@ def perform(
     scope: str | None = None,
     detail: str = "",
     outcome_detail: Callable[[T], str] | None = None,
+    at_least: Mode = Mode.FREE,
 ) -> T:
     """:meth:`Core.perform` with a refusal turned into HTTP 403."""
     try:
         return core.perform(
-            who, action, run, scope=scope, detail=detail, outcome_detail=outcome_detail
+            who,
+            action,
+            run,
+            scope=scope,
+            detail=detail,
+            outcome_detail=outcome_detail,
+            at_least=at_least,
         )
     except Forbidden:
         raise HTTPException(status.HTTP_403_FORBIDDEN, f"not allowed: {action}") from None
@@ -332,11 +339,22 @@ def perform(
         ) from None
 
 
-def require(core: Core, who: Principal, action: str, scope: str | None = None) -> None:
-    """:meth:`Core.require` with refusals and approvals answered like :func:`perform`."""
+def require(
+    core: Core,
+    who: Principal,
+    action: str,
+    scope: str | None = None,
+    *,
+    at_least: Mode = Mode.FREE,
+    detail: str = "authorized",
+) -> None:
+    """Before a route changes anything in several steps (or under another action name):
+    refuse when ``action`` is not allowed, and apply the stricter of its mode and
+    ``at_least`` (file or use the approval, queue the report) as one audited step.
+    Nothing is recorded in mode ``free``."""
     mode = core.permissions.mode(who, action, scope)
-    if mode is None or mode is not Mode.FREE:
-        perform(core, who, action, lambda: None, scope=scope, detail="authorized")
+    if mode is None or strictest([mode, at_least]) is not Mode.FREE:
+        perform(core, who, action, lambda: None, scope=scope, detail=detail, at_least=at_least)
 
 
 def bad_request(exc: Exception) -> HTTPException:
@@ -791,6 +809,12 @@ def router(core: Core) -> APIRouter:
         )
         return grant.__dict__
 
+    def no_such_grant(who: Principal) -> NoReturn:
+        # Only someone who may manage grants learns whether an id exists.
+        if not core.permissions.allowed(who, "core.grant.manage"):
+            perform(core, who, "core.grant.manage", lambda: None)
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "no such grant")
+
     @api.put("/grants/{grant_id}/mode")
     def set_grant_mode(grant_id: str, body: GrantMode, who: CallerDep) -> dict[str, Any]:
         def run() -> bool:
@@ -801,7 +825,7 @@ def router(core: Core) -> APIRouter:
 
         affected = core.permissions.affected(grant_id)
         if affected is None:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, "no such grant")
+            no_such_grant(who)
         # The scope names whose grant changes, so its holder never approves it.
         changed = perform(
             core,
@@ -860,7 +884,7 @@ def router(core: Core) -> APIRouter:
 
         affected = core.permissions.affected(grant_id)
         if affected is None:
-            return {"revoked": False}
+            no_such_grant(who)
         removed = perform(
             core,
             who,
