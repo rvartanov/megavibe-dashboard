@@ -93,7 +93,16 @@ class Core:
         key = (principal.id, principal.assignment, action, scope)
         on_behalf = ""  # the decider of an approved proposal this runs under
         proposal = None
-        if mode is None and registered.audited and registered.proposable and context is not None:
+        if (
+            mode is None
+            and registered.audited
+            and registered.proposable
+            # A narrowed token stays narrowed (ADR 0003 decision 2): it never proposes.
+            and principal.restriction is None
+            # A proposal never runs in mode ``approve``, so do not file one that would.
+            and at_least is not Mode.APPROVE
+            and context is not None
+        ):
             if key in context.proposed:
                 # A later step of a request that already used its proposal.
                 on_behalf, granted = context.proposed[key]
@@ -102,7 +111,13 @@ class Core:
                 proposal = context.proposal
             elif context.propose:
                 filed = self.proposals.file(principal, action, scope, context)
-                self.audit.append(principal.actor, action, f"{target} proposal={filed}", "proposed")
+                if filed is None:
+                    self.audit.append(principal.actor, action, target, "denied")
+                else:
+                    why = f" reason={context.reason[:200]!r}" if context.reason else ""
+                    self.audit.append(
+                        principal.actor, action, f"{target} proposal={filed}{why}", "proposed"
+                    )
                 raise ProposalFiled(action, scope, filed)
         if mode is None and proposal is None:
             # Every refusal is recorded, reads included.
@@ -130,11 +145,11 @@ class Core:
                     used = self.proposals.use(
                         conn, proposal, principal, action, scope, context.digest
                     )
+                    target = f"{target} proposal={proposal}"
                     if used is None or strictest([used[1], at_least]) is Mode.APPROVE:
                         raise Forbidden(action, scope)
                     on_behalf = used[0]
                     mode = strictest([used[1], at_least])
-                    target = f"{target} proposal={proposal}"
                 elif mode is None:
                     raise Forbidden(action, scope)
                 elif needs_approval:

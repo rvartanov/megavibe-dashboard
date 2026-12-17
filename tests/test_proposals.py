@@ -256,3 +256,79 @@ def test_a_body_that_cannot_be_shown_whole_cannot_be_proposed(core: Core) -> Non
         headers=_auth(token, **{"MVD-Propose": "1", "Content-Type": "application/json"}),
     )
     assert asked.status_code == 409
+
+
+def test_a_person_without_the_right_neither_sees_nor_decides(core: Core) -> None:
+    admin, _ = _admin(core)
+    _concierge(core, admin)
+    _, token = _agent(core)
+    client = _client(core)
+    proposal = _propose(client, token).json()["detail"]["proposal"]
+    bystander = core.identities.add("bystander", Kind.PERSON)
+    bystander_token = core.identities.issue_token(bystander.id, "t")[1]
+    assert (
+        client.get("/api/core/proposals", headers=_auth(bystander_token)).json()["to_decide"] == []
+    )
+    browser = _browser(core, bystander_token)
+    for decision in ("reject", "answer", "approve"):
+        tried = browser.post(
+            f"/api/core/proposals/{proposal}/decision",
+            json={"decision": decision, "reason": "no"},
+            headers={"Origin": MVD},
+        )
+        assert tried.status_code == 400
+    assert core.proposals.get(proposal).status == "pending"  # type: ignore[union-attr]
+
+
+def test_a_narrowed_token_cannot_propose_past_its_limit(core: Core) -> None:
+    admin, _ = _admin(core)
+    _concierge(core, admin)
+    agent = core.identities.add("agent-a", Kind.AGENT)
+    core.permissions.grant(agent, by=admin, pattern="core.principal.read")
+    narrowed = _client(core).post(
+        f"/api/core/principals/{agent.id}/tokens",
+        json={"label": "narrow", "patterns": ["core.principal.read"]},
+        headers=_auth(core.identities.issue_token(admin.id, "x")[1]),
+    )
+    assert narrowed.status_code in (200, 201), narrowed.text
+    token = narrowed.json()["token"]
+    asked = _propose(_client(core), token)
+    assert asked.status_code == 403
+    with core.store.reading() as conn:
+        assert conn.execute("SELECT count(*) FROM proposal").fetchone()[0] == 0
+
+
+def test_a_persons_no_is_not_overruled_by_the_concierge(core: Core) -> None:
+    admin, admin_token = _admin(core)
+    concierge = _concierge(core, admin)
+    _, token = _agent(core)
+    client = _client(core)
+    first = _propose(client, token).json()["detail"]["proposal"]
+    browser = _browser(core, admin_token)
+    rejected = browser.post(
+        f"/api/core/proposals/{first}/decision",
+        json={"decision": "reject", "reason": "not now"},
+        headers={"Origin": MVD},
+    )
+    assert rejected.status_code == 200
+    again = _propose(client, token).json()["detail"]["proposal"]
+    assert again != first
+    assert core.proposals.get(again).status == "escalated"  # type: ignore[union-attr]
+    assert _decide(client, concierge, again, "approve").status_code == 400
+    audit = [e for e in core.audit.entries() if e.action == "core.proposal.decide"]
+    assert any("reason='not now'" in e.target for e in audit)
+
+
+def test_a_decision_is_taken_once(core: Core) -> None:
+    admin, _ = _admin(core)
+    concierge = _concierge(core, admin)
+    _, token = _agent(core)
+    client = _client(core)
+    proposal = _propose(client, token).json()["detail"]["proposal"]
+    assert _decide(client, concierge, proposal, "reject").status_code == 200
+    assert _decide(client, concierge, proposal, "approve").status_code == 400
+
+
+def test_multi_step_routes_cannot_be_proposed(core: Core) -> None:
+    for name in ("system.route.apply", "system.route.publish", "monitoring.check.run"):
+        assert not core.actions.get(name).proposable

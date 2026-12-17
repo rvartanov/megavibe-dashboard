@@ -136,11 +136,20 @@ class Proposals:
                     return str(r[0])
             if len(live) >= PENDING_LIMIT:
                 return None
+            # A person already said no (or answered) to this exact request: the concierge
+            # does not get to overrule that, so it goes straight to a person again.
+            person_decided = conn.execute(
+                "SELECT 1 FROM proposal WHERE principal = ? AND assignment IS ? AND action = ?"
+                " AND scope IS ? AND digest = ? AND status IN ('rejected', 'answered')"
+                " AND decider IS NOT NULL AND decider_assignment IS NULL",
+                (principal.id, principal.assignment, action, scope, context.digest),
+            ).fetchone()
+            status = "escalated" if person_decided else "pending"
             proposal_id = "pr_" + secrets.token_hex(12)
             conn.execute(
                 "INSERT INTO proposal (id, principal, assignment, actor, action, scope, digest,"
                 " summary, reason, status, created_at, expires_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)",
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     proposal_id,
                     principal.id,
@@ -151,6 +160,7 @@ class Proposals:
                     context.digest,
                     summary,
                     context.reason[:500],
+                    status,
                     now.isoformat(timespec="microseconds"),
                     (now + LIFETIME).isoformat(timespec="microseconds"),
                 ),
@@ -219,9 +229,10 @@ class Proposals:
                 "escalate": "escalated",
                 "answer": "answered",
             }[decision]
-            conn.execute(
+            changed = conn.execute(
                 "UPDATE proposal SET status = ?, decided_by = ?, decider = ?,"
-                " decider_assignment = ?, decided_at = ?, answer = ? WHERE id = ?",
+                " decider_assignment = ?, decided_at = ?, answer = ?"
+                " WHERE id = ? AND status = ?",
                 (
                     status,
                     decider.actor,
@@ -230,8 +241,11 @@ class Proposals:
                     utc_now(),
                     reason[:1000] or None,
                     proposal_id,
+                    found.status,
                 ),
-            )
+            ).rowcount
+            if changed != 1:
+                raise ProposalError("no open proposal with this id")
         decided = self.get(proposal_id)
         if decided is None:
             raise ProposalError("no proposal with this id")
@@ -260,9 +274,16 @@ class Proposals:
         if scope == f"principal:{decider.id}":
             return False
         kind, _, rest = scope.partition(":")
-        if kind in ("role", "group") and rest:
-            return not self._permissions.part_of(decider, Holder(kind, rest.split("/", 1)[0]))
-        return True
+        if (
+            kind in ("role", "group")
+            and rest
+            and self._permissions.part_of(decider, Holder(kind, rest.split("/", 1)[0]))
+        ):
+            return False
+        # The concierge triages every proposal; a person sees only what they could do.
+        return is_concierge(decider) or (
+            self._permissions.mode(decider, proposal.action, proposal.scope) is not None
+        )
 
     # -- using ------------------------------------------------------------
 

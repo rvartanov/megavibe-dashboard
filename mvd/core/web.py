@@ -914,7 +914,8 @@ def router(core: Core) -> APIRouter:
                 core.audit.append(
                     who.actor,
                     "core.proposal.decide",
-                    f"proposal={proposal_id} {decided.action} {decided.scope or ''}".strip(),
+                    f"proposal={proposal_id} {decided.action} {decided.scope or ''}".strip()
+                    + (f" reason={body.reason[:200]!r}" if body.reason else ""),
                     decided.status,
                 )
         except ProposalError as exc:
