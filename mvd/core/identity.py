@@ -106,7 +106,23 @@ SCHEMA = Schema(
                     CHECK ((principal IS NULL) <> (grp IS NULL))
                 ) STRICT""",
                 "CREATE INDEX assignment_by_role ON assignment (role)",
-                # Who created a principal: an assignment never goes to one's own creation.
+                "CREATE INDEX assignment_by_principal ON assignment (principal)",
+                "CREATE INDEX assignment_by_group ON assignment (grp)",
+                "CREATE INDEX group_member_by_principal ON group_member (principal)",
+                "CREATE INDEX umbrella_member_by_group ON umbrella_member (grp)",
+                # Nesting stays one level deep, also for writes outside this code.
+                """CREATE TRIGGER group_member_kind BEFORE INSERT ON group_member
+                    WHEN (SELECT kind FROM principal_group WHERE id = NEW.grp) <> 'group'
+                    BEGIN SELECT RAISE(ABORT, 'only a plain group holds principals'); END""",
+                """CREATE TRIGGER umbrella_member_kind BEFORE INSERT ON umbrella_member
+                    WHEN (SELECT kind FROM principal_group WHERE id = NEW.umbrella) <> 'umbrella'
+                      OR (SELECT kind FROM principal_group WHERE id = NEW.grp) <> 'group'
+                    BEGIN SELECT RAISE(ABORT, 'an umbrella group holds plain groups'); END""",
+                """CREATE TRIGGER group_kind_fixed
+                    BEFORE UPDATE OF kind ON principal_group
+                    BEGIN SELECT RAISE(ABORT, 'a group keeps its kind'); END""",
+                # The principal id of whoever created a principal: an assignment
+                # never goes to one's own creation.
                 "ALTER TABLE principal ADD COLUMN created_by TEXT",
                 # A token bound to an assignment acts as that one role, nothing else.
                 "ALTER TABLE token ADD COLUMN assignment TEXT REFERENCES assignment(id)",
@@ -222,7 +238,7 @@ class Identities:
         self._store = store
 
     def add(self, name: str, kind: Kind, *, created_by: str | None = None) -> Principal:
-        """A new principal. ``created_by`` is the actor who made it, if any."""
+        """A new principal. ``created_by`` is the id of the principal who made it."""
         if not NAME.fullmatch(name):
             raise IdentityError(f"invalid name: {name!r}")
         principal = Principal("p_" + secrets.token_hex(8), name, kind, True)
@@ -257,7 +273,7 @@ class Identities:
             return [_row(r) for r in rows]
 
     def created_by(self, principal_id: str) -> str | None:
-        """The actor who created a principal, if recorded."""
+        """The id of the principal who created a principal, if recorded."""
         with self._store.reading() as conn:
             row = conn.execute(
                 "SELECT created_by FROM principal WHERE id = ?", (principal_id,)

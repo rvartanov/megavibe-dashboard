@@ -221,6 +221,20 @@ class Store:
                 self._joinable -= 1
 
     @contextmanager
+    def unit(self) -> Iterator[sqlite3.Connection]:
+        """One write transaction for a check and the change it guards.
+
+        Joins a surrounding :meth:`atomic` (``Core.perform``), otherwise opens
+        one, so the reads and writes inside see and commit one state.
+        """
+        with self._lock:
+            if self._joinable:
+                yield self._conn
+                return
+        with self.atomic() as conn:
+            yield conn
+
+    @contextmanager
     def transaction(self) -> Iterator[sqlite3.Connection]:
         """A short write transaction (BEGIN IMMEDIATE), committed on success."""
         with self._lock:

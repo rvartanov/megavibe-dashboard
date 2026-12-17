@@ -250,20 +250,20 @@ class Permissions:
         the role or be in the group: nobody widens a role or group they are part of.
         """
         patterns = self._check_request(role, pattern, scope)
-        with self._store.reading() as conn:
-            if holder.kind == "role":
-                exists = conn.execute("SELECT 1 FROM role WHERE id = ?", (holder.id,)).fetchone()
-            else:
-                exists = conn.execute(
-                    "SELECT 1 FROM principal_group WHERE id = ?", (holder.id,)
-                ).fetchone()
-        if exists is None:
-            raise GrantError(f"unknown {holder.kind}")
-        if self.part_of(by, holder):
-            raise GrantError(f"nobody grants rights to a {holder.kind} they are part of")
-        self._check_holds(by, patterns, scope)
-        grant = HolderGrant("hg_" + secrets.token_hex(8), holder, role, pattern, scope)
-        with self._store.transaction() as conn:
+        # The checks and the insert share one transaction, so a membership or
+        # grant change in between cannot slip past them.
+        with self._store.unit() as conn:
+            table = "role" if holder.kind == "role" else "principal_group"
+            exists = conn.execute(
+                f"SELECT 1 FROM {table} WHERE id = ?",  # noqa: S608 (fixed table name)
+                (holder.id,),
+            ).fetchone()
+            if exists is None:
+                raise GrantError(f"unknown {holder.kind}")
+            if self.part_of(by, holder):
+                raise GrantError(f"nobody grants rights to a {holder.kind} they are part of")
+            self._check_holds(by, patterns, scope)
+            grant = HolderGrant("hg_" + secrets.token_hex(8), holder, role, pattern, scope)
             conn.execute(
                 "INSERT INTO holder_grant (id, role, grp, template, pattern, scope, granted_by,"
                 " granted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -297,8 +297,9 @@ class Permissions:
     def part_of(self, principal: Principal, holder: Holder) -> bool:
         """Whether ``principal`` fills the role or is in the group (or an umbrella over it).
 
-        Filling a role means any assignment of it, ended or not, to the principal
-        or to one of its groups: a role's own members never shape it.
+        Filling a role means an assignment of it that has not been ended, to the
+        principal or to one of its groups (also one past its end or of a disabled
+        role): a role's own members never shape it.
         """
         with self._store.reading() as conn:
             groups = principal_groups(conn, principal.id)
@@ -333,21 +334,41 @@ class Permissions:
             # (ADR 0003 decision 2: rights held through an assignment are never
             # granted onward).
             return False
+        # Only the holder's own grants count: rights that come with a group are
+        # used by its members, never handed on by them.
+        own = self.grants(holder)
         if not _is_wildcard(pattern):
-            return pattern in self._actions and self.allowed(holder, pattern, scope)
+            try:
+                registered = self._actions.get(pattern)
+            except UnknownActionError:
+                return False
+            return any(
+                _scope_covers(grant.scope, scope)
+                and any(_covers(p, registered.name, registered.risk) for p in self._patterns(grant))
+                for grant in own
+            )
         return any(
             _scope_covers(grant.scope, scope)
             and any(_within(pattern, q) for q in self._patterns(grant))
-            for grant in self.effective_grants(holder)
+            for grant in own
         )
 
     def covers_all(self, holder: Principal, other: Principal) -> bool:
-        """Whether ``holder`` holds every grant of ``other``, pattern and scope alike."""
-        return all(
-            self.holds(holder, p, grant.scope)
-            for grant in self.effective_grants(other)
-            for p in self._patterns(grant)
-        )
+        """Whether ``holder`` holds every grant ``other`` could act with, pattern and scope
+        alike: its own, its groups' and those of every role it fills now."""
+        found = self.effective_grants(other)
+        with self._store.reading() as conn:
+            groups = principal_groups(conn, other.id)
+            marks = ",".join("?" * len(groups))
+            rows = conn.execute(
+                "SELECT id FROM assignment WHERE ended_at IS NULL"  # noqa: S608 (placeholders only)
+                f" AND (principal = ? OR grp IN ({marks}))",
+                (other.id, *groups),
+            ).fetchall()
+            roles = [live for (a,) in rows if (live := live_assignment(conn, str(a), other.id))]
+        for role_id, _ in roles:
+            found.extend(self.holder_grants(Holder("role", role_id)))
+        return self.holds_all(holder, found)
 
     def effective_grants(self, principal: Principal) -> list[Grant | HolderGrant]:
         """The grants a principal acts with right now.

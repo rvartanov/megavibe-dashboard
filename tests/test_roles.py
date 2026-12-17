@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -78,13 +79,13 @@ def test_ending_the_assignment_or_disabling_the_role_stops_the_token(env: Env) -
     acting = env.ids.authenticate(token)
     assert acting is not None
 
-    env.roles.set_role_active(role.id, False)
+    env.roles.set_role_active(role.id, False, by=env.admin)
     assert env.ids.authenticate(token) is None
     assert not env.perms.allowed(acting, "monitoring.incident.read")
-    env.roles.set_role_active(role.id, True)
+    env.roles.set_role_active(role.id, True, by=env.admin)
     assert env.ids.authenticate(token) is not None
 
-    assert env.roles.end_assignment(first.id)
+    assert env.roles.end_assignment(first.id, by=env.admin)
     assert env.ids.authenticate(token) is None
     assert not env.perms.allowed(acting, "monitoring.incident.read")
 
@@ -139,7 +140,7 @@ def test_nobody_assigns_to_themselves_or_their_own_creation(env: Env) -> None:
     role = env.roles.create_role("director", by=env.admin)
     with pytest.raises(RoleError):
         env.roles.assign(role.id, by=env.admin, principal=env.admin)
-    made = env.ids.add("helper", Kind.AGENT, created_by=env.admin.actor)
+    made = env.ids.add("helper", Kind.AGENT, created_by=env.admin.id)
     with pytest.raises(RoleError):
         env.roles.assign(role.id, by=env.admin, principal=made)
 
@@ -163,7 +164,7 @@ def test_group_members_get_the_groups_grants_acting_as_themselves(env: Env) -> N
     assert not env.perms.allowed(member, "monitoring.incident.read")
     env.roles.add_member(group.id, member, by=env.admin)
     assert env.perms.allowed(member, "monitoring.incident.read")
-    assert env.roles.remove_member(group.id, member.id)
+    assert env.roles.remove_member(group.id, member.id, by=env.admin)
     assert not env.perms.allowed(member, "monitoring.incident.read")
 
 
@@ -193,7 +194,7 @@ def test_a_role_assigned_to_a_group_reaches_each_member(env: Env) -> None:
     acting = _acting(env, a, assignment.id)
     assert env.perms.allowed(acting, "monitoring.incident.read")
     # Leaving the group ends acting as the group's role.
-    env.roles.remove_member(group.id, a.id)
+    env.roles.remove_member(group.id, a.id, by=env.admin)
     assert not env.perms.allowed(acting, "monitoring.incident.read")
 
 
@@ -230,3 +231,108 @@ def test_names_are_checked_and_unique(env: Env) -> None:
     assert env.perms.holder_grants(Holder("role", "r_missing")) == []
     with pytest.raises(GrantError):
         env.perms.grant_holder(Holder("role", "r_missing"), by=env.admin, pattern="*")
+
+
+def test_a_bound_token_stops_when_its_principal_is_blocked(env: Env) -> None:
+    role = env.roles.create_role("director", by=env.admin)
+    agent = env.ids.add("service-a", Kind.AGENT)
+    assignment = env.roles.assign(role.id, by=env.admin, principal=agent)
+    _, token = env.ids.issue_token(agent.id, "t", assignment=assignment.id)
+    env.ids.set_active(agent.id, False)
+    assert env.ids.authenticate(token) is None
+
+
+def test_an_assignment_past_its_end_gives_nothing(env: Env) -> None:
+    role = env.roles.create_role("director", by=env.admin)
+    env.perms.grant_holder(role.holder, by=env.admin, pattern="monitoring.incident.read")
+    agent = env.ids.add("service-a", Kind.AGENT)
+    assignment = env.roles.assign(
+        role.id, by=env.admin, principal=agent, ends_at=datetime.now(UTC) + timedelta(hours=1)
+    )
+    _, token = env.ids.issue_token(agent.id, "t", assignment=assignment.id)
+    acting = env.ids.authenticate(token)
+    assert acting is not None
+    with env.ids._store.transaction() as conn:
+        conn.execute(
+            "UPDATE assignment SET ends_at = ? WHERE id = ?",
+            ((datetime.now(UTC) - timedelta(seconds=1)).isoformat(), assignment.id),
+        )
+    assert env.ids.authenticate(token) is None
+    assert not env.perms.allowed(acting, "monitoring.incident.read")
+    assert env.roles.live_roles(agent) == []
+
+
+def test_a_member_cannot_add_members_with_the_groups_rights(env: Env) -> None:
+    group = env.roles.create_group("ops", by=env.admin)
+    env.perms.grant_holder(group.holder, by=env.admin, pattern="system.machine.root")
+    member = env.ids.add("person-b", Kind.PERSON)
+    env.roles.add_member(group.id, member, by=env.admin)
+    assert env.perms.allowed(member, "system.machine.root")
+    # Rights that come with a group are used, never handed on.
+    assert not env.perms.holds(member, "system.machine.root", None)
+    outsider = env.ids.add("service-x", Kind.AGENT)
+    with pytest.raises(RoleError):
+        env.roles.add_member(group.id, outsider, by=member)
+    with pytest.raises(GrantError):
+        env.perms.grant(outsider, by=member, pattern="system.machine.root")
+
+
+def test_an_umbrella_never_reaches_a_principal_the_giver_created(env: Env) -> None:
+    umbrella = env.roles.create_group("everyone", by=env.admin, umbrella=True)
+    env.perms.grant_holder(umbrella.holder, by=env.admin, pattern="system.machine.root")
+    group = env.roles.create_group("helpers", by=env.admin)
+    manager = env.ids.add("manager", Kind.PERSON)
+    env.perms.grant(manager, by=env.admin, pattern="system.machine.root")
+    helper = env.ids.add("helper", Kind.AGENT, created_by=manager.id)
+    env.roles.add_member(group.id, helper, by=env.admin)
+    with pytest.raises(RoleError):
+        env.roles.add_to_umbrella(umbrella.id, group.id, by=manager)
+
+
+def test_an_umbrella_with_a_role_needs_the_roles_grants(env: Env) -> None:
+    umbrella = env.roles.create_group("everyone", by=env.admin, umbrella=True)
+    role = env.roles.create_role("root-role", by=env.admin)
+    env.perms.grant_holder(role.holder, by=env.admin, pattern="system.machine.root")
+    env.roles.assign(role.id, by=env.admin, group_id=umbrella.id)
+    group = env.roles.create_group("helpers", by=env.admin)
+    manager = env.ids.add("manager", Kind.PERSON)
+    env.perms.grant(manager, by=env.admin, pattern="monitoring.*")
+    with pytest.raises(RoleError):
+        env.roles.add_to_umbrella(umbrella.id, group.id, by=manager)
+    agent = env.ids.add("service-a", Kind.AGENT)
+    env.roles.add_member(group.id, agent, by=env.admin)
+    env.roles.add_to_umbrella(umbrella.id, group.id, by=env.admin)
+    assignment = env.roles.live_roles(agent)[0][0]
+    assert env.perms.allowed(_acting(env, agent, assignment.id), "system.machine.root")
+
+
+def test_enabling_a_role_again_is_checked_like_handing_it_out(env: Env) -> None:
+    role = env.roles.create_role("root-role", by=env.admin)
+    env.perms.grant_holder(role.holder, by=env.admin, pattern="system.machine.root")
+    env.roles.set_role_active(role.id, False, by=env.admin)
+    manager = env.ids.add("manager", Kind.PERSON)
+    env.perms.grant(manager, by=env.admin, pattern="monitoring.*")
+    with pytest.raises(RoleError):
+        env.roles.set_role_active(role.id, True, by=manager)
+    env.roles.set_role_active(role.id, False, by=manager)  # switching off is always allowed
+    env.roles.set_role_active(role.id, True, by=env.admin)
+
+
+def test_a_risky_action_through_a_role_needs_its_exact_name(env: Env) -> None:
+    role = env.roles.create_role("everything", by=env.admin)
+    env.perms.grant_holder(role.holder, by=env.admin, role="admin")
+    agent = env.ids.add("service-a", Kind.AGENT)
+    acting = _acting(env, agent, env.roles.assign(role.id, by=env.admin, principal=agent).id)
+    assert env.perms.allowed(acting, "monitoring.incident.close")
+    assert not env.perms.allowed(acting, "system.machine.root")
+
+
+def test_the_store_refuses_nesting_also_outside_the_code(env: Env) -> None:
+    umbrella = env.roles.create_group("everyone", by=env.admin, umbrella=True)
+    other = env.roles.create_group("all", by=env.admin, umbrella=True)
+    with pytest.raises(sqlite3.IntegrityError), env.ids._store.transaction() as conn:
+        conn.execute("INSERT INTO umbrella_member VALUES (?, ?, 'x', 'x')", (other.id, umbrella.id))
+    with pytest.raises(sqlite3.IntegrityError), env.ids._store.transaction() as conn:
+        conn.execute(
+            "INSERT INTO group_member VALUES (?, ?, 'x', 'x')", (umbrella.id, env.admin.id)
+        )
