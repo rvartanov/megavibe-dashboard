@@ -37,6 +37,9 @@ class Action:
     name: str
     risk: Risk
     label: str
+    # Changes to who may do what (ADR 0003 decision 6): an agent, or anyone acting as
+    # a role, needs a person's approval for these, whatever mode their grant has.
+    person_decides: bool = False
 
     def __post_init__(self) -> None:
         if not ACTION_NAME.fullmatch(self.name):

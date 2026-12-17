@@ -30,6 +30,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
 
 from mvd.core.actions import Action, Risk
+from mvd.core.approvals import ApprovalError, ApprovalRequired
 from mvd.core.context import Core, Forbidden
 from mvd.core.domain import Domain
 from mvd.core.identity import (
@@ -50,7 +51,7 @@ from mvd.core.passkeys import (
     RelyingParty,
     normalize_origin,
 )
-from mvd.core.permissions import Grant, GrantError, valid_scope
+from mvd.core.permissions import Grant, GrantError, Mode, valid_scope
 from mvd.core.sessions import COOKIE, FRESH_MINUTES, SessionError
 
 BINDING_COOKIE = "__Secure-mvd_passkey_binding"
@@ -319,6 +320,16 @@ def perform(
         )
     except Forbidden:
         raise HTTPException(status.HTTP_403_FORBIDDEN, f"not allowed: {action}") from None
+    except ApprovalRequired as exc:
+        if exc.approval is None:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, f"{action} needs an approval this request cannot carry"
+            ) from None
+        # Accepted, not done: the same request runs once a person approves it.
+        raise HTTPException(
+            status.HTTP_202_ACCEPTED,
+            {"status": "approval_required", "approval": exc.approval, "action": action},
+        ) from None
 
 
 def bad_request(exc: Exception) -> HTTPException:
@@ -332,9 +343,9 @@ ACTIONS = (
     Action("core.principal.manage", Risk.WRITE, "action.core.principal.manage"),
     Action("core.token.issue", Risk.RISKY, "action.core.token.issue"),
     Action("core.token.revoke", Risk.WRITE, "action.core.token.revoke"),
-    Action("core.grant.manage", Risk.RISKY, "action.core.grant.manage"),
+    Action("core.grant.manage", Risk.RISKY, "action.core.grant.manage", person_decides=True),
     Action("core.role.read", Risk.READ, "action.core.role.read"),
-    Action("core.role.manage", Risk.RISKY, "action.core.role.manage"),
+    Action("core.role.manage", Risk.RISKY, "action.core.role.manage", person_decides=True),
     Action("core.audit.read", Risk.READ, "action.core.audit.read"),
     # Sign-in, a person's own passkeys and sign-in links are audited directly: they are
     # the authentication itself or a person's own credentials, so no grant stands in front.
@@ -342,6 +353,9 @@ ACTIONS = (
     Action("core.session.link", Risk.WRITE, "action.core.session.link"),
     Action("core.passkey.add", Risk.WRITE, "action.core.passkey.add"),
     Action("core.passkey.remove", Risk.WRITE, "action.core.passkey.remove"),
+    # A person's decision on an approval request is audited directly: the decider must
+    # hold the requested action themselves, which is the check that matters.
+    Action("core.approval.decide", Risk.WRITE, "action.core.approval.decide"),
 )
 # The risky actions are never covered by a wildcard; the first administrator
 # gets them by name (``mvd init``).
@@ -386,6 +400,16 @@ class NewGrant(BaseModel):
     role: str | None = None
     pattern: str | None = None
     scope: str | None = None
+    mode: Mode = Mode.FREE
+
+
+class GrantMode(BaseModel):
+    mode: Mode
+
+
+class Decision(BaseModel):
+    approve: bool
+    reason: str = Field(default="", max_length=500)
 
 
 def _principal_json(p: Principal) -> dict[str, Any]:
@@ -744,6 +768,7 @@ def router(core: Core) -> APIRouter:
                     role=body.role,
                     pattern=body.pattern,
                     scope=body.scope,
+                    mode=body.mode,
                 )
             except GrantError as exc:
                 raise bad_request(exc) from None
@@ -754,10 +779,57 @@ def router(core: Core) -> APIRouter:
             "core.grant.manage",
             run,
             scope=f"principal:{principal_id}",
-            detail=f"role={body.role} pattern={body.pattern} scope={body.scope}",
+            detail=f"role={body.role} pattern={body.pattern} scope={body.scope} mode={body.mode}",
             outcome_detail=lambda g: f"grant={g.id}",
         )
         return grant.__dict__
+
+    @api.put("/grants/{grant_id}/mode")
+    def set_grant_mode(grant_id: str, body: GrantMode, who: CallerDep) -> dict[str, Any]:
+        def run() -> bool:
+            try:
+                return core.permissions.set_mode(grant_id, body.mode, by=who)
+            except GrantError as exc:
+                raise bad_request(exc) from None
+
+        changed = perform(
+            core, who, "core.grant.manage", run, detail=f"grant={grant_id} mode={body.mode}"
+        )
+        if not changed:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "no such grant")
+        return {"id": grant_id, "mode": body.mode}
+
+    @api.get("/approvals")
+    def approvals(who: CallerDep) -> dict[str, list[dict[str, Any]]]:
+        """Open requests the caller may decide on, and the caller's own requests."""
+        return {
+            "to_decide": [a.__dict__ for a in core.approvals.pending_for(who)],
+            "mine": [a.__dict__ for a in core.approvals.requested_by(who)],
+        }
+
+    @api.post("/approvals/{approval_id}/decision")
+    def decide(approval_id: str, body: Decision, who: BrowserDep) -> dict[str, Any]:
+        """A person decides in a fresh signed-in browser session, never with a bearer token."""
+        try:
+            with core.store.atomic():
+                decided = core.approvals.decide(
+                    approval_id, who, approve=body.approve, reason=body.reason
+                )
+                core.audit.append(
+                    who.actor,
+                    "core.approval.decide",
+                    f"approval={approval_id} {decided.action} {decided.scope or ''}".strip(),
+                    decided.status,
+                )
+        except ApprovalError as exc:
+            raise bad_request(exc) from None
+        return decided.__dict__
+
+    @api.get("/reports")
+    def reports(who: CallerDep, limit: int = 100) -> list[dict[str, object]]:
+        return perform(
+            core, who, "core.audit.read", lambda: core.approvals.reports(max(1, min(limit, 500)))
+        )
 
     @api.delete("/grants/{grant_id}")
     def revoke_grant(grant_id: str, who: CallerDep) -> dict[str, bool]:

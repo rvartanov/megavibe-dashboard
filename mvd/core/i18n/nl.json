@@ -2,6 +2,7 @@
   "action.ai.overview.read": "AI bekijken",
   "action.communication.overview.read": "Communicatie bekijken",
   "action.concierge.chat.ask": "De Concierge iets vragen",
+  "action.core.approval.decide": "Beslissen over goedkeuringsverzoeken",
   "action.core.audit.read": "Het auditlog lezen",
   "action.core.grant.manage": "Rechten geven en intrekken",
   "action.core.passkey.add": "Een passkey toevoegen",

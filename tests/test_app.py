@@ -161,8 +161,8 @@ def test_failed_sign_ins_and_denied_reads_are_audited(core: Core, client: TestCl
 
 
 def test_nobody_grants_themselves_or_more_than_they_hold(core: Core, client: TestClient) -> None:
-    # An agent that may only manage grants cannot lift itself or another to admin.
-    agent = core.identities.add("agent-g", Kind.AGENT)
+    # A person who may only manage grants cannot lift themselves or another to admin.
+    agent = core.identities.add("person-g", Kind.PERSON)
     core.permissions.grant(agent, by=agent, pattern="core.grant.manage", bootstrap=True)
     token = core.identities.issue_token(agent.id, "t")[1]
     own = f"/api/core/principals/{agent.id}/grants"
