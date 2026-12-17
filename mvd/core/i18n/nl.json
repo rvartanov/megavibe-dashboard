@@ -9,6 +9,7 @@
   "action.core.passkey.remove": "Een passkey verwijderen",
   "action.core.principal.manage": "Mensen en agents toevoegen of wijzigen",
   "action.core.principal.read": "Mensen en agents bekijken",
+  "action.core.proposal.decide": "Beslissen over voorstellen",
   "action.core.role.manage": "Rollen, groepen en toewijzingen beheren",
   "action.core.role.read": "Rollen en groepen lezen",
   "action.core.session.link": "Een inloglink maken",

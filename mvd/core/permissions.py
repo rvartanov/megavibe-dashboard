@@ -128,6 +128,37 @@ SCHEMA = Schema(
                 ) STRICT""",
             ),
         ),
+        Migration(
+            4,
+            "proposals",
+            (
+                # Without the right, ask someone who has it (ADR 0003 decision 15).
+                """CREATE TABLE proposal (
+                    id                  TEXT PRIMARY KEY,
+                    principal           TEXT NOT NULL REFERENCES principal(id),
+                    assignment          TEXT REFERENCES assignment(id),
+                    actor               TEXT NOT NULL,
+                    action              TEXT NOT NULL,
+                    scope               TEXT,
+                    digest              TEXT NOT NULL,
+                    summary             TEXT NOT NULL,
+                    reason              TEXT NOT NULL DEFAULT '',
+                    status              TEXT NOT NULL DEFAULT 'pending'
+                                        CHECK (status IN ('pending', 'escalated', 'approved',
+                                               'rejected', 'answered', 'used')),
+                    created_at          TEXT NOT NULL,
+                    expires_at          TEXT NOT NULL,
+                    decided_by          TEXT,
+                    decider             TEXT REFERENCES principal(id),
+                    decider_assignment  TEXT REFERENCES assignment(id),
+                    decided_at          TEXT,
+                    answer              TEXT,
+                    used_at             TEXT
+                ) STRICT""",
+                "CREATE INDEX proposal_by_status ON proposal (status)",
+                "CREATE INDEX proposal_by_principal ON proposal (principal)",
+            ),
+        ),
     ),
 )
 

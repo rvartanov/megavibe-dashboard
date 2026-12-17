@@ -52,6 +52,7 @@ from mvd.core.passkeys import (
     normalize_origin,
 )
 from mvd.core.permissions import Grant, GrantError, Mode, strictest, valid_scope
+from mvd.core.proposals import DECISIONS, ProposalError, ProposalFiled, is_concierge
 from mvd.core.sessions import COOKIE, FRESH_MINUTES, SessionError
 
 BINDING_COOKIE = "__Secure-mvd_passkey_binding"
@@ -337,6 +338,16 @@ def perform(
             status.HTTP_202_ACCEPTED,
             {"status": "approval_required", "approval": exc.approval, "action": action},
         ) from None
+    except ProposalFiled as exc:
+        if exc.proposal is None:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, f"{action}: this request cannot be proposed"
+            ) from None
+        # Accepted, not done: the same request runs once someone with the right approves.
+        raise HTTPException(
+            status.HTTP_202_ACCEPTED,
+            {"status": "proposal_filed", "proposal": exc.proposal, "action": action},
+        ) from None
 
 
 def require(
@@ -366,11 +377,23 @@ def bad_request(exc: Exception) -> HTTPException:
 ACTIONS = (
     Action("core.principal.read", Risk.READ, "action.core.principal.read"),
     Action("core.principal.manage", Risk.WRITE, "action.core.principal.manage"),
-    Action("core.token.issue", Risk.RISKY, "action.core.token.issue"),
+    Action("core.token.issue", Risk.RISKY, "action.core.token.issue", proposable=False),
     Action("core.token.revoke", Risk.WRITE, "action.core.token.revoke"),
-    Action("core.grant.manage", Risk.RISKY, "action.core.grant.manage", person_decides=True),
+    Action(
+        "core.grant.manage",
+        Risk.RISKY,
+        "action.core.grant.manage",
+        person_decides=True,
+        proposable=False,
+    ),
     Action("core.role.read", Risk.READ, "action.core.role.read"),
-    Action("core.role.manage", Risk.RISKY, "action.core.role.manage", person_decides=True),
+    Action(
+        "core.role.manage",
+        Risk.RISKY,
+        "action.core.role.manage",
+        person_decides=True,
+        proposable=False,
+    ),
     Action("core.audit.read", Risk.READ, "action.core.audit.read"),
     # Sign-in, a person's own passkeys and sign-in links are audited directly: they are
     # the authentication itself or a person's own credentials, so no grant stands in front.
@@ -381,6 +404,9 @@ ACTIONS = (
     # A person's decision on an approval request is audited directly: the decider must
     # hold the requested action themselves, which is the check that matters.
     Action("core.approval.decide", Risk.WRITE, "action.core.approval.decide"),
+    # A decision on a proposal is audited directly for the same reason: approving
+    # needs the proposed action itself (ADR 0003 decision 15).
+    Action("core.proposal.decide", Risk.WRITE, "action.core.proposal.decide"),
 )
 # The risky actions are never covered by a wildcard; the first administrator
 # gets them by name (``mvd init``).
@@ -435,6 +461,11 @@ class GrantMode(BaseModel):
 class Decision(BaseModel):
     approve: bool
     reason: str = Field(default="", max_length=500)
+
+
+class ProposalDecision(BaseModel):
+    decision: str = Field(pattern="^(" + "|".join(DECISIONS) + ")$")
+    reason: str = Field(default="", max_length=1000)
 
 
 def _principal_json(p: Principal) -> dict[str, Any]:
@@ -867,6 +898,50 @@ def router(core: Core) -> APIRouter:
             )
             raise bad_request(exc) from None
         return decided.__dict__
+
+    @api.get("/proposals")
+    def proposals(who: CallerDep) -> dict[str, list[dict[str, Any]]]:
+        """Open proposals the caller may decide on, and the caller's own proposals."""
+        return {
+            "to_decide": [p.__dict__ for p in core.proposals.open_for(who)],
+            "mine": [p.__dict__ for p in core.proposals.filed_by(who)],
+        }
+
+    def decide_proposal(proposal_id: str, body: ProposalDecision, who: Principal) -> dict[str, Any]:
+        try:
+            with core.store.atomic():
+                decided = core.proposals.decide(proposal_id, who, body.decision, reason=body.reason)
+                core.audit.append(
+                    who.actor,
+                    "core.proposal.decide",
+                    f"proposal={proposal_id} {decided.action} {decided.scope or ''}".strip(),
+                    decided.status,
+                )
+        except ProposalError as exc:
+            core.audit.append(
+                who.actor, "core.proposal.decide", f"proposal={proposal_id}", "denied"
+            )
+            raise bad_request(exc) from None
+        return decided.__dict__
+
+    @api.post("/proposals/{proposal_id}/decision")
+    def proposal_decision(
+        proposal_id: str, body: ProposalDecision, who: BrowserDep
+    ) -> dict[str, Any]:
+        """A person decides in a signed-in browser session, never with a bearer token."""
+        return decide_proposal(proposal_id, body, who)
+
+    @api.post("/proposals/{proposal_id}/concierge-decision")
+    def concierge_decision(
+        proposal_id: str, body: ProposalDecision, who: CallerDep
+    ) -> dict[str, Any]:
+        """The concierge role decides with its own token, bound to its assignment."""
+        if not is_concierge(who):
+            core.audit.append(
+                who.actor, "core.proposal.decide", f"proposal={proposal_id}", "denied"
+            )
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "only the concierge role")
+        return decide_proposal(proposal_id, body, who)
 
     @api.get("/reports")
     def reports(who: CallerDep, limit: int = 100) -> list[dict[str, object]]:

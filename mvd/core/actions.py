@@ -40,6 +40,10 @@ class Action:
     # Changes to who may do what (ADR 0003 decision 6): an agent, or anyone acting as
     # a role, needs a person's approval for these, whatever mode their grant has.
     person_decides: bool = False
+    # Whether someone without the right may propose it (ADR 0003 decision 15). Off for
+    # actions whose route checks the caller's own holdings (handing on rights, tokens):
+    # those are asked for as requestable rights instead.
+    proposable: bool = True
 
     def __post_init__(self) -> None:
         if not ACTION_NAME.fullmatch(self.name):

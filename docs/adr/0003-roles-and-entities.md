@@ -1,6 +1,6 @@
 # ADR 0003: Roles are separate from the AI service or person that fills them
 
-- Status: proposed, 13-12-2026; decisions 1 to 7 built in core (roles, groups, assignments, modes, approvals)
+- Status: proposed, 13-12-2026; decisions 1 to 7 and 15 built in core (roles, groups, assignments, modes, approvals, proposals)
 - Builds on: [ADR 0001](0001-mvd-monorepo.md) decisions 4, 5 and 8 and the migration gate,
   [ADR 0002](0002-connections.md)
 - Nederlands: [0003-roles-and-entities.nl.md](0003-roles-and-entities.nl.md)
