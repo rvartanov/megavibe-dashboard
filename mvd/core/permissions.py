@@ -355,6 +355,22 @@ class Permissions:
             raise GrantError("nobody loosens their own grant")
         return Grant(grant_id, str(row[0]), row[1], row[2], row[3], Mode(str(row[4])))
 
+    def affected(self, grant_id: str) -> str | None:
+        """Whose grant this is, as a scope: ``principal:<id>``, ``role:<id>`` or
+        ``group:<id>``; None when there is no such grant."""
+        with self._store.reading() as conn:
+            if grant_id.startswith("hg_"):
+                row = conn.execute(
+                    "SELECT role, grp FROM holder_grant WHERE id = ?", (grant_id,)
+                ).fetchone()
+                if row is None:
+                    return None
+                return f"role:{row[0]}" if row[0] else f"group:{row[1]}"
+            row = conn.execute(
+                "SELECT principal FROM grant_entry WHERE id = ?", (grant_id,)
+            ).fetchone()
+        return f"principal:{row[0]}" if row else None
+
     def own_mode(self, holder: Principal, action: str, scope: str | None) -> Mode | None:
         """The strictest mode among the holder's own grants that cover ``action`` on
         ``scope``, or None when none does. Used for who may approve."""

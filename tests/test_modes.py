@@ -309,3 +309,39 @@ def test_a_streamed_body_gets_no_approval(core: Core) -> None:
         headers={**_auth(token), "Content-Type": "application/json"},
     )
     assert sent.status_code == 409
+
+
+def test_a_group_rule_that_needs_approval_also_binds_the_decider(core: Core) -> None:
+    admin, _ = _admin(core)
+    person = core.identities.add("person-p", Kind.PERSON)
+    core.permissions.grant(person, by=admin, pattern="core.principal.manage")
+    group = core.roles.create_group("careful", by=admin)
+    core.permissions.grant_holder(
+        group.holder, by=admin, pattern="core.principal.manage", mode=Mode.APPROVE
+    )
+    core.roles.add_member(group.id, person, by=admin)
+    _, token = _agent_with(core, admin, "core.principal.manage", Mode.APPROVE)
+    _ask(core, token, {"name": "agent-x", "kind": "agent"})
+    assert core.approvals.pending_for(person) == []
+
+
+def test_nobody_approves_a_change_to_their_own_grant(core: Core) -> None:
+    admin, _ = _admin(core)
+    person = core.identities.add("person-p", Kind.PERSON)
+    core.permissions.grant(person, by=admin, pattern="core.grant.manage")
+    strict = core.permissions.grant(
+        person, by=admin, pattern="core.principal.manage", mode=Mode.APPROVE
+    )
+    agent = core.identities.add("agent-a", Kind.AGENT)
+    core.permissions.grant(agent, by=admin, pattern="core.grant.manage")
+    core.permissions.grant(agent, by=admin, pattern="core.principal.manage")
+    token = core.identities.issue_token(agent.id, "t")[1]
+    asked = _client(core).put(
+        f"/api/core/grants/{strict.id}/mode", json={"mode": "free"}, headers=_auth(token)
+    )
+    assert asked.status_code == 202
+    approval = core.approvals.get(asked.json()["detail"]["approval"])
+    assert approval is not None
+    assert approval.scope == f"principal:{person.id}"
+    assert core.approvals.pending_for(person) == []
+    assert [a.id for a in core.approvals.pending_for(admin)] == [approval.id]

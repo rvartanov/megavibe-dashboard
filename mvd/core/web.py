@@ -792,8 +792,17 @@ def router(core: Core) -> APIRouter:
             except GrantError as exc:
                 raise bad_request(exc) from None
 
+        affected = core.permissions.affected(grant_id)
+        if affected is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "no such grant")
+        # The scope names whose grant changes, so its holder never approves it.
         changed = perform(
-            core, who, "core.grant.manage", run, detail=f"grant={grant_id} mode={body.mode}"
+            core,
+            who,
+            "core.grant.manage",
+            run,
+            scope=affected,
+            detail=f"grant={grant_id} mode={body.mode}",
         )
         if not changed:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "no such grant")
@@ -842,11 +851,15 @@ def router(core: Core) -> APIRouter:
             except GrantError as exc:
                 raise bad_request(exc) from None
 
+        affected = core.permissions.affected(grant_id)
+        if affected is None:
+            return {"revoked": False}
         removed = perform(
             core,
             who,
             "core.grant.manage",
             lambda: revoke_checked(grant_id),
+            scope=affected,
             detail=f"revoke={grant_id}",
         )
         return {"revoked": removed}

@@ -39,7 +39,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
 from mvd.core.identity import Kind, Principal
-from mvd.core.permissions import Mode, Permissions
+from mvd.core.permissions import Holder, Mode, Permissions
 from mvd.core.storage import Store, utc_now
 
 LIFETIME = timedelta(hours=24)
@@ -295,17 +295,31 @@ class Approvals:
         # A person acting as themselves, who did not ask for it, is not the object it
         # changes, and holds the action as their own in a mode looser than approve (so
         # nobody approves through a proxy what they would need approval for).
-        mode = self._permissions.own_mode(decider, request.action, request.scope)
+        own = self._permissions.own_mode(decider, request.action, request.scope)
+        effective = self._permissions.mode(decider, request.action, request.scope)
         return (
             decider.active
             and decider.kind is Kind.PERSON
             and decider.assignment is None
             and decider.restriction is None
             and decider.id != request.principal
-            and request.scope != f"principal:{decider.id}"
-            and mode is not None
-            and mode is not Mode.APPROVE
+            and not self._is_object(decider, request.scope)
+            and own is not None
+            and own is not Mode.APPROVE
+            and effective is not None
+            and effective is not Mode.APPROVE
         )
+
+    def _is_object(self, decider: Principal, scope: str | None) -> bool:
+        """Whether the request changes the decider, or a role or group they are part of."""
+        if scope is None:
+            return False
+        if scope == f"principal:{decider.id}":
+            return True
+        kind, _, rest = scope.partition(":")
+        if kind in ("role", "group") and rest:
+            return self._permissions.part_of(decider, Holder(kind, rest.split("/", 1)[0]))
+        return False
 
     def use(
         self,
