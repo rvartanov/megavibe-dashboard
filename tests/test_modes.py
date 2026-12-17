@@ -345,3 +345,25 @@ def test_nobody_approves_a_change_to_their_own_grant(core: Core) -> None:
     assert approval.scope == f"principal:{person.id}"
     assert core.approvals.pending_for(person) == []
     assert [a.id for a in core.approvals.pending_for(admin)] == [approval.id]
+
+
+def test_a_group_rule_that_needs_approval_is_handed_on_with_it(core: Core) -> None:
+    admin, _ = _admin(core)
+    person = core.identities.add("person-p", Kind.PERSON)
+    core.permissions.grant(person, by=admin, pattern="core.principal.manage")
+    core.permissions.grant(person, by=admin, pattern="core.grant.manage")
+    group = core.roles.create_group("careful", by=admin)
+    core.permissions.grant_holder(
+        group.holder, by=admin, pattern="core.principal.manage", mode=Mode.APPROVE
+    )
+    core.roles.add_member(group.id, person, by=admin)
+    agent = core.identities.add("agent-a", Kind.AGENT)
+    with pytest.raises(GrantError):
+        core.permissions.grant(agent, by=person, pattern="core.principal.manage")
+    assert not core.permissions.covers_all(person, _with_free(core, admin))
+
+
+def _with_free(core: Core, admin: Principal) -> Principal:
+    other = core.identities.add("agent-f", Kind.AGENT)
+    core.permissions.grant(other, by=admin, pattern="core.principal.manage")
+    return other

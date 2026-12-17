@@ -287,6 +287,7 @@
   "system.error.acknowledge_public": "Confirm first that this changes what the public can reach.",
   "system.error.admin_port": "Routes to the admin ports of Caddy or Docker are not allowed.",
   "system.error.apply_failed": "The change was not applied. The previous routes are back in place.",
+  "system.error.approval_required": "This change waits for approval by a person. Nothing has changed yet.",
   "system.error.busy": "Another change is being applied. Try again in a moment.",
   "system.error.caddy_rejected": "Caddy rejects this configuration. Nothing was applied.",
   "system.error.domain_in_use": "A route still uses this domain.",

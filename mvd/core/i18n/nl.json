@@ -287,6 +287,7 @@
   "system.error.acknowledge_public": "Bevestig eerst dat dit verandert wat publiek bereikbaar is.",
   "system.error.admin_port": "Routes naar de beheerpoorten van Caddy of Docker zijn niet toegestaan.",
   "system.error.apply_failed": "De wijziging is niet toegepast. De vorige routes staan weer.",
+  "system.error.approval_required": "Deze wijziging wacht op goedkeuring door een persoon. Er is nog niets veranderd.",
   "system.error.busy": "Er wordt al een andere wijziging toegepast. Probeer het zo nog eens.",
   "system.error.caddy_rejected": "Caddy wijst deze configuratie af. Er is niets toegepast.",
   "system.error.domain_in_use": "Een route gebruikt dit domein nog.",

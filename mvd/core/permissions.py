@@ -417,7 +417,8 @@ class Permissions:
             if a.risk is not Risk.READ and _covers(pattern, a.name, a.risk)
         }
         modes = []
-        for grant in self.grants(holder):
+        # Group grants count too: a stricter mode that comes with a group binds the holder.
+        for grant in self.effective_grants(holder):
             if not (_scope_covers(grant.scope, scope) or _scope_covers(scope, grant.scope)):
                 continue
             covered = {
