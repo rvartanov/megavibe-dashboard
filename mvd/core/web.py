@@ -270,7 +270,11 @@ def browser_session(request: Request) -> Principal:
         )
     if request.method in UNSAFE_METHODS:
         require_same_origin(request)
-    if live.principal.restriction is not None or not live.fresh():
+    if (
+        live.principal.restriction is not None
+        or live.principal.assignment is not None
+        or not live.fresh()
+    ):
         raise HTTPException(status.HTTP_403_FORBIDDEN, SIGN_IN_AGAIN)
     return live.principal
 
@@ -329,6 +333,8 @@ ACTIONS = (
     Action("core.token.issue", Risk.RISKY, "action.core.token.issue"),
     Action("core.token.revoke", Risk.WRITE, "action.core.token.revoke"),
     Action("core.grant.manage", Risk.RISKY, "action.core.grant.manage"),
+    Action("core.role.read", Risk.READ, "action.core.role.read"),
+    Action("core.role.manage", Risk.RISKY, "action.core.role.manage"),
     Action("core.audit.read", Risk.READ, "action.core.audit.read"),
     # Sign-in, a person's own passkeys and sign-in links are audited directly: they are
     # the authentication itself or a person's own credentials, so no grant stands in front.
@@ -615,7 +621,7 @@ def router(core: Core) -> APIRouter:
                 core,
                 who,
                 "core.principal.manage",
-                lambda: core.identities.add(body.name, body.kind),
+                lambda: core.identities.add(body.name, body.kind, created_by=who.id),
                 scope=f"principal:{body.name}",
             )
         except IdentityError as exc:
@@ -655,6 +661,13 @@ def router(core: Core) -> APIRouter:
     def issue_token(principal_id: str, body: NewToken, who: CallerDep) -> dict[str, str]:
         def run() -> tuple[str, str]:
             target = target_of(principal_id)
+            if who.assignment is not None or who.restriction is not None:
+                # A role token or a narrowed token would mint a token that acts
+                # as the plain principal, with more than the caller has.
+                raise HTTPException(
+                    status.HTTP_403_FORBIDDEN,
+                    "a token acting as a role or with a restriction cannot issue tokens",
+                )
             # A token acts as its principal. Only issue one for yourself, or for an
             # agent that can do nothing you cannot; never for another person.
             if target.id != who.id and (

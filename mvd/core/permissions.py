@@ -16,6 +16,11 @@ Nobody can grant more than they hold: every action a new grant covers must
 already be allowed to the granter at the same or a wider scope, and nobody
 grants to themselves. Only ``bootstrap`` (the first administrator, created by
 ``mvd init``) skips that check.
+
+Roles and groups (ADR 0003) get grants too. Acting as itself, a principal has
+its own grants plus those of its groups and their umbrella groups; acting as a
+role (a token bound to an assignment), it has only that role's grants. Rights
+held through an assignment are used, never granted onward.
 """
 
 from __future__ import annotations
@@ -26,7 +31,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 
 from mvd.core.actions import ActionRegistry, Risk, UnknownActionError, pattern_matches
-from mvd.core.identity import Principal
+from mvd.core.identity import Principal, live_assignment, principal_groups
 from mvd.core.storage import Migration, Schema, Store, utc_now
 
 # Patterns beyond exact names and "prefix.*": every action, and every read action.
@@ -55,6 +60,26 @@ SCHEMA = Schema(
                 "CREATE INDEX grant_by_principal ON grant_entry (principal)",
             ),
         ),
+        Migration(
+            2,
+            "grants to roles and groups",
+            (
+                """CREATE TABLE holder_grant (
+                    id         TEXT PRIMARY KEY,
+                    role       TEXT REFERENCES role(id),
+                    grp        TEXT REFERENCES principal_group(id),
+                    template   TEXT,
+                    pattern    TEXT,
+                    scope      TEXT,
+                    granted_by TEXT NOT NULL,
+                    granted_at TEXT NOT NULL,
+                    CHECK ((role IS NULL) <> (grp IS NULL)),
+                    CHECK ((template IS NULL) <> (pattern IS NULL))
+                ) STRICT""",
+                "CREATE INDEX holder_grant_by_role ON holder_grant (role)",
+                "CREATE INDEX holder_grant_by_group ON holder_grant (grp)",
+            ),
+        ),
     ),
 )
 
@@ -73,6 +98,27 @@ class Grant:
     id: str
     principal: str
     role: str | None
+    pattern: str | None
+    scope: str | None
+
+
+@dataclass(frozen=True)
+class Holder:
+    """A role or a group that holds grants: ``kind`` is ``role`` or ``group``."""
+
+    kind: str
+    id: str
+
+    def __post_init__(self) -> None:
+        if self.kind not in ("role", "group"):
+            raise ValueError(f"unknown holder kind: {self.kind}")
+
+
+@dataclass(frozen=True)
+class HolderGrant:
+    id: str
+    holder: Holder
+    role: str | None  # a role template name, as in Grant
     pattern: str | None
     scope: str | None
 
@@ -157,21 +203,11 @@ class Permissions:
         scope: str | None = None,
         bootstrap: bool = False,
     ) -> Grant:
-        if (role is None) == (pattern is None):
-            raise GrantError("give either a role or an action pattern")
-        if role is not None and role not in self._roles:
-            raise GrantError(f"unknown role template: {role}")
-        if pattern is not None and pattern not in SPECIAL and not self._actions.matching(pattern):
-            raise GrantError(f"pattern matches no action: {pattern}")
-        if scope is not None and not valid_scope(scope):
-            raise GrantError("invalid scope")
+        patterns = self._check_request(role, pattern, scope)
         if not bootstrap:
             if by.id == principal.id:
                 raise GrantError("nobody grants rights to themselves")
-            patterns = self._roles[role].patterns if role is not None else (pattern or "",)
-            for p in patterns:
-                if not self.holds(by, p, scope):
-                    raise GrantError(f"you cannot grant what you do not hold: {p}")
+            self._check_holds(by, patterns, scope)
         grant = Grant("g_" + secrets.token_hex(8), principal.id, role, pattern, scope)
         with self._store.transaction() as conn:
             conn.execute(
@@ -180,6 +216,106 @@ class Permissions:
                 (grant.id, principal.id, role, pattern, scope, by.actor, utc_now()),
             )
         return grant
+
+    def _check_request(
+        self, role: str | None, pattern: str | None, scope: str | None
+    ) -> tuple[str, ...]:
+        if (role is None) == (pattern is None):
+            raise GrantError("give either a role or an action pattern")
+        if role is not None and role not in self._roles:
+            raise GrantError(f"unknown role template: {role}")
+        if pattern is not None and pattern not in SPECIAL and not self._actions.matching(pattern):
+            raise GrantError(f"pattern matches no action: {pattern}")
+        if scope is not None and not valid_scope(scope):
+            raise GrantError("invalid scope")
+        return self._roles[role].patterns if role is not None else (pattern or "",)
+
+    def _check_holds(self, by: Principal, patterns: Iterable[str], scope: str | None) -> None:
+        for p in patterns:
+            if not self.holds(by, p, scope):
+                raise GrantError(f"you cannot grant what you do not hold: {p}")
+
+    def grant_holder(
+        self,
+        holder: Holder,
+        *,
+        by: Principal,
+        role: str | None = None,
+        pattern: str | None = None,
+        scope: str | None = None,
+    ) -> HolderGrant:
+        """Give a role or a group a role template or an action pattern.
+
+        The granter must hold it at the same or a wider scope, and may not fill
+        the role or be in the group: nobody widens a role or group they are part of.
+        """
+        patterns = self._check_request(role, pattern, scope)
+        # The checks and the insert share one transaction, so a membership or
+        # grant change in between cannot slip past them.
+        with self._store.unit() as conn:
+            table = "role" if holder.kind == "role" else "principal_group"
+            exists = conn.execute(
+                f"SELECT 1 FROM {table} WHERE id = ?",  # noqa: S608 (fixed table name)
+                (holder.id,),
+            ).fetchone()
+            if exists is None:
+                raise GrantError(f"unknown {holder.kind}")
+            if self.part_of(by, holder):
+                raise GrantError(f"nobody grants rights to a {holder.kind} they are part of")
+            self._check_holds(by, patterns, scope)
+            grant = HolderGrant("hg_" + secrets.token_hex(8), holder, role, pattern, scope)
+            conn.execute(
+                "INSERT INTO holder_grant (id, role, grp, template, pattern, scope, granted_by,"
+                " granted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    grant.id,
+                    holder.id if holder.kind == "role" else None,
+                    holder.id if holder.kind == "group" else None,
+                    role,
+                    pattern,
+                    scope,
+                    by.actor,
+                    utc_now(),
+                ),
+            )
+        return grant
+
+    def revoke_holder(self, grant_id: str) -> bool:
+        with self._store.transaction() as conn:
+            return conn.execute("DELETE FROM holder_grant WHERE id = ?", (grant_id,)).rowcount > 0
+
+    def holder_grants(self, holder: Holder) -> list[HolderGrant]:
+        column = "role" if holder.kind == "role" else "grp"
+        with self._store.reading() as conn:
+            rows = conn.execute(
+                f"SELECT id, template, pattern, scope FROM holder_grant WHERE {column} = ?"  # noqa: S608 (fixed column name)
+                " ORDER BY granted_at, id",
+                (holder.id,),
+            ).fetchall()
+        return [HolderGrant(str(r[0]), holder, r[1], r[2], r[3]) for r in rows]
+
+    def part_of(self, principal: Principal, holder: Holder) -> bool:
+        """Whether ``principal`` fills the role or is in the group (or an umbrella over it).
+
+        Filling a role means an assignment of it that has not been ended, to the
+        principal or to one of its groups (also one past its end or of a disabled
+        role): a role's own members never shape it.
+        """
+        with self._store.reading() as conn:
+            groups = principal_groups(conn, principal.id)
+            if holder.kind == "group":
+                return holder.id in groups
+            marks = ",".join("?" * len(groups))
+            row = conn.execute(
+                "SELECT 1 FROM assignment WHERE role = ? AND ended_at IS NULL"  # noqa: S608 (placeholders only)
+                f" AND (principal = ? OR grp IN ({marks}))",
+                (holder.id, principal.id, *groups),
+            ).fetchone()
+        return row is not None
+
+    def holds_all(self, holder: Principal, grants: Iterable[Grant | HolderGrant]) -> bool:
+        """Whether ``holder`` holds every one of ``grants``, pattern and scope alike."""
+        return all(self.holds(holder, p, g.scope) for g in grants for p in self._patterns(g))
 
     def revoke(self, grant_id: str) -> bool:
         with self._store.transaction() as conn:
@@ -193,24 +329,65 @@ class Permissions:
         grow past what the holder has when new actions are registered later.
         Role templates are defined in code; changing one is a reviewed change.
         """
-        if not holder.active or holder.restriction is not None:
-            # A restricted token acts, it does not delegate.
+        if not holder.active or holder.restriction is not None or holder.assignment is not None:
+            # A restricted token acts, it does not delegate; neither does a role
+            # (ADR 0003 decision 2: rights held through an assignment are never
+            # granted onward).
             return False
+        # Only the holder's own grants count: rights that come with a group are
+        # used by its members, never handed on by them.
+        own = self.grants(holder)
         if not _is_wildcard(pattern):
-            return pattern in self._actions and self.allowed(holder, pattern, scope)
+            try:
+                registered = self._actions.get(pattern)
+            except UnknownActionError:
+                return False
+            return any(
+                _scope_covers(grant.scope, scope)
+                and any(_covers(p, registered.name, registered.risk) for p in self._patterns(grant))
+                for grant in own
+            )
         return any(
             _scope_covers(grant.scope, scope)
             and any(_within(pattern, q) for q in self._patterns(grant))
-            for grant in self.grants(holder)
+            for grant in own
         )
 
     def covers_all(self, holder: Principal, other: Principal) -> bool:
-        """Whether ``holder`` holds every grant of ``other``, pattern and scope alike."""
-        return all(
-            self.holds(holder, p, grant.scope)
-            for grant in self.grants(other)
-            for p in self._patterns(grant)
-        )
+        """Whether ``holder`` holds every grant ``other`` could act with, pattern and scope
+        alike: its own, its groups' and those of every role it fills now."""
+        found = self.effective_grants(other)
+        with self._store.reading() as conn:
+            groups = principal_groups(conn, other.id)
+            marks = ",".join("?" * len(groups))
+            rows = conn.execute(
+                "SELECT id FROM assignment WHERE ended_at IS NULL"  # noqa: S608 (placeholders only)
+                f" AND (principal = ? OR grp IN ({marks}))",
+                (other.id, *groups),
+            ).fetchall()
+            roles = [live for (a,) in rows if (live := live_assignment(conn, str(a), other.id))]
+        for role_id, _ in roles:
+            found.extend(self.holder_grants(Holder("role", role_id)))
+        return self.holds_all(holder, found)
+
+    def effective_grants(self, principal: Principal) -> list[Grant | HolderGrant]:
+        """The grants a principal acts with right now.
+
+        Acting as a role: only that role's grants, while the assignment is live.
+        Acting as itself: its own grants and those of its groups.
+        """
+        if principal.assignment is not None:
+            with self._store.reading() as conn:
+                live = live_assignment(conn, principal.assignment, principal.id)
+            if live is None:
+                return []
+            return list(self.holder_grants(Holder("role", live[0])))
+        found: list[Grant | HolderGrant] = list(self.grants(principal))
+        with self._store.reading() as conn:
+            groups = principal_groups(conn, principal.id)
+        for group in groups:
+            found.extend(self.holder_grants(Holder("group", group)))
+        return found
 
     def grants(self, principal: Principal) -> list[Grant]:
         with self._store.reading() as conn:
@@ -237,14 +414,14 @@ class Permissions:
             and _scope_covers(limit.scope, scope)
         ):
             return False
-        for grant in self.grants(principal):
+        for grant in self.effective_grants(principal):
             if not _scope_covers(grant.scope, scope):
                 continue
             if any(_covers(p, registered.name, registered.risk) for p in self._patterns(grant)):
                 return True
         return False
 
-    def _patterns(self, grant: Grant) -> tuple[str, ...]:
+    def _patterns(self, grant: Grant | HolderGrant) -> tuple[str, ...]:
         if grant.pattern is not None:
             return (grant.pattern,)
         template = self._roles.get(grant.role or "")
@@ -254,7 +431,7 @@ class Permissions:
         """Every action name the principal may do on some object."""
         if not principal.active:
             return []
-        patterns = [p for g in self.grants(principal) for p in self._patterns(g)]
+        patterns = [p for g in self.effective_grants(principal) for p in self._patterns(g)]
         limit = principal.restriction
         return [
             a.name

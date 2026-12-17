@@ -90,6 +90,7 @@ def test_an_allowed_write_is_audited(core: Core, client: TestClient) -> None:
 
 
 RISKY = ({"pattern": "core.token.issue"}, {"pattern": "core.grant.manage"})
+RISKY_NAMES = ("core.token.issue", "core.grant.manage", "core.role.manage")
 
 
 def test_tokens_and_grants_need_an_explicit_risky_grant(core: Core, client: TestClient) -> None:
@@ -244,3 +245,42 @@ def test_a_valid_token_still_works_after_many_bad_ones(core: Core, client: TestC
         client.get("/api/core/me", headers=_auth("mvd_wrong"))
     assert client.get("/api/core/me", headers=_auth("mvd_wrong")).status_code == 429
     assert client.get("/api/core/me", headers=_auth(good)).status_code == 200
+
+
+def test_a_role_token_cannot_mint_a_plain_token(core: Core, client: TestClient) -> None:
+    admin = core.identities.add("admin-r", Kind.PERSON)
+    core.permissions.grant(admin, by=admin, bootstrap=True, role="admin")
+    for name in RISKY_NAMES:
+        core.permissions.grant(admin, by=admin, bootstrap=True, pattern=name)
+    role = core.roles.create_role("director", by=admin)
+    core.permissions.grant_holder(role.holder, by=admin, pattern="core.token.issue")
+    agent = core.identities.add("agent-r", Kind.AGENT)
+    assignment = core.roles.assign(role.id, by=admin, principal=agent)
+    _, token = core.identities.issue_token(agent.id, "role", assignment=assignment.id)
+    url = f"/api/core/principals/{agent.id}/tokens"
+    assert client.post(url, json={"label": "x"}, headers=_auth(token)).status_code == 403
+
+
+def test_a_token_for_an_agent_covers_the_roles_it_fills(core: Core, client: TestClient) -> None:
+    admin = core.identities.add("admin-r", Kind.PERSON)
+    core.permissions.grant(admin, by=admin, bootstrap=True, role="admin")
+    for name in RISKY_NAMES:
+        core.permissions.grant(admin, by=admin, bootstrap=True, pattern=name)
+    role = core.roles.create_role("director", by=admin)
+    core.permissions.grant_holder(role.holder, by=admin, pattern="core.grant.manage")
+    agent = core.identities.add("agent-r", Kind.AGENT)
+    core.roles.assign(role.id, by=admin, principal=agent)
+    issuer = _token(core, "issuer", {"pattern": "core.token.issue"})
+    url = f"/api/core/principals/{agent.id}/tokens"
+    assert client.post(url, json={"label": "x"}, headers=_auth(issuer)).status_code == 403
+
+
+def test_a_new_principal_records_who_made_it(core: Core, client: TestClient) -> None:
+    owner = _token(core, "owner", {"role": "admin"})
+    made = client.post(
+        "/api/core/principals", json={"name": "agent-m", "kind": "agent"}, headers=_auth(owner)
+    )
+    assert made.status_code == 201
+    creator = core.identities.by_name("owner")
+    assert creator is not None
+    assert core.identities.created_by(made.json()["id"]) == creator.id

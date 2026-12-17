@@ -20,6 +20,7 @@ from mvd.core.events import EventBus
 from mvd.core.identity import Identities, Principal
 from mvd.core.passkeys import Origins, Passkeys
 from mvd.core.permissions import Permissions
+from mvd.core.roles import Roles
 from mvd.core.sessions import Sessions
 from mvd.core.storage import Store
 
@@ -45,6 +46,7 @@ class Core:
     events: EventBus
     sessions: Sessions
     passkeys: Passkeys
+    roles: Roles
     domains: Sequence[Domain] = field(default_factory=tuple)
     origins: Origins = field(default_factory=Origins)
 

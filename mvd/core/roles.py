@@ -1,0 +1,436 @@
+"""Roles, groups and assignments (ADR 0003).
+
+- A **role** is a named job in the estate. It holds grants (``Permissions.grant_holder``)
+  but has no credentials and never signs in.
+- A **group** is a set of principals; an **umbrella group** is a set of groups and is
+  never itself a member, so nesting stays one level deep. Groups hold grants too.
+- An **assignment** links one principal or one group to one role, optionally until a
+  stated time, always with all of the role's grants. A token bound to an assignment
+  acts as that role only (``Identities.issue_token(assignment=...)``).
+
+Assigning a role or adding a member counts as granting the role's or group's rights:
+the one who does it must hold every one of those grants as their own (rights that come
+through a group or an assignment never count), may not be the assignee or part of the
+group, and never gives one to a principal they created. Every check runs in the same
+transaction as the change it guards. Delegation rules (ADR 0003 decision 16) that lift
+parts of this come later.
+
+These methods check authority between principals; the web and MCP layers still run
+them through ``Core.perform`` with ``core.role.manage``, which is ``risky``.
+"""
+
+from __future__ import annotations
+
+import secrets
+import sqlite3
+from dataclasses import dataclass
+from datetime import UTC, datetime
+
+from mvd.core.identity import NAME, Identities, Principal, live_assignment, principal_groups
+from mvd.core.permissions import Holder, Permissions
+from mvd.core.storage import Store, utc_now
+
+DESCRIPTION_LENGTH = 500
+
+
+class RoleError(ValueError):
+    """A role, group or assignment request is not acceptable."""
+
+
+@dataclass(frozen=True)
+class Role:
+    id: str
+    name: str
+    description: str
+    active: bool
+
+    @property
+    def holder(self) -> Holder:
+        return Holder("role", self.id)
+
+
+@dataclass(frozen=True)
+class Group:
+    id: str
+    name: str
+    umbrella: bool
+
+    @property
+    def holder(self) -> Holder:
+        return Holder("group", self.id)
+
+
+@dataclass(frozen=True)
+class Assignment:
+    id: str
+    role: str
+    principal: str | None
+    group: str | None
+    ends_at: str | None
+    ended_at: str | None
+
+
+def _role(row: sqlite3.Row | tuple[object, ...]) -> Role:
+    return Role(str(row[0]), str(row[1]), str(row[2]), bool(row[3]))
+
+
+def _group(row: sqlite3.Row | tuple[object, ...]) -> Group:
+    return Group(str(row[0]), str(row[1]), str(row[2]) == "umbrella")
+
+
+def _assignment(row: sqlite3.Row | tuple[object, ...]) -> Assignment:
+    def text(value: object) -> str | None:
+        return None if value is None else str(value)
+
+    return Assignment(
+        str(row[0]), str(row[1]), text(row[2]), text(row[3]), text(row[4]), text(row[5])
+    )
+
+
+_ASSIGNMENT_COLUMNS = "id, role, principal, grp, ends_at, ended_at"
+
+
+class Roles:
+    """Roles, groups and assignments in one store."""
+
+    def __init__(self, store: Store, identities: Identities, permissions: Permissions) -> None:
+        self._store = store
+        self._identities = identities
+        self._permissions = permissions
+
+    # -- roles ------------------------------------------------------------
+
+    def create_role(self, name: str, *, by: Principal, description: str = "") -> Role:
+        _check_name(name)
+        if len(description) > DESCRIPTION_LENGTH:
+            raise RoleError("the description is too long")
+        role = Role("r_" + secrets.token_hex(8), name, description, True)
+        try:
+            with self._store.transaction() as conn:
+                conn.execute(
+                    "INSERT INTO role (id, name, description, created_by, created_at)"
+                    " VALUES (?, ?, ?, ?, ?)",
+                    (role.id, name, description, by.actor, utc_now()),
+                )
+        except sqlite3.IntegrityError:
+            raise RoleError(f"role name already in use: {name!r}") from None
+        return role
+
+    def role(self, role_id: str) -> Role | None:
+        with self._store.reading() as conn:
+            row = conn.execute(
+                "SELECT id, name, description, active FROM role WHERE id = ?", (role_id,)
+            ).fetchone()
+        return _role(row) if row else None
+
+    def role_by_name(self, name: str) -> Role | None:
+        with self._store.reading() as conn:
+            row = conn.execute(
+                "SELECT id, name, description, active FROM role WHERE name = ?", (name,)
+            ).fetchone()
+        return _role(row) if row else None
+
+    def roles(self) -> list[Role]:
+        with self._store.reading() as conn:
+            rows = conn.execute(
+                "SELECT id, name, description, active FROM role ORDER BY name"
+            ).fetchall()
+        return [_role(r) for r in rows]
+
+    def set_role_active(self, role_id: str, active: bool, *, by: Principal) -> None:
+        """Disabling a role stops every entity acting as it, at the next request.
+
+        Enabling it gives its grants back to every assignee, so that is checked like
+        handing the role out: ``by`` holds all its grants and does not fill it.
+        """
+        self._check_authority(by)
+        with self._store.unit() as conn:
+            role = self.role(role_id)
+            if role is None:
+                raise RoleError("unknown role")
+            if active and not role.active:
+                if self._permissions.part_of(by, role.holder):
+                    raise RoleError("nobody hands out a role they fill")
+                self._check_holder(by, role.holder)
+            conn.execute("UPDATE role SET active = ? WHERE id = ?", (int(active), role_id))
+
+    # -- groups -----------------------------------------------------------
+
+    def create_group(self, name: str, *, by: Principal, umbrella: bool = False) -> Group:
+        _check_name(name)
+        group = Group("grp_" + secrets.token_hex(8), name, umbrella)
+        try:
+            with self._store.transaction() as conn:
+                conn.execute(
+                    "INSERT INTO principal_group (id, name, kind, created_by, created_at)"
+                    " VALUES (?, ?, ?, ?, ?)",
+                    (group.id, name, "umbrella" if umbrella else "group", by.actor, utc_now()),
+                )
+        except sqlite3.IntegrityError:
+            raise RoleError(f"group name already in use: {name!r}") from None
+        return group
+
+    def group(self, group_id: str) -> Group | None:
+        with self._store.reading() as conn:
+            row = conn.execute(
+                "SELECT id, name, kind FROM principal_group WHERE id = ?", (group_id,)
+            ).fetchone()
+        return _group(row) if row else None
+
+    def groups(self) -> list[Group]:
+        with self._store.reading() as conn:
+            rows = conn.execute("SELECT id, name, kind FROM principal_group ORDER BY name")
+            return [_group(r) for r in rows]
+
+    def groups_of(self, principal: Principal) -> list[Group]:
+        """The groups a principal is in, with the umbrella groups over them."""
+        with self._store.reading() as conn:
+            ids = principal_groups(conn, principal.id)
+        return [g for g in (self.group(i) for i in ids) if g is not None]
+
+    def members(self, group_id: str) -> list[str]:
+        """Principal ids of a group, or group ids of an umbrella group."""
+        with self._store.reading() as conn:
+            rows = conn.execute(
+                "SELECT principal FROM group_member WHERE grp = ?"
+                " UNION SELECT grp FROM umbrella_member WHERE umbrella = ? ORDER BY 1",
+                (group_id, group_id),
+            ).fetchall()
+        return [str(r[0]) for r in rows]
+
+    def add_member(self, group_id: str, member: Principal, *, by: Principal) -> None:
+        """Add a principal to a group: a grant of the group's rights to the member."""
+        try:
+            with self._store.unit() as conn:
+                group = self._existing_group(group_id)
+                if group.umbrella:
+                    raise RoleError("an umbrella group holds groups, not principals")
+                self._check_giver(by, member)
+                umbrellas = self._umbrellas_over(group.id)
+                if {group.id, *umbrellas} & set(self._groups_of(by)):
+                    raise RoleError("nobody widens a group they are in")
+                self._check_covers(by, [group.id, *umbrellas])
+                conn.execute(
+                    "INSERT INTO group_member (grp, principal, added_by, added_at)"
+                    " VALUES (?, ?, ?, ?)",
+                    (group.id, member.id, by.actor, utc_now()),
+                )
+        except sqlite3.IntegrityError:
+            raise RoleError("already a member, or unknown principal") from None
+
+    def remove_member(self, group_id: str, member_id: str, *, by: Principal) -> bool:
+        self._check_authority(by)
+        with self._store.transaction() as conn:
+            return (
+                conn.execute(
+                    "DELETE FROM group_member WHERE grp = ? AND principal = ?",
+                    (group_id, member_id),
+                ).rowcount
+                > 0
+            )
+
+    def add_to_umbrella(self, umbrella_id: str, group_id: str, *, by: Principal) -> None:
+        """Put a group under an umbrella group: a grant of the umbrella's rights to it."""
+        self._check_authority(by)
+        try:
+            with self._store.unit() as conn:
+                umbrella = self._existing_group(umbrella_id)
+                group = self._existing_group(group_id)
+                if not umbrella.umbrella or group.umbrella:
+                    raise RoleError("an umbrella group holds plain groups only")
+                if group.id in self._groups_of(by) or umbrella.id in self._groups_of(by):
+                    raise RoleError("nobody widens a group they are in")
+                # Every member of the group gets the umbrella's rights and roles.
+                for member_id in self.members(group.id):
+                    found = self._identities.get(member_id)
+                    if found is not None:
+                        self._check_giver(by, found)
+                self._check_covers(by, [umbrella.id])
+                conn.execute(
+                    "INSERT INTO umbrella_member (umbrella, grp, added_by, added_at)"
+                    " VALUES (?, ?, ?, ?)",
+                    (umbrella.id, group.id, by.actor, utc_now()),
+                )
+        except sqlite3.IntegrityError:
+            raise RoleError("the group is already under this umbrella") from None
+
+    def remove_from_umbrella(self, umbrella_id: str, group_id: str, *, by: Principal) -> bool:
+        self._check_authority(by)
+        with self._store.transaction() as conn:
+            return (
+                conn.execute(
+                    "DELETE FROM umbrella_member WHERE umbrella = ? AND grp = ?",
+                    (umbrella_id, group_id),
+                ).rowcount
+                > 0
+            )
+
+    # -- assignments ------------------------------------------------------
+
+    def assign(
+        self,
+        role_id: str,
+        *,
+        by: Principal,
+        principal: Principal | None = None,
+        group_id: str | None = None,
+        ends_at: datetime | None = None,
+    ) -> Assignment:
+        """Give a principal or a group a role, with all of the role's grants."""
+        if (principal is None) == (group_id is None):
+            raise RoleError("assign a role to either a principal or a group")
+        with self._store.unit() as conn:
+            return self._assign(role_id, by, principal, group_id, ends_at, conn)
+
+    def _assign(
+        self,
+        role_id: str,
+        by: Principal,
+        principal: Principal | None,
+        group_id: str | None,
+        ends_at: datetime | None,
+        conn: sqlite3.Connection,
+    ) -> Assignment:
+        role = self.role(role_id)
+        if role is None:
+            raise RoleError("unknown role")
+        if ends_at is not None and (ends_at.tzinfo is None or ends_at <= datetime.now(UTC)):
+            raise RoleError("an assignment ends at a future time with a time zone")
+        if principal is not None:
+            self._check_giver(by, principal)
+        else:
+            group = self._existing_group(group_id or "")
+            self._check_authority(by)
+            if group.id in self._groups_of(by):
+                raise RoleError("nobody assigns a role to a group they are in")
+            # Everyone in the group gets the role: the giver must be able to give it to each.
+            for member in self._principals_under(group):
+                found = self._identities.get(member)
+                if found is not None:
+                    self._check_giver(by, found)
+        if self._permissions.part_of(by, role.holder):
+            raise RoleError("nobody hands out a role they fill")
+        self._check_holder(by, role.holder)
+        assignment = Assignment(
+            "a_" + secrets.token_hex(8),
+            role.id,
+            principal.id if principal is not None else None,
+            group_id,
+            ends_at.astimezone(UTC).isoformat(timespec="seconds") if ends_at else None,
+            None,
+        )
+        conn.execute(
+            "INSERT INTO assignment (id, role, principal, grp, created_by, created_at,"
+            " ends_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (
+                assignment.id,
+                role.id,
+                assignment.principal,
+                assignment.group,
+                by.actor,
+                utc_now(),
+                assignment.ends_at,
+            ),
+        )
+        return assignment
+
+    def end_assignment(self, assignment_id: str, *, by: Principal) -> bool:
+        """End an assignment: every token bound to it stops at its next request."""
+        self._check_authority(by)
+        with self._store.transaction() as conn:
+            return (
+                conn.execute(
+                    "UPDATE assignment SET ended_at = ? WHERE id = ? AND ended_at IS NULL",
+                    (utc_now(), assignment_id),
+                ).rowcount
+                > 0
+            )
+
+    def assignment(self, assignment_id: str) -> Assignment | None:
+        with self._store.reading() as conn:
+            row = conn.execute(
+                f"SELECT {_ASSIGNMENT_COLUMNS} FROM assignment WHERE id = ?",  # noqa: S608 (constant)
+                (assignment_id,),
+            ).fetchone()
+        return _assignment(row) if row else None
+
+    def assignments(self, role_id: str) -> list[Assignment]:
+        with self._store.reading() as conn:
+            rows = conn.execute(
+                f"SELECT {_ASSIGNMENT_COLUMNS} FROM assignment WHERE role = ?"  # noqa: S608 (constant)
+                " ORDER BY created_at, id",
+                (role_id,),
+            ).fetchall()
+        return [_assignment(r) for r in rows]
+
+    def live_roles(self, principal: Principal) -> list[tuple[Assignment, Role]]:
+        """The assignments that give a principal a role right now, with the role."""
+        with self._store.reading() as conn:
+            groups = principal_groups(conn, principal.id)
+            marks = ",".join("?" * len(groups))
+            rows = conn.execute(
+                f"SELECT {_ASSIGNMENT_COLUMNS} FROM assignment WHERE ended_at IS NULL"  # noqa: S608 (placeholders only)
+                f" AND (principal = ? OR grp IN ({marks})) ORDER BY created_at, id",
+                (principal.id, *groups),
+            ).fetchall()
+            live = [_assignment(r) for r in rows if live_assignment(conn, str(r[0]), principal.id)]
+        return [(a, r) for a in live if (r := self.role(a.role)) is not None]
+
+    # -- checks -----------------------------------------------------------
+
+    def _check_authority(self, by: Principal) -> None:
+        if not by.active or by.assignment is not None or by.restriction is not None:
+            # Rights held through a role or a narrowed token are never handed on.
+            raise RoleError("only a principal acting as itself hands out roles and groups")
+
+    def _check_giver(self, by: Principal, receiver: Principal) -> None:
+        self._check_authority(by)
+        if by.id == receiver.id:
+            raise RoleError("nobody gives themselves a role or a group")
+        if self._identities.created_by(receiver.id) == by.id:
+            raise RoleError("nobody gives a role or a group to a principal they created")
+
+    def _check_covers(self, by: Principal, group_ids: list[str]) -> None:
+        """``by`` holds every grant of these groups and of the roles assigned to them."""
+        for group_id in group_ids:
+            self._check_holder(by, Holder("group", group_id))
+            with self._store.reading() as conn:
+                roles = conn.execute(
+                    "SELECT DISTINCT role FROM assignment WHERE grp = ? AND ended_at IS NULL",
+                    (group_id,),
+                ).fetchall()
+            for (role_id,) in roles:
+                if self._permissions.part_of(by, Holder("role", str(role_id))):
+                    raise RoleError("nobody hands out a role they fill")
+                self._check_holder(by, Holder("role", str(role_id)))
+
+    def _check_holder(self, by: Principal, holder: Holder) -> None:
+        if not self._permissions.holds_all(by, self._permissions.holder_grants(holder)):
+            raise RoleError(f"you cannot hand out what you do not hold ({holder.kind})")
+
+    def _existing_group(self, group_id: str) -> Group:
+        group = self.group(group_id)
+        if group is None:
+            raise RoleError("unknown group")
+        return group
+
+    def _groups_of(self, principal: Principal) -> list[str]:
+        with self._store.reading() as conn:
+            return principal_groups(conn, principal.id)
+
+    def _umbrellas_over(self, group_id: str) -> list[str]:
+        with self._store.reading() as conn:
+            rows = conn.execute(
+                "SELECT umbrella FROM umbrella_member WHERE grp = ?", (group_id,)
+            ).fetchall()
+        return [str(r[0]) for r in rows]
+
+    def _principals_under(self, group: Group) -> list[str]:
+        if not group.umbrella:
+            return self.members(group.id)
+        return sorted({p for g in self.members(group.id) for p in self.members(g)})
+
+
+def _check_name(name: str) -> None:
+    if not NAME.fullmatch(name):
+        raise RoleError(f"invalid name: {name!r}")

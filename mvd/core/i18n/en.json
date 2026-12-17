@@ -8,6 +8,8 @@
   "action.core.passkey.remove": "Remove a passkey",
   "action.core.principal.manage": "Add or change people and agents",
   "action.core.principal.read": "See people and agents",
+  "action.core.role.manage": "Manage roles, groups and assignments",
+  "action.core.role.read": "Read roles and groups",
   "action.core.session.link": "Make a sign-in link",
   "action.core.session.start": "Sign in",
   "action.core.token.issue": "Issue tokens",
