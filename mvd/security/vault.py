@@ -31,10 +31,11 @@ import stat
 import struct
 import time
 import unicodedata
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -52,6 +53,14 @@ _MAX_SCOPE_BLOB = 72_000
 _MAX_SCOPE_FOLDERS = 128
 _TOKEN_ID = re.compile(r"[a-f0-9]{32}", re.ASCII)
 _ACCESS = ("read", "write", "read_write")
+ACCESS_NAMES = {
+    "read": "read",
+    "write": "write",
+    "read_write": "read_write",
+    "read-write": "read_write",
+}
+MIN_TTL, MAX_TTL = 1, 720
+AUDIT_CAP = 4096  # as in the Secrets Service
 
 # The exact DDL of the Secrets Service, so a new vault matches an old one.
 _KEY_TABLE_DDL = (
@@ -90,6 +99,10 @@ class VaultNotFound(KeyError):
 
 class DuplicateEntry(ValueError):
     """``create_only`` and the item exists."""
+
+
+class TokenLifetimeError(ValueError):
+    """A token issued for an admin token must live 1 to 720 hours."""
 
 
 def _control(value: str) -> bool:
@@ -390,7 +403,7 @@ class Vault:
 
     def _token_seal(
         self,
-        row: sqlite3.Row,
+        row: Mapping[str, Any] | sqlite3.Row,
         *,
         table: str,
         revoked: int | None,
@@ -514,6 +527,218 @@ class Vault:
             expires_at=None if expires == NEVER_EXPIRES else expires,
             revoked_at=None if row["revoked_at"] is None else int(row["revoked_at"]),
             issuer=None if table == "admin_tokens" else row["issuer"],
+        )
+
+    # -- token changes (the old API's token management and the rollback write-back) --
+
+    def _live_admin(self, conn: sqlite3.Connection, admin_id: str, now: int) -> sqlite3.Row:
+        row = conn.execute("SELECT * FROM admin_tokens WHERE id = ?", (admin_id,)).fetchone()
+        if (
+            row is None
+            or not self._sealed(row, "admin_tokens")
+            or row["revoked_at"] is not None
+            or (row["expires_at"] != NEVER_EXPIRES and row["expires_at"] <= now)
+        ):
+            raise PermissionError("the issuing admin token is not live")
+        found: sqlite3.Row = row
+        return found
+
+    def issue_token(
+        self,
+        scope: object,
+        label: object,
+        access: object,
+        ttl_hours: object,
+        *,
+        issuer: str,
+        policy: bool = False,
+        token_id: str | None = None,
+    ) -> tuple[TokenRow, str]:
+        """Issue an agent token (``scope`` is ``"*"`` or a list of folders) or, with
+        ``policy``, a policy token (``scope`` is ``{"default": .., "folders": {..}}``),
+        written into the Secrets Service tables with a valid seal, exactly as the Secrets
+        Service issued one for an admin token (``issuer``, its id): the same checks in the
+        same order, a lifetime of 1 to 720 hours, never past the issuer's own expiry.
+        Returns the row and the bearer value, which is shown once and never stored."""
+        stored: object
+        if policy:
+            stored = self._policy(scope)
+            access = "read"
+        else:
+            stored = self._agent_scope(scope)
+        check_name(label)
+        if not isinstance(access, str) or access not in ACCESS_NAMES:
+            raise ValueError("invalid token access")
+        if type(ttl_hours) is not int or not MIN_TTL <= ttl_hours <= MAX_TTL:
+            raise TokenLifetimeError("a token lives 1 to 720 hours")
+        access = ACCESS_NAMES[access]
+        token_id = token_id or secrets.token_hex(16)
+        if not _TOKEN_ID.fullmatch(token_id):
+            raise ValueError("invalid token id")
+        bearer = "sas_" + secrets.token_urlsafe(32)
+        digest = hashlib.sha256(bearer.encode("ascii")).digest()
+        key = token_id.encode("ascii")
+        encoded = json.dumps(
+            stored, ensure_ascii=False, separators=(",", ":"), sort_keys=True
+        ).encode("utf-8")
+        sealed_scope = self._blob(b"token-scope", key, encoded)
+        table = "acl_tokens" if policy else "tokens"
+        with self._connection(write=True) as conn:
+            conn.row_factory = sqlite3.Row
+            now = int(self._clock())
+            expires = now + ttl_hours * 3600
+            parent = self._live_admin(conn, issuer, now)
+            if parent["expires_at"] != NEVER_EXPIRES:
+                expires = min(expires, int(parent["expires_at"]))
+            if stored != "*":
+                names: list[str] = list(stored["folders"] if isinstance(stored, dict) else stored)  # type: ignore[arg-type]
+                for name in names:
+                    self._existing(conn, self._folder_index(name))
+            row = {
+                "id": token_id,
+                "bearer_hash": digest,
+                "scope": sealed_scope,
+                "access": access,
+                "created_at": now,
+                "expires_at": expires,
+                "issuer": issuer,
+            }
+            conn.execute(
+                f"INSERT INTO {table} (id, bearer_hash, scope, label, access, created_at,"  # noqa: S608 (fixed table names)
+                " expires_at, auth, issuer) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    token_id,
+                    digest,
+                    sealed_scope,
+                    self._blob(b"token-label", key, str(label).encode("utf-8")),
+                    access,
+                    now,
+                    expires,
+                    self._token_seal(row, table=table, revoked=None),
+                    issuer,
+                ),
+            )
+            created = conn.execute(f"SELECT * FROM {table} WHERE id = ?", (token_id,)).fetchone()  # noqa: S608 (fixed table names)
+            self._audit(conn, "grant.issue", "manager")
+            issued = self._token_row(created, table)
+        return issued, bearer
+
+    def find_token(self, token_id: object) -> TokenRow:
+        """An agent or policy token by id; ``ValueError`` for a bad id, ``VaultNotFound``
+        when no such row exists (admin tokens are not looked up, as for a revoke)."""
+        if not isinstance(token_id, str) or not _TOKEN_ID.fullmatch(token_id):
+            raise ValueError("invalid token id")
+        with self._connection() as conn:
+            conn.row_factory = sqlite3.Row
+            for table in ("tokens", "acl_tokens"):
+                row = conn.execute(f"SELECT * FROM {table} WHERE id = ?", (token_id,)).fetchone()  # noqa: S608 (fixed table names)
+                if row is not None:
+                    if not self._sealed(row, table):
+                        raise VaultError(f"token {token_id} fails its seal")
+                    return self._token_row(row, table)
+        raise VaultNotFound("token")
+
+    def revoke_token(self, token_id: object) -> TokenRow:
+        """Revoke an agent or policy token in the Secrets Service tables, with a fresh
+        seal, as an admin token did there. Revoking a revoked token changes nothing."""
+        if not isinstance(token_id, str) or not _TOKEN_ID.fullmatch(token_id):
+            raise ValueError("invalid token id")
+        with self._connection(write=True) as conn:
+            conn.row_factory = sqlite3.Row
+            now = int(self._clock())
+            for table in ("tokens", "acl_tokens"):
+                row = conn.execute(f"SELECT * FROM {table} WHERE id = ?", (token_id,)).fetchone()  # noqa: S608 (fixed table names)
+                if row is None:
+                    continue
+                if not self._sealed(row, table):
+                    raise VaultError(f"token {token_id} fails its seal")
+                if row["revoked_at"] is None:
+                    conn.execute(
+                        f"UPDATE {table} SET revoked_at = ?, auth = ? WHERE id = ?",  # noqa: S608 (fixed table names)
+                        (now, self._token_seal(row, table=table, revoked=now), token_id),
+                    )
+                self._audit(conn, "grant.revoke", "manager")
+                done = conn.execute(f"SELECT * FROM {table} WHERE id = ?", (token_id,)).fetchone()  # noqa: S608 (fixed table names)
+                return self._token_row(done, table)
+        raise VaultNotFound("token")
+
+    def discard_token(self, token_id: str) -> None:
+        """Take back a token row that was just issued, when the rest of the issue failed
+        and its bearer value was never handed out."""
+        with self._connection(write=True) as conn:
+            for table in ("tokens", "acl_tokens"):
+                conn.execute(f"DELETE FROM {table} WHERE id = ?", (token_id,))  # noqa: S608 (fixed table names)
+
+    def agent_tokens(self) -> list[dict[str, object]]:
+        """The agent and policy tokens in the shape of the Secrets Service's token list."""
+        result: list[dict[str, object]] = []
+        for row in self.token_rows():
+            if row.kind == "admin":
+                continue
+            if row.kind == "policy":
+                folders = [name for name, _ in row.rules]
+                all_folders = row.default is not None
+            else:
+                folders = [] if row.folders is None else list(row.folders)
+                all_folders = row.folders is None
+            data: dict[str, object] = {
+                "id": row.id,
+                "kind": "agent",
+                "folder": "*" if all_folders else ", ".join(folders),
+                "folders": folders,
+                "all_folders": all_folders,
+                "label": row.label,
+                "access": "per_folder" if row.kind == "policy" else row.access,
+                "created_at": row.created_at,
+                "expires_at": row.expires_at,
+                "never_expires": row.expires_at is None,
+                "revoked_at": row.revoked_at,
+                "revoked": row.revoked_at is not None,
+            }
+            if row.kind == "policy":
+                data.update(permissions=dict(row.rules), default_access=row.default)
+            result.append(data)
+        return sorted(result, key=lambda r: (-int(str(r["created_at"])), str(r["id"])))
+
+    @staticmethod
+    def _agent_scope(value: object) -> object:
+        if isinstance(value, str):
+            if value == "*":
+                return "*"
+            value = [value]
+        if not isinstance(value, list) or not 1 <= len(value) <= _MAX_SCOPE_FOLDERS:
+            raise ValueError("select one or more exact folders, or every folder explicitly")
+        return sorted({check_folder(name) for name in value})
+
+    @staticmethod
+    def _policy(value: object) -> dict[str, object]:
+        if not isinstance(value, dict) or set(value) != {"default", "folders"}:
+            raise ValueError("invalid policy")
+        permissions, default = value["folders"], value["default"]
+        if (
+            not isinstance(permissions, dict)
+            or not 1 <= len(permissions) <= _MAX_SCOPE_FOLDERS
+            or default not in (None, *_ACCESS)
+        ):
+            raise ValueError("invalid folder permissions")
+        rules: dict[str, str] = {}
+        for folder, access in permissions.items():
+            name = check_folder(folder)
+            if not isinstance(access, str) or access not in (*_ACCESS, "none"):
+                raise ValueError("invalid folder permission")
+            if access == "none" and default is None:
+                raise ValueError("a deny rule needs a default")
+            rules[name] = access
+        return {"default": default, "folders": rules}
+
+    def _audit(self, conn: sqlite3.Connection, action: str, actor: str) -> None:
+        """The Secrets Service's own capped audit row (time, action, actor), so its log
+        stays whole during the rollback window."""
+        conn.execute("INSERT INTO audit VALUES (?, ?, ?)", (int(self._clock()), action, actor))
+        conn.execute(
+            "DELETE FROM audit WHERE rowid <= (SELECT rowid FROM audit"
+            " ORDER BY rowid DESC LIMIT 1 OFFSET ?)",
+            (AUDIT_CAP,),
         )
 
 

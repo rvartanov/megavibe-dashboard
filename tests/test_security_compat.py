@@ -18,7 +18,7 @@ from mvd.core.context import Core
 from mvd.security import compat
 from mvd.security.importer import run_import
 from mvd.security.service import Settings
-from mvd.security.vault import Vault
+from mvd.security.vault import Vault, bearer_digest
 
 FIXTURES = Path(__file__).parent / "fixtures" / "security"
 KEY = bytes(range(32))
@@ -195,9 +195,190 @@ def test_a_narrow_manager_token_sees_only_folder_names_it_may_read(
     assert listed.json() == {"folders": ["demo", "demo/child"]}
 
 
-def test_token_management_waits_for_its_own_change(client: TestClient) -> None:
-    answer = call(client, "tokens/list", {"x": 1}, "admin")
-    assert (answer.status_code, answer.json()) == (503, {"error": "unavailable"})
+def _bearer(token: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {token}"}
+
+
+def test_an_admin_token_issues_an_agent_token_on_both_sides(
+    core: Core, client: TestClient, vault_dir: Path
+) -> None:
+    body = {"folders": ["demo"], "label": "new agent", "access": "read", "ttl_hours": 2}
+    made = call(client, "tokens/create", body, "admin")
+    assert made.status_code == 201
+    new_id, bearer = made.json()["id"], made.json()["token"]
+    assert set(made.json()) == {"id", "token"}
+    assert bearer.startswith("sas_")
+    read = client.post(
+        "/api/v1/get", json={"folder": "demo", "name": "example-service"}, headers=_bearer(bearer)
+    )
+    assert read.json() == {"value": "synthetic-value-1"}
+    other = client.post(
+        "/api/v1/get", json={"folder": "infra", "name": "x"}, headers=_bearer(bearer)
+    )
+    assert other.json() == {"error": "denied"}
+    # The Secrets Service tables hold it too, sealed, issued by the admin token.
+    rows = {r.id: r for r in Vault(vault_dir, KEY).token_rows()}
+    assert rows[new_id].issuer == TOKENS["admin"]["id"]
+    assert rows[new_id].folders == ("demo",)
+    assert rows[new_id].access == "read"
+    assert rows[new_id].expires_at is not None
+    assert rows[new_id].digest == bearer_digest(bearer)
+    listed = call(client, "tokens/list", {}, "admin").json()["tokens"]
+    mine = next(t for t in listed if t["id"] == new_id)
+    assert (mine["label"], mine["folder"], mine["revoked"]) == ("new agent", "demo", False)
+    assert all(t["kind"] == "agent" for t in listed)  # admin tokens are never listed
+    assert any(
+        e.action == "security.token.manage" and "token create" in e.target
+        for e in core.audit.entries()
+    )
+    # Revoked on both sides: the bearer stops working and the row carries a fresh seal.
+    gone = call(client, "tokens/revoke", {"id": new_id}, "admin")
+    assert (gone.status_code, gone.json()) == (200, {"revoked": True})
+    again = client.post(
+        "/api/v1/get", json={"folder": "demo", "name": "example-service"}, headers=_bearer(bearer)
+    )
+    assert again.json() == {"error": "denied"}
+    rows = {r.id: r for r in Vault(vault_dir, KEY).token_rows()}
+    assert rows[new_id].revoked_at is not None
+    twice = call(client, "tokens/revoke", {"id": new_id}, "admin")
+    assert twice.json() == {"revoked": True}
+
+
+def test_revoking_an_imported_token_ends_it_in_core(client: TestClient, vault_dir: Path) -> None:
+    body = {"folder": "demo", "name": "example-service"}
+    assert call(client, "get", body, "read_demo").status_code == 200
+    gone = call(client, "tokens/revoke", {"id": TOKENS["read_demo"]["id"]}, "admin")
+    assert gone.json() == {"revoked": True}
+    assert call(client, "get", body, "read_demo").json() == {"error": "denied"}
+    rows = {r.id: r for r in Vault(vault_dir, KEY).token_rows()}
+    assert rows[TOKENS["read_demo"]["id"]].revoked_at is not None
+
+
+def test_a_policy_token_is_issued_with_its_rules(client: TestClient) -> None:
+    body = {
+        "permissions": {"infra": "read_write", "private": "none"},
+        "default_access": "read",
+        "label": "policy agent",
+        "ttl_hours": 1,
+        "confirm_all": True,
+    }
+    made = call(client, "tokens/create", body, "admin")
+    assert made.status_code == 201
+    headers = _bearer(made.json()["token"])
+    demo = client.post(
+        "/api/v1/get", json={"folder": "demo", "name": "example-service"}, headers=headers
+    )
+    assert demo.json() == {"value": "synthetic-value-1"}
+    private = client.post("/api/v1/get", json={"folder": "private", "name": "x"}, headers=headers)
+    assert private.json() == {"error": "denied"}
+    put = client.post(
+        "/api/v1/put", json={"folder": "infra", "name": "n", "value": "v"}, headers=headers
+    )
+    assert put.json() == {"saved": True}
+    listed = call(client, "tokens/list", {}, "admin").json()["tokens"]
+    mine = next(t for t in listed if t["id"] == made.json()["id"])
+    assert mine["access"] == "per_folder"
+    assert mine["default_access"] == "read"
+    assert mine["permissions"] == {"infra": "read_write", "private": "none"}
+
+
+@pytest.mark.parametrize(
+    ("body", "answer"),
+    [
+        (
+            {"folders": ["demo"], "label": "x", "access": "read"},
+            "ttl_hours_must_be_integer_1_to_720",
+        ),
+        (
+            {"folders": ["demo"], "label": "x", "access": "read", "ttl_hours": 0},
+            "ttl_hours_must_be_integer_1_to_720",
+        ),
+        (
+            {"folders": ["demo"], "label": "x", "access": "read", "ttl_hours": True},
+            "ttl_hours_must_be_integer_1_to_720",
+        ),
+        (
+            {"folders": ["demo"], "label": "x", "access": "read", "ttl_hours": 721},
+            "ttl_hours_must_be_integer_1_to_720",
+        ),
+        ({"folders": "*", "label": "x", "access": "read", "ttl_hours": 1}, "invalid_request"),
+        ({"folders": ["demo"], "label": "x", "access": "all", "ttl_hours": 1}, "invalid_request"),
+        ({"folders": ["demo"], "label": " x", "access": "read", "ttl_hours": 1}, "invalid_request"),
+        ({"folders": ["../x"], "label": "x", "access": "read", "ttl_hours": 1}, "invalid_request"),
+        ({"folders": ["nowhere"], "label": "x", "access": "read", "ttl_hours": 1}, "not_found"),
+        (
+            {"permissions": {"demo": "none"}, "default_access": None, "label": "x", "ttl_hours": 1},
+            "invalid_request",
+        ),
+        (
+            {
+                "permissions": {"demo": "read"},
+                "default_access": "read",
+                "label": "x",
+                "ttl_hours": 1,
+            },
+            "invalid_request",
+        ),
+        ({"label": "x", "ttl_hours": 1}, "invalid_request"),
+    ],
+)
+def test_token_requests_are_checked_as_there(
+    client: TestClient, vault_dir: Path, body: dict[str, Any], answer: str
+) -> None:
+    before = len(Vault(vault_dir, KEY).token_rows())
+    refused = call(client, "tokens/create", body, "admin")
+    assert refused.json() == {"error": answer}
+    assert len(Vault(vault_dir, KEY).token_rows()) == before
+
+
+def test_only_a_manager_handles_tokens(core: Core, client: TestClient) -> None:
+    from mvd.core.identity import Kind
+
+    for path, body in (("tokens/list", {}), ("tokens/revoke", {"id": "0" * 32})):
+        assert call(client, path, body, "read_demo").json() == {"error": "denied"}
+        assert call(client, path, body, "admin2").json() == {"error": "denied"}
+    assert call(client, "tokens/list", {"x": 1}, "admin").json() == {"error": "invalid_request"}
+    missing = call(client, "tokens/revoke", {"id": "0" * 32}, "admin")
+    assert (missing.status_code, missing.json()) == (404, {"error": "not_found"})
+    bad = call(client, "tokens/revoke", {"id": "nope"}, "admin")
+    assert bad.json() == {"error": "invalid_request"}
+    admin_row = call(client, "tokens/revoke", {"id": TOKENS["admin"]["id"]}, "admin")
+    assert admin_row.json() == {"error": "not_found"}  # admin tokens are not revoked here
+    # An MVD manager lists, but only an imported admin token can be named as an issuer.
+    who = core.identities.add("native-manager", Kind.AGENT)
+    boss = core.identities.add("native-manager-boss", Kind.PERSON)
+    core.permissions.grant(who, by=boss, pattern="security.token.manage", bootstrap=True)
+    headers = _bearer(core.identities.issue_token(who.id, "t")[1])
+    assert client.post("/api/v1/tokens/list", json={}, headers=headers).status_code == 200
+    wanted: dict[str, Any] = {"folders": ["demo"], "label": "x", "access": "read", "ttl_hours": 1}
+    made = client.post("/api/v1/tokens/create", json=wanted, headers=headers)
+    assert made.json() == {"error": "denied"}
+
+
+def test_a_failure_in_core_takes_the_new_row_back(
+    core: Core, client: TestClient, vault_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sqlite3
+
+    def broken(*_: object, **__: object) -> None:
+        raise sqlite3.OperationalError("disk")
+
+    before = len(Vault(vault_dir, KEY).token_rows())
+    monkeypatch.setattr(core.permissions, "grant", broken)
+    body = {"folders": ["demo"], "label": "x", "access": "read", "ttl_hours": 1}
+    failed = call(client, "tokens/create", body, "admin")
+    assert (failed.status_code, failed.json()) == (503, {"error": "unavailable"})
+    assert len(Vault(vault_dir, KEY).token_rows()) == before
+    assert core.identities.by_name("vault-" + "0" * 8) is None
+
+
+def test_a_token_never_outlives_its_issuer(vault_dir: Path) -> None:
+    vault = Vault(vault_dir, KEY)
+    with pytest.raises(PermissionError):
+        vault.issue_token(["demo"], "x", "read", 1, issuer=TOKENS["admin2"]["id"])
+    row, _ = vault.issue_token(["demo"], "x", "read", 720, issuer=TOKENS["admin"]["id"])
+    assert row.expires_at is not None
+    assert row.expires_at - row.created_at == 720 * 3600
 
 
 def test_the_address_is_the_loopback_with_a_port() -> None:
@@ -231,3 +412,28 @@ def test_serve_stops_when_the_old_port_is_still_held(
         assert "could not start" in capsys.readouterr().err
     finally:
         held.close()
+
+
+def test_a_failing_audit_leaves_both_sides_unchanged(
+    core: Core, client: TestClient, vault_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sqlite3
+
+    real = core.audit.append
+
+    def append(actor: str, action: str, *rest: Any, **kw: Any) -> Any:
+        if action == "security.token.manage":
+            raise sqlite3.OperationalError("disk")
+        return real(actor, action, *rest, **kw)
+
+    before = {r.id: r.revoked_at for r in Vault(vault_dir, KEY).token_rows()}
+    monkeypatch.setattr(core.audit, "append", append)
+    body = {"folders": ["demo"], "label": "x", "access": "read", "ttl_hours": 1}
+    assert call(client, "tokens/create", body, "admin").json() == {"error": "unavailable"}
+    revoke = {"id": TOKENS["read_demo"]["id"]}
+    assert call(client, "tokens/revoke", revoke, "admin").json() == {"error": "unavailable"}
+    after = {r.id: r.revoked_at for r in Vault(vault_dir, KEY).token_rows()}
+    assert after == before
+    monkeypatch.setattr(core.audit, "append", real)
+    read = call(client, "get", {"folder": "demo", "name": "example-service"}, "read_demo")
+    assert read.status_code == 200

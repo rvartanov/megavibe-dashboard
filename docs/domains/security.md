@@ -94,5 +94,24 @@ headers and no `Origin`, and reads bodies as strictly as before. `get`, `put`, `
 each request runs as the principal the token became, through core permissions, and value
 reads and writes are audited. An agent token makes a subfolder where it may write the parent;
 an admin token makes any folder; any other MVD token needs `security.folder.create` on the
-parent, as in `/api/security`. Token management (`tokens/list|create|revoke`) answers
-`503 unavailable` until it arrives together with the rollback write-back.
+parent, as in `/api/security`.
+
+Token management (`tokens/list|create|revoke`) answers as it did for an admin token, with the
+same checks and errors (a lifetime of 1 to 720 hours, never past the issuing admin token's own
+expiry). It needs `security.token.manage` on every folder; issuing also needs an admin token
+from the import, because the new token names it as its issuer. Each change is made on both
+sides, so the Secrets Service could take over again during the rollback window (gate point 7
+of the migration plan):
+
+- **issue**: a sealed row in the Secrets Service token tables first, then the principal
+  (`vault-<id>`), its token and its grants in core, exactly as the import makes them. When
+  anything in core fails (the change, its audit entry or the commit), the new row is taken
+  back; its value was never handed out.
+- **revoke**: the id is checked against the Secrets Service tables, then the core token is
+  revoked and committed with its audit entry, then the row gets its revocation and a fresh
+  seal. If that last step fails, the token is already dead in MVD and the caller gets
+  `unavailable`; revoking it again finishes the row. Revoking an imported token ends it in
+  both places. Admin tokens are not revoked here, as before.
+- **list**: the agent and policy tokens from the Secrets Service tables, in its shape.
+
+During the window, change vault tokens through this API, so both sides stay the same.
