@@ -43,7 +43,8 @@ Under `/api/security`, JSON:
 - `GET /folders/<folder>/items`: the item names in a folder.
 - `POST /folders` `{"name"}`: create a folder (201).
 - `POST /secrets/read` `{"folder","name"}`: `{"value"}`.
-- `PUT /secrets` `{"folder","name","value","create_only"?}`: `{"saved":true}`; 409 when
+- `PUT /secrets` `{"folder","name","secret","create_only"?}` (named `secret` so an approval
+  or proposal for a write never shows the value): `{"saved":true}`; 409 when
   `create_only` and the item exists.
 - `GET /search?q=`: folder and item names that hold `q`, case-insensitive, in folders the
   caller may list. Values are never searched.

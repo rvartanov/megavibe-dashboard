@@ -160,12 +160,12 @@ def test_writing_and_creating(core: Core, client: TestClient, vault_dir: Path) -
         {"pattern": "security.folder.create", "scope": "vault:demo"},
     )
     put = client.put(
-        "/api/security/secrets", json={"folder": "demo", "name": "new", "value": "v"}, headers=auth
+        "/api/security/secrets", json={"folder": "demo", "name": "new", "secret": "v"}, headers=auth
     )
     assert put.json() == {"saved": True}
     again = client.put(
         "/api/security/secrets",
-        json={"folder": "demo", "name": "new", "value": "w", "create_only": True},
+        json={"folder": "demo", "name": "new", "secret": "w", "create_only": True},
         headers=auth,
     )
     assert again.status_code == 409
@@ -179,13 +179,38 @@ def test_writing_and_creating(core: Core, client: TestClient, vault_dir: Path) -
         == 403
     )
     outside = client.put(
-        "/api/security/secrets", json={"folder": "infra", "name": "x", "value": "v"}, headers=auth
+        "/api/security/secrets", json={"folder": "infra", "name": "x", "secret": "v"}, headers=auth
     )
     assert outside.status_code == 403
     assert (
         client.post("/api/security/folders", json={"name": "a/../b"}, headers=auth).status_code
         == 400
     )
+
+
+def test_a_write_waiting_for_approval_never_stores_the_value(
+    core: Core, client: TestClient, vault_dir: Path
+) -> None:
+    plain = "synthetic-plain-value-7f3a"
+    auth = agent(
+        core,
+        "careful-writer",
+        {"pattern": "security.secret.write", "scope": "vault:demo", "mode": "approve"},
+    )
+    body = {"folder": "demo", "name": "pending", "secret": plain}
+    waiting = client.put("/api/security/secrets", json=body, headers=auth)
+    assert waiting.status_code in (202, 403, 409)
+    with core.store.reading() as conn:
+        summaries = [str(r[0]) for r in conn.execute("SELECT summary FROM approval")]
+    assert summaries
+    assert all(plain not in text for text in summaries)
+    proposed = client.put("/api/security/secrets", json=body, headers={**auth, "MVD-Propose": "1"})
+    assert proposed.status_code < 500
+    core.store.close()
+    for path in core.store.path.parent.glob(core.store.path.name + "*"):
+        assert plain.encode() not in path.read_bytes()
+    with pytest.raises(KeyError):
+        Vault(vault_dir, KEY).get("demo", "pending")
 
 
 def test_names_are_listed_only_where_allowed(core: Core, client: TestClient) -> None:

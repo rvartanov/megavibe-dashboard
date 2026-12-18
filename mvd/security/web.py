@@ -44,7 +44,9 @@ class ItemRef(BaseModel):
 
 
 class NewValue(ItemRef):
-    value: str = Field(max_length=MAX_VALUE)
+    # Named ``secret`` so an approval or proposal filed for this request masks it
+    # (core masks secret-like keys in what the approver reads; the digest keeps it whole).
+    secret: str = Field(max_length=MAX_VALUE)
     create_only: bool = False
 
 
@@ -184,7 +186,7 @@ def router(core: Core, settings: Settings | None = None) -> APIRouter:
                 lambda: (
                     service()
                     .vault()
-                    .put(body.folder, body.name, body.value, create_only=body.create_only)
+                    .put(body.folder, body.name, body.secret, create_only=body.create_only)
                 ),
                 scope,
                 detail="create" if body.create_only else "write",
