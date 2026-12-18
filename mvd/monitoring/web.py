@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from typing import Annotated, Any, Literal
 
@@ -12,6 +12,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
 
 from mvd.core.context import Core
+from mvd.core.identity import Principal
+from mvd.core.tools import Tool, ToolError
 from mvd.core.web import CallerDep, bad_request, perform
 from mvd.monitoring import actions
 from mvd.monitoring.model import MAX_BODY_BYTES, ObservationError
@@ -211,3 +213,84 @@ def router(core: Core, settings: Settings | None = None) -> APIRouter:
         return closed.to_json()
 
     return api
+
+
+def tools(core: Core, settings: Settings | None = None) -> list[Tool]:
+    """The monitoring tools on the MCP server: the same service and checks as the routes."""
+
+    def service() -> Service:
+        return Service(core, settings)
+
+    def status_read(who: Principal, _: Mapping[str, Any]) -> dict[str, Any]:
+        with _errors():
+            return perform(core, who, actions.STATUS_READ, service().status)
+
+    def incidents_read(who: Principal, args: Mapping[str, Any]) -> list[dict[str, Any]]:
+        state = args.get("state", "open")
+        limit = args.get("limit", 50)
+        if state not in ("open", "closed", "all"):
+            raise ToolError("state is open, closed or all")
+        if not isinstance(limit, int) or not 1 <= limit <= 500:
+            raise ToolError("limit is a whole number from 1 to 500")
+        with _errors():
+            return perform(
+                core, who, actions.INCIDENT_READ, lambda: service().incidents(state, limit)
+            )
+
+    def incident_close(who: Principal, args: Mapping[str, Any]) -> dict[str, Any]:
+        incident_id = args.get("incident")
+        reason = args.get("reason")
+        if not isinstance(incident_id, int) or isinstance(incident_id, bool):
+            raise ToolError("incident is the incident's number")
+        if not isinstance(reason, str) or not 1 <= len(reason) <= 500:
+            raise ToolError("reason is a text of 1 to 500 characters")
+        svc = service()
+        with _errors():
+            closed = perform(
+                core,
+                who,
+                actions.INCIDENT_CLOSE,
+                lambda: svc.close_incident(incident_id, reason, who.actor),
+                detail=f"incident={incident_id}",
+            )
+        svc.incident_closed(closed, who.actor, "manual")
+        return closed.to_json()
+
+    return [
+        Tool(
+            "monitoring_status",
+            "The current state of every check: ok, warning or down, with the reason.",
+            status_read,
+            action=actions.STATUS_READ,
+        ),
+        Tool(
+            "monitoring_incidents",
+            "Incidents, open ones first by default.",
+            incidents_read,
+            action=actions.INCIDENT_READ,
+            schema={
+                "type": "object",
+                "properties": {
+                    "state": {"type": "string", "enum": ["open", "closed", "all"]},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 500},
+                },
+                "additionalProperties": False,
+            },
+        ),
+        Tool(
+            "monitoring_incident_close",
+            "Close an open incident, with the reason.",
+            incident_close,
+            action=actions.INCIDENT_CLOSE,
+            read_only=False,
+            schema={
+                "type": "object",
+                "properties": {
+                    "incident": {"type": "integer"},
+                    "reason": {"type": "string", "minLength": 1, "maxLength": 500},
+                },
+                "required": ["incident", "reason"],
+                "additionalProperties": False,
+            },
+        ),
+    ]

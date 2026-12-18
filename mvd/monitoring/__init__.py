@@ -12,6 +12,7 @@ from fastapi import APIRouter
 
 from mvd.core.context import Core
 from mvd.core.domain import Domain, Health, NavItem
+from mvd.core.tools import Tool
 from mvd.monitoring import web
 from mvd.monitoring.actions import ACTIONS, ROLES, STATUS_READ
 from mvd.monitoring.model import ObservationError
@@ -64,6 +65,9 @@ def domain(settings: Settings | None = None) -> Domain:
     def health(core: Core) -> Health:
         return Service(core, settings).health()
 
+    def tools(core: Core) -> list[Tool]:
+        return web.tools(core, settings)
+
     return Domain(
         name="monitoring",
         label="domain.monitoring",
@@ -74,6 +78,7 @@ def domain(settings: Settings | None = None) -> Domain:
         nav=(NavItem("/monitoring", "domain.monitoring", "activity", STATUS_READ),),
         router=router,
         health=health,
+        tools=tools,
         order=50,
     )
 

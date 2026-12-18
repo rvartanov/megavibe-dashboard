@@ -20,6 +20,7 @@ from fastapi import APIRouter
 from mvd.core.actions import Action
 from mvd.core.permissions import RoleTemplate
 from mvd.core.storage import Schema
+from mvd.core.tools import Tool
 
 if TYPE_CHECKING:
     from mvd.core.context import Core
@@ -65,5 +66,7 @@ class Domain:
     nav: Sequence[NavItem] = ()
     router: Callable[[Core], APIRouter] | None = None
     health: Callable[[Core], Health] | None = None
+    # The tools this domain offers on the MCP server at ``/mcp``.
+    tools: Callable[[Core], Sequence[Tool]] | None = None
     # Lower numbers come first in the menu.
     order: int = 100

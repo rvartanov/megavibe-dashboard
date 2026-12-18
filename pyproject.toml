@@ -9,6 +9,7 @@ requires-python = ">=3.11"
 # Every dependency is pinned exactly; uv.lock pins the whole tree with hashes.
 dependencies = [
     "fastapi==0.167.0",
+    "mcp==2.3.0",
     "uvicorn==0.56.0",
     "webauthn==3.0.1",
 ]

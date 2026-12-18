@@ -1,0 +1,238 @@
+"""The MCP server at /mcp (ADR 0001 decision 6, ADR 0003 decision 9)."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator, Mapping
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+from mvd.app import build_core, create_app
+from mvd.core.context import Core
+from mvd.core.identity import Kind, Principal
+from mvd.core.mcp import run_tool, tools_of
+from mvd.core.permissions import Mode
+from mvd.core.tools import Tool
+
+MVD = "https://mvd.example.test"
+HEADERS = {
+    "Accept": "application/json, text/event-stream",
+    "Content-Type": "application/json",
+    "MCP-Protocol-Version": "2025-11-25",
+}
+
+
+@pytest.fixture
+def core(tmp_path: Path) -> Iterator[Core]:
+    built = build_core(tmp_path / "data", origins=[MVD])
+    yield built
+    built.store.close()
+
+
+@pytest.fixture
+def client(core: Core) -> Iterator[TestClient]:
+    with TestClient(create_app(core), base_url=MVD) as c:
+        yield c
+
+
+def _admin(core: Core) -> Principal:
+    who = core.identities.add("admin", Kind.PERSON)
+    core.permissions.grant(who, by=who, bootstrap=True, role="admin")
+    for action in ("core.token.issue", "core.grant.manage", "core.role.manage"):
+        core.permissions.grant(who, by=who, bootstrap=True, pattern=action)
+    return who
+
+
+def _agent(core: Core, admin: Principal, *patterns: str) -> tuple[Principal, str]:
+    agent = core.identities.add("agent-a", Kind.AGENT)
+    for pattern in patterns:
+        core.permissions.grant(agent, by=admin, pattern=pattern)
+    return agent, core.identities.issue_token(agent.id, "t")[1]
+
+
+def _rpc(
+    client: TestClient, token: str | None, method: str, params: dict[str, Any] | None = None
+) -> Any:
+    headers = dict(HEADERS)
+    if token is not None:
+        headers["Authorization"] = f"Bearer {token}"
+    body: dict[str, Any] = {"jsonrpc": "2.0", "id": 1, "method": method}
+    if params is not None:
+        body["params"] = params
+    return client.post("/mcp", json=body, headers=headers)
+
+
+def _names(answer: Any) -> set[str]:
+    assert answer.status_code == 200, answer.text
+    return {t["name"] for t in answer.json()["result"]["tools"]}
+
+
+def test_no_token_no_server(core: Core, client: TestClient) -> None:
+    assert _rpc(client, None, "tools/list").status_code == 401
+    assert _rpc(client, "not-a-token", "tools/list").status_code == 401
+    # A browser session cookie is never enough.
+    answer = client.post(
+        "/mcp",
+        json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+        headers={**HEADERS, "Cookie": "mvd_session=x"},
+    )
+    assert answer.status_code == 401
+
+
+def test_the_tool_list_follows_the_grants(core: Core, client: TestClient) -> None:
+    admin = _admin(core)
+    _, token = _agent(core, admin)
+    names = _names(_rpc(client, token, "tools/list"))
+    assert names == {"mvd_whoami", "mvd_my_requests"}
+    core.permissions.grant(
+        core.identities.by_name("agent-a"),  # type: ignore[arg-type]
+        by=admin,
+        pattern="monitoring.status.read",
+    )
+    assert "monitoring_status" in _names(_rpc(client, token, "tools/list"))
+
+
+def test_a_role_token_sees_the_roles_tools_only(core: Core, client: TestClient) -> None:
+    admin = _admin(core)
+    agent, _ = _agent(core, admin, "core.audit.read")
+    role = core.roles.create_role("watcher", by=admin)
+    core.permissions.grant_holder(role.holder, by=admin, pattern="monitoring.status.read")
+    assignment = core.roles.assign(role.id, by=admin, principal=agent)
+    token = core.identities.issue_token(agent.id, "r", assignment=assignment.id)[1]
+    names = _names(_rpc(client, token, "tools/list"))
+    assert "monitoring_status" in names
+    assert "core_audit_read" not in names
+    me = _rpc(client, token, "tools/call", {"name": "mvd_whoami", "arguments": {}}).json()
+    assert me["result"]["structuredContent"]["role"] == "watcher"
+
+
+def test_every_call_is_checked_not_only_the_list(core: Core, client: TestClient) -> None:
+    admin = _admin(core)
+    _, token = _agent(core, admin)
+    answer = _rpc(client, token, "tools/call", {"name": "core_audit_read", "arguments": {}})
+    result = answer.json()["result"]
+    assert result["isError"] is True
+    assert "not allowed" in result["content"][0]["text"]
+    denied = [e for e in core.audit.entries() if e.outcome == "denied"]
+    assert any(e.action == "core.audit.read" and e.actor == "agent:agent-a" for e in denied)
+
+
+def test_a_call_runs_through_perform(core: Core, client: TestClient) -> None:
+    admin = _admin(core)
+    _, token = _agent(core, admin, "core.audit.read")
+    answer = _rpc(
+        client, token, "tools/call", {"name": "core_audit_read", "arguments": {"limit": 3}}
+    )
+    result = answer.json()["result"]
+    assert result.get("isError") is not True
+    assert isinstance(result["structuredContent"]["result"], list)
+
+
+def test_an_unknown_tool_is_a_protocol_error(core: Core, client: TestClient) -> None:
+    admin = _admin(core)
+    _, token = _agent(core, admin)
+    answer = _rpc(client, token, "tools/call", {"name": "nope", "arguments": {}}).json()
+    assert "error" in answer
+
+
+def test_a_foreign_origin_is_refused(core: Core, client: TestClient) -> None:
+    admin = _admin(core)
+    _, token = _agent(core, admin)
+    answer = client.post(
+        "/mcp",
+        json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+        headers={**HEADERS, "Authorization": f"Bearer {token}", "Origin": "https://evil.test"},
+    )
+    assert answer.status_code == 403
+
+
+def test_tool_names_are_unique_and_name_known_actions(core: Core) -> None:
+    tools = tools_of(core)
+    assert {"mvd_whoami", "monitoring_status", "monitoring_incident_close"} <= set(tools)
+    write = tools["monitoring_incident_close"]
+    assert not write.read_only
+
+
+# -- modes over MCP: the reserved arguments ------------------------------------
+
+
+def _make_principal_tool(core: Core) -> Tool:
+    def make(who: Principal, args: Mapping[str, Any]) -> dict[str, str]:
+        def run() -> dict[str, str]:
+            return {"id": core.identities.add(str(args["name"]), Kind.AGENT).id}
+
+        return core.perform(who, "core.principal.manage", run)
+
+    return Tool("make", "test", make, action="core.principal.manage", read_only=False)
+
+
+def test_approve_mode_over_mcp_binds_the_exact_call(core: Core) -> None:
+    admin = _admin(core)
+    agent = core.identities.add("agent-a", Kind.AGENT)
+    core.permissions.grant(agent, by=admin, pattern="core.principal.manage", mode=Mode.APPROVE)
+    tool = _make_principal_tool(core)
+    asked = run_tool(core, agent, tool, {"name": "agent-x"})
+    assert asked.is_error
+    approval = asked.structured_content["approval"]
+    core.approvals.decide(approval, admin, approve=True)
+    other = run_tool(core, agent, tool, {"name": "agent-y", "mvd_approval": approval})
+    assert other.is_error
+    done = run_tool(core, agent, tool, {"name": "agent-x", "mvd_approval": approval})
+    assert not done.is_error
+    assert core.identities.by_name("agent-x") is not None
+
+
+def test_a_proposal_over_mcp_runs_once_approved(core: Core) -> None:
+    admin = _admin(core)
+    role = core.roles.create_role("concierge", by=admin)
+    core.permissions.grant_holder(role.holder, by=admin, pattern="core.principal.manage")
+    concierge_ai = core.identities.add("concierge-ai", Kind.AGENT)
+    assignment = core.roles.assign(role.id, by=admin, principal=concierge_ai)
+    concierge = core.identities.authenticate(
+        core.identities.issue_token(concierge_ai.id, "t", assignment=assignment.id)[1]
+    )
+    assert concierge is not None
+    agent = core.identities.add("agent-a", Kind.AGENT)
+    tool = _make_principal_tool(core)
+    refused = run_tool(core, agent, tool, {"name": "agent-x"})
+    assert refused.is_error
+    assert refused.structured_content is None
+    filed = run_tool(core, agent, tool, {"name": "agent-x", "mvd_propose": True})
+    proposal = filed.structured_content["proposal"]
+    core.proposals.decide(proposal, concierge, "approve")
+    done = run_tool(core, agent, tool, {"name": "agent-x", "mvd_proposal": proposal})
+    assert not done.is_error
+
+
+def test_a_domain_tool_through_the_web_layer_keeps_the_structured_answer(core: Core) -> None:
+    from mvd.core import web
+
+    admin = _admin(core)
+    agent = core.identities.add("agent-a", Kind.AGENT)
+    core.permissions.grant(agent, by=admin, pattern="core.principal.manage", mode=Mode.APPROVE)
+
+    def make(who: Principal, args: Mapping[str, Any]) -> dict[str, str]:
+        made = web.perform(
+            core,
+            who,
+            "core.principal.manage",
+            lambda: core.identities.add(str(args["name"]), Kind.AGENT),
+        )
+        return {"id": made.id}
+
+    tool = Tool("make", "test", make, action="core.principal.manage", read_only=False)
+    asked = run_tool(core, agent, tool, {"name": "agent-x"})
+    assert asked.is_error
+    assert asked.structured_content["status"] == "approval_required"
+    assert asked.structured_content["approval"].startswith("ap_")
+
+
+def test_failed_sign_ins_never_block_a_valid_token(core: Core, client: TestClient) -> None:
+    admin = _admin(core)
+    _, token = _agent(core, admin)
+    for _ in range(40):
+        _rpc(client, "wrong-token", "tools/list")
+    assert _rpc(client, "wrong-token", "tools/list").status_code == 429
+    assert _rpc(client, token, "tools/list").status_code == 200

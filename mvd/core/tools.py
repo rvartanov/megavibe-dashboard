@@ -1,0 +1,42 @@
+"""Tools: what a domain offers over the MCP server (ADR 0001 decision 6, ADR 0003 decision 9).
+
+A tool is a thin entry point onto a registered action, like an API route. Its handler gets
+the authenticated principal and the arguments, and does its work through
+:meth:`Core.perform`, so every call is checked against the grants, audited, and follows the
+grant's mode. The tool list only decides what a caller is shown: a tool appears when the
+caller may do its action on some object. Hiding a tool is never the check itself.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from typing import Any
+
+from mvd.core.identity import Principal
+
+Handler = Callable[[Principal, Mapping[str, Any]], Any]
+
+
+class ToolError(Exception):
+    """A tool call that cannot be done as asked; the message goes back to the caller."""
+
+
+@dataclass(frozen=True)
+class Tool:
+    """One MCP tool. ``action`` is the registered action it does (None: a tool about the
+    caller itself, shown to everyone signed in). ``schema`` is the JSON schema of its
+    arguments; it must be an object schema."""
+
+    name: str
+    description: str
+    handler: Handler
+    action: str | None = None
+    schema: Mapping[str, Any] = field(
+        default_factory=lambda: {"type": "object", "properties": {}, "additionalProperties": False}
+    )
+    read_only: bool = True
+
+    def __post_init__(self) -> None:
+        if self.schema.get("type") != "object":
+            raise ValueError(f"tool {self.name}: the argument schema must be an object")
