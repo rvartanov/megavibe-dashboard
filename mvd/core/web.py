@@ -981,6 +981,10 @@ def router(core: Core) -> APIRouter:
 
     web_roles.routes(api, core)
 
+    from mvd.core import web_oauth  # imports this module; only at router time
+
+    web_oauth.api_routes(api, core)
+
     @api.get("/audit")
     def audit(who: CallerDep, limit: int = 100) -> list[dict[str, Any]]:
         entries = perform(

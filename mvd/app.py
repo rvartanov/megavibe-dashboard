@@ -19,8 +19,9 @@ from fastapi.staticfiles import StaticFiles
 from starlette.routing import Route
 
 from mvd import __version__, ai, communication, concierge, docs, monitoring, security, system, ui
-from mvd.core import audit, identity, passkeys, permissions, sessions
+from mvd.core import audit, identity, oauth, passkeys, permissions, sessions
 from mvd.core import web as core_web
+from mvd.core import web_oauth as core_web_oauth
 from mvd.core.actions import ActionRegistry
 from mvd.core.approvals import Approvals, RequestContext, request_digest, serving
 from mvd.core.audit import AuditChain
@@ -31,6 +32,7 @@ from mvd.core.identity import Identities
 from mvd.core.mcp import PATH as MCP_PATH
 from mvd.core.mcp import URL_PATH as MCP_URL_PATH
 from mvd.core.mcp import McpServer
+from mvd.core.oauth import OAuth
 from mvd.core.passkeys import Origins, Passkeys
 from mvd.core.permissions import Permissions
 from mvd.core.proposals import Proposals
@@ -83,6 +85,7 @@ def build_core(
     origins: Sequence[str] = (),
     monitoring_registry: Path | None = None,
     system_settings: system.Settings | None = None,
+    oauth_fetch: oauth.Fetcher = oauth.fetch_metadata,
 ) -> Core:
     """Open the store and wire the core. ``origins`` are the public https origins that
     passkeys work on; none means passkeys are off and tokens still work.
@@ -100,6 +103,7 @@ def build_core(
         permissions.SCHEMA,
         sessions.SCHEMA,
         passkeys.SCHEMA,
+        oauth.SCHEMA,
     ]
     for domain in domains:
         schemas.extend(domain.schemas)
@@ -124,6 +128,7 @@ def build_core(
         roles=Roles(store, identities, perms),
         approvals=Approvals(store, perms),
         proposals=Proposals(store, perms),
+        oauth=OAuth(store, identities, oauth_fetch),
         domains=tuple(domains),
         origins=allowed,
     )
@@ -273,6 +278,9 @@ def create_app(core: Core) -> FastAPI:
     for domain in core.domains:
         if domain.router is not None:
             app.include_router(domain.router(core), prefix=f"/api/{domain.name}")
+
+    # OAuth for MCP clients (ADR 0003 decision 9a): metadata, authorize, token, register.
+    app.include_router(core_web_oauth.public_router(core))
 
     # One MCP server for every entity (ADR 0001 decision 6); the tools come from the domains.
     app.router.routes.append(Route(MCP_PATH, mcp, methods=["GET", "POST", "DELETE"]))

@@ -1,0 +1,337 @@
+"""OAuth for MCP clients over HTTP (ADR 0003 decisions 9a and 10); the rules are in
+:mod:`mvd.core.oauth`, this module only translates HTTP.
+
+Public endpoints: the protected resource metadata of ``/mcp`` (RFC 9728), the authorization
+server metadata (RFC 8414), ``/oauth/authorize``, ``/oauth/token``, ``/oauth/register`` and
+``/oauth/revoke``. The issuer is the configured public origin the request came in on; without
+a configured origin OAuth is off (404), as passkeys are.
+
+The authorization endpoint keeps the request and sends the browser to the consent page
+(``/#/oauth?request=<id>``). There a person in a fresh browser session picks the role and
+decides, through ``/api/core/oauth/requests/{id}``: the same checks and audit as connecting
+a service with a token (``core.role.manage``).
+"""
+
+from __future__ import annotations
+
+from typing import Any
+from urllib.parse import parse_qs, urlsplit
+
+from fastapi import APIRouter, HTTPException, Request, Response, status
+from fastapi.responses import JSONResponse, RedirectResponse
+from pydantic import BaseModel, Field
+
+from mvd.core.context import Core
+from mvd.core.identity import DEFAULT_TOKEN_DAYS, MAX_TOKEN_DAYS, Principal
+from mvd.core.oauth import (
+    ACCESS_SECONDS,
+    MCP_RESOURCE_PATH,
+    OAuthError,
+    RequestError,
+    canonical_resource,
+    with_query,
+)
+from mvd.core.permissions import GrantError
+from mvd.core.roles import RoleError
+from mvd.core.web import (
+    BrowserDep,
+    audit_failed_auth,
+    bad_request,
+    client_key,
+    guards_of,
+    perform,
+    refuse_if_throttled,
+)
+
+MAX_FORM_BYTES = 16 * 1024
+RESOURCE_METADATA = "/.well-known/oauth-protected-resource"
+SERVER_METADATA = "/.well-known/oauth-authorization-server"
+AUTHORIZE = "/oauth/authorize"
+TOKEN = "/oauth/token"  # noqa: S105 (a path, not a secret)
+REGISTER = "/oauth/register"
+REVOKE = "/oauth/revoke"
+CONSENT = "/#/oauth?request="
+NO_STORE = {"Cache-Control": "no-store", "Pragma": "no-cache"}
+CORS = {
+    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type, Authorization, MCP-Protocol-Version",
+}
+
+
+def issuer_of(core: Core, request: Request) -> str | None:
+    """The configured origin whose host the request was sent to, or None."""
+    host = (request.headers.get("host") or "").lower()
+    for origin in core.origins.all():
+        if urlsplit(origin).netloc.lower() == host:
+            return origin
+    return None
+
+
+def resource_metadata_url(issuer: str) -> str:
+    return issuer + RESOURCE_METADATA + MCP_RESOURCE_PATH
+
+
+def challenge(core: Core, request: Request) -> str:
+    """The ``WWW-Authenticate`` value of a refused MCP request: where to find out how to
+    sign in (RFC 9728 section 5.1), when OAuth is on for this address."""
+    issuer = issuer_of(core, request)
+    return f'Bearer resource_metadata="{resource_metadata_url(issuer)}"' if issuer else "Bearer"
+
+
+def _need_issuer(core: Core, request: Request) -> str:
+    issuer = issuer_of(core, request)
+    if issuer is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "OAuth is not set up for this address")
+    return issuer
+
+
+def _error(exc: OAuthError, status_code: int | None = None) -> JSONResponse:
+    body = {"error": exc.error, "error_description": exc.description}
+    return JSONResponse(body, status_code or exc.status, {**NO_STORE, **CORS})
+
+
+async def _form(request: Request) -> dict[str, str]:
+    """An ``application/x-www-form-urlencoded`` body; a repeated field is refused."""
+    if "application/x-www-form-urlencoded" not in request.headers.get("content-type", ""):
+        raise OAuthError("invalid_request", "send the fields form-encoded")
+    body = await request.body()
+    if len(body) > MAX_FORM_BYTES:
+        raise OAuthError("invalid_request", "the request is too large")
+    fields = parse_qs(body.decode("utf-8", "replace"), keep_blank_values=False)
+    if any(len(values) > 1 for values in fields.values()):
+        raise OAuthError("invalid_request", "a field is repeated")
+    return {key: values[0] for key, values in fields.items()}
+
+
+def public_router(core: Core) -> APIRouter:
+    """The endpoints an OAuth client talks to; mounted at the root of the app."""
+    api = APIRouter()
+
+    def resource_metadata(request: Request) -> JSONResponse:
+        issuer = _need_issuer(core, request)
+        return JSONResponse(
+            {
+                "resource": canonical_resource(issuer),
+                "authorization_servers": [issuer],
+                "bearer_methods_supported": ["header"],
+                "resource_name": "MegaVibe Dashboard",
+            },
+            headers=CORS,
+        )
+
+    api.add_api_route(RESOURCE_METADATA, resource_metadata, methods=["GET"])
+    api.add_api_route(RESOURCE_METADATA + MCP_RESOURCE_PATH, resource_metadata, methods=["GET"])
+
+    @api.get(SERVER_METADATA)
+    def server_metadata(request: Request) -> JSONResponse:
+        issuer = _need_issuer(core, request)
+        return JSONResponse(
+            {
+                "issuer": issuer,
+                "authorization_endpoint": issuer + AUTHORIZE,
+                "token_endpoint": issuer + TOKEN,
+                "registration_endpoint": issuer + REGISTER,
+                "revocation_endpoint": issuer + REVOKE,
+                "response_types_supported": ["code"],
+                "grant_types_supported": ["authorization_code", "refresh_token"],
+                "code_challenge_methods_supported": ["S256"],
+                "token_endpoint_auth_methods_supported": ["none"],
+                "revocation_endpoint_auth_methods_supported": ["none"],
+                "client_id_metadata_document_supported": True,
+                "authorization_response_iss_parameter_supported": True,
+            },
+            headers=CORS,
+        )
+
+    @api.options(RESOURCE_METADATA)
+    @api.options(RESOURCE_METADATA + MCP_RESOURCE_PATH)
+    @api.options(SERVER_METADATA)
+    @api.options(TOKEN)
+    @api.options(REGISTER)
+    @api.options(REVOKE)
+    def preflight() -> Response:
+        return Response(status_code=204, headers=CORS)
+
+    @api.get(AUTHORIZE)
+    def authorize(request: Request) -> Response:
+        issuer = _need_issuer(core, request)
+        query = request.query_params
+        if any(len(query.getlist(key)) > 1 for key in query):
+            return JSONResponse({"detail": "a parameter is repeated"}, 400)
+        state = query.get("state")
+        try:
+            pending = core.oauth.start(
+                issuer=issuer,
+                response_type=query.get("response_type"),
+                client_id=query.get("client_id"),
+                redirect_uri=query.get("redirect_uri"),
+                code_challenge=query.get("code_challenge"),
+                code_challenge_method=query.get("code_challenge_method"),
+                state=state,
+                resource=query.get("resource"),
+            )
+        except RequestError as exc:
+            # Never redirect to an address we cannot trust: say it here instead.
+            return JSONResponse({"detail": str(exc)}, 400)
+        except OAuthError as exc:
+            client = core.oauth.client(query.get("client_id") or "")
+            uri = query.get("redirect_uri") or (client.redirect_uris[0] if client else "")
+            params = {"error": exc.error, "error_description": exc.description, "iss": issuer}
+            if state is not None and len(state) <= 500:
+                params["state"] = state
+            return RedirectResponse(with_query(uri, params), 303)
+        return RedirectResponse(CONSENT + pending.id, 303)
+
+    @api.post(TOKEN)
+    async def token(request: Request) -> JSONResponse:
+        issuer = _need_issuer(core, request)
+        try:
+            refuse_if_throttled(request)
+        except HTTPException:
+            return _error(OAuthError("slow_down", "too many failed attempts; wait a while"), 429)
+        try:
+            form = await _form(request)
+            client_id = form.get("client_id", "")
+            if not client_id:
+                raise OAuthError("invalid_client", "the client id is missing", 401)
+            grant = form.get("grant_type")
+            if grant == "authorization_code":
+                tokens = core.oauth.exchange_code(
+                    client_id=client_id,
+                    code=form.get("code", ""),
+                    redirect_uri=form.get("redirect_uri"),
+                    verifier=form.get("code_verifier", ""),
+                    resource=form.get("resource"),
+                    issuer=issuer,
+                )
+            elif grant == "refresh_token":
+                tokens = core.oauth.refresh(
+                    client_id=client_id,
+                    refresh_token=form.get("refresh_token", ""),
+                    resource=form.get("resource"),
+                    issuer=issuer,
+                )
+            else:
+                raise OAuthError(
+                    "unsupported_grant_type", "use authorization_code or refresh_token"
+                )
+        except OAuthError as exc:
+            if exc.error in ("invalid_grant", "invalid_client"):
+                guards_of(request).failures.add(client_key(request))
+                audit_failed_auth(request, "oauth-token")
+            return _error(exc)
+        return JSONResponse(tokens.to_json(), headers={**NO_STORE, **CORS})
+
+    @api.post(REGISTER)
+    async def register(request: Request) -> JSONResponse:
+        _need_issuer(core, request)
+        try:
+            refuse_if_throttled(request)
+        except HTTPException:
+            return _error(OAuthError("slow_down", "too many failed attempts; wait a while"), 429)
+        body = await request.body()
+        if len(body) > MAX_FORM_BYTES:
+            return _error(OAuthError("invalid_client_metadata", "the request is too large"))
+        try:
+            import json
+
+            client = core.oauth.register(json.loads(body))
+        except ValueError:
+            guards_of(request).failures.add(client_key(request))
+            return _error(OAuthError("invalid_client_metadata", "send the metadata as JSON"))
+        except OAuthError as exc:
+            guards_of(request).failures.add(client_key(request))
+            return _error(exc)
+        return JSONResponse(
+            {
+                "client_id": client.id,
+                "client_name": client.name,
+                "redirect_uris": list(client.redirect_uris),
+                "token_endpoint_auth_method": "none",
+                "grant_types": ["authorization_code", "refresh_token"],
+                "response_types": ["code"],
+            },
+            201,
+            {**NO_STORE, **CORS},
+        )
+
+    @api.post(REVOKE)
+    async def revoke(request: Request) -> Response:
+        _need_issuer(core, request)
+        try:
+            form = await _form(request)
+        except OAuthError as exc:
+            return _error(exc)
+        core.oauth.revoke(form.get("token", ""))
+        return Response(status_code=200, headers={**NO_STORE, **CORS})
+
+    return api
+
+
+class OAuthDecision(BaseModel):
+    approve: bool
+    role: str | None = None
+    name: str | None = Field(default=None, min_length=1, max_length=48)
+    days: int = Field(default=DEFAULT_TOKEN_DAYS, ge=1, le=MAX_TOKEN_DAYS)
+
+
+def api_routes(api: APIRouter, core: Core) -> None:
+    """The consent screen's API under ``/api/core``."""
+    manage = "core.role.manage"
+
+    @api.get("/oauth/requests/{request_id}")
+    def oauth_request(request_id: str, who: BrowserDep) -> dict[str, Any]:
+        def run() -> dict[str, Any]:
+            found = core.oauth.pending(request_id)
+            if found is None:
+                raise HTTPException(status.HTTP_404_NOT_FOUND, "the request is unknown or expired")
+            return {
+                "id": found.id,
+                "client": {
+                    "name": found.client.name,
+                    "host": found.client.host,
+                    "registered": found.client.kind == "registered",
+                },
+                "redirect_host": urlsplit(found.redirect_uri).hostname or "",
+                "access_minutes": ACCESS_SECONDS // 60,
+            }
+
+        return perform(core, who, "core.role.read", run)
+
+    @api.post("/oauth/requests/{request_id}/decision")
+    def oauth_decision(request_id: str, body: OAuthDecision, who: BrowserDep) -> dict[str, str]:
+        if not body.approve:
+            try:
+                redirect = perform(core, who, "core.role.read", lambda: core.oauth.deny(request_id))
+            except OAuthError as exc:
+                raise HTTPException(exc.status, exc.description) from None
+            return {"redirect": redirect}
+        if body.role is None or body.name is None:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "choose a role and a name")
+        role_id, name = body.role, body.name
+
+        def run() -> tuple[Principal, str, str]:
+            entity, assignment, _ = core.roles.connect(
+                role_id, name, by=who, days=body.days, via=None
+            )
+            redirect = core.oauth.approve(
+                request_id, entity=entity, assignment=assignment.id, days=body.days, by=who
+            )
+            return entity, assignment.id, redirect
+
+        try:
+            _, _, redirect = perform(
+                core,
+                who,
+                manage,
+                run,
+                scope=f"role:{role_id}",
+                detail=f"connect name={name} via=oauth days={body.days}",
+                outcome_detail=lambda r: f"principal={r[0].id} assignment={r[1]}",
+            )
+        except (RoleError, GrantError) as exc:
+            raise bad_request(exc) from None
+        except OAuthError as exc:
+            raise HTTPException(exc.status, exc.description) from None
+        return {"redirect": redirect}
