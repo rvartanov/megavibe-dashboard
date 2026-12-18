@@ -260,7 +260,7 @@ async function route() {
     else if (page === "roles") await showRoles({ main, t, i18n, json, icons, loadIcon });
     else if (page === "oauth") await showOAuth({ main, t, i18n, json, icons, loadIcon });
     else if (page === "oidc") await showOidc({ main, t, json, passkey: passkeysSupported() ? signInWithPasskey : null });
-    else if (page === "concierge") await showConcierge({ main, t, json, icons, loadIcon });
+    else if (page === "concierge") await showConcierge({ main, t, json, icons, loadIcon, signin: () => showSignin() });
     else if (page === "security") await showSecurity({ main, t, i18n, json, icons, loadIcon, passkey: passkeysSupported() ? signInWithPasskey : null });
     else showDomain(page);
   } catch (error) {

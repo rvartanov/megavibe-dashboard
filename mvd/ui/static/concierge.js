@@ -76,6 +76,7 @@ async function showList(ctx) {
     <form class="mvd-concierge-new"><label class="ds-field"><span class="ds-label">${esc(t("concierge.page.new"))}</span>
     <textarea class="ds-textarea" name="text" rows="3" maxlength="16000" required></textarea></label>
     <button class="ds-btn ds-btn--primary" type="submit">${esc(t("concierge.send"))}</button></form></section>`;
+  keptDraft(main, ".mvd-concierge-new");
   const status = (text) => { main.querySelector("#concierge-status").textContent = text; };
   main.querySelector(".mvd-concierge-new").addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -87,7 +88,7 @@ async function showList(ctx) {
         location.hash = `#/concierge?thread=${made.thread.id}`;
       });
     } catch (error) {
-      if (error.signin) throw error;
+      if (error.signin) return signInAgain(ctx, text);
       status(errorText(ctx, error));
     }
   });
@@ -102,12 +103,29 @@ async function showList(ctx) {
           await showList(ctx);
           status(t(button.dataset.decide === "approve" ? "concierge.page.approved" : "concierge.page.rejected"));
         } catch (error) {
-          if (error.signin) throw error;
+          if (error.signin) return signInAgain(ctx);
           status(errorText(ctx, error));
         }
       });
     }
   }
+}
+
+const DRAFT = "mvd-concierge-draft";
+
+// A handler runs outside the page's load, so an expired session is handled here: what was
+// typed is kept for this tab and put back in the form after signing in again.
+function signInAgain(ctx, text = "") {
+  if (text) sessionStorage.setItem(DRAFT, text);
+  ctx.signin();
+}
+
+function keptDraft(main, selector) {
+  const text = sessionStorage.getItem(DRAFT);
+  const field = main.querySelector(`${selector} textarea`);
+  if (!text || !field) return;
+  field.value = text;
+  sessionStorage.removeItem(DRAFT);
 }
 
 // One action at a time: while a send or decision is on its way, its form or button is busy and
@@ -145,6 +163,7 @@ async function showThread(ctx, id) {
     <h1>${esc(t("concierge.page.thread_title", { name: thread.principal_name }))}</h1>
     <ol class="mvd-concierge__log mvd-thread" aria-label="${esc(t("concierge.page.messages_label"))}">${messages.map((m) => messageRow(ctx, thread, m)).join("")}</ol>
     ${waiting}<p id="concierge-status" role="status"></p>${form}`;
+  keptDraft(main, ".mvd-concierge-reply");
   const status = (text) => { main.querySelector("#concierge-status").textContent = text; };
   main.querySelector(".mvd-concierge-reply")?.addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -155,7 +174,7 @@ async function showThread(ctx, id) {
       await showThread(ctx, id);
       status(t("concierge.page.sent"));
     } catch (error) {
-      if (error.signin) throw error;
+      if (error.signin) return signInAgain(ctx, text);
       status(errorText(ctx, error));
     }
   });
@@ -164,7 +183,7 @@ async function showThread(ctx, id) {
       await oneAtATime(event.currentTarget, () => json(`${API}/${encodeURIComponent(id)}/close`, { method: "POST" }));
       await showThread(ctx, id);
     } catch (error) {
-      if (error.signin) throw error;
+      if (error.signin) return signInAgain(ctx);
       status(errorText(ctx, error));
     }
   });
