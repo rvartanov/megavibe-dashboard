@@ -356,3 +356,13 @@ def test_the_start_keeps_the_verifier_at_mvd(core: Core, client: TestClient) -> 
     line = _cookie_line(start, BROWSER_COOKIE).lower()
     for part in ("secure", "httponly", "samesite=lax", "path=/"):
         assert part in line
+
+
+def test_a_comma_in_the_address_is_a_plain_character(core: Core, client: TestClient) -> None:
+    _register(client, core)
+    who = _person(core, "person-a", "svc")
+    sid = _passkey_session(core, who.id)
+    cookie, done = _sign_in(client, sid, uri="/api/items?ids=1,2")
+    assert done.headers["location"] == f"https://{HOST}/api/items?ids=1,2"
+    answer = _ask(client, "/api/items?ids=1,2", cookies={FORWARD_COOKIE: cookie}, accept="*/*")
+    assert answer.status_code == 200

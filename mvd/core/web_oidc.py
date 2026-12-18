@@ -290,9 +290,12 @@ def public_router(core: Core) -> APIRouter:
 
     api.add_api_route(USERINFO, userinfo, methods=["GET", "POST"])
 
-    def _one(request: Request, name: str) -> str | None:
+    def _one(request: Request, name: str, *, list_value: bool = True) -> str | None:
+        """The single value of a forwarded header. A comma means a list of values (two
+        proxies, or a client-added header) for a header that may hold one, but is a plain
+        character in a URI."""
         values = request.headers.getlist(name)
-        if len(values) != 1 or "," in values[0]:
+        if len(values) != 1 or (list_value and "," in values[0]):
             return None
         return values[0].strip()
 
@@ -303,7 +306,7 @@ def public_router(core: Core) -> APIRouter:
         issuer = _need_issuer(core, request)
         refused = Response(status_code=403, headers=NO_STORE)
         host = (_one(request, "x-forwarded-host") or "").lower()
-        uri = _one(request, "x-forwarded-uri") or ""
+        uri = _one(request, "x-forwarded-uri", list_value=False) or ""
         method = (_one(request, "x-forwarded-method") or "").upper()
         if (
             _one(request, "x-forwarded-proto") != "https"
