@@ -142,7 +142,7 @@ export async function showSecurity(ctx) {
         retryForm = form;
         retryRow = row;
         // Offer the confirmation right under the item, not only at the top of the page.
-        if (row) row.querySelector(".mvd-route__body").append(confirmBox);
+        if (row?.isConnected) row.querySelector(".mvd-route__body").append(confirmBox);
         confirmBox.hidden = false;
         confirmBox.querySelector("button").focus();
         status("");  // the callout says it, once
@@ -171,13 +171,18 @@ export async function showSecurity(ctx) {
 
   async function loadFolder(details) {
     const body = details.querySelector(".mvd-folder__body");
-    if (body.contains(confirmBox)) dropRetry();
+    // Park the callout right before the rows go, never earlier: a step may have moved it
+    // into a row while the list was loading.
+    const replace = (html) => {
+      if (body.contains(confirmBox)) dropRetry();
+      body.innerHTML = html;
+    };
     try {
       const { items } = await ctx.json(`${API}/folders/${encodePath(details.dataset.folder)}/items`);
-      body.innerHTML = folderBody(ctx, details.dataset.folder, items);
+      replace(folderBody(ctx, details.dataset.folder, items));
     } catch (error) {
       if (error.signin) return location.reload();  // in a handler: the sign-in page
-      body.innerHTML = `<p class="ds-callout ds-callout--danger" role="alert">${esc(errorText(ctx, error))}</p>`;
+      replace(`<p class="ds-callout ds-callout--danger" role="alert">${esc(errorText(ctx, error))}</p>`);
     }
   }
 
@@ -256,7 +261,11 @@ export async function showSecurity(ctx) {
         await ctx.json(`${API}/secrets`, { method: "PUT", body: JSON.stringify(body) });
         form.reset();
         form.hidden = true;
-        hide(row);
+        // The same item can be on the page twice (its folder and a search): none of the
+        // copies keeps showing the old value.
+        for (const copy of root.querySelectorAll(".mvd-item")) {
+          if (copy.dataset.folder === body.folder && copy.dataset.name === body.name) hide(copy);
+        }
         say(row, ctx.t("vault.saved", { name: body.name }));
       }, form, row);
     } else if (form.matches("[data-add]")) {
@@ -279,19 +288,22 @@ export async function showSecurity(ctx) {
     } else if (form.matches(".mvd-vault-search")) {
       const q = form.elements.q.value.trim();
       const found = root.querySelector(".mvd-vault-found");
-      if (found.contains(confirmBox)) dropRetry();
+      const replace = (html) => {
+        if (found.contains(confirmBox)) dropRetry();
+        found.innerHTML = html;
+      };
       try {
         const result = await ctx.json(`${API}/search?q=${encodeURIComponent(q)}`);
         // A found item works like one in its folder (Show, Change); a found folder opens below.
         const folderRows = result.folders.map((f) => `<li class="mvd-route">${quietIcon(ctx, "layout-grid", ctx.t("vault.folder"))}
           <button class="ds-btn" type="button" data-open-folder="${esc(f)}">${esc(ctx.t("vault.search.open_folder", { name: f }))}</button></li>`);
         const itemRows = result.items.map((i) => itemRow(ctx, i.folder, i.name, { withFolder: true }));
-        found.innerHTML = folderRows.length || itemRows.length
+        replace(folderRows.length || itemRows.length
           ? `<ul class="mvd-routes" aria-label="${esc(ctx.t("vault.search.results"))}">${folderRows.join("")}${itemRows.join("")}</ul>${result.truncated ? `<p class="ds-muted">${esc(ctx.t("vault.search.more"))}</p>` : ""}`
-          : `<p class="ds-muted">${esc(ctx.t("vault.search.none"))}</p>`;
+          : `<p class="ds-muted">${esc(ctx.t("vault.search.none"))}</p>`);
       } catch (error) {
         if (error.signin) return location.reload();  // in a handler: the sign-in page
-        found.innerHTML = `<p role="alert">${esc(errorText(ctx, error))}</p>`;
+        replace(`<p role="alert">${esc(errorText(ctx, error))}</p>`);
       }
     }
   });
