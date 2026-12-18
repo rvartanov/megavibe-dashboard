@@ -236,9 +236,8 @@ class Threads:
             " body) VALUES (?, ?, ?, ?, ?, ?, ?)",
             (thread_id, seq, who.id, who.role, int(concierge), now, text),
         )
-        updates = "updated_at = ?" + (", read_upto = ?" if concierge else "")
-        values: tuple[object, ...] = (now, seq, thread_id) if concierge else (now, thread_id)
-        conn.execute(f"UPDATE concierge_thread SET {updates} WHERE id = ?", values)  # noqa: S608 (fixed columns)
+        # A reply leaves the read mark alone: only a read moves it, to what was returned.
+        conn.execute("UPDATE concierge_thread SET updated_at = ? WHERE id = ?", (now, thread_id))
         return Message(int(seq), who.id, who.role, concierge, now, text)
 
     def open(self, who: Principal, text: str) -> tuple[Thread, Message]:
@@ -290,7 +289,7 @@ class Threads:
         )
 
     def reply(self, who: Principal, thread_id: str, text: str) -> Message:
-        """A message by the Concierge; it also marks the thread read up to here."""
+        """A message by the Concierge; it does not move the read mark."""
         check_text(text)
         if not is_concierge(who):
             raise ThreadNotFound(thread_id)

@@ -309,3 +309,16 @@ def test_a_read_only_concierge_finds_the_reader_tool(core: Core) -> None:
     result = run_tool(core, who, tools_of(core)["concierge_read"], {"thread": thread.id})
     assert not result.is_error
     assert result.structured_content["messages"][0]["text"] == "hello"
+
+
+def test_a_reply_keeps_an_unseen_message_unread(core: Core) -> None:
+    admin = _admin(core)
+    asker, _ = _asker(core, admin, "agent-a")
+    concierge, _ = _concierge(core, admin)
+    threads = Threads(core.store, core.audit)
+    thread, _ = threads.open(asker, "one")
+    given = threads.messages(thread.id)
+    threads.mark_read(concierge, thread.id, given[-1].seq)
+    threads.write(asker, thread.id, "two, not yet seen")
+    threads.reply(concierge, thread.id, "answer to one")
+    assert threads.get(thread.id).unread == 1
