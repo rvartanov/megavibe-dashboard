@@ -55,6 +55,15 @@ from a token or a sign-in link does not count. They see at
 most 12 values a minute. Reads and writes of values are audited with the folder, never the
 value.
 
+## The Vault page
+
+`#/security` in the dashboard shows the folders a person may see and, when a folder opens, its
+item names. A value appears only after a tap on Show, in a read-only field with Copy (the exact stored value) and Hide,
+and hides itself after a minute; it is never kept when the page changes. Change and Add an
+item use an explicit Save; values keep their line breaks (a key file, for example). When the passkey sign-in is older than five minutes, the page asks
+for a passkey confirmation in place and then repeats the step. Search looks in names only.
+The page uses the API above and holds no rights of its own.
+
 ## Importing Secrets Service tokens
 
 `mvd security import --data DIR` reads the token rows of the vault in `MVD_VAULT_DIR` (with

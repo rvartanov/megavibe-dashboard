@@ -61,3 +61,11 @@
 .mvd-role h2{display:flex;align-items:center;gap:var(--space-2)}
 .mvd-role__list{list-style:none;padding:0;display:grid;gap:var(--space-2)}
 .mvd-role__list li{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2)}
+/* Vault: folders open in place; a shown value wraps on a phone. Tokens only. */
+.mvd-folders{display:grid;gap:var(--space-2);margin-bottom:var(--space-4)}
+.mvd-folder__body{margin-inline-start:var(--space-4)}
+.mvd-reveal{display:grid;gap:var(--space-2);margin-top:var(--space-2)}
+.mvd-reveal[hidden],.mvd-item [hidden],.mvd-confirm[hidden]{display:none}
+.mvd-reveal__value{font-family:var(--font-mono)}
+.mvd-vault-search{align-items:flex-end;margin-bottom:var(--space-3)}
+.mvd-item__name{display:flex;align-items:center;gap:var(--space-2)}

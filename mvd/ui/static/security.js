@@ -1,0 +1,265 @@
+// The Vault page (security domain): folders and item names, a value shown only after a tap
+// and hidden again, changing or adding a value with an explicit Save, new folders, search.
+// Seeing or changing a value needs a passkey sign-in from the last few minutes; the page
+// offers that confirmation in place and then repeats the step. A shown value is set with
+// .value / textContent only, never kept after the page changes, and hides itself after a
+// minute. Plain ES module, no build step; every text goes through ctx.t and esc().
+import { esc } from "/static/ds/js/nav.js";
+
+const API = "/api/security";
+const HIDE_AFTER_MS = 60_000;
+// Only icons the vendored design system ships; a new one goes into the design system first.
+const ICONS = ["layout-grid", "key-round", "search", "shield"];
+// The server's reason when the passkey sign-in is too old (mvd/security/web.py CONFIRM_AGAIN).
+const CONFIRM_PREFIX = "seeing or changing a value needs a passkey sign-in";
+
+const needsPasskey = (error) =>
+  error?.status === 403 && typeof error.detail === "string" && error.detail.startsWith(CONFIRM_PREFIX);
+
+function errorText(ctx, error) {
+  if (error?.detail?.code === "approval_required") return ctx.t("vault.error.approval_required");
+  if (needsPasskey(error)) return ctx.t("vault.confirm.needed");
+  return ctx.t(
+    {
+      400: "vault.error.invalid",
+      403: "vault.error.forbidden",
+      404: "vault.error.not_found",
+      409: "vault.error.exists",
+      429: "vault.error.too_many",
+      503: "vault.error.unavailable",
+    }[error?.status] || "vault.error.generic",
+  );
+}
+
+const quietIcon = (ctx, name, label) =>
+  `<span class="mvd-state" role="img" aria-label="${esc(label)}" title="${esc(label)}">${ctx.icons.get(name) || ""}</span>`;
+
+const encodePath = (folder) => folder.split("/").map(encodeURIComponent).join("/");
+
+function itemRow(ctx, folder, name) {
+  return `<li class="mvd-route mvd-item" data-folder="${esc(folder)}" data-name="${esc(name)}">
+    <span class="mvd-route__body"><span class="mvd-item__name">${quietIcon(ctx, "key-round", ctx.t("vault.item"))} <strong>${esc(name)}</strong></span>
+      <span class="mvd-reveal" hidden><textarea class="ds-input mvd-reveal__value" readonly rows="2" autocomplete="off" spellcheck="false" aria-label="${esc(ctx.t("vault.value_of", { name }))}"></textarea>
+      <span class="mvd-form-actions"><button class="ds-btn" type="button" data-copy>${esc(ctx.t("vault.copy"))}</button>
+      <button class="ds-btn" type="button" data-hide>${esc(ctx.t("vault.hide"))}</button></span></span>
+      <form class="mvd-route-form" data-change hidden>
+        <label class="ds-field"><span class="ds-label">${esc(ctx.t("vault.new_value"))}</span>
+        <textarea class="ds-input mvd-secret-input" name="secret" required maxlength="65536" rows="3" autocomplete="off" autocapitalize="none" spellcheck="false"></textarea></label>
+        <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(ctx.t("vault.save"))}</button>
+        <button class="ds-btn" type="button" data-cancel>${esc(ctx.t("vault.cancel"))}</button></div></form></span>
+    <span class="mvd-route__actions">
+      <button class="ds-btn" type="button" data-show aria-label="${esc(ctx.t("vault.show_named", { name }))}">${esc(ctx.t("vault.show"))}</button>
+      <button class="ds-btn" type="button" data-edit aria-label="${esc(ctx.t("vault.change_named", { name }))}">${esc(ctx.t("vault.change"))}</button>
+    </span></li>`;
+}
+
+function folderBody(ctx, folder, items) {
+  const list = items.length
+    ? `<ul class="mvd-routes">${items.map((n) => itemRow(ctx, folder, n)).join("")}</ul>`
+    : `<p class="ds-muted">${esc(ctx.t("vault.folder.empty"))}</p>`;
+  return `${list}<details><summary>${esc(ctx.t("vault.add.title"))}</summary>
+    <form class="mvd-route-form" data-add="${esc(folder)}">
+    <label class="ds-field"><span class="ds-label">${esc(ctx.t("vault.add.name"))}</span>
+    <input class="ds-input" name="name" required maxlength="128" autocomplete="off" spellcheck="false"></label>
+    <label class="ds-field"><span class="ds-label">${esc(ctx.t("vault.add.value"))}</span>
+    <textarea class="ds-input mvd-secret-input" name="secret" required maxlength="65536" rows="3" autocomplete="off" autocapitalize="none" spellcheck="false"></textarea></label>
+    <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(ctx.t("vault.save"))}</button></div></form></details>`;
+}
+
+function folderCard(ctx, folder) {
+  return `<li><details class="mvd-folder" data-folder="${esc(folder)}"><summary>${quietIcon(ctx, "layout-grid", ctx.t("vault.folder"))}<strong>${esc(folder)}</strong></summary>
+    <div class="mvd-folder__body" aria-live="polite"></div></details></li>`;
+}
+
+export async function showSecurity(ctx) {
+  await Promise.all(ICONS.map(ctx.loadIcon));
+  let folders;
+  try {
+    folders = (await ctx.json(`${API}/folders`)).folders;
+  } catch (error) {
+    if (error.signin) throw error;
+    ctx.main.innerHTML = `<h1>${esc(ctx.t("vault.title"))}</h1>
+      <p class="ds-callout ds-callout--${error.status === 409 ? "info" : "danger"}" role="alert">${esc(ctx.t(error.status === 409 ? "vault.not_configured" : "vault.error.unavailable"))}</p>`;
+    return;
+  }
+  // Everything lives in one page-local root: a new render or another page replaces it, and its
+  // listeners go with it, so no old handler ever sends a second request.
+  ctx.main.innerHTML = `<div class="mvd-vault"><h1>${esc(ctx.t("vault.title"))}</h1><p>${esc(ctx.t("vault.intro"))}</p>
+    <p id="vault-status" role="status"></p>
+    <div class="ds-callout ds-callout--info mvd-confirm" hidden>${ctx.icons.get("shield") || ""}<div class="ds-callout__body"><p>${esc(ctx.t("vault.confirm.needed"))}</p>
+      <button class="ds-btn ds-btn--primary" type="button" data-confirm>${esc(ctx.t("vault.confirm.button"))}</button></div></div>
+    <form class="mvd-run mvd-vault-search" role="search"><label class="ds-field"><span class="ds-label">${esc(ctx.t("vault.search.label"))}</span>
+      <input class="ds-input" name="q" type="search" required maxlength="128" autocomplete="off"></label>
+      <button class="ds-btn" type="submit">${ctx.icons.get("search") || ""} ${esc(ctx.t("vault.search.submit"))}</button></form>
+    <div class="mvd-vault-found" aria-live="polite"></div>
+    <h2>${esc(ctx.t("vault.folders"))}</h2>
+    ${folders.length ? `<ul class="mvd-tree mvd-folders">${folders.map((f) => folderCard(ctx, f)).join("")}</ul>` : `<p class="ds-muted">${esc(ctx.t("vault.folders.empty"))}</p>`}
+    <details><summary>${esc(ctx.t("vault.folder.new"))}</summary>
+      <form class="mvd-route-form" data-new-folder>
+      <label class="ds-field"><span class="ds-label">${esc(ctx.t("vault.folder.name"))}</span>
+      <input class="ds-input" name="name" required maxlength="128" autocomplete="off" spellcheck="false"><span class="ds-hint">${esc(ctx.t("vault.folder.name_hint"))}</span></label>
+      <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(ctx.t("vault.folder.create"))}</button></div></form></details></div>`;
+  const root = ctx.main.querySelector(".mvd-vault");
+
+  const status = (text) => { document.getElementById("vault-status").textContent = text; };
+  const confirmBox = root.querySelector(".mvd-confirm");
+  // The one step waiting for a passkey confirmation, and the edit form it came from (if any).
+  let retry = null;
+  let retryForm = null;
+  const dropRetry = () => {
+    retry = null;
+    retryForm = null;
+    confirmBox.hidden = true;
+  };
+
+  // Run a value step; when the passkey sign-in is too old, offer it and repeat the step after.
+  async function guarded(step, form = null) {
+    dropRetry();
+    try {
+      await step();
+      confirmBox.hidden = true;
+    } catch (error) {
+      if (error.signin) return location.reload();  // in a handler: the sign-in page
+      if (needsPasskey(error) && ctx.passkey) {
+        retry = step;
+        retryForm = form;
+        confirmBox.hidden = false;
+        confirmBox.querySelector("button").focus();
+        status("");  // the callout says it, once
+        return;
+      }
+      status(errorText(ctx, error));
+    }
+  }
+
+  confirmBox.querySelector("[data-confirm]").addEventListener("click", async () => {
+    try {
+      await ctx.passkey();
+    } catch {
+      status(ctx.t("vault.confirm.failed"));
+      return;
+    }
+    confirmBox.hidden = true;
+    status(ctx.t("vault.confirm.done"));
+    const step = retry;
+    const form = retryForm;
+    dropRetry();
+    // Never repeat a write whose form was closed or emptied since.
+    if (step && (!form || (form.isConnected && !form.hidden))) await guarded(step, form);
+  });
+
+  async function loadFolder(details) {
+    const body = details.querySelector(".mvd-folder__body");
+    try {
+      const { items } = await ctx.json(`${API}/folders/${encodePath(details.dataset.folder)}/items`);
+      body.innerHTML = folderBody(ctx, details.dataset.folder, items);
+    } catch (error) {
+      if (error.signin) return location.reload();  // in a handler: the sign-in page
+      body.innerHTML = `<p class="ds-callout ds-callout--danger" role="alert">${esc(errorText(ctx, error))}</p>`;
+    }
+  }
+
+  for (const details of root.querySelectorAll(".mvd-folder")) {
+    details.addEventListener("toggle", () => { if (details.open) loadFolder(details); });
+  }
+
+  const timers = new WeakMap();
+  // The exact value as stored (a field may normalise line breaks), only while it is shown.
+  const shown = new WeakMap();
+  function hide(row) {
+    const reveal = row.querySelector(".mvd-reveal");
+    shown.delete(row);
+    reveal.querySelector("textarea").value = "";
+    reveal.hidden = true;
+    clearTimeout(timers.get(row));
+  }
+
+  root.addEventListener("click", async (event) => {
+    const button = event.target.closest("button");
+    const row = button?.closest(".mvd-item");
+    if (!row) return;
+    const ref = { folder: row.dataset.folder, name: row.dataset.name };
+    if (button.hasAttribute("data-show")) {
+      await guarded(async () => {
+        const { value } = await ctx.json(`${API}/secrets/read`, { method: "POST", body: JSON.stringify(ref) });
+        const reveal = row.querySelector(".mvd-reveal");
+        shown.set(row, value);
+        const field = reveal.querySelector("textarea");
+        field.value = value;
+        field.rows = Math.min(8, Math.max(2, value.split("\n").length));
+        reveal.hidden = false;
+        clearTimeout(timers.get(row));
+        timers.set(row, setTimeout(() => hide(row), HIDE_AFTER_MS));
+        status(ctx.t("vault.shown", { name: ref.name }));
+      });
+    } else if (button.hasAttribute("data-hide")) {
+      hide(row);
+      row.querySelector("[data-show]").focus();
+    } else if (button.hasAttribute("data-copy")) {
+      try {
+        await navigator.clipboard.writeText(shown.get(row) ?? "");
+        status(ctx.t("vault.copied"));
+      } catch {
+        status(ctx.t("vault.copy_failed"));
+      }
+    } else if (button.hasAttribute("data-edit")) {
+      const form = row.querySelector("[data-change]");
+      form.hidden = false;
+      form.elements.secret.focus();
+    } else if (button.hasAttribute("data-cancel")) {
+      const form = row.querySelector("[data-change]");
+      if (retryForm === form) dropRetry();
+      form.reset();
+      form.hidden = true;
+    }
+  });
+
+  root.addEventListener("submit", async (event) => {
+    const form = event.target;
+    event.preventDefault();
+    if (form.matches("[data-change]")) {
+      const row = form.closest(".mvd-item");
+      const body = { folder: row.dataset.folder, name: row.dataset.name, secret: form.elements.secret.value };
+      await guarded(async () => {
+        await ctx.json(`${API}/secrets`, { method: "PUT", body: JSON.stringify(body) });
+        form.reset();
+        form.hidden = true;
+        hide(row);
+        status(ctx.t("vault.saved", { name: body.name }));
+      }, form);
+    } else if (form.matches("[data-add]")) {
+      const body = { folder: form.dataset.add, name: form.elements.name.value.trim(), secret: form.elements.secret.value, create_only: true };
+      await guarded(async () => {
+        await ctx.json(`${API}/secrets`, { method: "PUT", body: JSON.stringify(body) });
+        status(ctx.t("vault.added", { name: body.name }));
+        await loadFolder(form.closest(".mvd-folder"));
+      }, form);
+    } else if (form.matches("[data-new-folder]")) {
+      const name = form.elements.name.value.trim();
+      try {
+        await ctx.json(`${API}/folders`, { method: "POST", body: JSON.stringify({ name }) });
+        await showSecurity(ctx);
+        status(ctx.t("vault.folder.created", { name }));
+      } catch (error) {
+        if (error.signin) return location.reload();  // in a handler: the sign-in page
+        status(errorText(ctx, error));
+      }
+    } else if (form.matches(".mvd-vault-search")) {
+      const q = form.elements.q.value.trim();
+      const found = root.querySelector(".mvd-vault-found");
+      try {
+        const result = await ctx.json(`${API}/search?q=${encodeURIComponent(q)}`);
+        const rows = [
+          ...result.folders.map((f) => `<li>${quietIcon(ctx, "layout-grid", ctx.t("vault.folder"))} ${esc(f)}</li>`),
+          ...result.items.map((i) => `<li>${quietIcon(ctx, "key-round", ctx.t("vault.item"))} ${esc(i.folder)} / <strong>${esc(i.name)}</strong></li>`),
+        ];
+        found.innerHTML = rows.length
+          ? `<ul class="mvd-role__list" aria-label="${esc(ctx.t("vault.search.results"))}">${rows.join("")}</ul>${result.truncated ? `<p class="ds-muted">${esc(ctx.t("vault.search.more"))}</p>` : ""}`
+          : `<p class="ds-muted">${esc(ctx.t("vault.search.none"))}</p>`;
+      } catch (error) {
+        if (error.signin) return location.reload();  // in a handler: the sign-in page
+        found.innerHTML = `<p role="alert">${esc(errorText(ctx, error))}</p>`;
+      }
+    }
+  });
+}
