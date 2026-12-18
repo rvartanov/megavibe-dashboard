@@ -255,13 +255,15 @@ def test_percent_encoded_scopes_hold_any_name(env: tuple[Permissions, Identities
     assert scope_segment("a/b") == "a%2Fb"
     for good in ("vault:My%20keys", "vault:caf%C3%A9/x", "vault:%2E.", "vault:" + "a" * 1000):
         assert valid_scope(good), good
+    assert valid_scope("vault:" + scope_segment("界" * 128))
+    assert valid_scope("vault:" + scope_segment("\U0001f511" * 128))  # 4-byte characters
     for bad in (
         "vault:a%2",
         "vault:a%2f",
         "vault:%",
         "vault:a b",
         "vault:..",
-        "vault:" + "a" * 1100,
+        "vault:" + "a" * 2100,
     ):
         assert not valid_scope(bad), bad
     perms, ids = env
