@@ -12,7 +12,10 @@ passkeys do; without one the endpoints answer 404.
 ## Register a service
 
 A service is registered by someone with `core.service.manage` (risky: only given by name);
-it never registers itself.
+it never registers itself. `mvd init` gives it to the first administrator. On a data
+directory made before a version added a risky action, the operator gives the first
+administrator the missing ones with `mvd init --data <dir> --admin <name> --top-up`
+(by name, audited as `operator:cli`, no new token; running it again changes nothing).
 
 ```bash
 curl -s -X POST https://mvd.example.test/api/core/services \

@@ -70,6 +70,7 @@ def build_parser(lang: str) -> argparse.ArgumentParser:
     init = commands.add_parser("init", help=t("cli.help.init"))
     init.add_argument("--data", type=Path, required=True, help=t("cli.help.data"))
     init.add_argument("--admin", required=True, help=t("cli.help.admin"))
+    init.add_argument("--top-up", action="store_true", help=t("cli.help.init_top_up"))
     init.set_defaults(func=_init)
 
     serve = commands.add_parser("serve", help=t("cli.help.serve"))
@@ -565,14 +566,69 @@ def _monitoring_record(args: argparse.Namespace, lang: str) -> int:
     return EXIT_OK
 
 
+def _risky(core: Any) -> list[str]:
+    """Every registered risky action, of core and of every domain, by name."""
+    from mvd.core.actions import Risk
+
+    return sorted(a.name for a in core.actions if a.risk is Risk.RISKY)
+
+
+def _first_admin(core: Any, name: str) -> Any:
+    """The first administrator: the person named ``name`` whose ``admin`` grant it gave
+    itself. Only ``mvd init`` can make such a grant (nobody grants rights to themselves)."""
+    from mvd.core.identity import Kind
+
+    who = core.identities.by_name(name)
+    if who is None or who.kind is not Kind.PERSON or not who.active:
+        return None
+    with core.store.reading() as conn:
+        row = conn.execute(
+            "SELECT 1 FROM grant_entry WHERE principal = ? AND role = 'admin'"
+            " AND scope IS NULL AND granted_by = ?",
+            (who.id, who.actor),
+        ).fetchone()
+    return who if row is not None else None
+
+
+def _top_up(core: Any, args: argparse.Namespace, lang: str) -> int:
+    """Give the first administrator, by name, the risky actions added since ``init``
+    (a new version can add one; a template or wildcard never covers it). Audited;
+    idempotent; on the operator's command on the machine only."""
+    admin = _first_admin(core, args.admin)
+    if admin is None:
+        print(i18n.translate("cli.init.not_first_admin", lang, name=args.admin), file=sys.stderr)
+        return EXIT_PROBLEMS
+    held = {g.pattern for g in core.permissions.grants(admin) if g.pattern and g.scope is None}
+    target = f"principal:{admin.id}"
+    added = []
+    for name in _risky(core):
+        if name in held:
+            continue
+        with core.store.atomic():
+            grant = core.permissions.grant(admin, by=admin, pattern=name, bootstrap=True)
+            core.audit.append(
+                "operator:cli",
+                "core.grant.manage",
+                f"{target} pattern={name} grant={grant.id} top-up",
+                "ok",
+            )
+        added.append(name)
+    print(i18n.translate("cli.init.topped_up", lang, name=admin.name, count=len(added)))
+    for name in added:
+        print(name)
+    return EXIT_OK
+
+
 def _init(args: argparse.Namespace, lang: str) -> int:
-    """Create the first administrator and print its token once."""
+    """Create the first administrator and print its token once; with ``--top-up``, give
+    the existing first administrator the risky actions added since."""
     from mvd.app import build_core
     from mvd.core.identity import Kind
-    from mvd.core.web import RISKY_ACTIONS
 
     core = build_core(args.data)
     try:
+        if args.top_up:
+            return _top_up(core, args, lang)
         if core.identities.all():
             print(i18n.translate("cli.init.exists", lang), file=sys.stderr)
             return EXIT_PROBLEMS
@@ -582,7 +638,7 @@ def _init(args: argparse.Namespace, lang: str) -> int:
         grants = [core.permissions.grant(admin, by=admin, role="admin", bootstrap=True)]
         grants += [
             core.permissions.grant(admin, by=admin, pattern=name, bootstrap=True)
-            for name in RISKY_ACTIONS
+            for name in _risky(core)
         ]
         token_id, token = core.identities.issue_token(admin.id, "init")
         target = f"principal:{admin.id}"
