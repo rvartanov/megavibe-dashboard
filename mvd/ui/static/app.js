@@ -8,6 +8,7 @@ import { showRoles } from "/static/roles.js";
 import { showOAuth } from "/static/oauth.js";
 import { showOidc } from "/static/oidc.js";
 import { showSecurity } from "/static/security.js";
+import { showConcierge } from "/static/concierge.js";
 
 // Signed-in browsers hold an HttpOnly session cookie; script never sees a secret.
 const OLD_TOKEN_KEY = "mvd.token";
@@ -259,6 +260,7 @@ async function route() {
     else if (page === "roles") await showRoles({ main, t, i18n, json, icons, loadIcon });
     else if (page === "oauth") await showOAuth({ main, t, i18n, json, icons, loadIcon });
     else if (page === "oidc") await showOidc({ main, t, json, passkey: passkeysSupported() ? signInWithPasskey : null });
+    else if (page === "concierge") await showConcierge({ main, t, json, icons, loadIcon, signin: () => showSignin() });
     else if (page === "security") await showSecurity({ main, t, i18n, json, icons, loadIcon, passkey: passkeysSupported() ? signInWithPasskey : null });
     else showDomain(page);
   } catch (error) {
@@ -268,35 +270,85 @@ async function route() {
   document.getElementById("route-status").textContent = main.querySelector("h1")?.textContent || "";
 }
 
+// The panel shows your latest open thread with the Concierge (ADR 0004 decision 4). What you
+// write is kept in that thread; without an AI the panel adds today's pointers as a local hint.
 function bindConcierge() {
   const panel = document.getElementById("concierge");
   const openButton = document.querySelector(".mvd-concierge-open");
   const log = panel.querySelector(".mvd-concierge__log");
+  const API = "/api/concierge/threads";
+  let current = null;
+  let loading = null;
   loadIcon("concierge-bell").then((svg) => { openButton.innerHTML = svg; });
+  const line = (m) => `<li class="${m.from_concierge ? "" : "mvd-mine"}">${esc(m.text)}</li>`;
+  const footer = () => `<li class="ds-muted"><a href="#/concierge${current ? `?thread=${esc(current)}` : ""}">${esc(t("concierge.panel.all"))}</a></li>`;
+  // Wide screens show the panel without opening it, so it loads after every sign-in too, and
+  // again before every message, so a message goes into the thread that is open now.
+  function load() {
+    loading = fill();
+    return loading;
+  }
+  async function fill() {
+    try {
+      const open = (await json(API)).threads.find((th) => !th.closed);
+      current = open ? open.id : null;
+      const messages = open ? (await json(`${API}/${encodeURIComponent(open.id)}`)).messages : [];
+      log.innerHTML = messages.map(line).join("") + footer();
+    } catch (error) {
+      log.innerHTML = `<li role="alert">${esc(t(error.signin ? "signin.failed" : "error.load"))}</li>`;
+    }
+  }
   const setOpen = (open) => {
     panel.classList.toggle("mvd-open", open);
     openButton.setAttribute("aria-expanded", String(open));
-    if (open) panel.querySelector("textarea").focus();
-    else openButton.focus();
+    if (open) {
+      load();
+      panel.querySelector("textarea").focus();
+    } else openButton.focus();
   };
   openButton.addEventListener("click", () => setOpen(true));
   panel.querySelector(".mvd-concierge-close").addEventListener("click", () => setOpen(false));
   panel.addEventListener("keydown", (event) => { if (event.key === "Escape" && panel.classList.contains("mvd-open")) setOpen(false); });
+  // On a phone the open panel covers the page, so following its link closes it first.
+  log.addEventListener("click", (event) => {
+    if (!event.target.closest("a")) return;
+    panel.classList.remove("mvd-open");
+    openButton.setAttribute("aria-expanded", "false");
+  });
   panel.querySelector("form").addEventListener("submit", async (event) => {
     event.preventDefault();
-    const field = event.target.elements.text;
+    const form = event.target;
+    const field = form.elements.text;
     const text = field.value.trim();
-    if (!text) return;
-    log.insertAdjacentHTML("beforeend", `<li class="mvd-mine">${esc(text)}</li>`);
-    field.value = "";
+    // One message at a time: a second tap on Send while the first is on its way does nothing.
+    if (!text || form.dataset.busy) return;
+    form.dataset.busy = "1";
+    const button = form.querySelector("button[type=submit]");
+    if (button) button.disabled = true;
     try {
+      // Look again first: the open thread may have been closed or started elsewhere.
+      if (loading) await loading;
+      await load();
+      if (current) {
+        await json(`${API}/${encodeURIComponent(current)}/messages`, { method: "POST", body: JSON.stringify({ text }) });
+      } else {
+        current = (await json(API, { method: "POST", body: JSON.stringify({ text }) })).thread.id;
+      }
+      field.value = "";
+      await load();
+      // The message waits in the thread; until someone answers, point to the right places.
       const answer = await json("/api/concierge/ask", { method: "POST", body: JSON.stringify({ text }) });
       const places = answer.places.map((p) => `<a href="#${esc(p.path)}">${esc(t(p.label))}</a>`).join(", ");
-      log.insertAdjacentHTML("beforeend", `<li>${esc(t(answer.reply))} ${places}</li>`);
+      log.lastElementChild.insertAdjacentHTML("beforebegin", `<li class="ds-muted">${esc(t("concierge.panel.waiting"))} ${esc(t(answer.reply))} ${places}</li>`);
     } catch (error) {
-      log.insertAdjacentHTML("beforeend", `<li role="alert">${esc(t(error.signin ? "signin.failed" : "error.load"))}</li>`);
+      const key = error.signin ? "signin.failed" : error.status === 429 ? "concierge.page.error.too_many" : "error.load";
+      log.insertAdjacentHTML("beforeend", `<li role="alert">${esc(t(key))}</li>`);
+    } finally {
+      delete form.dataset.busy;
+      if (button) button.disabled = false;
     }
   });
+  return { load };
 }
 
 async function start() {
@@ -304,6 +356,7 @@ async function start() {
   setSignedIn(true);
   await renderNav(menu);
   i18n.apply(document);
+  concierge.load();
   await route();
 }
 
@@ -322,7 +375,7 @@ async function redeemLink() {
   }
 }
 
-bindConcierge();
+const concierge = bindConcierge();
 document.getElementById("signout").addEventListener("click", signOut);
 window.addEventListener("hashchange", route);
 if (await redeemLink()) start().catch((error) => (error.signin ? showSignin() : null));

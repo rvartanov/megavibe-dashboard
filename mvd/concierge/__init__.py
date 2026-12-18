@@ -28,7 +28,7 @@ from mvd.concierge.threads import (
 )
 from mvd.core.actions import Action, Risk
 from mvd.core.context import Core
-from mvd.core.domain import Domain
+from mvd.core.domain import Domain, NavItem
 from mvd.core.identity import Principal
 from mvd.core.proposals import is_concierge
 from mvd.core.tools import Tool, ToolError
@@ -338,6 +338,7 @@ DOMAIN = Domain(
     label="domain.concierge",
     icon="concierge-bell",
     actions=ACTIONS,
+    nav=(NavItem("/concierge", "domain.concierge", "concierge-bell", ASK),),
     schemas=(SCHEMA,),
     router=router,
     tools=tools,

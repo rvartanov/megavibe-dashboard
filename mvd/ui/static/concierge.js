@@ -1,0 +1,197 @@
+// The Concierge page (ADR 0004 decision 4): your own threads with the Concierge, and for the
+// one filling the Concierge role the queue of open threads (unread first) and the proposals
+// waiting for a decision. Works without AI: a person filling the role answers from here.
+// Plain ES module, no build step. Every text goes through ctx.t, every interpolation through esc().
+import { esc } from "/static/ds/js/nav.js";
+import { formatDay } from "/static/ds/js/i18n.js";
+
+const API = "/api/concierge/threads";
+const THREAD_ID = /^th_[0-9a-f]{16}$/;
+
+function threadFromHash() {
+  const query = location.hash.split("?")[1] || "";
+  const id = new URLSearchParams(query).get("thread") || "";
+  return THREAD_ID.test(id) ? id : "";
+}
+
+function errorText(ctx, error) {
+  if (error?.status === 429) return ctx.t("concierge.page.error.too_many");
+  if (error?.status === 404) return ctx.t("concierge.page.error.not_found");
+  if (error?.status === 403) return ctx.t("concierge.page.error.forbidden");
+  return ctx.t("concierge.page.error.generic");
+}
+
+const quietIcon = (ctx, name, label) =>
+  `<span class="mvd-state" role="img" aria-label="${esc(label)}" title="${esc(label)}">${ctx.icons.get(name) || ""}</span>`;
+
+function threadRow(ctx, thread, { showWho }) {
+  const unread = thread.unread_by_concierge > 0;
+  const state = thread.closed
+    ? quietIcon(ctx, "circle-check", ctx.t("concierge.page.closed"))
+    : unread
+      ? quietIcon(ctx, "bell", ctx.t("concierge.page.unread", { count: thread.unread_by_concierge }))
+      : quietIcon(ctx, "clock", ctx.t("concierge.page.read"));
+  const who = showWho ? `<strong>${esc(thread.principal_name)}</strong> · ` : "";
+  return `<li class="mvd-route">${state}<span class="mvd-route__body">${who}<a href="#/concierge?thread=${esc(thread.id)}">${esc(ctx.t("concierge.page.thread_from", { date: formatDay(thread.updated_at) }))}</a>
+    <span class="ds-muted">${esc(ctx.t("concierge.page.messages", { count: thread.messages }))}</span></span></li>`;
+}
+
+function proposalRow(ctx, p) {
+  const scope = p.scope ? ` <span class="ds-muted">${esc(p.scope)}</span>` : "";
+  return `<li class="ds-card mvd-proposal" data-proposal="${esc(p.id)}">
+    <p><strong>${esc(p.summary || p.action)}</strong><br><code>${esc(p.action)}</code>${scope}</p>
+    ${p.reason ? `<p>${esc(p.reason)}</p>` : ""}
+    <p class="ds-muted">${esc(ctx.t("concierge.page.proposal_by", { who: p.actor, date: formatDay(p.created_at) }))}</p>
+    <div class="mvd-form-actions">
+      <button class="ds-btn ds-btn--primary" type="button" data-decide="approve">${esc(ctx.t("concierge.page.approve"))}</button>
+      <button class="ds-btn" type="button" data-decide="reject">${esc(ctx.t("concierge.page.reject"))}</button>
+    </div></li>`;
+}
+
+async function showList(ctx) {
+  const { main, t, json } = ctx;
+  const mine = (await json(API)).threads;
+  let queue = null;
+  try {
+    queue = (await json(`${API}?queue=true`)).threads;
+  } catch (error) {
+    if (error.signin) throw error;
+    if (error.status !== 403) throw error;
+  }
+  let proposals = [];
+  try {
+    proposals = (await json("/api/core/proposals")).to_decide;
+  } catch (error) {
+    if (error.signin) throw error;
+  }
+  const queueBlock = queue === null ? "" : `<section aria-labelledby="concierge-queue"><h2 id="concierge-queue">${esc(t("concierge.page.queue"))}</h2>
+    ${queue.length ? `<ul class="mvd-routes">${queue.map((th) => threadRow(ctx, th, { showWho: true })).join("")}</ul>` : `<p class="ds-muted">${esc(t("concierge.page.queue_empty"))}</p>`}</section>`;
+  const proposalBlock = proposals.length ? `<section aria-labelledby="concierge-proposals"><h2 id="concierge-proposals">${esc(t("concierge.page.proposals"))}</h2>
+    <ul class="mvd-proposals">${proposals.map((p) => proposalRow(ctx, p)).join("")}</ul></section>` : "";
+  main.innerHTML = `<h1>${esc(t("concierge.page.title"))}</h1><p>${esc(t("concierge.page.intro"))}</p>
+    <p id="concierge-status" role="status"></p>
+    ${queueBlock}${proposalBlock}
+    <section aria-labelledby="concierge-mine"><h2 id="concierge-mine">${esc(t("concierge.page.mine"))}</h2>
+    ${mine.length ? `<ul class="mvd-routes">${mine.map((th) => threadRow(ctx, th, { showWho: false })).join("")}</ul>` : `<p class="ds-muted">${esc(t("concierge.page.mine_empty"))}</p>`}
+    <form class="mvd-concierge-new"><label class="ds-field"><span class="ds-label">${esc(t("concierge.page.new"))}</span>
+    <textarea class="ds-textarea" name="text" rows="3" maxlength="16000" required></textarea></label>
+    <button class="ds-btn ds-btn--primary" type="submit">${esc(t("concierge.send"))}</button></form></section>`;
+  keptDraft(main, ".mvd-concierge-new");
+  const status = (text) => { main.querySelector("#concierge-status").textContent = text; };
+  main.querySelector(".mvd-concierge-new").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const text = new FormData(event.target).get("text").trim();
+    if (!text) return;
+    try {
+      await oneAtATime(event.target, async () => {
+        const made = await json(API, { method: "POST", body: JSON.stringify({ text }) });
+        location.hash = `#/concierge?thread=${made.thread.id}`;
+      });
+    } catch (error) {
+      if (error.signin) return signInAgain(ctx, text);
+      status(errorText(ctx, error));
+    }
+  });
+  for (const item of main.querySelectorAll("[data-proposal]")) {
+    for (const button of item.querySelectorAll("[data-decide]")) {
+      button.addEventListener("click", async () => {
+        try {
+          await oneAtATime(item, () => json(`/api/core/proposals/${encodeURIComponent(item.dataset.proposal)}/decision`, {
+            method: "POST",
+            body: JSON.stringify({ decision: button.dataset.decide }),
+          }));
+          await showList(ctx);
+          status(t(button.dataset.decide === "approve" ? "concierge.page.approved" : "concierge.page.rejected"));
+        } catch (error) {
+          if (error.signin) return signInAgain(ctx);
+          status(errorText(ctx, error));
+        }
+      });
+    }
+  }
+}
+
+const DRAFT = "mvd-concierge-draft";
+
+// A handler runs outside the page's load, so an expired session is handled here: what was
+// typed is kept for this tab and put back in the form after signing in again.
+function signInAgain(ctx, text = "") {
+  if (text) sessionStorage.setItem(DRAFT, text);
+  ctx.signin();
+}
+
+function keptDraft(main, selector) {
+  const text = sessionStorage.getItem(DRAFT);
+  const field = main.querySelector(`${selector} textarea`);
+  if (!text || !field) return;
+  field.value = text;
+  sessionStorage.removeItem(DRAFT);
+}
+
+// One action at a time: while a send or decision is on its way, its form or button is busy and
+// another tap does nothing. On success the view is drawn again, so only a failure frees it.
+async function oneAtATime(el, work) {
+  if (el.dataset.busy) return;
+  el.dataset.busy = "1";
+  const buttons = el.matches("button") ? [el] : [...el.querySelectorAll("button")];
+  for (const b of buttons) b.disabled = true;
+  try {
+    await work();
+  } catch (error) {
+    delete el.dataset.busy;
+    for (const b of buttons) b.disabled = false;
+    throw error;
+  }
+}
+
+function messageRow(ctx, thread, m) {
+    const who = m.from_concierge ? ctx.t("concierge.title") : m.author === thread.principal ? thread.principal_name : m.author;
+  return `<li class="${m.from_concierge ? "" : "mvd-mine"}"><span class="ds-muted">${esc(who)} · ${esc(formatDay(m.created_at))}</span><br>${esc(m.text)}</li>`;
+}
+
+async function showThread(ctx, id) {
+  const { main, t, json } = ctx;
+  const { thread, messages } = await json(`${API}/${encodeURIComponent(id)}`);
+  const waiting = !thread.closed && thread.unread_by_concierge > 0
+    ? `<p class="ds-callout ds-callout--info">${esc(t("concierge.page.waiting"))}</p>` : "";
+  const form = thread.closed ? `<p class="ds-muted">${esc(t("concierge.page.closed"))}</p>` : `<form class="mvd-concierge-reply">
+      <label class="ds-field"><span class="ds-label">${esc(t("concierge.page.reply"))}</span>
+      <textarea class="ds-textarea" name="text" rows="3" maxlength="16000" required></textarea></label>
+      <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("concierge.send"))}</button>
+      <button class="ds-btn mvd-concierge-close-thread" type="button">${esc(t("concierge.page.close"))}</button></div></form>`;
+  main.innerHTML = `<p><a href="#/concierge">${esc(t("concierge.page.back"))}</a></p>
+    <h1>${esc(t("concierge.page.thread_title", { name: thread.principal_name }))}</h1>
+    <ol class="mvd-concierge__log mvd-thread" aria-label="${esc(t("concierge.page.messages_label"))}">${messages.map((m) => messageRow(ctx, thread, m)).join("")}</ol>
+    ${waiting}<p id="concierge-status" role="status"></p>${form}`;
+  keptDraft(main, ".mvd-concierge-reply");
+  const status = (text) => { main.querySelector("#concierge-status").textContent = text; };
+  main.querySelector(".mvd-concierge-reply")?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const text = new FormData(event.target).get("text").trim();
+    if (!text) return;
+    try {
+      await oneAtATime(event.target, () => json(`${API}/${encodeURIComponent(id)}/messages`, { method: "POST", body: JSON.stringify({ text }) }));
+      await showThread(ctx, id);
+      status(t("concierge.page.sent"));
+    } catch (error) {
+      if (error.signin) return signInAgain(ctx, text);
+      status(errorText(ctx, error));
+    }
+  });
+  main.querySelector(".mvd-concierge-close-thread")?.addEventListener("click", async (event) => {
+    try {
+      await oneAtATime(event.currentTarget, () => json(`${API}/${encodeURIComponent(id)}/close`, { method: "POST" }));
+      await showThread(ctx, id);
+    } catch (error) {
+      if (error.signin) return signInAgain(ctx);
+      status(errorText(ctx, error));
+    }
+  });
+}
+
+export async function showConcierge(ctx) {
+  await Promise.all(["bell", "clock", "circle-check"].map(ctx.loadIcon));
+  const id = threadFromHash();
+  if (id) return showThread(ctx, id);
+  return showList(ctx);
+}
