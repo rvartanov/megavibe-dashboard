@@ -20,7 +20,7 @@ login, eigen passkeys en een eigen afmelding.
 1. **MVD is de identiteitsdienst van het estate voor personen.** `core` voegt OpenID Connect
    toe bovenop de bestaande OAuth-server: autorisatiecode met PKCE (S256), de scope `openid`,
    een ID-token, discovery (`/.well-known/openid-configuration`) en een sleutelset
-   (`/oauth/jwks`). Iemand meldt zich één keer aan bij MVD (passkey, zoals nu) en geen
+   (`/oidc/jwks`). Iemand meldt zich één keer aan bij MVD (passkey, zoals nu) en geen
    gekoppelde dienst vraagt het opnieuw zolang die aanmelding loopt.
 2. **Een dienst is een geregistreerde client, nooit zelf aangemeld.** De beheerder (of een rol
    met `core.service.manage`) registreert elke dienst met zijn exacte terugkeeradressen en

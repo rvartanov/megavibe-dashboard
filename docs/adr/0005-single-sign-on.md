@@ -19,7 +19,7 @@ has its own login, its own passkeys and its own sign-out.
 
 1. **MVD is the estate's identity provider for people.** `core` adds OpenID Connect on top of
    its existing OAuth server: authorization code with PKCE (S256), the `openid` scope, an ID
-   token, discovery (`/.well-known/openid-configuration`) and a key set (`/oauth/jwks`). A
+   token, discovery (`/.well-known/openid-configuration`) and a key set (`/oidc/jwks`). A
    person signs in once to MVD (passkey, as today) and is not asked again by any connected
    service while that sign-in lives.
 2. **A service is a registered client, never self-registered.** The maintainer (or a role with
