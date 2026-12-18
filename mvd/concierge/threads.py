@@ -302,16 +302,18 @@ class Threads:
                 raise ThreadNotFound(thread_id)
             if row[0] is not None:
                 raise ThreadError("the thread is closed")
+            self._rate(conn, who)
             return self._append(conn, thread_id, who, text, concierge=True)
 
-    def mark_read(self, who: Principal, thread_id: str) -> None:
+    def mark_read(self, who: Principal, thread_id: str, upto: int) -> None:
+        """Mark the thread read up to ``upto``, the last message the Concierge was given;
+        a message that arrived after that stays unread. The mark never moves back."""
         if not is_concierge(who):
             return
         with self._store.transaction() as conn:
             conn.execute(
-                "UPDATE concierge_thread SET read_upto = (SELECT COALESCE(MAX(seq), 0)"
-                " FROM concierge_message WHERE thread = ?) WHERE id = ?",
-                (thread_id, thread_id),
+                "UPDATE concierge_thread SET read_upto = MAX(read_upto, ?) WHERE id = ?",
+                (upto, thread_id),
             )
 
     def close(self, who: Principal, thread_id: str) -> Thread:

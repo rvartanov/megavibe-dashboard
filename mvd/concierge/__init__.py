@@ -111,8 +111,8 @@ def router(core: Core) -> APIRouter:
             def read() -> dict[str, Any]:
                 thread = threads.get(thread_id)
                 messages = threads.messages(thread_id)
-                if as_concierge:
-                    threads.mark_read(who, thread_id)
+                if as_concierge and messages:
+                    threads.mark_read(who, thread_id, messages[-1].seq)
                 return {"thread": thread.to_json(), "messages": [m.to_json() for m in messages]}
 
             result: dict[str, Any] = perform(core, who, action, read, detail=f"thread={thread_id}")
@@ -244,8 +244,8 @@ def tools(core: Core) -> list[Tool]:
 
             def load() -> dict[str, Any]:
                 messages = threads.messages(thread_id)
-                if as_concierge:
-                    threads.mark_read(who, thread_id)
+                if as_concierge and messages:
+                    threads.mark_read(who, thread_id, messages[-1].seq)
                 return {"thread": thread.to_json(), "messages": [m.to_json() for m in messages]}
 
             result: dict[str, Any] = core.perform(who, action, load, detail=f"thread={thread_id}")

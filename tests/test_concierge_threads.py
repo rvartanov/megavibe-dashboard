@@ -249,3 +249,29 @@ def test_mcp_tools(core: Core) -> None:
         run(other, "concierge_thread", {"thread": thread})
     with pytest.raises(ToolError):
         run(other, "concierge_ask", {"text": "sneak", "thread": thread})
+
+
+def test_the_read_mark_stops_at_what_the_concierge_was_given(core: Core) -> None:
+    admin = _admin(core)
+    asker, _ = _asker(core, admin, "agent-a")
+    concierge, _ = _concierge(core, admin)
+    threads = Threads(core.store, core.audit)
+    thread, _ = threads.open(asker, "one")
+    given = threads.messages(thread.id)
+    threads.write(asker, thread.id, "two arrives meanwhile")
+    threads.mark_read(concierge, thread.id, given[-1].seq)
+    assert threads.get(thread.id).unread == 1
+    threads.mark_read(concierge, thread.id, 0)  # never moves back
+    assert threads.get(thread.id).unread == 1
+
+
+def test_the_concierge_has_the_hourly_limit_too(core: Core) -> None:
+    admin = _admin(core)
+    asker, _ = _asker(core, admin, "agent-a")
+    concierge, _ = _concierge(core, admin)
+    threads = Threads(core.store, core.audit)
+    thread, _ = threads.open(asker, "hello")
+    for i in range(MESSAGES_PER_HOUR):
+        threads.reply(concierge, thread.id, f"r{i}")
+    with pytest.raises(TooMany):
+        threads.reply(concierge, thread.id, "one too many")
