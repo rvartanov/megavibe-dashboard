@@ -255,6 +255,7 @@
   "oidc.continuing": "Signing you in to {name}…",
   "oidc.error.expired": "This sign-in request is unknown or has expired. Start again from the service.",
   "oidc.error.generic": "That did not work. Try again later.",
+  "oidc.forward.failed": "The sign-in did not finish. Open the page again to retry.",
   "oidc.fresh": "{name} asks you to sign in again first.",
   "oidc.no_passkey": "This browser cannot use a passkey. Sign out and sign in again with a passkey on a device that can.",
   "oidc.passkey": "{name} asks for a recent sign-in with your passkey.",
