@@ -24,15 +24,17 @@ DOMAIN_MANAGE = "system.domain.manage"
 CERTIFICATE_READ = "system.certificate.read"
 
 ACTIONS = (
+    # Route changes run in several audited steps under more than one action name, so
+    # one proposal cannot carry them yet (ADR 0003 decision 15).
     Action(ROUTE_READ, Risk.READ, "action.system.route.read"),
-    Action(ROUTE_PREVIEW, Risk.WRITE, "action.system.route.preview"),
-    Action(ROUTE_APPLY, Risk.WRITE, "action.system.route.apply"),
-    Action(ROUTE_PUBLISH, Risk.RISKY, "action.system.route.publish"),
-    Action(ROUTE_ROLLBACK, Risk.WRITE, "action.system.route.rollback"),
-    Action(ROUTE_RECHECK, Risk.WRITE, "action.system.route.recheck"),
-    Action(INTENT_ABANDON, Risk.RISKY, "action.system.intent.abandon"),
+    Action(ROUTE_PREVIEW, Risk.WRITE, "action.system.route.preview", proposable=False),
+    Action(ROUTE_APPLY, Risk.WRITE, "action.system.route.apply", proposable=False),
+    Action(ROUTE_PUBLISH, Risk.RISKY, "action.system.route.publish", proposable=False),
+    Action(ROUTE_ROLLBACK, Risk.WRITE, "action.system.route.rollback", proposable=False),
+    Action(ROUTE_RECHECK, Risk.WRITE, "action.system.route.recheck", proposable=False),
+    Action(INTENT_ABANDON, Risk.RISKY, "action.system.intent.abandon", proposable=False),
     Action(DOMAIN_READ, Risk.READ, "action.system.domain.read"),
-    Action(DOMAIN_MANAGE, Risk.WRITE, "action.system.domain.manage"),
+    Action(DOMAIN_MANAGE, Risk.WRITE, "action.system.domain.manage", proposable=False),
     Action(CERTIFICATE_READ, Risk.READ, "action.system.certificate.read"),
 )
 

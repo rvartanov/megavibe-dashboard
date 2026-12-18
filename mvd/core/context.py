@@ -8,6 +8,11 @@ through it. The grant's mode decides the rest (ADR 0003 decisions 6 and 7):
 ``report`` queues a report in the same transaction, ``approve`` files an
 approval request and raises :class:`ApprovalRequired` until the same request
 comes back with a matching approval.
+
+Without the right, a request with header ``MVD-Propose`` is filed as a proposal
+for someone who has it and raises :class:`ProposalFiled` (ADR 0003 decision 15).
+Once approved, the same request with the proposal's id runs under the decider's
+authority and mode, and the proposal is used in the action's transaction.
 """
 
 from __future__ import annotations
@@ -24,6 +29,7 @@ from mvd.core.events import EventBus
 from mvd.core.identity import Identities, Principal
 from mvd.core.passkeys import Origins, Passkeys
 from mvd.core.permissions import Mode, Permissions, strictest
+from mvd.core.proposals import ProposalFiled, Proposals
 from mvd.core.roles import Roles
 from mvd.core.sessions import Sessions
 from mvd.core.storage import Store, utc_now
@@ -52,6 +58,7 @@ class Core:
     passkeys: Passkeys
     roles: Roles
     approvals: Approvals
+    proposals: Proposals
     domains: Sequence[Domain] = field(default_factory=tuple)
     origins: Origins = field(default_factory=Origins)
 
@@ -82,16 +89,46 @@ class Core:
             # A route that does one change under several action names passes the
             # strictest mode of all of them, so the recorded action carries it.
             mode = strictest([mode, at_least])
-        if mode is None:
+        context = current()
+        key = (principal.id, principal.assignment, action, scope)
+        on_behalf = ""  # the decider of an approved proposal this runs under
+        proposal = None
+        if (
+            mode is None
+            and registered.audited
+            and registered.proposable
+            # A narrowed token stays narrowed (ADR 0003 decision 2): it never proposes.
+            and principal.restriction is None
+            # A proposal never runs in mode ``approve``, so do not file one that would.
+            and at_least is not Mode.APPROVE
+            and context is not None
+        ):
+            if key in context.proposed:
+                # A later step of a request that already used its proposal.
+                on_behalf, granted = context.proposed[key]
+                mode = strictest([granted, at_least])
+            elif context.proposal is not None:
+                proposal = context.proposal
+            elif context.propose:
+                filed = self.proposals.file(principal, action, scope, context)
+                if filed is None:
+                    self.audit.append(principal.actor, action, target, "denied")
+                else:
+                    why = f" reason={context.reason[:200]!r}" if context.reason else ""
+                    self.audit.append(
+                        principal.actor, action, f"{target} proposal={filed}{why}", "proposed"
+                    )
+                raise ProposalFiled(action, scope, filed)
+        if mode is None and proposal is None:
             # Every refusal is recorded, reads included.
             self.audit.append(principal.actor, action, target, "denied")
             raise Forbidden(action, scope)
         if not registered.audited:
             return run()
-        context = current()
-        key = (principal.id, principal.assignment, action, scope)
         needs_approval = mode is Mode.APPROVE and not (context and key in context.cleared)
-        if needs_approval and (context is None or context.approval is None):
+        if on_behalf and needs_approval:
+            mode = None  # a proposal never runs in mode ``approve``
+        if mode is not None and needs_approval and (context is None or context.approval is None):
             filed = None
             if context is not None:
                 filed = self.approvals.file(principal, action, scope, context)
@@ -99,10 +136,23 @@ class Core:
                 principal.actor, action, f"{target} approval={filed}".strip(), "pending"
             )
             raise ApprovalRequired(action, scope, filed)
+        used: tuple[str, Mode] | None = None
         try:
             # The action and its audit entry commit together or not at all.
             with self.store.atomic() as conn:
-                if needs_approval:
+                if proposal is not None and context is not None:
+                    # Under the decider's authority, checked again now.
+                    used = self.proposals.use(
+                        conn, proposal, principal, action, scope, context.digest
+                    )
+                    target = f"{target} proposal={proposal}"
+                    if used is None or strictest([used[1], at_least]) is Mode.APPROVE:
+                        raise Forbidden(action, scope)
+                    on_behalf = used[0]
+                    mode = strictest([used[1], at_least])
+                elif mode is None:
+                    raise Forbidden(action, scope)
+                elif needs_approval:
                     if (
                         context is None
                         or context.approval is None
@@ -112,6 +162,8 @@ class Core:
                     ):
                         raise Forbidden(action, scope)
                     target = f"{target} approval={context.approval}"
+                if on_behalf:
+                    target = f"{target} approved-by={on_behalf}"
                 result = run()
                 extra = outcome_detail(result) if outcome_detail else ""
                 done = f"{target} {extra}".strip()
@@ -121,10 +173,16 @@ class Core:
                         (utc_now(), principal.actor, action, done[:900]),
                     )
                 self.audit.append(principal.actor, action, done, "ok")
+        except Forbidden:
+            self.audit.append(principal.actor, action, target, "denied")
+            raise
         except Exception:
             self.audit.append(principal.actor, action, target, "failed")
             raise
-        if needs_approval and context is not None:
-            # Later steps of the same approved request do not ask again.
-            context.cleared.add(key)
+        if context is not None:
+            if needs_approval and proposal is None:
+                # Later steps of the same approved request do not ask again.
+                context.cleared.add(key)
+            if used is not None:
+                context.proposed[key] = used
         return result

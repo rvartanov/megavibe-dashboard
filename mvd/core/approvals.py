@@ -75,9 +75,18 @@ class RequestContext:
     summary: str
     approval: str | None = None
     body: bytes = b""
+    # A proposal instead of a refusal (header ``MVD-Propose``), its reason, and the id of
+    # an approved proposal this request carries (ADR 0003 decision 15).
+    propose: bool = False
+    reason: str = ""
+    proposal: str | None = None
     # (principal, assignment, action, scope) cleared by an approval in this request,
     # so the later steps of one approved request do not ask again.
     cleared: set[tuple[str, str | None, str, str | None]] = field(default_factory=set)
+    # The same keys run under an approved proposal: the decider's actor and mode.
+    proposed: dict[tuple[str, str | None, str, str | None], tuple[str, Mode]] = field(
+        default_factory=dict
+    )
 
 
 _current: ContextVar[RequestContext | None] = ContextVar("mvd_request", default=None)

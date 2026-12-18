@@ -20,7 +20,8 @@ INCIDENT_CLOSE = "monitoring.incident.close"
 ACTIONS = (
     Action(STATUS_READ, Risk.READ, "action.monitoring.status.read"),
     Action(INCIDENT_READ, Risk.READ, "action.monitoring.incident.read"),
-    Action(CHECK_RUN, Risk.WRITE, "action.monitoring.check.run"),
+    # A check run is a gate step before the measuring, so it cannot be proposed yet.
+    Action(CHECK_RUN, Risk.WRITE, "action.monitoring.check.run", proposable=False),
     Action(OBSERVATION_RECORD, Risk.WRITE, "action.monitoring.observation.record"),
     Action(INCIDENT_CLOSE, Risk.WRITE, "action.monitoring.incident.close"),
 )

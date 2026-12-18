@@ -11,6 +11,7 @@ import os
 import re
 from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
+from urllib.parse import unquote
 
 from fastapi import FastAPI, Request, Response
 from fastapi.staticfiles import StaticFiles
@@ -27,6 +28,7 @@ from mvd.core.events import EventBus
 from mvd.core.identity import Identities
 from mvd.core.passkeys import Origins, Passkeys
 from mvd.core.permissions import Permissions
+from mvd.core.proposals import Proposals
 from mvd.core.roles import Roles
 from mvd.core.sessions import Sessions
 from mvd.core.storage import Store
@@ -116,6 +118,7 @@ def build_core(
         passkeys=Passkeys(store, identities, web_sessions),
         roles=Roles(store, identities, perms),
         approvals=Approvals(store, perms),
+        proposals=Proposals(store, perms),
         domains=tuple(domains),
         origins=allowed,
     )
@@ -187,6 +190,10 @@ APPROVABLE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 APPROVAL_BODY_LIMIT = 64 * 1024
 APPROVAL_HEADER = "MVD-Approval"
 APPROVAL_ID = re.compile(r"ap_[0-9a-f]{24}")
+PROPOSE_HEADER = "MVD-Propose"
+REASON_HEADER = "MVD-Reason"
+PROPOSAL_HEADER = "MVD-Proposal"
+PROPOSAL_ID = re.compile(r"pr_[0-9a-f]{24}")
 
 
 def create_app(core: Core) -> FastAPI:
@@ -210,11 +217,16 @@ def create_app(core: Core) -> FastAPI:
                 body = b"" if no_body else await request.body()
                 query = request.url.query
                 approval = request.headers.get(APPROVAL_HEADER)
+                proposal = request.headers.get(PROPOSAL_HEADER)
                 context = RequestContext(
                     request_digest(request.method, request.url.path, query, body),
                     f"{request.method} {request.url.path}{'?' + query if query else ''}",
                     approval if approval and APPROVAL_ID.fullmatch(approval) else None,
                     body=body,
+                    # Without the right, file a proposal instead (ADR 0003 decision 15).
+                    propose=request.headers.get(PROPOSE_HEADER, "").strip() == "1",
+                    reason=unquote(request.headers.get(REASON_HEADER, ""))[:500],
+                    proposal=proposal if proposal and PROPOSAL_ID.fullmatch(proposal) else None,
                 )
         with serving(context):
             return await call_next(request)
