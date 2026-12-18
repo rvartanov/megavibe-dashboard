@@ -25,7 +25,7 @@ folder path is percent-encoded (`My keys` is `vault:My%20keys`).
 | --- | --- | --- |
 | `security.overview.read` | read | see the security page |
 | `security.folder.read` | read | see folder and item names, and search them |
-| `security.folder.create` | write | create a folder |
+| `security.folder.create` | write | create a folder inside the scope (checked on the parent folder; a top-level folder needs it on every folder) |
 | `security.secret.read` | risky | read a value |
 | `security.secret.write` | risky | store or change a value |
 | `security.token.manage` | risky | issue and revoke vault tokens (compatibility API, later) |
@@ -65,8 +65,8 @@ and grants that reach exactly what it reached in the Secrets Service:
 
 - an agent token reads (`security.secret.read`, `security.folder.read`) and writes
   (`security.secret.write`) on its folders, or on every folder;
-- writing also allows a new subfolder (`security.folder.create`) inside a folder it
-  writes; a token that writes everywhere gets that inside each top-level folder that exists
+- writing also allows a new subfolder (`security.folder.create`, checked on the parent)
+  inside a folder it writes, never the folder itself; a token that writes everywhere gets that inside each top-level folder that exists
   at the import, because only an admin token makes a top-level folder (inside a later
   top-level folder it needs a new grant; the compatibility API checks the Secrets Service
   rule itself: write on the parent folder);

@@ -107,12 +107,14 @@ def test_writers_make_subfolders_and_only_admins_make_top_folders(core: Core, va
     infra = imported(core, "write_infra")
     admin = imported(core, "admin")
     create = actions.FOLDER_CREATE
-    assert core.permissions.allowed(everywhere, create, folder_scope("demo/new"))
-    assert core.permissions.allowed(everywhere, create, folder_scope("private/new"))
-    assert not core.permissions.allowed(everywhere, create, folder_scope("new-top"))
-    assert core.permissions.allowed(infra, create, folder_scope("infra/new"))
-    assert not core.permissions.allowed(infra, create, folder_scope("private/new"))
-    assert core.permissions.allowed(admin, create, folder_scope("new-top"))
+    # Folder creation is checked on the parent: None is a new top-level folder.
+    assert core.permissions.allowed(everywhere, create, folder_scope("demo"))
+    assert core.permissions.allowed(everywhere, create, folder_scope("private"))
+    assert not core.permissions.allowed(everywhere, create, None)
+    assert core.permissions.allowed(infra, create, folder_scope("infra"))
+    assert not core.permissions.allowed(infra, create, folder_scope("private"))
+    assert not core.permissions.allowed(infra, create, None)
+    assert core.permissions.allowed(admin, create, None)
 
 
 def test_admin_tokens_manage_but_never_see_values(core: Core, vault: Vault) -> None:

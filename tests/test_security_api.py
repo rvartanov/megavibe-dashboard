@@ -213,6 +213,20 @@ def test_a_write_waiting_for_approval_never_stores_the_value(
         Vault(vault_dir, KEY).get("demo", "pending")
 
 
+def test_a_folder_is_made_inside_one_you_hold(core: Core, client: TestClient) -> None:
+    # A right on demo/child lets you make demo/child/x, not demo/child2 or demo/child itself.
+    auth = agent(core, "maker", {"pattern": "security.folder.create", "scope": "vault:demo/child"})
+
+    def make(name: str) -> int:
+        answer = client.post("/api/security/folders", json={"name": name}, headers=auth)
+        return answer.status_code
+
+    assert make("demo/child/x") == 201
+    assert make("demo/child2") == 403
+    assert make("demo/child") == 403
+    assert make("top") == 403
+
+
 def test_names_are_listed_only_where_allowed(core: Core, client: TestClient) -> None:
     auth = agent(core, "lister", {"pattern": "security.folder.read", "scope": "vault:demo"})
     assert client.get("/api/security/folders", headers=auth).json() == {
