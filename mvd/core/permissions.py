@@ -6,6 +6,9 @@
 - A **grant** gives a principal either a role or a single action pattern,
   optionally limited to a **scope** (for example a secrets folder or one
   monitored service). A grant without a scope covers every object.
+- A grant may list **exceptions**: sub-scopes inside its scope that it does not
+  reach (read every secrets folder except ``vault:Private``). They only take away;
+  nobody hands on a grant that reaches further than their own, exceptions included.
 - The answer is deny unless some grant covers the action and the object.
 
 ``*.read`` covers read actions only. A ``risky`` action is covered only by a
@@ -31,6 +34,7 @@ wins. An action marked ``person_decides`` needs approval when an agent or a role
 
 from __future__ import annotations
 
+import json
 import re
 import secrets
 from collections.abc import Iterable
@@ -159,8 +163,20 @@ SCHEMA = Schema(
                 "CREATE INDEX proposal_by_principal ON proposal (principal)",
             ),
         ),
+        Migration(
+            5,
+            "exceptions inside a grant's scope",
+            (
+                # A JSON list of sub-scopes the grant does not cover, or NULL.
+                "ALTER TABLE grant_entry ADD COLUMN excluded TEXT",
+                "ALTER TABLE holder_grant ADD COLUMN excluded TEXT",
+            ),
+        ),
     ),
 )
+
+# At most this many exceptions in one grant.
+MAX_EXCLUDED = 50
 
 
 class Mode(StrEnum):
@@ -193,6 +209,7 @@ class Grant:
     pattern: str | None
     scope: str | None
     mode: Mode = Mode.FREE
+    excluded: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -215,6 +232,7 @@ class HolderGrant:
     pattern: str | None
     scope: str | None
     mode: Mode = Mode.FREE
+    excluded: tuple[str, ...] = ()
 
 
 class GrantError(ValueError):
@@ -259,6 +277,38 @@ def _scope_covers(grant_scope: str | None, scope: str | None) -> bool:
     return scope == grant_scope or scope.startswith(grant_scope + "/")
 
 
+def _grant_covers(grant: Grant | HolderGrant, scope: str | None) -> bool:
+    """Whether a grant reaches the object ``scope``: inside its scope and outside
+    every one of its exceptions."""
+    return _scope_covers(grant.scope, scope) and not any(
+        _scope_covers(x, scope) for x in grant.excluded
+    )
+
+
+def _grant_holds_within(
+    grant: Grant | HolderGrant, scope: str | None, excluded: tuple[str, ...]
+) -> bool:
+    """Whether ``grant`` reaches every object a new grant on ``scope`` minus
+    ``excluded`` could reach: the scope lies inside the grant's scope, and each of the
+    grant's exceptions is outside ``scope`` or also excepted by the new grant."""
+    if not _scope_covers(grant.scope, scope):
+        return False
+    for x in grant.excluded:
+        if _scope_covers(x, scope):
+            return False
+        if _scope_covers(scope, x) and not any(_scope_covers(e, x) for e in excluded):
+            return False
+    return True
+
+
+def _encode_excluded(excluded: tuple[str, ...]) -> str | None:
+    return json.dumps(list(excluded)) if excluded else None
+
+
+def _decode_excluded(value: object) -> tuple[str, ...]:
+    return tuple(json.loads(str(value))) if value else ()
+
+
 def valid_scope(scope: str) -> bool:
     return len(scope) <= 200 and SCOPE.fullmatch(scope) is not None and ".." not in scope.split("/")
 
@@ -297,19 +347,35 @@ class Permissions:
         scope: str | None = None,
         mode: Mode | str = Mode.FREE,
         bootstrap: bool = False,
+        excluded: Iterable[str] = (),
     ) -> Grant:
+        """Give a principal a role template or an action pattern, optionally limited
+        to ``scope`` and with ``excluded`` sub-scopes it does not reach."""
         patterns = self._check_request(role, pattern, scope)
+        cut = self._check_excluded(scope, excluded)
         chosen = Mode(mode)
         with self._store.unit() as conn:
             if not bootstrap:
                 if by.id == principal.id:
                     raise GrantError("nobody grants rights to themselves")
-                self._check_holds(by, patterns, scope, chosen)
-            grant = Grant("g_" + secrets.token_hex(8), principal.id, role, pattern, scope, chosen)
+                self._check_holds(by, patterns, scope, chosen, cut)
+            grant = Grant(
+                "g_" + secrets.token_hex(8), principal.id, role, pattern, scope, chosen, cut
+            )
             conn.execute(
                 "INSERT INTO grant_entry (id, principal, role, pattern, scope, mode, granted_by,"
-                " granted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                (grant.id, principal.id, role, pattern, scope, chosen.value, by.actor, utc_now()),
+                " granted_at, excluded) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    grant.id,
+                    principal.id,
+                    role,
+                    pattern,
+                    scope,
+                    chosen.value,
+                    by.actor,
+                    utc_now(),
+                    _encode_excluded(cut),
+                ),
             )
         return grant
 
@@ -366,7 +432,7 @@ class Permissions:
         with self._store.reading() as conn:
             if grant_id.startswith("hg_"):
                 row = conn.execute(
-                    "SELECT role, grp, template, pattern, scope, mode FROM holder_grant"
+                    "SELECT role, grp, template, pattern, scope, mode, excluded FROM holder_grant"
                     " WHERE id = ?",
                     (grant_id,),
                 ).fetchone()
@@ -375,16 +441,33 @@ class Permissions:
                 holder = Holder("role", str(row[0])) if row[0] else Holder("group", str(row[1]))
                 if self.part_of(by, holder):
                     raise GrantError(f"nobody changes a {holder.kind} they are part of")
-                return HolderGrant(grant_id, holder, row[2], row[3], row[4], Mode(str(row[5])))
+                return HolderGrant(
+                    grant_id,
+                    holder,
+                    row[2],
+                    row[3],
+                    row[4],
+                    Mode(str(row[5])),
+                    _decode_excluded(row[6]),
+                )
             row = conn.execute(
-                "SELECT principal, role, pattern, scope, mode FROM grant_entry WHERE id = ?",
+                "SELECT principal, role, pattern, scope, mode, excluded FROM grant_entry"
+                " WHERE id = ?",
                 (grant_id,),
             ).fetchone()
         if row is None:
             return None
         if str(row[0]) == by.id and Mode(str(row[4])) is not Mode.FREE:
             raise GrantError("nobody loosens their own grant")
-        return Grant(grant_id, str(row[0]), row[1], row[2], row[3], Mode(str(row[4])))
+        return Grant(
+            grant_id,
+            str(row[0]),
+            row[1],
+            row[2],
+            row[3],
+            Mode(str(row[4])),
+            _decode_excluded(row[5]),
+        )
 
     def affected(self, grant_id: str) -> str | None:
         """Whose grant this is, as a scope: ``principal:<id>``, ``role:<id>`` or
@@ -412,7 +495,7 @@ class Permissions:
         modes = [
             g.mode
             for g in self.grants(holder)
-            if _scope_covers(g.scope, scope)
+            if _grant_covers(g, scope)
             and any(_covers(p, registered.name, registered.risk) for p in self._patterns(g))
         ]
         return strictest(modes) if modes else None
@@ -430,11 +513,34 @@ class Permissions:
             raise GrantError("invalid scope")
         return self._roles[role].patterns if role is not None else (pattern or "",)
 
+    @staticmethod
+    def _check_excluded(scope: str | None, excluded: Iterable[str]) -> tuple[str, ...]:
+        """Exceptions are valid scopes strictly inside the grant's scope, without
+        duplicates or one inside another; sorted, so equal sets read the same."""
+        if isinstance(excluded, str):
+            raise GrantError("exceptions are a list of scopes")
+        cut = tuple(sorted(set(excluded)))
+        if len(cut) > MAX_EXCLUDED:
+            raise GrantError(f"at most {MAX_EXCLUDED} exceptions in one grant")
+        for x in cut:
+            if not isinstance(x, str) or not valid_scope(x):
+                raise GrantError("invalid scope in the exceptions")
+            if x == scope or not _scope_covers(scope, x):
+                raise GrantError("an exception lies inside the grant's scope")
+            if any(y != x and _scope_covers(y, x) for y in cut):
+                raise GrantError("an exception lies inside another exception")
+        return cut
+
     def _check_holds(
-        self, by: Principal, patterns: Iterable[str], scope: str | None, mode: Mode
+        self,
+        by: Principal,
+        patterns: Iterable[str],
+        scope: str | None,
+        mode: Mode,
+        excluded: tuple[str, ...] = (),
     ) -> None:
         for p in patterns:
-            if not self.holds(by, p, scope):
+            if not self.holds(by, p, scope, excluded):
                 raise GrantError(f"you cannot grant what you do not hold: {p}")
             if _STRICTNESS[mode] < _STRICTNESS[self._floor(by, p, scope)]:
                 raise GrantError(f"you cannot grant {p} in a looser mode than you hold it")
@@ -470,6 +576,7 @@ class Permissions:
         pattern: str | None = None,
         scope: str | None = None,
         mode: Mode | str = Mode.FREE,
+        excluded: Iterable[str] = (),
     ) -> HolderGrant:
         """Give a role or a group a role template or an action pattern.
 
@@ -477,6 +584,7 @@ class Permissions:
         the role or be in the group: nobody widens a role or group they are part of.
         """
         patterns = self._check_request(role, pattern, scope)
+        cut = self._check_excluded(scope, excluded)
         # The checks and the insert share one transaction, so a membership or
         # grant change in between cannot slip past them.
         with self._store.unit() as conn:
@@ -490,11 +598,13 @@ class Permissions:
             if self.part_of(by, holder):
                 raise GrantError(f"nobody grants rights to a {holder.kind} they are part of")
             chosen = Mode(mode)
-            self._check_holds(by, patterns, scope, chosen)
-            grant = HolderGrant("hg_" + secrets.token_hex(8), holder, role, pattern, scope, chosen)
+            self._check_holds(by, patterns, scope, chosen, cut)
+            grant = HolderGrant(
+                "hg_" + secrets.token_hex(8), holder, role, pattern, scope, chosen, cut
+            )
             conn.execute(
                 "INSERT INTO holder_grant (id, role, grp, template, pattern, scope, mode,"
-                " granted_by, granted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " granted_by, granted_at, excluded) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     grant.id,
                     holder.id if holder.kind == "role" else None,
@@ -505,6 +615,7 @@ class Permissions:
                     chosen.value,
                     by.actor,
                     utc_now(),
+                    _encode_excluded(cut),
                 ),
             )
         return grant
@@ -517,11 +628,16 @@ class Permissions:
         column = "role" if holder.kind == "role" else "grp"
         with self._store.reading() as conn:
             rows = conn.execute(
-                f"SELECT id, template, pattern, scope, mode FROM holder_grant WHERE {column} = ?"  # noqa: S608 (fixed column name)
-                " ORDER BY granted_at, id",
+                "SELECT id, template, pattern, scope, mode, excluded FROM holder_grant"  # noqa: S608 (fixed column name)
+                f" WHERE {column} = ? ORDER BY granted_at, id",
                 (holder.id,),
             ).fetchall()
-        return [HolderGrant(str(r[0]), holder, r[1], r[2], r[3], Mode(str(r[4]))) for r in rows]
+        return [
+            HolderGrant(
+                str(r[0]), holder, r[1], r[2], r[3], Mode(str(r[4])), _decode_excluded(r[5])
+            )
+            for r in rows
+        ]
 
     def part_of(self, principal: Principal, holder: Holder) -> bool:
         """Whether ``principal`` fills the role or is in the group (or an umbrella over it).
@@ -545,14 +661,22 @@ class Permissions:
     def holds_all(self, holder: Principal, grants: Iterable[Grant | HolderGrant]) -> bool:
         """Whether ``holder`` holds every one of ``grants``, pattern, scope and mode alike."""
         return all(
-            self.holds(holder, p, g.scope)
+            self.holds(holder, p, g.scope, g.excluded)
             and _STRICTNESS[g.mode] >= _STRICTNESS[self._floor(holder, p, g.scope)]
             for g in grants
             for p in self._patterns(g)
         )
 
-    def holds(self, holder: Principal, pattern: str, scope: str | None) -> bool:
-        """Whether ``holder`` may hand ``pattern`` on, for objects under ``scope``.
+    def holds(
+        self,
+        holder: Principal,
+        pattern: str,
+        scope: str | None,
+        excluded: tuple[str, ...] = (),
+    ) -> bool:
+        """Whether ``holder`` may hand ``pattern`` on, for objects under ``scope``
+        except those under ``excluded``. A grant of the holder with exceptions counts
+        only when the new grant excepts at least as much inside ``scope``.
 
         An exact action name needs that action at that scope. A wildcard needs a
         wildcard of the holder that contains it, so a delegated wildcard can never
@@ -573,12 +697,12 @@ class Permissions:
             except UnknownActionError:
                 return False
             return any(
-                _scope_covers(grant.scope, scope)
+                _grant_holds_within(grant, scope, excluded)
                 and any(_covers(p, registered.name, registered.risk) for p in self._patterns(grant))
                 for grant in own
             )
         return any(
-            _scope_covers(grant.scope, scope)
+            _grant_holds_within(grant, scope, excluded)
             and any(_within(pattern, q) for q in self._patterns(grant))
             for grant in own
         )
@@ -622,11 +746,14 @@ class Permissions:
     def grants(self, principal: Principal) -> list[Grant]:
         with self._store.reading() as conn:
             rows = conn.execute(
-                "SELECT id, principal, role, pattern, scope, mode FROM grant_entry"
+                "SELECT id, principal, role, pattern, scope, mode, excluded FROM grant_entry"
                 " WHERE principal = ? ORDER BY granted_at, id",
                 (principal.id,),
             ).fetchall()
-        return [Grant(str(r[0]), str(r[1]), r[2], r[3], r[4], Mode(str(r[5]))) for r in rows]
+        return [
+            Grant(str(r[0]), str(r[1]), r[2], r[3], r[4], Mode(str(r[5])), _decode_excluded(r[6]))
+            for r in rows
+        ]
 
     # -- the check --------------------------------------------------------
 
@@ -652,7 +779,7 @@ class Permissions:
         modes = [
             grant.mode
             for grant in self.effective_grants(principal)
-            if _scope_covers(grant.scope, scope)
+            if _grant_covers(grant, scope)
             and any(_covers(p, registered.name, registered.risk) for p in self._patterns(grant))
         ]
         if not modes:
