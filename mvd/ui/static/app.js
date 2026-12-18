@@ -278,10 +278,17 @@ function bindConcierge() {
   const log = panel.querySelector(".mvd-concierge__log");
   const API = "/api/concierge/threads";
   let current = null;
+  let loading = null;
   loadIcon("concierge-bell").then((svg) => { openButton.innerHTML = svg; });
   const line = (m) => `<li class="${m.from_concierge ? "" : "mvd-mine"}">${esc(m.text)}</li>`;
   const footer = () => `<li class="ds-muted"><a href="#/concierge${current ? `?thread=${esc(current)}` : ""}">${esc(t("concierge.panel.all"))}</a></li>`;
-  async function load() {
+  // Wide screens show the panel without opening it, so it loads after every sign-in too;
+  // a message waits for that load, so it goes into the open thread, not a new one.
+  function load() {
+    loading = fill();
+    return loading;
+  }
+  async function fill() {
     try {
       const open = (await json(API)).threads.find((th) => !th.closed);
       current = open ? open.id : null;
@@ -308,6 +315,7 @@ function bindConcierge() {
     const text = field.value.trim();
     if (!text) return;
     try {
+      await (loading || load());
       if (current) {
         await json(`${API}/${encodeURIComponent(current)}/messages`, { method: "POST", body: JSON.stringify({ text }) });
       } else {
@@ -324,6 +332,7 @@ function bindConcierge() {
       log.insertAdjacentHTML("beforeend", `<li role="alert">${esc(t(key))}</li>`);
     }
   });
+  return { load };
 }
 
 async function start() {
@@ -331,6 +340,7 @@ async function start() {
   setSignedIn(true);
   await renderNav(menu);
   i18n.apply(document);
+  concierge.load();
   await route();
 }
 
@@ -349,7 +359,7 @@ async function redeemLink() {
   }
 }
 
-bindConcierge();
+const concierge = bindConcierge();
 document.getElementById("signout").addEventListener("click", signOut);
 window.addEventListener("hashchange", route);
 if (await redeemLink()) start().catch((error) => (error.signin ? showSignin() : null));
