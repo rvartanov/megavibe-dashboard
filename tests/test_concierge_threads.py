@@ -275,3 +275,16 @@ def test_the_concierge_has_the_hourly_limit_too(core: Core) -> None:
         threads.reply(concierge, thread.id, f"r{i}")
     with pytest.raises(TooMany):
         threads.reply(concierge, thread.id, "one too many")
+
+
+def test_closing_is_audited_for_the_owner_and_the_concierge(core: Core, client: TestClient) -> None:
+    admin = _admin(core)
+    _, token = _asker(core, admin, "agent-a")
+    _, concierge = _concierge(core, admin)
+    own = _open(client, token)["thread"]["id"]
+    other = _open(client, token)["thread"]["id"]
+    assert client.post(f"{THREADS}/{own}/close", headers=_auth(token)).status_code == 200
+    assert client.post(f"{THREADS}/{other}/close", headers=_auth(concierge)).status_code == 200
+    targets = " ".join(e.target for e in core.audit.recent(50))
+    assert f"concierge:{own} close" in targets
+    assert f"thread={other} close" in targets

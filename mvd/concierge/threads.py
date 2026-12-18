@@ -319,10 +319,23 @@ class Threads:
     def close(self, who: Principal, thread_id: str) -> Thread:
         """Close a thread: its principal or the Concierge may; messages stay."""
         thread = self.visible_to(who, thread_id)
-        if thread.closed_at is None:
+        if thread.closed_at is not None:
+            return thread
+        if thread.principal != who.id:
+            # The Concierge closes under ``concierge.thread.reply``, a write action that
+            # core already audits in the transaction it opened.
             with self._store.transaction() as conn:
-                conn.execute(
-                    "UPDATE concierge_thread SET closed_at = ? WHERE id = ?",
-                    (utc_now(), thread_id),
-                )
+                self._set_closed(conn, thread_id)
+            return self.get(thread_id)
+        # The owner closes under ``concierge.chat.ask`` (read risk): record it here.
+        with self._store.atomic() as conn:
+            self._set_closed(conn, thread_id)
+            self._audit.append(who.actor, ASK, f"concierge:{thread_id} close", "ok")
         return self.get(thread_id)
+
+    @staticmethod
+    def _set_closed(conn: sqlite3.Connection, thread_id: str) -> None:
+        conn.execute(
+            "UPDATE concierge_thread SET closed_at = ? WHERE id = ? AND closed_at IS NULL",
+            (utc_now(), thread_id),
+        )
