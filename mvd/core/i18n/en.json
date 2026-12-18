@@ -2,6 +2,8 @@
   "action.ai.overview.read": "See AI",
   "action.communication.overview.read": "See communication",
   "action.concierge.chat.ask": "Ask the Concierge",
+  "action.concierge.thread.read": "Read every thread with the Concierge (the Concierge role)",
+  "action.concierge.thread.reply": "Reply as the Concierge",
   "action.core.approval.decide": "Decide on approval requests",
   "action.core.audit.read": "Read the audit log",
   "action.core.grant.manage": "Grant and revoke rights",
