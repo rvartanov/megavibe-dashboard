@@ -8,25 +8,152 @@ actions with the asker's own grants; text in a chat never grants authority.
 
 from __future__ import annotations
 
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from typing import Any
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException, Query, status
 from pydantic import BaseModel, Field
 
+from mvd.concierge.threads import (
+    ASK,
+    MAX_TEXT,
+    SCHEMA,
+    THREAD_READ,
+    THREAD_REPLY,
+    ThreadError,
+    ThreadNotFound,
+    Threads,
+    TooMany,
+)
 from mvd.core.actions import Action, Risk
 from mvd.core.context import Core
 from mvd.core.domain import Domain
+from mvd.core.identity import Principal
+from mvd.core.proposals import is_concierge
+from mvd.core.tools import Tool, ToolError
 from mvd.core.web import CallerDep, perform
 
-ACTIONS = (Action("concierge.chat.ask", Risk.READ, "action.concierge.chat.ask"),)
+ACTIONS = (
+    Action(ASK, Risk.READ, "action.concierge.chat.ask"),
+    Action(THREAD_READ, Risk.READ, "action.concierge.thread.read"),
+    Action(THREAD_REPLY, Risk.WRITE, "action.concierge.thread.reply"),
+)
 
 
 class Question(BaseModel):
     text: str = Field(min_length=1, max_length=4000)
 
 
+class Text(BaseModel):
+    text: str = Field(min_length=1, max_length=MAX_TEXT)
+
+
+@contextmanager
+def _errors() -> Iterator[None]:
+    try:
+        yield
+    except ThreadNotFound:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "no such thread") from None
+    except TooMany as exc:
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            f"too many {exc}",
+            headers={"Retry-After": "600"},
+        ) from None
+    except ThreadError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from None
+
+
+def _own_or_concierge(threads: Threads, who: Principal, thread_id: str) -> tuple[str, bool]:
+    """The action that covers ``who`` on this thread, and whether it acts as the Concierge
+    on someone else's thread."""
+    thread = threads.visible_to(who, thread_id)
+    if thread.principal == who.id:
+        return ASK, False
+    return THREAD_READ, True
+
+
 def router(core: Core) -> APIRouter:
     api = APIRouter()
+    threads = Threads(core.store, core.audit)
+
+    @api.get("/threads")
+    def list_threads(
+        who: CallerDep, queue: bool = Query(default=False), unread: bool = Query(default=False)
+    ) -> dict[str, Any]:
+        """The caller's own threads; ``queue`` gives the Concierge every open thread."""
+        if queue:
+            if not is_concierge(who):
+                raise HTTPException(status.HTTP_403_FORBIDDEN, "only the concierge role")
+            found = perform(core, who, THREAD_READ, lambda: threads.queue(unread_only=unread))
+        else:
+            found = perform(core, who, ASK, lambda: threads.mine(who))
+        return {"threads": [t.to_json() for t in found]}
+
+    @api.post("/threads", status_code=201)
+    def open_thread(body: Text, who: CallerDep) -> dict[str, Any]:
+        with _errors():
+            thread, message = perform(
+                core,
+                who,
+                ASK,
+                lambda: threads.open(who, body.text),
+                detail=f"thread open len={len(body.text)}",
+            )
+        return {"thread": thread.to_json(), "message": message.to_json()}
+
+    @api.get("/threads/{thread_id}")
+    def read_thread(thread_id: str, who: CallerDep) -> dict[str, Any]:
+        with _errors():
+            action, as_concierge = _own_or_concierge(threads, who, thread_id)
+
+            def read() -> dict[str, Any]:
+                thread = threads.get(thread_id)
+                messages = threads.messages(thread_id)
+                if as_concierge:
+                    threads.mark_read(who, thread_id)
+                return {"thread": thread.to_json(), "messages": [m.to_json() for m in messages]}
+
+            result: dict[str, Any] = perform(core, who, action, read, detail=f"thread={thread_id}")
+            return result
+
+    @api.post("/threads/{thread_id}/messages", status_code=201)
+    def write(thread_id: str, body: Text, who: CallerDep) -> dict[str, Any]:
+        with _errors():
+            _, as_concierge = _own_or_concierge(threads, who, thread_id)
+            detail = f"thread={thread_id} len={len(body.text)}"
+            if as_concierge:
+                message = perform(
+                    core,
+                    who,
+                    THREAD_REPLY,
+                    lambda: threads.reply(who, thread_id, body.text),
+                    detail=detail,
+                )
+            else:
+                message = perform(
+                    core,
+                    who,
+                    ASK,
+                    lambda: threads.write(who, thread_id, body.text),
+                    detail=detail,
+                )
+            return {"message": message.to_json()}
+
+    @api.post("/threads/{thread_id}/close")
+    def close(thread_id: str, who: CallerDep) -> dict[str, Any]:
+        with _errors():
+            _, as_concierge = _own_or_concierge(threads, who, thread_id)
+            action = THREAD_REPLY if as_concierge else ASK
+            thread = perform(
+                core,
+                who,
+                action,
+                lambda: threads.close(who, thread_id),
+                detail=f"thread={thread_id} close",
+            )
+            return {"thread": thread.to_json()}
 
     @api.post("/ask")
     def ask(body: Question, who: CallerDep) -> dict[str, Any]:
@@ -40,9 +167,160 @@ def router(core: Core) -> APIRouter:
             ]
             return {"reply": "concierge.no_ai", "places": places}
 
-        return perform(core, who, "concierge.chat.ask", answer)
+        return perform(core, who, ASK, answer)
 
     return api
+
+
+def tools(core: Core) -> list[Tool]:
+    """MCP tools: anyone with ``concierge.chat.ask`` writes to the Concierge; the role that
+    fills ``concierge`` reads the queue and replies (ADR 0004 decision 5)."""
+    threads = Threads(core.store, core.audit)
+
+    def call(run: Any) -> Any:
+        try:
+            return run()
+        except ThreadNotFound:
+            raise ToolError("no such thread") from None
+        except TooMany as exc:
+            raise ToolError(f"too many {exc}; try again later") from None
+        except ThreadError as exc:
+            raise ToolError(str(exc)) from None
+
+    def text_arg(args: Mapping[str, Any]) -> str:
+        text = args.get("text")
+        if not isinstance(text, str) or not text.strip() or len(text) > MAX_TEXT:
+            raise ToolError(f"text is 1 to {MAX_TEXT} characters")
+        return text
+
+    def thread_arg(args: Mapping[str, Any]) -> str:
+        thread = args.get("thread")
+        if not isinstance(thread, str) or not thread:
+            raise ToolError("thread is a thread id")
+        return thread
+
+    def ask(who: Principal, args: Mapping[str, Any]) -> dict[str, Any]:
+        text = text_arg(args)
+        thread = args.get("thread")
+        if thread is None:
+            made, message = call(
+                lambda: core.perform(
+                    who,
+                    ASK,
+                    lambda: threads.open(who, text),
+                    detail=f"thread open len={len(text)}",
+                )
+            )
+            return {"thread": made.id, "message": message.to_json()}
+        thread_id = thread_arg(args)
+        message = call(
+            lambda: core.perform(
+                who,
+                ASK,
+                lambda: threads.write(who, thread_id, text),
+                detail=f"thread={thread_id} len={len(text)}",
+            )
+        )
+        return {"thread": thread_id, "message": message.to_json()}
+
+    def mine(who: Principal, args: Mapping[str, Any]) -> dict[str, Any]:
+        found = core.perform(who, ASK, lambda: threads.mine(who))
+        return {"threads": [t.to_json() for t in found]}
+
+    def queue(who: Principal, args: Mapping[str, Any]) -> dict[str, Any]:
+        if not is_concierge(who):
+            raise ToolError("only the concierge role reads the queue")
+        unread = bool(args.get("unread_only", True))
+        found = core.perform(who, THREAD_READ, lambda: threads.queue(unread_only=unread))
+        return {"threads": [t.to_json() for t in found]}
+
+    def read(who: Principal, args: Mapping[str, Any]) -> dict[str, Any]:
+        thread_id = thread_arg(args)
+
+        def run() -> dict[str, Any]:
+            thread = threads.visible_to(who, thread_id)
+            as_concierge = thread.principal != who.id
+            action = THREAD_READ if as_concierge else ASK
+
+            def load() -> dict[str, Any]:
+                messages = threads.messages(thread_id)
+                if as_concierge:
+                    threads.mark_read(who, thread_id)
+                return {"thread": thread.to_json(), "messages": [m.to_json() for m in messages]}
+
+            result: dict[str, Any] = core.perform(who, action, load, detail=f"thread={thread_id}")
+            return result
+
+        out: dict[str, Any] = call(run)
+        return out
+
+    def reply(who: Principal, args: Mapping[str, Any]) -> dict[str, Any]:
+        thread_id, text = thread_arg(args), text_arg(args)
+        if not is_concierge(who):
+            raise ToolError("only the concierge role replies; write in your own thread instead")
+        message = call(
+            lambda: core.perform(
+                who,
+                THREAD_REPLY,
+                lambda: threads.reply(who, thread_id, text),
+                detail=f"thread={thread_id} len={len(text)}",
+            )
+        )
+        return {"message": message.to_json()}
+
+    text_schema = {"type": "string", "minLength": 1, "maxLength": MAX_TEXT}
+    return [
+        Tool(
+            "concierge_ask",
+            "Write to the Concierge: a new thread, or a message in one of your own threads.",
+            ask,
+            action=ASK,
+            read_only=False,
+            schema={
+                "type": "object",
+                "properties": {"text": text_schema, "thread": {"type": "string"}},
+                "required": ["text"],
+                "additionalProperties": False,
+            },
+        ),
+        Tool("concierge_my_threads", "Your own threads with the Concierge.", mine, action=ASK),
+        Tool(
+            "concierge_queue",
+            "For the Concierge: open threads, unread ones first.",
+            queue,
+            action=THREAD_READ,
+            schema={
+                "type": "object",
+                "properties": {"unread_only": {"type": "boolean"}},
+                "additionalProperties": False,
+            },
+        ),
+        Tool(
+            "concierge_thread",
+            "Read a thread (your own, or any thread for the Concierge, which marks it read).",
+            read,
+            action=ASK,
+            schema={
+                "type": "object",
+                "properties": {"thread": {"type": "string"}},
+                "required": ["thread"],
+                "additionalProperties": False,
+            },
+        ),
+        Tool(
+            "concierge_reply",
+            "For the Concierge: reply in a thread. A reply is text; it grants nothing.",
+            reply,
+            action=THREAD_REPLY,
+            read_only=False,
+            schema={
+                "type": "object",
+                "properties": {"thread": {"type": "string"}, "text": text_schema},
+                "required": ["thread", "text"],
+                "additionalProperties": False,
+            },
+        ),
+    ]
 
 
 DOMAIN = Domain(
@@ -50,6 +328,8 @@ DOMAIN = Domain(
     label="domain.concierge",
     icon="concierge-bell",
     actions=ACTIONS,
+    schemas=(SCHEMA,),
     router=router,
+    tools=tools,
     order=900,
 )
