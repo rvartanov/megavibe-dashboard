@@ -77,8 +77,7 @@ function roleCard(ctx, role, names, can) {
         <label class="ds-check"><input type="radio" name="via" value="url"> ${esc(ctx.t("roles.connect.via_url"))}</label></fieldset>
         <label class="ds-field"><span class="ds-label">${esc(ctx.t("roles.connect.days"))}</span>
         <input class="ds-input" name="days" type="number" min="1" max="365" value="90" required></label>
-        <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(ctx.t("roles.connect.submit"))}</button></div></form>
-        <div data-credential="${esc(role.id)}"></div></details>`
+        <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(ctx.t("roles.connect.submit"))}</button></div></form></details>`
     : "";
   return `<li class="ds-card mvd-role">
     <h2>${quietIcon(ctx, role.active ? "circle-check" : "clock", state)} ${esc(role.name)}</h2>
@@ -89,19 +88,24 @@ function roleCard(ctx, role, names, can) {
     <div class="mvd-form-actions">${toggle}</div>${grantForm}${connectForm}</li>`;
 }
 
-// The credential is shown once: the full MCP address plus, for a bearer token, the token.
-function showCredential(ctx, box, answer) {
-  const base = `${location.origin}/mcp`;
+// A credential is shown once. Until the person says they copied it, it stays on the page
+// through every re-render (in memory only, never in storage), so editing another role
+// cannot make it disappear while the connection keeps working.
+const unseen = new Map();
+
+function credentialBox(ctx, key, entry) {
+  const { answer, role } = entry;
   const rows = answer.via === "url"
     ? `<label class="ds-field"><span class="ds-label">${esc(ctx.t("roles.credential.url"))}</span>
         <input class="ds-input" readonly value="${esc(location.origin + answer.path)}"></label>`
     : `<label class="ds-field"><span class="ds-label">${esc(ctx.t("roles.credential.address"))}</span>
-        <input class="ds-input" readonly value="${esc(base)}"></label>
+        <input class="ds-input" readonly value="${esc(`${location.origin}/mcp`)}"></label>
         <label class="ds-field"><span class="ds-label">${esc(ctx.t("roles.credential.token"))}</span>
         <input class="ds-input" readonly value="${esc(answer.token)}"></label>`;
-  box.innerHTML = `<div class="ds-callout ds-callout--success" role="status">
-    <p>${esc(ctx.t("roles.credential.once"))}</p>${rows}</div>`;
-  box.querySelector("input")?.focus();
+  return `<div class="ds-callout ds-callout--success">
+    <p><strong>${esc(ctx.t("roles.credential.for", { name: entry.name, role }))}</strong></p>
+    <p>${esc(ctx.t("roles.credential.once"))}</p>${rows}
+    <div class="mvd-form-actions"><button class="ds-btn" type="button" data-copied="${esc(key)}">${esc(ctx.t("roles.credential.copied"))}</button></div></div>`;
 }
 
 export async function showRoles(ctx) {
@@ -127,8 +131,11 @@ export async function showRoles(ctx) {
   const list = roles.length
     ? `<ul class="mvd-roles">${roles.map((r) => roleCard(ctx, r, names, can)).join("")}</ul>`
     : `<p>${esc(t("roles.empty"))}</p>`;
+  // Only the person who connected sees it again; another sign-in in this tab never does.
+  for (const [key, entry] of unseen) if (entry.by !== me.id) unseen.delete(key);
+  const credentials = [...unseen].map(([key, entry]) => credentialBox(ctx, key, entry)).join("");
   main.innerHTML = `<h1>${esc(t("roles.title"))}</h1><p>${esc(t("roles.intro"))}</p>
-    <p id="roles-status" role="status"></p>${createForm}${list}`;
+    <p id="roles-status" role="status"></p>${credentials}${createForm}${list}`;
 
   const say = (text) => { document.getElementById("roles-status").textContent = text; };
   const again = async (key) => { await showRoles(ctx); if (key) say(t(key)); };
@@ -142,6 +149,12 @@ export async function showRoles(ctx) {
       await again("roles.created");
     } catch (error) { say(errorText(ctx, error)); }
   });
+  for (const button of main.querySelectorAll("button[data-copied]")) {
+    button.addEventListener("click", () => {
+      unseen.delete(button.dataset.copied);
+      button.closest(".ds-callout").remove();
+    });
+  }
   for (const button of main.querySelectorAll("button[data-role]")) {
     button.addEventListener("click", async () => {
       try {
@@ -173,14 +186,15 @@ export async function showRoles(ctx) {
       event.preventDefault();
       const data = new FormData(form);
       const role = form.dataset.connect;
+      const name = data.get("name").trim();
       try {
         const answer = await send(`${API}/roles/${encodeURIComponent(role)}/connections`, "POST", {
-          name: data.get("name").trim(), via: data.get("via"), days: Number(data.get("days")),
+          name, via: data.get("via"), days: Number(data.get("days")),
         });
-        // Keep the page as it is: a re-render would lose the one-time credential.
-        form.hidden = true;
-        showCredential(ctx, main.querySelector(`[data-credential="${CSS.escape(role)}"]`), answer);
-        say(t("roles.connect.done"));
+        const roleName = roles.find((r) => r.id === role)?.name || role;
+        unseen.set(answer.assignment, { answer, name, role: roleName, by: me.id });
+        await again("roles.connect.done");
+        main.querySelector(`[data-copied="${CSS.escape(answer.assignment)}"]`)?.closest(".ds-callout")?.querySelector("input")?.focus();
       } catch (error) {
         say(error?.status === 403 && !error.detail?.code ? t("roles.connect.sign_in_again") : errorText(ctx, error));
       }

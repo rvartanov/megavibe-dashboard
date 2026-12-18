@@ -247,6 +247,8 @@
   "roles.create": "Nieuwe rol",
   "roles.created": "Rol gemaakt.",
   "roles.credential.address": "MCP-adres",
+  "roles.credential.copied": "Gekopieerd, verbergen",
+  "roles.credential.for": "Sleutel voor {name} als {role}",
   "roles.credential.once": "Wordt maar één keer getoond. Zet het nu in de AI-dienst en houd het geheim.",
   "roles.credential.token": "Sleutel (token)",
   "roles.credential.url": "Geheim MCP-adres",

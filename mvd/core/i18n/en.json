@@ -247,6 +247,8 @@
   "roles.create": "New role",
   "roles.created": "Role created.",
   "roles.credential.address": "MCP address",
+  "roles.credential.copied": "I copied it, hide it",
+  "roles.credential.for": "Credential for {name} as {role}",
   "roles.credential.once": "Shown only once. Put it in the AI service now; keep it secret.",
   "roles.credential.token": "Key (token)",
   "roles.credential.url": "Secret MCP address",
