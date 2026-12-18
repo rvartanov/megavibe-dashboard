@@ -119,7 +119,7 @@ export async function showSecurity(ctx) {
       await step();
       confirmBox.hidden = true;
     } catch (error) {
-      if (error.signin) throw error;
+      if (error.signin) return location.reload();  // in a handler: the sign-in page
       if (needsPasskey(error) && ctx.passkey) {
         retry = step;
         retryForm = form;
@@ -154,7 +154,7 @@ export async function showSecurity(ctx) {
       const { items } = await ctx.json(`${API}/folders/${encodePath(details.dataset.folder)}/items`);
       body.innerHTML = folderBody(ctx, details.dataset.folder, items);
     } catch (error) {
-      if (error.signin) throw error;
+      if (error.signin) return location.reload();  // in a handler: the sign-in page
       body.innerHTML = `<p class="ds-callout ds-callout--danger" role="alert">${esc(errorText(ctx, error))}</p>`;
     }
   }
@@ -241,7 +241,7 @@ export async function showSecurity(ctx) {
         await showSecurity(ctx);
         status(ctx.t("vault.folder.created", { name }));
       } catch (error) {
-        if (error.signin) throw error;
+        if (error.signin) return location.reload();  // in a handler: the sign-in page
         status(errorText(ctx, error));
       }
     } else if (form.matches(".mvd-vault-search")) {
@@ -257,7 +257,7 @@ export async function showSecurity(ctx) {
           ? `<ul class="mvd-role__list" aria-label="${esc(ctx.t("vault.search.results"))}">${rows.join("")}</ul>${result.truncated ? `<p class="ds-muted">${esc(ctx.t("vault.search.more"))}</p>` : ""}`
           : `<p class="ds-muted">${esc(ctx.t("vault.search.none"))}</p>`;
       } catch (error) {
-        if (error.signin) throw error;
+        if (error.signin) return location.reload();  // in a handler: the sign-in page
         found.innerHTML = `<p role="alert">${esc(errorText(ctx, error))}</p>`;
       }
     }
