@@ -48,7 +48,11 @@ from mvd.core.storage import Migration, Schema, Store, utc_now
 # Patterns beyond exact names and "prefix.*": every action, and every read action.
 SPECIAL = ("*", "*.read")
 # A scope is "type:path", path segments separated by "/"; no empty, "." or ".." segment.
-_SEGMENT = r"[A-Za-z0-9_][A-Za-z0-9_.-]*"
+# Other characters are percent-encoded (upper-case hex), so any name a domain has (a
+# vault folder with a space, a non-ASCII name) maps to exactly one scope.
+_PCT = r"%[0-9A-F]{2}"
+_SEGMENT = rf"(?:[A-Za-z0-9_]|{_PCT})(?:[A-Za-z0-9_.-]|{_PCT})*"
+MAX_SCOPE = 1024
 SCOPE = re.compile(rf"[a-z][a-z0-9_]*:{_SEGMENT}(?:/{_SEGMENT})*")
 
 SCHEMA = Schema(
@@ -310,7 +314,25 @@ def _decode_excluded(value: object) -> tuple[str, ...]:
 
 
 def valid_scope(scope: str) -> bool:
-    return len(scope) <= 200 and SCOPE.fullmatch(scope) is not None and ".." not in scope.split("/")
+    return (
+        len(scope) <= MAX_SCOPE
+        and SCOPE.fullmatch(scope) is not None
+        and ".." not in scope.split("/")
+    )
+
+
+def scope_segment(name: str) -> str:
+    """One path segment of a scope for any non-empty name: characters outside
+    ``A-Z a-z 0-9 _ . -`` and a leading ``.`` or ``-`` are percent-encoded as UTF-8."""
+    if not name:
+        raise ValueError("a scope segment is never empty")
+    out = []
+    for i, ch in enumerate(name):
+        if (ch.isascii() and (ch.isalnum() or ch == "_")) or (i > 0 and ch in ".-"):
+            out.append(ch)
+        else:
+            out.extend(f"%{b:02X}" for b in ch.encode("utf-8"))
+    return "".join(out)
 
 
 class Permissions:
