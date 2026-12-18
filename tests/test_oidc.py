@@ -837,3 +837,37 @@ def test_the_sign_in_page_is_served_with_its_texts(client: TestClient) -> None:
     for lang in ("en", "nl"):
         texts = json.loads((folder / f"{lang}.json").read_text(encoding="utf-8"))
         assert sorted(k for k in keys if k not in texts) == [], lang
+
+
+def test_a_refresh_keeps_the_issuer_of_its_sign_in(tmp_path: Path) -> None:
+    other = "https://mvd-b.example.test"
+    built = build_core(tmp_path / "data", origins=[MVD, other])
+    try:
+        with TestClient(create_app(built), base_url=MVD, follow_redirects=False) as client:
+            service, _, _, answer = _signed_in_flow(built, client)
+        with TestClient(create_app(built), base_url=other, follow_redirects=False) as elsewhere:
+            moved = _refresh(elsewhere, service, answer["refresh_token"])
+            assert moved.json()["error"] == "invalid_grant"
+        with TestClient(create_app(built), base_url=MVD, follow_redirects=False) as client:
+            same = _refresh(client, service, answer["refresh_token"])
+            assert same.status_code == 200, same.text
+            assert _verified(client, same.json()["id_token"])["iss"] == MVD
+    finally:
+        built.store.close()
+
+
+def test_the_token_endpoint_never_asks_for_the_key_inside_its_transaction(
+    core: Core, client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One lock order: the signing key is resolved before the store is taken."""
+    keys = core.oidc.keys
+    original = keys.current
+
+    def guarded() -> Any:
+        busy = core.store._conn.in_transaction
+        assert not busy, "signing key asked for inside a transaction"
+        return original()
+
+    monkeypatch.setattr(keys, "current", guarded)
+    service, _, _, answer = _signed_in_flow(core, client)
+    assert _refresh(client, service, answer["refresh_token"]).status_code == 200

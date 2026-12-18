@@ -118,6 +118,7 @@ SCHEMA = Schema(
                     client_id    TEXT NOT NULL,
                     principal    TEXT NOT NULL REFERENCES principal(id),
                     session_hash TEXT NOT NULL,
+                    issuer       TEXT NOT NULL,
                     auth_time    INTEGER NOT NULL,
                     by_passkey   INTEGER NOT NULL,
                     refresh_hash TEXT UNIQUE,
@@ -715,13 +716,14 @@ class OIDC:
                 raise OAuthError("invalid_request", "the request is unknown or has expired", 404)
             conn.execute("DELETE FROM oidc_request WHERE id = ?", (request_id,))
             conn.execute(
-                "INSERT INTO oidc_grant (id, client_id, principal, session_hash, auth_time,"
-                " by_passkey, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO oidc_grant (id, client_id, principal, session_hash, issuer,"
+                " auth_time, by_passkey, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     grant_id,
                     found.service.client_id,
                     live.principal.id,
                     session_hash,
+                    found.issuer,
                     int(live.started_at.timestamp()),
                     int(live.by_passkey),
                     utc_now(),
@@ -757,6 +759,9 @@ class OIDC:
         if len(code) > MAX_TOKEN_LENGTH or not code.startswith(CODE_PREFIX):
             raise OAuthError("invalid_grant", "the code is not valid")
         failure = OAuthError("invalid_grant", "the code is not valid")
+        # The signing key first: it takes its own lock and the store, so it is never
+        # asked for while this transaction holds the store (one lock order).
+        signing = self.keys.current()
         with self._store.unit() as conn:
             row = conn.execute(
                 "SELECT grant_id, client_id, redirect_uri, challenge, expires_at, used_at,"
@@ -786,7 +791,7 @@ class OIDC:
                     failure = OAuthError("invalid_grant", "the sign-in has ended")
                 else:
                     nonce = str(row[6]) if row[6] is not None else None
-                    return self._issue(conn, grant_id, issuer, nonce)
+                    return self._issue(conn, grant_id, issuer, nonce, signing)
         raise failure
 
     def refresh(self, service: Service, *, refresh_token: str, issuer: str) -> dict[str, object]:
@@ -794,9 +799,10 @@ class OIDC:
             raise OAuthError("invalid_grant", "the refresh token is not valid")
         hashed = digest(refresh_token)
         failure = OAuthError("invalid_grant", "the refresh token is not valid")
+        signing = self.keys.current()
         with self._store.unit() as conn:
             row = conn.execute(
-                "SELECT id, client_id FROM oidc_grant WHERE refresh_hash = ?", (hashed,)
+                "SELECT id, client_id, issuer FROM oidc_grant WHERE refresh_hash = ?", (hashed,)
             ).fetchone()
             if row is None:
                 old = conn.execute(
@@ -806,16 +812,22 @@ class OIDC:
                     # A refresh token used twice: someone else has a copy; end the sign-in.
                     self._revoke_grant(conn, str(old[0]))
                     failure = OAuthError("invalid_grant", "the refresh token was already used")
-            elif not hmac.compare_digest(str(row[1]), service.client_id):
+            elif not hmac.compare_digest(str(row[1]), service.client_id) or str(row[2]) != issuer:
+                # A refresh keeps the issuer of the code exchange that started the grant.
                 pass
             elif self._live_grant(conn, str(row[0])) is None:
                 failure = OAuthError("invalid_grant", "the sign-in has ended")
             else:
-                return self._issue(conn, str(row[0]), issuer, None)
+                return self._issue(conn, str(row[0]), issuer, None, signing)
         raise failure
 
     def _issue(
-        self, conn: sqlite3.Connection, grant_id: str, issuer: str, nonce: str | None
+        self,
+        conn: sqlite3.Connection,
+        grant_id: str,
+        issuer: str,
+        nonce: str | None,
+        signing: tuple[str, Ed25519PrivateKey],
     ) -> dict[str, object]:
         row = conn.execute(
             "SELECT client_id, principal, auth_time, by_passkey, refresh_hash FROM oidc_grant"
@@ -861,7 +873,7 @@ class OIDC:
         }
         if nonce is not None:
             claims["nonce"] = nonce
-        kid, key = self.keys.current()
+        kid, key = signing
         return {
             "access_token": access,
             "token_type": "Bearer",
