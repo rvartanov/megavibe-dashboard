@@ -92,11 +92,10 @@ SS heeft geen passkeys. Niets te verhuizen.
 
 - SS-sessies leven alleen in het geheugen: **men meldt één keer opnieuw aan**, nu met de
   MVD-passkey.
-- **Het SS-wachtwoord.** MVD heeft één manier van aanmelden, de passkey. Voorstel: het
-  SS-wachtwoord wordt niet overgenomen en stopt als SS uitgaat. Dit vraagt het akkoord van de
-  beheerder, omdat ADR 0001 besluit 12 belooft dat wachtwoorden blijven werken. Het
-  alternatief is de scrypt-hash met parameters overnemen als wachtwoordcontrole alleen voor de
-  kluis; dat voegt een tweede soort aanmelden toe.
+- **Het SS-wachtwoord wordt niet overgenomen** (besluit van de beheerder, 18-12-2026). MVD
+  heeft één manier van aanmelden, de passkey. Het SS-wachtwoord stopt als SS uitgaat; de
+  beheerder meldt op de kluispagina's aan met de MVD-passkey. Dit is voor deze dienst de
+  vastgelegde uitzondering op de wachtwoordbelofte van ADR 0001 besluit 12.
 
 ## Poortpunt 4: OAuth
 

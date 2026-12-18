@@ -105,12 +105,10 @@ SS has no passkeys. Nothing to move.
 
 - SS sessions live in memory only, so a restart already ends them: **people sign in once
   more**, now with their MVD passkey.
-- **The SS password.** MVD has one sign-in, the passkey (ADR 0001, and the maintainer's choice
-  of one passkey for MVD). The proposal is that the SS password is not imported and stops
-  working when SS is switched off; the operator signs in to the vault pages with the MVD
-  passkey. This needs the maintainer's OK because ADR 0001 decision 12 promises that passwords
-  keep working. The alternative is to import the scrypt hash with its parameters as a
-  vault-only password check, which adds a second kind of sign-in.
+- **The SS password is not imported** (maintainer's decision, 18-12-2026). MVD has one
+  sign-in, the passkey. The SS password stops working when SS is switched off; the operator
+  signs in to the vault pages with the MVD passkey. This is the stated exception to the
+  password promise of ADR 0001 decision 12 for this service.
 
 ## Gate point 4: OAuth
 
