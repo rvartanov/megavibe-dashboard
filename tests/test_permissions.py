@@ -241,3 +241,34 @@ def test_a_role_grant_keeps_its_exceptions(tmp_path: Path) -> None:
     )
     assert perms.holder_grants(Holder("role", role.id))[0].excluded == ("vault:P",)
     assert grant.excluded == ("vault:P",)
+
+
+def test_percent_encoded_scopes_hold_any_name(env: tuple[Permissions, Identities]) -> None:
+    from mvd.core.permissions import scope_segment, valid_scope
+
+    assert scope_segment("Infra") == "Infra"
+    assert scope_segment("My keys") == "My%20keys"
+    assert scope_segment(".hidden") == "%2Ehidden"
+    assert scope_segment("a.b-c_d") == "a.b-c_d"
+    assert scope_segment("café") == "caf%C3%A9"
+    assert scope_segment("..") == "%2E."
+    assert scope_segment("a/b") == "a%2Fb"
+    for good in ("vault:My%20keys", "vault:caf%C3%A9/x", "vault:%2E.", "vault:" + "a" * 1000):
+        assert valid_scope(good), good
+    assert valid_scope("vault:" + scope_segment("界" * 128))
+    assert valid_scope("vault:" + scope_segment("\U0001f511" * 128))  # 4-byte characters
+    for bad in (
+        "vault:a%2",
+        "vault:a%2f",
+        "vault:%",
+        "vault:a b",
+        "vault:..",
+        "vault:" + "a" * 2100,
+    ):
+        assert not valid_scope(bad), bad
+    perms, ids = env
+    boss, who = _who(ids, "boss"), _who(ids, "who")
+    perms.grant(boss, by=boss, pattern="security.secret.read", bootstrap=True)
+    perms.grant(who, by=boss, pattern="security.secret.read", scope="vault:My%20keys")
+    assert perms.allowed(who, "security.secret.read", "vault:My%20keys/sub")
+    assert not perms.allowed(who, "security.secret.read", "vault:My%20keys2")
