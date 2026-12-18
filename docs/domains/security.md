@@ -54,3 +54,28 @@ the last five minutes to read or change a value (otherwise 403: confirm again); 
 from a token or a sign-in link does not count. They see at
 most 12 values a minute. Reads and writes of values are audited with the folder, never the
 value.
+
+## Importing Secrets Service tokens
+
+`mvd security import --data DIR` reads the token rows of the vault in `MVD_VAULT_DIR` (with
+its key) and shows, as counts only, what it would import. With `--apply` it writes the
+import in one transaction; it runs once. Each token becomes an agent principal
+`vault-<first 8 characters of its id>` with its bearer digest, label, expiry and revocation,
+and grants that reach exactly what it reached in the Secrets Service:
+
+- an agent token reads (`security.secret.read`, `security.folder.read`) and writes
+  (`security.secret.write`) on its folders, or on every folder;
+- writing also allows a new subfolder (`security.folder.create`) inside a folder it
+  writes; a token that writes everywhere gets that inside each existing top-level folder,
+  because only an admin token makes a top-level folder;
+- a policy token gets a grant at each place its default or a rule gives a right, leaving
+  out (`excluded`) the deeper rules that take that right away, so the most specific rule
+  still wins;
+- an admin token gets `security.folder.read`, `security.folder.create` and
+  `security.token.manage`, never a value.
+
+The grants are made by the domain's own principal `vault`, which holds every security
+action and has no token. A row whose seal does not check, a name already in use or a
+second run stops the import before anything is written. The table `vault_token` keeps the
+Secrets Service id, kind and issuer of each imported token for the compatibility API and
+the rollback.

@@ -40,6 +40,9 @@ from mvd.core.roles import Roles
 from mvd.core.sessions import Sessions
 from mvd.core.storage import Store
 from mvd.monitoring import model as monitoring_model
+from mvd.security import importer as security_importer
+from mvd.security import service as security_service
+from mvd.security import vault as security_vault
 from mvd.system import model as system_model
 
 DOMAINS: tuple[Domain, ...] = tuple(
@@ -140,6 +143,15 @@ def monitoring_service(core: Core, registry: Path | None = None) -> monitoring.S
 
 
 SYSTEM_ERRORS = system.USER_ERRORS
+
+SECURITY_ERRORS = (security_vault.VaultError, security_importer.ImportError_)
+SecurityNotConfigured = security_service.NotConfigured
+
+
+def security_import(core: Core, *, apply: bool) -> security_importer.Report:
+    """Import the Secrets Service tokens of the configured vault (``mvd security import``).
+    Raises ``SecurityNotConfigured`` without a vault, one of ``SECURITY_ERRORS`` otherwise."""
+    return security_importer.run_import(core, security_service.Service().vault(), apply=apply)
 
 
 def system_service(core: Core, settings: system.Settings | None = None) -> system.Service:
