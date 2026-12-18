@@ -141,7 +141,8 @@ overstap geschreven zijn kan SS al lezen. In het venster schrijft het domein elk
 tokenwijziging ook terug in de SS-tabellen met geldige zegels. Terugdraaien: schrijfstop
 voor het hele beveiligingsdomein (oude luisteraar, kluispagina en MCP-acties weigeren
 schrijven, lopende schrijfacties maken af), een laatste consistente kopie met de
-SQLite-backup-API, die kopie voor SS neerzetten, SS starten, en de schrijvers van MVD voor de
+SQLite-backup-API, de luisteraar van MVD op het oude adres sluiten zodat SS het weer kan
+openen, die kopie voor SS neerzetten, SS starten, en de schrijvers van MVD voor de
 kluis daarna uit laten. Vooraf geoefend, inclusief een token
 dat aan MVD-kant is uitgegeven en een dat is ingetrokken. Na 14 dagen zonder terugdraaien gaat
 SS uit, wordt de repository gearchiveerd met een verwijzing en stopt het terugschrijven.

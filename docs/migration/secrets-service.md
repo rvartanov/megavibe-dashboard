@@ -159,7 +159,8 @@ cutover are already readable by SS. During the window the domain also writes eve
 (issue, revoke, expiry cap) back into the SS token tables with valid row seals. Rollback:
 put the security domain in a write freeze (the legacy listener, the vault page and the MCP
 actions refuse writes, and in-flight writes finish), take a consistent final snapshot with the
-SQLite backup API, put that snapshot in place for SS, start SS, and keep MVD's vault writers
+SQLite backup API, close MVD's listener on the old address so SS can bind it again, put that
+snapshot in place for SS, start SS, and keep MVD's vault writers
 off from then on. Rehearsed before cutover,
 including a token issued and one revoked on the MVD side. After 14 days without a rollback, SS
 is switched off, its repository is archived with a pointer, and the write-back stops.
