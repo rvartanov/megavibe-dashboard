@@ -543,6 +543,7 @@
   "vault.search.label": "Zoek in namen",
   "vault.search.more": "Er zijn meer resultaten; maak de zoekterm preciezer.",
   "vault.search.none": "Niets gevonden. In waarden wordt nooit gezocht.",
+  "vault.search.open_folder": "Map {name} openen",
   "vault.search.results": "Zoekresultaten",
   "vault.search.submit": "Zoeken",
   "vault.show": "Tonen",
