@@ -109,3 +109,22 @@ def test_init_creates_one_admin_and_prints_a_working_token(
         assert core.permissions.allowed(who, "core.grant.manage")
     finally:
         core.store.close()
+
+
+def test_gateway_option_errors_are_translated(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    args = [
+        "serve",
+        "--data",
+        str(tmp_path / "data"),
+        "--vault-compat-host",
+        "vault.example.test:8473",
+    ]
+    assert cli.main(args, NL) == cli.EXIT_UNREADABLE
+    assert "ze vragen --vault-compat" in capsys.readouterr().err
+    both = [*args, "--vault-compat", "127.0.0.1:18471"]
+    assert cli.main(both, NL) == cli.EXIT_UNREADABLE
+    assert "allebei" in capsys.readouterr().err
+    assert cli.main(both, EN) == cli.EXIT_UNREADABLE
+    assert "give both" in capsys.readouterr().err
