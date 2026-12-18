@@ -437,3 +437,114 @@ def test_a_failing_audit_leaves_both_sides_unchanged(
     monkeypatch.setattr(core.audit, "append", real)
     read = call(client, "get", {"folder": "demo", "name": "example-service"}, "read_demo")
     assert read.status_code == 200
+
+
+GATEWAY = "vault.example.test:8473"
+DEVICE = "100.64.0.7"
+
+
+def _gateway(
+    tmp_path: Path, devices: str = DEVICE + "\n", mode: int = 0o600, name: str = "devices"
+) -> compat.Gateway:
+    path = tmp_path / name
+    path.write_text(devices)
+    os.chmod(path, mode)
+    gateway = compat.parse_gateway([GATEWAY], path)
+    assert gateway is not None
+    return gateway
+
+
+def _proxied(**overrides: str | None) -> dict[str, str]:
+    """The headers the private gateway (a reverse proxy) sends for a listed device."""
+    headers: dict[str, str | None] = {
+        "X-Forwarded-For": DEVICE,
+        "X-Forwarded-Proto": "https",
+        "X-Forwarded-Host": GATEWAY,
+    }
+    headers.update(overrides)
+    return {k: v for k, v in headers.items() if v is not None}
+
+
+def test_a_listed_device_reaches_it_through_the_private_gateway(
+    core: Core, vault_dir: Path, tmp_path: Path
+) -> None:
+    gateway = _gateway(tmp_path)
+    app = compat.compat_app(core, LISTEN, Settings(directory=vault_dir, key=KEY), gateway)
+    proxied = TestClient(app, base_url=f"http://{GATEWAY}", client=("127.0.0.1", 1))
+    body = {"folder": "demo", "name": "example-service"}
+    answer = call(proxied, "get", body, "read_demo", **_proxied())
+    assert answer.status_code == 200, answer.text
+    # The plain loopback address keeps working next to it.
+    plain = TestClient(app, base_url=f"http://{LISTEN}", client=("127.0.0.1", 1))
+    assert call(plain, "get", body, "read_demo").status_code == 200
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"X-Forwarded-For": "100.64.0.99"},  # not a listed device
+        {"X-Forwarded-For": None},
+        {"X-Forwarded-Proto": "http"},
+        {"X-Forwarded-Proto": None},
+        {"X-Forwarded-Host": "other.example.test:8473"},
+        {"X-Forwarded-Host": None},
+        {"X-Forwarded-Port": "8473"},
+        {"Forwarded": "for=100.64.0.7"},
+        {"Tailscale-Funnel-Request": "1"},
+        {"X-Forwarded-For": "not-an-address"},
+    ],
+)
+def test_the_gateway_shape_is_exact(
+    core: Core, vault_dir: Path, tmp_path: Path, overrides: dict[str, str | None]
+) -> None:
+    gateway = _gateway(tmp_path)
+    app = compat.compat_app(core, LISTEN, Settings(directory=vault_dir, key=KEY), gateway)
+    proxied = TestClient(app, base_url=f"http://{GATEWAY}", client=("127.0.0.1", 1))
+    answer = call(
+        proxied, "get", {"folder": "demo", "name": "x"}, "read_demo", **_proxied(**overrides)
+    )
+    assert (answer.status_code, answer.json()) == (403, {"error": "unexpected_origin"})
+
+
+def test_the_gateway_needs_loopback_a_known_host_and_a_private_device_file(
+    core: Core, vault_dir: Path, tmp_path: Path
+) -> None:
+    body = {"folder": "demo", "name": "example-service"}
+    settings = Settings(directory=vault_dir, key=KEY)
+    gateway = _gateway(tmp_path)
+    app = compat.compat_app(core, LISTEN, settings, gateway)
+    remote = TestClient(app, base_url=f"http://{GATEWAY}", client=("10.0.0.5", 1))
+    assert call(remote, "get", body, "read_demo", **_proxied()).status_code == 403
+    unknown = TestClient(app, base_url="http://other.example.test:8473", client=("127.0.0.1", 1))
+    headers = _proxied(**{"X-Forwarded-Host": "other.example.test:8473"})
+    assert call(unknown, "get", body, "read_demo", **headers).status_code == 403
+    # Without the gateway option, the proxied shape is refused as before.
+    plain_app = compat.compat_app(core, LISTEN, settings)
+    proxied = TestClient(plain_app, base_url=f"http://{GATEWAY}", client=("127.0.0.1", 1))
+    assert call(proxied, "get", body, "read_demo", **_proxied()).status_code == 403
+    # A device file others can read is not trusted.
+    loose = compat.compat_app(core, LISTEN, settings, _gateway(tmp_path, mode=0o644, name="loose"))
+    proxied = TestClient(loose, base_url=f"http://{GATEWAY}", client=("127.0.0.1", 1))
+    assert call(proxied, "get", body, "read_demo", **_proxied()).status_code == 403
+    # A browser stays refused through the gateway too.
+    app_client = TestClient(app, base_url=f"http://{GATEWAY}", client=("127.0.0.1", 1))
+    answer = call(app_client, "get", body, "read_demo", Origin="https://example.test", **_proxied())
+    assert (answer.status_code, answer.json()) == (403, {"error": "api_client_required"})
+
+
+@pytest.mark.parametrize(
+    ("hosts", "devices"),
+    [
+        (["vault.example.test:8473"], None),
+        ([], Path("/nonexistent")),
+        (["vault.example.test"], Path("/x")),
+        (["127.0.0.1:8473"], Path("/x")),
+        (["VAULT.example.test:8473"], Path("/x")),
+        ([f"h{i}.example.test:8473" for i in range(6)], Path("/x")),
+        (["vault.example.test:70000"], Path("/x")),
+    ],
+)
+def test_gateway_options_are_checked(hosts: list[str], devices: Path | None) -> None:
+    with pytest.raises(ValueError, match="gateway"):
+        compat.parse_gateway(hosts, devices)
+    assert compat.parse_gateway([], None) is None

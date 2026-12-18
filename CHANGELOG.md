@@ -2,6 +2,9 @@
 
 ## Unreleased / Niet uitgebracht
 
+- Security: `mvd serve --vault-compat-host NAME:PORT --vault-compat-devices PATH` lets the old API be reached through a private TLS gateway on the same machine, as the Secrets Service's `--trusted-private-host` with `--trusted-device-file` did: only in the gateway's exact forwarding shape and only for a client address in the private device file.
+- Beveiliging: `mvd serve --vault-compat-host NAAM:POORT --vault-compat-devices PAD` maakt de oude API bereikbaar via een private TLS-gateway op dezelfde machine, zoals `--trusted-private-host` met `--trusted-device-file` van de Secrets Service: alleen in de exacte doorstuurvorm van de gateway en alleen voor een clientadres uit het privé apparatenbestand.
+
 - Security: the Vault page (`#/security`): folders and item names, search in names, a value shown only after a tap and hidden again after a minute (copy and hide buttons), changing or adding a value with an explicit Save, and new folders. Seeing or changing a value asks for a passkey confirmation in place when the sign-in is older than five minutes, then repeats the step.
 - Beveiliging: de Kluis-pagina (`#/security`): mappen en itemnamen, zoeken in namen, een waarde die pas na een tik verschijnt en na een minuut weer verdwijnt (knoppen kopiëren en verbergen), een waarde wijzigen of toevoegen met een expliciete Opslaan, en nieuwe mappen. Een waarde zien of wijzigen vraagt ter plekke om bevestiging met je passkey als de aanmelding ouder is dan vijf minuten, en herhaalt daarna de stap.
 - Security: the old API's token management (`tokens/list`, `tokens/create`, `tokens/revoke`) on the compatibility address, with the Secrets Service's checks and errors. Each issue or revoke is made in core (principal, token, grants) and written back into the Secrets Service token tables with valid seals, so a rollback to the old service keeps every token change.
