@@ -255,6 +255,7 @@
   "oidc.continuing": "Je wordt aangemeld bij {name}…",
   "oidc.error.expired": "Dit aanmeldverzoek is onbekend of verlopen. Begin opnieuw bij de dienst.",
   "oidc.error.generic": "Dat lukte niet. Probeer het later opnieuw.",
+  "oidc.forward.failed": "Het inloggen is niet afgerond. Open de pagina opnieuw om het nog eens te proberen.",
   "oidc.fresh": "{name} vraagt je eerst opnieuw aan te melden.",
   "oidc.no_passkey": "Deze browser kan geen passkey gebruiken. Meld je af en meld je opnieuw aan met een passkey op een apparaat dat dat wel kan.",
   "oidc.passkey": "{name} vraagt om een recente aanmelding met je passkey.",

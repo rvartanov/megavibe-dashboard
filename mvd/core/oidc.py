@@ -40,6 +40,7 @@ from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -81,6 +82,11 @@ MAX_PENDING_REQUESTS = 200
 SCOPES = frozenset({"openid", "profile", "offline_access"})
 WRAP_FILE = "oidc-wrap.key"
 REQUEST_ID = re.compile(r"oidr_[0-9a-f]{24}")
+FORWARD_CALLBACK = "/_mvd/callback"
+FORWARD_PREFIX = "mvdfs_"
+FORWARD_SECONDS = 60 * 60
+_LABEL = r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?"
+HOST = re.compile(rf"{_LABEL}(\.{_LABEL})+(:[0-9]{{1,5}})?")
 
 SCHEMA = Schema(
     "oidc",
@@ -156,6 +162,31 @@ SCHEMA = Schema(
                 ) STRICT""",
             ),
         ),
+        Migration(
+            2,
+            "forward sign-in: the host of a service, open starts and service sessions",
+            (
+                "ALTER TABLE oidc_service ADD COLUMN forward_host TEXT",
+                "CREATE UNIQUE INDEX oidc_service_forward_host ON oidc_service (forward_host)",
+                """CREATE TABLE oidc_forward_start (
+                    state_hash   TEXT PRIMARY KEY,
+                    browser_hash TEXT NOT NULL,
+                    client_id    TEXT NOT NULL,
+                    verifier     TEXT NOT NULL,
+                    return_url   TEXT NOT NULL,
+                    issuer       TEXT NOT NULL,
+                    created_at   TEXT NOT NULL,
+                    expires_at   TEXT NOT NULL
+                ) STRICT""",
+                """CREATE TABLE oidc_forward_session (
+                    hash       TEXT PRIMARY KEY,
+                    grant_id   TEXT NOT NULL REFERENCES oidc_grant(id),
+                    client_id  TEXT NOT NULL,
+                    expires_at TEXT NOT NULL
+                ) STRICT""",
+                "CREATE INDEX oidc_forward_session_grant ON oidc_forward_session (grant_id)",
+            ),
+        ),
     ),
 )
 
@@ -186,6 +217,7 @@ class Service:
     created_at: str
     created_by: str
     disabled: bool
+    forward_host: str | None = None
 
     @property
     def scope(self) -> str:
@@ -201,7 +233,18 @@ class Service:
             "created_at": self.created_at,
             "created_by": self.created_by,
             "disabled": self.disabled,
+            "forward_host": self.forward_host,
         }
+
+
+@dataclass(frozen=True)
+class ForwardUser:
+    """Who a forward sign-in cookie belongs to, as the service may know it."""
+
+    subject: str
+    name: str
+    auth_time: int
+    by_passkey: bool
 
 
 @dataclass(frozen=True)
@@ -383,6 +426,24 @@ def _clean_uris(uris: object) -> tuple[str, ...]:
     return tuple(str(u) for u in uris)
 
 
+def forward_host_of(uris: tuple[str, ...]) -> str:
+    """The host of a forward service from its one redirect address."""
+    if len(uris) != 1:
+        raise ServiceError("a forward service has exactly one redirect address")
+    parts = urlsplit(uris[0])
+    host = parts.netloc.lower()
+    if (
+        parts.scheme != "https"
+        or parts.path != FORWARD_CALLBACK
+        or parts.query
+        or not HOST.fullmatch(host)
+    ):
+        raise ServiceError(
+            f"the redirect address of a forward service is https://<host>{FORWARD_CALLBACK}"
+        )
+    return host
+
+
 class OIDC:
     """Registered services, sign-in requests, codes, grants and tokens in one store."""
 
@@ -415,11 +476,12 @@ class OIDC:
             created_at=str(row[5]),
             created_by=str(row[6]),
             disabled=row[7] is not None,
+            forward_host=str(row[8]) if row[8] is not None else None,
         )
 
     _SELECT = (
         "SELECT name, client_id, secret_hash, redirect_uris, logout_uri, created_at, created_by,"
-        " disabled_at FROM oidc_service"
+        " disabled_at, forward_host FROM oidc_service"
     )
 
     def services(self) -> list[Service]:
@@ -447,12 +509,24 @@ class OIDC:
         confidential: bool,
         logout_uri: str | None,
         by: Principal,
+        forward: bool = False,
     ) -> tuple[Service, str | None]:
         """Register a service: ``(service, secret)``; the secret (confidential clients
-        only) is returned once and stored as its digest."""
+        only) is returned once and stored as its digest.
+
+        A forward service (``forward``) is a web interface without sign-in code behind the
+        estate proxy: its one redirect address is ``https://<host>/_mvd/callback``, MVD
+        itself takes the code there, and it has no secret (no one else may use its code)."""
         if not NAME.fullmatch(name):
             raise ServiceError("a service name is 1 to 48 lower-case letters, digits, . _ or -")
         uris = _clean_uris(redirect_uris)
+        forward_host = None
+        if forward:
+            forward_host = forward_host_of(uris)
+            if confidential:
+                raise ServiceError("a forward service has no secret")
+            if self.forward_service(forward_host) is not None:
+                raise ServiceError(f"a forward service for {forward_host} exists")
         if logout_uri is not None and (
             not valid_redirect_uri(logout_uri) or not logout_uri.startswith("https://")
         ):
@@ -464,7 +538,8 @@ class OIDC:
         with self._store.unit() as conn:
             conn.execute(
                 "INSERT INTO oidc_service (name, client_id, secret_hash, redirect_uris,"
-                " logout_uri, salt, created_at, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                " logout_uri, salt, created_at, created_by, forward_host)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     name,
                     client_id,
@@ -474,6 +549,7 @@ class OIDC:
                     secrets.token_hex(32),
                     utc_now(),
                     by.actor,
+                    forward_host,
                 ),
             )
         found = self.service(name)
@@ -500,6 +576,7 @@ class OIDC:
             ).fetchall():
                 self._revoke_grant(conn, str(grant_id))
             conn.execute("DELETE FROM oidc_request WHERE client_id = ?", (str(row[0]),))
+            conn.execute("DELETE FROM oidc_forward_start WHERE client_id = ?", (str(row[0]),))
         return True
 
     def rotate_secret(self, name: str) -> str:
@@ -508,11 +585,12 @@ class OIDC:
         secret = SECRET_PREFIX + secrets.token_urlsafe(32)
         with self._store.unit() as conn:
             changed = conn.execute(
-                "UPDATE oidc_service SET secret_hash = ? WHERE name = ? AND disabled_at IS NULL",
+                "UPDATE oidc_service SET secret_hash = ? WHERE name = ? AND disabled_at IS NULL"
+                " AND forward_host IS NULL",
                 (digest(secret), name),
             ).rowcount
         if not changed:
-            raise ServiceError(f"no enabled service named {name}")
+            raise ServiceError(f"no enabled service named {name} that can hold a secret")
         return secret
 
     def authenticate_client(self, client_id: str, secret: str | None) -> Service:
@@ -521,10 +599,12 @@ class OIDC:
         failure = OAuthError("invalid_client", "client authentication failed", 401)
         with self._store.reading() as conn:
             row = conn.execute(
-                "SELECT name, secret_hash, disabled_at FROM oidc_service WHERE client_id = ?",
+                "SELECT name, secret_hash, disabled_at, forward_host FROM oidc_service"
+                " WHERE client_id = ?",
                 (client_id,),
             ).fetchone()
-        if row is None or row[2] is not None:
+        # A forward service's code is taken by MVD itself, never at the token endpoint.
+        if row is None or row[2] is not None or row[3] is not None:
             raise failure
         if row[1] is None:
             matches = secret is None
@@ -758,41 +838,60 @@ class OIDC:
     ) -> dict[str, object]:
         if len(code) > MAX_TOKEN_LENGTH or not code.startswith(CODE_PREFIX):
             raise OAuthError("invalid_grant", "the code is not valid")
-        failure = OAuthError("invalid_grant", "the code is not valid")
         # The signing key first: it takes its own lock and the store, so it is never
         # asked for while this transaction holds the store (one lock order).
         signing = self.keys.current()
         with self._store.unit() as conn:
-            row = conn.execute(
-                "SELECT grant_id, client_id, redirect_uri, challenge, expires_at, used_at,"
-                " nonce, issuer FROM oidc_code WHERE hash = ?",
-                (digest(code),),
-            ).fetchone()
-            if row is None:
-                raise failure
-            grant_id = str(row[0])
-            if row[5] is not None:
-                # A code used twice was stolen or replayed: end what it gave.
-                self._revoke_grant(conn, grant_id)
-                failure = OAuthError("invalid_grant", "the code was already used")
+            redeemed = self._redeem(conn, service, code, redirect_uri, verifier, issuer)
+            if not isinstance(redeemed, OAuthError):
+                return self._issue(conn, redeemed[0], issuer, redeemed[1], signing)
+        # Raised outside the unit, so spending the code (or ending a replayed grant) stays.
+        raise redeemed
+
+    def _redeem(
+        self,
+        conn: sqlite3.Connection,
+        service: Service,
+        code: str,
+        redirect_uri: str,
+        verifier: str,
+        issuer: str,
+    ) -> tuple[str, str | None] | OAuthError:
+        """Spend a code: ``(grant_id, nonce)`` of a grant that still stands, or the error
+        to raise once the caller's unit is committed. A code used twice ends what it gave;
+        a wrong detail spends it."""
+        failure = OAuthError("invalid_grant", "the code is not valid")
+        if len(code) > MAX_TOKEN_LENGTH or not code.startswith(CODE_PREFIX):
+            return failure
+        row = conn.execute(
+            "SELECT grant_id, client_id, redirect_uri, challenge, expires_at, used_at,"
+            " nonce, issuer FROM oidc_code WHERE hash = ?",
+            (digest(code),),
+        ).fetchone()
+        if row is None:
+            return failure
+        grant_id = str(row[0])
+        if row[5] is not None:
+            # A code used twice was stolen or replayed: end what it gave.
+            self._revoke_grant(conn, grant_id)
+            failure = OAuthError("invalid_grant", "the code was already used")
+        else:
+            conn.execute(
+                "UPDATE oidc_code SET used_at = ? WHERE hash = ?", (utc_now(), digest(code))
+            )
+            if (
+                _past(row[4])
+                or not hmac.compare_digest(str(row[1]), service.client_id)
+                or not hmac.compare_digest(redirect_uri.encode(), str(row[2]).encode())
+                or str(row[7]) != issuer
+                or not pkce_matches(verifier, str(row[3]))
+            ):
+                pass
+            elif self._live_grant(conn, grant_id) is None:
+                failure = OAuthError("invalid_grant", "the sign-in has ended")
             else:
-                conn.execute(
-                    "UPDATE oidc_code SET used_at = ? WHERE hash = ?", (utc_now(), digest(code))
-                )
-                if (
-                    _past(row[4])
-                    or not hmac.compare_digest(str(row[1]), service.client_id)
-                    or not hmac.compare_digest(redirect_uri.encode(), str(row[2]).encode())
-                    or str(row[7]) != issuer
-                    or not pkce_matches(verifier, str(row[3]))
-                ):
-                    pass
-                elif self._live_grant(conn, grant_id) is None:
-                    failure = OAuthError("invalid_grant", "the sign-in has ended")
-                else:
-                    nonce = str(row[6]) if row[6] is not None else None
-                    return self._issue(conn, grant_id, issuer, nonce, signing)
-        raise failure
+                return grant_id, (str(row[6]) if row[6] is not None else None)
+        return failure
 
     def refresh(self, service: Service, *, refresh_token: str, issuer: str) -> dict[str, object]:
         if len(refresh_token) > MAX_TOKEN_LENGTH or not refresh_token.startswith(REFRESH_PREFIX):
@@ -892,6 +991,7 @@ class OIDC:
             (utc_now(), grant_id),
         )
         conn.execute("DELETE FROM oidc_access WHERE grant_id = ?", (grant_id,))
+        conn.execute("DELETE FROM oidc_forward_session WHERE grant_id = ?", (grant_id,))
 
     def _live_grant(self, conn: sqlite3.Connection, grant_id: str) -> Principal | None:
         """The person of a grant that still stands: not revoked, its service enabled, the
@@ -933,3 +1033,141 @@ class OIDC:
                 return None
             client_id = str(row[2])
         return {"sub": self.subject(client_id, person.id), "name": person.name}
+
+    # -- forward sign-in (ADR 0005 decision 4) --------------------------------------
+
+    def forward_service(self, host: str) -> Service | None:
+        """The forward service for a host (``name`` or ``name:port``, lower case)."""
+        if not HOST.fullmatch(host):
+            return None
+        with self._store.reading() as conn:
+            row = conn.execute(self._SELECT + " WHERE forward_host = ?", (host,)).fetchone()
+        return self._service(row) if row is not None else None
+
+    def forward_begin(
+        self, service: Service, *, issuer: str, return_url: str, browser: str
+    ) -> dict[str, str]:
+        """Start a forward sign-in for a browser: the authorization request parameters MVD
+        sends it to (MVD keeps the PKCE verifier). The start is bound to ``browser``, a
+        random value in a cookie on the service's host, so a code meant for one browser
+        cannot sign in another (no login cross-site request forgery)."""
+        if service.forward_host is None or service.disabled:
+            raise RequestError("not a forward service")
+        state = secrets.token_urlsafe(24)
+        verifier = secrets.token_urlsafe(48)
+        challenge = b64u(hashlib.sha256(verifier.encode("ascii")).digest())
+        with self._store.transaction() as conn:
+            conn.execute("DELETE FROM oidc_forward_start WHERE expires_at <= ?", (utc_now(),))
+            conn.execute(
+                "DELETE FROM oidc_forward_start WHERE state_hash IN (SELECT state_hash FROM"
+                " oidc_forward_start ORDER BY created_at DESC LIMIT -1 OFFSET ?)",
+                (MAX_PENDING_REQUESTS - 1,),
+            )
+            conn.execute(
+                "INSERT INTO oidc_forward_start (state_hash, browser_hash, client_id, verifier,"
+                " return_url, issuer, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    digest(state),
+                    digest(browser),
+                    service.client_id,
+                    verifier,
+                    return_url,
+                    issuer,
+                    datetime.now(UTC).isoformat(timespec="microseconds"),
+                    _later(REQUEST_SECONDS),
+                ),
+            )
+        return {
+            "response_type": "code",
+            "client_id": service.client_id,
+            "redirect_uri": service.redirect_uris[0],
+            "scope": "openid",
+            "code_challenge": challenge,
+            "code_challenge_method": "S256",
+            "state": state,
+        }
+
+    def forward_finish(
+        self, service: Service, *, code: str, state: str, browser: str
+    ) -> tuple[str, str]:
+        """Take the code at the service's callback: ``(cookie value, return address)``.
+        The start must belong to this browser and service; the code is spent as at the
+        token endpoint. The cookie value is kept as its digest and lasts one hour."""
+        failure = OAuthError("invalid_grant", "the sign-in could not be finished", 403)
+        if (
+            service.forward_host is None
+            or service.disabled
+            or not 0 < len(state) <= MAX_STATE_LENGTH
+            or not 0 < len(browser) <= MAX_TOKEN_LENGTH
+        ):
+            raise failure
+        token = FORWARD_PREFIX + secrets.token_urlsafe(32)
+        outcome: tuple[str, str] | OAuthError = failure
+        with self._store.unit() as conn:
+            row = conn.execute(
+                "SELECT browser_hash, client_id, verifier, return_url, issuer, expires_at"
+                " FROM oidc_forward_start WHERE state_hash = ?",
+                (digest(state),),
+            ).fetchone()
+            if row is not None:
+                conn.execute(
+                    "DELETE FROM oidc_forward_start WHERE state_hash = ?", (digest(state),)
+                )
+            if (
+                row is not None
+                and not _past(row[5])
+                and hmac.compare_digest(str(row[0]), digest(browser))
+                and hmac.compare_digest(str(row[1]), service.client_id)
+            ):
+                redeemed = self._redeem(
+                    conn, service, code, service.redirect_uris[0], str(row[2]), str(row[4])
+                )
+                if isinstance(redeemed, OAuthError):
+                    outcome = OAuthError(redeemed.error, redeemed.description, 403)
+                else:
+                    conn.execute(
+                        "DELETE FROM oidc_forward_session WHERE expires_at <= ?", (utc_now(),)
+                    )
+                    conn.execute(
+                        "INSERT INTO oidc_forward_session (hash, grant_id, client_id,"
+                        " expires_at) VALUES (?, ?, ?, ?)",
+                        (digest(token), redeemed[0], service.client_id, _later(FORWARD_SECONDS)),
+                    )
+                    outcome = (token, str(row[3]))
+        # Raised outside the unit, so a spent start or code stays spent.
+        if isinstance(outcome, OAuthError):
+            raise outcome
+        return outcome
+
+    def forward_user(self, service: Service, token: str) -> ForwardUser | None:
+        """The person a forward cookie names, checked against the MVD session at every
+        call: None when it expired, belongs to another service, or the grant has ended."""
+        if (
+            service.disabled
+            or len(token) > MAX_TOKEN_LENGTH
+            or not token.startswith(FORWARD_PREFIX)
+        ):
+            return None
+        with self._store.unit() as conn:
+            row = conn.execute(
+                "SELECT f.grant_id, f.client_id, f.expires_at, g.auth_time, g.by_passkey"
+                " FROM oidc_forward_session f JOIN oidc_grant g ON g.id = f.grant_id"
+                " WHERE f.hash = ?",
+                (digest(token),),
+            ).fetchone()
+            if row is None or not hmac.compare_digest(str(row[1]), service.client_id):
+                return None
+            if _past(row[2]):
+                conn.execute("DELETE FROM oidc_forward_session WHERE hash = ?", (digest(token),))
+                return None
+            person = self._live_grant(conn, str(row[0]))
+            if person is None:
+                return None
+            subject = b64u(
+                hmac.new(
+                    self._salt(conn, service.client_id),
+                    person.id.encode("utf-8"),
+                    hashlib.sha256,
+                ).digest()
+            )
+        return ForwardUser(subject, person.name, int(row[3]), bool(row[4]))

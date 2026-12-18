@@ -20,8 +20,9 @@ from __future__ import annotations
 
 import base64
 import binascii
+import secrets
 from typing import Any
-from urllib.parse import unquote
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from fastapi import APIRouter, HTTPException, Request, Response, status
 from fastapi.responses import JSONResponse, RedirectResponse
@@ -29,8 +30,11 @@ from pydantic import BaseModel, Field
 
 from mvd.core.approvals import ApprovalRequired
 from mvd.core.context import Core, Forbidden
+from mvd.core.i18n import translate
 from mvd.core.oauth import MAX_TOKEN_LENGTH, OAuthError, RequestError, with_query
 from mvd.core.oidc import (
+    FORWARD_CALLBACK,
+    FORWARD_SECONDS,
     USE_ACTION,
     Need,
     PendingSignIn,
@@ -59,6 +63,18 @@ TOKEN = "/oidc/token"  # noqa: S105 (a path, not a secret)
 JWKS = "/oidc/jwks"
 USERINFO = "/oidc/userinfo"
 SIGN_IN_PAGE = "/#/oidc?request="
+FORWARD_AUTH = "/api/core/forward-auth"
+# Cookies on the service's own host (``__Host-``: https, no Domain, path /), never MVD's.
+FORWARD_COOKIE = "__Host-mvd-fa"
+BROWSER_COOKIE = "__Host-mvd-fa-browser"
+BROWSER_SECONDS = 15 * 60
+MAX_FORWARD_URI = 4000
+# Headers the proxy copies to the service on a yes; the recipe strips them from the
+# browser's request first, so a service never sees a value a browser chose.
+USER_HEADER = "X-MVD-User"
+NAME_HEADER = "X-MVD-Name"
+AUTH_TIME_HEADER = "X-MVD-Auth-Time"
+AMR_HEADER = "X-MVD-AMR"
 MAX_PARAM_LENGTH = 2000
 MAX_PARAMS = 30
 
@@ -273,14 +289,126 @@ def public_router(core: Core) -> APIRouter:
         return JSONResponse(claims, headers={**NO_STORE, **CORS})
 
     api.add_api_route(USERINFO, userinfo, methods=["GET", "POST"])
+
+    def _one(request: Request, name: str, *, list_value: bool = True) -> str | None:
+        """The single value of a forwarded header. A comma means a list of values (two
+        proxies, or a client-added header) for a header that may hold one, but is a plain
+        character in a URI."""
+        values = request.headers.getlist(name)
+        if len(values) != 1 or (list_value and "," in values[0]):
+            return None
+        return values[0].strip()
+
+    def forward_auth(request: Request) -> Response:
+        """Asked by the estate proxy before every request to a forward service (ADR 0005
+        decision 4). 200 with the person in ``X-MVD-*`` headers; otherwise the answer the
+        proxy hands the browser: a redirect to sign in, the callback's cookie, or 401/403."""
+        issuer = _need_issuer(core, request)
+        refused = Response(status_code=403, headers=NO_STORE)
+        host = (_one(request, "x-forwarded-host") or "").lower()
+        uri = _one(request, "x-forwarded-uri", list_value=False) or ""
+        method = (_one(request, "x-forwarded-method") or "").upper()
+        if (
+            _one(request, "x-forwarded-proto") != "https"
+            or not uri.startswith("/")
+            or uri.startswith("//")
+            or len(uri) > MAX_FORWARD_URI
+            or not uri.isascii()
+            or any(c in uri for c in "\r\n\\")
+        ):
+            return refused
+        service = core.oidc.forward_service(host)
+        if service is None or service.disabled:
+            return refused
+        cookies = request.cookies
+        parts = urlsplit(uri)
+        if parts.path == FORWARD_CALLBACK:
+            try:
+                query = _pairs(parts.query)
+            except ValueError:
+                return refused
+            try:
+                if "error" in query or "code" not in query or "state" not in query:
+                    raise OAuthError("access_denied", "the sign-in was refused", 403)
+                token, back = core.oidc.forward_finish(
+                    service,
+                    code=query["code"],
+                    state=query["state"],
+                    browser=cookies.get(BROWSER_COOKIE, ""),
+                )
+            except OAuthError as exc:
+                if exc.error != "access_denied":
+                    audit_failed_auth(request, "forward-sign-in")
+                language = request.headers.get("accept-language", "").split(",")[0]
+                answer = Response(
+                    translate("oidc.forward.failed", language) + "\n",
+                    403,
+                    {**NO_STORE, "Content-Type": "text/plain; charset=utf-8"},
+                )
+                answer.delete_cookie(BROWSER_COOKIE, secure=True, httponly=True)
+                return answer
+            answer = RedirectResponse(back, 303, headers=NO_STORE)
+            answer.set_cookie(
+                FORWARD_COOKIE,
+                token,
+                max_age=FORWARD_SECONDS,
+                secure=True,
+                httponly=True,
+                samesite="lax",
+            )
+            answer.delete_cookie(BROWSER_COOKIE, secure=True, httponly=True)
+            return answer
+        person = core.oidc.forward_user(service, cookies.get(FORWARD_COOKIE, ""))
+        if person is not None:
+            return Response(
+                status_code=200,
+                headers={
+                    **NO_STORE,
+                    USER_HEADER: person.subject,
+                    # Percent-encoded UTF-8: a name never breaks or adds a header.
+                    NAME_HEADER: quote(person.name, safe=" "),
+                    AUTH_TIME_HEADER: str(person.auth_time),
+                    AMR_HEADER: "pop user" if person.by_passkey else "pwd",
+                },
+            )
+        accept = request.headers.get("accept", "")
+        if method not in ("GET", "HEAD") or "text/html" not in accept:
+            # A script or form gets no redirect it cannot follow; a page reload signs in.
+            return Response(status_code=401, headers=NO_STORE)
+        browser = cookies.get(BROWSER_COOKIE, "")
+        if not 32 <= len(browser) <= 64:
+            browser = secrets.token_urlsafe(32)
+        params = core.oidc.forward_begin(
+            service, issuer=issuer, return_url=f"https://{host}{uri}", browser=browser
+        )
+        answer = RedirectResponse(with_query(issuer + AUTHORIZE, params), 302, headers=NO_STORE)
+        answer.set_cookie(
+            BROWSER_COOKIE,
+            browser,
+            max_age=BROWSER_SECONDS,
+            secure=True,
+            httponly=True,
+            samesite="lax",
+        )
+        return answer
+
+    api.add_api_route(FORWARD_AUTH, forward_auth, methods=["GET", "HEAD"])
     return api
+
+
+def _pairs(query: str) -> dict[str, str]:
+    """The query of a callback address; a repeated name counts as missing."""
+    parsed = parse_qs(query, keep_blank_values=True, max_num_fields=MAX_PARAMS)
+    return {k: v[0] for k, v in parsed.items() if len(v) == 1}
 
 
 class NewService(BaseModel):
     name: str = Field(min_length=1, max_length=48)
     redirect_uris: list[str] = Field(min_length=1, max_length=10)
-    confidential: bool = True
+    # Default: true, but false for a forward service (it never holds a secret).
+    confidential: bool | None = None
     logout_uri: str | None = Field(default=None, max_length=2000)
+    forward: bool = False
 
 
 def api_routes(api: APIRouter, core: Core) -> None:
@@ -295,13 +423,16 @@ def api_routes(api: APIRouter, core: Core) -> None:
 
     @api.post("/services", status_code=201)
     def add_service(body: NewService, who: CallerDep) -> dict[str, object]:
+        confidential = not body.forward if body.confidential is None else body.confidential
+
         def run() -> tuple[Service, str | None]:
             return core.oidc.register(
                 body.name,
                 body.redirect_uris,
-                confidential=body.confidential,
+                confidential=confidential,
                 logout_uri=body.logout_uri,
                 by=who,
+                forward=body.forward,
             )
 
         try:
@@ -311,7 +442,10 @@ def api_routes(api: APIRouter, core: Core) -> None:
                 manage,
                 run,
                 scope=_scope(body.name),
-                detail=f"register uris={len(body.redirect_uris)} confidential={body.confidential}",
+                detail=(
+                    f"register uris={len(body.redirect_uris)} confidential={confidential}"
+                    f" forward={body.forward}"
+                ),
                 outcome_detail=lambda r: f"client={r[0].client_id}",
             )
         except ServiceError as exc:

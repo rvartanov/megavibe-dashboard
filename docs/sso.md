@@ -3,8 +3,8 @@
 MVD is the identity provider for people ([ADR 0005](adr/0005-single-sign-on.md)): a web
 service of the estate sends the browser to MVD, the person signs in once (passkey, as for
 MVD itself), and the service gets an OpenID Connect ID token. This page covers the first
-build step: the service registry, the grant and the OpenID Connect endpoints. Forward
-sign-in for services without OpenID Connect and back-channel sign-out come later.
+build steps: the service registry, the grant, the OpenID Connect endpoints and forward
+sign-in for services without OpenID Connect. Back-channel sign-out comes later.
 
 Sign-in for services works on the configured public origins (`mvd serve --origin`), as
 passkeys do; without one the endpoints answer 404.
@@ -84,3 +84,66 @@ AES-256-GCM under a 32-byte wrapping key in `oidc-wrap.key` next to the database
 0600, owner only; a looser file is refused). A database backup alone therefore holds no
 usable private key. If the wrapping key file is lost, MVD makes a new signing key;
 services pick it up from the key set.
+
+## Forward sign-in (services without sign-in code)
+
+A web interface that cannot speak OpenID Connect sits behind the estate proxy, which asks
+MVD before every request (`/api/core/forward-auth`). Register it with `"forward": true` and
+exactly one redirect address, `https://<host>/_mvd/callback`, where `<host>` is the address
+people open. A forward service has no secret and cannot use `/oidc/token`; MVD takes its
+code itself. Who may use it is the same grant: `core.service.use` on `service:<name>`.
+
+```bash
+curl -s -X POST https://mvd.example.test/api/core/services \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"name": "svc", "forward": true,
+       "redirect_uris": ["https://svc.example.test/_mvd/callback"]}'
+```
+
+What MVD answers the proxy, from `X-Forwarded-Host`, `X-Forwarded-Proto` (must be `https`),
+`X-Forwarded-Uri` and `X-Forwarded-Method`:
+
+| Situation | Answer |
+| --- | --- |
+| a valid service cookie, the MVD session alive, the grant held | 200 with `X-MVD-User` (pairwise subject, as `sub` in an ID token), `X-MVD-Name` (percent-encoded UTF-8), `X-MVD-Auth-Time` (Unix seconds) and `X-MVD-AMR` (`pop user` or `pwd`) |
+| no (valid) cookie, a page (`GET`/`HEAD` accepting `text/html`) | 302 to the MVD sign-in, with a short-lived `__Host-mvd-fa-browser` cookie that binds the start to this browser |
+| no (valid) cookie, anything else | 401 (a script cannot follow a sign-in; reloading the page signs in) |
+| the callback `/_mvd/callback` | 303 back to the page first asked for, with the service's own cookie `__Host-mvd-fa` (Secure, HttpOnly, SameSite=Lax, one hour) |
+| an unknown host, not https, a repeated header | 403 |
+
+- MVD's session cookie stays on MVD's host; the service's host gets only its own cookie,
+  kept at MVD as a digest.
+- The cookie is checked against the MVD session and the grant at every request: signing
+  out of MVD, losing the grant or disabling the service ends access at the next request.
+  After an hour the cookie expires and a page load signs in again without a question while
+  the MVD session lives.
+- The sign-in to the service is audited once as `core.service.use`; a callback that fails
+  for another reason than a refusal is audited as a failed sign-in.
+
+### Caddy recipe
+
+```caddyfile
+svc.example.test {
+	route {
+		# A browser may never set these itself: drop them before asking MVD.
+		request_header -X-MVD-User
+		request_header -X-MVD-Name
+		request_header -X-MVD-Auth-Time
+		request_header -X-MVD-AMR
+		forward_auth https://mvd.example.test {
+			uri /api/core/forward-auth
+			# MVD answers only on its own configured address.
+			header_up Host {upstream_hostport}
+			copy_headers X-MVD-User X-MVD-Name X-MVD-Auth-Time X-MVD-AMR
+		}
+		reverse_proxy 127.0.0.1:8080
+	}
+}
+```
+
+- Use `route` so the header removal runs before `forward_auth` (outside a `route` block
+  Caddy orders `request_header` after `forward_auth`).
+- The upstream must accept `X-MVD-*` only from the proxy: let it listen on a loopback
+  address or a private socket, never on an address others reach.
+- `forward_auth` passes MVD's non-2xx answers (the redirect, the callback's cookie, 401,
+  403) to the browser unchanged.
