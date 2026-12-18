@@ -28,6 +28,7 @@ from mvd.core.domain import Domain
 from mvd.core.events import EventBus
 from mvd.core.identity import Identities, Principal
 from mvd.core.oauth import OAuth
+from mvd.core.oidc import OIDC
 from mvd.core.passkeys import Origins, Passkeys
 from mvd.core.permissions import Mode, Permissions, strictest
 from mvd.core.proposals import ProposalFiled, Proposals
@@ -61,6 +62,7 @@ class Core:
     approvals: Approvals
     proposals: Proposals
     oauth: OAuth
+    oidc: OIDC
     domains: Sequence[Domain] = field(default_factory=tuple)
     origins: Origins = field(default_factory=Origins)
 
