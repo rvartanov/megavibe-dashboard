@@ -317,9 +317,14 @@ function bindConcierge() {
   });
   panel.querySelector("form").addEventListener("submit", async (event) => {
     event.preventDefault();
-    const field = event.target.elements.text;
+    const form = event.target;
+    const field = form.elements.text;
     const text = field.value.trim();
-    if (!text) return;
+    // One message at a time: a second tap on Send while the first is on its way does nothing.
+    if (!text || form.dataset.busy) return;
+    form.dataset.busy = "1";
+    const button = form.querySelector("button[type=submit]");
+    if (button) button.disabled = true;
     try {
       // Look again first: the open thread may have been closed or started elsewhere.
       if (loading) await loading;
@@ -338,6 +343,9 @@ function bindConcierge() {
     } catch (error) {
       const key = error.signin ? "signin.failed" : error.status === 429 ? "concierge.page.error.too_many" : "error.load";
       log.insertAdjacentHTML("beforeend", `<li role="alert">${esc(t(key))}</li>`);
+    } finally {
+      delete form.dataset.busy;
+      if (button) button.disabled = false;
     }
   });
   return { load };
