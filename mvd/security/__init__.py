@@ -1,7 +1,8 @@
 """Security and access: Who may do what, the vault, the access register and what is exposed.
 
-Not moved into MVD yet; this domain only claims its place in the menu. Its
-code arrives, rewritten onto ``mvd.core``, in its own change.
+The vault (``vault``) reads and writes the Secrets Service file format, so the
+service can move in without re-encryption (``docs/migration/secrets-service.md``).
+Its actions, API and pages arrive, rewritten onto ``mvd.core``, in their own changes.
 """
 
 from __future__ import annotations

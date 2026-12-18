@@ -1,0 +1,522 @@
+"""The vault: secrets in their own encrypted SQLite file, in the Secrets Service format.
+
+The file is byte-compatible with the Secrets Service (schema version 3), so a vault moves
+into MVD without re-encryption and can move back during the rollback window
+(``docs/migration/secrets-service.md``). Keep every label, associated-data layout and
+row seal below exactly as the Secrets Service has them; the compatibility tests read a
+vault the Secrets Service wrote.
+
+- One 32-byte master key, delivered from outside (a systemd credential), never stored
+  next to the file. Three keys are derived from it with HMAC-SHA256: the envelope key
+  (AES-256-GCM), the index key (HMAC names) and the token-seal key.
+- Folder and item names are stored as an HMAC index plus an encrypted name; values are
+  AES-256-GCM blobs whose associated data binds them to their kind and place.
+- Token rows are only read here, for the import into core (each row's seal is checked).
+  Who may read or write which folder is decided by core permissions, never by this file.
+
+Everything here is symmetric (AES-256-GCM, HMAC-SHA256, SHA-256): quantum-ready per
+rule 3f.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import os
+import re
+import secrets
+import sqlite3
+import stat
+import struct
+import time
+import unicodedata
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+
+from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+from mvd.core.paths import ensure_private_dir
+
+DB_NAME = "store.sqlite3"
+VERSION = 3
+MARKER = b"simple-ai-secrets-manager:store:v2"
+MAX_VALUE = 64 * 1024
+SEARCH_LIMIT = 200
+MAX_QUERY = 128
+NEVER_EXPIRES = -1
+_MAX_SCOPE_BLOB = 72_000
+_MAX_SCOPE_FOLDERS = 128
+_TOKEN_ID = re.compile(r"[a-f0-9]{32}", re.ASCII)
+_ACCESS = ("read", "write", "read_write")
+
+# The exact DDL of the Secrets Service, so a new vault matches an old one.
+_KEY_TABLE_DDL = (
+    "CREATE TABLE {name} (\n"
+    "       id TEXT PRIMARY KEY NOT NULL, bearer_hash BLOB NOT NULL UNIQUE,\n"
+    "       scope BLOB NOT NULL, label BLOB NOT NULL,\n"
+    "       access TEXT NOT NULL CHECK(access IN ('read','write','read_write')),\n"
+    "       created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,"
+    " revoked_at INTEGER, auth BLOB NOT NULL)"
+)
+_SCHEMA = (
+    "CREATE TABLE settings (id INTEGER PRIMARY KEY CHECK(id=1), proof BLOB NOT NULL)",
+    "CREATE TABLE folders (idx BLOB PRIMARY KEY NOT NULL, name BLOB NOT NULL)",
+    """CREATE TABLE entries (
+       folder_idx BLOB NOT NULL REFERENCES folders(idx),
+       idx BLOB NOT NULL, name BLOB NOT NULL, value BLOB NOT NULL,
+       PRIMARY KEY(folder_idx, idx))""",
+    _KEY_TABLE_DDL.format(name="tokens"),
+    _KEY_TABLE_DDL.format(name="admin_tokens"),
+    _KEY_TABLE_DDL.format(name="acl_tokens"),
+    "ALTER TABLE tokens ADD COLUMN issuer TEXT REFERENCES admin_tokens(id)",
+    "CREATE INDEX tokens_issuer ON tokens(issuer)",
+    "ALTER TABLE acl_tokens ADD COLUMN issuer TEXT REFERENCES admin_tokens(id)",
+    "CREATE INDEX acl_tokens_issuer ON acl_tokens(issuer)",
+    "CREATE TABLE audit (recorded_at INTEGER NOT NULL, action TEXT NOT NULL, actor TEXT NOT NULL)",
+)
+
+
+class VaultError(Exception):
+    """The vault cannot be opened or a stored row fails its check."""
+
+
+class VaultNotFound(KeyError):
+    """No such folder or item."""
+
+
+class DuplicateEntry(ValueError):
+    """``create_only`` and the item exists."""
+
+
+def _control(value: str) -> bool:
+    return any(unicodedata.category(c).startswith("C") for c in value)
+
+
+def check_name(value: object, *, segments: bool = False) -> str:
+    """A folder or item name: 1 to 128 characters, trimmed, no control characters;
+    with ``segments`` no empty, ``.`` or ``..`` part between slashes."""
+    if (
+        not isinstance(value, str)
+        or not 1 <= len(value) <= 128
+        or value != value.strip()
+        or _control(value)
+    ):
+        raise ValueError("invalid name")
+    if segments and any(
+        not part or part in (".", "..") or part != part.strip() for part in value.split("/")
+    ):
+        raise ValueError("invalid name segment")
+    return value
+
+
+def check_folder(value: object) -> str:
+    name = check_name(value, segments=True)
+    if "*" in name.split("/"):
+        raise ValueError("the wildcard is reserved for an all-folders grant")
+    return name
+
+
+def fold(value: str) -> str:
+    return unicodedata.normalize("NFC", value).casefold()
+
+
+def search_query(value: object) -> str:
+    """A search term: 1 to 128 characters after trimming, no control characters;
+    compared case-insensitively."""
+    if not isinstance(value, str):
+        raise ValueError("invalid search")  # the API answers 400 for any bad input
+    value = value.strip()
+    if not 1 <= len(value) <= MAX_QUERY or _control(value):
+        raise ValueError("invalid search")
+    return fold(value)
+
+
+@dataclass(frozen=True)
+class TokenRow:
+    """One Secrets Service token, read back for the import into core.
+
+    ``kind`` is ``agent`` (``folders`` and ``access``), ``policy`` (``default`` and
+    ``rules``) or ``admin``. ``folders`` is ``None`` for every folder. Times are Unix
+    seconds; ``expires_at`` is ``None`` for "never". ``digest`` is the SHA-256 of the
+    bearer value, hex."""
+
+    id: str
+    kind: str
+    digest: str
+    label: str
+    access: str
+    folders: tuple[str, ...] | None
+    default: str | None
+    rules: tuple[tuple[str, str], ...]
+    created_at: int
+    expires_at: int | None
+    revoked_at: int | None
+    issuer: str | None
+
+
+class Vault:
+    """One vault file in a private directory, opened with its master key."""
+
+    def __init__(
+        self,
+        directory: Path,
+        master_key: bytes,
+        *,
+        create: bool = False,
+        clock: Callable[[], float] = time.time,
+    ) -> None:
+        if type(master_key) is not bytes or len(master_key) != 32:
+            raise VaultError("the master key must be exactly 32 bytes")
+        self.directory = ensure_private_dir(Path(directory))
+        self.path = self.directory / DB_NAME
+        self._clock = clock
+        self._envelope = AESGCM(
+            hmac.digest(master_key, b"secrets-service:v2:envelope-key", "sha256")
+        )
+        self._index = hmac.digest(master_key, b"secrets-service:v2:index-key", "sha256")
+        self._seal = hmac.digest(master_key, b"secrets-service:v2:token-auth-key", "sha256")
+        self._open_file(create)
+
+    # -- file and connection ------------------------------------------------
+
+    def _open_file(self, create: bool) -> None:
+        try:
+            st = os.lstat(self.path)
+        except FileNotFoundError:
+            if not create:
+                raise VaultError("no vault file; create one explicitly") from None
+            fd = os.open(self.path, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            os.fchmod(fd, 0o600)
+            os.close(fd)
+            st = os.lstat(self.path)
+        self._check_file(st)
+        with self._connection(write=True) as conn:
+            version = conn.execute("PRAGMA user_version").fetchone()[0]
+            if version == 0:
+                tables = conn.execute(
+                    "SELECT COUNT(*) FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'"
+                ).fetchone()[0]
+                if tables or not create:
+                    raise VaultError("not a vault file; refusing to touch it")
+                for ddl in _SCHEMA:
+                    conn.execute(ddl)
+                conn.execute(
+                    "INSERT INTO settings (id, proof) VALUES (1, ?)",
+                    (self._blob(b"key-proof", b"", MARKER),),
+                )
+                conn.execute(f"PRAGMA user_version={VERSION}")
+            elif version != VERSION:
+                raise VaultError(
+                    f"vault schema {version} is not {VERSION}; upgrade it with the"
+                    " Secrets Service first"
+                )
+            else:
+                row = conn.execute("SELECT proof FROM settings WHERE id = 1").fetchone()
+                try:
+                    proof = self._open(b"key-proof", b"", row[0]) if row else b""
+                except VaultError:
+                    proof = b""
+                if proof != MARKER:
+                    raise VaultError("the master key does not open this vault")
+
+    def _check_file(self, st: os.stat_result) -> None:
+        if (
+            not stat.S_ISREG(st.st_mode)
+            or st.st_uid != os.geteuid()
+            or stat.S_IMODE(st.st_mode) != 0o600
+            or st.st_nlink != 1
+        ):
+            raise VaultError("the vault file must be a private 0600 file of this user")
+
+    @contextmanager
+    def _connection(self, *, write: bool = False) -> Iterator[sqlite3.Connection]:
+        self._check_file(os.lstat(self.path))
+        conn = sqlite3.connect(self.path, timeout=8, isolation_level=None)
+        try:
+            conn.execute("PRAGMA foreign_keys=ON")
+            conn.execute("PRAGMA trusted_schema=OFF")
+            conn.execute("PRAGMA temp_store=MEMORY")
+            if write:
+                conn.execute("BEGIN IMMEDIATE")
+            try:
+                yield conn
+            except BaseException:
+                if write:
+                    conn.rollback()
+                raise
+            if write:
+                conn.commit()
+        finally:
+            conn.close()
+
+    # -- envelopes and indexes ---------------------------------------------
+
+    def _blob(self, kind: bytes, scope: bytes, raw: bytes) -> bytes:
+        nonce = secrets.token_bytes(12)
+        return nonce + self._envelope.encrypt(nonce, raw, MARKER + b":aad:" + kind + b":" + scope)
+
+    def _open(self, kind: bytes, scope: bytes, blob: bytes) -> bytes:
+        try:
+            return self._envelope.decrypt(
+                blob[:12], blob[12:], MARKER + b":aad:" + kind + b":" + scope
+            )
+        except (InvalidTag, ValueError, TypeError):
+            raise VaultError("a stored value failed its integrity check") from None
+
+    def _folder_index(self, name: str) -> bytes:
+        return hmac.digest(self._index, b"folder:" + check_folder(name).encode("utf-8"), "sha256")
+
+    def _entry_index(self, folder: bytes, name: str) -> bytes:
+        return hmac.digest(
+            self._index,
+            b"entry:" + folder + check_name(name, segments=True).encode("utf-8"),
+            "sha256",
+        )
+
+    @staticmethod
+    def _existing(conn: sqlite3.Connection, index: bytes) -> None:
+        if conn.execute("SELECT 1 FROM folders WHERE idx = ?", (index,)).fetchone() is None:
+            raise VaultNotFound("folder")
+
+    # -- folders and items -------------------------------------------------
+
+    def folders(self) -> list[str]:
+        with self._connection() as conn:
+            rows = conn.execute("SELECT idx, name FROM folders").fetchall()
+        return sorted(self._open(b"folder-name", r[0], r[1]).decode("utf-8") for r in rows)
+
+    def create_folder(self, name: str) -> None:
+        index = self._folder_index(name)
+        with self._connection(write=True) as conn:
+            try:
+                conn.execute(
+                    "INSERT INTO folders (idx, name) VALUES (?, ?)",
+                    (index, self._blob(b"folder-name", index, name.encode("utf-8"))),
+                )
+            except sqlite3.IntegrityError:
+                raise ValueError("the folder exists") from None
+
+    def names(self, folder: str) -> list[str]:
+        scope = self._folder_index(folder)
+        with self._connection() as conn:
+            self._existing(conn, scope)
+            rows = conn.execute(
+                "SELECT idx, name FROM entries WHERE folder_idx = ?", (scope,)
+            ).fetchall()
+        return sorted(self._open(b"entry-name", scope + r[0], r[1]).decode("utf-8") for r in rows)
+
+    def put(self, folder: str, name: str, value: str, *, create_only: bool = False) -> None:
+        scope = self._folder_index(folder)
+        index = self._entry_index(scope, name)
+        if not isinstance(value, str) or len(value) > MAX_VALUE:
+            raise ValueError("invalid or oversized value")
+        try:
+            raw = value.encode("utf-8")
+        except UnicodeEncodeError:
+            raise ValueError("the value must be valid UTF-8") from None
+        if len(raw) > MAX_VALUE:
+            raise ValueError("the value is over the byte limit")
+        conflict = (
+            "DO NOTHING" if create_only else "DO UPDATE SET name=excluded.name,value=excluded.value"
+        )
+        with self._connection(write=True) as conn:
+            self._existing(conn, scope)
+            result = conn.execute(
+                "INSERT INTO entries (folder_idx, idx, name, value) VALUES (?, ?, ?, ?)"  # noqa: S608 (fixed text)
+                f" ON CONFLICT(folder_idx, idx) {conflict}",
+                (
+                    scope,
+                    index,
+                    self._blob(b"entry-name", scope + index, name.encode("utf-8")),
+                    self._blob(b"entry-value", scope + index, raw),
+                ),
+            )
+            if not result.rowcount:
+                raise DuplicateEntry("the item exists")
+
+    def get(self, folder: str, name: str) -> str:
+        scope = self._folder_index(folder)
+        index = self._entry_index(scope, name)
+        with self._connection() as conn:
+            self._existing(conn, scope)
+            row = conn.execute(
+                "SELECT value FROM entries WHERE folder_idx = ? AND idx = ?", (scope, index)
+            ).fetchone()
+        if row is None:
+            raise VaultNotFound("item")
+        return self._open(b"entry-value", scope + index, row[0]).decode("utf-8")
+
+    def search(
+        self,
+        query: str,
+        *,
+        readable: Callable[[str], bool] | None = None,
+        items: bool = True,
+        limit: int = SEARCH_LIMIT,
+    ) -> tuple[list[str], list[tuple[str, str]], bool]:
+        """Case-insensitive substring search over folder and item names, never values.
+
+        ``readable`` limits the folders that count (``None``: all). Without ``items``
+        only folder names match. An item matches on its name, or on ``folder/name``
+        when the query holds a slash. Returns ``(folders, items, truncated)``."""
+        needle = search_query(query)
+        with self._connection() as conn:
+            visible = []
+            for idx, blob in conn.execute("SELECT idx, name FROM folders").fetchall():
+                name = self._open(b"folder-name", idx, blob).decode("utf-8")
+                if readable is None or readable(name):
+                    visible.append((idx, name))
+            found_items: list[tuple[str, str]] = []
+            if items:
+                for idx, folder in visible:
+                    rows = conn.execute(
+                        "SELECT idx, name FROM entries WHERE folder_idx = ?", (idx,)
+                    ).fetchall()
+                    for r in rows:
+                        item = self._open(b"entry-name", idx + r[0], r[1]).decode("utf-8")
+                        path = f"{folder}/{item}" if "/" in needle else item
+                        if needle in fold(path):
+                            found_items.append((folder, item))
+        folders = sorted(name for _, name in visible if needle in fold(name))
+        found_items.sort(key=lambda pair: (pair[0].casefold(), pair[1].casefold(), pair))
+        more = len(folders) > limit or len(found_items) > limit
+        return folders[:limit], found_items[:limit], more
+
+    # -- token rows (read for the import) ------------------------------------
+
+    def _token_seal(
+        self,
+        row: sqlite3.Row,
+        *,
+        table: str,
+        revoked: int | None,
+    ) -> bytes:
+        scope = row["scope"]
+        packed = struct.pack(
+            "!Iqq?q",
+            len(scope),
+            row["created_at"],
+            row["expires_at"],
+            revoked is not None,
+            revoked or 0,
+        )
+        domain = {"admin_tokens": b":admin-token:", "acl_tokens": b":acl-token:"}.get(
+            table, b":token:"
+        )
+        issuer = None if table == "admin_tokens" else row["issuer"]
+        if issuer is not None:
+            domain += b"issuer:" + str(issuer).encode("ascii") + b":"
+        return hmac.digest(
+            self._seal,
+            MARKER
+            + domain
+            + str(row["id"]).encode("ascii")
+            + row["bearer_hash"]
+            + packed
+            + scope
+            + str(row["access"]).encode("ascii"),
+            "sha256",
+        )
+
+    def _sealed(self, row: sqlite3.Row, table: str) -> bool:
+        try:
+            if (
+                not _TOKEN_ID.fullmatch(str(row["id"]))
+                or not isinstance(row["bearer_hash"], bytes)
+                or len(row["bearer_hash"]) != 32
+                or not isinstance(row["scope"], bytes)
+                or not 28 <= len(row["scope"]) <= _MAX_SCOPE_BLOB
+                or row["access"] not in _ACCESS
+            ):
+                return False
+            expected = self._token_seal(row, table=table, revoked=row["revoked_at"])
+            return hmac.compare_digest(expected, row["auth"])
+        except (TypeError, ValueError, struct.error, UnicodeEncodeError):
+            return False
+
+    def _scope_of(self, row: sqlite3.Row, table: str) -> object:
+        raw = self._open(b"token-scope", str(row["id"]).encode("ascii"), row["scope"])
+        try:
+            value = json.loads(raw)
+        except ValueError:
+            raise VaultError("a token scope is not readable") from None
+        canonical = json.dumps(
+            value, ensure_ascii=False, separators=(",", ":"), sort_keys=True
+        ).encode("utf-8")
+        if canonical != raw:
+            raise VaultError("a token scope is not in canonical form")
+        return value
+
+    def token_rows(self) -> list[TokenRow]:
+        """Every token row, after checking its seal and scope. One bad row stops the
+        read: the import must never run on a vault that was tampered with."""
+        found: list[TokenRow] = []
+        with self._connection() as conn:
+            conn.row_factory = sqlite3.Row
+            for table in ("admin_tokens", "tokens", "acl_tokens"):
+                rows = conn.execute(f"SELECT * FROM {table} ORDER BY created_at, id").fetchall()  # noqa: S608 (fixed table names)
+                for row in rows:
+                    if not self._sealed(row, table):
+                        raise VaultError(f"token {row['id']} fails its seal")
+                    found.append(self._token_row(row, table))
+        return found
+
+    def _token_row(self, row: sqlite3.Row, table: str) -> TokenRow:
+        scope = self._scope_of(row, table)
+        label = self._open(b"token-label", str(row["id"]).encode("ascii"), row["label"]).decode(
+            "utf-8"
+        )
+        folders: tuple[str, ...] | None = None
+        default: str | None = None
+        rules: tuple[tuple[str, str], ...] = ()
+        if table == "acl_tokens":
+            if not isinstance(scope, dict) or set(scope) != {"default", "folders"}:
+                raise VaultError(f"token {row['id']} has an invalid policy")
+            default = scope["default"]
+            raw_rules = scope["folders"]
+            if (
+                default not in (None, *_ACCESS)
+                or not isinstance(raw_rules, dict)
+                or not 1 <= len(raw_rules) <= _MAX_SCOPE_FOLDERS
+            ):
+                raise VaultError(f"token {row['id']} has an invalid policy")
+            for folder, access in raw_rules.items():
+                check_folder(folder)
+                if access not in (*_ACCESS, "none") or (access == "none" and default is None):
+                    raise VaultError(f"token {row['id']} has an invalid policy")
+            rules = tuple(sorted(raw_rules.items()))
+            kind = "policy"
+        elif table == "admin_tokens":
+            if scope != "*":
+                raise VaultError(f"token {row['id']} has an invalid admin scope")
+            kind = "admin"
+        else:
+            if scope != "*":
+                if not isinstance(scope, list) or not 1 <= len(scope) <= _MAX_SCOPE_FOLDERS:
+                    raise VaultError(f"token {row['id']} has an invalid scope")
+                folders = tuple(check_folder(f) for f in scope)
+            kind = "agent"
+        expires = int(row["expires_at"])
+        return TokenRow(
+            id=str(row["id"]),
+            kind=kind,
+            digest=bytes(row["bearer_hash"]).hex(),
+            label=label,
+            access=str(row["access"]),
+            folders=folders,
+            default=default,
+            rules=rules,
+            created_at=int(row["created_at"]),
+            expires_at=None if expires == NEVER_EXPIRES else expires,
+            revoked_at=None if row["revoked_at"] is None else int(row["revoked_at"]),
+            issuer=None if table == "admin_tokens" else row["issuer"],
+        )
+
+
+def bearer_digest(token: str) -> str:
+    """The SHA-256 of a bearer value, hex, as core stores token digests."""
+    return hashlib.sha256(token.encode("ascii")).hexdigest()

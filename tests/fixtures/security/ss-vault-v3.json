@@ -1,0 +1,47 @@
+{
+  "generated_with": "simple-ai-secrets-manager d740f7f",
+  "master_key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  "clock": 1800000010,
+  "tokens": {
+    "read_demo": {
+      "id": "7a8acf25f1a3678ada5f7a38dcf004db",
+      "token": "sas_rySrJit4gYKheBdyUzcm536iNHpAoV9TIYpM9MF70Bc"
+    },
+    "rw_all": {
+      "id": "ff4018d3feaefb77aafe09474e023e91",
+      "token": "sas_ldYUi1ZM8itS9hicZtNvOVbR9tJoc9c8K1zfXLqLqzg"
+    },
+    "write_infra": {
+      "id": "5b582e22d426c0557950832ccca44da7",
+      "token": "sas_xXn_i7a8nOIt-k6IkwnD6S9KrBZ_29Uu6aWPgwRsOVw"
+    },
+    "policy": {
+      "id": "01d61cf194489b4d61e529db29b64733",
+      "token": "sas_MmCAIFIiNO_sKdWhA5-boJRt7thoTwiMavwe8xprWfQ"
+    },
+    "policy_nodefault": {
+      "id": "13a936b927a2e7afb616270877729671",
+      "token": "sas_ZDd-S8f_wlvmYUC6jmF0zWd8N5kxDIpglIOwREjQ0Wk"
+    },
+    "admin": {
+      "id": "db413a77f198b191e19eb419c77d64f3",
+      "token": "sasadm_tOdm9q39LTL0bLnP1lCHLyIJZjmb2nUT3yCoOCm5-xA"
+    },
+    "child": {
+      "id": "eb20a298154851b33c3582b0bd8cb164",
+      "token": "sas_YeOb8ZIrVpU3XELhKBW9MzXkpL7eglFa32vSSVG7tS0"
+    },
+    "revoked": {
+      "id": "d724f1842bb7cc7b31b2b0c802c80dd7",
+      "token": "sas_wrf08FzPIcExI0SNqHGJc58bUw0yd3NkUoW_53ocvi8"
+    },
+    "admin2": {
+      "id": "a40e543a5a26438ec3d0343b4d10b553",
+      "token": "sasadm_e0b2PEnKfu8kO1jhU372asgX3Krp6xCTuQD8IcfO_QY"
+    },
+    "child2": {
+      "id": "6ea2253710e428eb7dd611f7ccfd5f7e",
+      "token": "sas_4VA3SZ9RoQ0B9u7C4Uv-T4MjA3AtdaZsQY-g-GgR5Qw"
+    }
+  }
+}
