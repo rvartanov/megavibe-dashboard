@@ -269,6 +269,12 @@ def tools(core: Core) -> list[Tool]:
         return {"message": message.to_json()}
 
     text_schema = {"type": "string", "minLength": 1, "maxLength": MAX_TEXT}
+    thread_schema = {
+        "type": "object",
+        "properties": {"thread": {"type": "string"}},
+        "required": ["thread"],
+        "additionalProperties": False,
+    }
     return [
         Tool(
             "concierge_ask",
@@ -297,15 +303,19 @@ def tools(core: Core) -> list[Tool]:
         ),
         Tool(
             "concierge_thread",
-            "Read a thread (your own, or any thread for the Concierge, which marks it read).",
+            "Read one of your own threads with the Concierge.",
             read,
             action=ASK,
-            schema={
-                "type": "object",
-                "properties": {"thread": {"type": "string"}},
-                "required": ["thread"],
-                "additionalProperties": False,
-            },
+            schema=thread_schema,
+        ),
+        # The same reader under the Concierge's own action, so a role that holds
+        # ``concierge.thread.read`` without ``concierge.chat.ask`` still finds it.
+        Tool(
+            "concierge_read",
+            "For the Concierge: read any thread from the queue; it is marked read.",
+            read,
+            action=THREAD_READ,
+            schema=thread_schema,
         ),
         Tool(
             "concierge_reply",

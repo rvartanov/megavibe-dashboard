@@ -288,3 +288,24 @@ def test_closing_is_audited_for_the_owner_and_the_concierge(core: Core, client: 
     targets = " ".join(e.target for e in core.audit.recent(50))
     assert f"concierge:{own} close" in targets
     assert f"thread={other} close" in targets
+
+
+def test_a_read_only_concierge_finds_the_reader_tool(core: Core) -> None:
+    from mvd.core.mcp import visible
+
+    admin = _admin(core)
+    role = core.roles.create_role("concierge", by=admin)
+    core.permissions.grant_holder(role.holder, by=admin, pattern=THREAD_READ)
+    agent = core.identities.add("concierge-ro", Kind.AGENT)
+    assignment = core.roles.assign(role.id, by=admin, principal=agent)
+    who = core.identities.authenticate(
+        core.identities.issue_token(agent.id, "t", assignment=assignment.id)[1]
+    )
+    assert who is not None
+    names = {t.name for t in visible(core, who, tools_of(core))}
+    assert {"concierge_queue", "concierge_read"} <= names
+    asker, _ = _asker(core, admin, "agent-a")
+    thread, _ = Threads(core.store, core.audit).open(asker, "hello")
+    result = run_tool(core, who, tools_of(core)["concierge_read"], {"thread": thread.id})
+    assert not result.is_error
+    assert result.structured_content["messages"][0]["text"] == "hello"
