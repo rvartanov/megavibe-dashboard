@@ -32,7 +32,7 @@ from pydantic import BaseModel, Field
 from mvd.core.actions import Action, Risk
 from mvd.core.approvals import ApprovalError, ApprovalRequired
 from mvd.core.context import Core, Forbidden
-from mvd.core.domain import Domain
+from mvd.core.domain import Domain, NavItem
 from mvd.core.identity import (
     DEFAULT_TOKEN_DAYS,
     MAX_TOKEN_DAYS,
@@ -1051,5 +1051,6 @@ DOMAIN = Domain(
     actions=ACTIONS,
     router=router,
     tools=tools,
+    nav=(NavItem("/roles", "domain.roles", "key-round", "core.role.read"),),
     order=1000,
 )

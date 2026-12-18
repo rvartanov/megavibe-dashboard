@@ -57,3 +57,7 @@
 .mvd-plan__routes,.mvd-plan__notes{margin:0;padding-inline-start:var(--space-4)}
 .mvd-plan__routes{list-style:none;padding:0}
 .mvd-diff{overflow:auto;max-height:20rem;margin:var(--space-2) 0 0;padding:var(--space-2);background:var(--subtle);font-size:var(--type-small)}
+.mvd-roles{list-style:none;padding:0;display:grid;gap:var(--space-3)}
+.mvd-role h2{display:flex;align-items:center;gap:var(--space-2)}
+.mvd-role__list{list-style:none;padding:0;display:grid;gap:var(--space-2)}
+.mvd-role__list li{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2)}
