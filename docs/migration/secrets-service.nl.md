@@ -130,14 +130,20 @@ tokens per soort, levend en ingetrokken, met en zonder verloop, beleid met een `
 3. Dezelfde `vault-master`-credential aan de MVD-unit geven (root, 0600, buiten elke
    gegevensmap en backup).
 4. `mvd security import --apply`: zegels controleren, tokens en rechten importeren.
-5. Afstemming met alleen aantallen en geslaagd/mislukt: zelfde aantallen, elk item te
-   ontsleutelen, elk token omgezet, en een verzonnen lees- en schrijfactie via het oude adres.
-6. De loopbackluisteraar op het oude adres openen.
+5. De luisteraar van MVD op het oude loopbackadres openen in proefstand: hij antwoordt alleen
+   op het verzonnen proeftoken voor deze controle, dus gewone clients blijven bevroren.
+6. Afstemming met alleen aantallen en geslaagd/mislukt: zelfde aantallen, elk item te
+   ontsleutelen, elk token omgezet, en het proeftoken leest en schrijft in een proefmap via het
+   oude adres (daarna gaan proeftoken en proefmap weg).
+7. De luisteraar naar de gewone stand: de schrijfstop eindigt.
 
 **Terugdraaivenster: 14 dagen.** Het kluisbestand houdt het SS-formaat, dus waarden die na de
 overstap geschreven zijn kan SS al lezen. In het venster schrijft het domein elke
-tokenwijziging ook terug in de SS-tabellen met geldige zegels. Terugdraaien: oude luisteraar
-van MVD stoppen, kluisbestand terugzetten, SS starten. Vooraf geoefend, inclusief een token
+tokenwijziging ook terug in de SS-tabellen met geldige zegels. Terugdraaien: schrijfstop
+voor het hele beveiligingsdomein (oude luisteraar, kluispagina en MCP-acties weigeren
+schrijven, lopende schrijfacties maken af), een laatste consistente kopie met de
+SQLite-backup-API, die kopie voor SS neerzetten, SS starten, en de schrijvers van MVD voor de
+kluis daarna uit laten. Vooraf geoefend, inclusief een token
 dat aan MVD-kant is uitgegeven en een dat is ingetrokken. Na 14 dagen zonder terugdraaien gaat
 SS uit, wordt de repository gearchiveerd met een verwijzing en stopt het terugschrijven.
 

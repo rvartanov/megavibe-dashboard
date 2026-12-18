@@ -148,15 +148,21 @@ folders, entries, tokens per kind, live and revoked, with and without expiry, po
 3. Hand the same `vault-master` credential to the MVD unit (systemd credential, root-owned,
    0600, outside every state directory and backup).
 4. `mvd security import --apply`: verify every row seal, import tokens and grants (point 1).
-5. Reconciliation, printing counts and pass or fail only: same folder and entry counts, every
-   entry decrypts with the rewritten store, every token maps, and the compatibility check runs
-   a synthetic read and write through the old address.
-6. Open the loopback listener on the old address.
+5. Open MVD's listener on the old loopback address in probe mode: it answers only the
+   synthetic probe token made for this check, so ordinary clients stay frozen.
+6. Reconciliation, printing counts and pass or fail only: same folder and entry counts, every
+   entry decrypts with the rewritten store, every token maps, and the probe does a synthetic
+   read and write in a probe folder through the old address (then the probe token and folder
+   are removed).
+7. Switch the listener to normal mode: the write freeze ends.
 
 **Rollback window: 14 days.** The vault file keeps the SS format, so values written after
 cutover are already readable by SS. During the window the domain also writes every token change
 (issue, revoke, expiry cap) back into the SS token tables with valid row seals. Rollback:
-stop MVD's legacy listener, copy the vault file back, start SS. Rehearsed before cutover,
+put the security domain in a write freeze (the legacy listener, the vault page and the MCP
+actions refuse writes, and in-flight writes finish), take a consistent final snapshot with the
+SQLite backup API, put that snapshot in place for SS, start SS, and keep MVD's vault writers
+off from then on. Rehearsed before cutover,
 including a token issued and one revoked on the MVD side. After 14 days without a rollback, SS
 is switched off, its repository is archived with a pointer, and the write-back stops.
 
