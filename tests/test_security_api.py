@@ -57,6 +57,20 @@ def agent(core: Core, name: str, *grants: dict[str, str]) -> dict[str, str]:
     return {"Authorization": f"Bearer {core.identities.issue_token(who.id, 't')[1]}"}
 
 
+def passkey_session(core: Core, person_id: str) -> str:
+    """A session on a token a passkey owns, as a passkey sign-in starts (synthetic row)."""
+    token_id, _ = core.identities.issue_token(person_id, "passkey")
+    with core.store.transaction() as conn:
+        conn.execute(
+            "INSERT INTO passkey (id, principal, credential_id, public_key, user_handle, rp_id,"
+            " name, token, created_at) VALUES ('pk_a', ?, 'cred-a', x'00', x'00',"
+            " 'mvd.example.test', 'key a', ?, '2026-01-01T00:00:00+00:00')",
+            (person_id, token_id),
+        )
+    sid, _, _ = core.sessions.start(token_id)
+    return sid
+
+
 def read(scope: str = "vault:demo") -> dict[str, str]:
     return {"pattern": "security.secret.read", "scope": scope}
 
@@ -210,11 +224,19 @@ def test_a_person_in_the_browser_confirms_first_and_is_limited(
     who = core.identities.add("person-a", Kind.PERSON)
     boss = core.identities.add("boss", Kind.PERSON)
     core.permissions.grant(who, by=boss, bootstrap=True, **read())
-    token_id, _ = core.identities.issue_token(who.id, "t")
-    sid, _, _ = core.sessions.start(token_id)
-    client.cookies.set(COOKIE, sid)
     body = {"folder": "demo", "name": "example-service"}
     headers = {"Origin": ORIGIN}
+    # A session from a token or a sign-in link is fresh but not a passkey sign-in.
+    plain, _, _ = core.sessions.start(core.identities.issue_token(who.id, "t")[0])
+    client.cookies.set(COOKIE, plain)
+    refused = client.post("/api/security/secrets/read", json=body, headers=headers)
+    assert refused.status_code == 403
+    assert "passkey" in refused.json()["detail"]
+    linked, _, _ = core.sessions.redeem_link(core.sessions.new_link(who.id))
+    client.cookies.set(COOKIE, linked)
+    assert client.post("/api/security/secrets/read", json=body, headers=headers).status_code == 403
+    sid = passkey_session(core, who.id)
+    client.cookies.set(COOKIE, sid)
     for _ in range(12):
         assert (
             client.post("/api/security/secrets/read", json=body, headers=headers).status_code == 200
@@ -245,6 +267,19 @@ def test_no_vault_or_a_broken_one(tmp_path: Path) -> None:
     other.mkdir(mode=0o700)
     with pytest.raises(VaultError):
         Service(Settings(directory=other, key=KEY)).vault()
+    # A directory that is not private or a damaged file is a VaultError too, so health
+    # warns and the API answers 503 instead of failing the whole page.
+    os.chmod(other, 0o755)  # noqa: S103 - the test needs a directory others can read
+    with pytest.raises(VaultError, match="cannot be opened"):
+        Service(Settings(directory=other, key=KEY)).vault()
+    os.chmod(other, 0o700)
+    (other / "store.sqlite3").write_bytes(b"not a database at all" * 10)
+    os.chmod(other / "store.sqlite3", 0o600)
+    with pytest.raises(VaultError):
+        Service(Settings(directory=other, key=KEY)).vault()
+    broken = security.domain(Settings(directory=other, key=KEY))
+    assert broken.health is not None
+    assert broken.health(core).status.name == "WARNING"
 
 
 def test_the_key_file_must_be_private_and_exact(tmp_path: Path) -> None:

@@ -49,6 +49,7 @@ Under `/api/security`, JSON:
   caller may list. Values are never searched.
 
 A program uses a bearer token. A person in the browser must have signed in with a passkey in
-the last five minutes to read or change a value (otherwise 403: confirm again), and sees at
+the last five minutes to read or change a value (otherwise 403: confirm again); a session
+from a token or a sign-in link does not count. They see at
 most 12 values a minute. Reads and writes of values are audited with the folder, never the
 value.

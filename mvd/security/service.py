@@ -9,11 +9,13 @@ this user (mode 0400 or 0600). Without a directory the vault is simply not confi
 from __future__ import annotations
 
 import os
+import sqlite3
 import stat
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from mvd.core.paths import InsecurePathError
 from mvd.security.vault import Vault, VaultError
 
 ENV_DIR = "MVD_VAULT_DIR"
@@ -85,7 +87,12 @@ class Service:
         directory = self.directory()
         if directory is None:
             raise NotConfigured
-        return Vault(directory, self._key())
+        key = self._key()
+        try:
+            return Vault(directory, key)
+        except (InsecurePathError, OSError, sqlite3.Error) as exc:
+            # A directory that is not private or a damaged file: say what kind, no paths.
+            raise VaultError(f"the vault cannot be opened ({type(exc).__name__})") from None
 
     def visible_folders(self, allowed: Callable[[str], bool]) -> list[str]:
         """The folders ``allowed`` lets through, sorted."""

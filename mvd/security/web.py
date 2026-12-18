@@ -9,6 +9,7 @@ or change a value, and sees at most :data:`REVEALS_PER_MINUTE` values a minute.
 
 from __future__ import annotations
 
+import sqlite3
 import threading
 import time
 from collections.abc import Iterator
@@ -21,6 +22,7 @@ from pydantic import BaseModel, Field
 
 from mvd.core.context import Core
 from mvd.core.identity import Principal
+from mvd.core.paths import InsecurePathError
 from mvd.core.sessions import COOKIE
 from mvd.core.web import CallerDep, bad_request, perform
 from mvd.security import actions
@@ -31,7 +33,7 @@ from mvd.security.vault import MAX_VALUE, DuplicateEntry, VaultError, VaultNotFo
 CONFIRM_MINUTES = 5
 REVEALS_PER_MINUTE = 12
 CONFIRM_AGAIN = (
-    f"seeing or changing a value needs a sign-in from the last {CONFIRM_MINUTES} minutes:"
+    f"seeing or changing a value needs a passkey sign-in from the last {CONFIRM_MINUTES} minutes:"
     " confirm with your passkey again"
 )
 
@@ -60,7 +62,7 @@ def _errors() -> Iterator[None]:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "not found") from None
     except DuplicateEntry:
         raise HTTPException(status.HTTP_409_CONFLICT, "the item exists") from None
-    except VaultError:
+    except (VaultError, InsecurePathError, OSError, sqlite3.Error):
         # Never pass on vault details (paths, rows) to a caller.
         raise HTTPException(
             status.HTTP_503_SERVICE_UNAVAILABLE, "the vault is unavailable"
@@ -96,13 +98,18 @@ class _Reveals:
 
 
 def _person_check(core: Core, request: Request, who: Principal, reveals: _Reveals | None) -> None:
-    """A browser caller (no bearer header) must have signed in in the last few minutes;
+    """A browser caller (no bearer header) must have signed in with a passkey (not a token
+    or a sign-in link) in the last few minutes;
     a reveal also counts against the per-person limit."""
     if request.headers.get("authorization") is not None:
         return
     sid = request.cookies.get(COOKIE)
     live = core.sessions.lookup(sid) if sid else None
-    if live is None or datetime.now(UTC) - live.started_at > timedelta(minutes=CONFIRM_MINUTES):
+    if (
+        live is None
+        or not live.by_passkey
+        or datetime.now(UTC) - live.started_at > timedelta(minutes=CONFIRM_MINUTES)
+    ):
         raise HTTPException(status.HTTP_403_FORBIDDEN, CONFIRM_AGAIN)
     if reveals is not None and not reveals.take(who.id):
         raise HTTPException(
