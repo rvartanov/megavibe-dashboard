@@ -298,3 +298,11 @@ def test_the_roles_page_is_in_the_menu_for_who_may_read_roles(
     page = client.get("/static/roles.js")
     assert page.status_code == 200
     assert "export async function showRoles" in page.text
+
+
+def test_the_consent_page_is_served(client: TestClient) -> None:
+    page = client.get("/static/oauth.js")
+    assert page.status_code == 200
+    assert "export async function showOAuth" in page.text
+    # It only ever follows the address the server built, never one from the page address.
+    assert "location.assign(answer.redirect)" in page.text
