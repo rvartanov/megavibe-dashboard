@@ -282,8 +282,8 @@ function bindConcierge() {
   loadIcon("concierge-bell").then((svg) => { openButton.innerHTML = svg; });
   const line = (m) => `<li class="${m.from_concierge ? "" : "mvd-mine"}">${esc(m.text)}</li>`;
   const footer = () => `<li class="ds-muted"><a href="#/concierge${current ? `?thread=${esc(current)}` : ""}">${esc(t("concierge.panel.all"))}</a></li>`;
-  // Wide screens show the panel without opening it, so it loads after every sign-in too;
-  // a message waits for that load, so it goes into the open thread, not a new one.
+  // Wide screens show the panel without opening it, so it loads after every sign-in too, and
+  // again before every message, so a message goes into the thread that is open now.
   function load() {
     loading = fill();
     return loading;
@@ -315,7 +315,9 @@ function bindConcierge() {
     const text = field.value.trim();
     if (!text) return;
     try {
-      await (loading || load());
+      // Look again first: the open thread may have been closed or started elsewhere.
+      if (loading) await loading;
+      await load();
       if (current) {
         await json(`${API}/${encodeURIComponent(current)}/messages`, { method: "POST", body: JSON.stringify({ text }) });
       } else {
