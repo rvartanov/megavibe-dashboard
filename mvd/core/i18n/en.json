@@ -546,6 +546,7 @@
   "vault.search.label": "Search names",
   "vault.search.more": "There are more results; make the search more specific.",
   "vault.search.none": "Nothing found. Values are never searched.",
+  "vault.search.open_folder": "Open folder {name}",
   "vault.search.results": "Search results",
   "vault.search.submit": "Search",
   "vault.show": "Show",
