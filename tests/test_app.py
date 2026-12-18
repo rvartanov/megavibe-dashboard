@@ -306,3 +306,24 @@ def test_the_consent_page_is_served(client: TestClient) -> None:
     assert "export async function showOAuth" in page.text
     # It only ever follows the address the server built, never one from the page address.
     assert "location.assign(answer.redirect)" in page.text
+
+
+def test_the_vault_page_is_served_with_its_texts(client: TestClient) -> None:
+    import json
+    import re
+    from pathlib import Path
+
+    from mvd.core import i18n
+
+    page = client.get("/static/security.js")
+    assert page.status_code == 200
+    assert "export async function showSecurity" in page.text
+    # A shown value is only ever set as a field value, never put into markup.
+    assert ".value = value" in page.text
+    assert "${value}" not in page.text
+    keys = set(re.findall(r'ctx\.t\(\s*"([a-z0-9_.]+)"', page.text))
+    keys |= set(re.findall(r'"(vault\.error\.[a-z_]+)"', page.text))
+    folder = Path(i18n.__file__).parent
+    for lang in ("en", "nl"):
+        texts = json.loads((folder / f"{lang}.json").read_text(encoding="utf-8"))
+        assert sorted(k for k in keys if k not in texts) == [], lang

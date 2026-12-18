@@ -6,6 +6,7 @@ import { showMonitoring } from "/static/monitoring.js";
 import { showSystem } from "/static/system.js";
 import { showRoles } from "/static/roles.js";
 import { showOAuth } from "/static/oauth.js";
+import { showSecurity } from "/static/security.js";
 
 // Signed-in browsers hold an HttpOnly session cookie; script never sees a secret.
 const OLD_TOKEN_KEY = "mvd.token";
@@ -256,6 +257,7 @@ async function route() {
     else if (page === "system") await showSystem({ main, t, i18n, json, icons, loadIcon });
     else if (page === "roles") await showRoles({ main, t, i18n, json, icons, loadIcon });
     else if (page === "oauth") await showOAuth({ main, t, i18n, json, icons, loadIcon });
+    else if (page === "security") await showSecurity({ main, t, i18n, json, icons, loadIcon, passkey: passkeysSupported() ? signInWithPasskey : null });
     else showDomain(page);
   } catch (error) {
     if (error.signin) return showSignin();
