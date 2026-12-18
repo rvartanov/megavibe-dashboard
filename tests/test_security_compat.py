@@ -175,6 +175,26 @@ def test_a_native_token_needs_folder_creation_on_the_parent(core: Core, client: 
     assert made.status_code == 201
 
 
+def test_a_narrow_manager_token_sees_only_folder_names_it_may_read(
+    core: Core, client: TestClient
+) -> None:
+    from mvd.core.identity import Kind
+
+    who = core.identities.add("narrow-manager", Kind.AGENT)
+    boss = core.identities.add("narrow-boss", Kind.PERSON)
+    core.permissions.grant(who, by=boss, pattern="security.token.manage", bootstrap=True)
+    headers = {"Authorization": f"Bearer {core.identities.issue_token(who.id, 't')[1]}"}
+    listed = client.post("/api/v1/folders/list", json={}, headers=headers)
+    assert listed.json() == {"folders": []}
+    found = client.post("/api/v1/search", json={"query": "demo"}, headers=headers)
+    assert found.json()["folders"] == []
+    core.permissions.grant(
+        who, by=boss, pattern="security.folder.read", scope="vault:demo", bootstrap=True
+    )
+    listed = client.post("/api/v1/folders/list", json={}, headers=headers)
+    assert listed.json() == {"folders": ["demo", "demo/child"]}
+
+
 def test_token_management_waits_for_its_own_change(client: TestClient) -> None:
     answer = call(client, "tokens/list", {"x": 1}, "admin")
     assert (answer.status_code, answer.json()) == (503, {"error": "unavailable"})

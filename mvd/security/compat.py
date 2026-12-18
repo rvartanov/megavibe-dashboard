@@ -164,19 +164,22 @@ def compat_app(core: Core, listen: str, settings: Settings | None = None) -> Fas
                 raise ValueError("form")
             if who is None:
                 raise _Denied
-            # An admin token sees folder names only; an agent token what it may read.
+            # An admin token sees folder names only, an agent token what it may read; both
+            # only where the caller may see folder names (imported tokens hold that wherever
+            # they read, admin tokens everywhere), so a narrower MVD token sees less.
             manager = allowed(who, actions.TOKEN_MANAGE, None)
+            vault = service().vault()
+
+            def names(f: str) -> bool:
+                return allowed(who, actions.FOLDER_READ, f)
+
+            def reads(f: str) -> bool:
+                return allowed(who, actions.SECRET_READ, f) and names(f)
+
             if manager:
-                found = service().vault().search(form["query"], items=False)
+                found = vault.search(form["query"], readable=names, items=False)
             else:
-                found = (
-                    service()
-                    .vault()
-                    .search(
-                        form["query"],
-                        readable=lambda f: allowed(who, actions.SECRET_READ, f),
-                    )
-                )
+                found = vault.search(form["query"], readable=reads)
             folders, items, more = found
             return _answer(
                 200,
@@ -191,7 +194,10 @@ def compat_app(core: Core, listen: str, settings: Settings | None = None) -> Fas
                 raise ValueError("form")
             if who is None or not allowed(who, actions.TOKEN_MANAGE, None):
                 raise _Denied
-            return _answer(200, {"folders": service().vault().folders()})
+            visible = [
+                f for f in service().vault().folders() if allowed(who, actions.FOLDER_READ, f)
+            ]
+            return _answer(200, {"folders": visible})
         if path == "folders/create":
             if set(form) != {"name"} or not isinstance(form["name"], str):
                 raise ValueError("form")
