@@ -204,3 +204,35 @@ def test_a_proposal_over_mcp_runs_once_approved(core: Core) -> None:
     core.proposals.decide(proposal, concierge, "approve")
     done = run_tool(core, agent, tool, {"name": "agent-x", "mvd_proposal": proposal})
     assert not done.is_error
+
+
+def test_a_domain_tool_through_the_web_layer_keeps_the_structured_answer(core: Core) -> None:
+    from mvd.core import web
+
+    admin = _admin(core)
+    agent = core.identities.add("agent-a", Kind.AGENT)
+    core.permissions.grant(agent, by=admin, pattern="core.principal.manage", mode=Mode.APPROVE)
+
+    def make(who: Principal, args: Mapping[str, Any]) -> dict[str, str]:
+        made = web.perform(
+            core,
+            who,
+            "core.principal.manage",
+            lambda: core.identities.add(str(args["name"]), Kind.AGENT),
+        )
+        return {"id": made.id}
+
+    tool = Tool("make", "test", make, action="core.principal.manage", read_only=False)
+    asked = run_tool(core, agent, tool, {"name": "agent-x"})
+    assert asked.is_error
+    assert asked.structured_content["status"] == "approval_required"
+    assert asked.structured_content["approval"].startswith("ap_")
+
+
+def test_failed_sign_ins_never_block_a_valid_token(core: Core, client: TestClient) -> None:
+    admin = _admin(core)
+    _, token = _agent(core, admin)
+    for _ in range(40):
+        _rpc(client, "wrong-token", "tools/list")
+    assert _rpc(client, "wrong-token", "tools/list").status_code == 429
+    assert _rpc(client, token, "tools/list").status_code == 200

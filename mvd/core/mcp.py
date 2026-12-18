@@ -172,7 +172,20 @@ def run_tool(core: Core, who: Principal, tool: Tool, arguments: Mapping[str, Any
     except ToolError as exc:
         return _error(str(exc))
     except HTTPException as exc:
-        return _error(exc.detail if isinstance(exc.detail, str) else json.dumps(exc.detail))
+        # A domain handler that goes through the web layer's ``perform`` gets the 202 of a
+        # pending approval or a filed proposal as an exception; keep its fields.
+        detail = exc.detail
+        if isinstance(detail, dict) and detail.get("status") in (
+            "approval_required",
+            "proposal_filed",
+        ):
+            again = "mvd_approval" if detail["status"] == "approval_required" else "mvd_proposal"
+            return _error(
+                f"{detail['status'].replace('_', ' ')}; once approved, send the same call"
+                f" again with {again}",
+                **{k: v for k, v in detail.items() if isinstance(k, str)},
+            )
+        return _error(detail if isinstance(detail, str) else json.dumps(detail))
 
 
 class McpServer:
@@ -247,16 +260,17 @@ class McpServer:
         header = request.headers.get("authorization", "")
         kind, _, token = header.partition(" ")
         who = None
-        try:
-            refuse_if_throttled(request)
-        except HTTPException as exc:
-            await JSONResponse({"detail": exc.detail}, exc.status_code, exc.headers)(
-                scope, receive, send
-            )
-            return
         if kind.lower() == "bearer" and token.strip():
             who = self._core.identities.authenticate(token.strip())
         if who is None:
+            # As on the API: a valid token always works; only failing clients slow down.
+            try:
+                refuse_if_throttled(request)
+            except HTTPException as exc:
+                await JSONResponse({"detail": exc.detail}, exc.status_code, exc.headers)(
+                    scope, receive, send
+                )
+                return
             audit_failed_auth(request, "mcp-bearer" if header else "mcp-none")
             if header:
                 guards_of(request).failures.add(client_key(request))
