@@ -1,22 +1,53 @@
-"""Security and access: Who may do what, the vault, the access register and what is exposed.
+"""Security and access: who may do what, the vault, the access register and what is exposed.
 
-The vault (``vault``) reads and writes the Secrets Service file format, so the
-service can move in without re-encryption (``docs/migration/secrets-service.md``).
-Its actions, API and pages arrive, rewritten onto ``mvd.core``, in their own changes.
+The vault (``vault``) reads and writes the Secrets Service file format, so the service can
+move in without re-encryption (``docs/migration/secrets-service.md``). The API under
+``/api/security`` lists folders and item names, reads and writes values and searches names;
+every route goes through core permissions with a ``vault:<folder>`` scope. The import of
+Secrets Service tokens, the compatibility API and the vault page arrive in their own
+changes. See ``docs/domains/security.md``.
 """
 
 from __future__ import annotations
 
-from mvd.core.actions import Action, Risk
-from mvd.core.domain import Domain, NavItem
+from fastapi import APIRouter
 
-ACTIONS = (Action("security.overview.read", Risk.READ, "action.security.overview.read"),)
+from mvd.core.context import Core
+from mvd.core.domain import Domain, Health, NavItem, Status
+from mvd.security import web
+from mvd.security.actions import ACTIONS, OVERVIEW_READ, ROLES
+from mvd.security.service import NotConfigured, Service, Settings
+from mvd.security.vault import VaultError
 
-DOMAIN = Domain(
-    name="security",
-    label="domain.security",
-    icon="shield",
-    actions=ACTIONS,
-    nav=(NavItem("/security", "domain.security", "shield", "security.overview.read"),),
-    order=40,
-)
+__all__ = ["DOMAIN", "Settings", "domain"]
+
+
+def domain(settings: Settings | None = None) -> Domain:
+    """The domain; ``settings`` choose the vault in tests."""
+
+    def router(core: Core) -> APIRouter:
+        return web.router(core, settings)
+
+    def health(core: Core) -> Health:
+        try:
+            Service(settings).vault()
+        except NotConfigured:
+            return Health(Status.OK, "no vault configured")
+        except VaultError as exc:
+            return Health(Status.WARNING, f"vault unavailable: {exc}")
+        return Health(Status.OK)
+
+    return Domain(
+        name="security",
+        label="domain.security",
+        icon="shield",
+        actions=ACTIONS,
+        roles=ROLES,
+        nav=(NavItem("/security", "domain.security", "shield", OVERVIEW_READ),),
+        router=router,
+        health=health,
+        order=40,
+    )
+
+
+DOMAIN = domain()
