@@ -7,14 +7,16 @@ action and role template; :func:`create_app` puts the FastAPI app around it.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
 import re
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from pathlib import Path
 from urllib.parse import unquote
 
 from fastapi import FastAPI, Request, Response
 from fastapi.staticfiles import StaticFiles
+from starlette.routing import Route
 
 from mvd import __version__, ai, communication, concierge, docs, monitoring, security, system, ui
 from mvd.core import audit, identity, passkeys, permissions, sessions
@@ -26,6 +28,8 @@ from mvd.core.context import Core
 from mvd.core.domain import Domain, Health, Status
 from mvd.core.events import EventBus
 from mvd.core.identity import Identities
+from mvd.core.mcp import PATH as MCP_PATH
+from mvd.core.mcp import McpServer
 from mvd.core.passkeys import Origins, Passkeys
 from mvd.core.permissions import Permissions
 from mvd.core.proposals import Proposals
@@ -197,8 +201,22 @@ PROPOSAL_ID = re.compile(r"pr_[0-9a-f]{24}")
 
 
 def create_app(core: Core) -> FastAPI:
-    app = FastAPI(title="MegaVibe Dashboard", version=__version__, docs_url=None, redoc_url=None)
+    mcp = McpServer(core)
+
+    @contextlib.asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        async with mcp.running():
+            yield
+
+    app = FastAPI(
+        title="MegaVibe Dashboard",
+        version=__version__,
+        docs_url=None,
+        redoc_url=None,
+        lifespan=lifespan,
+    )
     app.state.core = core
+    app.state.mcp = mcp
 
     @app.middleware("http")
     async def request_context(
@@ -255,6 +273,8 @@ def create_app(core: Core) -> FastAPI:
         if domain.router is not None:
             app.include_router(domain.router(core), prefix=f"/api/{domain.name}")
 
+    # One MCP server for every entity (ADR 0001 decision 6); the tools come from the domains.
+    app.router.routes.append(Route(MCP_PATH, mcp, methods=["GET", "POST", "DELETE"]))
     app.add_api_route("/", ui.index, include_in_schema=False)
     app.mount("/static", StaticFiles(directory=ui.STATIC), name="static")
     return app

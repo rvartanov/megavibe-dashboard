@@ -21,7 +21,7 @@ import ipaddress
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Annotated, Any, NoReturn, TypeVar
@@ -54,6 +54,7 @@ from mvd.core.passkeys import (
 from mvd.core.permissions import Grant, GrantError, Mode, strictest, valid_scope
 from mvd.core.proposals import DECISIONS, ProposalError, ProposalFiled, is_concierge
 from mvd.core.sessions import COOKIE, FRESH_MINUTES, SessionError
+from mvd.core.tools import Tool, ToolError
 
 BINDING_COOKIE = "__Secure-mvd_passkey_binding"
 BINDING_PATH = "/api/core/session/passkey"
@@ -986,11 +987,65 @@ def router(core: Core) -> APIRouter:
     return api
 
 
+def tools(core: Core) -> list[Tool]:
+    """The core's MCP tools: who the caller is and the state of its own requests."""
+
+    def whoami(who: Principal, _: Mapping[str, Any]) -> dict[str, Any]:
+        return {
+            **_principal_json(who),
+            "role": who.role,
+            "actions": core.permissions.allowed_actions(who),
+        }
+
+    def my_requests(who: Principal, _: Mapping[str, Any]) -> dict[str, Any]:
+        # Its own approval requests and proposals only; it can never decide on them.
+        return {
+            "approvals": [a.__dict__ for a in core.approvals.requested_by(who)],
+            "proposals": [p.__dict__ for p in core.proposals.filed_by(who)],
+        }
+
+    def audit_read(who: Principal, args: Mapping[str, Any]) -> list[dict[str, Any]]:
+        limit = args.get("limit", 50)
+        if not isinstance(limit, int) or not 1 <= limit <= 500:
+            raise ToolError("limit is a whole number from 1 to 500")
+        return perform(
+            core,
+            who,
+            "core.audit.read",
+            lambda: [e.__dict__ for e in core.audit.recent(limit)],
+        )
+
+    return [
+        Tool(
+            "mvd_whoami",
+            "Who you are here: your name, kind, the role you act as and the actions you may do.",
+            whoami,
+        ),
+        Tool(
+            "mvd_my_requests",
+            "The state of your own approval requests and proposals.",
+            my_requests,
+        ),
+        Tool(
+            "core_audit_read",
+            "The newest entries of the audit log, newest first.",
+            audit_read,
+            action="core.audit.read",
+            schema={
+                "type": "object",
+                "properties": {"limit": {"type": "integer", "minimum": 1, "maximum": 500}},
+                "additionalProperties": False,
+            },
+        ),
+    ]
+
+
 DOMAIN = Domain(
     name="core",
     label="domain.core",
     icon="settings",
     actions=ACTIONS,
     router=router,
+    tools=tools,
     order=1000,
 )
