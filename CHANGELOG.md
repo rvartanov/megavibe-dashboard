@@ -2,6 +2,8 @@
 
 ## Unreleased / Niet uitgebracht
 
+- UI: a one-time sign-in link opened in a tab where MVD is already open now signs in; before, only the fragment changed and the page showed "not moved yet".
+- UI: een eenmalige inloglink die je opent in een tab waar MVD al openstaat, logt nu in; eerst veranderde alleen het fragment en toonde de pagina "nog niet verhuisd".
 - Concierge: a reply, close or decision that finishes after you went to another page no longer draws the old conversation over that page.
 - Concierge: een antwoord, afsluiting of besluit dat klaar is nadat je naar een andere pagina ging, tekent het oude gesprek niet meer over die pagina.
 - Concierge: the Concierge page `#/concierge` (ADR 0004, second step) lists your own conversations and starts new ones; the one filling the `concierge` role also sees the open threads, unread first, and the proposals waiting for a decision, with approve and reject. A conversation shows whether the Concierge has read it, takes replies and can be closed. The chat panel now writes into your latest open conversation, so a message is kept also without AI; the pointers to places stay as a hint. On phones the open panel now lies above the top and bottom bars.
