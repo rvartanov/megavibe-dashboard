@@ -111,6 +111,71 @@ def test_init_creates_one_admin_and_prints_a_working_token(
         core.store.close()
 
 
+def test_init_gives_every_risky_action_of_every_domain_by_name(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from mvd.app import build_core
+
+    data = tmp_path / "data"
+    assert cli.main(["init", "--data", str(data), "--admin", "admin-a"], EN) == 0
+    token = capsys.readouterr().out.strip().splitlines()[-1]
+    core = build_core(data)
+    try:
+        who = core.identities.authenticate(token)
+        assert who is not None
+        for name in ("core.service.manage", "security.secret.read", "system.route.publish"):
+            assert core.permissions.allowed(who, name), name
+    finally:
+        core.store.close()
+
+
+def test_top_up_gives_the_first_admin_only_the_missing_risky_actions(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from mvd.app import build_core
+    from mvd.core.identity import Kind
+
+    data = tmp_path / "data"
+    assert cli.main(["init", "--data", str(data), "--admin", "admin-a"], EN) == 0
+    capsys.readouterr()
+    core = build_core(data)
+    try:
+        admin = core.identities.by_name("admin-a")
+        assert admin is not None
+        # As an install from before a version that added a risky action.
+        for grant in core.permissions.grants(admin):
+            if grant.pattern in ("core.service.manage", "security.secret.read"):
+                core.permissions.revoke(grant.id)
+        assert not core.permissions.allowed(admin, "core.service.manage")
+        other = core.identities.add("person-b", Kind.PERSON)
+        core.permissions.grant(other, by=admin, role="admin")
+    finally:
+        core.store.close()
+
+    args = ["init", "--data", str(data), "--top-up", "--admin"]
+    assert cli.main([*args, "admin-a"], EN) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out[1:] == ["core.service.manage", "security.secret.read"]
+    assert cli.main([*args, "admin-a"], EN) == 0  # idempotent
+    assert "0 risky" in capsys.readouterr().out
+    # Only the first administrator: not another admin, not an unknown name.
+    assert cli.main([*args, "person-b"], EN) == 1
+    assert cli.main([*args, "nobody"], EN) == 1
+    core = build_core(data)
+    try:
+        first = core.identities.by_name("admin-a")
+        second = core.identities.by_name("person-b")
+        assert first is not None
+        assert second is not None
+        assert core.permissions.allowed(first, "core.service.manage")
+        assert not core.permissions.allowed(second, "core.service.manage")
+        entries = [e for e in core.audit.recent(50) if e.target.endswith("top-up")]
+        assert len(entries) == 2
+        assert all(e.actor == "operator:cli" for e in entries)
+    finally:
+        core.store.close()
+
+
 def test_gateway_option_errors_are_translated(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

@@ -309,6 +309,12 @@ function bindConcierge() {
   openButton.addEventListener("click", () => setOpen(true));
   panel.querySelector(".mvd-concierge-close").addEventListener("click", () => setOpen(false));
   panel.addEventListener("keydown", (event) => { if (event.key === "Escape" && panel.classList.contains("mvd-open")) setOpen(false); });
+  // On a phone the open panel covers the page, so following its link closes it first.
+  log.addEventListener("click", (event) => {
+    if (!event.target.closest("a")) return;
+    panel.classList.remove("mvd-open");
+    openButton.setAttribute("aria-expanded", "false");
+  });
   panel.querySelector("form").addEventListener("submit", async (event) => {
     event.preventDefault();
     const field = event.target.elements.text;
