@@ -631,11 +631,13 @@ def _serve(args: argparse.Namespace, lang: str) -> int:
     if args.vault_compat_host or args.vault_compat_devices is not None:
         try:
             if not args.vault_compat:
-                raise ValueError("the gateway options need --vault-compat")
+                raise ValueError("need_compat")
             gateway = security_compat_gateway(args.vault_compat_host, args.vault_compat_devices)
         except ValueError as exc:
+            code = getattr(exc, "code", "need_compat")
+            reason = i18n.translate(f"cli.serve.gateway.{code}", lang)
             print(
-                i18n.translate("cli.serve.bad_vault_compat_gateway", lang, reason=exc),
+                i18n.translate("cli.serve.bad_vault_compat_gateway", lang, reason=reason),
                 file=sys.stderr,
             )
             return EXIT_UNREADABLE

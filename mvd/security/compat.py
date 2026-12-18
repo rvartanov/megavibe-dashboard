@@ -119,6 +119,15 @@ MAX_GATEWAY_HOSTS = 5
 DEVICE_FILE_LIMIT = 4096
 
 
+class GatewayError(ValueError):
+    """Unusable gateway options; ``code`` names the reason for the catalogues
+    (``cli.serve.gateway.<code>``)."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
+
 @dataclass(frozen=True)
 class Gateway:
     """A private TLS gateway in front of the old address, as the Secrets Service's
@@ -135,12 +144,12 @@ def parse_gateway(hosts: Sequence[str], devices: Path | None) -> Gateway | None:
     if not hosts and devices is None:
         return None
     if not hosts or devices is None:
-        raise ValueError("give both the gateway host and the device file, or neither")
+        raise GatewayError("both")
     if len(hosts) > MAX_GATEWAY_HOSTS:
-        raise ValueError(f"at most {MAX_GATEWAY_HOSTS} gateway hosts")
+        raise GatewayError("too_many")
     for host in hosts:
         if not GATEWAY_HOST.fullmatch(host) or not 1 <= int(host.rsplit(":", 1)[1]) <= 65535:
-            raise ValueError("a gateway host is an explicit DNS name with a port")
+            raise GatewayError("bad_host")
     return Gateway(tuple(hosts), devices)
 
 

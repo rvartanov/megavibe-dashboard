@@ -545,6 +545,7 @@ def test_the_gateway_needs_loopback_a_known_host_and_a_private_device_file(
     ],
 )
 def test_gateway_options_are_checked(hosts: list[str], devices: Path | None) -> None:
-    with pytest.raises(ValueError, match="gateway"):
+    with pytest.raises(compat.GatewayError) as caught:
         compat.parse_gateway(hosts, devices)
+    assert caught.value.code in {"both", "too_many", "bad_host"}
     assert compat.parse_gateway([], None) is None
