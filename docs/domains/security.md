@@ -83,3 +83,16 @@ A row whose seal does not check, a name already in use or a
 second run stops the import before anything is written. The table `vault_token` keeps the
 Secrets Service id, kind and issuer of each imported token for the compatibility API and
 the rollback.
+
+## The old API on its old address
+
+`mvd serve --vault-compat 127.0.0.1:PORT` also serves the Secrets Service API (`/api/v1`) on
+the address it had, so programs with a Secrets Service token keep working unchanged after the
+import. It answers only a loopback client whose `Host` is that address, with no forwarding
+headers and no `Origin`, and reads bodies as strictly as before. `get`, `put`, `search`,
+`folders/list` and `folders/create` give the same answers and errors as the Secrets Service;
+each request runs as the principal the token became, through core permissions, and value
+reads and writes are audited. An agent token makes a subfolder where it may write the parent;
+an admin token makes any folder; any other MVD token needs `security.folder.create` on the
+parent, as in `/api/security`. Token management (`tokens/list|create|revoke`) answers
+`503 unavailable` until it arrives together with the rollback write-back.

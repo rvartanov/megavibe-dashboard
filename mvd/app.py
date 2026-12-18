@@ -40,6 +40,7 @@ from mvd.core.roles import Roles
 from mvd.core.sessions import Sessions
 from mvd.core.storage import Store
 from mvd.monitoring import model as monitoring_model
+from mvd.security import compat as security_compat
 from mvd.security import importer as security_importer
 from mvd.security import service as security_service
 from mvd.security import vault as security_vault
@@ -146,6 +147,16 @@ SYSTEM_ERRORS = system.USER_ERRORS
 
 SECURITY_ERRORS = (security_vault.VaultError, security_importer.ImportError_)
 SecurityNotConfigured = security_service.NotConfigured
+
+
+def security_compat_listen(value: str) -> tuple[str, int]:
+    """The checked ``127.0.0.1:PORT`` of ``mvd serve --vault-compat``; ValueError if not."""
+    return security_compat.parse_listen(value)
+
+
+def security_compat_app(core: Core, listen: str) -> FastAPI:
+    """The Secrets Service ``/api/v1`` on its old address (``mvd serve --vault-compat``)."""
+    return security_compat.compat_app(core, listen)
 
 
 def security_import(core: Core, *, apply: bool) -> security_importer.Report:
