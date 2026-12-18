@@ -284,3 +284,17 @@ def test_a_new_principal_records_who_made_it(core: Core, client: TestClient) -> 
     creator = core.identities.by_name("owner")
     assert creator is not None
     assert core.identities.created_by(made.json()["id"]) == creator.id
+
+
+def test_the_roles_page_is_in_the_menu_for_who_may_read_roles(
+    core: Core, client: TestClient
+) -> None:
+    def paths(token: str) -> list[str]:
+        menu = client.get("/api/core/nav", headers=_auth(token)).json()
+        return [i["path"] for d in menu if d["domain"] == "core" for i in d["items"]]
+
+    assert paths(_token(core, "plain", {"pattern": "monitoring.*"})) == []
+    assert paths(_token(core, "keeper", {"pattern": "core.role.read"})) == ["/roles"]
+    page = client.get("/static/roles.js")
+    assert page.status_code == 200
+    assert "export async function showRoles" in page.text
