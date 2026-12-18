@@ -923,6 +923,7 @@ name = "megavibe-dashboard"
 version = "0.0.1.dev0"
 source = { editable = "." }
 dependencies = [
+    { name = "cryptography" },
     { name = "fastapi" },
     { name = "httpx" },
     { name = "mcp" },
@@ -941,6 +942,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "cryptography", specifier = "==51.0.1" },
     { name = "fastapi", specifier = "==0.167.0" },
     { name = "httpx", specifier = "==0.29.0" },
     { name = "mcp", specifier = "==2.3.0" },

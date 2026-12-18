@@ -32,7 +32,7 @@ only.
   salt). Sessions live in memory only (four hours); revealing or editing a value needs a
   password re-check within the last five minutes, and reveals are limited to 12 a minute.
 - **Interfaces.** The agent API `POST /api/v1/get`, `/put`, `/folders/create`,
-  `/folders/list`, `/tokens/list`, `/tokens/create`, `/tokens/revoke` (JSON in and out, a
+  `/folders/list`, `/search`, `/tokens/list`, `/tokens/create`, `/tokens/revoke` (JSON in and out, a
   browser `Origin` is refused), and the human pages. It listens on loopback only; a reverse
   proxy may forward from devices on an allowlist.
 - **Audit.** A capped table of (time, action, actor) without names or values.

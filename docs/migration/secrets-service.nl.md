@@ -30,7 +30,7 @@ is leidend bij verschil.
   alleen in het geheugen (vier uur); tonen of wijzigen van een waarde vraagt een
   wachtwoordcontrole in de laatste vijf minuten, tonen hooguit 12 keer per minuut.
 - **Koppelvlakken.** De agent-API `POST /api/v1/get`, `/put`, `/folders/create`,
-  `/folders/list`, `/tokens/list`, `/tokens/create`, `/tokens/revoke` (JSON, een
+  `/folders/list`, `/search`, `/tokens/list`, `/tokens/create`, `/tokens/revoke` (JSON, een
   browser-`Origin` wordt geweigerd) en de pagina's voor de mens. Luistert alleen op loopback;
   een proxy mag doorsturen van apparaten op een lijst.
 - **Audit.** Een begrensde tabel (tijd, actie, actor) zonder namen of waarden.
