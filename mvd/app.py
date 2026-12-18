@@ -154,9 +154,18 @@ def security_compat_listen(value: str) -> tuple[str, int]:
     return security_compat.parse_listen(value)
 
 
-def security_compat_app(core: Core, listen: str) -> FastAPI:
+def security_compat_gateway(
+    hosts: Sequence[str], devices: Path | None
+) -> security_compat.Gateway | None:
+    """The checked ``--vault-compat-host`` and ``--vault-compat-devices``; ValueError if not."""
+    return security_compat.parse_gateway(hosts, devices)
+
+
+def security_compat_app(
+    core: Core, listen: str, gateway: security_compat.Gateway | None = None
+) -> FastAPI:
     """The Secrets Service ``/api/v1`` on its old address (``mvd serve --vault-compat``)."""
-    return security_compat.compat_app(core, listen)
+    return security_compat.compat_app(core, listen, gateway=gateway)
 
 
 def security_import(core: Core, *, apply: bool) -> security_importer.Report:

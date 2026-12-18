@@ -113,6 +113,19 @@ def build_parser(lang: str) -> argparse.ArgumentParser:
         metavar="127.0.0.1:PORT",
         help=t("cli.help.serve_vault_compat"),
     )
+    serve.add_argument(
+        "--vault-compat-host",
+        action="append",
+        default=[],
+        metavar="NAME:PORT",
+        help=t("cli.help.serve_vault_compat_host"),
+    )
+    serve.add_argument(
+        "--vault-compat-devices",
+        type=Path,
+        metavar="PATH",
+        help=t("cli.help.serve_vault_compat_devices"),
+    )
     serve.set_defaults(func=_serve)
 
     _monitoring_parsers(commands, t)
@@ -596,6 +609,7 @@ def _serve(args: argparse.Namespace, lang: str) -> int:
         build_core,
         check_monitoring_environment,
         create_app,
+        security_compat_gateway,
         security_compat_listen,
         start_system,
         system_settings_from,
@@ -610,6 +624,20 @@ def _serve(args: argparse.Namespace, lang: str) -> int:
         except ValueError:
             print(
                 i18n.translate("cli.serve.bad_vault_compat", lang, address=args.vault_compat),
+                file=sys.stderr,
+            )
+            return EXIT_UNREADABLE
+    gateway = None
+    if args.vault_compat_host or args.vault_compat_devices is not None:
+        try:
+            if not args.vault_compat:
+                raise ValueError("need_compat")
+            gateway = security_compat_gateway(args.vault_compat_host, args.vault_compat_devices)
+        except ValueError as exc:
+            code = getattr(exc, "code", "need_compat")
+            reason = i18n.translate(f"cli.serve.gateway.{code}", lang)
+            print(
+                i18n.translate("cli.serve.bad_vault_compat_gateway", lang, reason=reason),
                 file=sys.stderr,
             )
             return EXIT_UNREADABLE
@@ -654,7 +682,9 @@ def _serve(args: argparse.Namespace, lang: str) -> int:
         trusted = ",".join(args.trusted_proxy)
         if compat_port is not None:
             try:
-                compat, compat_thread = _start_vault_compat(core, args.vault_compat, compat_port)
+                compat, compat_thread = _start_vault_compat(
+                    core, args.vault_compat, compat_port, gateway
+                )
             except OSError:
                 print(
                     i18n.translate("cli.serve.vault_compat_down", lang, address=args.vault_compat),
@@ -682,7 +712,7 @@ def _serve(args: argparse.Namespace, lang: str) -> int:
     return EXIT_OK
 
 
-def _start_vault_compat(core: Any, listen: str, port: int) -> tuple[Any, Any]:
+def _start_vault_compat(core: Any, listen: str, port: int, gateway: Any = None) -> tuple[Any, Any]:
     """Serve the Secrets Service ``/api/v1`` on its old loopback address in a thread; the
     main server keeps the signals and stops it on the way out."""
     import threading
@@ -694,7 +724,7 @@ def _start_vault_compat(core: Any, listen: str, port: int) -> tuple[Any, Any]:
 
     server = uvicorn.Server(
         uvicorn.Config(
-            security_compat_app(core, listen),
+            security_compat_app(core, listen, gateway),
             host="127.0.0.1",
             port=port,
             proxy_headers=False,

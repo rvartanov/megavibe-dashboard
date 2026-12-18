@@ -105,6 +105,15 @@ reads and writes are audited. An agent token makes a subfolder where it may writ
 an admin token makes any folder; any other MVD token needs `security.folder.create` on the
 parent, as in `/api/security`.
 
+When clients reached the Secrets Service through a private TLS gateway on the same machine (its
+`--trusted-private-host` with `--trusted-device-file`), give the same to MVD:
+`--vault-compat-host NAME:PORT` (the gateway's exact authority, up to five) and
+`--vault-compat-devices PATH` (a private 0400 or 0600 file of the mvd user, one client address
+per line, read on every request). A request through the gateway is then accepted only in the
+gateway's exact shape: a loopback client, `Host` and `X-Forwarded-Host` both that authority,
+`X-Forwarded-Proto: https`, exactly one `X-Forwarded-For` that is a listed device, and no
+`Forwarded`, `X-Forwarded-Port` or Funnel header. A browser `Origin` stays refused.
+
 Token management (`tokens/list|create|revoke`) answers as it did for an admin token, with the
 same checks and errors (a lifetime of 1 to 720 hours, never past the issuing admin token's own
 expiry). It needs `security.token.manage` on every folder; issuing also needs an admin token

@@ -17,11 +17,17 @@ principal, token and grants in core, and the Secrets Service token tables with v
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import json
+import os
+import re
 import secrets
 import sqlite3
-from collections.abc import Callable
+import stat
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, Request
@@ -108,8 +114,72 @@ def parse_listen(value: str) -> tuple[str, int]:
     return host, int(port)
 
 
-def compat_app(core: Core, listen: str, settings: Settings | None = None) -> FastAPI:
-    """The ``/api/v1`` app for the address ``listen`` (``host:port``)."""
+GATEWAY_HOST = re.compile(r"[a-z0-9][a-z0-9.-]{0,230}\.[a-z]{2,24}:[0-9]{2,5}")
+MAX_GATEWAY_HOSTS = 5
+DEVICE_FILE_LIMIT = 4096
+
+
+class GatewayError(ValueError):
+    """Unusable gateway options; ``code`` names the reason for the catalogues
+    (``cli.serve.gateway.<code>``)."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
+
+@dataclass(frozen=True)
+class Gateway:
+    """A private TLS gateway in front of the old address, as the Secrets Service's
+    ``--trusted-private-host`` with ``--trusted-device-file``: the proxy on this machine
+    forwards requests for ``hosts`` with the client's address, and only clients listed in
+    ``devices`` are let through."""
+
+    hosts: tuple[str, ...]
+    devices: Path
+
+
+def parse_gateway(hosts: Sequence[str], devices: Path | None) -> Gateway | None:
+    """The checked gateway options; both given or neither. ValueError if not."""
+    if not hosts and devices is None:
+        return None
+    if not hosts or devices is None:
+        raise GatewayError("both")
+    if len(hosts) > MAX_GATEWAY_HOSTS:
+        raise GatewayError("too_many")
+    for host in hosts:
+        if not GATEWAY_HOST.fullmatch(host) or not 1 <= int(host.rsplit(":", 1)[1]) <= 65535:
+            raise GatewayError("bad_host")
+    return Gateway(tuple(hosts), devices)
+
+
+def read_devices(path: Path) -> frozenset[ipaddress.IPv4Address | ipaddress.IPv6Address]:
+    """The allowed client addresses from a private file (read on every request, so a change
+    applies at once). Raises OSError or ValueError when the file is not usable."""
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    fd = os.open(path, flags)
+    with os.fdopen(fd, "rb") as handle:
+        st = os.fstat(handle.fileno())
+        if (
+            not stat.S_ISREG(st.st_mode)
+            or st.st_uid != os.geteuid()
+            or stat.S_IMODE(st.st_mode) not in (0o400, 0o600)
+        ):
+            raise OSError("the device file must be a private 0400 or 0600 file")
+        raw = handle.read(DEVICE_FILE_LIMIT + 1)
+    if len(raw) > DEVICE_FILE_LIMIT:
+        raise ValueError("the device file is too long")
+    return frozenset(ipaddress.ip_address(line) for line in raw.decode("ascii").split())
+
+
+def compat_app(
+    core: Core,
+    listen: str,
+    settings: Settings | None = None,
+    gateway: Gateway | None = None,
+) -> FastAPI:
+    """The ``/api/v1`` app for the address ``listen`` (``host:port``), optionally also
+    reached through a private gateway (:class:`Gateway`)."""
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
     def service() -> Service:
@@ -134,15 +204,35 @@ def compat_app(core: Core, listen: str, settings: Settings | None = None) -> Fas
             ).fetchone()
         return row is not None
 
+    def through_gateway(request: Request, hosts: list[str]) -> bool:
+        """The gateway's exact forwarding shape, from a listed device (as the Secrets
+        Service checks it)."""
+        if gateway is None or len(hosts) != 1 or hosts[0] not in gateway.hosts:
+            return False
+        headers = request.headers
+        sources = headers.getlist("x-forwarded-for")
+        if (
+            headers.getlist("x-forwarded-proto") != ["https"]
+            or headers.getlist("x-forwarded-host") != hosts
+            or len(sources) != 1
+            or headers.get("forwarded") is not None
+            or headers.get("x-forwarded-port") is not None
+        ):
+            return False
+        try:
+            peer = ipaddress.ip_address(sources[0])
+            return peer in read_devices(gateway.devices)
+        except (OSError, ValueError, UnicodeDecodeError):
+            return False
+
     def gate(request: Request) -> bool:
         client = request.client.host if request.client else ""
         hosts = request.headers.getlist("host")
-        return (
-            client in LOOPBACK
-            and hosts == [listen]
-            and request.headers.get("tailscale-funnel-request") is None
-            and not any(request.headers.get(h) is not None for h in FORWARDING)
-        )
+        if client not in LOOPBACK or request.headers.get("tailscale-funnel-request") is not None:
+            return False
+        if hosts == [listen] and not any(request.headers.get(h) is not None for h in FORWARDING):
+            return True
+        return through_gateway(request, hosts)
 
     @app.post("/api/v1/{path:path}")
     async def api(path: str, request: Request) -> JSONResponse:
