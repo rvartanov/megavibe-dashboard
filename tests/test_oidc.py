@@ -325,7 +325,7 @@ def test_a_full_sign_in_gives_a_signed_id_token_and_userinfo(
     assert claims["azp"] == service["client_id"]
     assert claims["name"] == "person-a"
     assert claims["nonce"] == "n-1"
-    assert claims["amr"] == ["hwk", "user"]
+    assert claims["amr"] == ["pop", "user"]
     assert claims["acr"] == "mvd:passkey"
     assert 0 < claims["exp"] - claims["iat"] <= 3600
     assert claims["auth_time"] <= claims["iat"]
@@ -707,7 +707,7 @@ def test_max_age_asks_for_a_fresh_passkey_sign_in(core: Core, client: TestClient
     )
     code = _query(done.headers["location"])["code"]
     claims = _verified(client, _exchange(client, service, code, verifier).json()["id_token"])
-    assert claims["amr"] == ["hwk", "user"]
+    assert claims["amr"] == ["pop", "user"]
     assert claims["auth_time"] >= int(datetime.now(UTC).timestamp()) - 60
 
 

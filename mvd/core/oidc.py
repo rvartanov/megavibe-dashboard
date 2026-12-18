@@ -866,9 +866,10 @@ class OIDC:
             "iat": now,
             "exp": now + ID_TOKEN_SECONDS,
             "auth_time": int(row[2]),
-            # RFC 8176: a passkey is a hardware-bound key with user presence; a token or a
-            # one-time sign-in link is a shared secret.
-            "amr": ["hwk", "user"] if passkey else ["pwd"],
+            # RFC 8176: a passkey proves possession of a key with user verification; MVD does
+            # not verify hardware attestation, so it never claims "hwk". A token or a one-time
+            # sign-in link is a shared secret.
+            "amr": ["pop", "user"] if passkey else ["pwd"],
             "acr": "mvd:passkey" if passkey else "mvd:secret",
         }
         if nonce is not None:

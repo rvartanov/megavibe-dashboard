@@ -59,7 +59,7 @@ the grant is the consent.
   nonce they were given with. A code used twice ends the sign-in it gave.
 - **ID token**: a JWT signed with Ed25519 (`alg` `EdDSA`). Claims: `iss`, `aud` and `azp`
   (the client id), `sub`, `name`, `iat`, `exp` (one hour), `auth_time`, `nonce`, `amr`
-  (`["hwk", "user"]` after a passkey sign-in, `["pwd"]` after a token or sign-in link) and
+  (`["pop", "user"]` after a passkey sign-in, `["pwd"]` after a token or sign-in link) and
   `acr` (`mvd:passkey` or `mvd:secret`). No e-mail address.
 - **Subject**: pairwise. `sub` is an HMAC of the person with a salt of the service, so it is
   stable for one service and differs between services; it is never the MVD principal id.
