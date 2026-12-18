@@ -314,7 +314,8 @@ async function redeemLink() {
   history.replaceState(null, "", location.pathname + location.search);
   try {
     await json("/api/core/session/link", { method: "POST", keepOn401: true, body: JSON.stringify({ secret }) });
-    location.hash = "#/passkeys";
+    // Replace, not assign: no hashchange, so the caller's start() draws the page once.
+    history.replaceState(null, "", `${location.pathname}${location.search}#/passkeys`);
     return true;
   } catch (error) {
     showSignin(error.status === 429 ? "throttled" : "link");
@@ -324,5 +325,11 @@ async function redeemLink() {
 
 bindConcierge();
 document.getElementById("signout").addEventListener("click", signOut);
-window.addEventListener("hashchange", route);
-if (await redeemLink()) start().catch((error) => (error.signin ? showSignin() : null));
+const begin = () => start().catch((error) => (error.signin ? showSignin() : null));
+// A link opened in a tab where MVD is already open changes only the fragment, so the
+// hashchange handler redeems it too before drawing the page.
+window.addEventListener("hashchange", async () => {
+  if (!new URLSearchParams(location.hash.slice(1)).has("link")) return route();
+  if (await redeemLink()) await begin();
+});
+if (await redeemLink()) begin();

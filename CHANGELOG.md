@@ -2,6 +2,8 @@
 
 ## Unreleased / Niet uitgebracht
 
+- UI: a one-time sign-in link opened in a tab where MVD is already open now signs in; before, only the fragment changed and the page showed "not moved yet".
+- UI: een eenmalige inloglink die je opent in een tab waar MVD al openstaat, logt nu in; eerst veranderde alleen het fragment en toonde de pagina "nog niet verhuisd".
 - Security: on the Vault page a found item now works like one in its folder (Show, Change) and a found folder opens in place. The passkey confirmation and every answer (shown, refused, error) now appear in the item's own row instead of only at the top of the page, which was out of sight in a long list.
 - Beveiliging: op de Kluis-pagina werkt een gevonden item nu net als in zijn map (Tonen, Wijzigen) en opent een gevonden map ter plekke. De passkey-bevestiging en elk antwoord (getoond, geweigerd, fout) staan nu in de eigen regel van het item in plaats van alleen bovenaan de pagina, wat in een lange lijst uit beeld viel.
 - Core: `mvd init` now gives the first administrator every risky action of core and of every domain by name (before: core's only, so the vault's `security.secret.read` and the system domain's risky actions were missing). `mvd init --top-up --admin NAME` gives an existing first administrator the risky actions added since its init, audited as `operator:cli`; it refuses any other principal and changes nothing when run again.
