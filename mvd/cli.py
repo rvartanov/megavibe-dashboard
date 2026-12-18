@@ -105,6 +105,11 @@ def build_parser(lang: str) -> argparse.ArgumentParser:
         metavar="PATH",
         help=t("cli.help.system_tailscale"),
     )
+    serve.add_argument(
+        "--vault-compat",
+        metavar="127.0.0.1:PORT",
+        help=t("cli.help.serve_vault_compat"),
+    )
     serve.set_defaults(func=_serve)
 
     _monitoring_parsers(commands, t)
@@ -588,12 +593,23 @@ def _serve(args: argparse.Namespace, lang: str) -> int:
         build_core,
         check_monitoring_environment,
         create_app,
+        security_compat_listen,
         start_system,
         system_settings_from,
     )
     from mvd.core.mcp import log_config as mcp_log_config
     from mvd.core.passkeys import OriginError
 
+    compat_port = None
+    if args.vault_compat:
+        try:
+            _, compat_port = security_compat_listen(args.vault_compat)
+        except ValueError:
+            print(
+                i18n.translate("cli.serve.bad_vault_compat", lang, address=args.vault_compat),
+                file=sys.stderr,
+            )
+            return EXIT_UNREADABLE
     try:
         check_monitoring_environment()
     except MONITORING_ERRORS as exc:
@@ -617,6 +633,8 @@ def _serve(args: argparse.Namespace, lang: str) -> int:
         print(i18n.translate("cli.serve.bad_origin", lang, origin=exc), file=sys.stderr)
         return EXIT_UNREADABLE
     runtime = None
+    compat: Any = None
+    compat_thread: Any = None
     try:
         # The server must come up even when Caddy does not: sign-in may sit behind it.
         try:
@@ -631,6 +649,8 @@ def _serve(args: argparse.Namespace, lang: str) -> int:
             reason = i18n.translate("system.error.runtime_down", lang)
             print(i18n.translate("cli.system.error", lang, reason=reason), file=sys.stderr)
         trusted = ",".join(args.trusted_proxy)
+        if compat_port is not None:
+            compat, compat_thread = _start_vault_compat(core, args.vault_compat, compat_port)
         uvicorn.run(
             create_app(core),
             host=args.host,
@@ -642,10 +662,38 @@ def _serve(args: argparse.Namespace, lang: str) -> int:
             log_config=mcp_log_config(),
         )
     finally:
+        if compat is not None:
+            compat.should_exit = True
+            if compat_thread is not None:
+                compat_thread.join(timeout=10)
         if runtime is not None:
             runtime.stop()
         core.store.close()
     return EXIT_OK
+
+
+def _start_vault_compat(core: Any, listen: str, port: int) -> tuple[Any, Any]:
+    """Serve the Secrets Service ``/api/v1`` on its old loopback address in a thread; the
+    main server keeps the signals and stops it on the way out."""
+    import threading
+
+    import uvicorn
+
+    from mvd.app import security_compat_app
+    from mvd.core.mcp import log_config as mcp_log_config
+
+    server = uvicorn.Server(
+        uvicorn.Config(
+            security_compat_app(core, listen),
+            host="127.0.0.1",
+            port=port,
+            proxy_headers=False,
+            log_config=mcp_log_config(),
+        )
+    )
+    thread = threading.Thread(target=server.run, name="vault-compat", daemon=True)
+    thread.start()
+    return server, thread
 
 
 def _link(args: argparse.Namespace, lang: str) -> int:

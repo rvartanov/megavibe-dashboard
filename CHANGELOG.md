@@ -2,6 +2,8 @@
 
 ## Unreleased / Niet uitgebracht
 
+- Security: `mvd serve --vault-compat 127.0.0.1:PORT` serves the Secrets Service API (`/api/v1`: `get`, `put`, `search`, `folders/list`, `folders/create`) on its old loopback address with the same bodies, answers and errors, checked through core permissions as the imported token's principal and audited. Token management there follows with the rollback write-back.
+- Beveiliging: `mvd serve --vault-compat 127.0.0.1:POORT` biedt de Secrets Service-API (`/api/v1`: `get`, `put`, `search`, `folders/list`, `folders/create`) op het oude loopback-adres met dezelfde verzoeken, antwoorden en fouten, gecontroleerd via de kernrechten als de principal van het geïmporteerde token en gelogd. Tokenbeheer daar volgt met het terugschrijven bij terugdraaien.
 - Security: making a folder is checked on its parent folder, as in the Secrets Service: `security.folder.create` on a folder lets you make folders inside it, and a top-level folder needs the right on every folder.
 - Beveiliging: een map maken wordt gecontroleerd op de bovenliggende map, zoals in de Secrets Service: `security.folder.create` op een map laat je mappen daarbinnen maken, en een map op het hoogste niveau vraagt het recht op alle mappen.
 - Security: `mvd security import` (security migration 1, table `vault_token`). It imports the Secrets Service tokens of the configured vault: each becomes an agent principal with its bearer digest, label, expiry and revocation, and grants under `vault:<folder>` that reach exactly what it reached before (agent, policy with exceptions, admin without values). A dry run by default that shows counts only; `--apply` writes it in one transaction, once. See `docs/domains/security.md`.
