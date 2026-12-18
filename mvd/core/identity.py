@@ -128,8 +128,22 @@ SCHEMA = Schema(
                 "ALTER TABLE token ADD COLUMN assignment TEXT REFERENCES assignment(id)",
             ),
         ),
+        Migration(
+            3,
+            "secret URLs",
+            (
+                # How a token is presented (ADR 0003 decision 9): as a bearer header, or as
+                # a secret MCP address for clients that take only a URL. Neither works as
+                # the other, so a token meant for a header never ends up in a URL or a log.
+                "ALTER TABLE token ADD COLUMN via TEXT NOT NULL DEFAULT 'bearer'"
+                " CHECK (via IN ('bearer', 'url'))",
+            ),
+        ),
     ),
 )
+
+
+VIAS = ("bearer", "url")
 
 
 class Kind(StrEnum):
@@ -295,6 +309,7 @@ class Identities:
         days: int = DEFAULT_TOKEN_DAYS,
         restriction: Restriction | None = None,
         assignment: str | None = None,
+        via: str = "bearer",
     ) -> tuple[str, str]:
         """A new token for an active principal: ``(token_id, token)``.
 
@@ -320,6 +335,7 @@ class Identities:
             expires,
             restriction=restriction,
             assignment=assignment,
+            via=via,
         )
         return token_id, token
 
@@ -332,6 +348,7 @@ class Identities:
         revoked_at: datetime | None = None,
         restriction: Restriction | None = None,
         assignment: str | None = None,
+        via: str = "bearer",
     ) -> str:
         """Store a token by its SHA-256 digest, keeping its expiry and revocation.
 
@@ -344,6 +361,8 @@ class Identities:
             raise IdentityError("a token digest is 64 lowercase hex characters")
         if not label or len(label) > 100:
             raise IdentityError("a token needs a label of at most 100 characters")
+        if via not in VIAS:
+            raise IdentityError("a token is presented as a bearer header or a secret URL")
         for value in (expires_at, revoked_at):
             if value is not None and value.tzinfo is None:
                 raise IdentityError("token times need a time zone")
@@ -356,8 +375,8 @@ class Identities:
             with self._store.transaction() as conn:
                 conn.execute(
                     "INSERT INTO token (id, principal, hash, label, created_at, expires_at,"
-                    " revoked_at, patterns, scope, assignment)"
-                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    " revoked_at, patterns, scope, assignment, via)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         token_id,
                         principal_id,
@@ -369,6 +388,7 @@ class Identities:
                         json.dumps(list(restriction.patterns)) if restriction else None,
                         restriction.scope if restriction else None,
                         assignment,
+                        via,
                     ),
                 )
         except sqlite3.IntegrityError:
@@ -399,12 +419,13 @@ class Identities:
             ).rowcount
         return changed > 0
 
-    def authenticate(self, token: str) -> Principal | None:
-        """The active principal a token belongs to, or None."""
-        found = self.lookup(token)
+    def authenticate(self, token: str, *, via: str = "bearer") -> Principal | None:
+        """The active principal a token belongs to, or None. ``via`` is how it was
+        presented; a token only works the way it was issued for."""
+        found = self.lookup(token, via=via)
         return found[1] if found else None
 
-    def lookup(self, token: str) -> tuple[str, Principal] | None:
+    def lookup(self, token: str, *, via: str = "bearer") -> tuple[str, Principal] | None:
         """``(token_id, principal)`` for a valid token of an active principal, or None."""
         if not token or len(token) > MAX_TOKEN_LENGTH:
             return None
@@ -413,8 +434,9 @@ class Identities:
             row = conn.execute(
                 "SELECT p.id, p.name, p.kind, p.active, t.hash, t.expires_at, t.revoked_at, t.id,"
                 " t.patterns, t.scope, t.assignment"
-                " FROM token t JOIN principal p ON p.id = t.principal WHERE t.hash = ?",
-                (digest,),
+                " FROM token t JOIN principal p ON p.id = t.principal"
+                " WHERE t.hash = ? AND t.via = ?",
+                (digest, via),
             ).fetchone()
             if row is None or not hmac.compare_digest(str(row[4]), digest):
                 return None

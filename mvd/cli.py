@@ -580,6 +580,7 @@ def _serve(args: argparse.Namespace, lang: str) -> int:
         start_system,
         system_settings_from,
     )
+    from mvd.core.mcp import log_config as mcp_log_config
     from mvd.core.passkeys import OriginError
 
     try:
@@ -626,6 +627,8 @@ def _serve(args: argparse.Namespace, lang: str) -> int:
             # Only a proxy named here may tell us the client address (for throttling).
             proxy_headers=bool(trusted),
             forwarded_allow_ips=trusted or None,
+            # Secret MCP addresses never reach the access log.
+            log_config=mcp_log_config(),
         )
     finally:
         if runtime is not None:

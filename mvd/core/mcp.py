@@ -13,6 +13,10 @@ request), ``mvd_propose`` (file a proposal instead of a refusal), ``mvd_reason``
 call sent again with the id matches the call that was approved: the tool name plus the
 other arguments, as canonical JSON.
 
+A client that takes only a URL gets a secret address ``/mcp/u/<secret>`` (decision 9c): a
+token issued for that use only, bound to a role, revocable at any time, kept out of the
+access log. A bearer token never works in the address, and a URL token never as a header.
+
 Transport: Streamable HTTP, stateless, JSON answers. Bearer-only sign-in makes DNS
 rebinding pointless, so the SDK's host check stays off; a browser ``Origin`` other than the
 configured origins is refused.
@@ -21,7 +25,9 @@ configured origins is refused.
 from __future__ import annotations
 
 import contextlib
+import copy
 import json
+import logging
 import re
 from collections.abc import AsyncIterator, Mapping, Sequence
 from contextvars import ContextVar
@@ -50,6 +56,36 @@ if TYPE_CHECKING:
     from mvd.core.context import Core
 
 PATH = "/mcp"
+URL_PATH = "/mcp/u/{secret}"
+SECRET_IN_PATH = re.compile(r"/mcp/u/[^/?\s\"]+")
+
+
+def redact(text: str) -> str:
+    """A log line or address without the secret of a secret MCP URL."""
+    return SECRET_IN_PATH.sub("/mcp/u/•••", text)
+
+
+class RedactFilter(logging.Filter):
+    """Keeps the secret of a secret MCP URL out of the access log."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.args, tuple):
+            record.args = tuple(redact(a) if isinstance(a, str) else a for a in record.args)
+        if isinstance(record.msg, str):
+            record.msg = redact(record.msg)
+        return True
+
+
+def log_config() -> dict[str, Any]:
+    """uvicorn's own logging setup, with :class:`RedactFilter` on the access log."""
+    from uvicorn.config import LOGGING_CONFIG
+
+    config = copy.deepcopy(LOGGING_CONFIG)
+    config.setdefault("filters", {})["mvd_redact"] = {"()": RedactFilter}
+    config["handlers"]["access"]["filters"] = ["mvd_redact"]
+    return config
+
+
 BODY_LIMIT = 64 * 1024
 APPROVAL_ID = re.compile(r"ap_[0-9a-f]{24}")
 PROPOSAL_ID = re.compile(r"pr_[0-9a-f]{24}")
@@ -259,8 +295,13 @@ class McpServer:
             return
         header = request.headers.get("authorization", "")
         kind, _, token = header.partition(" ")
+        secret = scope.get("path_params", {}).get("secret")
         who = None
-        if kind.lower() == "bearer" and token.strip():
+        if isinstance(secret, str):
+            # A secret URL (decision 9c) is the only credential on that address.
+            who = None if header else self._core.identities.authenticate(secret, via="url")
+            header = header or "secret-url"
+        elif kind.lower() == "bearer" and token.strip():
             who = self._core.identities.authenticate(token.strip())
         if who is None:
             # As on the API: a valid token always works; only failing clients slow down.
@@ -271,7 +312,8 @@ class McpServer:
                     scope, receive, send
                 )
                 return
-            audit_failed_auth(request, "mcp-bearer" if header else "mcp-none")
+            how = "mcp-url" if isinstance(secret, str) else "mcp-bearer" if header else "mcp-none"
+            audit_failed_auth(request, how)
             if header:
                 guards_of(request).failures.add(client_key(request))
             await JSONResponse({"detail": "sign-in required"}, 401, {"WWW-Authenticate": "Bearer"})(
