@@ -327,3 +327,30 @@ def test_the_vault_page_is_served_with_its_texts(client: TestClient) -> None:
     for lang in ("en", "nl"):
         texts = json.loads((folder / f"{lang}.json").read_text(encoding="utf-8"))
         assert sorted(k for k in keys if k not in texts) == [], lang
+
+
+def test_the_concierge_page_is_in_the_menu_with_its_texts(core: Core, client: TestClient) -> None:
+    import json
+    import re
+
+    from mvd.core import i18n
+
+    def paths(token: str) -> list[str]:
+        menu = client.get("/api/core/nav", headers=_auth(token)).json()
+        return [i["path"] for d in menu if d["domain"] == "concierge" for i in d["items"]]
+
+    assert paths(_token(core, "plain", {"pattern": "monitoring.*"})) == []
+    assert paths(_token(core, "asker", {"pattern": "concierge.chat.ask"})) == ["/concierge"]
+    texts: set[str] = set()
+    for name in ("concierge.js", "app.js"):
+        page = client.get(f"/static/{name}")
+        assert page.status_code == 200
+        texts |= set(re.findall(r'"(concierge\.[a-z_.]+)"', page.text))
+    source = client.get("/static/concierge.js").text
+    assert "export async function showConcierge" in source
+    # Message text only ever goes into markup through esc().
+    assert "${m.text}" not in source
+    folder = Path(i18n.__file__).parent
+    for lang in ("en", "nl"):
+        catalogue = json.loads((folder / f"{lang}.json").read_text(encoding="utf-8"))
+        assert sorted(k for k in texts if k not in catalogue) == [], lang
