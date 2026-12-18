@@ -2,6 +2,8 @@
 
 ## Unreleased / Niet uitgebracht
 
+- Core: a live session says whether a passkey started it, so a domain can ask for a passkey sign-in (not a token or a sign-in link) before risky browser steps.
+- Kern: een live sessie zegt of een passkey haar startte, zodat een domein vóór riskante stappen in de browser om een aanmelding met passkey kan vragen (niet met een token of aanmeldlink).
 - Core: a scope segment may hold percent-encoded characters (`%20`, upper-case hex), so any name a domain has maps to one scope, for example a vault folder with a space or a non-ASCII name; `permissions.scope_segment` encodes a name. Scopes may now be up to 2048 characters (was 200), enough for any 128-character name.
 - Kern: een scopedeel mag procent-gecodeerde tekens bevatten (`%20`, hoofdletter-hex), zodat elke naam van een domein op één scope past, bijvoorbeeld een kluismap met een spatie of een niet-ASCII-naam; `permissions.scope_segment` codeert een naam. Scopes mogen nu tot 2048 tekens lang zijn (was 200), genoeg voor elke naam van 128 tekens.
 - Security: the vault store (`mvd.security.vault`). It opens and writes a Secrets Service vault file (schema 3) unchanged: the same key derivation, AES-256-GCM envelopes with the same associated data, HMAC name indexes and token-row seals, so nothing is re-encrypted when the service moves in and the Secrets Service can read the file again during the rollback window. It reads token rows for the import only after checking every seal and scope, and refuses a wrong master key, a strange file or a file that is not private. New direct dependency `cryptography` 51.0.1 (was already installed through `webauthn`). Not wired into the app yet.
