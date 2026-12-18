@@ -67,11 +67,12 @@ SCHEMA = Schema(
 
 @dataclass(frozen=True)
 class LiveSession:
-    """A live session: the person (with the restriction of its token, if any) and when
-    the session was started."""
+    """A live session: the person (with the restriction of its token, if any), when the
+    session was started and whether a passkey started it (not a token or a sign-in link)."""
 
     principal: Principal
     started_at: datetime
+    by_passkey: bool = False
 
     def fresh(self, now: datetime | None = None) -> bool:
         return (now or datetime.now(UTC)) - self.started_at <= timedelta(minutes=FRESH_MINUTES)
@@ -169,7 +170,18 @@ class Sessions:
                     "UPDATE web_session SET last_seen_at = ? WHERE hash = ? AND ended_at IS NULL",
                     (iso(now), key),
                 )
-        return LiveSession(found[0], datetime.fromisoformat(str(row[4])))
+        return LiveSession(
+            found[0], datetime.fromisoformat(str(row[4])), self._passkey_token(str(row[1]))
+        )
+
+    def _passkey_token(self, token_id: str) -> bool:
+        """Whether a passkey owns this token row: only a passkey sign-in starts a session on
+        it, because its secret is never shown."""
+        if "passkeys" not in {s.name for s in self._store.schemas}:
+            return False
+        with self._store.reading() as conn:
+            row = conn.execute("SELECT 1 FROM passkey WHERE token = ?", (token_id,)).fetchone()
+        return row is not None
 
     def principal(self, sid: str) -> Principal | None:
         """The person a session id belongs to, if the session is still live."""

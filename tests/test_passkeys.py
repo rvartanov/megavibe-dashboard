@@ -789,6 +789,24 @@ def test_a_passkey_sign_in_is_a_fresh_session(core: Core) -> None:
     assert other.get(NEEDS_FRESH).status_code == 200
 
 
+def test_a_session_knows_whether_a_passkey_started_it(core: Core) -> None:
+    client, who = signed_in(core)
+    by_token = core.sessions.lookup(client.cookies[SESSION_COOKIE])
+    assert by_token is not None
+    assert not by_token.by_passkey
+    device = Device()
+    add_passkey(client, device)
+    other = browser(core)
+    assert passkey_sign_in(other, device).status_code == 200
+    by_key = core.sessions.lookup(other.cookies[SESSION_COOKIE])
+    assert by_key is not None
+    assert by_key.by_passkey
+    sid, _, _ = core.sessions.redeem_link(core.sessions.new_link(who.id))
+    by_link = core.sessions.lookup(sid)
+    assert by_link is not None
+    assert not by_link.by_passkey
+
+
 def test_the_cookie_needs_a_signed_in_browser_for_passkeys(core: Core, client: TestClient) -> None:
     assert client.get(NEEDS_FRESH).status_code == 401
 
