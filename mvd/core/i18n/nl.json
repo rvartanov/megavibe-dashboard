@@ -117,6 +117,7 @@
   "cli.security.not_configured": "Er is geen kluis ingesteld: zet MVD_VAULT_DIR en de kluissleutel.",
   "cli.serve.bad_origin": "Geen openbaar https-adres: {origin}",
   "cli.serve.bad_vault_compat": "Het compatibiliteitsadres {address} is geen 127.0.0.1:POORT.",
+  "cli.serve.vault_compat_down": "De Secrets Service-API kon niet starten op {address} (is de poort nog bezet?); er is niets gestart.",
   "cli.system.abandon.confirm": "Opgeven laat Tailscale en Caddy zoals ze zijn en je neemt over wat de wijziging achterliet. Herhaal met --confirm.",
   "cli.system.abandon.ok": "Onafgemaakte wijziging {id} opgegeven. Voer `mvd system recheck` uit om Tailscale te vergelijken en door te gaan.",
   "cli.system.abandon.paused": "Onafgemaakte wijziging {id} opgegeven. Wijzigen staat stil: {reason}.",

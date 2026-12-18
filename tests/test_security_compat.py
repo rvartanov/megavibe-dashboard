@@ -173,3 +173,22 @@ def test_serve_refuses_another_compat_address(tmp_path: Path) -> None:
 
     args = ["serve", "--data", str(tmp_path / "d"), "--vault-compat", "0.0.0.0:8471"]
     assert main(args, {"MVD_LANG": "en"}) == EXIT_UNREADABLE
+
+
+def test_serve_stops_when_the_old_port_is_still_held(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import socket
+
+    from mvd.cli import EXIT_UNREADABLE, main
+
+    held = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    held.bind(("127.0.0.1", 0))
+    held.listen()
+    try:
+        port = held.getsockname()[1]
+        args = ["serve", "--data", str(tmp_path / "d"), "--vault-compat", f"127.0.0.1:{port}"]
+        assert main(args, {"MVD_LANG": "en"}) == EXIT_UNREADABLE
+        assert "could not start" in capsys.readouterr().err
+    finally:
+        held.close()

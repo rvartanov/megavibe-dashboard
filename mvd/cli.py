@@ -11,11 +11,13 @@ then ``LC_ALL``, ``LC_MESSAGES`` and ``LANG``.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import logging
 import os
 import sqlite3
 import sys
+import time
 from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
@@ -31,6 +33,7 @@ log = logging.getLogger(__name__)
 EXIT_OK = 0
 EXIT_PROBLEMS = 1
 EXIT_UNREADABLE = 2
+COMPAT_START_SECONDS = 10
 
 
 def language_from_env(env: Mapping[str, str]) -> str:
@@ -650,7 +653,14 @@ def _serve(args: argparse.Namespace, lang: str) -> int:
             print(i18n.translate("cli.system.error", lang, reason=reason), file=sys.stderr)
         trusted = ",".join(args.trusted_proxy)
         if compat_port is not None:
-            compat, compat_thread = _start_vault_compat(core, args.vault_compat, compat_port)
+            try:
+                compat, compat_thread = _start_vault_compat(core, args.vault_compat, compat_port)
+            except OSError:
+                print(
+                    i18n.translate("cli.serve.vault_compat_down", lang, address=args.vault_compat),
+                    file=sys.stderr,
+                )
+                return EXIT_UNREADABLE
         uvicorn.run(
             create_app(core),
             host=args.host,
@@ -691,8 +701,24 @@ def _start_vault_compat(core: Any, listen: str, port: int) -> tuple[Any, Any]:
             log_config=mcp_log_config(),
         )
     )
-    thread = threading.Thread(target=server.run, name="vault-compat", daemon=True)
+
+    def run() -> None:
+        # Uvicorn exits its thread with SystemExit when it cannot bind; the wait below
+        # reports that, so it ends quietly here.
+        with contextlib.suppress(SystemExit):
+            server.run()
+
+    thread = threading.Thread(target=run, name="vault-compat", daemon=True)
     thread.start()
+    # Wait until it listens: a port still held (the old service not stopped) must stop
+    # the start, not leave old callers unserved behind a running dashboard.
+    deadline = time.monotonic() + COMPAT_START_SECONDS
+    while not server.started and thread.is_alive() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    if not server.started:
+        server.should_exit = True
+        thread.join(timeout=5)
+        raise OSError("the compatibility listener did not start")
     return server, thread
 
 
