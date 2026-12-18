@@ -104,11 +104,14 @@ sides, so the Secrets Service could take over again during the rollback window (
 of the migration plan):
 
 - **issue**: a sealed row in the Secrets Service token tables first, then the principal
-  (`vault-<id>`), its token and its grants in core, exactly as the import makes them. When the
-  core part fails, the new row is taken back; its value was never handed out.
-- **revoke**: the core token first, then the row with a fresh seal, in one core transaction.
-  Revoking an imported token ends it in both places. Admin tokens are not revoked here, as
-  before.
+  (`vault-<id>`), its token and its grants in core, exactly as the import makes them. When
+  anything in core fails (the change, its audit entry or the commit), the new row is taken
+  back; its value was never handed out.
+- **revoke**: the id is checked against the Secrets Service tables, then the core token is
+  revoked and committed with its audit entry, then the row gets its revocation and a fresh
+  seal. If that last step fails, the token is already dead in MVD and the caller gets
+  `unavailable`; revoking it again finishes the row. Revoking an imported token ends it in
+  both places. Admin tokens are not revoked here, as before.
 - **list**: the agent and policy tokens from the Secrets Service tables, in its shape.
 
 During the window, change vault tokens through this API, so both sides stay the same.

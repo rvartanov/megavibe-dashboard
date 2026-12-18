@@ -278,7 +278,7 @@ def compat_app(core: Core, listen: str, settings: Settings | None = None) -> Fas
         if path == "tokens/revoke":
             if set(form) != {"id"}:
                 raise ValueError("form")
-            manage(who, lambda: _revoke(vault, form["id"]), "token revoke")
+            _revoke(who, vault, form["id"])
             return _answer(200, {"revoked": True})
         # tokens/create: only an imported admin token has an id the new token can name as
         # its issuer, which the rollback needs.
@@ -313,19 +313,22 @@ def compat_app(core: Core, listen: str, settings: Settings | None = None) -> Fas
             policy = False
         else:
             raise ValueError("form")
-        made: tuple[str, str] = manage(
-            who,
-            lambda: _issue(vault, scope, form, issuer, policy=policy),
-            "token create",
-        )
+        made = _issue(who, vault, scope, form, issuer, policy=policy)
         return _answer(201, {"id": made[0], "token": made[1]})
 
     def _issue(
-        vault: Vault, scope: object, form: dict[str, Any], issuer: str, *, policy: bool
+        who: Principal,
+        vault: Vault,
+        scope: object,
+        form: dict[str, Any],
+        issuer: str,
+        *,
+        policy: bool,
     ) -> tuple[str, str]:
-        """Issue in the Secrets Service tables, then make the principal, token and grants
-        in core (inside the caller's transaction). When core fails, the new row is taken
-        back: its bearer value was never handed out."""
+        """Issue in the Secrets Service tables (their own committed transaction), then make
+        the principal, token and grants in core through ``perform``. When anything in core
+        fails, its run, its audit entry or its commit, the new row is taken back: its bearer
+        value was never handed out, so both sides stay the same."""
         service_principal = core.identities.by_name(SERVICE_PRINCIPAL)
         if service_principal is None:
             raise NotConfigured("run `mvd security import --apply` first")
@@ -342,7 +345,11 @@ def compat_app(core: Core, listen: str, settings: Settings | None = None) -> Fas
             token_id=token_id,
         )
         try:
-            _register(vault, row, bearer, service_principal)
+            manage(
+                who,
+                lambda: _register(vault, row, bearer, service_principal),
+                "token create",
+            )
         except BaseException:
             vault.discard_token(row.id)
             raise
@@ -379,19 +386,26 @@ def compat_app(core: Core, listen: str, settings: Settings | None = None) -> Fas
                 ),
             )
 
-    def _revoke(vault: Vault, token_id: object) -> None:
-        """Revoke in core first, then in the Secrets Service tables: when the second
-        fails, the transaction takes the first back."""
-        if not isinstance(token_id, str):
-            raise ValueError("id")
-        with core.store.reading() as conn:
-            found = conn.execute(
-                "SELECT token FROM vault_token WHERE ss_id = ? AND kind != 'admin'",
-                (token_id,),
-            ).fetchone()
-        if found is not None:
-            core.identities.revoke_token(str(found[0]))
-        vault.revoke_token(token_id)
+    def _revoke(who: Principal, vault: Vault, token_id: object) -> None:
+        """Revoke in core first (committed with its audit entry through ``perform``), then
+        in the Secrets Service tables. The id is checked against those tables before, so a
+        bad or unknown id changes nothing. If the second step fails, the token is already
+        dead in MVD, the safe side, and the caller gets ``unavailable``: revoking it again
+        finishes the row, since both steps can be repeated."""
+        vault.find_token(token_id)
+        ss_id = str(token_id)
+
+        def run() -> None:
+            with core.store.reading() as conn:
+                found = conn.execute(
+                    "SELECT token FROM vault_token WHERE ss_id = ? AND kind != 'admin'",
+                    (ss_id,),
+                ).fetchone()
+            if found is not None:
+                core.identities.revoke_token(str(found[0]))
+
+        manage(who, run, "token revoke")
+        vault.revoke_token(ss_id)
 
     def _create_folder(name: str, who: Principal | None) -> JSONResponse:
         """As the Secrets Service: an admin token makes any folder, an agent token a

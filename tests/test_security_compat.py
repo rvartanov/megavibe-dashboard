@@ -412,3 +412,28 @@ def test_serve_stops_when_the_old_port_is_still_held(
         assert "could not start" in capsys.readouterr().err
     finally:
         held.close()
+
+
+def test_a_failing_audit_leaves_both_sides_unchanged(
+    core: Core, client: TestClient, vault_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sqlite3
+
+    real = core.audit.append
+
+    def append(actor: str, action: str, *rest: Any, **kw: Any) -> Any:
+        if action == "security.token.manage":
+            raise sqlite3.OperationalError("disk")
+        return real(actor, action, *rest, **kw)
+
+    before = {r.id: r.revoked_at for r in Vault(vault_dir, KEY).token_rows()}
+    monkeypatch.setattr(core.audit, "append", append)
+    body = {"folders": ["demo"], "label": "x", "access": "read", "ttl_hours": 1}
+    assert call(client, "tokens/create", body, "admin").json() == {"error": "unavailable"}
+    revoke = {"id": TOKENS["read_demo"]["id"]}
+    assert call(client, "tokens/revoke", revoke, "admin").json() == {"error": "unavailable"}
+    after = {r.id: r.revoked_at for r in Vault(vault_dir, KEY).token_rows()}
+    assert after == before
+    monkeypatch.setattr(core.audit, "append", real)
+    read = call(client, "get", {"folder": "demo", "name": "example-service"}, "read_demo")
+    assert read.status_code == 200

@@ -623,6 +623,21 @@ class Vault:
             issued = self._token_row(created, table)
         return issued, bearer
 
+    def find_token(self, token_id: object) -> TokenRow:
+        """An agent or policy token by id; ``ValueError`` for a bad id, ``VaultNotFound``
+        when no such row exists (admin tokens are not looked up, as for a revoke)."""
+        if not isinstance(token_id, str) or not _TOKEN_ID.fullmatch(token_id):
+            raise ValueError("invalid token id")
+        with self._connection() as conn:
+            conn.row_factory = sqlite3.Row
+            for table in ("tokens", "acl_tokens"):
+                row = conn.execute(f"SELECT * FROM {table} WHERE id = ?", (token_id,)).fetchone()  # noqa: S608 (fixed table names)
+                if row is not None:
+                    if not self._sealed(row, table):
+                        raise VaultError(f"token {token_id} fails its seal")
+                    return self._token_row(row, table)
+        raise VaultNotFound("token")
+
     def revoke_token(self, token_id: object) -> TokenRow:
         """Revoke an agent or policy token in the Secrets Service tables, with a fresh
         seal, as an admin token did there. Revoking a revoked token changes nothing."""
