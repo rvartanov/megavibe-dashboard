@@ -52,7 +52,8 @@ SPECIAL = ("*", "*.read")
 # vault folder with a space, a non-ASCII name) maps to exactly one scope.
 _PCT = r"%[0-9A-F]{2}"
 _SEGMENT = rf"(?:[A-Za-z0-9_]|{_PCT})(?:[A-Za-z0-9_.-]|{_PCT})*"
-MAX_SCOPE = 1024
+# Room for a 128-character name of four-byte characters, each byte as %XX, plus a prefix.
+MAX_SCOPE = 2048
 SCOPE = re.compile(rf"[a-z][a-z0-9_]*:{_SEGMENT}(?:/{_SEGMENT})*")
 
 SCHEMA = Schema(
