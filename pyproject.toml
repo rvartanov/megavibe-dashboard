@@ -9,6 +9,7 @@ requires-python = ">=3.11"
 # Every dependency is pinned exactly; uv.lock pins the whole tree with hashes.
 dependencies = [
     "fastapi==0.167.0",
+    "httpx==0.29.0",
     "mcp==2.3.0",
     "uvicorn==0.56.0",
     "webauthn==3.0.1",
@@ -23,7 +24,6 @@ mvd = "mvd.cli:main"
 
 [dependency-groups]
 dev = [
-    "httpx==0.29.0",
     "mvd-agent",
     "mypy==2.4.1",
     "pip-audit==2.10.1",

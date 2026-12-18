@@ -924,6 +924,7 @@ version = "0.0.1.dev0"
 source = { editable = "." }
 dependencies = [
     { name = "fastapi" },
+    { name = "httpx" },
     { name = "mcp" },
     { name = "uvicorn" },
     { name = "webauthn" },
@@ -931,7 +932,6 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
-    { name = "httpx" },
     { name = "mvd-agent" },
     { name = "mypy" },
     { name = "pip-audit" },
@@ -942,6 +942,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "fastapi", specifier = "==0.167.0" },
+    { name = "httpx", specifier = "==0.29.0" },
     { name = "mcp", specifier = "==2.3.0" },
     { name = "uvicorn", specifier = "==0.56.0" },
     { name = "webauthn", specifier = "==3.0.1" },
@@ -949,7 +950,6 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "httpx", specifier = "==0.29.0" },
     { name = "mvd-agent", editable = "agent" },
     { name = "mypy", specifier = "==2.4.1" },
     { name = "pip-audit", specifier = "==2.10.1" },

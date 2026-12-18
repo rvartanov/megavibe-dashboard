@@ -349,8 +349,8 @@ class Roles:
         *,
         by: Principal,
         days: int,
-        via: str = "bearer",
-    ) -> tuple[Principal, Assignment, str]:
+        via: str | None = "bearer",
+    ) -> tuple[Principal, Assignment, str | None]:
         """Connect an AI service as a role (ADR 0003 decision 9): a new agent entity, its
         assignment of the role and one credential for it, in one step.
 
@@ -358,7 +358,8 @@ class Roles:
         creation does not apply: only a person acting as themselves does it (the web
         layer also asks for a fresh browser session), never a role or an agent, so no
         role can make itself helpers. The person must hold every grant of the role and
-        not fill it. Returns ``(entity, assignment, token)``; the token is shown once.
+        not fill it. Returns ``(entity, assignment, token)``; the token is shown once. With
+        ``via=None`` no token is made: an OAuth grant is the credential (:mod:`mvd.core.oauth`).
         """
         role = self.role(role_id)
         if role is None:
@@ -384,6 +385,8 @@ class Roles:
                 " VALUES (?, ?, ?, NULL, ?, ?)",
                 (assignment.id, role.id, entity.id, by.actor, utc_now()),
             )
+            if via is None:
+                return entity, assignment, None
             try:
                 _, token = self._identities.issue_token(
                     entity.id, f"connection {role.name}", days, assignment=assignment.id, via=via

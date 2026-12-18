@@ -302,7 +302,16 @@ class McpServer:
             who = None if header else self._core.identities.authenticate(secret, via="url")
             header = header or "secret-url"
         elif kind.lower() == "bearer" and token.strip():
-            who = self._core.identities.authenticate(token.strip())
+            presented = token.strip()
+            # An OAuth access token works only here, at the MCP server it was issued for.
+            if self._core.oauth.is_access_token(presented):
+                from mvd.core.web_oauth import issuer_of
+
+                # Its audience: only the MCP server address the grant was made for.
+                issuer = issuer_of(self._core, request)
+                who = self._core.oauth.authenticate(presented, issuer=issuer)
+            else:
+                who = self._core.identities.authenticate(presented)
         if who is None:
             # As on the API: a valid token always works; only failing clients slow down.
             try:
@@ -316,9 +325,14 @@ class McpServer:
             audit_failed_auth(request, how)
             if header:
                 guards_of(request).failures.add(client_key(request))
-            await JSONResponse({"detail": "sign-in required"}, 401, {"WWW-Authenticate": "Bearer"})(
-                scope, receive, send
-            )
+            from mvd.core.web_oauth import challenge
+
+            # Where a client finds out how to sign in (RFC 9728 section 5.1).
+            await JSONResponse(
+                {"detail": "sign-in required"},
+                401,
+                {"WWW-Authenticate": challenge(self._core, request)},
+            )(scope, receive, send)
             return
         reset = _caller.set(who)
         try:

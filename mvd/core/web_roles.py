@@ -179,7 +179,7 @@ def routes(api: APIRouter, core: Core) -> None:
     def connect(role_id: str, body: NewConnection, who: BrowserDep) -> dict[str, Any]:
         """Connect an AI service as this role; the credential is shown once."""
 
-        def run() -> tuple[Principal, Any, str]:
+        def run() -> tuple[Principal, Any, str | None]:
             return core.roles.connect(
                 role_of(role_id).id, body.name, by=who, days=body.days, via=body.via
             )
@@ -199,7 +199,7 @@ def routes(api: APIRouter, core: Core) -> None:
             "via": body.via,
         }
         if body.via == "url":
-            answer["path"] = URL_PATH.replace("{secret}", token)
+            answer["path"] = URL_PATH.replace("{secret}", str(token))
         else:
             answer["token"] = token
         return answer

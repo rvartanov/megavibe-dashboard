@@ -1,0 +1,562 @@
+"""OAuth for MCP clients (ADR 0003 decisions 9a and 10): discovery, consent with a role,
+PKCE, short-lived access tokens, rotating refresh tokens, revocation."""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import secrets
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+from fastapi.testclient import TestClient
+
+from mvd.app import build_core, create_app
+from mvd.core import oauth
+from mvd.core.context import Core
+from mvd.core.identity import Kind
+from mvd.core.oauth import OAuthError, redirect_matches, valid_redirect_uri
+
+MVD = "https://mvd.example.test"
+ORIGIN = {"Origin": MVD}
+FORM = {"Content-Type": "application/x-www-form-urlencoded"}
+MCP_HEADERS = {
+    "Accept": "application/json, text/event-stream",
+    "Content-Type": "application/json",
+    "MCP-Protocol-Version": "2025-11-25",
+}
+DOC_URL = "https://client.example.test/oauth/client.json"
+CALLBACK = "https://client.example.test/callback"
+DOCUMENTS: dict[str, Any] = {}
+
+
+def fake_fetch(url: str) -> bytes:
+    if url not in DOCUMENTS:
+        raise OAuthError("invalid_client", "not found")
+    return json.dumps(DOCUMENTS[url]).encode()
+
+
+@pytest.fixture
+def core(tmp_path: Path) -> Iterator[Core]:
+    DOCUMENTS.clear()
+    DOCUMENTS[DOC_URL] = {
+        "client_id": DOC_URL,
+        "client_name": "Example Client",
+        "redirect_uris": [CALLBACK],
+        "token_endpoint_auth_method": "none",
+    }
+    built = build_core(tmp_path / "data", origins=[MVD], oauth_fetch=fake_fetch)
+    yield built
+    built.store.close()
+
+
+@pytest.fixture
+def client(core: Core) -> Iterator[TestClient]:
+    with TestClient(create_app(core), base_url=MVD, follow_redirects=False) as c:
+        yield c
+
+
+def _admin(core: Core) -> str:
+    who = core.identities.add("admin", Kind.PERSON)
+    core.permissions.grant(who, by=who, bootstrap=True, role="admin")
+    for action in ("core.token.issue", "core.grant.manage", "core.role.manage"):
+        core.permissions.grant(who, by=who, bootstrap=True, pattern=action)
+    return core.identities.issue_token(who.id, "test")[1]
+
+
+def _signed_in(client: TestClient, token: str) -> None:
+    answer = client.post("/api/core/session", json={"token": token}, headers=ORIGIN)
+    assert answer.status_code == 200
+
+
+def _role(client: TestClient) -> str:
+    made = client.post("/api/core/estate/roles", json={"name": "watcher"}, headers=ORIGIN)
+    role_id = str(made.json()["id"])
+    granted = client.post(
+        f"/api/core/estate/roles/{role_id}/grants",
+        json={"pattern": "monitoring.status.read"},
+        headers=ORIGIN,
+    )
+    assert granted.status_code == 201, granted.text
+    return role_id
+
+
+def _pkce() -> tuple[str, str]:
+    verifier = secrets.token_urlsafe(48)
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest())
+    return verifier, challenge.rstrip(b"=").decode()
+
+
+def _authorize(client: TestClient, **extra: str) -> Any:
+    _, challenge = _pkce()
+    params = {
+        "response_type": "code",
+        "client_id": DOC_URL,
+        "redirect_uri": CALLBACK,
+        "code_challenge": challenge,
+        "code_challenge_method": "S256",
+        "state": "xyz",
+        "resource": f"{MVD}/mcp",
+    }
+    params.update(extra)
+    return client.get("/oauth/authorize", params={k: v for k, v in params.items() if v})
+
+
+def _query(location: str) -> dict[str, str]:
+    return {k: v[0] for k, v in parse_qs(urlsplit(location).query).items()}
+
+
+def _consent(
+    client: TestClient, admin_token: str, role_id: str, name: str = "example", **extra: str
+) -> tuple[str, str]:
+    """Run authorize and approve as the signed-in admin: ``(code, verifier)``."""
+    verifier, challenge = _pkce()
+    started = _authorize(client, code_challenge=challenge, **extra)
+    assert started.status_code == 303, started.text
+    request_id = started.headers["location"].split("request=")[1]
+    _signed_in(client, admin_token)
+    shown = client.get(f"/api/core/oauth/requests/{request_id}")
+    assert shown.status_code == 200, shown.text
+    decided = client.post(
+        f"/api/core/oauth/requests/{request_id}/decision",
+        json={"approve": True, "role": role_id, "name": name, "days": 30},
+        headers=ORIGIN,
+    )
+    assert decided.status_code == 200, decided.text
+    back = _query(decided.json()["redirect"])
+    assert back["state"] == "xyz"
+    assert back["iss"] == MVD
+    client.cookies.clear()
+    return back["code"], verifier
+
+
+def _token(client: TestClient, **fields: str) -> Any:
+    return client.post("/oauth/token", data={"client_id": DOC_URL, **fields}, headers=FORM)
+
+
+def _exchange(client: TestClient, code: str, verifier: str) -> Any:
+    return _token(
+        client,
+        grant_type="authorization_code",
+        code=code,
+        code_verifier=verifier,
+        redirect_uri=CALLBACK,
+        resource=f"{MVD}/mcp",
+    )
+
+
+def _tools(client: TestClient, token: str) -> Any:
+    return client.post(
+        "/mcp",
+        json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+        headers={**MCP_HEADERS, "Authorization": f"Bearer {token}"},
+    )
+
+
+def _connected(core: Core, client: TestClient) -> dict[str, Any]:
+    admin = _admin(core)
+    _signed_in(client, admin)
+    role_id = _role(client)
+    code, verifier = _consent(client, admin, role_id)
+    answer = _exchange(client, code, verifier)
+    assert answer.status_code == 200, answer.text
+    assert answer.headers["cache-control"] == "no-store"
+    return {**answer.json(), "admin": admin, "role": role_id, "code": code, "verifier": verifier}
+
+
+# -- discovery ------------------------------------------------------------------------
+
+
+def test_the_mcp_server_says_where_to_sign_in(client: TestClient) -> None:
+    refused = client.post("/mcp", json={}, headers=MCP_HEADERS)
+    assert refused.status_code == 401
+    assert refused.headers["www-authenticate"] == (
+        f'Bearer resource_metadata="{MVD}/.well-known/oauth-protected-resource/mcp"'
+    )
+    for path in (
+        "/.well-known/oauth-protected-resource/mcp",
+        "/.well-known/oauth-protected-resource",
+    ):
+        meta = client.get(path).json()
+        assert meta["resource"] == f"{MVD}/mcp"
+        assert meta["authorization_servers"] == [MVD]
+    server = client.get("/.well-known/oauth-authorization-server").json()
+    assert server["issuer"] == MVD
+    assert server["code_challenge_methods_supported"] == ["S256"]
+    assert server["client_id_metadata_document_supported"] is True
+    assert server["authorization_response_iss_parameter_supported"] is True
+    assert server["token_endpoint_auth_methods_supported"] == ["none"]
+
+
+def test_oauth_is_off_on_an_address_that_is_not_configured(core: Core) -> None:
+    with TestClient(create_app(core), base_url="https://other.example.test") as other:
+        assert other.get("/.well-known/oauth-authorization-server").status_code == 404
+        assert other.get("/oauth/authorize").status_code == 404
+        refused = other.post("/mcp", json={}, headers=MCP_HEADERS)
+        assert refused.headers["www-authenticate"] == "Bearer"
+
+
+# -- the whole flow -------------------------------------------------------------------
+
+
+def test_a_person_connects_a_client_with_oauth_and_picks_the_role(
+    core: Core, client: TestClient
+) -> None:
+    got = _connected(core, client)
+    assert got["token_type"] == "Bearer"
+    assert got["expires_in"] == 15 * 60
+    assert got["access_token"].startswith("mvda_")
+    assert got["refresh_token"].startswith("mvdr_")
+    listed = _tools(client, got["access_token"])
+    assert listed.status_code == 200, listed.text
+    names = {t["name"] for t in listed.json()["result"]["tools"]}
+    assert "monitoring_status" in names
+    assert "core_audit_read" not in names  # the role, not the admin who connected it
+    entity = core.identities.by_name("example")
+    assert entity is not None
+    assert entity.kind is Kind.AGENT
+    assert core.identities.created_by(entity.id) is not None
+
+
+def test_an_access_token_works_only_at_the_mcp_server(core: Core, client: TestClient) -> None:
+    got = _connected(core, client)
+    bearer = {"Authorization": f"Bearer {got['access_token']}"}
+    assert client.get("/api/core/me", headers=bearer).status_code == 401
+    assert (
+        client.post(
+            "/api/core/session", json={"token": got["access_token"]}, headers=ORIGIN
+        ).status_code
+        == 401
+    )
+    refresh_as_access = _tools(client, got["refresh_token"])
+    assert refresh_as_access.status_code == 401
+
+
+def test_a_refresh_token_rotates_and_a_reused_one_ends_the_grant(
+    core: Core, client: TestClient
+) -> None:
+    got = _connected(core, client)
+    renewed = _token(client, grant_type="refresh_token", refresh_token=got["refresh_token"])
+    assert renewed.status_code == 200, renewed.text
+    fresh = renewed.json()
+    assert fresh["refresh_token"] != got["refresh_token"]
+    assert _tools(client, fresh["access_token"]).status_code == 200
+    # The old refresh token comes back: someone holds a copy, so everything stops.
+    again = _token(client, grant_type="refresh_token", refresh_token=got["refresh_token"])
+    assert again.status_code == 400
+    assert again.json()["error"] == "invalid_grant"
+    assert _tools(client, fresh["access_token"]).status_code == 401
+    later = _token(client, grant_type="refresh_token", refresh_token=fresh["refresh_token"])
+    assert later.status_code == 400
+
+
+def test_a_code_works_once_and_a_replay_ends_the_grant(core: Core, client: TestClient) -> None:
+    got = _connected(core, client)
+    replay = _exchange(client, got["code"], got["verifier"])
+    assert replay.status_code == 400
+    assert replay.json()["error"] == "invalid_grant"
+    assert _tools(client, got["access_token"]).status_code == 401
+
+
+def test_the_code_needs_the_right_verifier_client_and_redirect(
+    core: Core, client: TestClient
+) -> None:
+    admin = _admin(core)
+    _signed_in(client, admin)
+    role_id = _role(client)
+    for number, wrong in enumerate(
+        (
+            {"code_verifier": secrets.token_urlsafe(48)},
+            {"client_id": "https://other.example.test/client.json"},
+            {"redirect_uri": "https://client.example.test/elsewhere"},
+        )
+    ):
+        _signed_in(client, admin)
+        code, verifier = _consent(client, admin, role_id, name=f"example-{number}")
+        fields = {
+            "client_id": DOC_URL,
+            "grant_type": "authorization_code",
+            "code": code,
+            "code_verifier": verifier,
+            "redirect_uri": CALLBACK,
+            **wrong,
+        }
+        refused = client.post("/oauth/token", data=fields, headers=FORM)
+        assert refused.status_code == 400, wrong
+        # The code is spent after one try, right or wrong.
+        assert _exchange(client, code, verifier).status_code == 400
+
+
+def test_ending_the_assignment_stops_access_and_refresh(core: Core, client: TestClient) -> None:
+    got = _connected(core, client)
+    _signed_in(client, got["admin"])
+    roles = client.get("/api/core/estate/roles").json()
+    assignment = roles[0]["assignments"][0]["id"]
+    assert (
+        client.delete(f"/api/core/estate/assignments/{assignment}", headers=ORIGIN).status_code
+        == 200
+    )
+    client.cookies.clear()
+    assert _tools(client, got["access_token"]).status_code == 401
+    refused = _token(client, grant_type="refresh_token", refresh_token=got["refresh_token"])
+    assert refused.json()["error"] == "invalid_grant"
+
+
+def test_revoking_the_refresh_token_ends_the_connection(core: Core, client: TestClient) -> None:
+    got = _connected(core, client)
+    revoked = client.post("/oauth/revoke", data={"token": got["refresh_token"]}, headers=FORM)
+    assert revoked.status_code == 200
+    assert _tools(client, got["access_token"]).status_code == 401
+    unknown = client.post("/oauth/revoke", data={"token": "mvdr_nothing"}, headers=FORM)
+    assert unknown.status_code == 200
+
+
+def test_a_person_can_say_no(core: Core, client: TestClient) -> None:
+    admin = _admin(core)
+    started = _authorize(client)
+    request_id = started.headers["location"].split("request=")[1]
+    _signed_in(client, admin)
+    said = client.post(
+        f"/api/core/oauth/requests/{request_id}/decision", json={"approve": False}, headers=ORIGIN
+    )
+    assert said.status_code == 200, said.text
+    back = _query(said.json()["redirect"])
+    assert back == {"error": "access_denied", "state": "xyz", "iss": MVD}
+    assert client.get(f"/api/core/oauth/requests/{request_id}").status_code == 404
+
+
+def test_only_a_fresh_browser_session_decides(core: Core, client: TestClient) -> None:
+    admin = _admin(core)
+    _signed_in(client, admin)
+    role_id = _role(client)
+    client.cookies.clear()
+    started = _authorize(client)
+    request_id = started.headers["location"].split("request=")[1]
+    bearer = {"Authorization": f"Bearer {admin}", **ORIGIN}
+    assert client.get(f"/api/core/oauth/requests/{request_id}", headers=bearer).status_code in (
+        401,
+        403,
+    )
+    refused = client.post(
+        f"/api/core/oauth/requests/{request_id}/decision",
+        json={"approve": True, "role": role_id, "name": "example"},
+        headers=bearer,
+    )
+    assert refused.status_code in (401, 403)
+    assert core.identities.by_name("example") is None
+
+
+def test_the_role_rules_of_connecting_apply(core: Core, client: TestClient) -> None:
+    admin_token = _admin(core)
+    _signed_in(client, admin_token)
+    role_id = _role(client)
+    admin = core.identities.by_name("admin")
+    assert admin is not None
+    other = core.identities.add("other-person", Kind.PERSON)
+    core.permissions.grant(other, by=admin, pattern="core.role.manage")
+    core.permissions.grant(other, by=admin, pattern="core.role.read")
+    other_token = core.identities.issue_token(other.id, "t")[1]
+    client.cookies.clear()
+    started = _authorize(client)
+    request_id = started.headers["location"].split("request=")[1]
+    _signed_in(client, other_token)
+    refused = client.post(
+        f"/api/core/oauth/requests/{request_id}/decision",
+        json={"approve": True, "role": role_id, "name": "example"},
+        headers=ORIGIN,
+    )
+    assert refused.status_code == 400  # holds less than the role
+    assert core.identities.by_name("example") is None
+
+
+# -- the authorization request --------------------------------------------------------
+
+
+def test_an_untrusted_client_or_redirect_is_never_redirected_to(client: TestClient) -> None:
+    unknown = _authorize(client, client_id="https://nowhere.example.test/c.json")
+    assert unknown.status_code == 400
+    assert "location" not in unknown.headers
+    elsewhere = _authorize(client, redirect_uri="https://attacker.example.test/cb")
+    assert elsewhere.status_code == 400
+    assert "location" not in elsewhere.headers
+
+
+def test_a_metadata_document_must_name_itself(core: Core, client: TestClient) -> None:
+    DOCUMENTS[DOC_URL]["client_id"] = "https://client.example.test/other.json"
+    assert _authorize(client).status_code == 400
+
+
+def test_other_request_errors_go_back_to_the_client(client: TestClient) -> None:
+    for extra, error in (
+        ({"code_challenge_method": "plain"}, "invalid_request"),
+        ({"code_challenge": ""}, "invalid_request"),
+        ({"response_type": "token"}, "unsupported_response_type"),
+        ({"resource": "https://other.example.test/mcp"}, "invalid_target"),
+    ):
+        answer = _authorize(client, **extra)
+        assert answer.status_code == 303, extra
+        back = _query(answer.headers["location"])
+        assert answer.headers["location"].startswith(CALLBACK)
+        assert back["error"] == error
+        assert back["state"] == "xyz"
+        assert back["iss"] == MVD
+
+
+def test_dynamic_registration_for_older_clients(core: Core, client: TestClient) -> None:
+    made = client.post(
+        "/oauth/register",
+        json={"client_name": "Old Client", "redirect_uris": ["http://127.0.0.1:33418/cb"]},
+    )
+    assert made.status_code == 201, made.text
+    client_id = made.json()["client_id"]
+    _, challenge = _pkce()
+    # A loopback redirect may use another port (RFC 8252).
+    started = _authorize(
+        client,
+        client_id=client_id,
+        redirect_uri="http://127.0.0.1:50001/cb",
+        code_challenge=challenge,
+    )
+    assert started.status_code == 303, started.text
+    bad: dict[str, Any]
+    for bad in (
+        {"redirect_uris": ["http://example.test/cb"]},
+        {"redirect_uris": ["https://a.example.test/cb#x"]},
+        {"redirect_uris": []},
+        {
+            "redirect_uris": ["https://a.example.test/cb"],
+            "token_endpoint_auth_method": "client_secret_basic",
+        },
+    ):
+        assert client.post("/oauth/register", json=bad).status_code == 400, bad
+
+
+def test_unused_registrations_cannot_fill_the_store(core: Core) -> None:
+    for _ in range(oauth.MAX_UNUSED_CLIENTS + 20):
+        core.oauth.register({"redirect_uris": ["https://a.example.test/cb"]})
+    with core.store.reading() as conn:
+        count = conn.execute("SELECT COUNT(*) FROM oauth_client").fetchone()[0]
+    assert count <= oauth.MAX_UNUSED_CLIENTS
+
+
+# -- the rules ------------------------------------------------------------------------
+
+
+def test_redirect_addresses() -> None:
+    assert valid_redirect_uri("https://client.example.test/cb")
+    assert valid_redirect_uri("http://127.0.0.1:8080/cb")
+    assert valid_redirect_uri("http://localhost/cb")
+    assert valid_redirect_uri("com.example.app:/cb")
+    assert not valid_redirect_uri("http://client.example.test/cb")
+    assert not valid_redirect_uri("javascript:alert(1)")
+    assert not valid_redirect_uri("https://client.example.test/cb#frag")
+    assert not valid_redirect_uri("https://user@client.example.test/cb")
+    assert redirect_matches(["http://127.0.0.1/cb"], "http://127.0.0.1:9999/cb")
+    assert not redirect_matches(["http://127.0.0.1/cb"], "http://127.0.0.1:9999/other")
+    assert not redirect_matches(["https://a.example.test/cb"], "https://a.example.test/cb/x")
+
+
+def test_a_backslash_loopback_redirect_is_refused(client: TestClient) -> None:
+    DOCUMENTS[DOC_URL]["redirect_uris"] = ["http://127.0.0.1/cb"]
+    for sneaky in (
+        "http://evil.example.test\\@127.0.0.1/cb",
+        "http://127.0.0.1:8080/cb ",
+        "http://user@127.0.0.1:8080/cb",
+    ):
+        answer = _authorize(client, redirect_uri=sneaky)
+        assert answer.status_code == 400, sneaky
+        assert "location" not in answer.headers
+    fine = _authorize(client, redirect_uri="http://127.0.0.1:8080/cb")
+    assert fine.status_code == 303
+
+
+def test_flooding_does_not_drop_a_request_waiting_for_consent(
+    core: Core, client: TestClient
+) -> None:
+    started = _authorize(client)
+    request_id = started.headers["location"].split("request=")[1]
+    for _ in range(oauth.MAX_UNUSED_CLIENTS + 5):
+        core.oauth.register({"redirect_uris": ["https://a.example.test/cb"]})
+    assert core.oauth.pending(request_id) is not None
+    # And one address cannot send endless requests.
+    answers = [_authorize(client).status_code for _ in range(40)]
+    assert 429 in answers
+
+
+def test_revoking_ends_the_assignment_too(core: Core, client: TestClient) -> None:
+    got = _connected(core, client)
+    client.post("/oauth/revoke", data={"token": got["refresh_token"]}, headers=FORM)
+    _signed_in(client, got["admin"])
+    roles = client.get("/api/core/estate/roles").json()
+    assert all(a["ended_at"] for a in roles[0]["assignments"])
+
+
+def test_a_failed_metadata_fetch_is_not_retried_at_once(core: Core) -> None:
+    calls: list[str] = []
+
+    def failing(url: str) -> bytes:
+        calls.append(url)
+        raise OSError("down")
+
+    probe = oauth.OAuth(core.store, core.identities, failing)
+    assert probe.client("https://down.example.test/c.json") is None
+    assert probe.client("https://down.example.test/c.json") is None
+    assert len(calls) == 1
+
+
+def test_addresses_that_lead_inside_are_not_public() -> None:
+    assert not oauth._public("10.0.0.5")
+    assert not oauth._public("::ffff:127.0.0.1")
+    assert not oauth._public("64:ff9b::a00:5")
+    assert not oauth._public("2002:a00:5::1")
+    assert oauth._public("2606:4700::1111")
+
+
+def test_a_metadata_document_is_only_fetched_from_a_public_address(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def private(*_: object, **__: object) -> list[Any]:
+        return [(None, None, None, "", ("10.0.0.5", 443))]
+
+    monkeypatch.setattr("mvd.core.oauth.socket.getaddrinfo", private)
+    with pytest.raises(OAuthError):
+        oauth.fetch_metadata("https://client.example.test/c.json")
+    with pytest.raises(OAuthError):
+        oauth.fetch_metadata("https://client.example.test:8443/c.json")
+    with pytest.raises(OAuthError):
+        oauth.fetch_metadata("http://client.example.test/c.json")
+
+
+def test_a_grant_is_bound_to_the_address_it_was_made_for(tmp_path: Path) -> None:
+    other = "https://other.example.test"
+    built = build_core(tmp_path / "multi", origins=[MVD, other], oauth_fetch=fake_fetch)
+
+    def mcp_at(client: TestClient, host: str, token: str) -> int:
+        return client.post(
+            "/mcp",
+            json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+            headers={**MCP_HEADERS, "Authorization": f"Bearer {token}", "Host": host},
+        ).status_code
+
+    try:
+        with TestClient(create_app(built), base_url=MVD, follow_redirects=False) as here:
+            got = _connected(built, here)
+            assert mcp_at(here, "other.example.test", got["access_token"]) == 401
+            assert mcp_at(here, "unknown.example.test", got["access_token"]) == 401
+            refused = here.post(
+                "/oauth/token",
+                data={
+                    "client_id": DOC_URL,
+                    "grant_type": "refresh_token",
+                    "refresh_token": got["refresh_token"],
+                },
+                headers={**FORM, "Host": "other.example.test"},
+            )
+            assert refused.status_code == 400
+            assert mcp_at(here, "mvd.example.test", got["access_token"]) == 200
+    finally:
+        built.store.close()
