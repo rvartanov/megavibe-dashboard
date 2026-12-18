@@ -66,8 +66,10 @@ and grants that reach exactly what it reached in the Secrets Service:
 - an agent token reads (`security.secret.read`, `security.folder.read`) and writes
   (`security.secret.write`) on its folders, or on every folder;
 - writing also allows a new subfolder (`security.folder.create`) inside a folder it
-  writes; a token that writes everywhere gets that inside each existing top-level folder,
-  because only an admin token makes a top-level folder;
+  writes; a token that writes everywhere gets that inside each top-level folder that exists
+  at the import, because only an admin token makes a top-level folder (inside a later
+  top-level folder it needs a new grant; the compatibility API checks the Secrets Service
+  rule itself: write on the parent folder);
 - a policy token gets a grant at each place its default or a rule gives a right, leaving
   out (`excluded`) every deeper place where a rule takes that right away, also below a
   rule that keeps it, so the most specific rule still wins;
@@ -76,6 +78,7 @@ and grants that reach exactly what it reached in the Secrets Service:
 
 The grants are made by the domain's own principal `vault`, which holds every security
 action and has no token; the import makes it and refuses when the name `vault` is taken.
+A policy that would need more than 50 exceptions in one grant is refused (split it first).
 A row whose seal does not check, a name already in use or a
 second run stops the import before anything is written. The table `vault_token` keeps the
 Secrets Service id, kind and issuer of each imported token for the compatibility API and

@@ -27,6 +27,7 @@ from datetime import UTC, datetime
 
 from mvd.core.context import Core
 from mvd.core.identity import Kind, Principal
+from mvd.core.permissions import MAX_EXCLUDED
 from mvd.core.storage import Migration, Schema
 from mvd.security import actions
 from mvd.security.actions import folder_scope
@@ -222,6 +223,12 @@ def run_import(core: Core, vault: Vault, *, apply: bool = False) -> Report:
     rows = vault.token_rows()
     tops = tuple(f for f in vault.folders() if "/" not in f)
     plans = [plan_for(row, tops) for row in rows]
+    if any(len(g.excluded) > MAX_EXCLUDED for p in plans for g in p.grants):
+        # Core keeps a grant's exceptions short; such a policy must be split by hand first.
+        raise ImportError_(
+            f"a policy token denies more than {MAX_EXCLUDED} folders below one rule;"
+            " split it into narrower tokens in the Secrets Service first"
+        )
     report = Report(applied=apply)
     now = datetime.now(UTC).timestamp()
     for p in plans:

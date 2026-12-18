@@ -186,6 +186,26 @@ def test_an_existing_vault_name_is_never_reused(core: Core, vault: Vault) -> Non
         assert conn.execute("SELECT COUNT(*) FROM vault_token").fetchone()[0] == 0
 
 
+def test_a_policy_core_cannot_hold_is_refused_in_the_dry_run(
+    core: Core, vault: Vault, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mvd.security import importer
+
+    rules = tuple((f"f{i}", "none") for i in range(51))
+    real = importer.plan_for
+
+    def wide(row: object, tops: tuple[str, ...] = ()) -> importer.TokenPlan:
+        plan = real(row, tops)  # type: ignore[arg-type]
+        if plan.row.kind == "policy":
+            plan.grants = importer.policy_grants("read", rules, tops)
+        return plan
+
+    monkeypatch.setattr(importer, "plan_for", wide)
+    with pytest.raises(ImportError_, match="more than 50"):
+        run_import(core, vault)
+    assert core.identities.by_name("vault") is None
+
+
 def test_a_tampered_row_stops_the_import(core: Core, vault: Vault) -> None:
     with sqlite3.connect(vault.path) as conn:
         conn.execute("UPDATE tokens SET access = 'read_write' WHERE access = 'read'")
