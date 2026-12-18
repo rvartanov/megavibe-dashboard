@@ -25,7 +25,7 @@ folder path is percent-encoded (`My keys` is `vault:My%20keys`).
 | --- | --- | --- |
 | `security.overview.read` | read | see the security page |
 | `security.folder.read` | read | see folder and item names, and search them |
-| `security.folder.create` | write | create a folder |
+| `security.folder.create` | write | create a folder inside the scope (checked on the parent folder; a top-level folder needs it on every folder) |
 | `security.secret.read` | risky | read a value |
 | `security.secret.write` | risky | store or change a value |
 | `security.token.manage` | risky | issue and revoke vault tokens (compatibility API, later) |
@@ -54,3 +54,32 @@ the last five minutes to read or change a value (otherwise 403: confirm again); 
 from a token or a sign-in link does not count. They see at
 most 12 values a minute. Reads and writes of values are audited with the folder, never the
 value.
+
+## Importing Secrets Service tokens
+
+`mvd security import --data DIR` reads the token rows of the vault in `MVD_VAULT_DIR` (with
+its key) and shows, as counts only, what it would import. With `--apply` it writes the
+import in one transaction; it runs once. Each token becomes an agent principal
+`vault-<first 8 characters of its id>` with its bearer digest, label, expiry and revocation,
+and grants that reach exactly what it reached in the Secrets Service:
+
+- an agent token reads (`security.secret.read`, `security.folder.read`) and writes
+  (`security.secret.write`) on its folders, or on every folder;
+- writing also allows a new subfolder (`security.folder.create`, checked on the parent)
+  inside a folder it writes, never the folder itself; a token that writes everywhere gets that inside each top-level folder that exists
+  at the import, because only an admin token makes a top-level folder (inside a later
+  top-level folder it needs a new grant; the compatibility API checks the Secrets Service
+  rule itself: write on the parent folder);
+- a policy token gets a grant at each place its default or a rule gives a right, leaving
+  out (`excluded`) every deeper place where a rule takes that right away, also below a
+  rule that keeps it, so the most specific rule still wins;
+- an admin token gets `security.folder.read`, `security.folder.create` and
+  `security.token.manage`, never a value.
+
+The grants are made by the domain's own principal `vault`, which holds every security
+action and has no token; the import makes it and refuses when the name `vault` is taken.
+A policy that would need more than 50 exceptions in one grant is refused (split it first).
+A row whose seal does not check, a name already in use or a
+second run stops the import before anything is written. The table `vault_token` keeps the
+Secrets Service id, kind and issuer of each imported token for the compatibility API and
+the rollback.

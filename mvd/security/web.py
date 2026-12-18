@@ -148,7 +148,11 @@ def router(core: Core, settings: Settings | None = None) -> APIRouter:
 
     @api.post("/folders", status_code=201)
     def create_folder(body: NewFolder, who: CallerDep) -> dict[str, Any]:
-        scope = _scope(body.name)
+        # As in the Secrets Service, a folder is made inside one you hold: the check is on
+        # the parent folder, and a top-level folder needs the right on every folder.
+        _scope(body.name)
+        parent, _, _ = body.name.rpartition("/")
+        scope = _scope(parent) if parent else None
         with _errors():
             perform(
                 core,

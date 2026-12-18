@@ -3,9 +3,9 @@
 The vault (``vault``) reads and writes the Secrets Service file format, so the service can
 move in without re-encryption (``docs/migration/secrets-service.md``). The API under
 ``/api/security`` lists folders and item names, reads and writes values and searches names;
-every route goes through core permissions with a ``vault:<folder>`` scope. The import of
-Secrets Service tokens, the compatibility API and the vault page arrive in their own
-changes. See ``docs/domains/security.md``.
+every route goes through core permissions with a ``vault:<folder>`` scope. ``mvd security import``
+turns Secrets Service tokens into principals with the same reach (``importer``). The
+compatibility API and the vault page arrive in their own changes. See ``docs/domains/security.md``.
 """
 
 from __future__ import annotations
@@ -16,6 +16,7 @@ from mvd.core.context import Core
 from mvd.core.domain import Domain, Health, NavItem, Status
 from mvd.security import web
 from mvd.security.actions import ACTIONS, OVERVIEW_READ, ROLES
+from mvd.security.importer import SCHEMA
 from mvd.security.service import NotConfigured, Service, Settings
 from mvd.security.vault import VaultError
 
@@ -46,6 +47,7 @@ def domain(settings: Settings | None = None) -> Domain:
         nav=(NavItem("/security", "domain.security", "shield", OVERVIEW_READ),),
         router=router,
         health=health,
+        schemas=(SCHEMA,),
         order=40,
     )
 
