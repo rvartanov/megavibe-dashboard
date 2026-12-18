@@ -156,6 +156,25 @@ def test_folders(client: TestClient, vault_dir: Path) -> None:
     assert (again.status_code, again.json()) == (400, {"error": "invalid_request"})
 
 
+def test_a_native_token_needs_folder_creation_on_the_parent(core: Core, client: TestClient) -> None:
+    from mvd.core.identity import Kind
+
+    who = core.identities.add("native-writer", Kind.AGENT)
+    boss = core.identities.add("native-boss", Kind.PERSON)
+    core.permissions.grant(
+        who, by=boss, pattern="security.secret.write", scope="vault:infra", bootstrap=True
+    )
+    token = core.identities.issue_token(who.id, "t")[1]
+    headers = {"Authorization": f"Bearer {token}"}
+    refused = client.post("/api/v1/folders/create", json={"name": "infra/n"}, headers=headers)
+    assert refused.json() == {"error": "denied"}
+    core.permissions.grant(
+        who, by=boss, pattern="security.folder.create", scope="vault:infra", bootstrap=True
+    )
+    made = client.post("/api/v1/folders/create", json={"name": "infra/n"}, headers=headers)
+    assert made.status_code == 201
+
+
 def test_token_management_waits_for_its_own_change(client: TestClient) -> None:
     answer = call(client, "tokens/list", {"x": 1}, "admin")
     assert (answer.status_code, answer.json()) == (503, {"error": "unavailable"})

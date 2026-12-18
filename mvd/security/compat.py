@@ -111,6 +111,14 @@ def compat_app(core: Core, listen: str, settings: Settings | None = None) -> Fas
             # The old API has no approvals or proposals: what is not allowed now is denied.
             raise _Denied from None
 
+    def imported(who: Principal) -> bool:
+        """Whether this principal is a Secrets Service token brought in by the import."""
+        with core.store.reading() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM vault_token WHERE principal = ?", (who.id,)
+            ).fetchone()
+        return row is not None
+
     def gate(request: Request) -> bool:
         client = request.client.host if request.client else ""
         hosts = request.headers.getlist("host")
@@ -231,12 +239,15 @@ def compat_app(core: Core, listen: str, settings: Settings | None = None) -> Fas
             raise _Denied
         vault = service().vault()
         parent, _, _ = name.rpartition("/")
-        # An admin token holds folder creation everywhere; an agent token's right is to
-        # write the parent, so that is the action checked (and audited) for it.
+        # An admin token holds folder creation everywhere. A Secrets Service agent token's
+        # right was to write the parent, so that is checked (and audited) for the tokens the
+        # import brought in; any other MVD token needs folder creation on the parent, as in
+        # the /api/security routes.
         if allowed(who, actions.TOKEN_MANAGE, None):
             action, target = actions.FOLDER_CREATE, folder_scope(parent) if parent else None
         elif parent and parent in vault.folders():
-            action, target = actions.SECRET_WRITE, folder_scope(parent)
+            target = folder_scope(parent)
+            action = actions.SECRET_WRITE if imported(who) else actions.FOLDER_CREATE
         else:
             raise _Denied
         try:

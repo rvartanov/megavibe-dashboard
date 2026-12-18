@@ -93,5 +93,6 @@ headers and no `Origin`, and reads bodies as strictly as before. `get`, `put`, `
 `folders/list` and `folders/create` give the same answers and errors as the Secrets Service;
 each request runs as the principal the token became, through core permissions, and value
 reads and writes are audited. An agent token makes a subfolder where it may write the parent;
-an admin token makes any folder. Token management (`tokens/list|create|revoke`) answers
+an admin token makes any folder; any other MVD token needs `security.folder.create` on the
+parent, as in `/api/security`. Token management (`tokens/list|create|revoke`) answers
 `503 unavailable` until it arrives together with the rollback write-back.
