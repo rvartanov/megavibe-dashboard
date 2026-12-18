@@ -902,3 +902,85 @@ def test_when_the_switch_off_cannot_be_confirmed_changes_are_paused(tmp_path: Pa
         assert service.status()["last_apply"]["frozen"] is True
     finally:
         core.store.close()
+
+
+def test_an_apply_in_approve_mode_waits_even_when_publishing_is_free(world: World) -> None:
+    w = world
+    admin = w.core.identities.add("admin-m", Kind.PERSON)
+    w.core.permissions.grant(admin, by=admin, bootstrap=True, role="admin")
+    w.core.permissions.grant(admin, by=admin, bootstrap=True, pattern="system.route.publish")
+    agent = w.core.identities.add("agent-m", Kind.AGENT)
+    w.core.permissions.grant(agent, by=admin, role="system-viewer")
+    w.core.permissions.grant(agent, by=admin, pattern="system.route.preview")
+    w.core.permissions.grant(agent, by=admin, pattern="system.route.apply", mode="approve")
+    w.core.permissions.grant(agent, by=admin, pattern="system.route.publish")
+    auth = {"Authorization": f"Bearer {w.core.identities.issue_token(agent.id, 't')[1]}"}
+    asked = apply(w, auth, {"action": "save_route", "route": funnel()}, ack=True)
+    assert asked.status_code == 202
+    assert w.runtime.loaded == []
+    assert w.edge.entries == {}
+
+
+def _agent(w: World, **modes: str) -> tuple[dict[str, str], dict[str, str]]:
+    """An agent with apply and publish in the given modes, and a deciding person."""
+    admin = w.core.identities.add("admin-m", Kind.PERSON)
+    w.core.permissions.grant(admin, by=admin, bootstrap=True, role="admin")
+    w.core.permissions.grant(admin, by=admin, bootstrap=True, pattern="system.route.publish")
+    agent = w.core.identities.add("agent-m", Kind.AGENT)
+    w.core.permissions.grant(agent, by=admin, role="system-viewer")
+    w.core.permissions.grant(agent, by=admin, pattern="system.route.preview")
+    for action, mode in (("apply", modes["apply"]), ("publish", modes["publish"])):
+        w.core.permissions.grant(agent, by=admin, pattern=f"system.route.{action}", mode=mode)
+    token = w.core.identities.issue_token(agent.id, "t")[1]
+    return {"Authorization": f"Bearer {token}"}, {
+        "token": w.core.identities.issue_token(admin.id, "t")[1]
+    }
+
+
+def _approve(w: World, admin: dict[str, str], approval: str) -> None:
+    browser = TestClient(w.client.app, base_url="https://testserver")
+    origin = {"Origin": "https://testserver"}
+    assert browser.post("/api/core/session", json=admin, headers=origin).status_code == 200
+    decided = browser.post(
+        f"/api/core/approvals/{approval}/decision", json={"approve": True}, headers=origin
+    )
+    assert decided.status_code == 200, decided.text
+
+
+def _resend(w: World, auth: dict[str, str], approval: str) -> Any:
+    body = {
+        "revision": revision(w, auth),
+        "action": "save_route",
+        "route": funnel(),
+        "acknowledge_public": True,
+    }
+    return w.client.post(
+        "/api/system/routes/apply", json=body, headers={**auth, "MVD-Approval": approval}
+    )
+
+
+def test_one_approval_covers_a_public_apply_with_both_actions_in_approve(world: World) -> None:
+    w = world
+    auth, admin = _agent(w, apply="approve", publish="approve")
+    body = {
+        "revision": revision(w, auth),
+        "action": "save_route",
+        "route": funnel(),
+        "acknowledge_public": True,
+    }
+    asked = w.client.post("/api/system/routes/apply", json=body, headers=auth)
+    assert asked.status_code == 202
+    _approve(w, admin, asked.json()["detail"]["approval"])
+    done = _resend(w, auth, asked.json()["detail"]["approval"])
+    assert done.status_code == 200, done.text
+    assert w.edge.entries == {8443: "funnel"}
+
+
+def test_a_report_on_a_public_apply_names_the_change_once(world: World) -> None:
+    w = world
+    auth, _ = _agent(w, apply="report", publish="free")
+    done = apply(w, auth, {"action": "save_route", "route": funnel()}, ack=True)
+    assert done.status_code == 200
+    reports = w.core.approvals.reports()
+    assert len(reports) == 1
+    assert "revision=0 authorized" in str(reports[0]["target"])

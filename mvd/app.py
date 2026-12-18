@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
 
@@ -18,6 +19,7 @@ from mvd import __version__, ai, communication, concierge, docs, monitoring, sec
 from mvd.core import audit, identity, passkeys, permissions, sessions
 from mvd.core import web as core_web
 from mvd.core.actions import ActionRegistry
+from mvd.core.approvals import Approvals, RequestContext, request_digest, serving
 from mvd.core.audit import AuditChain
 from mvd.core.context import Core
 from mvd.core.domain import Domain, Health, Status
@@ -113,6 +115,7 @@ def build_core(
         sessions=web_sessions,
         passkeys=Passkeys(store, identities, web_sessions),
         roles=Roles(store, identities, perms),
+        approvals=Approvals(store, perms),
         domains=tuple(domains),
         origins=allowed,
     )
@@ -180,9 +183,41 @@ def load_monitoring_registry(path: Path) -> monitoring.Registry:
     return monitoring.load_registry(path)
 
 
+APPROVABLE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+APPROVAL_BODY_LIMIT = 64 * 1024
+APPROVAL_HEADER = "MVD-Approval"
+APPROVAL_ID = re.compile(r"ap_[0-9a-f]{24}")
+
+
 def create_app(core: Core) -> FastAPI:
     app = FastAPI(title="MegaVibe Dashboard", version=__version__, docs_url=None, redoc_url=None)
     app.state.core = core
+
+    @app.middleware("http")
+    async def request_context(
+        request: Request, call_next: Callable[[Request], Awaitable[Response]]
+    ) -> Response:
+        # Changes through the API carry a digest of the exact request, so an action in
+        # mode ``approve`` can be bound to it (ADR 0003 decision 7).
+        context = None
+        if request.method in APPROVABLE_METHODS and request.url.path.startswith("/api/"):
+            length = request.headers.get("content-length")
+            no_body = length is None and "transfer-encoding" not in request.headers
+            if no_body or (
+                length is not None and length.isdigit() and int(length) <= APPROVAL_BODY_LIMIT
+            ):
+                # Only a declared, bounded body is read here; a streamed one gets no context.
+                body = b"" if no_body else await request.body()
+                query = request.url.query
+                approval = request.headers.get(APPROVAL_HEADER)
+                context = RequestContext(
+                    request_digest(request.method, request.url.path, query, body),
+                    f"{request.method} {request.url.path}{'?' + query if query else ''}",
+                    approval if approval and APPROVAL_ID.fullmatch(approval) else None,
+                    body=body,
+                )
+        with serving(context):
+            return await call_next(request)
 
     @app.middleware("http")
     async def security_headers(

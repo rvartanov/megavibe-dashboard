@@ -14,6 +14,19 @@ async function json(url, options = {}) {
   const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
   const response = await fetch(url, { ...options, headers });
   if (response.status === 401 && !options.keepOn401) throw Object.assign(new Error("signin"), { signin: true });
+  if (response.status === 202) {
+    // Accepted but not done: the change waits for a person's approval. Never treat it as
+    // success, so pages keep their input and say that it waits.
+    const body = await response.json().catch(() => null);
+    if (body?.detail?.status === "approval_required") {
+      throw Object.assign(new Error("approval_required"), {
+        status: 202,
+        approval: body.detail.approval,
+        detail: { code: "approval_required", approval: body.detail.approval },
+      });
+    }
+    return body;
+  }
   if (!response.ok) {
     // A domain may answer with {detail: {code, ...}}; keep it so the page can say why.
     const body = await response.json().catch(() => null);

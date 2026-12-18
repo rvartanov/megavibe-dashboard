@@ -24,12 +24,13 @@ from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Annotated, Any, TypeVar
+from typing import Annotated, Any, NoReturn, TypeVar
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
 
 from mvd.core.actions import Action, Risk
+from mvd.core.approvals import ApprovalError, ApprovalRequired
 from mvd.core.context import Core, Forbidden
 from mvd.core.domain import Domain
 from mvd.core.identity import (
@@ -50,7 +51,7 @@ from mvd.core.passkeys import (
     RelyingParty,
     normalize_origin,
 )
-from mvd.core.permissions import Grant, GrantError, valid_scope
+from mvd.core.permissions import Grant, GrantError, Mode, strictest, valid_scope
 from mvd.core.sessions import COOKIE, FRESH_MINUTES, SessionError
 
 BINDING_COOKIE = "__Secure-mvd_passkey_binding"
@@ -311,14 +312,49 @@ def perform(
     scope: str | None = None,
     detail: str = "",
     outcome_detail: Callable[[T], str] | None = None,
+    at_least: Mode = Mode.FREE,
 ) -> T:
     """:meth:`Core.perform` with a refusal turned into HTTP 403."""
     try:
         return core.perform(
-            who, action, run, scope=scope, detail=detail, outcome_detail=outcome_detail
+            who,
+            action,
+            run,
+            scope=scope,
+            detail=detail,
+            outcome_detail=outcome_detail,
+            at_least=at_least,
         )
     except Forbidden:
         raise HTTPException(status.HTTP_403_FORBIDDEN, f"not allowed: {action}") from None
+    except ApprovalRequired as exc:
+        if exc.approval is None:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, f"{action} needs an approval this request cannot carry"
+            ) from None
+        # Accepted, not done: the same request runs once a person approves it.
+        raise HTTPException(
+            status.HTTP_202_ACCEPTED,
+            {"status": "approval_required", "approval": exc.approval, "action": action},
+        ) from None
+
+
+def require(
+    core: Core,
+    who: Principal,
+    action: str,
+    scope: str | None = None,
+    *,
+    at_least: Mode = Mode.FREE,
+    detail: str = "authorized",
+) -> None:
+    """Before a route changes anything in several steps (or under another action name):
+    refuse when ``action`` is not allowed, and apply the stricter of its mode and
+    ``at_least`` (file or use the approval, queue the report) as one audited step.
+    Nothing is recorded in mode ``free``."""
+    mode = core.permissions.mode(who, action, scope)
+    if mode is None or strictest([mode, at_least]) is not Mode.FREE:
+        perform(core, who, action, lambda: None, scope=scope, detail=detail, at_least=at_least)
 
 
 def bad_request(exc: Exception) -> HTTPException:
@@ -332,9 +368,9 @@ ACTIONS = (
     Action("core.principal.manage", Risk.WRITE, "action.core.principal.manage"),
     Action("core.token.issue", Risk.RISKY, "action.core.token.issue"),
     Action("core.token.revoke", Risk.WRITE, "action.core.token.revoke"),
-    Action("core.grant.manage", Risk.RISKY, "action.core.grant.manage"),
+    Action("core.grant.manage", Risk.RISKY, "action.core.grant.manage", person_decides=True),
     Action("core.role.read", Risk.READ, "action.core.role.read"),
-    Action("core.role.manage", Risk.RISKY, "action.core.role.manage"),
+    Action("core.role.manage", Risk.RISKY, "action.core.role.manage", person_decides=True),
     Action("core.audit.read", Risk.READ, "action.core.audit.read"),
     # Sign-in, a person's own passkeys and sign-in links are audited directly: they are
     # the authentication itself or a person's own credentials, so no grant stands in front.
@@ -342,6 +378,9 @@ ACTIONS = (
     Action("core.session.link", Risk.WRITE, "action.core.session.link"),
     Action("core.passkey.add", Risk.WRITE, "action.core.passkey.add"),
     Action("core.passkey.remove", Risk.WRITE, "action.core.passkey.remove"),
+    # A person's decision on an approval request is audited directly: the decider must
+    # hold the requested action themselves, which is the check that matters.
+    Action("core.approval.decide", Risk.WRITE, "action.core.approval.decide"),
 )
 # The risky actions are never covered by a wildcard; the first administrator
 # gets them by name (``mvd init``).
@@ -386,6 +425,16 @@ class NewGrant(BaseModel):
     role: str | None = None
     pattern: str | None = None
     scope: str | None = None
+    mode: Mode = Mode.FREE
+
+
+class GrantMode(BaseModel):
+    mode: Mode
+
+
+class Decision(BaseModel):
+    approve: bool
+    reason: str = Field(default="", max_length=500)
 
 
 def _principal_json(p: Principal) -> dict[str, Any]:
@@ -744,6 +793,7 @@ def router(core: Core) -> APIRouter:
                     role=body.role,
                     pattern=body.pattern,
                     scope=body.scope,
+                    mode=body.mode,
                 )
             except GrantError as exc:
                 raise bad_request(exc) from None
@@ -754,18 +804,93 @@ def router(core: Core) -> APIRouter:
             "core.grant.manage",
             run,
             scope=f"principal:{principal_id}",
-            detail=f"role={body.role} pattern={body.pattern} scope={body.scope}",
+            detail=f"role={body.role} pattern={body.pattern} scope={body.scope} mode={body.mode}",
             outcome_detail=lambda g: f"grant={g.id}",
         )
         return grant.__dict__
 
+    def no_such_grant(who: Principal) -> NoReturn:
+        # Only someone who may manage grants learns whether an id exists.
+        if not core.permissions.allowed(who, "core.grant.manage"):
+            perform(core, who, "core.grant.manage", lambda: None)
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "no such grant")
+
+    @api.put("/grants/{grant_id}/mode")
+    def set_grant_mode(grant_id: str, body: GrantMode, who: CallerDep) -> dict[str, Any]:
+        def run() -> bool:
+            try:
+                return core.permissions.set_mode(grant_id, body.mode, by=who)
+            except GrantError as exc:
+                raise bad_request(exc) from None
+
+        affected = core.permissions.affected(grant_id)
+        if affected is None:
+            no_such_grant(who)
+        # The scope names whose grant changes, so its holder never approves it.
+        changed = perform(
+            core,
+            who,
+            "core.grant.manage",
+            run,
+            scope=affected,
+            detail=f"grant={grant_id} mode={body.mode}",
+        )
+        if not changed:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "no such grant")
+        return {"id": grant_id, "mode": body.mode}
+
+    @api.get("/approvals")
+    def approvals(who: CallerDep) -> dict[str, list[dict[str, Any]]]:
+        """Open requests the caller may decide on, and the caller's own requests."""
+        return {
+            "to_decide": [a.__dict__ for a in core.approvals.pending_for(who)],
+            "mine": [a.__dict__ for a in core.approvals.requested_by(who)],
+        }
+
+    @api.post("/approvals/{approval_id}/decision")
+    def decide(approval_id: str, body: Decision, who: BrowserDep) -> dict[str, Any]:
+        """A person decides in a fresh signed-in browser session, never with a bearer token."""
+        try:
+            with core.store.atomic():
+                decided = core.approvals.decide(
+                    approval_id, who, approve=body.approve, reason=body.reason
+                )
+                core.audit.append(
+                    who.actor,
+                    "core.approval.decide",
+                    f"approval={approval_id} {decided.action} {decided.scope or ''}".strip(),
+                    decided.status,
+                )
+        except ApprovalError as exc:
+            core.audit.append(
+                who.actor, "core.approval.decide", f"approval={approval_id}", "denied"
+            )
+            raise bad_request(exc) from None
+        return decided.__dict__
+
+    @api.get("/reports")
+    def reports(who: CallerDep, limit: int = 100) -> list[dict[str, object]]:
+        return perform(
+            core, who, "core.audit.read", lambda: core.approvals.reports(max(1, min(limit, 500)))
+        )
+
     @api.delete("/grants/{grant_id}")
     def revoke_grant(grant_id: str, who: CallerDep) -> dict[str, bool]:
+        def revoke_checked(grant_id: str) -> bool:
+            try:
+                return core.permissions.revoke(grant_id, by=who)
+            except GrantError as exc:
+                raise bad_request(exc) from None
+
+        affected = core.permissions.affected(grant_id)
+        if affected is None:
+            no_such_grant(who)
         removed = perform(
             core,
             who,
             "core.grant.manage",
-            lambda: core.permissions.revoke(grant_id),
+            lambda: revoke_checked(grant_id),
+            scope=affected,
             detail=f"revoke={grant_id}",
         )
         return {"revoked": removed}

@@ -21,6 +21,12 @@ Roles and groups (ADR 0003) get grants too. Acting as itself, a principal has
 its own grants plus those of its groups and their umbrella groups; acting as a
 role (a token bound to an assignment), it has only that role's grants. Rights
 held through an assignment are used, never granted onward.
+
+Every grant has a **mode** (ADR 0003 decision 6) that applies to the ``write`` and
+``risky`` actions it covers: ``free`` (allowed and audited), ``report`` (allowed,
+audited and queued for the maintainer) or ``approve`` (each use waits for a person's
+approval, see ``approvals``). When several grants cover an action, the strictest mode
+wins. An action marked ``person_decides`` needs approval when an agent or a role does it.
 """
 
 from __future__ import annotations
@@ -28,10 +34,11 @@ from __future__ import annotations
 import re
 import secrets
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from enum import StrEnum
 
 from mvd.core.actions import ActionRegistry, Risk, UnknownActionError, pattern_matches
-from mvd.core.identity import Principal, live_assignment, principal_groups
+from mvd.core.identity import Kind, Principal, live_assignment, principal_groups
 from mvd.core.storage import Migration, Schema, Store, utc_now
 
 # Patterns beyond exact names and "prefix.*": every action, and every read action.
@@ -80,8 +87,62 @@ SCHEMA = Schema(
                 "CREATE INDEX holder_grant_by_group ON holder_grant (grp)",
             ),
         ),
+        Migration(
+            3,
+            "modes, approvals and reports",
+            (
+                "ALTER TABLE grant_entry ADD COLUMN mode TEXT NOT NULL DEFAULT 'free'"
+                " CHECK (mode IN ('free', 'report', 'approve'))",
+                "ALTER TABLE holder_grant ADD COLUMN mode TEXT NOT NULL DEFAULT 'free'"
+                " CHECK (mode IN ('free', 'report', 'approve'))",
+                # One approval covers one exact request (ADR 0003 decision 7).
+                """CREATE TABLE approval (
+                    id          TEXT PRIMARY KEY,
+                    principal   TEXT NOT NULL REFERENCES principal(id),
+                    assignment  TEXT REFERENCES assignment(id),
+                    actor       TEXT NOT NULL,
+                    action      TEXT NOT NULL,
+                    scope       TEXT,
+                    digest      TEXT NOT NULL,
+                    summary     TEXT NOT NULL,
+                    status      TEXT NOT NULL DEFAULT 'pending'
+                                CHECK (status IN ('pending', 'approved', 'rejected', 'used')),
+                    created_at  TEXT NOT NULL,
+                    expires_at  TEXT NOT NULL,
+                    decided_by  TEXT,
+                    decider     TEXT REFERENCES principal(id),
+                    decided_at  TEXT,
+                    reason      TEXT,
+                    used_at     TEXT
+                ) STRICT""",
+                "CREATE INDEX approval_by_status ON approval (status)",
+                "CREATE INDEX approval_by_principal ON approval (principal)",
+                # Actions done under mode ``report``, for the maintainer to read.
+                """CREATE TABLE report_entry (
+                    id      INTEGER PRIMARY KEY,
+                    at      TEXT NOT NULL,
+                    actor   TEXT NOT NULL,
+                    action  TEXT NOT NULL,
+                    target  TEXT NOT NULL,
+                    seen_at TEXT
+                ) STRICT""",
+            ),
+        ),
     ),
 )
+
+
+class Mode(StrEnum):
+    FREE = "free"
+    REPORT = "report"
+    APPROVE = "approve"
+
+
+_STRICTNESS = {Mode.FREE: 0, Mode.REPORT: 1, Mode.APPROVE: 2}
+
+
+def strictest(modes: Iterable[Mode]) -> Mode:
+    return max(modes, key=_STRICTNESS.__getitem__, default=Mode.FREE)
 
 
 @dataclass(frozen=True)
@@ -100,6 +161,7 @@ class Grant:
     role: str | None
     pattern: str | None
     scope: str | None
+    mode: Mode = Mode.FREE
 
 
 @dataclass(frozen=True)
@@ -121,6 +183,7 @@ class HolderGrant:
     role: str | None  # a role template name, as in Grant
     pattern: str | None
     scope: str | None
+    mode: Mode = Mode.FREE
 
 
 class GrantError(ValueError):
@@ -201,21 +264,127 @@ class Permissions:
         role: str | None = None,
         pattern: str | None = None,
         scope: str | None = None,
+        mode: Mode | str = Mode.FREE,
         bootstrap: bool = False,
     ) -> Grant:
         patterns = self._check_request(role, pattern, scope)
-        if not bootstrap:
-            if by.id == principal.id:
-                raise GrantError("nobody grants rights to themselves")
-            self._check_holds(by, patterns, scope)
-        grant = Grant("g_" + secrets.token_hex(8), principal.id, role, pattern, scope)
-        with self._store.transaction() as conn:
+        chosen = Mode(mode)
+        with self._store.unit() as conn:
+            if not bootstrap:
+                if by.id == principal.id:
+                    raise GrantError("nobody grants rights to themselves")
+                self._check_holds(by, patterns, scope, chosen)
+            grant = Grant("g_" + secrets.token_hex(8), principal.id, role, pattern, scope, chosen)
             conn.execute(
-                "INSERT INTO grant_entry (id, principal, role, pattern, scope, granted_by,"
-                " granted_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (grant.id, principal.id, role, pattern, scope, by.actor, utc_now()),
+                "INSERT INTO grant_entry (id, principal, role, pattern, scope, mode, granted_by,"
+                " granted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (grant.id, principal.id, role, pattern, scope, chosen.value, by.actor, utc_now()),
             )
         return grant
+
+    def set_mode(self, grant_id: str, mode: Mode | str, *, by: Principal) -> bool:
+        """Change the mode of a grant to a principal (``g_``) or a role or group (``hg_``).
+
+        Only someone acting as themselves who holds the grant (in that mode or looser)
+        changes its mode, and never on a grant of their own, a role they fill or a group
+        they are in. An agent's change waits for a person's approval (``person_decides``).
+        """
+        mode = Mode(mode)
+        with self._store.unit() as conn:
+            found = self._changeable(grant_id, by)
+            if found is None:
+                return False
+            if not self.holds_all(by, [replace(found, mode=mode)]):
+                raise GrantError("you cannot change what you do not hold")
+            table = "holder_grant" if isinstance(found, HolderGrant) else "grant_entry"
+            conn.execute(
+                f"UPDATE {table} SET mode = ? WHERE id = ?",  # noqa: S608 (fixed table name)
+                (mode.value, grant_id),
+            )
+        return True
+
+    def revoke(self, grant_id: str, *, by: Principal | None = None) -> bool:
+        """Remove a grant to a principal (``g_``) or a role or group (``hg_``).
+
+        Removing a grant only takes rights away, except when the grant made an action
+        stricter (``report`` or ``approve``): then removing it is checked like changing
+        its mode to ``free``. ``by`` is None only for maintenance by the operator.
+        """
+        table = "holder_grant" if grant_id.startswith("hg_") else "grant_entry"
+        with self._store.unit() as conn:
+            if by is not None:
+                found = self._changeable(grant_id, by)
+                if found is None:
+                    return False
+                if found.mode is not Mode.FREE and not self.holds_all(
+                    by, [replace(found, mode=Mode.FREE)]
+                ):
+                    raise GrantError("you cannot loosen what you do not hold freely")
+            return (
+                conn.execute(
+                    f"DELETE FROM {table} WHERE id = ?",  # noqa: S608 (fixed table name)
+                    (grant_id,),
+                ).rowcount
+                > 0
+            )
+
+    def _changeable(self, grant_id: str, by: Principal) -> Grant | HolderGrant | None:
+        """The grant, when ``by`` may change it at all; None when it does not exist."""
+        if by.assignment is not None or by.restriction is not None:
+            raise GrantError("only someone acting as themselves changes a grant")
+        with self._store.reading() as conn:
+            if grant_id.startswith("hg_"):
+                row = conn.execute(
+                    "SELECT role, grp, template, pattern, scope, mode FROM holder_grant"
+                    " WHERE id = ?",
+                    (grant_id,),
+                ).fetchone()
+                if row is None:
+                    return None
+                holder = Holder("role", str(row[0])) if row[0] else Holder("group", str(row[1]))
+                if self.part_of(by, holder):
+                    raise GrantError(f"nobody changes a {holder.kind} they are part of")
+                return HolderGrant(grant_id, holder, row[2], row[3], row[4], Mode(str(row[5])))
+            row = conn.execute(
+                "SELECT principal, role, pattern, scope, mode FROM grant_entry WHERE id = ?",
+                (grant_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        if str(row[0]) == by.id and Mode(str(row[4])) is not Mode.FREE:
+            raise GrantError("nobody loosens their own grant")
+        return Grant(grant_id, str(row[0]), row[1], row[2], row[3], Mode(str(row[4])))
+
+    def affected(self, grant_id: str) -> str | None:
+        """Whose grant this is, as a scope: ``principal:<id>``, ``role:<id>`` or
+        ``group:<id>``; None when there is no such grant."""
+        with self._store.reading() as conn:
+            if grant_id.startswith("hg_"):
+                row = conn.execute(
+                    "SELECT role, grp FROM holder_grant WHERE id = ?", (grant_id,)
+                ).fetchone()
+                if row is None:
+                    return None
+                return f"role:{row[0]}" if row[0] else f"group:{row[1]}"
+            row = conn.execute(
+                "SELECT principal FROM grant_entry WHERE id = ?", (grant_id,)
+            ).fetchone()
+        return f"principal:{row[0]}" if row else None
+
+    def own_mode(self, holder: Principal, action: str, scope: str | None) -> Mode | None:
+        """The strictest mode among the holder's own grants that cover ``action`` on
+        ``scope``, or None when none does. Used for who may approve."""
+        try:
+            registered = self._actions.get(action)
+        except UnknownActionError:
+            return None
+        modes = [
+            g.mode
+            for g in self.grants(holder)
+            if _scope_covers(g.scope, scope)
+            and any(_covers(p, registered.name, registered.risk) for p in self._patterns(g))
+        ]
+        return strictest(modes) if modes else None
 
     def _check_request(
         self, role: str | None, pattern: str | None, scope: str | None
@@ -230,10 +399,36 @@ class Permissions:
             raise GrantError("invalid scope")
         return self._roles[role].patterns if role is not None else (pattern or "",)
 
-    def _check_holds(self, by: Principal, patterns: Iterable[str], scope: str | None) -> None:
+    def _check_holds(
+        self, by: Principal, patterns: Iterable[str], scope: str | None, mode: Mode
+    ) -> None:
         for p in patterns:
             if not self.holds(by, p, scope):
                 raise GrantError(f"you cannot grant what you do not hold: {p}")
+            if _STRICTNESS[mode] < _STRICTNESS[self._floor(by, p, scope)]:
+                raise GrantError(f"you cannot grant {p} in a looser mode than you hold it")
+
+    def _floor(self, holder: Principal, pattern: str, scope: str | None) -> Mode:
+        """The strictest mode among the holder's own grants that touch any action of
+        ``pattern`` on an object that overlaps ``scope``: nobody hands on a looser mode."""
+        touched = {
+            a.name
+            for a in self._actions
+            if a.risk is not Risk.READ and _covers(pattern, a.name, a.risk)
+        }
+        modes = []
+        # Group grants count too: a stricter mode that comes with a group binds the holder.
+        for grant in self.effective_grants(holder):
+            if not (_scope_covers(grant.scope, scope) or _scope_covers(scope, grant.scope)):
+                continue
+            covered = {
+                a.name
+                for a in self._actions
+                if any(_covers(q, a.name, a.risk) for q in self._patterns(grant))
+            }
+            if touched & covered:
+                modes.append(grant.mode)
+        return strictest(modes)
 
     def grant_holder(
         self,
@@ -243,6 +438,7 @@ class Permissions:
         role: str | None = None,
         pattern: str | None = None,
         scope: str | None = None,
+        mode: Mode | str = Mode.FREE,
     ) -> HolderGrant:
         """Give a role or a group a role template or an action pattern.
 
@@ -262,11 +458,12 @@ class Permissions:
                 raise GrantError(f"unknown {holder.kind}")
             if self.part_of(by, holder):
                 raise GrantError(f"nobody grants rights to a {holder.kind} they are part of")
-            self._check_holds(by, patterns, scope)
-            grant = HolderGrant("hg_" + secrets.token_hex(8), holder, role, pattern, scope)
+            chosen = Mode(mode)
+            self._check_holds(by, patterns, scope, chosen)
+            grant = HolderGrant("hg_" + secrets.token_hex(8), holder, role, pattern, scope, chosen)
             conn.execute(
-                "INSERT INTO holder_grant (id, role, grp, template, pattern, scope, granted_by,"
-                " granted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO holder_grant (id, role, grp, template, pattern, scope, mode,"
+                " granted_by, granted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     grant.id,
                     holder.id if holder.kind == "role" else None,
@@ -274,6 +471,7 @@ class Permissions:
                     role,
                     pattern,
                     scope,
+                    chosen.value,
                     by.actor,
                     utc_now(),
                 ),
@@ -288,11 +486,11 @@ class Permissions:
         column = "role" if holder.kind == "role" else "grp"
         with self._store.reading() as conn:
             rows = conn.execute(
-                f"SELECT id, template, pattern, scope FROM holder_grant WHERE {column} = ?"  # noqa: S608 (fixed column name)
+                f"SELECT id, template, pattern, scope, mode FROM holder_grant WHERE {column} = ?"  # noqa: S608 (fixed column name)
                 " ORDER BY granted_at, id",
                 (holder.id,),
             ).fetchall()
-        return [HolderGrant(str(r[0]), holder, r[1], r[2], r[3]) for r in rows]
+        return [HolderGrant(str(r[0]), holder, r[1], r[2], r[3], Mode(str(r[4]))) for r in rows]
 
     def part_of(self, principal: Principal, holder: Holder) -> bool:
         """Whether ``principal`` fills the role or is in the group (or an umbrella over it).
@@ -314,12 +512,13 @@ class Permissions:
         return row is not None
 
     def holds_all(self, holder: Principal, grants: Iterable[Grant | HolderGrant]) -> bool:
-        """Whether ``holder`` holds every one of ``grants``, pattern and scope alike."""
-        return all(self.holds(holder, p, g.scope) for g in grants for p in self._patterns(g))
-
-    def revoke(self, grant_id: str) -> bool:
-        with self._store.transaction() as conn:
-            return conn.execute("DELETE FROM grant_entry WHERE id = ?", (grant_id,)).rowcount > 0
+        """Whether ``holder`` holds every one of ``grants``, pattern, scope and mode alike."""
+        return all(
+            self.holds(holder, p, g.scope)
+            and _STRICTNESS[g.mode] >= _STRICTNESS[self._floor(holder, p, g.scope)]
+            for g in grants
+            for p in self._patterns(g)
+        )
 
     def holds(self, holder: Principal, pattern: str, scope: str | None) -> bool:
         """Whether ``holder`` may hand ``pattern`` on, for objects under ``scope``.
@@ -392,34 +591,49 @@ class Permissions:
     def grants(self, principal: Principal) -> list[Grant]:
         with self._store.reading() as conn:
             rows = conn.execute(
-                "SELECT id, principal, role, pattern, scope FROM grant_entry"
+                "SELECT id, principal, role, pattern, scope, mode FROM grant_entry"
                 " WHERE principal = ? ORDER BY granted_at, id",
                 (principal.id,),
             ).fetchall()
-        return [Grant(str(r[0]), str(r[1]), r[2], r[3], r[4]) for r in rows]
+        return [Grant(str(r[0]), str(r[1]), r[2], r[3], r[4], Mode(str(r[5]))) for r in rows]
 
     # -- the check --------------------------------------------------------
 
     def allowed(self, principal: Principal, action: str, scope: str | None = None) -> bool:
-        """Whether ``principal`` may do ``action`` on the object ``scope``."""
+        """Whether ``principal`` may do ``action`` on the object ``scope`` (in any mode)."""
+        return self.mode(principal, action, scope) is not None
+
+    def mode(self, principal: Principal, action: str, scope: str | None = None) -> Mode | None:
+        """How ``principal`` may do ``action`` on ``scope``: the strictest mode of the
+        grants that cover it, or None when no grant does. Reads are always ``free``."""
         if not principal.active:
-            return False
+            return None
         try:
             registered = self._actions.get(action)
         except UnknownActionError:
-            return False
+            return None
         limit = principal.restriction
         if limit is not None and not (
             any(_covers(p, registered.name, registered.risk) for p in limit.patterns)
             and _scope_covers(limit.scope, scope)
         ):
-            return False
-        for grant in self.effective_grants(principal):
-            if not _scope_covers(grant.scope, scope):
-                continue
-            if any(_covers(p, registered.name, registered.risk) for p in self._patterns(grant)):
-                return True
-        return False
+            return None
+        modes = [
+            grant.mode
+            for grant in self.effective_grants(principal)
+            if _scope_covers(grant.scope, scope)
+            and any(_covers(p, registered.name, registered.risk) for p in self._patterns(grant))
+        ]
+        if not modes:
+            return None
+        if registered.risk is Risk.READ:
+            return Mode.FREE
+        found = strictest(modes)
+        if registered.person_decides and (
+            principal.kind is not Kind.PERSON or principal.assignment is not None
+        ):
+            return Mode.APPROVE
+        return found
 
     def _patterns(self, grant: Grant | HolderGrant) -> tuple[str, ...]:
         if grant.pattern is not None:
