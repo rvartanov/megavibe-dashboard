@@ -871,3 +871,19 @@ def test_the_token_endpoint_never_asks_for_the_key_inside_its_transaction(
     monkeypatch.setattr(keys, "current", guarded)
     service, _, _, answer = _signed_in_flow(core, client)
     assert _refresh(client, service, answer["refresh_token"]).status_code == 200
+
+
+def test_a_non_ascii_redirect_address_is_compared_without_an_error(
+    core: Core, client: TestClient
+) -> None:
+    admin = _admin(core)
+    service = _register(client, admin, "svc")
+    who = _person(core)
+    core.permissions.grant(
+        who, by=who, bootstrap=True, pattern="core.service.use", scope="service:svc"
+    )
+    code, verifier = _code(client, service["client_id"], _passkey_session(core, who.id))
+    answer = _exchange(
+        client, service, code, verifier, redirect_uri="https://svc.example.test/café"
+    )
+    assert (answer.status_code, answer.json()["error"]) == (400, "invalid_grant")

@@ -782,7 +782,7 @@ class OIDC:
                 if (
                     _past(row[4])
                     or not hmac.compare_digest(str(row[1]), service.client_id)
-                    or not hmac.compare_digest(redirect_uri, str(row[2]))
+                    or not hmac.compare_digest(redirect_uri.encode(), str(row[2]).encode())
                     or str(row[7]) != issuer
                     or not pkce_matches(verifier, str(row[3]))
                 ):
