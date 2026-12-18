@@ -81,5 +81,5 @@ has its own login, its own passkeys and its own sign-out.
 1. `core`: OpenID Connect on the OAuth server (ID token, discovery, key set, signing keys),
    service registry, `core.service.use`, back-channel sign-out. Codex review (security).
 2. `core`: forward sign-in endpoint and the proxy recipe. Codex review.
-3. Pilot: one service on Luxor, with its emergency door and runbook.
+3. Pilot: one service on the test machine, with its emergency door and runbook.
 4. The remaining services one by one, each on the maintainer's go.
