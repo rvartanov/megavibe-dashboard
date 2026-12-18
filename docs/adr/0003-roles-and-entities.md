@@ -1,6 +1,6 @@
 # ADR 0003: Roles are separate from the AI service or person that fills them
 
-- Status: proposed, 13-12-2026; decisions 1 to 7 and 15 built in core (roles, groups, assignments, modes, approvals, proposals)
+- Status: proposed, 13-12-2026; decisions 1 to 7, 9 (b and c) and 15 built in core (roles, groups, assignments, modes, approvals, the MCP server with role tokens and secret URLs, proposals). Implementation note on decision 3: connecting a service (decision 9) makes the entity, its assignment and its credential in one step by a person in a fresh browser session; that is the one case where the person who creates an entity also assigns it, because no role or agent can do it
 - Builds on: [ADR 0001](0001-mvd-monorepo.md) decisions 4, 5 and 8 and the migration gate,
   [ADR 0002](0002-connections.md)
 - Nederlands: [0003-roles-and-entities.nl.md](0003-roles-and-entities.nl.md)

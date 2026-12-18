@@ -29,6 +29,7 @@ from mvd.core.domain import Domain, Health, Status
 from mvd.core.events import EventBus
 from mvd.core.identity import Identities
 from mvd.core.mcp import PATH as MCP_PATH
+from mvd.core.mcp import URL_PATH as MCP_URL_PATH
 from mvd.core.mcp import McpServer
 from mvd.core.passkeys import Origins, Passkeys
 from mvd.core.permissions import Permissions
@@ -275,6 +276,7 @@ def create_app(core: Core) -> FastAPI:
 
     # One MCP server for every entity (ADR 0001 decision 6); the tools come from the domains.
     app.router.routes.append(Route(MCP_PATH, mcp, methods=["GET", "POST", "DELETE"]))
+    app.router.routes.append(Route(MCP_URL_PATH, mcp, methods=["GET", "POST", "DELETE"]))
     app.add_api_route("/", ui.index, include_in_schema=False)
     app.mount("/static", StaticFiles(directory=ui.STATIC), name="static")
     return app

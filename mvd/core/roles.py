@@ -26,7 +26,15 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from mvd.core.identity import NAME, Identities, Principal, live_assignment, principal_groups
+from mvd.core.identity import (
+    NAME,
+    Identities,
+    IdentityError,
+    Kind,
+    Principal,
+    live_assignment,
+    principal_groups,
+)
 from mvd.core.permissions import Holder, Permissions
 from mvd.core.storage import Store, utc_now
 
@@ -333,6 +341,56 @@ class Roles:
             ),
         )
         return assignment
+
+    def connect(
+        self,
+        role_id: str,
+        name: str,
+        *,
+        by: Principal,
+        days: int,
+        via: str = "bearer",
+    ) -> tuple[Principal, Assignment, str]:
+        """Connect an AI service as a role (ADR 0003 decision 9): a new agent entity, its
+        assignment of the role and one credential for it, in one step.
+
+        This is the maintainer's connection flow, so the ban on assigning to one's own
+        creation does not apply: only a person acting as themselves does it (the web
+        layer also asks for a fresh browser session), never a role or an agent, so no
+        role can make itself helpers. The person must hold every grant of the role and
+        not fill it. Returns ``(entity, assignment, token)``; the token is shown once.
+        """
+        role = self.role(role_id)
+        if role is None:
+            raise RoleError("unknown role")
+        if not role.active:
+            raise RoleError("the role is disabled")
+        self._check_authority(by)
+        if by.kind is not Kind.PERSON:
+            raise RoleError("only a person connects a service to a role")
+        if self._permissions.part_of(by, role.holder):
+            raise RoleError("nobody hands out a role they fill")
+        self._check_holder(by, role.holder)
+        with self._store.unit() as conn:
+            try:
+                entity = self._identities.add(name, Kind.AGENT, created_by=by.id)
+            except IdentityError as exc:
+                raise RoleError(str(exc)) from None
+            assignment = Assignment(
+                "a_" + secrets.token_hex(8), role.id, entity.id, None, None, None
+            )
+            conn.execute(
+                "INSERT INTO assignment (id, role, principal, grp, created_by, created_at)"
+                " VALUES (?, ?, ?, NULL, ?, ?)",
+                (assignment.id, role.id, entity.id, by.actor, utc_now()),
+            )
+            try:
+                _, token = self._identities.issue_token(
+                    entity.id, f"connection {role.name}", days, assignment=assignment.id, via=via
+                )
+            except IdentityError as exc:
+                raise RoleError(str(exc)) from None
+        return entity, assignment, token
 
     def end_assignment(self, assignment_id: str, *, by: Principal) -> bool:
         """End an assignment: every token bound to it stops at its next request."""

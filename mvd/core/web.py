@@ -977,6 +977,10 @@ def router(core: Core) -> APIRouter:
         found = perform(core, who, "core.principal.read", core.permissions.roles)
         return [{"name": r.name, "label": r.label, "patterns": list(r.patterns)} for r in found]
 
+    from mvd.core import web_roles  # imports this module; only at router time
+
+    web_roles.routes(api, core)
+
     @api.get("/audit")
     def audit(who: CallerDep, limit: int = 100) -> list[dict[str, Any]]:
         entries = perform(
