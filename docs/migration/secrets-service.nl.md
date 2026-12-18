@@ -42,9 +42,10 @@ is leidend bij verschil.
   schrijft precies het SS-formaat: bij de overstap wordt niets opnieuw versleuteld.
 - **Wie wat mag staat in de kern.** Elk SS-token wordt een principal met kernrechten op
   kluisscopes (`vault:<map>`), gecontroleerd via `Core.perform`. Geen tweede rechtenpad.
-- **Nieuwe acties:** `security.secret.read` (lezen), `security.secret.write` (schrijven),
-  `security.secret.reveal` (risicovol, persoon in de browser), `security.folder.read`,
-  `security.folder.create`, `security.token.manage` (risicovol).
+- **Nieuwe acties:** `security.secret.read` (risicovol), `security.secret.write`
+  (risicovol), `security.folder.read`, `security.folder.create`, `security.token.manage`
+  (risicovol). Waarden zijn risicovol, zodat geen joker of sjabloon ze weggeeft; een persoon
+  in de browser leest ze met dezelfde actie na een verse passkey-aanmelding.
 - **De mens** meldt aan via MVD (passkey). Tonen of wijzigen vraagt een verse
   passkeybevestiging in de laatste vijf minuten; tonen blijft hooguit 12 keer per minuut.
 - **Kwantumbestendig** (regel 3f): alleen symmetrische bouwstenen in rust (AES-256-GCM,

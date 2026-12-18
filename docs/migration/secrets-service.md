@@ -47,9 +47,11 @@ only.
 - **Who may do what lives in core.** Every SS token becomes a principal with core grants on
   vault scopes (`vault:<folder>`), checked through `Core.perform` like every other action.
   There is no second permission path.
-- **New actions** (risk in brackets): `security.secret.read` (read), `security.secret.write`
-  (write), `security.secret.reveal` (risky, a person in the browser), `security.folder.read`
-  (read), `security.folder.create` (write), `security.token.manage` (risky).
+- **New actions** (risk in brackets): `security.secret.read` (risky), `security.secret.write`
+  (risky), `security.folder.read` (read), `security.folder.create` (write),
+  `security.token.manage` (risky). Values are `risky` so that no wildcard or template hands
+  them out; a person in the browser reads them under the same action after a fresh passkey
+  sign-in (see [the security domain](../domains/security.md)).
 - **Human use** moves to the MVD sign-in (passkey). Revealing or editing a value needs a fresh
   passkey confirmation (user verification) within the last five minutes, and reveals keep the
   limit of 12 a minute.

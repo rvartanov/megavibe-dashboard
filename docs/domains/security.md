@@ -1,0 +1,54 @@
+# Security
+
+The security domain holds the estate's secrets and, later, the access register and what is
+exposed. It replaces the Secrets Service; the move follows
+[the migration plan](../migration/secrets-service.md).
+
+## The vault
+
+- **Its own file and key.** The vault is one SQLite file in its own private directory
+  (`MVD_VAULT_DIR`, mode 0700, the file 0600), in the Secrets Service format (schema 3). The
+  32-byte master key comes from the file `MVD_VAULT_KEY_FILE` or, under systemd, the credential
+  `vault-master`; it is never stored next to the vault or in MVD's own database. Without
+  `MVD_VAULT_DIR` the vault is not configured and the API answers 409.
+- **Encryption.** Values and names are AES-256-GCM envelopes bound to their place; names are
+  found through HMAC-SHA256 indexes. Everything is symmetric, so quantum-ready (rule 3f).
+- **Folders.** A folder name is 1 to 128 characters without control characters; `/` makes
+  subfolders. Access to a folder covers its subfolders.
+
+## Who may do what
+
+Every route goes through core permissions with the scope `vault:<folder>`. Each part of the
+folder path is percent-encoded (`My keys` is `vault:My%20keys`).
+
+| Action | Risk | What |
+| --- | --- | --- |
+| `security.overview.read` | read | see the security page |
+| `security.folder.read` | read | see folder and item names, and search them |
+| `security.folder.create` | write | create a folder |
+| `security.secret.read` | risky | read a value |
+| `security.secret.write` | risky | store or change a value |
+| `security.token.manage` | risky | issue and revoke vault tokens (compatibility API, later) |
+
+Values are `risky`, so only a grant that names the action exactly gives them: no wildcard,
+`admin` or `viewer` template does. The role template `security-viewer` gives the overview and
+the names, never values. A grant can leave folders out with exceptions (read everything except
+`vault:private`).
+
+## API
+
+Under `/api/security`, JSON:
+
+- `GET /folders`: the folders whose names the caller may see.
+- `GET /folders/<folder>/items`: the item names in a folder.
+- `POST /folders` `{"name"}`: create a folder (201).
+- `POST /secrets/read` `{"folder","name"}`: `{"value"}`.
+- `PUT /secrets` `{"folder","name","value","create_only"?}`: `{"saved":true}`; 409 when
+  `create_only` and the item exists.
+- `GET /search?q=`: folder and item names that hold `q`, case-insensitive, in folders the
+  caller may list. Values are never searched.
+
+A program uses a bearer token. A person in the browser must have signed in with a passkey in
+the last five minutes to read or change a value (otherwise 403: confirm again), and sees at
+most 12 values a minute. Reads and writes of values are audited with the folder, never the
+value.
