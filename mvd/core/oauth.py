@@ -696,7 +696,7 @@ class OAuth:
                     or not pkce_matches(verifier, str(row[3]))
                 ):
                     pass
-                elif self._live_grant(conn, grant_id) is None:
+                elif self._live_grant(conn, grant_id, canonical_resource(issuer)) is None:
                     failure = OAuthError("invalid_grant", "the connection has ended")
                 else:
                     return self._issue(conn, grant_id)
@@ -725,7 +725,7 @@ class OAuth:
                     self._revoke_grant(conn, str(old[0]))
             elif not hmac.compare_digest(str(row[1]), client_id):
                 pass
-            elif self._live_grant(conn, str(row[0])) is None:
+            elif self._live_grant(conn, str(row[0]), canonical_resource(issuer)) is None:
                 failure = OAuthError("invalid_grant", "the connection has ended")
             else:
                 conn.execute(
@@ -769,15 +769,20 @@ class OAuth:
             (utc_now(), grant_id),
         )
 
-    def _live_grant(self, conn: sqlite3.Connection, grant_id: str) -> Principal | None:
+    def _live_grant(
+        self, conn: sqlite3.Connection, grant_id: str, resource: str
+    ) -> Principal | None:
         """The entity acting as its role through a grant, unless the grant is revoked or
-        past its end, the entity is blocked, or the assignment no longer gives the role."""
+        past its end, the entity is blocked, the assignment no longer gives the role, or the
+        grant was made for another MCP server address (its audience, RFC 8707)."""
         row = conn.execute(
-            "SELECT g.principal, g.assignment, g.expires_at, g.revoked_at FROM oauth_grant g"
-            " WHERE g.id = ?",
+            "SELECT g.principal, g.assignment, g.expires_at, g.revoked_at, g.resource"
+            " FROM oauth_grant g WHERE g.id = ?",
             (grant_id,),
         ).fetchone()
         if row is None or row[3] is not None or _past(row[2]):
+            return None
+        if not hmac.compare_digest(str(row[4]), resource):
             return None
         found = conn.execute(
             "SELECT id, name, kind, active FROM principal WHERE id = ?", (str(row[0]),)
@@ -812,8 +817,11 @@ class OAuth:
     def is_access_token(token: str) -> bool:
         return token.startswith(ACCESS_PREFIX)
 
-    def authenticate(self, token: str) -> Principal | None:
-        """The entity, acting as its role, for a live access token; None otherwise."""
+    def authenticate(self, token: str, *, issuer: str | None) -> Principal | None:
+        """The entity, acting as its role, for a live access token presented at the MCP
+        server of ``issuer``; None otherwise, and always None without an issuer."""
+        if issuer is None:
+            return None
         if not self.is_access_token(token) or len(token) > MAX_TOKEN_LENGTH:
             return None
         with self._store.reading() as conn:
@@ -823,4 +831,4 @@ class OAuth:
             ).fetchone()
             if row is None or not hmac.compare_digest(str(row[2]), digest(token)) or _past(row[1]):
                 return None
-            return self._live_grant(conn, str(row[0]))
+            return self._live_grant(conn, str(row[0]), canonical_resource(issuer))

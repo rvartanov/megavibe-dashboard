@@ -305,7 +305,11 @@ class McpServer:
             presented = token.strip()
             # An OAuth access token works only here, at the MCP server it was issued for.
             if self._core.oauth.is_access_token(presented):
-                who = self._core.oauth.authenticate(presented)
+                from mvd.core.web_oauth import issuer_of
+
+                # Its audience: only the MCP server address the grant was made for.
+                issuer = issuer_of(self._core, request)
+                who = self._core.oauth.authenticate(presented, issuer=issuer)
             else:
                 who = self._core.identities.authenticate(presented)
         if who is None:

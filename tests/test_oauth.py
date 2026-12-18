@@ -529,3 +529,34 @@ def test_a_metadata_document_is_only_fetched_from_a_public_address(
         oauth.fetch_metadata("https://client.example.test:8443/c.json")
     with pytest.raises(OAuthError):
         oauth.fetch_metadata("http://client.example.test/c.json")
+
+
+def test_a_grant_is_bound_to_the_address_it_was_made_for(tmp_path: Path) -> None:
+    other = "https://other.example.test"
+    built = build_core(tmp_path / "multi", origins=[MVD, other], oauth_fetch=fake_fetch)
+
+    def mcp_at(client: TestClient, host: str, token: str) -> int:
+        return client.post(
+            "/mcp",
+            json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+            headers={**MCP_HEADERS, "Authorization": f"Bearer {token}", "Host": host},
+        ).status_code
+
+    try:
+        with TestClient(create_app(built), base_url=MVD, follow_redirects=False) as here:
+            got = _connected(built, here)
+            assert mcp_at(here, "other.example.test", got["access_token"]) == 401
+            assert mcp_at(here, "unknown.example.test", got["access_token"]) == 401
+            refused = here.post(
+                "/oauth/token",
+                data={
+                    "client_id": DOC_URL,
+                    "grant_type": "refresh_token",
+                    "refresh_token": got["refresh_token"],
+                },
+                headers={**FORM, "Host": "other.example.test"},
+            )
+            assert refused.status_code == 400
+            assert mcp_at(here, "mvd.example.test", got["access_token"]) == 200
+    finally:
+        built.store.close()
