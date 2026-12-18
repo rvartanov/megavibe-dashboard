@@ -231,7 +231,10 @@ async function renderNav(menu) {
     manage: { id: "manage", label: "domain.group.manage", domains: rest.filter((d) => d.domain === "core").map(asDomain) },
     more: { label: "shell.more", title: "shell.more.title", icon: "ellipsis" },
   };
-  document.querySelector(".ds-domains").innerHTML = "";
+  // A fresh, empty nav element: the design system binds each nav element once, so a second
+  // start() (sign in again, or a sign-in link in an open tab) needs a new one to bind.
+  const old = document.querySelector(".ds-domains");
+  old.replaceWith(old.cloneNode(false));
   boot({ domains: model, t, icon: (name) => icons.get(name) || "" });
 }
 
