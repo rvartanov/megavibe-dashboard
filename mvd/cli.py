@@ -2,7 +2,8 @@
 
 Subcommands: ``mvd --version``, ``mvd init``, ``mvd serve`` and
 ``mvd link``, ``mvd audit verify <path>``, ``mvd monitoring validate|run|status|record`` and
-``mvd system routes|preview|apply|rollback|status|recheck|abandon``.
+``mvd system routes|preview|apply|rollback|status|recheck|abandon`` and
+``mvd security import``.
 Messages come from the i18n catalogues; the language follows ``MVD_LANG``,
 then ``LC_ALL``, ``LC_MESSAGES`` and ``LANG``.
 """
@@ -108,6 +109,7 @@ def build_parser(lang: str) -> argparse.ArgumentParser:
 
     _monitoring_parsers(commands, t)
     _system_parsers(commands, t)
+    _security_parsers(commands, t)
 
     link = commands.add_parser("link", help=t("cli.help.link"))
     link.add_argument("--data", type=Path, required=True, help=t("cli.help.data"))
@@ -115,6 +117,15 @@ def build_parser(lang: str) -> argparse.ArgumentParser:
     link.add_argument("name", help=t("cli.help.link_name"))
     link.set_defaults(func=_link)
     return parser
+
+
+def _security_parsers(commands: Any, t: Callable[[str], str]) -> None:
+    group = commands.add_parser("security", help=t("cli.help.security"))
+    sub = group.add_subparsers(dest="security_command", metavar="COMMAND")
+    imp = sub.add_parser("import", help=t("cli.help.security_import"))
+    imp.add_argument("--data", type=Path, required=True, help=t("cli.help.data"))
+    imp.add_argument("--apply", action="store_true", help=t("cli.help.security_import_apply"))
+    imp.set_defaults(func=_security_import)
 
 
 def _monitoring_parsers(commands: Any, t: Callable[[str], str]) -> None:
@@ -701,6 +712,39 @@ def _audit_verify(args: argparse.Namespace, lang: str) -> int:
         print(t(f"audit.problem.{problem.kind}", seq=problem.seq))
     print(t("cli.audit.verify.failed", problems=len(result.problems)))
     return EXIT_PROBLEMS
+
+
+def _security_import(args: argparse.Namespace, lang: str) -> int:
+    """Import the Secrets Service tokens of the configured vault (dry run unless --apply)."""
+    from mvd.app import SECURITY_ERRORS, SecurityNotConfigured, build_core, security_import
+
+    def t(key: str, **params: object) -> str:
+        return i18n.translate(key, lang, **params)
+
+    core = build_core(args.data)
+    try:
+        try:
+            report = security_import(core, apply=args.apply)
+        except SecurityNotConfigured:
+            print(t("cli.security.not_configured"), file=sys.stderr)
+            return EXIT_UNREADABLE
+        except SECURITY_ERRORS as exc:
+            print(t("cli.security.error", reason=str(exc)), file=sys.stderr)
+            return EXIT_PROBLEMS
+    finally:
+        core.store.close()
+    kinds = ", ".join(f"{kind} {count}" for kind, count in sorted(report.tokens.items()))
+    key = "cli.security.imported" if report.applied else "cli.security.dry_run"
+    print(
+        t(
+            key,
+            tokens=sum(report.tokens.values()),
+            kinds=kinds or "-",
+            live=report.live,
+            grants=report.grants,
+        )
+    )
+    return EXIT_OK
 
 
 def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None) -> int:
