@@ -2,6 +2,8 @@
 
 ## Unreleased / Niet uitgebracht
 
+- Concierge: a reply, close or decision that finishes after you went to another page no longer draws the old conversation over that page.
+- Concierge: een antwoord, afsluiting of besluit dat klaar is nadat je naar een andere pagina ging, tekent het oude gesprek niet meer over die pagina.
 - Concierge: the Concierge page `#/concierge` (ADR 0004, second step) lists your own conversations and starts new ones; the one filling the `concierge` role also sees the open threads, unread first, and the proposals waiting for a decision, with approve and reject. A conversation shows whether the Concierge has read it, takes replies and can be closed. The chat panel now writes into your latest open conversation, so a message is kept also without AI; the pointers to places stay as a hint. On phones the open panel now lies above the top and bottom bars.
 - Concierge: de Concierge-pagina `#/concierge` (ADR 0004, tweede stap) toont je eigen gesprekken en begint nieuwe; wie de rol `concierge` vervult ziet ook de open gesprekken, ongelezen eerst, en de voorstellen die op een besluit wachten, met goedkeuren en afwijzen. Een gesprek laat zien of de Concierge het gelezen heeft, neemt antwoorden aan en kan worden afgesloten. Het chatpaneel schrijft nu in je laatste open gesprek, zodat een bericht ook zonder AI bewaard blijft; de verwijzingen naar plekken blijven als hint. Op telefoons ligt het open paneel nu boven de boven- en onderbalk.
 - Security: on the Vault page a found item now works like one in its folder (Show, Change) and a found folder opens in place. The passkey confirmation and every answer (shown, refused, error) now appear in the item's own row instead of only at the top of the page, which was out of sight in a long list.

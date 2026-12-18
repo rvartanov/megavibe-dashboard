@@ -14,6 +14,12 @@ function threadFromHash() {
   return THREAD_ID.test(id) ? id : "";
 }
 
+// Whether the page still shows this view: the list ("") or one thread. A request that ends
+// after the person went elsewhere must not draw over the page they went to.
+function onView(id) {
+  return /^#\/concierge(\?|$)/.test(location.hash) && threadFromHash() === id;
+}
+
 function errorText(ctx, error) {
   if (error?.status === 429) return ctx.t("concierge.page.error.too_many");
   if (error?.status === 404) return ctx.t("concierge.page.error.not_found");
@@ -64,6 +70,7 @@ async function showList(ctx) {
   } catch (error) {
     if (error.signin) throw error;
   }
+  if (!onView("")) return false;
   const queueBlock = queue === null ? "" : `<section aria-labelledby="concierge-queue"><h2 id="concierge-queue">${esc(t("concierge.page.queue"))}</h2>
     ${queue.length ? `<ul class="mvd-routes">${queue.map((th) => threadRow(ctx, th, { showWho: true })).join("")}</ul>` : `<p class="ds-muted">${esc(t("concierge.page.queue_empty"))}</p>`}</section>`;
   const proposalBlock = proposals.length ? `<section aria-labelledby="concierge-proposals"><h2 id="concierge-proposals">${esc(t("concierge.page.proposals"))}</h2>
@@ -77,7 +84,7 @@ async function showList(ctx) {
     <textarea class="ds-textarea" name="text" rows="3" maxlength="16000" required></textarea></label>
     <button class="ds-btn ds-btn--primary" type="submit">${esc(t("concierge.send"))}</button></form></section>`;
   keptDraft(main, ".mvd-concierge-new");
-  const status = (text) => { main.querySelector("#concierge-status").textContent = text; };
+  const status = (text) => { if (onView("")) main.querySelector("#concierge-status").textContent = text; };
   main.querySelector(".mvd-concierge-new").addEventListener("submit", async (event) => {
     event.preventDefault();
     const text = new FormData(event.target).get("text").trim();
@@ -152,6 +159,7 @@ function messageRow(ctx, thread, m) {
 async function showThread(ctx, id) {
   const { main, t, json } = ctx;
   const { thread, messages } = await json(`${API}/${encodeURIComponent(id)}`);
+  if (!onView(id)) return false;
   const waiting = !thread.closed && thread.unread_by_concierge > 0
     ? `<p class="ds-callout ds-callout--info">${esc(t("concierge.page.waiting"))}</p>` : "";
   const form = thread.closed ? `<p class="ds-muted">${esc(t("concierge.page.closed"))}</p>` : `<form class="mvd-concierge-reply">
@@ -164,7 +172,7 @@ async function showThread(ctx, id) {
     <ol class="mvd-concierge__log mvd-thread" aria-label="${esc(t("concierge.page.messages_label"))}">${messages.map((m) => messageRow(ctx, thread, m)).join("")}</ol>
     ${waiting}<p id="concierge-status" role="status"></p>${form}`;
   keptDraft(main, ".mvd-concierge-reply");
-  const status = (text) => { main.querySelector("#concierge-status").textContent = text; };
+  const status = (text) => { if (onView(id)) main.querySelector("#concierge-status").textContent = text; };
   main.querySelector(".mvd-concierge-reply")?.addEventListener("submit", async (event) => {
     event.preventDefault();
     const text = new FormData(event.target).get("text").trim();
