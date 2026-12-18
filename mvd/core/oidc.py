@@ -1,0 +1,935 @@
+"""One sign-in for every estate service: OpenID Connect (ADR 0005 decisions 1, 2, 3, 5, 6, 10).
+
+MVD is the identity provider for people. A service is a client the maintainer registers
+(never self-registered) with its exact redirect addresses; a service that can keep a secret
+is a confidential client whose secret is stored as its SHA-256 digest only and shown once.
+Who may use a service is the grant ``core.service.use`` on scope ``service:<name>``; without
+it the service gets ``access_denied`` and learns nothing else.
+
+The flow is the authorization code grant with PKCE (S256 only) and the ``openid`` scope. The
+person's identity comes only from their MVD browser session: there is no second sign-in. The
+service gets an ID token signed with Ed25519 (``EdDSA``) that holds a pairwise subject (an
+HMAC of the principal id with the service's own salt, so two services cannot link a person),
+the display name, how and when the person signed in (``amr``, ``acr``, ``auth_time``) and the
+``nonce``. No e-mail address. Access tokens (for ``userinfo``) last one hour; refresh tokens
+rotate at every use and work only while the MVD session that started them lives, the
+service is enabled and the grant still stands. A code is used once within 60 seconds; a code
+or refresh token used twice ends what it gave.
+
+Signing keys are made on first use and rotated yearly. Their private halves are kept in the
+database sealed with AES-256-GCM under a wrapping key in a private file next to the database
+(``oidc-wrap.key``, mode 0600, never in a backup of the database). Without that file a new
+signing key is made; services pick it up from the key set. The key set publishes the current
+and the previous key, so tokens signed before a rotation still verify until they expire.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import json
+import os
+import re
+import secrets
+import sqlite3
+import stat
+import threading
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from enum import StrEnum
+from pathlib import Path
+from typing import Any
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+from mvd.core.identity import NAME, Identities, Kind, Principal
+from mvd.core.oauth import (
+    CHALLENGE,
+    MAX_REDIRECT_URIS,
+    MAX_STATE_LENGTH,
+    MAX_TOKEN_LENGTH,
+    REQUEST_SECONDS,
+    OAuthError,
+    RequestError,
+    digest,
+    pkce_matches,
+    valid_redirect_uri,
+    with_query,
+)
+from mvd.core.permissions import Permissions, scope_segment
+from mvd.core.sessions import LiveSession, Sessions
+from mvd.core.storage import Migration, Schema, Store, utc_now
+
+USE_ACTION = "core.service.use"
+CLIENT_PREFIX = "mvdsvc_"
+SECRET_PREFIX = "mvdss_"  # noqa: S105 (a prefix, not a secret)
+CODE_PREFIX = "mvdoc_"
+ACCESS_PREFIX = "mvdoa_"
+REFRESH_PREFIX = "mvdor_"
+REQUEST_PREFIX = "oidr_"
+CODE_SECONDS = 60
+ACCESS_SECONDS = 60 * 60
+ID_TOKEN_SECONDS = 60 * 60
+KEY_DAYS = 365
+MAX_NONCE_LENGTH = 500
+MAX_SCOPE_LENGTH = 500
+MAX_AGE_LIMIT = 10**9
+MAX_PENDING_REQUESTS = 200
+SCOPES = frozenset({"openid", "profile", "offline_access"})
+WRAP_FILE = "oidc-wrap.key"
+REQUEST_ID = re.compile(r"oidr_[0-9a-f]{24}")
+
+SCHEMA = Schema(
+    "oidc",
+    (
+        Migration(
+            1,
+            "registered services, sign-in requests, codes, grants, tokens and signing keys",
+            (
+                """CREATE TABLE oidc_service (
+                    name          TEXT PRIMARY KEY,
+                    client_id     TEXT NOT NULL UNIQUE,
+                    secret_hash   TEXT,
+                    redirect_uris TEXT NOT NULL,
+                    logout_uri    TEXT,
+                    salt          TEXT NOT NULL,
+                    created_at    TEXT NOT NULL,
+                    created_by    TEXT NOT NULL,
+                    disabled_at   TEXT
+                ) STRICT""",
+                """CREATE TABLE oidc_request (
+                    id           TEXT PRIMARY KEY,
+                    client_id    TEXT NOT NULL,
+                    redirect_uri TEXT NOT NULL,
+                    challenge    TEXT NOT NULL,
+                    state        TEXT,
+                    nonce        TEXT,
+                    max_age      INTEGER,
+                    prompt       TEXT,
+                    issuer       TEXT NOT NULL,
+                    created_at   TEXT NOT NULL,
+                    expires_at   TEXT NOT NULL
+                ) STRICT""",
+                """CREATE TABLE oidc_grant (
+                    id           TEXT PRIMARY KEY,
+                    client_id    TEXT NOT NULL,
+                    principal    TEXT NOT NULL REFERENCES principal(id),
+                    session_hash TEXT NOT NULL,
+                    issuer       TEXT NOT NULL,
+                    auth_time    INTEGER NOT NULL,
+                    by_passkey   INTEGER NOT NULL,
+                    refresh_hash TEXT UNIQUE,
+                    created_at   TEXT NOT NULL,
+                    revoked_at   TEXT
+                ) STRICT""",
+                "CREATE INDEX oidc_grant_client ON oidc_grant (client_id)",
+                """CREATE TABLE oidc_code (
+                    hash         TEXT PRIMARY KEY,
+                    grant_id     TEXT NOT NULL REFERENCES oidc_grant(id),
+                    client_id    TEXT NOT NULL,
+                    redirect_uri TEXT NOT NULL,
+                    challenge    TEXT NOT NULL,
+                    nonce        TEXT,
+                    issuer       TEXT NOT NULL,
+                    expires_at   TEXT NOT NULL,
+                    used_at      TEXT
+                ) STRICT""",
+                """CREATE TABLE oidc_old_refresh (
+                    hash     TEXT PRIMARY KEY,
+                    grant_id TEXT NOT NULL REFERENCES oidc_grant(id)
+                ) STRICT""",
+                """CREATE TABLE oidc_access (
+                    hash       TEXT PRIMARY KEY,
+                    grant_id   TEXT NOT NULL REFERENCES oidc_grant(id),
+                    expires_at TEXT NOT NULL
+                ) STRICT""",
+                "CREATE INDEX oidc_access_grant ON oidc_access (grant_id)",
+                """CREATE TABLE oidc_key (
+                    kid        TEXT PRIMARY KEY,
+                    public     BLOB NOT NULL,
+                    sealed     BLOB NOT NULL,
+                    nonce      BLOB NOT NULL,
+                    created_at TEXT NOT NULL
+                ) STRICT""",
+            ),
+        ),
+    ),
+)
+
+
+class ServiceError(ValueError):
+    """A service registration or change is not acceptable."""
+
+
+class KeyFileError(Exception):
+    """The wrapping key file exists but is not a private 32-byte file of this user."""
+
+
+class Need(StrEnum):
+    """What the person still has to do before the service gets a code."""
+
+    SIGN_IN = "sign_in"
+    FRESH = "fresh"  # sign in again (``prompt=login``)
+    PASSKEY = "passkey"  # a recent passkey sign-in (``max_age``)
+
+
+@dataclass(frozen=True)
+class Service:
+    name: str
+    client_id: str
+    confidential: bool
+    redirect_uris: tuple[str, ...]
+    logout_uri: str | None
+    created_at: str
+    created_by: str
+    disabled: bool
+
+    @property
+    def scope(self) -> str:
+        return service_scope(self.name)
+
+    def to_json(self) -> dict[str, object]:
+        return {
+            "name": self.name,
+            "client_id": self.client_id,
+            "confidential": self.confidential,
+            "redirect_uris": list(self.redirect_uris),
+            "logout_uri": self.logout_uri,
+            "created_at": self.created_at,
+            "created_by": self.created_by,
+            "disabled": self.disabled,
+        }
+
+
+@dataclass(frozen=True)
+class PendingSignIn:
+    id: str
+    service: Service
+    redirect_uri: str
+    challenge: str
+    state: str | None
+    nonce: str | None
+    max_age: int | None
+    prompt: str | None
+    issuer: str
+    created_at: datetime
+
+
+def service_scope(name: str) -> str:
+    return f"service:{scope_segment(name)}"
+
+
+def b64u(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+
+def _json_bytes(value: object) -> bytes:
+    return json.dumps(value, separators=(",", ":"), sort_keys=True).encode("utf-8")
+
+
+def thumbprint(x: str) -> str:
+    """The RFC 7638 thumbprint of an Ed25519 public key (its ``kid``)."""
+    return b64u(hashlib.sha256(_json_bytes({"crv": "Ed25519", "kty": "OKP", "x": x})).digest())
+
+
+def sign_jwt(key: Ed25519PrivateKey, kid: str, claims: dict[str, Any]) -> str:
+    """A compact JWS (RFC 7515) with ``alg`` EdDSA (RFC 8037) over ``claims``."""
+    header = b64u(_json_bytes({"alg": "EdDSA", "kid": kid, "typ": "JWT"}))
+    payload = b64u(_json_bytes(claims))
+    signing_input = f"{header}.{payload}".encode("ascii")
+    return f"{header}.{payload}.{b64u(key.sign(signing_input))}"
+
+
+def _later(seconds: int) -> str:
+    return (datetime.now(UTC) + timedelta(seconds=seconds)).isoformat(timespec="microseconds")
+
+
+def _past(value: object) -> bool:
+    try:
+        when = datetime.fromisoformat(str(value))
+    except ValueError:
+        return True
+    return when.tzinfo is None or when <= datetime.now(UTC)
+
+
+def read_or_make_wrap_key(path: Path) -> bytes:
+    """The 32-byte wrapping key from a private file, made (mode 0600) when absent. An
+    existing file must be a regular 0400 or 0600 file of this user with exactly 32 bytes."""
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    try:
+        fd = os.open(path, flags)
+    except FileNotFoundError:
+        key = secrets.token_bytes(32)
+        made = os.open(
+            path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600
+        )
+        with os.fdopen(made, "wb") as handle:
+            os.fchmod(handle.fileno(), 0o600)
+            handle.write(key)
+        return key
+    except OSError as exc:
+        raise KeyFileError(f"the signing key file cannot be opened: {exc.strerror}") from None
+    with os.fdopen(fd, "rb") as handle:
+        st = os.fstat(handle.fileno())
+        if (
+            not stat.S_ISREG(st.st_mode)
+            or st.st_uid != os.geteuid()
+            or stat.S_IMODE(st.st_mode) not in (0o400, 0o600)
+        ):
+            raise KeyFileError("the signing key file must be a private 0400 or 0600 file")
+        data = handle.read(33)
+    if len(data) != 32:
+        raise KeyFileError("the signing key file must hold exactly 32 bytes")
+    return data
+
+
+class SigningKeys:
+    """Ed25519 signing keys: the private half sealed in the store, the wrapping key in a file."""
+
+    def __init__(self, store: Store, wrap_path: Path) -> None:
+        self._store = store
+        self._wrap_path = wrap_path
+        self._lock = threading.Lock()
+        self._current: tuple[str, Ed25519PrivateKey, datetime] | None = None
+
+    def _wrap(self) -> AESGCM:
+        return AESGCM(read_or_make_wrap_key(self._wrap_path))
+
+    def rotate(self) -> str:
+        """Make a new signing key and use it from now on; returns its ``kid``."""
+        with self._lock:
+            return self._make()[0]
+
+    def _make(self) -> tuple[str, Ed25519PrivateKey, datetime]:
+        key = Ed25519PrivateKey.generate()
+        public = key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+        kid = thumbprint(b64u(public))
+        nonce = secrets.token_bytes(12)
+        private = key.private_bytes_raw()
+        sealed = self._wrap().encrypt(nonce, private, kid.encode("ascii"))
+        now = datetime.now(UTC)
+        with self._store.transaction() as conn:
+            conn.execute(
+                "INSERT INTO oidc_key (kid, public, sealed, nonce, created_at)"
+                " VALUES (?, ?, ?, ?, ?)",
+                (kid, public, sealed, nonce, now.isoformat(timespec="microseconds")),
+            )
+        self._current = (kid, key, now)
+        return self._current
+
+    def current(self) -> tuple[str, Ed25519PrivateKey]:
+        """The signing key: the newest one that opens with the wrapping key and is younger
+        than a year, or a new one."""
+        with self._lock:
+            now = datetime.now(UTC)
+            if self._current is None:
+                with self._store.reading() as conn:
+                    row = conn.execute(
+                        "SELECT kid, sealed, nonce, created_at FROM oidc_key"
+                        " ORDER BY created_at DESC LIMIT 1"
+                    ).fetchone()
+                if row is not None:
+                    try:
+                        private = self._wrap().decrypt(
+                            bytes(row[2]), bytes(row[1]), str(row[0]).encode("ascii")
+                        )
+                        self._current = (
+                            str(row[0]),
+                            Ed25519PrivateKey.from_private_bytes(private),
+                            datetime.fromisoformat(str(row[3])),
+                        )
+                    except Exception:  # noqa: BLE001 (another wrapping key: make a new key)
+                        self._current = None
+            found = self._current
+            if found is None or now - found[2] > timedelta(days=KEY_DAYS):
+                found = self._make()
+            return found[0], found[1]
+
+    def published(self) -> list[dict[str, str]]:
+        """The key set: the current key and the one before it (public halves only)."""
+        self.current()
+        with self._store.reading() as conn:
+            rows = conn.execute(
+                "SELECT kid, public FROM oidc_key ORDER BY created_at DESC LIMIT 2"
+            ).fetchall()
+        return [
+            {
+                "kty": "OKP",
+                "crv": "Ed25519",
+                "x": b64u(bytes(row[1])),
+                "kid": str(row[0]),
+                "alg": "EdDSA",
+                "use": "sig",
+            }
+            for row in rows
+        ]
+
+
+def _clean_uris(uris: object) -> tuple[str, ...]:
+    if (
+        not isinstance(uris, (list, tuple))
+        or not uris
+        or len(uris) > MAX_REDIRECT_URIS
+        or not all(isinstance(u, str) and valid_redirect_uri(u) for u in uris)
+        or len(set(uris)) != len(uris)
+    ):
+        raise ServiceError(
+            f"give 1 to {MAX_REDIRECT_URIS} different redirect addresses: https, or http on"
+            " this computer, without a fragment or a wildcard"
+        )
+    return tuple(str(u) for u in uris)
+
+
+class OIDC:
+    """Registered services, sign-in requests, codes, grants and tokens in one store."""
+
+    def __init__(
+        self,
+        store: Store,
+        identities: Identities,
+        sessions: Sessions,
+        permissions: Permissions,
+        wrap_path: Path | None = None,
+    ) -> None:
+        if SCHEMA.name not in {s.name for s in store.schemas}:
+            raise ValueError("the store was opened without the oidc schema")
+        self._store = store
+        self._identities = identities
+        self._sessions = sessions
+        self._permissions = permissions
+        self.keys = SigningKeys(store, wrap_path or store.path.parent / WRAP_FILE)
+
+    # -- the registry ---------------------------------------------------------------
+
+    @staticmethod
+    def _service(row: sqlite3.Row | tuple[Any, ...]) -> Service:
+        return Service(
+            name=str(row[0]),
+            client_id=str(row[1]),
+            confidential=row[2] is not None,
+            redirect_uris=tuple(json.loads(str(row[3]))),
+            logout_uri=str(row[4]) if row[4] is not None else None,
+            created_at=str(row[5]),
+            created_by=str(row[6]),
+            disabled=row[7] is not None,
+        )
+
+    _SELECT = (
+        "SELECT name, client_id, secret_hash, redirect_uris, logout_uri, created_at, created_by,"
+        " disabled_at FROM oidc_service"
+    )
+
+    def services(self) -> list[Service]:
+        with self._store.reading() as conn:
+            rows = conn.execute(self._SELECT + " ORDER BY name").fetchall()
+        return [self._service(r) for r in rows]
+
+    def service(self, name: str) -> Service | None:
+        with self._store.reading() as conn:
+            row = conn.execute(self._SELECT + " WHERE name = ?", (name,)).fetchone()
+        return self._service(row) if row is not None else None
+
+    def by_client(self, client_id: str) -> Service | None:
+        if not client_id or len(client_id) > MAX_TOKEN_LENGTH:
+            return None
+        with self._store.reading() as conn:
+            row = conn.execute(self._SELECT + " WHERE client_id = ?", (client_id,)).fetchone()
+        return self._service(row) if row is not None else None
+
+    def register(
+        self,
+        name: str,
+        redirect_uris: object,
+        *,
+        confidential: bool,
+        logout_uri: str | None,
+        by: Principal,
+    ) -> tuple[Service, str | None]:
+        """Register a service: ``(service, secret)``; the secret (confidential clients
+        only) is returned once and stored as its digest."""
+        if not NAME.fullmatch(name):
+            raise ServiceError("a service name is 1 to 48 lower-case letters, digits, . _ or -")
+        uris = _clean_uris(redirect_uris)
+        if logout_uri is not None and (
+            not valid_redirect_uri(logout_uri) or not logout_uri.startswith("https://")
+        ):
+            raise ServiceError("the sign-out address must be an https address")
+        if self.service(name) is not None:
+            raise ServiceError(f"a service named {name} exists")
+        client_id = CLIENT_PREFIX + secrets.token_urlsafe(16)
+        secret = SECRET_PREFIX + secrets.token_urlsafe(32) if confidential else None
+        with self._store.unit() as conn:
+            conn.execute(
+                "INSERT INTO oidc_service (name, client_id, secret_hash, redirect_uris,"
+                " logout_uri, salt, created_at, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    name,
+                    client_id,
+                    digest(secret) if secret else None,
+                    json.dumps(list(uris)),
+                    logout_uri,
+                    secrets.token_hex(32),
+                    utc_now(),
+                    by.actor,
+                ),
+            )
+        found = self.service(name)
+        if found is None:
+            raise ServiceError(f"no service named {name}")
+        return found, secret
+
+    def disable(self, name: str) -> bool:
+        """Turn a service off and end every sign-in it holds. False if already off."""
+        with self._store.unit() as conn:
+            row = conn.execute(
+                "SELECT client_id, disabled_at FROM oidc_service WHERE name = ?", (name,)
+            ).fetchone()
+            if row is None:
+                raise ServiceError(f"no service named {name}")
+            if row[1] is not None:
+                return False
+            conn.execute(
+                "UPDATE oidc_service SET disabled_at = ? WHERE name = ?", (utc_now(), name)
+            )
+            for (grant_id,) in conn.execute(
+                "SELECT id FROM oidc_grant WHERE client_id = ? AND revoked_at IS NULL",
+                (str(row[0]),),
+            ).fetchall():
+                self._revoke_grant(conn, str(grant_id))
+            conn.execute("DELETE FROM oidc_request WHERE client_id = ?", (str(row[0]),))
+        return True
+
+    def rotate_secret(self, name: str) -> str:
+        """A new client secret (shown once); the old one stops working now. A public
+        client becomes confidential."""
+        secret = SECRET_PREFIX + secrets.token_urlsafe(32)
+        with self._store.unit() as conn:
+            changed = conn.execute(
+                "UPDATE oidc_service SET secret_hash = ? WHERE name = ? AND disabled_at IS NULL",
+                (digest(secret), name),
+            ).rowcount
+        if not changed:
+            raise ServiceError(f"no enabled service named {name}")
+        return secret
+
+    def authenticate_client(self, client_id: str, secret: str | None) -> Service:
+        """The service a token request comes from. A confidential client must send its
+        secret; a public client must not send one."""
+        failure = OAuthError("invalid_client", "client authentication failed", 401)
+        with self._store.reading() as conn:
+            row = conn.execute(
+                "SELECT name, secret_hash, disabled_at FROM oidc_service WHERE client_id = ?",
+                (client_id,),
+            ).fetchone()
+        if row is None or row[2] is not None:
+            raise failure
+        if row[1] is None:
+            matches = secret is None
+        else:
+            matches = (
+                secret is not None
+                and len(secret) <= MAX_TOKEN_LENGTH
+                and hmac.compare_digest(digest(secret), str(row[1]))
+            )
+        found = self.service(str(row[0]))
+        if not matches or found is None:
+            raise failure
+        return found
+
+    def _salt(self, conn: sqlite3.Connection, client_id: str) -> bytes:
+        row = conn.execute(
+            "SELECT salt FROM oidc_service WHERE client_id = ?", (client_id,)
+        ).fetchone()
+        return bytes.fromhex(str(row[0]))
+
+    def subject(self, client_id: str, principal_id: str) -> str:
+        """The pairwise subject of a person at one service: stable, and unlinkable across
+        services without the salts."""
+        with self._store.reading() as conn:
+            salt = self._salt(conn, client_id)
+        return b64u(hmac.new(salt, principal_id.encode("utf-8"), hashlib.sha256).digest())
+
+    # -- the authorization request -------------------------------------------------
+
+    def start(
+        self,
+        *,
+        issuer: str,
+        params: dict[str, str],
+    ) -> PendingSignIn:
+        """Check an authorization request and keep it until the person is signed in.
+
+        Raises :class:`RequestError` when the client or redirect address is not
+        trustworthy (shown to the person, never redirected), and :class:`OAuthError`
+        for every other problem (sent back to the service's redirect address).
+        """
+        service = self.by_client(params.get("client_id", ""))
+        if service is None or service.disabled:
+            raise RequestError("unknown or disabled service")
+        redirect_uri = params.get("redirect_uri")
+        # Exact match only, also on this computer: a registered service knows its address.
+        if redirect_uri is None or redirect_uri not in service.redirect_uris:
+            raise RequestError("the redirect address is not one the service registered")
+        if "request" in params:
+            raise OAuthError("request_not_supported", "request objects are not supported")
+        if "request_uri" in params:
+            raise OAuthError("request_uri_not_supported", "request_uri is not supported")
+        state = params.get("state")
+        if state is not None and len(state) > MAX_STATE_LENGTH:
+            raise OAuthError("invalid_request", "the state is too long")
+        if params.get("response_type") != "code":
+            raise OAuthError("unsupported_response_type", "only the code response type is served")
+        if params.get("response_mode", "query") != "query":
+            raise OAuthError("invalid_request", "only the query response mode is served")
+        scope = params.get("scope", "")
+        scopes = set(scope.split(" ")) if len(scope) <= MAX_SCOPE_LENGTH else set()
+        if "openid" not in scopes:
+            raise OAuthError("invalid_scope", "the openid scope is required")
+        if not scopes <= SCOPES:
+            raise OAuthError("invalid_scope", "only openid, profile and offline_access are served")
+        challenge = params.get("code_challenge", "")
+        if params.get("code_challenge_method") != "S256" or not CHALLENGE.fullmatch(challenge):
+            raise OAuthError("invalid_request", "PKCE with S256 is required")
+        nonce = params.get("nonce")
+        if nonce is not None and not 0 < len(nonce) <= MAX_NONCE_LENGTH:
+            raise OAuthError("invalid_request", "the nonce is empty or too long")
+        max_age: int | None = None
+        if "max_age" in params:
+            text = params["max_age"]
+            if not text.isascii() or not text.isdigit() or int(text) >= MAX_AGE_LIMIT:
+                raise OAuthError("invalid_request", "max_age is a whole number of seconds")
+            max_age = int(text)
+        prompt = params.get("prompt")
+        if prompt is not None and prompt not in ("none", "login"):
+            raise OAuthError("invalid_request", "prompt is none or login")
+        now = datetime.now(UTC)
+        pending = PendingSignIn(
+            REQUEST_PREFIX + secrets.token_hex(12),
+            service,
+            redirect_uri,
+            challenge,
+            state,
+            nonce,
+            max_age,
+            prompt,
+            issuer,
+            now,
+        )
+        with self._store.transaction() as conn:
+            conn.execute("DELETE FROM oidc_request WHERE expires_at <= ?", (utc_now(),))
+            conn.execute(
+                "DELETE FROM oidc_request WHERE id IN (SELECT id FROM oidc_request"
+                " ORDER BY created_at DESC LIMIT -1 OFFSET ?)",
+                (MAX_PENDING_REQUESTS - 1,),
+            )
+            conn.execute(
+                "INSERT INTO oidc_request (id, client_id, redirect_uri, challenge, state, nonce,"
+                " max_age, prompt, issuer, created_at, expires_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    pending.id,
+                    service.client_id,
+                    redirect_uri,
+                    challenge,
+                    state,
+                    nonce,
+                    max_age,
+                    prompt,
+                    issuer,
+                    now.isoformat(timespec="microseconds"),
+                    _later(REQUEST_SECONDS),
+                ),
+            )
+        return pending
+
+    def pending(self, request_id: str) -> PendingSignIn | None:
+        """A sign-in request that still waits, for an enabled service."""
+        if not REQUEST_ID.fullmatch(request_id or ""):
+            return None
+        with self._store.reading() as conn:
+            row = conn.execute(
+                "SELECT id, client_id, redirect_uri, challenge, state, nonce, max_age, prompt,"
+                " issuer, created_at, expires_at FROM oidc_request WHERE id = ?",
+                (request_id,),
+            ).fetchone()
+        if row is None or _past(row[10]):
+            return None
+        service = self.by_client(str(row[1]))
+        if service is None or service.disabled:
+            return None
+        return PendingSignIn(
+            str(row[0]),
+            service,
+            str(row[2]),
+            str(row[3]),
+            str(row[4]) if row[4] is not None else None,
+            str(row[5]) if row[5] is not None else None,
+            int(row[6]) if row[6] is not None else None,
+            str(row[7]) if row[7] is not None else None,
+            str(row[8]),
+            datetime.fromisoformat(str(row[9])),
+        )
+
+    @staticmethod
+    def need(found: PendingSignIn, live: LiveSession | None) -> Need | None:
+        """What the person still has to do, or None when the session is good enough. A
+        sign-in made after the request came in always counts as fresh, so ``max_age=0``
+        cannot loop."""
+        if live is None:
+            return Need.SIGN_IN
+        after = live.started_at >= found.created_at
+        if found.prompt == "login" and not after:
+            return Need.FRESH
+        if found.max_age is not None:
+            age = (datetime.now(UTC) - live.started_at).total_seconds()
+            if not live.by_passkey or (age > found.max_age and not after):
+                return Need.PASSKEY
+        return None
+
+    def _response(self, found: PendingSignIn, params: dict[str, str]) -> str:
+        params = {**params, "iss": found.issuer}
+        if found.state is not None:
+            params["state"] = found.state
+        return with_query(found.redirect_uri, params)
+
+    def refuse(self, request_id: str, error: str, description: str) -> str:
+        """End a request with an error: the address to send the browser back to."""
+        found = self.pending(request_id)
+        if found is None:
+            raise OAuthError("invalid_request", "the request is unknown or has expired", 404)
+        with self._store.transaction() as conn:
+            conn.execute("DELETE FROM oidc_request WHERE id = ?", (request_id,))
+        return self._response(found, {"error": error, "error_description": description})
+
+    def issue_code(self, request_id: str, live: LiveSession, session_hash: str) -> str:
+        """The person is signed in and may use the service: record the grant, give a
+        one-time code and return the address to send the browser back to. Runs in the
+        caller's store unit (the audited ``core.service.use``)."""
+        code = CODE_PREFIX + secrets.token_urlsafe(32)
+        grant_id = "oig_" + secrets.token_hex(12)
+        with self._store.unit() as conn:
+            found = self.pending(request_id)
+            if found is None:
+                raise OAuthError("invalid_request", "the request is unknown or has expired", 404)
+            conn.execute("DELETE FROM oidc_request WHERE id = ?", (request_id,))
+            conn.execute(
+                "INSERT INTO oidc_grant (id, client_id, principal, session_hash, issuer,"
+                " auth_time, by_passkey, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    grant_id,
+                    found.service.client_id,
+                    live.principal.id,
+                    session_hash,
+                    found.issuer,
+                    int(live.started_at.timestamp()),
+                    int(live.by_passkey),
+                    utc_now(),
+                ),
+            )
+            conn.execute(
+                "INSERT INTO oidc_code (hash, grant_id, client_id, redirect_uri, challenge,"
+                " nonce, issuer, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    digest(code),
+                    grant_id,
+                    found.service.client_id,
+                    found.redirect_uri,
+                    found.challenge,
+                    found.nonce,
+                    found.issuer,
+                    _later(CODE_SECONDS),
+                ),
+            )
+        return self._response(found, {"code": code})
+
+    # -- the token endpoint --------------------------------------------------------
+
+    def exchange_code(
+        self,
+        service: Service,
+        *,
+        code: str,
+        redirect_uri: str,
+        verifier: str,
+        issuer: str,
+    ) -> dict[str, object]:
+        if len(code) > MAX_TOKEN_LENGTH or not code.startswith(CODE_PREFIX):
+            raise OAuthError("invalid_grant", "the code is not valid")
+        failure = OAuthError("invalid_grant", "the code is not valid")
+        # The signing key first: it takes its own lock and the store, so it is never
+        # asked for while this transaction holds the store (one lock order).
+        signing = self.keys.current()
+        with self._store.unit() as conn:
+            row = conn.execute(
+                "SELECT grant_id, client_id, redirect_uri, challenge, expires_at, used_at,"
+                " nonce, issuer FROM oidc_code WHERE hash = ?",
+                (digest(code),),
+            ).fetchone()
+            if row is None:
+                raise failure
+            grant_id = str(row[0])
+            if row[5] is not None:
+                # A code used twice was stolen or replayed: end what it gave.
+                self._revoke_grant(conn, grant_id)
+                failure = OAuthError("invalid_grant", "the code was already used")
+            else:
+                conn.execute(
+                    "UPDATE oidc_code SET used_at = ? WHERE hash = ?", (utc_now(), digest(code))
+                )
+                if (
+                    _past(row[4])
+                    or not hmac.compare_digest(str(row[1]), service.client_id)
+                    or not hmac.compare_digest(redirect_uri.encode(), str(row[2]).encode())
+                    or str(row[7]) != issuer
+                    or not pkce_matches(verifier, str(row[3]))
+                ):
+                    pass
+                elif self._live_grant(conn, grant_id) is None:
+                    failure = OAuthError("invalid_grant", "the sign-in has ended")
+                else:
+                    nonce = str(row[6]) if row[6] is not None else None
+                    return self._issue(conn, grant_id, issuer, nonce, signing)
+        raise failure
+
+    def refresh(self, service: Service, *, refresh_token: str, issuer: str) -> dict[str, object]:
+        if len(refresh_token) > MAX_TOKEN_LENGTH or not refresh_token.startswith(REFRESH_PREFIX):
+            raise OAuthError("invalid_grant", "the refresh token is not valid")
+        hashed = digest(refresh_token)
+        failure = OAuthError("invalid_grant", "the refresh token is not valid")
+        signing = self.keys.current()
+        with self._store.unit() as conn:
+            row = conn.execute(
+                "SELECT id, client_id, issuer FROM oidc_grant WHERE refresh_hash = ?", (hashed,)
+            ).fetchone()
+            if row is None:
+                old = conn.execute(
+                    "SELECT grant_id FROM oidc_old_refresh WHERE hash = ?", (hashed,)
+                ).fetchone()
+                if old is not None:
+                    # A refresh token used twice: someone else has a copy; end the sign-in.
+                    self._revoke_grant(conn, str(old[0]))
+                    failure = OAuthError("invalid_grant", "the refresh token was already used")
+            elif not hmac.compare_digest(str(row[1]), service.client_id) or str(row[2]) != issuer:
+                # A refresh keeps the issuer of the code exchange that started the grant.
+                pass
+            elif self._live_grant(conn, str(row[0])) is None:
+                failure = OAuthError("invalid_grant", "the sign-in has ended")
+            else:
+                return self._issue(conn, str(row[0]), issuer, None, signing)
+        raise failure
+
+    def _issue(
+        self,
+        conn: sqlite3.Connection,
+        grant_id: str,
+        issuer: str,
+        nonce: str | None,
+        signing: tuple[str, Ed25519PrivateKey],
+    ) -> dict[str, object]:
+        row = conn.execute(
+            "SELECT client_id, principal, auth_time, by_passkey, refresh_hash FROM oidc_grant"
+            " WHERE id = ?",
+            (grant_id,),
+        ).fetchone()
+        client_id, principal_id = str(row[0]), str(row[1])
+        if row[4] is not None:
+            conn.execute(
+                "INSERT OR IGNORE INTO oidc_old_refresh (hash, grant_id) VALUES (?, ?)",
+                (str(row[4]), grant_id),
+            )
+        access = ACCESS_PREFIX + secrets.token_urlsafe(32)
+        refresh = REFRESH_PREFIX + secrets.token_urlsafe(32)
+        conn.execute(
+            "UPDATE oidc_grant SET refresh_hash = ? WHERE id = ?", (digest(refresh), grant_id)
+        )
+        conn.execute("DELETE FROM oidc_access WHERE expires_at <= ?", (utc_now(),))
+        conn.execute(
+            "INSERT INTO oidc_access (hash, grant_id, expires_at) VALUES (?, ?, ?)",
+            (digest(access), grant_id, _later(ACCESS_SECONDS)),
+        )
+        person = self._identities.get(principal_id)
+        now = int(datetime.now(UTC).timestamp())
+        passkey = bool(row[3])
+        claims: dict[str, Any] = {
+            "iss": issuer,
+            "aud": client_id,
+            "azp": client_id,
+            "sub": b64u(
+                hmac.new(
+                    self._salt(conn, client_id), principal_id.encode("utf-8"), hashlib.sha256
+                ).digest()
+            ),
+            "name": person.name if person else "",
+            "iat": now,
+            "exp": now + ID_TOKEN_SECONDS,
+            "auth_time": int(row[2]),
+            # RFC 8176: a passkey proves possession of a key with user verification; MVD does
+            # not verify hardware attestation, so it never claims "hwk". A token or a one-time
+            # sign-in link is a shared secret.
+            "amr": ["pop", "user"] if passkey else ["pwd"],
+            "acr": "mvd:passkey" if passkey else "mvd:secret",
+        }
+        if nonce is not None:
+            claims["nonce"] = nonce
+        kid, key = signing
+        return {
+            "access_token": access,
+            "token_type": "Bearer",
+            "expires_in": ACCESS_SECONDS,
+            "refresh_token": refresh,
+            "id_token": sign_jwt(key, kid, claims),
+            "scope": "openid profile",
+        }
+
+    @staticmethod
+    def _revoke_grant(conn: sqlite3.Connection, grant_id: str) -> None:
+        conn.execute(
+            "UPDATE oidc_grant SET revoked_at = ?, refresh_hash = NULL"
+            " WHERE id = ? AND revoked_at IS NULL",
+            (utc_now(), grant_id),
+        )
+        conn.execute("DELETE FROM oidc_access WHERE grant_id = ?", (grant_id,))
+
+    def _live_grant(self, conn: sqlite3.Connection, grant_id: str) -> Principal | None:
+        """The person of a grant that still stands: not revoked, its service enabled, the
+        MVD session that started it alive and the person still holding
+        ``core.service.use`` on the service. Anything else ends the grant."""
+        row = conn.execute(
+            "SELECT g.principal, g.session_hash, g.revoked_at, s.name, s.disabled_at"
+            " FROM oidc_grant g JOIN oidc_service s ON s.client_id = g.client_id"
+            " WHERE g.id = ?",
+            (grant_id,),
+        ).fetchone()
+        if row is None or row[2] is not None:
+            return None
+        live = None if row[4] is not None else self._sessions.live_by_digest(str(row[1]))
+        if (
+            live is None
+            or live.principal.id != str(row[0])
+            or live.principal.kind is not Kind.PERSON
+            or not self._permissions.allowed(live.principal, USE_ACTION, service_scope(str(row[3])))
+        ):
+            self._revoke_grant(conn, grant_id)
+            return None
+        return live.principal
+
+    def userinfo(self, token: str) -> dict[str, str] | None:
+        """The claims for an access token, or None when it is not (or no longer) valid."""
+        if len(token) > MAX_TOKEN_LENGTH or not token.startswith(ACCESS_PREFIX):
+            return None
+        with self._store.unit() as conn:
+            row = conn.execute(
+                "SELECT a.grant_id, a.expires_at, g.client_id FROM oidc_access a"
+                " JOIN oidc_grant g ON g.id = a.grant_id WHERE a.hash = ?",
+                (digest(token),),
+            ).fetchone()
+            if row is None or _past(row[1]):
+                return None
+            person = self._live_grant(conn, str(row[0]))
+            if person is None:
+                return None
+            client_id = str(row[2])
+        return {"sub": self.subject(client_id, person.id), "name": person.name}

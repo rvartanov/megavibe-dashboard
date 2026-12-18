@@ -398,6 +398,12 @@ ACTIONS = (
         proposable=False,
     ),
     Action("core.audit.read", Risk.READ, "action.core.audit.read"),
+    # Services that sign people in through MVD (ADR 0005): registering one gives out a
+    # client secret, so it is risky and asked for by name, never proposed.
+    Action("core.service.read", Risk.READ, "action.core.service.read"),
+    Action("core.service.manage", Risk.RISKY, "action.core.service.manage", proposable=False),
+    # Signing in to a service (scope ``service:<name>``); every sign-in is audited.
+    Action("core.service.use", Risk.WRITE, "action.core.service.use", proposable=False),
     # Sign-in, a person's own passkeys and sign-in links are audited directly: they are
     # the authentication itself or a person's own credentials, so no grant stands in front.
     Action("core.session.start", Risk.WRITE, "action.core.session.start"),
@@ -986,6 +992,10 @@ def router(core: Core) -> APIRouter:
     from mvd.core import web_oauth  # imports this module; only at router time
 
     web_oauth.api_routes(api, core)
+
+    from mvd.core import web_oidc  # imports this module; only at router time
+
+    web_oidc.api_routes(api, core)
 
     @api.get("/audit")
     def audit(who: CallerDep, limit: int = 100) -> list[dict[str, Any]]:

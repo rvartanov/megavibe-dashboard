@@ -149,7 +149,15 @@ class Sessions:
         revoked token or a blocked person. Counts as a visit (written once a minute)."""
         if not sid or len(sid) > MAX_SECRET_LENGTH:
             return None
-        key = digest(sid)
+        return self._live(digest(sid), touch=True)
+
+    def live_by_digest(self, key: str) -> LiveSession | None:
+        """The live session with this stored digest, or None, by the same rules as
+        :meth:`lookup` but without counting as a visit: a service that renews its own
+        sign-in in the background does not keep the person's MVD session awake."""
+        return self._live(key, touch=False)
+
+    def _live(self, key: str, *, touch: bool) -> LiveSession | None:
         with self._store.reading() as conn:
             row = conn.execute(
                 "SELECT principal, token, expires_at, ended_at, created_at, last_seen_at"
@@ -164,7 +172,7 @@ class Sessions:
         found = self._identities.token_principal(str(row[1]))
         if found is None or found[0].id != str(row[0]) or found[0].kind is not Kind.PERSON:
             return None
-        if str(row[5]) <= iso(now - timedelta(seconds=TOUCH_SECONDS)):
+        if touch and str(row[5]) <= iso(now - timedelta(seconds=TOUCH_SECONDS)):
             with self._store.transaction() as conn:
                 conn.execute(
                     "UPDATE web_session SET last_seen_at = ? WHERE hash = ? AND ended_at IS NULL",
