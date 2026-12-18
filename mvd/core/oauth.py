@@ -29,6 +29,7 @@ import re
 import secrets
 import socket
 import sqlite3
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
@@ -45,12 +46,15 @@ CODE_SECONDS = 60
 REQUEST_SECONDS = 10 * 60
 CLIENT_CACHE_SECONDS = 10 * 60
 MAX_PENDING_REQUESTS = 100
+MAX_PENDING_PER_CLIENT = 10
 MAX_UNUSED_CLIENTS = 100
 MAX_REDIRECT_URIS = 10
 MAX_TOKEN_LENGTH = 200
 MAX_STATE_LENGTH = 500
 MAX_METADATA_BYTES = 64 * 1024
 FETCH_TIMEOUT = 5.0
+FAILED_FETCH_SECONDS = 60.0
+MAX_FAILED_FETCHES = 1000
 MCP_RESOURCE_PATH = "/mcp"
 VERIFIER = re.compile(r"[A-Za-z0-9._~-]{43,128}")
 CHALLENGE = re.compile(r"[A-Za-z0-9_-]{43}")
@@ -202,16 +206,23 @@ def pkce_matches(verifier: str, challenge: str) -> bool:
     return hmac.compare_digest(made.rstrip(b"=").decode("ascii"), challenge)
 
 
+def _plain(uri: str) -> bool:
+    """No character that browsers and parsers read differently: backslash, whitespace,
+    control characters, user info."""
+    return not any(c == "\\" or c.isspace() or ord(c) < 32 or ord(c) == 127 for c in uri)
+
+
 def valid_redirect_uri(uri: str) -> bool:
     """https anywhere, http only on this computer (RFC 8252), or an app's own
     reverse-domain scheme; never a fragment, user info or a wildcard."""
+    if not _plain(uri) or len(uri) > 2000:
+        return False
     try:
         parts = urlsplit(uri)
-        port = parts.port
+        _ = parts.port
     except ValueError:
         return False
-    del port
-    if parts.fragment or "@" in parts.netloc or "*" in uri or len(uri) > 2000:
+    if parts.fragment or "@" in parts.netloc or "*" in uri:
         return False
     if parts.scheme == "https":
         return bool(parts.hostname)
@@ -220,15 +231,20 @@ def valid_redirect_uri(uri: str) -> bool:
     return bool(CUSTOM_SCHEME.fullmatch(parts.scheme))
 
 
-def redirect_matches(registered: Sequence[str], given: str) -> bool:
-    """Exact string match, except that the port of a loopback address may differ (RFC 8252
-    section 7.3: native apps pick a free port at run time)."""
+def match_redirect(registered: Sequence[str], given: str) -> str | None:
+    """The redirect address to use: ``given`` when it is registered exactly. For a
+    loopback address the port may differ (RFC 8252 section 7.3: native apps pick a free
+    port at run time); the address is then rebuilt from the registered one and the port,
+    so nothing else of ``given`` ever reaches the browser."""
     if given in registered:
-        return True
+        return given
+    if not valid_redirect_uri(given):
+        return None
     try:
         asked = urlsplit(given)
-        if asked.scheme != "http" or asked.hostname not in LOOPBACK_HOSTS:
-            return False
+        port = asked.port
+        if asked.scheme != "http" or asked.hostname not in LOOPBACK_HOSTS or port is None:
+            return None
         for uri in registered:
             known = urlsplit(uri)
             if (
@@ -237,10 +253,16 @@ def redirect_matches(registered: Sequence[str], given: str) -> bool:
                 and known.path == asked.path
                 and known.query == asked.query
             ):
-                return True
+                host = f"[{known.hostname}]" if ":" in str(known.hostname) else known.hostname
+                query = f"?{known.query}" if known.query else ""
+                return f"http://{host}:{port}{known.path}{query}"
     except ValueError:
-        return False
-    return False
+        return None
+    return None
+
+
+def redirect_matches(registered: Sequence[str], given: str) -> bool:
+    return match_redirect(registered, given) is not None
 
 
 def with_query(uri: str, params: dict[str, str]) -> str:
@@ -272,29 +294,61 @@ def resource_matches(issuer: str, resource: str) -> bool:
 Fetcher = Callable[[str], bytes]
 
 
-def _public_address(host: str, port: int) -> bool:
-    """Every address the host resolves to is a public one (no SSRF to this network)."""
+NAT64 = ipaddress.ip_network("64:ff9b::/96")
+NAT64_LOCAL = ipaddress.ip_network("64:ff9b:1::/48")
+
+
+def _public(address: str) -> bool:
+    ip = ipaddress.ip_address(address)
+    if isinstance(ip, ipaddress.IPv6Address):
+        # Addresses that lead to IPv4 inside them are judged by that IPv4 address,
+        # or refused when they cannot be.
+        if ip.ipv4_mapped is not None:
+            return ip.ipv4_mapped.is_global
+        if ip.sixtofour is not None or ip.teredo is not None:
+            return False
+        if ip in NAT64 or ip in NAT64_LOCAL:
+            return False
+    return ip.is_global
+
+
+def public_address(host: str) -> str | None:
+    """One address of ``host`` when every address it resolves to is public; None otherwise
+    (no SSRF into this network). The fetch then connects to exactly this address."""
     try:
-        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
-    except OSError:
-        return False
-    addresses = {info[4][0] for info in infos}
-    return bool(addresses) and all(ipaddress.ip_address(a).is_global for a in addresses)
+        infos = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
+        addresses = sorted({str(info[4][0]) for info in infos})
+    except (OSError, ValueError):
+        return None
+    if not addresses or not all(_public(a) for a in addresses):
+        return None
+    return addresses[0]
 
 
 def fetch_metadata(url: str) -> bytes:
-    """GET a client ID metadata document: https on port 443 to a public address only,
-    no redirects, a short time limit and a size cap."""
+    """GET a client ID metadata document: https on port 443 to a public address only, the
+    connection pinned to the address that was checked (no DNS rebinding), no redirects, no
+    proxy from the environment, one deadline for the whole fetch and a size cap."""
     import httpx
 
     parts = urlsplit(url)
-    if parts.scheme != "https" or not parts.hostname or parts.port not in (None, 443):
+    host = parts.hostname
+    if parts.scheme != "https" or not host or parts.port not in (None, 443) or parts.username:
         raise OAuthError("invalid_client", "the client id is not a usable https address")
-    if not _public_address(parts.hostname, 443):
+    address = public_address(host)
+    if address is None:
         raise OAuthError("invalid_client", "the client id does not point to a public address")
+    pinned = f"[{address}]" if ":" in address else address
+    target = parts._replace(netloc=pinned).geturl()
+    deadline = time.monotonic() + FETCH_TIMEOUT
     with (
-        httpx.Client(timeout=FETCH_TIMEOUT, follow_redirects=False) as http,
-        http.stream("GET", url, headers={"Accept": "application/json"}) as answer,
+        httpx.Client(timeout=FETCH_TIMEOUT, follow_redirects=False, trust_env=False) as http,
+        http.stream(
+            "GET",
+            target,
+            headers={"Accept": "application/json", "Host": host},
+            extensions={"sni_hostname": host},
+        ) as answer,
     ):
         if answer.status_code != 200:
             raise OAuthError("invalid_client", "the client metadata document is not available")
@@ -303,6 +357,8 @@ def fetch_metadata(url: str) -> bytes:
             body += chunk
             if len(body) > MAX_METADATA_BYTES:
                 raise OAuthError("invalid_client", "the client metadata document is too large")
+            if time.monotonic() > deadline:
+                raise OAuthError("invalid_client", "the client metadata document is too slow")
         return body
 
 
@@ -360,6 +416,9 @@ class OAuth:
         self._store = store
         self._identities = identities
         self._fetch = fetch
+        # Metadata addresses that failed lately, so the endpoint cannot be used to send
+        # GET after GET to any address: url -> monotonic time until which it is refused.
+        self._failed: dict[str, float] = {}
 
     # -- clients ------------------------------------------------------------------
 
@@ -398,10 +457,17 @@ class OAuth:
             return Client(str(row[0]), str(row[1]), str(row[2]), tuple(json.loads(str(row[3]))))
         if not metadata_client_id(client_id):
             return None
+        now = time.monotonic()
+        if self._failed.get(client_id, 0.0) > now:
+            return None
         try:
             document = json.loads(self._fetch(client_id))
             name, uris = _client_fields(document, client_id=client_id)
         except Exception:  # noqa: BLE001 (a bad document or any transport failure: no client)
+            if len(self._failed) >= MAX_FAILED_FETCHES:
+                self._failed = {k: v for k, v in self._failed.items() if v > now}
+            if len(self._failed) < MAX_FAILED_FETCHES:
+                self._failed[client_id] = now + FAILED_FETCH_SECONDS
             return None
         with self._store.transaction() as conn:
             self._evict_unused(conn)
@@ -420,8 +486,9 @@ class OAuth:
         so registering cannot fill the store."""
         conn.execute(
             "DELETE FROM oauth_client WHERE id IN (SELECT id FROM oauth_client"
-            " WHERE used_at IS NULL ORDER BY created_at DESC LIMIT -1 OFFSET ?)",
-            (MAX_UNUSED_CLIENTS - 1,),
+            " WHERE used_at IS NULL AND id NOT IN (SELECT client FROM oauth_request"
+            " WHERE expires_at > ?) ORDER BY created_at DESC LIMIT -1 OFFSET ?)",
+            (utc_now(), MAX_UNUSED_CLIENTS - 1),
         )
 
     # -- the authorization request -------------------------------------------------
@@ -449,8 +516,12 @@ class OAuth:
             raise RequestError("unknown client")
         if redirect_uri is None and len(client.redirect_uris) == 1:
             redirect_uri = client.redirect_uris[0]
-        if redirect_uri is None or not redirect_matches(client.redirect_uris, redirect_uri):
+        matched = (
+            None if redirect_uri is None else match_redirect(client.redirect_uris, redirect_uri)
+        )
+        if matched is None:
             raise RequestError("the redirect address is not one the client registered")
+        redirect_uri = matched
         if state is not None and len(state) > MAX_STATE_LENGTH:
             raise OAuthError("invalid_request", "the state is too long")
         if response_type != "code":
@@ -470,6 +541,11 @@ class OAuth:
         )
         with self._store.transaction() as conn:
             conn.execute("DELETE FROM oauth_request WHERE expires_at <= ?", (utc_now(),))
+            conn.execute(
+                "DELETE FROM oauth_request WHERE id IN (SELECT id FROM oauth_request"
+                " WHERE client = ? ORDER BY created_at DESC LIMIT -1 OFFSET ?)",
+                (client.id, MAX_PENDING_PER_CLIENT - 1),
+            )
             conn.execute(
                 "DELETE FROM oauth_request WHERE id IN (SELECT id FROM oauth_request"
                 " ORDER BY created_at DESC LIMIT -1 OFFSET ?)",
@@ -664,6 +740,10 @@ class OAuth:
         refresh = REFRESH_PREFIX + secrets.token_urlsafe(32)
         conn.execute("DELETE FROM oauth_access WHERE expires_at <= ?", (utc_now(),))
         conn.execute(
+            "DELETE FROM oauth_code WHERE expires_at <= ?",
+            ((datetime.now(UTC) - timedelta(days=1)).isoformat(timespec="microseconds"),),
+        )
+        conn.execute(
             "INSERT INTO oauth_access (hash, grant_id, expires_at) VALUES (?, ?, ?)",
             (digest(access), grant_id, _later(ACCESS_SECONDS)),
         )
@@ -680,6 +760,14 @@ class OAuth:
             (utc_now(), grant_id),
         )
         conn.execute("DELETE FROM oauth_access WHERE grant_id = ?", (grant_id,))
+        conn.execute("DELETE FROM oauth_old_refresh WHERE grant_id = ?", (grant_id,))
+        # No credential is left on the connection: end it, so the estate does not show a
+        # connected service that is not (ADR 0003 decision 4).
+        conn.execute(
+            "UPDATE assignment SET ended_at = ? WHERE ended_at IS NULL AND id ="
+            " (SELECT assignment FROM oauth_grant WHERE id = ?)",
+            (utc_now(), grant_id),
+        )
 
     def _live_grant(self, conn: sqlite3.Connection, grant_id: str) -> Principal | None:
         """The entity acting as its role through a grant, unless the grant is revoked or

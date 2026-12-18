@@ -145,6 +145,8 @@ class Guards:
     audit: _FailedAuthBudget = field(default_factory=_FailedAuthBudget)
     failures: Throttle = field(default_factory=lambda: Throttle(THROTTLE_LIMIT, THROTTLE_SECONDS))
     options: Throttle = field(default_factory=lambda: Throttle(THROTTLE_LIMIT, THROTTLE_SECONDS))
+    # OAuth requests anyone may send (authorize, register): every one counts.
+    oauth: Throttle = field(default_factory=lambda: Throttle(THROTTLE_LIMIT, THROTTLE_SECONDS))
 
 
 _guards_lock = threading.Lock()

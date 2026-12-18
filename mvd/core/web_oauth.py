@@ -153,9 +153,20 @@ def public_router(core: Core) -> APIRouter:
     def preflight() -> Response:
         return Response(status_code=204, headers=CORS)
 
+    def busy(request: Request) -> bool:
+        """Count one open OAuth request; True when this address sent too many lately."""
+        guards = guards_of(request)
+        key = client_key(request)
+        if guards.oauth.blocked(key):
+            return True
+        guards.oauth.add(key)
+        return False
+
     @api.get(AUTHORIZE)
     def authorize(request: Request) -> Response:
         issuer = _need_issuer(core, request)
+        if busy(request):
+            return JSONResponse({"detail": "too many requests; wait a while"}, 429)
         query = request.query_params
         if any(len(query.getlist(key)) > 1 for key in query):
             return JSONResponse({"detail": "a parameter is repeated"}, 400)
@@ -226,10 +237,8 @@ def public_router(core: Core) -> APIRouter:
     @api.post(REGISTER)
     async def register(request: Request) -> JSONResponse:
         _need_issuer(core, request)
-        try:
-            refuse_if_throttled(request)
-        except HTTPException:
-            return _error(OAuthError("slow_down", "too many failed attempts; wait a while"), 429)
+        if busy(request):
+            return _error(OAuthError("slow_down", "too many requests; wait a while"), 429)
         body = await request.body()
         if len(body) > MAX_FORM_BYTES:
             return _error(OAuthError("invalid_client_metadata", "the request is too large"))

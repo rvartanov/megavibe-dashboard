@@ -460,6 +460,62 @@ def test_redirect_addresses() -> None:
     assert not redirect_matches(["https://a.example.test/cb"], "https://a.example.test/cb/x")
 
 
+def test_a_backslash_loopback_redirect_is_refused(client: TestClient) -> None:
+    DOCUMENTS[DOC_URL]["redirect_uris"] = ["http://127.0.0.1/cb"]
+    for sneaky in (
+        "http://evil.example.test\\@127.0.0.1/cb",
+        "http://127.0.0.1:8080/cb ",
+        "http://user@127.0.0.1:8080/cb",
+    ):
+        answer = _authorize(client, redirect_uri=sneaky)
+        assert answer.status_code == 400, sneaky
+        assert "location" not in answer.headers
+    fine = _authorize(client, redirect_uri="http://127.0.0.1:8080/cb")
+    assert fine.status_code == 303
+
+
+def test_flooding_does_not_drop_a_request_waiting_for_consent(
+    core: Core, client: TestClient
+) -> None:
+    started = _authorize(client)
+    request_id = started.headers["location"].split("request=")[1]
+    for _ in range(oauth.MAX_UNUSED_CLIENTS + 5):
+        core.oauth.register({"redirect_uris": ["https://a.example.test/cb"]})
+    assert core.oauth.pending(request_id) is not None
+    # And one address cannot send endless requests.
+    answers = [_authorize(client).status_code for _ in range(40)]
+    assert 429 in answers
+
+
+def test_revoking_ends_the_assignment_too(core: Core, client: TestClient) -> None:
+    got = _connected(core, client)
+    client.post("/oauth/revoke", data={"token": got["refresh_token"]}, headers=FORM)
+    _signed_in(client, got["admin"])
+    roles = client.get("/api/core/estate/roles").json()
+    assert all(a["ended_at"] for a in roles[0]["assignments"])
+
+
+def test_a_failed_metadata_fetch_is_not_retried_at_once(core: Core) -> None:
+    calls: list[str] = []
+
+    def failing(url: str) -> bytes:
+        calls.append(url)
+        raise OSError("down")
+
+    probe = oauth.OAuth(core.store, core.identities, failing)
+    assert probe.client("https://down.example.test/c.json") is None
+    assert probe.client("https://down.example.test/c.json") is None
+    assert len(calls) == 1
+
+
+def test_addresses_that_lead_inside_are_not_public() -> None:
+    assert not oauth._public("10.0.0.5")
+    assert not oauth._public("::ffff:127.0.0.1")
+    assert not oauth._public("64:ff9b::a00:5")
+    assert not oauth._public("2002:a00:5::1")
+    assert oauth._public("2606:4700::1111")
+
+
 def test_a_metadata_document_is_only_fetched_from_a_public_address(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
