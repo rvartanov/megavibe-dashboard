@@ -147,3 +147,97 @@ def test_a_delegated_wildcard_needs_the_wildcard_itself(
     perms.grant(boss, by=boss, bootstrap=True, pattern="monitoring.*")
     perms.grant(other, by=boss, pattern="monitoring.incident.*")
     assert perms.allowed(other, "monitoring.incident.close")
+
+
+def test_an_exception_takes_an_object_out_of_a_grant(
+    env: tuple[Permissions, Identities],
+) -> None:
+    perms, ids = env
+    boss, who = _who(ids, "boss"), _who(ids, "who")
+    perms.grant(boss, by=boss, pattern="security.secret.read", bootstrap=True)
+    grant = perms.grant(who, by=boss, pattern="security.secret.read", excluded=["vault:Private"])
+    assert grant.excluded == ("vault:Private",)
+    assert perms.grants(who)[0].excluded == ("vault:Private",)
+    assert perms.allowed(who, "security.secret.read", "vault:Infra")
+    assert perms.allowed(who, "security.secret.read", "vault:Later")  # a future folder
+    assert not perms.allowed(who, "security.secret.read", "vault:Private")
+    assert not perms.allowed(who, "security.secret.read", "vault:Private/child")
+    assert perms.allowed(who, "security.secret.read", "vault:PrivateNot")
+
+
+def test_a_more_specific_grant_still_reaches_inside_an_exception(
+    env: tuple[Permissions, Identities],
+) -> None:
+    perms, ids = env
+    boss, who = _who(ids, "boss"), _who(ids, "who")
+    perms.grant(boss, by=boss, pattern="security.secret.read", bootstrap=True)
+    perms.grant(who, by=boss, pattern="security.secret.read", excluded=["vault:A"])
+    perms.grant(who, by=boss, pattern="security.secret.read", scope="vault:A/open")
+    assert perms.allowed(who, "security.secret.read", "vault:A/open/x")
+    assert not perms.allowed(who, "security.secret.read", "vault:A/closed")
+
+
+def test_exceptions_must_lie_inside_the_scope(env: tuple[Permissions, Identities]) -> None:
+    perms, ids = env
+    boss, who = _who(ids, "boss"), _who(ids, "who")
+    perms.grant(boss, by=boss, pattern="security.secret.read", bootstrap=True)
+    bad: list[object] = [
+        ["vault:B"],  # outside vault:A
+        ["vault:A"],  # the scope itself
+        ["vault:A/x", "vault:A/x/y"],  # one inside another
+        ["not a scope"],
+        "vault:A/x",  # a string, not a list
+        [f"vault:A/{n}" for n in range(51)],
+    ]
+    for excluded in bad:
+        with pytest.raises(GrantError):
+            perms.grant(
+                who,
+                by=boss,
+                pattern="security.secret.read",
+                scope="vault:A",
+                excluded=excluded,  # type: ignore[arg-type]
+            )
+    assert perms.grants(who) == []
+
+
+def test_nobody_hands_on_past_their_own_exceptions(
+    env: tuple[Permissions, Identities],
+) -> None:
+    perms, ids = env
+    root, mid, low = _who(ids, "root"), _who(ids, "mid"), _who(ids, "low")
+    perms.grant(root, by=root, pattern="security.secret.read", bootstrap=True)
+    perms.grant(mid, by=root, pattern="security.secret.read", excluded=["vault:P"])
+    # Without the exception, or covering it, it reaches further than mid's own grant.
+    with pytest.raises(GrantError):
+        perms.grant(low, by=mid, pattern="security.secret.read")
+    with pytest.raises(GrantError):
+        perms.grant(low, by=mid, pattern="security.secret.read", scope="vault:P/x")
+    # The same or a wider exception, or a scope beside it, is fine.
+    perms.grant(low, by=mid, pattern="security.secret.read", excluded=["vault:P"])
+    perms.grant(low, by=mid, pattern="security.secret.read", scope="vault:Q")
+    perms.grant(
+        low, by=mid, pattern="security.secret.read", scope="vault:R", excluded=["vault:R/s"]
+    )
+    assert not perms.allowed(low, "security.secret.read", "vault:P")
+    assert perms.allowed(low, "security.secret.read", "vault:Q")
+
+
+def test_a_role_grant_keeps_its_exceptions(tmp_path: Path) -> None:
+    from mvd.core.permissions import Holder
+    from mvd.core.roles import Roles
+
+    store = Store(tmp_path / "s" / "mvd.db", [identity.SCHEMA, permissions.SCHEMA])
+    registry = ActionRegistry()
+    registry.register(ACTIONS[3:], domain="security")
+    perms = Permissions(store, registry)
+    ids = Identities(store)
+    roles = Roles(store, ids, perms)
+    boss = ids.add("boss", Kind.PERSON)
+    perms.grant(boss, by=boss, pattern="security.secret.read", bootstrap=True)
+    role = roles.create_role("reader", by=boss)
+    grant = perms.grant_holder(
+        role.holder, by=boss, pattern="security.secret.read", excluded=["vault:P"]
+    )
+    assert perms.holder_grants(Holder("role", role.id))[0].excluded == ("vault:P",)
+    assert grant.excluded == ("vault:P",)
