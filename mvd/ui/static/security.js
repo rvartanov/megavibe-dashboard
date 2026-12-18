@@ -82,7 +82,9 @@ export async function showSecurity(ctx) {
       <p class="ds-callout ds-callout--${error.status === 409 ? "info" : "danger"}" role="alert">${esc(ctx.t(error.status === 409 ? "vault.not_configured" : "vault.error.unavailable"))}</p>`;
     return;
   }
-  ctx.main.innerHTML = `<h1>${esc(ctx.t("vault.title"))}</h1><p>${esc(ctx.t("vault.intro"))}</p>
+  // Everything lives in one page-local root: a new render or another page replaces it, and its
+  // listeners go with it, so no old handler ever sends a second request.
+  ctx.main.innerHTML = `<div class="mvd-vault"><h1>${esc(ctx.t("vault.title"))}</h1><p>${esc(ctx.t("vault.intro"))}</p>
     <p id="vault-status" role="status"></p>
     <div class="ds-callout ds-callout--info mvd-confirm" hidden>${ctx.icons.get("shield") || ""}<div class="ds-callout__body"><p>${esc(ctx.t("vault.confirm.needed"))}</p>
       <button class="ds-btn ds-btn--primary" type="button" data-confirm>${esc(ctx.t("vault.confirm.button"))}</button></div></div>
@@ -96,14 +98,23 @@ export async function showSecurity(ctx) {
       <form class="mvd-route-form" data-new-folder>
       <label class="ds-field"><span class="ds-label">${esc(ctx.t("vault.folder.name"))}</span>
       <input class="ds-input" name="name" required maxlength="128" autocomplete="off" spellcheck="false"><span class="ds-hint">${esc(ctx.t("vault.folder.name_hint"))}</span></label>
-      <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(ctx.t("vault.folder.create"))}</button></div></form></details>`;
+      <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(ctx.t("vault.folder.create"))}</button></div></form></details></div>`;
+  const root = ctx.main.querySelector(".mvd-vault");
 
   const status = (text) => { document.getElementById("vault-status").textContent = text; };
-  const confirmBox = ctx.main.querySelector(".mvd-confirm");
+  const confirmBox = root.querySelector(".mvd-confirm");
+  // The one step waiting for a passkey confirmation, and the edit form it came from (if any).
   let retry = null;
+  let retryForm = null;
+  const dropRetry = () => {
+    retry = null;
+    retryForm = null;
+    confirmBox.hidden = true;
+  };
 
   // Run a value step; when the passkey sign-in is too old, offer it and repeat the step after.
-  async function guarded(step) {
+  async function guarded(step, form = null) {
+    dropRetry();
     try {
       await step();
       confirmBox.hidden = true;
@@ -111,6 +122,7 @@ export async function showSecurity(ctx) {
       if (error.signin) throw error;
       if (needsPasskey(error) && ctx.passkey) {
         retry = step;
+        retryForm = form;
         confirmBox.hidden = false;
         confirmBox.querySelector("button").focus();
         status("");  // the callout says it, once
@@ -130,8 +142,10 @@ export async function showSecurity(ctx) {
     confirmBox.hidden = true;
     status(ctx.t("vault.confirm.done"));
     const step = retry;
-    retry = null;
-    if (step) await guarded(step);
+    const form = retryForm;
+    dropRetry();
+    // Never repeat a write whose form was closed or emptied since.
+    if (step && (!form || (form.isConnected && !form.hidden))) await guarded(step, form);
   });
 
   async function loadFolder(details) {
@@ -145,7 +159,7 @@ export async function showSecurity(ctx) {
     }
   }
 
-  for (const details of ctx.main.querySelectorAll(".mvd-folder")) {
+  for (const details of root.querySelectorAll(".mvd-folder")) {
     details.addEventListener("toggle", () => { if (details.open) loadFolder(details); });
   }
 
@@ -157,7 +171,7 @@ export async function showSecurity(ctx) {
     clearTimeout(timers.get(row));
   }
 
-  ctx.main.addEventListener("click", async (event) => {
+  root.addEventListener("click", async (event) => {
     const button = event.target.closest("button");
     const row = button?.closest(".mvd-item");
     if (!row) return;
@@ -188,12 +202,13 @@ export async function showSecurity(ctx) {
       form.elements.secret.focus();
     } else if (button.hasAttribute("data-cancel")) {
       const form = row.querySelector("[data-change]");
+      if (retryForm === form) dropRetry();
       form.reset();
       form.hidden = true;
     }
   });
 
-  ctx.main.addEventListener("submit", async (event) => {
+  root.addEventListener("submit", async (event) => {
     const form = event.target;
     event.preventDefault();
     if (form.matches("[data-change]")) {
@@ -205,14 +220,14 @@ export async function showSecurity(ctx) {
         form.hidden = true;
         hide(row);
         status(ctx.t("vault.saved", { name: body.name }));
-      });
+      }, form);
     } else if (form.matches("[data-add]")) {
       const body = { folder: form.dataset.add, name: form.elements.name.value.trim(), secret: form.elements.secret.value, create_only: true };
       await guarded(async () => {
         await ctx.json(`${API}/secrets`, { method: "PUT", body: JSON.stringify(body) });
         status(ctx.t("vault.added", { name: body.name }));
         await loadFolder(form.closest(".mvd-folder"));
-      });
+      }, form);
     } else if (form.matches("[data-new-folder]")) {
       const name = form.elements.name.value.trim();
       try {
@@ -225,7 +240,7 @@ export async function showSecurity(ctx) {
       }
     } else if (form.matches(".mvd-vault-search")) {
       const q = form.elements.q.value.trim();
-      const found = ctx.main.querySelector(".mvd-vault-found");
+      const found = root.querySelector(".mvd-vault-found");
       try {
         const result = await ctx.json(`${API}/search?q=${encodeURIComponent(q)}`);
         const rows = [
