@@ -8,16 +8,20 @@ request is checked through core permissions as the principal the token became at
 configured address as its ``Host`` and sends no forwarding headers and no ``Origin``, as the
 Secrets Service did.
 
-Paths: ``get``, ``put``, ``search``, ``folders/list`` and ``folders/create``. Token
-management (``tokens/list|create|revoke``) answers ``unavailable`` until it arrives with the
-rollback write-back.
+Paths: ``get``, ``put``, ``search``, ``folders/list``, ``folders/create`` and token management
+(``tokens/list|create|revoke``). A token issued or revoked here changes both sides: the
+principal, token and grants in core, and the Secrets Service token tables with valid seals
+(the rollback write-back of gate point 7), so the old service could take over again.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
+import secrets
 import sqlite3
 from collections.abc import Callable
+from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import FastAPI, Request
@@ -26,13 +30,24 @@ from starlette.concurrency import run_in_threadpool
 
 from mvd.core.approvals import ApprovalRequired
 from mvd.core.context import Core, Forbidden
-from mvd.core.identity import Principal
+from mvd.core.identity import Kind, Principal
 from mvd.core.paths import InsecurePathError
+from mvd.core.permissions import MAX_EXCLUDED
 from mvd.core.proposals import ProposalFiled
 from mvd.security import actions
 from mvd.security.actions import folder_scope
+from mvd.security.importer import PREFIX as TOKEN_PREFIX
+from mvd.security.importer import SERVICE_PRINCIPAL, plan_for
 from mvd.security.service import NotConfigured, Service, Settings
-from mvd.security.vault import VaultError, VaultNotFound, check_folder, check_name
+from mvd.security.vault import (
+    TokenLifetimeError,
+    TokenRow,
+    Vault,
+    VaultError,
+    VaultNotFound,
+    check_folder,
+    check_name,
+)
 
 PREFIX = "/api/v1/"
 BODY_LIMIT = 131_072
@@ -143,11 +158,12 @@ def compat_app(core: Core, listen: str, settings: Settings | None = None) -> Fas
         who = core.identities.authenticate(values[0][7:])
         try:
             form = await _form(request)
-            if path in TOKEN_PATHS:
-                return _error(503, "unavailable")
-            answer: JSONResponse = await run_in_threadpool(_handle, path, form, who)
+            handler = _tokens if path in TOKEN_PATHS else _handle
+            answer: JSONResponse = await run_in_threadpool(handler, path, form, who)
             return answer
-        except _Denied:
+        except TokenLifetimeError:
+            return _error(400, "ttl_hours_must_be_integer_1_to_720")
+        except (_Denied, PermissionError):
             return _error(403, "denied")
         except (KeyError, VaultNotFound):
             return _error(404, "not_found")
@@ -233,6 +249,149 @@ def compat_app(core: Core, listen: str, settings: Settings | None = None) -> Fas
             "write",
         )
         return _answer(200, {"saved": True})
+
+    def admin_id(who: Principal) -> str | None:
+        """The Secrets Service id of the admin token this principal was imported from."""
+        with core.store.reading() as conn:
+            row = conn.execute(
+                "SELECT ss_id FROM vault_token WHERE principal = ? AND kind = 'admin'",
+                (who.id,),
+            ).fetchone()
+        return None if row is None else str(row[0])
+
+    def manage(who: Principal, run: Callable[[], Any], detail: str) -> Any:
+        try:
+            return core.perform(who, actions.TOKEN_MANAGE, run, detail=detail)
+        except (Forbidden, ApprovalRequired, ProposalFiled):
+            raise _Denied from None
+
+    def _tokens(path: str, form: dict[str, Any], who: Principal | None) -> JSONResponse:
+        """``tokens/*`` as the Secrets Service answered an admin token."""
+        if who is None or not allowed(who, actions.TOKEN_MANAGE, None):
+            raise _Denied
+        vault = service().vault()
+        if path == "tokens/list":
+            if form:
+                raise ValueError("form")
+            listed = manage(who, vault.agent_tokens, "token list")
+            return _answer(200, {"tokens": listed})
+        if path == "tokens/revoke":
+            if set(form) != {"id"}:
+                raise ValueError("form")
+            manage(who, lambda: _revoke(vault, form["id"]), "token revoke")
+            return _answer(200, {"revoked": True})
+        # tokens/create: only an imported admin token has an id the new token can name as
+        # its issuer, which the rollback needs.
+        issuer = admin_id(who)
+        if issuer is None:
+            raise _Denied
+        if "ttl_hours" not in form:
+            raise TokenLifetimeError("ttl_hours")
+        fields = set(form)
+        if fields in (
+            {"permissions", "default_access", "label", "ttl_hours"},
+            {"permissions", "default_access", "label", "ttl_hours", "confirm_all"},
+        ):
+            default = form["default_access"]
+            if (default is not None and form.get("confirm_all") is not True) or (
+                default is None and "confirm_all" in form
+            ):
+                raise ValueError("confirm_all")
+            scope: object = {"default": default, "folders": form["permissions"]}
+            policy = True
+        elif fields in (
+            {"folders", "label", "access", "ttl_hours"},
+            {"folders", "label", "access", "ttl_hours", "confirm_all"},
+        ):
+            folders = form["folders"]
+            if folders == "*" and form.get("confirm_all") is True:
+                scope = "*"
+            elif isinstance(folders, list) and "confirm_all" not in form:
+                scope = folders
+            else:
+                raise ValueError("folders")
+            policy = False
+        else:
+            raise ValueError("form")
+        made: tuple[str, str] = manage(
+            who,
+            lambda: _issue(vault, scope, form, issuer, policy=policy),
+            "token create",
+        )
+        return _answer(201, {"id": made[0], "token": made[1]})
+
+    def _issue(
+        vault: Vault, scope: object, form: dict[str, Any], issuer: str, *, policy: bool
+    ) -> tuple[str, str]:
+        """Issue in the Secrets Service tables, then make the principal, token and grants
+        in core (inside the caller's transaction). When core fails, the new row is taken
+        back: its bearer value was never handed out."""
+        service_principal = core.identities.by_name(SERVICE_PRINCIPAL)
+        if service_principal is None:
+            raise NotConfigured("run `mvd security import --apply` first")
+        token_id = secrets.token_hex(16)
+        while core.identities.by_name(TOKEN_PREFIX + token_id[:8]) is not None:
+            token_id = secrets.token_hex(16)
+        row, bearer = vault.issue_token(
+            scope,
+            form["label"],
+            form.get("access", "read"),
+            form["ttl_hours"],
+            issuer=issuer,
+            policy=policy,
+            token_id=token_id,
+        )
+        try:
+            _register(vault, row, bearer, service_principal)
+        except BaseException:
+            vault.discard_token(row.id)
+            raise
+        return row.id, bearer
+
+    def _register(vault: Vault, row: TokenRow, bearer: str, by: Principal) -> None:
+        tops = tuple(f for f in vault.folders() if "/" not in f)
+        plan = plan_for(row, tops)
+        if any(len(g.excluded) > MAX_EXCLUDED for g in plan.grants):
+            raise ValueError("a policy that denies this many folders must be split")
+        made = core.identities.add(plan.name, Kind.AGENT, created_by=by.id)
+        token = core.identities.import_token_hash(
+            made.id,
+            hashlib.sha256(bearer.encode("ascii")).hexdigest(),
+            row.label[:100],
+            None if row.expires_at is None else datetime.fromtimestamp(row.expires_at, UTC),
+        )
+        for g in plan.grants:
+            core.permissions.grant(
+                made, by=by, pattern=g.pattern, scope=g.scope, excluded=g.excluded
+            )
+        with core.store.transaction() as conn:
+            conn.execute(
+                "INSERT INTO vault_token (ss_id, principal, token, kind, issuer, created_at,"
+                " imported_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (
+                    row.id,
+                    made.id,
+                    token,
+                    row.kind,
+                    row.issuer,
+                    row.created_at,
+                    datetime.now(UTC).isoformat(timespec="seconds"),
+                ),
+            )
+
+    def _revoke(vault: Vault, token_id: object) -> None:
+        """Revoke in core first, then in the Secrets Service tables: when the second
+        fails, the transaction takes the first back."""
+        if not isinstance(token_id, str):
+            raise ValueError("id")
+        with core.store.reading() as conn:
+            found = conn.execute(
+                "SELECT token FROM vault_token WHERE ss_id = ? AND kind != 'admin'",
+                (token_id,),
+            ).fetchone()
+        if found is not None:
+            core.identities.revoke_token(str(found[0]))
+        vault.revoke_token(token_id)
 
     def _create_folder(name: str, who: Principal | None) -> JSONResponse:
         """As the Secrets Service: an admin token makes any folder, an agent token a
