@@ -82,8 +82,10 @@ async function showList(ctx) {
     const text = new FormData(event.target).get("text").trim();
     if (!text) return;
     try {
-      const made = await json(API, { method: "POST", body: JSON.stringify({ text }) });
-      location.hash = `#/concierge?thread=${made.thread.id}`;
+      await oneAtATime(event.target, async () => {
+        const made = await json(API, { method: "POST", body: JSON.stringify({ text }) });
+        location.hash = `#/concierge?thread=${made.thread.id}`;
+      });
     } catch (error) {
       if (error.signin) throw error;
       status(errorText(ctx, error));
@@ -93,10 +95,10 @@ async function showList(ctx) {
     for (const button of item.querySelectorAll("[data-decide]")) {
       button.addEventListener("click", async () => {
         try {
-          await json(`/api/core/proposals/${encodeURIComponent(item.dataset.proposal)}/decision`, {
+          await oneAtATime(item, () => json(`/api/core/proposals/${encodeURIComponent(item.dataset.proposal)}/decision`, {
             method: "POST",
             body: JSON.stringify({ decision: button.dataset.decide }),
-          });
+          }));
           await showList(ctx);
           status(t(button.dataset.decide === "approve" ? "concierge.page.approved" : "concierge.page.rejected"));
         } catch (error) {
@@ -105,6 +107,22 @@ async function showList(ctx) {
         }
       });
     }
+  }
+}
+
+// One action at a time: while a send or decision is on its way, its form or button is busy and
+// another tap does nothing. On success the view is drawn again, so only a failure frees it.
+async function oneAtATime(el, work) {
+  if (el.dataset.busy) return;
+  el.dataset.busy = "1";
+  const buttons = el.matches("button") ? [el] : [...el.querySelectorAll("button")];
+  for (const b of buttons) b.disabled = true;
+  try {
+    await work();
+  } catch (error) {
+    delete el.dataset.busy;
+    for (const b of buttons) b.disabled = false;
+    throw error;
   }
 }
 
@@ -133,7 +151,7 @@ async function showThread(ctx, id) {
     const text = new FormData(event.target).get("text").trim();
     if (!text) return;
     try {
-      await json(`${API}/${encodeURIComponent(id)}/messages`, { method: "POST", body: JSON.stringify({ text }) });
+      await oneAtATime(event.target, () => json(`${API}/${encodeURIComponent(id)}/messages`, { method: "POST", body: JSON.stringify({ text }) }));
       await showThread(ctx, id);
       status(t("concierge.page.sent"));
     } catch (error) {
@@ -141,9 +159,9 @@ async function showThread(ctx, id) {
       status(errorText(ctx, error));
     }
   });
-  main.querySelector(".mvd-concierge-close-thread")?.addEventListener("click", async () => {
+  main.querySelector(".mvd-concierge-close-thread")?.addEventListener("click", async (event) => {
     try {
-      await json(`${API}/${encodeURIComponent(id)}/close`, { method: "POST" });
+      await oneAtATime(event.currentTarget, () => json(`${API}/${encodeURIComponent(id)}/close`, { method: "POST" }));
       await showThread(ctx, id);
     } catch (error) {
       if (error.signin) throw error;
