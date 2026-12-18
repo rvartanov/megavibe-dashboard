@@ -39,12 +39,12 @@ const encodePath = (folder) => folder.split("/").map(encodeURIComponent).join("/
 function itemRow(ctx, folder, name) {
   return `<li class="mvd-route mvd-item" data-folder="${esc(folder)}" data-name="${esc(name)}">
     <span class="mvd-route__body"><span class="mvd-item__name">${quietIcon(ctx, "key-round", ctx.t("vault.item"))} <strong>${esc(name)}</strong></span>
-      <span class="mvd-reveal" hidden><input class="ds-input mvd-reveal__value" readonly autocomplete="off" spellcheck="false" aria-label="${esc(ctx.t("vault.value_of", { name }))}">
+      <span class="mvd-reveal" hidden><textarea class="ds-input mvd-reveal__value" readonly rows="2" autocomplete="off" spellcheck="false" aria-label="${esc(ctx.t("vault.value_of", { name }))}"></textarea>
       <span class="mvd-form-actions"><button class="ds-btn" type="button" data-copy>${esc(ctx.t("vault.copy"))}</button>
       <button class="ds-btn" type="button" data-hide>${esc(ctx.t("vault.hide"))}</button></span></span>
       <form class="mvd-route-form" data-change hidden>
         <label class="ds-field"><span class="ds-label">${esc(ctx.t("vault.new_value"))}</span>
-        <input class="ds-input" name="secret" type="password" required maxlength="65536" autocomplete="new-password" spellcheck="false"></label>
+        <textarea class="ds-input mvd-secret-input" name="secret" required maxlength="65536" rows="3" autocomplete="off" autocapitalize="none" spellcheck="false"></textarea></label>
         <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(ctx.t("vault.save"))}</button>
         <button class="ds-btn" type="button" data-cancel>${esc(ctx.t("vault.cancel"))}</button></div></form></span>
     <span class="mvd-route__actions">
@@ -62,7 +62,7 @@ function folderBody(ctx, folder, items) {
     <label class="ds-field"><span class="ds-label">${esc(ctx.t("vault.add.name"))}</span>
     <input class="ds-input" name="name" required maxlength="128" autocomplete="off" spellcheck="false"></label>
     <label class="ds-field"><span class="ds-label">${esc(ctx.t("vault.add.value"))}</span>
-    <input class="ds-input" name="secret" type="password" required maxlength="65536" autocomplete="new-password" spellcheck="false"></label>
+    <textarea class="ds-input mvd-secret-input" name="secret" required maxlength="65536" rows="3" autocomplete="off" autocapitalize="none" spellcheck="false"></textarea></label>
     <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(ctx.t("vault.save"))}</button></div></form></details>`;
 }
 
@@ -164,9 +164,12 @@ export async function showSecurity(ctx) {
   }
 
   const timers = new WeakMap();
+  // The exact value as stored (a field may normalise line breaks), only while it is shown.
+  const shown = new WeakMap();
   function hide(row) {
     const reveal = row.querySelector(".mvd-reveal");
-    reveal.querySelector("input").value = "";
+    shown.delete(row);
+    reveal.querySelector("textarea").value = "";
     reveal.hidden = true;
     clearTimeout(timers.get(row));
   }
@@ -180,7 +183,10 @@ export async function showSecurity(ctx) {
       await guarded(async () => {
         const { value } = await ctx.json(`${API}/secrets/read`, { method: "POST", body: JSON.stringify(ref) });
         const reveal = row.querySelector(".mvd-reveal");
-        reveal.querySelector("input").value = value;
+        shown.set(row, value);
+        const field = reveal.querySelector("textarea");
+        field.value = value;
+        field.rows = Math.min(8, Math.max(2, value.split("\n").length));
         reveal.hidden = false;
         clearTimeout(timers.get(row));
         timers.set(row, setTimeout(() => hide(row), HIDE_AFTER_MS));
@@ -191,7 +197,7 @@ export async function showSecurity(ctx) {
       row.querySelector("[data-show]").focus();
     } else if (button.hasAttribute("data-copy")) {
       try {
-        await navigator.clipboard.writeText(row.querySelector(".mvd-reveal input").value);
+        await navigator.clipboard.writeText(shown.get(row) ?? "");
         status(ctx.t("vault.copied"));
       } catch {
         status(ctx.t("vault.copy_failed"));
