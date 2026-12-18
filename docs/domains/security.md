@@ -69,13 +69,14 @@ and grants that reach exactly what it reached in the Secrets Service:
   writes; a token that writes everywhere gets that inside each existing top-level folder,
   because only an admin token makes a top-level folder;
 - a policy token gets a grant at each place its default or a rule gives a right, leaving
-  out (`excluded`) the deeper rules that take that right away, so the most specific rule
-  still wins;
+  out (`excluded`) every deeper place where a rule takes that right away, also below a
+  rule that keeps it, so the most specific rule still wins;
 - an admin token gets `security.folder.read`, `security.folder.create` and
   `security.token.manage`, never a value.
 
 The grants are made by the domain's own principal `vault`, which holds every security
-action and has no token. A row whose seal does not check, a name already in use or a
+action and has no token; the import makes it and refuses when the name `vault` is taken.
+A row whose seal does not check, a name already in use or a
 second run stops the import before anything is written. The table `vault_token` keeps the
 Secrets Service id, kind and issuer of each imported token for the compatibility API and
 the rollback.

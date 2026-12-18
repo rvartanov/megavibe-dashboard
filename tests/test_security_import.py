@@ -175,6 +175,17 @@ def test_a_name_in_use_stops_the_import_before_any_write(core: Core, vault: Vaul
     assert core.identities.by_name("vault") is None
 
 
+def test_an_existing_vault_name_is_never_reused(core: Core, vault: Vault) -> None:
+    from mvd.core.identity import Kind
+
+    someone = core.identities.add("vault", Kind.PERSON)
+    with pytest.raises(ImportError_, match="vault"):
+        run_import(core, vault, apply=True)
+    assert core.permissions.grants(someone) == []
+    with core.store.reading() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM vault_token").fetchone()[0] == 0
+
+
 def test_a_tampered_row_stops_the_import(core: Core, vault: Vault) -> None:
     with sqlite3.connect(vault.path) as conn:
         conn.execute("UPDATE tokens SET access = 'read_write' WHERE access = 'read'")
@@ -201,6 +212,12 @@ def test_policy_grants_mirror_the_most_specific_rule() -> None:
     }
     assert creates == {(folder_scope("a"), (folder_scope("a/b"),)), (folder_scope("c"), ())}
     assert policy_grants(None, ()) == []
+    # A denial below a rule that keeps the right is left out of every covering grant.
+    nested = policy_grants("read", (("a", "read"), ("a/b", "none"), ("a/b/c", "read")))
+    for grant in nested:
+        if grant.pattern == actions.SECRET_READ and grant.scope in (None, folder_scope("a")):
+            assert grant.excluded == (folder_scope("a/b"),)
+    assert any(g.scope == folder_scope("a/b/c") and not g.excluded for g in nested)
 
 
 def test_the_command_is_a_dry_run_unless_asked(
@@ -224,3 +241,52 @@ def test_the_command_is_a_dry_run_unless_asked(
         assert main(["security", "import", "--data", str(data), "--apply"], env) == 1
     finally:
         del os.environ["MVD_VAULT_DIR"], os.environ["MVD_VAULT_KEY_FILE"]
+
+
+def _reference(default: str | None, rules: dict[str, str], folder: str) -> str | None:
+    """The Secrets Service answer: the most specific covering rule, else the default."""
+    best = None
+    for name in rules:
+        if (folder == name or folder.startswith(name + "/")) and (
+            best is None or len(name) > len(best)
+        ):
+            best = name
+    return default if best is None else rules[best]
+
+
+@pytest.mark.parametrize(
+    ("default", "rules"),
+    [
+        ("read", {"a": "read", "a/b": "none", "a/b/c": "read"}),
+        ("read_write", {"a": "read", "a/b": "none", "c": "write"}),
+        (None, {"a": "read_write", "a/b": "read", "a/b/c": "none", "a/b/c/d": "write"}),
+        ("none", {"a": "read", "a/b": "read_write"}),
+        ("write", {"a/b": "none", "a": "read_write"}),
+    ],
+)
+def test_policies_answer_like_the_secrets_service(
+    core: Core, default: str | None, rules: dict[str, str]
+) -> None:
+    from mvd.core.identity import Kind
+
+    who = core.identities.add("policy-check", Kind.AGENT)
+    boss = core.identities.add("policy-boss", Kind.PERSON)
+    for grant in policy_grants(default, tuple(rules.items()), ("a", "c", "z")):
+        core.permissions.grant(
+            who,
+            by=boss,
+            pattern=grant.pattern,
+            scope=grant.scope,
+            excluded=grant.excluded,
+            bootstrap=True,
+        )
+    folders = ("a", "a/b", "a/b/c", "a/b/c/d", "a/b/c/d/e", "a/x", "c", "c/y", "z")
+    for folder in folders:
+        want = _reference(default, rules, folder) or "none"
+        scope = folder_scope(folder)
+        assert core.permissions.allowed(who, actions.SECRET_READ, scope) == (
+            want in ("read", "read_write")
+        ), folder
+        assert core.permissions.allowed(who, actions.SECRET_WRITE, scope) == (
+            want in ("write", "read_write")
+        ), folder

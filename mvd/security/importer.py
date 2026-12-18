@@ -152,35 +152,34 @@ def policy_grants(
     if default is not None:
         access[None] = default
 
-    def parent_rule(place: str) -> str | None:
-        """The nearest rule above ``place`` (None is the default, or nothing)."""
-        best: str | None = None
-        for other in access:
-            if (
-                other is not None
-                and other != place
-                and _covers(other, place)
-                and (best is None or len(other) > len(best))
-            ):
-                best = other
-        return best
+    def under(outer: str | None, inner: str) -> bool:
+        """``inner`` lies strictly below ``outer`` (None is the root)."""
+        return inner != outer and (outer is None or _covers(outer, inner))
 
     plans: list[GrantPlan] = []
     for capability in ("read", "write"):
+        denials = [
+            place
+            for place, right in access.items()
+            if place is not None and capability not in _rights(right)
+        ]
         for place, right in access.items():
             if capability not in _rights(right):
                 continue
-            # Leave out the deeper rules, right below this one, that take the right away.
+            # Leave out every place below this one where a rule takes the right away,
+            # also below a deeper rule that keeps it: core allows when any grant covers
+            # a folder, so each grant must stop where the policy says no. Only the
+            # topmost such places (exceptions do not nest); a rule giving the right back
+            # further down has its own grant.
+            inside = [d for d in denials if under(place, d)]
             below = tuple(
-                folder_scope(other)
-                for other, other_right in access.items()
-                if other is not None
-                and other != place
-                and (place is None or _covers(place, other))
-                and parent_rule(other) == place
-                and capability not in _rights(other_right)
+                sorted(
+                    folder_scope(d)
+                    for d in inside
+                    if not any(o != d and _covers(o, d) for o in inside)
+                )
             )
-            plans.extend(_grants_for(capability, place, tuple(sorted(below)), tops))
+            plans.extend(_grants_for(capability, place, below, tops))
     return plans
 
 
@@ -209,13 +208,11 @@ def _when(seconds: int | None) -> datetime | None:
 
 
 def _service_principal(core: Core) -> Principal:
-    found = core.identities.by_name(SERVICE_PRINCIPAL)
-    if found is None:
-        found = core.identities.add(SERVICE_PRINCIPAL, Kind.AGENT)
-    held = {(g.pattern, g.scope) for g in core.permissions.grants(found)}
+    """Make the domain's own principal: new, tokenless, holding every security action.
+    ``run_import`` has checked that the name is free, so no existing identity is reused."""
+    found = core.identities.add(SERVICE_PRINCIPAL, Kind.AGENT)
     for pattern in _ALL_SECURITY:
-        if (pattern, None) not in held:
-            core.permissions.grant(found, by=found, pattern=pattern, bootstrap=True)
+        core.permissions.grant(found, by=found, pattern=pattern, bootstrap=True)
     return found
 
 
@@ -246,6 +243,9 @@ def run_import(core: Core, vault: Vault, *, apply: bool = False) -> Report:
         raise ImportError_("vault tokens were imported before; this import runs once")
     if taken:
         raise ImportError_(f"{len(taken)} principal name(s) are in use already")
+    if core.identities.by_name(SERVICE_PRINCIPAL) is not None:
+        # Never hand every vault right to an identity someone else made under this name.
+        raise ImportError_(f"the name {SERVICE_PRINCIPAL!r} is in use already")
     if not apply:
         return report
     with core.store.atomic() as conn:
