@@ -85,6 +85,26 @@ SCHEMA = Schema(
                 "ALTER TABLE system_intent_new RENAME TO system_intent",
             ),
         ),
+        Migration(
+            4,
+            "machines with an agent (ADR 0006): enrolment and the last report",
+            (
+                """CREATE TABLE system_machine (
+                    name          TEXT PRIMARY KEY,
+                    principal     TEXT,
+                    created_at    TEXT NOT NULL,
+                    created_by    TEXT NOT NULL,
+                    creator       TEXT NOT NULL,
+                    code_hash     TEXT,
+                    code_expires  TEXT,
+                    enrolled_at   TEXT,
+                    last_seen     TEXT,
+                    agent_version TEXT,
+                    report        TEXT,
+                    reported_at   TEXT
+                ) STRICT""",
+            ),
+        ),
     ),
 )
 
