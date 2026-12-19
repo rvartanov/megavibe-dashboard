@@ -242,7 +242,8 @@ class MachineRoutes:
                 )
             else:
                 conn.execute(
-                    "UPDATE system_machine SET apply_error = ?, paused_reason = ? WHERE name = ?",
-                    (code or "apply_failed", f"revision {revision} failed", name),
+                    "UPDATE system_machine SET apply_error = ?, paused_reason = ?"
+                    " WHERE name = ? AND (applied_revision IS NULL OR applied_revision < ?)",
+                    (code or "apply_failed", f"revision {revision} failed", name, revision),
                 )
         return {"machine": name, "revision": revision, "ok": ok}

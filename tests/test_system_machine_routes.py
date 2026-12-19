@@ -201,8 +201,11 @@ def test_the_agent_cannot_claim_a_future_revision_or_step_back(
     assert future.json()["detail"]["code"] == "applied_invalid"
     client.post(f"{BASE}/agent/applied", json={"revision": 2, "ok": True}, headers=agent)
     client.post(f"{BASE}/agent/applied", json={"revision": 1, "ok": True}, headers=agent)
+    late = {"revision": 1, "ok": False, "code": "caddy_invalid"}
+    client.post(f"{BASE}/agent/applied", json=late, headers=agent)
     shown = client.get(f"{BASE}/machines/server-a/routes", headers=who).json()
     assert shown["applied_revision"] == 2
+    assert shown["paused"] is False
     # The agent may not change routes itself, nor answer for another machine's routes.
     own = client.post(f"{BASE}/machines/server-a/routes/preview", json=save(2), headers=agent)
     assert own.status_code == 403
