@@ -251,12 +251,23 @@ class DnsChanges:
         if adds or removes:
             try:
                 token = self._provider.write_token()
-                for r in adds:  # first add, then remove: the name never goes empty
+                # Add first, then remove, so the name never goes empty; but a CNAME must be
+                # alone on its name, so a removal that clashes with an addition goes first.
+                clash = [
+                    r
+                    for r in removes
+                    if any(a.name == r.name and "CNAME" in (a.type, r.type) for a in adds)
+                ]
+                for r in clash:
+                    self._provider.remove(change.zone, r, token)
+                    removed.append(r)
+                for r in adds:
                     self._provider.add(change.zone, r, token)
                     added.append(r)
                 for r in removes:
-                    self._provider.remove(change.zone, r, token)
-                    removed.append(r)
+                    if r not in clash:
+                        self._provider.remove(change.zone, r, token)
+                        removed.append(r)
             except StateError as exc:
                 problem = exc
         try:

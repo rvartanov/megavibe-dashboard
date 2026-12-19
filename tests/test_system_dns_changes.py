@@ -73,6 +73,9 @@ class Provider:
         if self.ignore_writes:
             return b""
         if method == "POST":
+            same = [e for e in self.zones[zone] if e["name"] == entry["name"]]
+            if same and "CNAME" in [entry["type"], *(e["type"] for e in same)]:
+                raise StateError("dns_unavailable", "provider answered 406: a CNAME is alone")
             self.zones[zone].append(entry)
         elif method == "DELETE":
             self.zones[zone].remove(entry)
@@ -432,3 +435,19 @@ def test_a_ttl_set_at_the_provider_outside_mvds_choices_can_still_be_removed(
     answer = change(client, auth, body)
     assert answer.status_code == 200, answer.text
     assert [e for e in provider.zones[ZONE] if e["name"] == "app"] == []
+
+
+def test_a_cname_target_is_replaced_by_removing_first(
+    world: tuple[Core, TestClient, Provider],
+) -> None:
+    core, client, provider = world
+    auth = operator(core, "op", "system.dns.publish")
+    alias = {"name": "docs", "type": "CNAME", "content": "server-a.example.test.", "ttl": 300}
+    assert change(client, auth, add(alias), acknowledge_public=True).status_code == 200
+    moved = {**alias, "content": "server-b.example.test."}
+    body = {"action": "replace", "zone": ZONE, "old": alias, "record": moved, "revision": 1}
+    answer = change(client, auth, body, acknowledge_public=True)
+    assert answer.status_code == 200, answer.text
+    assert [e["content"] for e in provider.zones[ZONE] if e["name"] == "docs"] == [
+        "server-b.example.test."
+    ]

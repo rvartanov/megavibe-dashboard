@@ -316,7 +316,8 @@ purpose. Everything else is shown and left alone. A change is one of:
 - `remove`: one managed record. When it is no longer at the provider, MVD only stops managing
   it (`forget` in the preview), without a write.
 - `replace`: one managed record for a new one; the new one is added first, then the old one
-  removed, so the name never resolves to nothing.
+  removed, so the name never resolves to nothing. A `CNAME` must be alone on its name, so when
+  either side is a `CNAME` the old record goes first.
 
 Records are `A`, `AAAA`, `CNAME`, `TXT`, `MX`, `CAA` or `SRV`, with a TTL of 60, 300, 3600 or
 86400 seconds. `dns_change_preview` takes `{action, zone, record, old, revision}` and answers
