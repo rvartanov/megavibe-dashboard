@@ -220,7 +220,11 @@ def probe_route(route: dict[str, Any]) -> bool:
                     return True  # no certificate yet (for example ACME still at work)
             request = f"GET {path} HTTP/1.1\r\nHost: {domain}\r\nConnection: close\r\n\r\n"
             conn.sendall(request.encode("ascii"))
-            status = conn.recv(64).split(b" ", 2)
+            with conn.makefile("rb") as answer:
+                line = answer.readline(256)  # the whole status line, however it arrives
+            status = line.split(b" ", 2)
     except OSError:
         return False
-    return len(status) >= 2 and status[1] not in (b"502", b"503", b"504")
+    if not line.endswith(b"\n") or len(status) < 2 or not status[1].isdigit():
+        return False
+    return status[1] not in (b"502", b"503", b"504")
