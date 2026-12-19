@@ -30,15 +30,18 @@ from mvd.system.errors import RouteError, StateError
 from mvd.system.machines import machine_name
 
 MACHINE_ACCESS = (model.LOCAL_HTTP, model.LOCAL_HTTPS, model.PUBLIC)
+CADDY_PORTS = (80, 443)  # the default listeners of the machine's own Caddy
 FILE_HEADER = "# Managed by MVD: changes here are overwritten. Revision {revision}.\n"
 
 
 def render_caddyfile(routes: tuple[model.Route, ...], revision: int) -> str:
-    """The import file for a machine's Caddy: one site block per address, local sites bound
-    to loopback, longest path first, and a 404 for anything else on that address."""
+    """The import file for a machine's Caddy: one site block per address, local sites only
+    for clients on this machine, longest path first, and a 404 for anything else on that address."""
     model.check_state(routes)
     if any(r.access not in MACHINE_ACCESS for r in routes):
         raise RouteError("access_machine")
+    if any(r.port in CADDY_PORTS for r in routes):
+        raise RouteError("port_reserved")  # the machine's Caddy itself: a loop
     sites: dict[tuple[str, str], list[model.Route]] = {}
     for route in routes:
         address = f"http://{route.domain}" if route.access == model.LOCAL_HTTP else route.domain
@@ -48,8 +51,11 @@ def render_caddyfile(routes: tuple[model.Route, ...], revision: int) -> str:
     for (address, access), members in sorted(sites.items()):
         out.append(f"\n{address} {{\n")
         if access in (model.LOCAL_HTTP, model.LOCAL_HTTPS):
-            # Local means this machine only: Caddy listens on every interface by default.
-            out.append("\tbind 127.0.0.1 [::1]\n")
+            # Local means this machine only. Not a loopback ``bind``: that makes a listener of
+            # its own, which hides every wildcard site on the same port from local clients.
+            # The first handle turns away any client that is not on this machine.
+            out.append("\t@mvd_outside not remote_ip 127.0.0.0/8 ::1\n")
+            out.append("\thandle @mvd_outside {\n\t\tabort\n\t}\n")
         if access == model.LOCAL_HTTPS:
             out.append("\ttls internal\n")
         # Named matchers keep the order written here, so the longest path wins.
