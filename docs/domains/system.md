@@ -291,8 +291,10 @@ machines, enrolment and reports; managed routes per machine follow.
   machine serves: the sites of its Caddy, listening ports, certificates with issuer and expiry,
   and Tailscale entries, at most 256 KiB and 500 items per list. A report that differs from the
   last one is audited with counts only; the same report again is not audited.
-- **Removing** a machine switches off its principal and revokes its tokens. Made again under the
-  same name, it gets the same principal back on enrolment.
+- **Removing** a machine switches off its principal and revokes its tokens. Its name stays
+  taken; a principal that already has the agent's name is never taken over.
+- The agent principal records the person who made the machine as its creator, so core's
+  separation of duties applies: that person cannot give it roles or group membership.
 
 ## Known limits
 

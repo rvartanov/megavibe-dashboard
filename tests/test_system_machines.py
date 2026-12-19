@@ -208,9 +208,34 @@ def test_a_new_code_cuts_off_the_old_agent_and_removal_cuts_off_all(
     assert client.delete(f"{BASE}/machines/server-a", headers=auth).json() == {"removed": True}
     assert client.get(f"{BASE}/agent/desired", headers=new).status_code == 401
     assert client.get(f"{BASE}/machines", headers=auth).json() == []
-    # Made again under the same name, it enrols with its old principal switched back on.
-    again = enrolled(core, client)
-    assert client.get(f"{BASE}/agent/desired", headers=again).status_code == 200
+    # The name stays taken: the old principal is never handed out again.
+    again = client.post(f"{BASE}/machines", json={"name": "server-a"}, headers=auth)
+    assert again.json()["detail"]["code"] == "machine_exists"
+    old_agent = core.identities.by_name("machine.server-a")
+    assert old_agent is not None
+    assert not old_agent.active
+
+
+def test_an_existing_principal_with_the_agent_name_is_never_taken_over(
+    world: tuple[Core, TestClient],
+) -> None:
+    core, client = world
+    core.identities.add("machine.server-a", Kind.AGENT)
+    taken = client.post(f"{BASE}/machines", json={"name": "server-a"}, headers=admin(core))
+    assert taken.status_code == 409
+    assert taken.json()["detail"]["code"] == "machine_exists"
+
+
+def test_the_agent_records_who_made_the_machine(world: tuple[Core, TestClient]) -> None:
+    core, client = world
+    who = core.identities.add("maker", Kind.PERSON)
+    core.permissions.grant(who, by=who, bootstrap=True, pattern="system.machine.manage")
+    auth = bearer(core.identities.issue_token(who.id, "t")[1])
+    code = client.post(f"{BASE}/machines", json={"name": "server-a"}, headers=auth).json()["code"]
+    assert enrol(client, "server-a", code).status_code == 200
+    agent = core.identities.by_name("machine.server-a")
+    assert agent is not None
+    assert core.identities.created_by(agent.id) == who.id
 
 
 def test_unknown_machines_are_told(world: tuple[Core, TestClient]) -> None:

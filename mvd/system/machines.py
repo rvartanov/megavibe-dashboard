@@ -5,7 +5,10 @@ enrolment code. ``mvd-agent enrol`` on that machine trades the code for a token 
 machine's own principal (``machine.<name>``), which holds only the agent actions, scoped to
 ``machine:<name>``. With it the agent polls and reports what the machine's own Caddy serves;
 it cannot read other machines or any other domain. A new code for an enrolled machine revokes
-the agent's tokens when it is used, so a lost or replaced machine is cut off.
+the agent's tokens when it is used, so a lost or replaced machine is cut off. The agent
+principal records the person who made the machine as its creator, so the separation of duties
+in core applies (a creator never hands roles to their own creations). A removed machine's
+name stays taken: its principal is never handed out again.
 
 Only the hash of a code is stored. A wrong, used and expired code all give the same answer.
 """
@@ -21,7 +24,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from mvd.core.context import Core
-from mvd.core.identity import Kind, Principal
+from mvd.core.identity import IdentityError, Kind, Principal
 from mvd.core.storage import utc_now
 from mvd.system.actions import AGENT_POLL, AGENT_REPORT
 from mvd.system.errors import RouteError, StateError
@@ -123,13 +126,16 @@ class Machines:
         name = machine_name(name)
         code = secrets.token_urlsafe(24)
         expires = (_now() + timedelta(minutes=CODE_MINUTES)).isoformat(timespec="seconds")
-        with self._store.transaction() as conn:
-            if conn.execute("SELECT 1 FROM system_machine WHERE name = ?", (name,)).fetchone():
+        with self._store.unit() as conn:
+            taken = conn.execute("SELECT 1 FROM system_machine WHERE name = ?", (name,)).fetchone()
+            # A principal with the agent's name (an earlier, removed machine or anything else)
+            # is never taken over.
+            if taken or self._core.identities.by_name(principal_name(name)) is not None:
                 raise StateError("machine_exists")
             conn.execute(
-                "INSERT INTO system_machine (name, created_at, created_by, code_hash,"
-                " code_expires) VALUES (?, ?, ?, ?, ?)",
-                (name, utc_now(), by.actor, _hash(code), expires),
+                "INSERT INTO system_machine (name, created_at, created_by, creator, code_hash,"
+                " code_expires) VALUES (?, ?, ?, ?, ?, ?)",
+                (name, utc_now(), by.actor, by.id, _hash(code), expires),
             )
         return {"machine": name, "code": code, "expires": expires}
 
@@ -148,7 +154,8 @@ class Machines:
         return {"machine": name, "code": code, "expires": expires}
 
     def remove(self, name: str) -> None:
-        """Forget the machine; its agent principal is switched off and its tokens revoked."""
+        """Forget the machine; its agent principal is switched off and its tokens revoked.
+        The name stays taken."""
         name = machine_name(name)
         with self._store.unit() as conn:
             row = conn.execute(
@@ -182,7 +189,7 @@ class Machines:
             raise StateError("enrol_code_invalid")
         with self._store.unit() as conn:
             row = conn.execute(
-                "SELECT principal, code_hash, code_expires, created_by FROM system_machine"
+                "SELECT principal, code_hash, code_expires, creator FROM system_machine"
                 " WHERE name = ?",
                 (name,),
             ).fetchone()
@@ -198,7 +205,7 @@ class Machines:
             principal_id = row[0]
             revoked = 0
             if principal_id is None:
-                principal_id, revoked = self._principal(name)
+                principal_id = self._principal(name, str(row[3]))
             else:
                 revoked = self._cut_off(str(principal_id))
             _, token = self._core.identities.issue_token(
@@ -212,23 +219,20 @@ class Machines:
             )
         return name, token, revoked
 
-    def _principal(self, name: str) -> tuple[str, int]:
-        """The agent principal of a machine enrolling for the first time. A machine that was
-        removed and made again under the same name gets its old principal back, switched on
-        with its old tokens revoked; its grants were scoped to this name all along."""
-        identities = self._core.identities
-        earlier = identities.by_name(principal_name(name))
-        if earlier is not None:
-            if earlier.kind is not Kind.AGENT:
-                raise StateError("machine_exists")
-            identities.set_active(earlier.id, True)
-            return earlier.id, self._cut_off(earlier.id)
-        principal = identities.add(principal_name(name), Kind.AGENT)
+    def _principal(self, name: str, creator: str) -> str:
+        """The agent principal of a machine enrolling for the first time, with the person who
+        made the machine as its creator and only the two agent actions, scoped to it."""
+        try:
+            principal = self._core.identities.add(
+                principal_name(name), Kind.AGENT, created_by=creator
+            )
+        except IdentityError:
+            raise StateError("machine_exists") from None
         for action in (AGENT_POLL, AGENT_REPORT):
             self._core.permissions.grant(
                 principal, by=principal, pattern=action, scope=scope(name), bootstrap=True
             )
-        return principal.id, 0
+        return principal.id
 
     def seen(self, name: str, version: str | None) -> None:
         with self._store.transaction() as conn:
