@@ -1,4 +1,4 @@
-"""DNS read from the provider (ADR 0006 decision 6, step 4: read only).
+"""DNS at the provider (ADR 0006 decision 6): read in step 4, changed in step 5.
 
 DNS is an API at the provider, not a machine, so the system domain talks to it itself. This
 first step reads every record of the zones and shows them; nothing is changed. Each record is
@@ -9,10 +9,11 @@ else resolves for the public and will need ``system.dns.publish``.
 
 The first provider is TransIP (REST API v6). The account name comes from
 ``MVD_DNS_TRANSIP_LOGIN``, the private key from ``MVD_DNS_TRANSIP_KEY_FILE`` or the systemd
-credential ``dns-transip-key``; the key file must be a private regular file. Tokens are asked
-read only and kept until shortly before they expire. ``MVD_DNS_ZONES`` (comma separated) limits
-the zones; without it every domain on the account is read. Until connections (ADR 0002) exist,
-the key is a credential file like the mail password, not a vault item.
+credential ``dns-transip-key``; the key file must be a private regular file. Read tokens are
+asked read only and kept until shortly before they expire; a change asks a short write token of
+its own (:mod:`mvd.system.dns_changes` decides what may change). ``MVD_DNS_ZONES`` (comma
+separated) limits the zones; without it every domain on the account is read. Until connections
+(ADR 0002) exist, the key is a credential file like the mail password, not a vault item.
 """
 
 from __future__ import annotations
@@ -155,7 +156,8 @@ class Record:
 
 
 class TransIP:
-    """A read-only client for TransIP's REST API v6."""
+    """A client for TransIP's REST API v6: reads with a read-only token, and adds or removes
+    one exact record at a time with a short write token."""
 
     def __init__(
         self,
@@ -173,13 +175,19 @@ class TransIP:
     def _token_now(self) -> str:
         if self._token is not None and self._clock() < self._token[1]:
             return self._token[0]
+        token = self._new_token(write=False)
+        # Renew a minute early, so a token never runs out during a read.
+        self._token = (token, self._clock() + TOKEN_SECONDS - 60)
+        return token
+
+    def _new_token(self, *, write: bool) -> str:
         body = json.dumps(
             {
                 "login": self.settings.login,
                 "nonce": secrets.token_hex(16),
-                "read_only": True,
-                "expiration_time": "30 minutes",
-                "label": f"mvd read {secrets.token_hex(4)}",
+                "read_only": not write,
+                "expiration_time": "5 minutes" if write else "30 minutes",
+                "label": f"mvd {'write' if write else 'read'} {secrets.token_hex(4)}",
                 "global_key": True,
             }
         ).encode("utf-8")
@@ -197,9 +205,44 @@ class TransIP:
         token = self._json(request).get("token")
         if not isinstance(token, str) or not token:
             raise StateError("dns_unavailable", "no token in the answer")
-        # Renew a minute early, so a token never runs out during a read.
-        self._token = (token, self._clock() + TOKEN_SECONDS - 60)
         return token
+
+    def write_token(self) -> str:
+        """A write token for one change, never kept: the next change asks again."""
+        return self._new_token(write=True)
+
+    def add(self, zone: str, record: Record, token: str) -> None:
+        """Add one record (``POST``, 201)."""
+        self._write("POST", zone, record, token)
+
+    def remove(self, zone: str, record: Record, token: str) -> None:
+        """Remove one exact record (``DELETE``, 204); with duplicates, the provider removes
+        one of them."""
+        self._write("DELETE", zone, record, token)
+
+    def _write(self, method: str, zone: str, record: Record, token: str) -> None:
+        body = json.dumps(
+            {
+                "dnsEntry": {
+                    "name": record.name,
+                    "expire": record.ttl,
+                    "type": record.type,
+                    "content": record.content,
+                }
+            }
+        ).encode("utf-8")
+        request = urllib.request.Request(  # noqa: S310 (fixed https address)
+            self.settings.api + f"/domains/{urllib.parse.quote(zone, safe='')}/dns",
+            data=body,
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+            },
+            method=method,
+        )
+        # A success has no body (201 or 204); a refusal is an HTTP error.
+        (self._given or _fetch)(request)
 
     def _json(self, request: urllib.request.Request) -> dict[str, Any]:
         try:
@@ -270,6 +313,11 @@ class Dns:
         except StateError as problem:
             return cls(None, problem)
         return cls(None if settings is None else TransIP(settings))
+
+    def forget(self) -> None:
+        """Drop the kept answer, so the next read asks the provider (after a change)."""
+        with self._lock:
+            self._cached = None
 
     def read(self, *, fresh: bool = False) -> dict[str, Any]:
         if self.problem is not None:

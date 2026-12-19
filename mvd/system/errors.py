@@ -70,6 +70,20 @@ MESSAGES = {
     # DNS (ADR 0006 decision 6)
     "dns_unavailable": "The DNS provider could not be read. Try again later.",
     "dns_settings_invalid": "The DNS provider settings are not valid (account name or key).",
+    "dns_invalid_record": "This DNS record is not valid (name, type, content or TTL).",
+    "dns_unknown_zone": "This zone is not one of the zones MVD reads.",
+    "dns_not_managed": "MVD does not manage this record, so it leaves it alone.",
+    "dns_record_gone": "This record is no longer at the provider. Read DNS again.",
+    "dns_record_exists": "MVD already manages this record.",
+    "dns_unmanaged_conflict": (
+        "A record MVD does not manage has this name. Leave it or remove it at the provider."
+    ),
+    "dns_revision_changed": "The managed records changed in the meantime. Read DNS again.",
+    "dns_plan_changed": "The zone changed since the preview. Preview again.",
+    "dns_apply_incomplete": (
+        "The change did not fully reach the provider. What did happen is recorded."
+    ),
+    "dns_not_configured": "No DNS provider is set up.",
 }
 
 

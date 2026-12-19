@@ -1,0 +1,270 @@
+"""DNS changes at the provider (ADR 0006 decision 6, step 5).
+
+MVD changes only records it manages: the ones it added itself, or an existing record taken
+over on purpose (adding a record that is already there exactly, shown as "take over" in the
+preview). Every other record is shown and left alone. A change is one of:
+
+- ``add``: a new record. An exact copy that is already there and unmanaged is taken over
+  without a write. A record of the same name and type that MVD does not manage, or any other
+  record next to a ``CNAME``, is refused: the zone stays clean of half-managed names.
+- ``remove``: one managed record.
+- ``replace``: one managed record for a new one (the new one is added first, then the old one
+  removed, so the name never resolves to nothing).
+
+A change is previewed against the zone as the provider has it now, with a ``plan_id`` that
+covers the revision, the change and that zone; apply reads the zone again, refuses when
+anything moved, writes, reads the zone back and records what is really there. A change that
+touches a record resolving for the public (anything but an address record into a private
+range) needs ``system.dns.publish`` as well as ``system.dns.manage``; the web layer decides
+that from ``public`` in the plan.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import ipaddress
+import json
+import re
+from dataclasses import dataclass
+from typing import Any, Protocol
+
+from mvd.core.storage import Store, utc_now
+from mvd.system.dns import Record, reach
+from mvd.system.errors import StateError
+
+TYPES = ("A", "AAAA", "CNAME", "TXT", "MX", "CAA", "SRV")
+TTLS = (60, 300, 3600, 86400)
+NAME = re.compile(
+    r"@|(\*\.)?([a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?)(\.[a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?)*"
+)
+MAX_CONTENT = 1024
+ACTIONS = ("add", "remove", "replace")
+
+
+class Provider(Protocol):
+    """What a change needs from the provider client (:class:`mvd.system.dns.TransIP`)."""
+
+    def zones(self) -> list[str]: ...
+    def records(self, zone: str) -> list[Record]: ...
+    def write_token(self) -> str: ...
+    def add(self, zone: str, record: Record, token: str) -> None: ...
+    def remove(self, zone: str, record: Record, token: str) -> None: ...
+
+
+@dataclass(frozen=True)
+class Change:
+    action: str
+    zone: str
+    record: Record | None = None  # the new record (add, replace)
+    old: Record | None = None  # the managed record that goes (remove, replace)
+
+
+def _key(r: Record) -> tuple[str, str, str, int]:
+    return (r.name, r.type, r.content, r.ttl)
+
+
+def _json(r: Record) -> dict[str, Any]:
+    return r.to_json()
+
+
+def record_from(values: dict[str, Any]) -> Record:
+    """A checked record from request values; ``reach`` is worked out, never taken."""
+    name = str(values.get("name", "")).strip().lower()
+    kind = str(values.get("type", "")).strip().upper()
+    content = str(values.get("content", "")).strip()
+    ttl = values.get("ttl", 300)
+    if not NAME.fullmatch(name) or len(name) > 253:
+        raise StateError("dns_invalid_record", "name")
+    if kind not in TYPES:
+        raise StateError("dns_invalid_record", "type")
+    if not content or len(content) > MAX_CONTENT or any(c in content for c in "\r\n\0"):
+        raise StateError("dns_invalid_record", "content")
+    if not isinstance(ttl, int) or isinstance(ttl, bool) or ttl not in TTLS:
+        raise StateError("dns_invalid_record", "ttl")
+    if kind in ("A", "AAAA"):
+        try:
+            address = ipaddress.ip_address(content)
+        except ValueError:
+            raise StateError("dns_invalid_record", "content") from None
+        if (address.version == 4) != (kind == "A"):
+            raise StateError("dns_invalid_record", "content")
+        content = str(address)
+    if kind == "CNAME" and name == "@":
+        raise StateError("dns_invalid_record", "name")
+    return Record(name, kind, content, ttl, reach(kind, content))
+
+
+def change_from(body: dict[str, Any]) -> Change:
+    action = body.get("action")
+    zone = str(body.get("zone", "")).strip().lower()
+    if action not in ACTIONS or not zone:
+        raise StateError("dns_invalid_record", "action")
+    for part, needed in (("record", ("add", "replace")), ("old", ("remove", "replace"))):
+        if action in needed and not isinstance(body.get(part), dict):
+            raise StateError("dns_invalid_record", part)
+    record = record_from(body["record"]) if action in ("add", "replace") else None
+    old = record_from(body["old"]) if action in ("remove", "replace") else None
+    if record is not None and old is not None and _key(record) == _key(old):
+        raise StateError("dns_invalid_record", "unchanged")
+    return Change(str(action), zone, record, old)
+
+
+class DnsChanges:
+    """The managed records in the store and the change flow against a provider."""
+
+    def __init__(self, store: Store, provider: Provider) -> None:
+        self._store = store
+        self._provider = provider
+
+    # -- the store ------------------------------------------------------------------------
+
+    def revision(self) -> int:
+        with self._store.reading() as conn:
+            row = conn.execute("SELECT revision FROM system_dns_state WHERE id = 1").fetchone()
+        return int(row[0]) if row else 0
+
+    def managed(self, zone: str | None = None) -> list[Record]:
+        query = "SELECT zone, name, type, content, ttl FROM system_dns_record"
+        args: tuple[str, ...] = ()
+        if zone is not None:
+            query += " WHERE zone = ?"
+            args = (zone,)
+        with self._store.reading() as conn:
+            rows = conn.execute(query + " ORDER BY zone, name, type, content", args).fetchall()
+        return [
+            Record(str(r[1]), str(r[2]), str(r[3]), int(r[4]), reach(str(r[2]), str(r[3])))
+            for r in rows
+        ]
+
+    def managed_json(self) -> dict[str, Any]:
+        """For the page: the revision and per zone the records MVD manages."""
+        zones: dict[str, list[dict[str, Any]]] = {}
+        with self._store.reading() as conn:
+            rows = conn.execute(
+                "SELECT zone, name, type, content, ttl FROM system_dns_record"
+                " ORDER BY zone, name, type, content"
+            ).fetchall()
+        for z, n, k, c, t in rows:
+            zones.setdefault(str(z), []).append(
+                {"name": n, "type": k, "content": c, "ttl": int(t), "reach": reach(str(k), str(c))}
+            )
+        return {"revision": self.revision(), "zones": zones}
+
+    # -- the flow -------------------------------------------------------------------------
+
+    def plan(self, change: Change, revision: int) -> dict[str, Any]:
+        """What the change does to the zone as the provider has it now."""
+        if revision != self.revision():
+            raise StateError("dns_revision_changed", "the managed records changed")
+        if change.zone not in self._provider.zones():
+            raise StateError("dns_unknown_zone", "not a zone of the account")
+        present = self._provider.records(change.zone)
+        managed = {_key(r) for r in self.managed(change.zone)}
+        have = {_key(r) for r in present}
+        adds: list[Record] = []
+        removes: list[Record] = []
+        adopt: list[Record] = []
+        if change.old is not None:
+            if _key(change.old) not in managed:
+                raise StateError("dns_not_managed", "MVD does not manage this record")
+            if _key(change.old) not in have:
+                raise StateError("dns_record_gone", "the record is no longer at the provider")
+            removes.append(change.old)
+        if change.record is not None:
+            new = change.record
+            if _key(new) in managed:
+                raise StateError("dns_record_exists", "MVD already manages this record")
+            if _key(new) in have:
+                adopt.append(new)  # an exact copy is there: take it over, no write
+            else:
+                gone = {_key(r) for r in removes}
+                for other in present:
+                    if _key(other) in gone or _key(other) in managed:
+                        continue
+                    same_name = other.name == new.name
+                    if same_name and (other.type == new.type or "CNAME" in (other.type, new.type)):
+                        raise StateError("dns_unmanaged_conflict", "an unmanaged record is there")
+                adds.append(new)
+        public = any(r.reach == "public" for r in [*adds, *removes, *adopt])
+        zone_digest = hashlib.sha256(
+            json.dumps(sorted(_key(r) for r in present)).encode()
+        ).hexdigest()
+        plan_id = hashlib.sha256(
+            json.dumps(
+                [
+                    revision,
+                    change.zone,
+                    [_key(r) for r in adds],
+                    [_key(r) for r in removes],
+                    [_key(r) for r in adopt],
+                    zone_digest,
+                ]
+            ).encode()
+        ).hexdigest()[:32]
+        return {
+            "zone": change.zone,
+            "revision": revision,
+            "add": [_json(r) for r in adds],
+            "remove": [_json(r) for r in removes],
+            "take_over": [_json(r) for r in adopt],
+            "public": public,
+            "plan_id": plan_id,
+        }
+
+    def apply(self, change: Change, revision: int, plan_id: str, actor: str) -> dict[str, Any]:
+        """Write the planned change, read the zone back and record what is really there.
+
+        Raises ``dns_plan_changed`` when the zone or the managed records moved since the
+        preview. When the read-back does not show the whole change, ``complete`` is false:
+        what did happen is still recorded (so MVD never loses track of a record it made) and
+        the caller reports the failure after the store has committed."""
+        found = self.plan(change, revision)
+        if found["plan_id"] != plan_id:
+            raise StateError("dns_plan_changed", "the zone changed since the preview")
+        adds = [record_from(r) for r in found["add"]]
+        removes = [record_from(r) for r in found["remove"]]
+        adopt = [record_from(r) for r in found["take_over"]]
+        problem: StateError | None = None
+        if adds or removes:
+            try:
+                token = self._provider.write_token()
+                for r in adds:  # first add, then remove: the name never goes empty
+                    self._provider.add(change.zone, r, token)
+                for r in removes:
+                    self._provider.remove(change.zone, r, token)
+            except StateError as exc:
+                problem = exc
+        after = {_key(r) for r in self._provider.records(change.zone)}
+        now = utc_now()
+        recorded_adds = [r for r in [*adds, *adopt] if _key(r) in after]
+        recorded_removes = [r for r in removes if _key(r) not in after]
+        with self._store.unit() as conn:
+            for r in recorded_adds:
+                conn.execute(
+                    "INSERT OR IGNORE INTO system_dns_record"
+                    " (zone, name, type, content, ttl, created_at, created_by)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (change.zone, r.name, r.type, r.content, r.ttl, now, actor),
+                )
+            for r in recorded_removes:
+                conn.execute(
+                    "DELETE FROM system_dns_record"
+                    " WHERE zone = ? AND name = ? AND type = ? AND content = ?",
+                    (change.zone, r.name, r.type, r.content),
+                )
+            conn.execute(
+                "INSERT INTO system_dns_state (id, revision) VALUES (1, ?)"
+                " ON CONFLICT (id) DO UPDATE SET revision = excluded.revision",
+                (revision + 1,),
+            )
+        complete = len(recorded_adds) == len(adds) + len(adopt) and len(recorded_removes) == len(
+            removes
+        )
+        return {
+            "complete": complete and problem is None,
+            "revision": revision + 1,
+            "added": len(adds),
+            "removed": len(removes),
+            "taken_over": len(adopt),
+            "public": found["public"],
+        }

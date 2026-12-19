@@ -14,7 +14,7 @@ from mvd.core.identity import Principal
 from mvd.core.paths import InsecurePathError
 from mvd.core.permissions import Mode, strictest
 from mvd.core.web import CallerDep, perform, require
-from mvd.system import actions, web_machines
+from mvd.system import actions, web_dns, web_machines
 from mvd.system.dns import Dns
 from mvd.system.errors import RouteError, RuntimeFailure, StateError, SystemProblem
 from mvd.system.model import Change
@@ -32,6 +32,9 @@ STATUS = {
     "machine_unknown": 404,
     "dns_unavailable": 502,
     "dns_settings_invalid": 503,
+    "dns_unknown_zone": 404,
+    "dns_apply_incomplete": 502,
+    "dns_not_configured": 409,
 }
 
 
@@ -308,12 +311,6 @@ def router(
             return perform(core, who, actions.CERTIFICATE_READ, service().certificates)
 
     reader = dns_reader if dns_reader is not None else Dns.from_env()
-
-    @api.get("/dns")
-    def read_dns(who: CallerDep, fresh: bool = False) -> dict[str, Any]:
-        """Every record of the zones at the provider, each marked public or private."""
-        with _errors():
-            return perform(core, who, actions.DNS_READ, lambda: reader.read(fresh=fresh))
-
+    web_dns.routes(api, core, _errors, reader)
     web_machines.routes(api, core, _errors)
     return api

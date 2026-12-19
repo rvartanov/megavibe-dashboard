@@ -2,6 +2,8 @@
 
 ## Unreleased / Niet uitgebracht
 
+- DNS changes at the provider (ADR 0006 step 5): add, remove, replace or take over records MVD manages, with a preview, a read-back and audit; records MVD does not manage are left alone; a public record needs `system.dns.publish` (new risky action) next to `system.dns.manage` (new, in `system-operator`).
+- DNS wijzigen bij de provider (ADR 0006 stap 5): records die MVD beheert toevoegen, verwijderen, vervangen of overnemen, met controle vooraf, teruglezen en audit; records die MVD niet beheert blijven ongemoeid; een openbaar record vraagt `system.dns.publish` (nieuwe risicovolle actie) naast `system.dns.manage` (nieuw, in `system-operator`).
 - System page: a DNS section (ADR 0006 step 4) with every record per zone at the provider, marked public or private, read only, with a button to read again.
 - Systeempagina: een DNS-onderdeel (ADR 0006 stap 4) met per zone alle records bij de provider, gemarkeerd als openbaar of privé, alleen lezen, met een knop om opnieuw te lezen.
 - Core: a menu entry can name other read actions that also show it (`NavItem.also`), for a page whose parts need different rights.

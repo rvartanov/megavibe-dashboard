@@ -125,6 +125,26 @@ SCHEMA = Schema(
                 "ALTER TABLE system_machine ADD COLUMN paused_reason TEXT",
             ),
         ),
+        Migration(
+            6,
+            "DNS records MVD manages at the provider (ADR 0006 step 5) and their revision",
+            (
+                """CREATE TABLE system_dns_record (
+                    zone       TEXT NOT NULL,
+                    name       TEXT NOT NULL,
+                    type       TEXT NOT NULL,
+                    content    TEXT NOT NULL,
+                    ttl        INTEGER NOT NULL,
+                    created_at TEXT NOT NULL,
+                    created_by TEXT NOT NULL,
+                    PRIMARY KEY (zone, name, type, content)
+                ) STRICT""",
+                """CREATE TABLE system_dns_state (
+                    id       INTEGER PRIMARY KEY CHECK (id = 1),
+                    revision INTEGER NOT NULL
+                ) STRICT""",
+            ),
+        ),
     ),
 )
 

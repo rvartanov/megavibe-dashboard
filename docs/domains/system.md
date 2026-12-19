@@ -231,6 +231,8 @@ audited. A change that makes a route public needs `--confirm-public` and is audi
 | `system.agent.poll` | read | The agent of one machine asks for its changes. Granted only scoped to `machine:<name>`. |
 | `system.agent.report` | write | The agent of one machine reports what it serves. Granted only scoped to `machine:<name>`. |
 | `system.dns.read` | read | Every DNS record of the zones at the provider, each marked public or private. |
+| `system.dns.manage` | write | Change records MVD manages (add, remove, replace, take over), private ones on its own. |
+| `system.dns.publish` | risky | Any DNS change that touches a record the public can reach (with `system.dns.manage`). |
 
 Role templates: `system-viewer` (the read actions that show state) and `system-operator`
 (viewer, preview, apply, rollback, recheck and domain management). Neither holds `system.route.publish` or `system.intent.abandon`.
@@ -268,6 +270,8 @@ A problem is `{"detail": {"code", "message", "reason"}}`; the interface translat
 | `POST /machines/{name}/routes/apply` (+ `plan_id`, `acknowledge_public`) | `system.route.apply`, or `system.route.rollback`; plus `system.route.publish` for a public change |
 | `POST /machines/{name}/routes/resume` | `system.route.apply` |
 | `GET /dns` (`?fresh=true` skips the one-minute cache) | `system.dns.read` |
+| `GET /dns/managed` | `system.dns.read` |
+| `POST /dns/preview`, `POST /dns/apply` | `system.dns.manage`, and `system.dns.publish` for a public record |
 
 `revision` is the revision of the routes the change was made from; a different one is a 409
 (`stale`). Route ids are derived from the revision and the route, so a reviewed new route is
@@ -280,7 +284,7 @@ and the certificates.
 
 ## DNS at the provider
 
-MVD reads DNS from the provider itself (ADR 0006 decision 6); this step only reads. `GET
+MVD reads and changes DNS at the provider itself (ADR 0006 decision 6). `GET
 /api/system/dns` gives every zone with its records (`name`, `type`, `content`, `ttl`) and marks
 each `public` or `private`: an `A` or `AAAA` record that points into a private range (RFC 1918,
 `100.64.0.0/10` as used by Tailscale, unique local IPv6, loopback, link local) is `private`,
@@ -298,6 +302,29 @@ The first provider is TransIP (REST API v6). Settings:
 | `MVD_DNS_TRANSIP_LOGIN` | The account name; without it DNS is not configured. |
 | `MVD_DNS_TRANSIP_KEY_FILE` | The account's private key (PEM, RSA). Default: the systemd credential `dns-transip-key`. It must be a private regular file (no group or other access). |
 | `MVD_DNS_ZONES` | Optional, comma separated: the zones to read. Default: every domain on the account, at most 100; `zones_left_out` in the answer counts the domains past that limit. |
+
+### Changing records
+
+MVD changes only records it manages: the ones it added, and existing records it took over on
+purpose. Everything else is shown and left alone. A change is one of:
+
+- `add`: a new record. An exact copy that is already at the provider is taken over without a
+  write (`take_over` in the preview). A record of the same name and type that MVD does not
+  manage, or anything next to a `CNAME`, is refused (`dns_unmanaged_conflict`).
+- `remove`: one managed record.
+- `replace`: one managed record for a new one; the new one is added first, then the old one
+  removed, so the name never resolves to nothing.
+
+Records are `A`, `AAAA`, `CNAME`, `TXT`, `MX`, `CAA` or `SRV`, with a TTL of 60, 300, 3600 or
+86400 seconds. `POST /dns/preview` takes `{action, zone, record, old, revision}` and answers
+what will be added, removed and taken over, whether it is public and a `plan_id` that covers
+the revision, the change and the zone as the provider has it now. `POST /dns/apply` takes the
+same plus `plan_id` (and `acknowledge_public: true` for a public change); it reads the zone
+again and refuses when anything moved (`dns_plan_changed`, `dns_revision_changed`), asks a
+write token of five minutes, writes, reads the zone back and records only what is really
+there. When the read-back does not show the whole change the answer is a 502
+`dns_apply_incomplete`; what did happen is recorded, so MVD never loses track of a record it
+made. Audit entries carry counts and the revision, never names or addresses.
 
 MVD asks for read-only tokens of 30 minutes and renews them a minute early. The key is a
 credential file for now; once connections exist (ADR 0002) it moves to the vault. A wrong
