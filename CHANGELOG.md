@@ -2,6 +2,8 @@
 
 ## Unreleased / Niet uitgebracht
 
+- System page: machines (ADR 0006 step 2) with their agent's state, last report and what each machine's Caddy serves (sites, certificates, Tailscale); with `system.machine.manage` add a machine with a one-time code, make a new code or remove it.
+- Systeempagina: machines (ADR 0006 stap 2) met de staat van hun agent, laatste melding en wat de Caddy van elke machine serveert (sites, certificaten, Tailscale); met `system.machine.manage` een machine toevoegen met een eenmalige code, een nieuwe code maken of hem verwijderen.
 - `mvd-agent enrol` and `mvd-agent report`: the agent enrols with a one-time code and reports, read only, the sites of the local Caddy, listening ports, certificates and Tailscale entries to MVD. Its messages are in NL and EN; it never follows a redirect, so its token stays with MVD.
 - `mvd-agent enrol` en `mvd-agent report`: de agent meldt zich aan met een eenmalige code en meldt, alleen lezend, de sites van de lokale Caddy, luisterpoorten, certificaten en Tailscale-items aan MVD. De meldingen zijn in NL en EN; de agent volgt nooit een doorverwijzing, zodat het token bij MVD blijft.
 - Agents prove who they are (ADR 0007 step 1): an agent trades its MVD credential at `/oidc/token` (token exchange) for a 5-minute signed access token for one service or role, naming the role and the acting entity; see `docs/agent-identity.md`.

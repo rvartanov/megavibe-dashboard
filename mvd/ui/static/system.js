@@ -2,6 +2,7 @@
 // Plain ES module, no build step. Every text goes through ctx.t, every interpolation through esc().
 import { esc } from "/static/ds/js/nav.js";
 import { formatDay } from "/static/ds/js/i18n.js";
+import { MACHINE_ICONS, renderMachines } from "/static/machines.js";
 
 const ACTION = {
   preview: "system.route.preview",
@@ -12,6 +13,8 @@ const ACTION = {
   manageDomains: "system.domain.manage",
   readDomains: "system.domain.read",
   readCertificates: "system.certificate.read",
+  readMachines: "system.machine.read",
+  readRoutes: "system.route.read",
 };
 const ACCESS = ["local_http", "local_https", "tailnet", "funnel", "public"];
 const ON_EDGE = new Set(["tailnet", "funnel"]);
@@ -169,6 +172,7 @@ const readDraft = () => {
 async function load(ctx, message = "") {
   const me = await ctx.json("/api/core/me");
   const has = (action) => me.actions.includes(action);
+  if (!has(ACTION.readRoutes)) return loadMachinesOnly(ctx, has);
   const [status, routes] = await Promise.all([ctx.json("/api/system/status"), ctx.json("/api/system/routes")]);
   const configured = status.configured;
   const can = {
@@ -185,7 +189,7 @@ async function load(ctx, message = "") {
     has(ACTION.readCertificates) ? ctx.json("/api/system/certificates") : [],
     can.edit ? ctx.json("/api/system/discovery") : { listeners: [] },
   ]);
-  await Promise.all(ICONS.map(ctx.loadIcon));
+  await Promise.all([...ICONS, ...MACHINE_ICONS].map(ctx.loadIcon));
   const { t, main } = ctx;
   const rollbackNote = status.rollback_available ? "" : `<span class="ds-hint">${esc(t("system.rollback.none"))}</span>`;
   main.innerHTML = `<h1>${esc(t("domain.system"))}</h1><p>${esc(t("system.intro"))}</p>
@@ -203,7 +207,8 @@ async function load(ctx, message = "") {
       ${domains.length ? `<ul class="mvd-routes">${domains.map((d) => domainRow(ctx, d, can.manageDomains)).join("")}</ul>` : `<p>${esc(t("system.domains.none"))}</p>`}
       ${can.manageDomains ? domainForm(ctx) : ""}` : ""}
     ${has(ACTION.readCertificates) ? `<h2>${esc(t("system.certificates.title"))}</h2>
-      ${certificates.length ? `<ul class="mvd-routes">${certificates.map((c) => certificateRow(ctx, c)).join("")}</ul>` : `<p>${esc(t("system.certificates.none"))}</p>`}` : ""}`;
+      ${certificates.length ? `<ul class="mvd-routes">${certificates.map((c) => certificateRow(ctx, c)).join("")}</ul>` : `<p>${esc(t("system.certificates.none"))}</p>`}` : ""}
+    ${has(ACTION.readMachines) ? `<section id="system-machines"></section>` : ""}`;
   const page = { ctx, can, revision: routes.revision, routes: routes.routes };
   if (can.edit) bindEditor(page);
   ctx.main.querySelector("#system-rollback")?.addEventListener("click", () => review(page, { action: "rollback" }, "/api/system/routes/rollback"));
@@ -218,6 +223,16 @@ async function load(ctx, message = "") {
     return load(ctx, ctx.t("system.recheck.done"));
   });
   bindDomains(page);
+  const machines = ctx.main.querySelector("#system-machines");
+  if (machines) await renderMachines(ctx, machines, has);
+}
+
+async function loadMachinesOnly(ctx, has) {
+  await Promise.all(MACHINE_ICONS.map(ctx.loadIcon));
+  ctx.main.innerHTML = `<h1>${esc(ctx.t("domain.system"))}</h1><p>${esc(ctx.t("system.intro"))}</p>
+    ${has(ACTION.readMachines) ? `<section id="system-machines"></section>` : ""}`;
+  const machines = ctx.main.querySelector("#system-machines");
+  if (machines) await renderMachines(ctx, machines, has);
 }
 
 // -- the route form -------------------------------------------------------------------------
