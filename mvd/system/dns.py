@@ -127,6 +127,8 @@ def _private_key(path: Path) -> rsa.RSAPrivateKey:
         key = serialization.load_pem_private_key(path.read_bytes(), password=None)
     except OSError:
         raise StateError("dns_settings_invalid", "the key file cannot be read") from None
+    except TypeError:
+        raise StateError("dns_settings_invalid", "the key file needs a password") from None
     except ValueError:
         raise StateError("dns_settings_invalid", "the key file is not a PEM key") from None
     if not isinstance(key, rsa.RSAPrivateKey):

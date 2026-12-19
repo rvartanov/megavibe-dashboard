@@ -148,6 +148,22 @@ def test_a_key_file_others_can_read_is_refused(tmp_path: Path) -> None:
     assert caught.value.code == "dns_settings_invalid"
 
 
+def test_a_key_with_a_password_is_a_settings_error(tmp_path: Path) -> None:
+    path = tmp_path / "locked.pem"
+    path.write_bytes(
+        KEY.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.BestAvailableEncryption(b"secret"),
+        )
+    )
+    path.chmod(0o600)
+    client = TransIP(Settings("account-a", path), fetch=Provider())
+    with pytest.raises(StateError) as caught:
+        client.zones()
+    assert caught.value.code == "dns_settings_invalid"
+
+
 def test_settings_come_from_the_environment(tmp_path: Path) -> None:
     assert settings_from_env({}) is None
     made = settings_from_env(
