@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -101,3 +102,16 @@ def test_placeholders_cannot_reach_attributes() -> None:
         i18n.placeholders("{items[0]}")
     with pytest.raises(i18n.CatalogueError):
         i18n.placeholders("{n!r}")
+
+
+def test_every_literal_key_in_the_pages_exists() -> None:
+    """A page that asks for a text by a literal key finds it in the catalogue."""
+    en = _load(CATALOGUES / "en.json")
+    static = Path(__file__).parent.parent / "mvd" / "ui" / "static"
+    missing = [
+        f"{page.name}: {key}"
+        for page in sorted(static.glob("*.js"))
+        for key in sorted(set(re.findall(r'\bt\(\s*"([a-z0-9_.]+)"', page.read_text("utf-8"))))
+        if key not in en
+    ]
+    assert missing == []
