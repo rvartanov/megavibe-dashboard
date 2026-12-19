@@ -3,7 +3,7 @@
 Subcommands: ``mvd --version``, ``mvd init``, ``mvd serve`` and
 ``mvd link``, ``mvd audit verify <path>``, ``mvd monitoring validate|run|status|record|import`` and
 ``mvd system routes|preview|apply|rollback|status|recheck|abandon`` and
-``mvd security import``.
+``mvd security import`` and ``mvd operator service|role|connect``.
 Messages come from the i18n catalogues; the language follows ``MVD_LANG``,
 then ``LC_ALL``, ``LC_MESSAGES`` and ``LANG``.
 """
@@ -23,7 +23,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from mvd import __version__
+from mvd import __version__, cli_operator
 from mvd.core import audit, i18n
 from mvd.core.paths import InsecurePathError
 from mvd.core.storage import StorageError
@@ -132,6 +132,7 @@ def build_parser(lang: str) -> argparse.ArgumentParser:
     _monitoring_parsers(commands, t)
     _system_parsers(commands, t)
     _security_parsers(commands, t)
+    cli_operator.add_parsers(commands, t)
 
     link = commands.add_parser("link", help=t("cli.help.link"))
     link.add_argument("--data", type=Path, required=True, help=t("cli.help.data"))

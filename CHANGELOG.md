@@ -2,6 +2,8 @@
 
 ## Unreleased / Niet uitgebracht
 
+- `mvd operator service|role|connect`: set up a service, a role with grants and an agent on the machine, as a named person through the normal permission check and audit; secrets and tokens go to a new `0600` file, never to the screen.
+- `mvd operator service|role|connect`: een dienst, een rol met rechten en een agent instellen op de machine, als een genoemde persoon via de gewone rechtencontrole en audit; geheimen en tokens gaan naar een nieuw `0600`-bestand, nooit naar het scherm.
 - `mvd-verify` (ADR 0007 step 3): a one-file Python library for estate services to check an MVD agent token offline (key set kept at most 5 minutes, refused when MVD's keys cannot be had) and to ask MVD before a risky step.
 - `mvd-verify` (ADR 0007 stap 3): een Python-bibliotheek van één bestand waarmee estate-diensten een agenttoken van MVD offline controleren (sleutelset hooguit 5 minuten bewaard, geweigerd als de sleutels van MVD niet op te halen zijn) en MVD vragen voor een risicovolle stap.
 - System page: per machine, the routes MVD manages there (ADR 0006 step 3): whether the agent applied them, add or remove a route with a review of the change and the exact file, go back one change, and resume after a failed apply.

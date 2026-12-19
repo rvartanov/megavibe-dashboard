@@ -96,7 +96,7 @@ def boundary_violations(root: Path) -> list[str]:
             if owner is None and module[-1] in ASSEMBLY:
                 allowed = True
             elif owner is None:
-                allowed = target in (SHARED, "__main__", "cli", *ASSEMBLY)
+                allowed = target in (SHARED, "__main__", "cli", "cli_operator", *ASSEMBLY)
             elif owner == SHARED:
                 allowed = target == SHARED
             else:
