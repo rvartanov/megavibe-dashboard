@@ -2,6 +2,8 @@
 
 ## Unreleased / Niet uitgebracht
 
+- Routes per machine (ADR 0006 step 3, server side): preview and apply the routes of a machine with a revision check and one rollback point; the agent gets the exact Caddy import file and reports the result, and a failed apply pauses changes to that machine until a person resumes them.
+- Routes per machine (ADR 0006 stap 3, serverkant): routes van een machine bekijken en toepassen met een revisiecontrole en één terugzetpunt; de agent krijgt het precieze Caddy-importbestand en meldt de uitkomst, en een mislukte toepassing zet wijzigingen op die machine stil tot een persoon ze hervat.
 - System page: machines (ADR 0006 step 2) with their agent's state, last report and what each machine's Caddy serves (sites, certificates, Tailscale); with `system.machine.manage` add a machine with a one-time code, make a new code or remove it.
 - Systeempagina: machines (ADR 0006 stap 2) met de staat van hun agent, laatste melding en wat de Caddy van elke machine serveert (sites, certificaten, Tailscale); met `system.machine.manage` een machine toevoegen met een eenmalige code, een nieuwe code maken of hem verwijderen.
 - `mvd-agent enrol` and `mvd-agent report`: the agent enrols with a one-time code and reports, read only, the sites of the local Caddy, listening ports, certificates and Tailscale entries to MVD. Its messages are in NL and EN; it never follows a redirect, so its token stays with MVD.

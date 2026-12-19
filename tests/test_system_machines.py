@@ -184,7 +184,12 @@ def test_the_agent_polls_and_reports_only_for_its_own_machine(
     agent = enrolled(core, client)
     polled = client.get(f"{BASE}/agent/desired", params={"version": "0.2"}, headers=agent)
     assert polled.status_code == 200
-    assert polled.json() == {"machine": "server-a", "revision": 0, "routes": []}
+    assert polled.json() == {
+        "machine": "server-a",
+        "revision": 0,
+        "routes": [],
+        "file": "# Managed by MVD: changes here are overwritten. Revision 0.\n",
+    }
     sent = client.post(f"{BASE}/agent/report", json=report(), headers=agent)
     assert sent.json() == {"stored": True, "changed": True}
     entry = core.audit.entries()[-1]
