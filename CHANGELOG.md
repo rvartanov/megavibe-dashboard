@@ -4,6 +4,8 @@
 
 - `mvd-agent enrol` and `mvd-agent report`: the agent enrols with a one-time code and reports, read only, the sites of the local Caddy, listening ports, certificates and Tailscale entries to MVD. Its messages are in NL and EN; it never follows a redirect, so its token stays with MVD.
 - `mvd-agent enrol` en `mvd-agent report`: de agent meldt zich aan met een eenmalige code en meldt, alleen lezend, de sites van de lokale Caddy, luisterpoorten, certificaten en Tailscale-items aan MVD. De meldingen zijn in NL en EN; de agent volgt nooit een doorverwijzing, zodat het token bij MVD blijft.
+- Agents prove who they are (ADR 0007 step 1): an agent trades its MVD credential at `/oidc/token` (token exchange) for a 5-minute signed access token for one service or role, naming the role and the acting entity; see `docs/agent-identity.md`.
+- Agents bewijzen wie ze zijn (ADR 0007 stap 1): een agent ruilt zijn MVD-sleutel bij `/oidc/token` (tokenruil) voor een ondertekend toegangstoken van 5 minuten voor één dienst of rol, met de rol en de handelende entiteit erin; zie `docs/agent-identity.md`.
 - ADR 0007 (accepted): agents and roles prove who they are to every estate service with short-lived MVD tokens that name the role and the entity.
 - ADR 0007 (aangenomen): agents en rollen bewijzen wie ze zijn bij elke dienst van de estate met kortlevende MVD-tokens die rol en entiteit noemen.
 - System: machines with an agent (ADR 0006 step 1). A machine is made with a one-time enrolment code (risky `system.machine.manage`); `mvd-agent` trades it for a token that only polls and reports for its own machine (system migration 4); reports of what the machine's Caddy serves are kept and shown through `GET /api/system/machines`.

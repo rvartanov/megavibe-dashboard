@@ -28,6 +28,7 @@ from fastapi import APIRouter, HTTPException, Request, Response, status
 from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
+from mvd.core import agent_tokens
 from mvd.core.approvals import ApprovalRequired
 from mvd.core.context import Core, Forbidden
 from mvd.core.i18n import translate
@@ -130,7 +131,11 @@ def public_router(core: Core) -> APIRouter:
                 "userinfo_endpoint": issuer + USERINFO,
                 "response_types_supported": ["code"],
                 "response_modes_supported": ["query"],
-                "grant_types_supported": ["authorization_code", "refresh_token"],
+                "grant_types_supported": [
+                    "authorization_code",
+                    "refresh_token",
+                    agent_tokens.GRANT,
+                ],
                 "subject_types_supported": ["pairwise"],
                 "id_token_signing_alg_values_supported": ["EdDSA"],
                 "scopes_supported": ["openid", "profile", "offline_access"],
@@ -247,6 +252,19 @@ def public_router(core: Core) -> APIRouter:
         by_basic = False
         try:
             form = await _form(request)
+            if form.get("grant_type") == agent_tokens.GRANT:
+                # An agent proves itself with its own MVD credential, not as a client.
+                if request.headers.get("authorization") is not None or "client_id" in form:
+                    raise OAuthError("invalid_request", "send only the subject token", 400)
+                answer = agent_tokens.exchange(
+                    core,
+                    issuer=issuer,
+                    subject_token=form.get("subject_token", ""),
+                    subject_token_type=form.get("subject_token_type", ""),
+                    audience=form.get("audience", ""),
+                    requested_token_type=form.get("requested_token_type"),
+                )
+                return JSONResponse(answer, headers={**NO_STORE, **CORS})
             client_id, secret, by_basic = _client_auth(request, form)
             service = core.oidc.authenticate_client(client_id, secret)
             grant = form.get("grant_type")
@@ -267,7 +285,7 @@ def public_router(core: Core) -> APIRouter:
                     "unsupported_grant_type", "use authorization_code or refresh_token"
                 )
         except OAuthError as exc:
-            if exc.error in ("invalid_grant", "invalid_client"):
+            if exc.error in ("invalid_grant", "invalid_client", "invalid_target"):
                 guards_of(request).failures.add(client_key(request))
                 audit_failed_auth(request, "oidc-token")
             extra = {"WWW-Authenticate": 'Basic realm="mvd"'} if by_basic else None
