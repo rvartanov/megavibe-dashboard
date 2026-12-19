@@ -1,6 +1,6 @@
 # ADR 0007: Agents and roles prove who they are to every estate service
 
-- Status: proposed, 19-12-2026 (design only; nothing is built from this ADR yet)
+- Status: accepted, 19-12-2026 (maintainer's approval; built in the order below)
 - Builds on: [ADR 0003](0003-roles-and-entities.md) (roles, entities, assignments, decisions
   2, 4, 9, 10 and 13), [ADR 0005](0005-single-sign-on.md) (MVD as identity provider for
   people, its keys and its service registry), [ADR 0002](0002-connections.md) (connections)
@@ -81,8 +81,8 @@ keeps the formats replaceable.
    only the service roles the maintainer mapped for it. The issue is audited (role, entity,
    audience); each use is the service's own business.
 4. **Services check offline; risky steps check live.** A service verifies the token with MVD's
-   published keys (the key set of ADR 0005 decision 10), the audience, the expiry and the
-   type. For an action the service marks as risky, it also asks MVD (introspection, RFC 7662,
+   published keys (the key set of ADR 0005 decision 10, cached for at most 5 minutes), the
+   audience, the expiry and the type. For an action the service marks as risky, it also asks MVD (introspection, RFC 7662,
    with its own client credential) so a revoked assignment stops at once. A service that cannot
    reach MVD refuses risky steps and accepts other ones until the token expires.
 5. **Bound to a key where we can.** Agents we run ourselves (the per-machine agent, agents on
@@ -109,7 +109,10 @@ keeps the formats replaceable.
 10. **Revocation is complete within minutes.** Ending an assignment, disabling a role or an
     entity, or removing `core.service.use` stops new tokens at once, fails introspection at
     once, and leaves at most the remaining lifetime (5 minutes) of tokens already issued.
-    The maintainer can also rotate MVD's signing key in an emergency, which ends all tokens.
+    In an emergency the maintainer can withdraw MVD's signing key: unlike a routine rotation
+    (ADR 0005 decision 10), the old public key leaves the key set at once. Services cache the
+    key set for at most 5 minutes, so every token signed with the withdrawn key fails within
+    that time, and risky steps fail at once through introspection.
 11. **Moving keeps the migration promise.** A service gains MVD proofs next to its own tokens.
     Each existing agent token is mapped to its role and entity once (ADR 0003 decision 13);
     only after the maintainer's go is the old token switched off, service by service.

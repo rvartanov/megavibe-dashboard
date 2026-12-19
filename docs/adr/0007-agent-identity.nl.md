@@ -1,6 +1,6 @@
 # ADR 0007: Agents en rollen bewijzen wie ze zijn bij elke dienst van de estate
 
-- Status: voorgesteld, 19-12-2026 (alleen ontwerp; hier is nog niets van gebouwd)
+- Status: aangenomen, 19-12-2026 (akkoord van de beheerder; gebouwd in de volgorde hieronder)
 - Bouwt op: [ADR 0003](0003-roles-and-entities.nl.md) (rollen, entiteiten, toewijzingen,
   besluiten 2, 4, 9, 10 en 13), [ADR 0005](0005-single-sign-on.nl.md) (MVD als
   identiteitsaanbieder voor mensen, de sleutels en het dienstenregister),
@@ -86,7 +86,8 @@ alleen vaste RFC's en houdt de formaten vervangbaar.
    ingesteld. Het uitgeven wordt gelogd (rol, entiteit, ontvanger); elk gebruik is aan de
    dienst zelf.
 4. **Diensten controleren zelf; risicovolle stappen live.** Een dienst controleert het token
-   met de gepubliceerde sleutels van MVD (de sleutelset van ADR 0005 besluit 10), de ontvanger,
+   met de gepubliceerde sleutels van MVD (de sleutelset van ADR 0005 besluit 10, hooguit 5
+   minuten bewaard), de ontvanger,
    de vervaltijd en het type. Voor een actie die de dienst risicovol vindt vraagt hij ook MVD
    (introspectie, RFC 7662, met een eigen dienstsleutel), zodat een ingetrokken toewijzing
    meteen stopt. Een dienst die MVD niet bereikt weigert risicovolle stappen en accepteert de
@@ -117,8 +118,11 @@ alleen vaste RFC's en houdt de formaten vervangbaar.
 10. **Intrekken is binnen minuten volledig.** Een toewijzing beëindigen, een rol of entiteit
     uitschakelen, of `core.service.use` weghalen stopt nieuwe tokens meteen, laat introspectie
     meteen falen, en laat hooguit de resterende looptijd (5 minuten) van al uitgegeven tokens
-    over. In nood kan de beheerder de ondertekensleutel van MVD vervangen; dan vervallen alle
-    tokens.
+    over. In nood kan de beheerder de ondertekensleutel van MVD intrekken: anders dan bij een
+    gewone vervanging (ADR 0005 besluit 10) verdwijnt de oude publieke sleutel meteen uit de
+    sleutelset. Diensten bewaren de sleutelset hooguit 5 minuten, dus elk token met de
+    ingetrokken sleutel faalt binnen die tijd, en risicovolle stappen falen meteen via
+    introspectie.
 11. **Verhuizen houdt de migratiebelofte.** Een dienst krijgt MVD-bewijzen naast zijn eigen
     tokens. Elk bestaand agenttoken wordt één keer aan zijn rol en entiteit gekoppeld (ADR 0003
     besluit 13); pas na akkoord van de beheerder gaat het oude token uit, dienst voor dienst.
