@@ -19,7 +19,7 @@ from mvd.core.identity import Principal
 from mvd.core.web import CallerDep, perform
 from mvd.system import actions
 from mvd.system.errors import SystemProblem
-from mvd.system.machines import Machines, counts, principal_name, scope
+from mvd.system.machines import Machines, counts, machine_name, principal_name, scope
 
 MAX_REPORT_BYTES = 256 * 1024
 MAX_ITEMS = 500
@@ -131,21 +131,32 @@ def routes(api: APIRouter, core: Core, errors: Any) -> None:
             return {"removed": True}
 
         with errors():
-            return perform(core, who, actions.MACHINE_MANAGE, run, detail="remove")
+            valid = machine_name(name)  # checked before it goes into the audit entry
+            return perform(
+                core,
+                who,
+                actions.MACHINE_MANAGE,
+                run,
+                detail="remove",
+                outcome_detail=lambda _: f"machine={valid}",
+            )
 
     @api.post("/agent/enrol")
     def enrol(body: Enrol) -> dict[str, Any]:
         try:
-            machine, token, revoked = machines.enrol(body.machine, body.code, body.version)
+            # The code, the token, the revocation of earlier tokens and the audit entry
+            # commit together or not at all.
+            with core.store.atomic():
+                machine, token, revoked = machines.enrol(body.machine, body.code, body.version)
+                agent = core.identities.by_name(principal_name(machine))
+                actor = agent.actor if agent is not None else principal_name(machine)
+                core.audit.append(actor, "system.machine.enrol", f"revoked={revoked}", "ok")
         except SystemProblem as exc:
             # One answer for a wrong, used or expired code and an unknown machine.
             raise HTTPException(
                 status.HTTP_401_UNAUTHORIZED,
                 {"code": exc.code, "message": str(exc), "reason": ""},
             ) from None
-        agent = core.identities.by_name(principal_name(machine))
-        actor = agent.actor if agent is not None else principal_name(machine)
-        core.audit.append(actor, "system.machine.enrol", f"revoked={revoked}", "ok")
         return {"machine": machine, "token": token, "scope": scope(machine)}
 
     @api.get("/agent/desired")
@@ -165,11 +176,16 @@ def routes(api: APIRouter, core: Core, errors: Any) -> None:
     @api.post("/agent/report")
     async def report(request: Request, who: CallerDep) -> dict[str, Any]:
         name = own_machine(who)
-        raw = await request.body()
-        if len(raw) > MAX_REPORT_BYTES:
+        declared = request.headers.get("content-length", "")
+        if declared.isdigit() and int(declared) > MAX_REPORT_BYTES:
             raise _invalid()
+        raw = bytearray()
+        async for chunk in request.stream():
+            raw += chunk
+            if len(raw) > MAX_REPORT_BYTES:
+                raise _invalid()  # stop reading at the limit, also for a streamed body
         try:
-            body = Report.model_validate_json(raw)
+            body = Report.model_validate_json(bytes(raw))
         except ValueError:
             raise _invalid() from None
         data = body.model_dump()

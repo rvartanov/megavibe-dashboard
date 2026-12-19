@@ -284,15 +284,17 @@ machines, enrolment and reports; managed routes per machine follow.
 - **Enrolling.** The agent sends the machine name and the code to `POST /agent/enrol` and gets
   a token for the machine's own principal `machine.<name>` (an agent), valid 365 days. That
   principal holds `system.agent.poll` and `system.agent.report`, scoped to `machine:<name>`,
-  and nothing else. A wrong, used or expired code and an unknown machine all get the same
+  and nothing else; the token itself is restricted to those two actions on that machine. A wrong, used or expired code and an unknown machine all get the same
   401. Enrolling with a new code revokes the agent's earlier tokens.
 - **Polling and reporting.** `GET /agent/desired` is the agent's sign of life (it answers
   revision 0 and no routes until managed routes exist). `POST /agent/report` keeps what the
   machine serves: the sites of its Caddy, listening ports, certificates with issuer and expiry,
   and Tailscale entries, at most 256 KiB and 500 items per list. A report that differs from the
   last one is audited with counts only; the same report again is not audited.
-- **Removing** a machine switches off its principal and revokes its tokens. Made again under the
-  same name, it gets the same principal back on enrolment.
+- **Removing** a machine switches off its principal and revokes its tokens. Its name stays
+  taken; a principal that already has the agent's name is never taken over.
+- The agent principal records the person who made the machine as its creator, so core's
+  separation of duties applies: that person cannot give it roles or group membership.
 
 ### Running the agent
 

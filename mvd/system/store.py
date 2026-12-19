@@ -94,6 +94,7 @@ SCHEMA = Schema(
                     principal     TEXT,
                     created_at    TEXT NOT NULL,
                     created_by    TEXT NOT NULL,
+                    creator       TEXT NOT NULL,
                     code_hash     TEXT,
                     code_expires  TEXT,
                     enrolled_at   TEXT,
