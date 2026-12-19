@@ -326,9 +326,9 @@ default `/etc/caddy/Caddyfile`) the agent also applies the routes MVD wants on t
 machine's Caddyfile imports that file (`import mvd.d/*.caddy`); the rest stays the machine's
 own. On a new revision the agent writes the file in one step (never over a file without MVD's
 header: `managed_foreign`), runs `caddy validate`, `caddy reload --address <admin>`, and checks
-that the running configuration serves every host. When a step fails it puts the previous file
+that the running configuration serves every host and that every changed route answers through the local Caddy (a 502, 503 or 504, or no answer, counts as broken). When a step fails it puts the previous file
 back, reloads, and reports the failure (`caddy_invalid`, `reload_failed`, `check_failed`,
-`file_invalid`); MVD then pauses changes to the machine until a person resumes them. The agent
+`file_invalid`); MVD then pauses changes to the machine until a person resumes them. The agent sends a result again on every poll until MVD has it, and a file it finds on disk with the desired revision (an earlier run may have stopped halfway) is validated, reloaded and checked before it counts as applied. The agent
 user needs write access to the managed file's folder and must be able to run `caddy validate`
 on the Caddyfile (for example as the `caddy` user or group).
 

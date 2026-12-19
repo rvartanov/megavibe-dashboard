@@ -33,6 +33,12 @@ class FakeCaddy:
         self.fail: set[str] = set()
         self.serving: list[str] = []
         self.hide = False
+        self.down: set[str] = set()
+        self.probed: list[str] = []
+
+    def probe(self, route: dict[str, Any]) -> bool:
+        self.probed.append(route["domain"])
+        return route["domain"] not in self.down
 
     def run(self, argv: list[str]) -> tuple[int, str]:
         command = argv[1]
@@ -64,22 +70,30 @@ def world(tmp_path: Path) -> tuple[Applier, FakeCaddy]:
         admin="http://127.0.0.1:2019",
         run=fake.run,
         running=fake.config,
+        probe=fake.probe,
     )
     return applier, fake
+
+
+def go(applier: Applier, wanted: dict[str, Any]) -> Any:
+    """One poll whose result MVD receives."""
+    result = applier.step(wanted)
+    applier.delivered()
+    return result
 
 
 def test_a_new_revision_is_written_validated_reloaded_and_checked(
     world: tuple[Applier, FakeCaddy],
 ) -> None:
     applier, fake = world
-    assert applier.step(desired(0)) is None  # nothing managed yet
+    assert go(applier, desired(0)) is None  # nothing managed yet
     assert not applier.managed.exists()
-    assert applier.step(desired(1, "app.example.test")) == (1, True, None)
+    assert go(applier, desired(1, "app.example.test")) == (1, True, None)
     assert fake.calls == ["validate", "reload"]
     assert revision_of(applier.managed.read_text()) == 1
     assert applier.managed.stat().st_mode & 0o777 == 0o644
     # The same revision again: nothing to do, nothing to report.
-    assert applier.step(desired(1, "app.example.test")) is None
+    assert go(applier, desired(1, "app.example.test")) is None
     assert fake.calls == ["validate", "reload"]
     assert list(applier.managed.parent.iterdir()) == [applier.managed]  # no leftovers
 
@@ -95,14 +109,14 @@ def test_a_failure_puts_the_old_file_back(
     world: tuple[Applier, FakeCaddy], broken: str, code: str, calls: list[str]
 ) -> None:
     applier, fake = world
-    applier.step(desired(1, "app.example.test"))
+    go(applier, desired(1, "app.example.test"))
     fake.calls.clear()
     fake.fail.add(broken)
-    assert applier.step(desired(2, "app.example.test", "new.example.test")) == (2, False, code)
+    assert go(applier, desired(2, "app.example.test", "new.example.test")) == (2, False, code)
     assert fake.calls == calls
     assert revision_of(applier.managed.read_text()) == 1
     # The failed revision is not tried again by this run.
-    assert applier.step(desired(2, "app.example.test", "new.example.test")) is None
+    assert go(applier, desired(2, "app.example.test", "new.example.test")) is None
 
 
 def test_a_reload_that_does_not_serve_the_hosts_is_rolled_back(
@@ -110,7 +124,7 @@ def test_a_reload_that_does_not_serve_the_hosts_is_rolled_back(
 ) -> None:
     applier, fake = world
     fake.hide = True
-    assert applier.step(desired(1, "app.example.test")) == (1, False, "check_failed")
+    assert go(applier, desired(1, "app.example.test")) == (1, False, "check_failed")
     assert not applier.managed.exists()  # there was no file before
     assert fake.calls == ["validate", "reload", "reload"]
 
@@ -118,10 +132,10 @@ def test_a_reload_that_does_not_serve_the_hosts_is_rolled_back(
 def test_a_foreign_file_is_never_overwritten(world: tuple[Applier, FakeCaddy]) -> None:
     applier, fake = world
     applier.managed.write_text("example.test {\n\trespond 200\n}\n")
-    assert applier.step(desired(1, "app.example.test")) == (1, False, "managed_foreign")
+    assert go(applier, desired(1, "app.example.test")) == (1, False, "managed_foreign")
     assert applier.managed.read_text().startswith("example.test")
     assert fake.calls == []
-    assert applier.step(desired(1, "app.example.test")) is None  # said once
+    assert go(applier, desired(1, "app.example.test")) is None  # said once
 
 
 def test_a_file_without_the_matching_header_or_too_big_is_refused(
@@ -129,18 +143,80 @@ def test_a_file_without_the_matching_header_or_too_big_is_refused(
 ) -> None:
     applier, fake = world
     wrong = {**desired(3), "file": file_for(2)}
-    assert applier.step(wrong) == (3, False, "file_invalid")
+    assert go(applier, wrong) == (3, False, "file_invalid")
     huge = {**desired(4), "file": file_for(4) + "#" * (300 * 1024)}
-    assert applier.step(huge) == (4, False, "file_invalid")
+    assert go(applier, huge) == (4, False, "file_invalid")
     assert fake.calls == []
-    assert applier.step({"revision": "x"}) is None
+    assert go(applier, {"revision": "x"}) is None
 
 
-def test_an_applied_file_is_reported_once_after_a_restart(
+def test_a_file_found_on_disk_is_checked_before_it_counts(
     world: tuple[Applier, FakeCaddy],
 ) -> None:
     applier, fake = world
     applier.managed.write_text(file_for(5, "app.example.test"))
-    assert applier.step(desired(5, "app.example.test")) == (5, True, None)
-    assert applier.step(desired(5, "app.example.test")) is None
-    assert fake.calls == []
+    assert go(applier, desired(5, "app.example.test")) == (5, True, None)
+    assert fake.calls == ["validate", "reload"]
+    assert go(applier, desired(5, "app.example.test")) is None
+    assert fake.calls == ["validate", "reload"]
+
+
+def test_a_half_done_apply_from_an_earlier_run_is_reported_as_failed(
+    world: tuple[Applier, FakeCaddy],
+) -> None:
+    applier, fake = world
+    applier.managed.write_text(file_for(5, "app.example.test"))
+    fake.fail.add("validate")
+    assert go(applier, desired(5, "app.example.test")) == (5, False, "caddy_invalid")
+
+
+def test_a_result_is_sent_again_until_mvd_has_it(world: tuple[Applier, FakeCaddy]) -> None:
+    applier, fake = world
+    first = applier.step(desired(1, "app.example.test"))
+    assert first == (1, True, None)
+    # The POST was lost: the same result comes back, nothing is applied twice.
+    assert applier.step(desired(1, "app.example.test")) == first
+    assert fake.calls == ["validate", "reload"]
+    applier.delivered()
+    assert applier.step(desired(1, "app.example.test")) is None
+
+
+def test_a_changed_route_that_does_not_answer_is_rolled_back(
+    world: tuple[Applier, FakeCaddy],
+) -> None:
+    applier, fake = world
+    go(applier, desired(1, "app.example.test"))
+    assert fake.probed == ["app.example.test"]
+    fake.down = {"app.example.test", "new.example.test"}
+    # Only the changed route is asked; the one already in place is not.
+    got = go(applier, desired(2, "app.example.test", "new.example.test"))
+    assert got == (2, False, "check_failed")
+    assert fake.probed == ["app.example.test", "new.example.test"]
+    assert revision_of(applier.managed.read_text()) == 1
+
+
+def test_the_probe_treats_only_a_down_service_as_broken(monkeypatch: pytest.MonkeyPatch) -> None:
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    from mvd_agent import apply
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            self.send_response(502 if self.path.startswith("/down") else 404)
+            self.end_headers()
+
+        def log_message(self, *args: Any) -> None:
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        monkeypatch.setitem(apply.PROBE_PORTS, "http", server.server_address[1])
+        local = {"domain": "app.example.test", "access": "local_http"}
+        assert apply.probe_route({**local, "path": "/"}) is True
+        assert apply.probe_route({**local, "path": "/down"}) is False
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert apply.probe_route({"domain": "app.example.test", "access": "local_http"}) is False

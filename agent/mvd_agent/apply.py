@@ -11,19 +11,24 @@ One apply, in order:
 2. write it next to the managed file and move it into place in one step, keeping the old text;
 3. ``caddy validate`` the whole Caddyfile;
 4. ``caddy reload`` it through the local admin address;
-5. check that the running configuration serves every host of the desired routes;
-6. report the result to MVD.
+5. check that the running configuration serves every host of the desired routes, and that
+   every changed route answers through the local Caddy (no 502, 503 or 504);
+6. report the result to MVD, again on every poll until MVD has it.
 
 When step 3, 4 or 5 fails the old file goes back (or the new one is removed when there was
 none) and Caddy is reloaded with it, then the failure is reported; MVD pauses changes to the
 machine until a person resumes them. A revision that failed is not tried again by this
-process; a restart tries it once more.
+process; a restart tries it once more. A file already on disk with the desired revision (an
+earlier run may have stopped halfway) is validated, reloaded and checked before it counts.
 """
 
 from __future__ import annotations
 
+import json
 import os
 import re
+import socket
+import ssl
 import subprocess
 import tempfile
 from collections.abc import Callable
@@ -37,6 +42,7 @@ HEADER = "# Managed by MVD: changes here are overwritten."
 REVISION = re.compile(r"\A# Managed by MVD: changes here are overwritten\. Revision (\d+)\.\n")
 MAX_FILE_BYTES = 256 * 1024
 TIMEOUT = 60
+PROBE_PORTS = {"http": 80, "https": 443}  # the machine Caddy's default listeners
 
 Runner = Callable[[list[str]], tuple[int, str]]
 Reader = Callable[[], dict[str, Any] | None]
@@ -71,8 +77,11 @@ class Applier:
     admin: str
     run: Runner = run_program
     running: Reader | None = None
+    probe: Callable[[dict[str, Any]], bool] = field(default=lambda route: probe_route(route))
     failed: set[int] = field(default_factory=set)
     reported: int | None = None
+    pending: tuple[int, bool, str | None] | None = None
+    last_routes: list[dict[str, Any]] | None = None
 
     def _read(self) -> str | None:
         try:
@@ -111,46 +120,107 @@ class Applier:
         hosts = {s["host"] for s in collect.sites(read())}
         return all(r.get("domain") in hosts for r in routes)
 
+    def _answers(self, routes: list[dict[str, Any]]) -> bool:
+        """Every changed route answers through the local Caddy (ADR 0006 decision 3). Routes
+        that were already in place before are left out, so one broken service elsewhere does
+        not block every change."""
+        before = {_key(r) for r in self.last_routes or []}
+        return all(self.probe(r) for r in routes if _key(r) not in before)
+
+    def _activate(self, routes: list[dict[str, Any]]) -> str | None:
+        """Validate, reload and check what is on disk now; the failure code or None."""
+        if not self._caddy("validate"):
+            return "caddy_invalid"
+        if not self._caddy("reload"):
+            return "reload_failed"
+        if not self._serves(routes) or not self._answers(routes):
+            return "check_failed"
+        return None
+
+    def delivered(self) -> None:
+        """MVD has the pending result; the next step may go on."""
+        self.pending = None
+
     def step(self, desired: dict[str, Any]) -> tuple[int, bool, str | None] | None:
-        """Apply ``desired`` when it is new: ``(revision, ok, code)`` to report, or None when
-        there is nothing to report."""
+        """The result to report to MVD, or None when there is nothing to report. A result
+        stays pending, and is returned again, until :meth:`delivered` is called."""
+        if self.pending is None:
+            self.pending = self._step(desired)
+        return self.pending
+
+    def _step(self, desired: dict[str, Any]) -> tuple[int, bool, str | None] | None:
         revision = desired.get("revision")
         text = desired.get("file")
+        routes = desired.get("routes") or []
         if not isinstance(revision, int) or not isinstance(text, str):
+            return None
+        if revision in self.failed or (revision == self.reported):
             return None
         old = self._read()
         current = revision_of(old)
         if old is not None and current is None:
-            if revision in self.failed:
-                return None
             self.failed.add(revision)
             return (revision, False, "managed_foreign")
         if current == revision:
-            if revision > 0 and self.reported != revision:
-                # Applied before (perhaps by an earlier run that stopped before it reported).
-                self.reported = revision
-                return (revision, True, None)
-            return None
+            if revision == 0:
+                return None
+            # On disk from an earlier run that may have stopped halfway: check that it runs
+            # before saying so. There is no earlier file left to go back to.
+            code = self._activate(routes)
+            return self._done(revision, routes, code)
         if revision == 0 and old is None:
             return None  # nothing managed yet, nothing to write
-        if revision in self.failed:
-            return None
         if revision_of(text) != revision or len(text.encode("utf-8")) > MAX_FILE_BYTES:
             self.failed.add(revision)
             return (revision, False, "file_invalid")
         self._write(text)
-        code = None
-        if not self._caddy("validate"):
-            code = "caddy_invalid"
-        elif not self._caddy("reload"):
-            code = "reload_failed"
-        elif not self._serves(desired.get("routes") or []):
-            code = "check_failed"
+        code = self._activate(routes)
         if code is not None:
             self._restore(old)
             if code != "caddy_invalid":
                 self._caddy("reload")  # back to what ran before
+        return self._done(revision, routes, code)
+
+    def _done(
+        self, revision: int, routes: list[dict[str, Any]], code: str | None
+    ) -> tuple[int, bool, str | None]:
+        if code is not None:
             self.failed.add(revision)
             return (revision, False, code)
         self.reported = revision
+        self.last_routes = routes
         return (revision, True, None)
+
+
+def _key(route: dict[str, Any]) -> str:
+    return json.dumps(
+        {k: route.get(k) for k in ("domain", "path", "port", "transport", "access")},
+        sort_keys=True,
+    )
+
+
+def probe_route(route: dict[str, Any]) -> bool:
+    """Ask the local Caddy for the route, as a client on this machine would. Only an answer
+    that the service behind it is down (502, 503, 504) or no answer at all counts as broken;
+    a certificate that is not issued yet, a redirect or a 404 from the service do not."""
+    domain = str(route.get("domain", ""))
+    path = str(route.get("path") or "/")
+    secure = route.get("access") != "local_http"
+    try:
+        port = PROBE_PORTS["https" if secure else "http"]
+        with socket.create_connection(("127.0.0.1", port), TIMEOUT) as raw:
+            conn: socket.socket = raw
+            if secure:
+                context = ssl.create_default_context()
+                context.check_hostname = False
+                context.verify_mode = ssl.CERT_NONE  # our own Caddy on loopback; not trust
+                try:
+                    conn = context.wrap_socket(raw, server_hostname=domain)
+                except ssl.SSLError:
+                    return True  # no certificate yet (for example ACME still at work)
+            request = f"GET {path} HTTP/1.1\r\nHost: {domain}\r\nConnection: close\r\n\r\n"
+            conn.sendall(request.encode("ascii"))
+            status = conn.recv(64).split(b" ", 2)
+    except OSError:
+        return False
+    return len(status) >= 2 and status[1] not in (b"502", b"503", b"504")

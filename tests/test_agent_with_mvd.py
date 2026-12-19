@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from mvd_agent import cli, collect
+from mvd_agent import apply, cli, collect
 from mvd_agent.client import AgentError
 
 from mvd.app import build_core, create_app
@@ -132,6 +132,7 @@ def test_the_agent_applies_the_routes_and_mvd_records_it(
         ).status_code
         == 200
     )
+    monkeypatch.setattr(apply, "probe_route", lambda route: True)  # no Caddy listens here
     caddy = tmp_path / "caddy"
     caddy.write_text("#!/bin/sh\nexit 0\n")
     caddy.chmod(0o755)

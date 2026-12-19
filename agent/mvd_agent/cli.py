@@ -120,6 +120,8 @@ def report(args: argparse.Namespace) -> int:
                 revision, ok, code = result
                 sent = {"revision": revision, "ok": ok, "code": code}
                 call(base, "POST", "/api/system/agent/applied", sent, token=token)
+                if applying is not None:
+                    applying.delivered()  # only now: a lost answer is sent again next time
                 print(
                     text(
                         "cli.apply.done" if ok else "cli.apply.failed", revision=revision, code=code
