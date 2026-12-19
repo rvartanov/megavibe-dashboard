@@ -61,6 +61,33 @@ their records. They stay the same for one service. MVD's internal ids never appe
 A token says who is asking, not what to do: the service decides with its own rights what the
 role may do there, and text in a request never grants authority.
 
+### In Python: `mvd-verify`
+
+The `verify/` package (`mvd-verify`) does all of the above in one file with one dependency
+(`cryptography`); a service may also copy `verify/mvd_verify/__init__.py` as `mvd_verify.py`
+and record the MVD version it came from.
+
+```python
+from mvd_verify import Introspector, InvalidToken, KeySet, Unavailable, Verifier
+
+keys = KeySet("https://mvd.example.test/oidc/jwks")
+verifier = Verifier("https://mvd.example.test", "service:svc", keys)
+try:
+    agent = verifier.verify(token)  # agent.subject, agent.actor, agent.role, agent.name
+except InvalidToken:
+    ...  # 401; log the reason, do not show it
+except Unavailable:
+    ...  # 503: MVD's keys could not be had for 5 minutes
+```
+
+- The key set is kept at most 5 minutes. An unknown `kid` fetches it again, at most once
+  per 30 seconds. When it cannot be fetched and the copy is older than 5 minutes, every
+  token is refused, so a withdrawn key stops working within that time.
+- 30 seconds of clock difference are allowed on `exp`, `iat` and `nbf`.
+- Addresses must be `https://`; redirects are not followed; answers over 64 KiB are refused.
+- `agent.subject`, `agent.actor` and `agent.assignment` are ids for this service only; map
+  them to the service's own accounts once (ADR 0007 decision 11).
+
 ## Before a risky step: ask MVD
 
 A token stays valid until it expires, even when its assignment ended a minute ago. Before an
@@ -75,7 +102,18 @@ curl -s https://mvd.example.test/oidc/introspect \
 The answer is `{"active": true, ...}` with the token's claims while everything still stands:
 the signature, the audience (this service), the expiry, the agent's credential, its
 assignment and its grant `core.service.use`. Otherwise it is `{"active": false}` and nothing
-more. When MVD cannot be reached, refuse the risky step.
+more. When MVD cannot be reached, refuse the risky step. With `mvd-verify`:
+
+```python
+live = Introspector(
+    "https://mvd.example.test/oidc/introspect",
+    client_id,
+    client_secret,
+    issuer="https://mvd.example.test",
+    audience="service:svc",
+)
+live.check(token)  # AgentToken; InvalidToken when no longer active, Unavailable: refuse
+```
 
 MVD keeps, per token until it expires, its `jti`, audience and which credential it was issued
 for; never the token.

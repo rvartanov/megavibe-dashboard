@@ -2,6 +2,8 @@
 
 ## Unreleased / Niet uitgebracht
 
+- `mvd-verify` (ADR 0007 step 3): a one-file Python library for estate services to check an MVD agent token offline (key set kept at most 5 minutes, refused when MVD's keys cannot be had) and to ask MVD before a risky step.
+- `mvd-verify` (ADR 0007 stap 3): een Python-bibliotheek van één bestand waarmee estate-diensten een agenttoken van MVD offline controleren (sleutelset hooguit 5 minuten bewaard, geweigerd als de sleutels van MVD niet op te halen zijn) en MVD vragen voor een risicovolle stap.
 - System page: per machine, the routes MVD manages there (ADR 0006 step 3): whether the agent applied them, add or remove a route with a review of the change and the exact file, go back one change, and resume after a failed apply.
 - Systeempagina: per machine de routes die MVD daar beheert (ADR 0006 stap 3): of de agent ze heeft toegepast, een route toevoegen of verwijderen met een controle van de wijziging en het precieze bestand, één wijziging terug, en hervatten na een mislukte toepassing.
 - `mvd-agent report --managed-file`: the agent applies MVD's routes to one managed Caddy file, validates and reloads the local Caddy, checks the result, puts the previous file back on any failure and reports the outcome (ADR 0006 step 3).
