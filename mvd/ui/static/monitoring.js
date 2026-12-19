@@ -263,8 +263,23 @@ async function load(ctx, canRun, scroll) {
   if (!onPage()) return;
   const chosen = selected();
   const sel = chosen || (report.configured ? firstProblem(report.tree) : "");
+  const focus = focusKey(ctx.main);
   render(ctx, report, canRun, sel);
+  restoreFocus(ctx.main, focus);
   if (report.configured) await showDetail(ctx, report, sel, scroll && Boolean(chosen));
+}
+
+// A refresh redraws the page; keep a keyboard user on the control they were on.
+function focusKey(main) {
+  const el = document.activeElement;
+  if (!el || el === document.body || !main.contains(el)) return null;
+  if (el.id) return `#${CSS.escape(el.id)}`;
+  const href = el.getAttribute("href");
+  return href ? `a[href="${CSS.escape(href)}"]` : null;
+}
+
+function restoreFocus(main, key) {
+  if (key) main.querySelector(key)?.focus({ preventScroll: true });
 }
 
 let timer = null;
