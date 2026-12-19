@@ -1,0 +1,108 @@
+"""mvd-agent against the real MVD app (in-process): enrol with a one-time code, then report;
+the report the agent builds passes the server's strict shape. Synthetic data only."""
+
+from __future__ import annotations
+
+import io
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from mvd_agent import cli, collect
+from mvd_agent.client import AgentError
+
+from mvd.app import build_core, create_app
+from mvd.core.context import Core
+from mvd.core.identity import Kind
+
+
+@pytest.fixture
+def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[Core, TestClient]]:
+    core = build_core(tmp_path / "data")
+    client = TestClient(create_app(core))
+
+    def call(base: str, method: str, path: str, body: Any = None, token: str | None = None) -> Any:
+        headers = {} if token is None else {"Authorization": f"Bearer {token}"}
+        answer = client.request(method, path, json=body, headers=headers)
+        if answer.status_code >= 400:
+            raise AgentError(f"MVD answered {answer.status_code}")
+        return answer.json()
+
+    monkeypatch.setattr(cli, "call", call)
+    monkeypatch.setattr(
+        collect,
+        "caddy_config",
+        lambda admin: {
+            "apps": {
+                "http": {
+                    "servers": {
+                        "s": {
+                            "routes": [
+                                {
+                                    "match": [{"host": ["app.example.test"]}],
+                                    "handle": [
+                                        {
+                                            "handler": "reverse_proxy",
+                                            "upstreams": [{"dial": "127.0.0.1:8080"}],
+                                        }
+                                    ],
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        },
+    )
+    monkeypatch.setattr(
+        collect, "listeners", lambda: [{"bind": "127.0.0.1", "port": 8080, "process": None}]
+    )
+    monkeypatch.setattr(
+        collect,
+        "certificate",
+        lambda host: {
+            "host": host,
+            "issuer": "Example CA",
+            "not_after": "2027-03-01T00:00:00+00:00",
+        },
+    )
+    yield core, client
+    core.store.close()
+
+
+def code_for(core: Core, client: TestClient) -> str:
+    who = core.identities.add("admin", Kind.PERSON)
+    core.permissions.grant(who, by=who, bootstrap=True, pattern="system.machine.manage")
+    token = core.identities.issue_token(who.id, "t")[1]
+    made = client.post(
+        "/api/system/machines",
+        json={"name": "server-a"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    return str(made.json()["code"])
+
+
+def test_enrol_then_report_once(
+    world: tuple[Core, TestClient], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    core, client = world
+    token_file = tmp_path / "agent-token"
+    monkeypatch.setattr("sys.stdin", io.StringIO(code_for(core, client) + "\n"))
+    url = "https://mvd.example.test"
+    assert (
+        cli.main(["enrol", "--url", url, "--machine", "server-a", "--token-file", str(token_file)])
+        == 0
+    )
+    assert token_file.stat().st_mode & 0o777 == 0o600
+    # A second enrol refuses to overwrite the token.
+    assert (
+        cli.main(["enrol", "--url", url, "--machine", "server-a", "--token-file", str(token_file)])
+        == 1
+    )
+    assert cli.main(["report", "--url", url, "--token-file", str(token_file), "--once"]) == 0
+    with core.store.reading() as conn:
+        (stored,) = conn.execute("SELECT report FROM system_machine").fetchone()
+    assert "app.example.test" in stored
+    assert "Example CA" in stored

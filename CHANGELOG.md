@@ -2,6 +2,8 @@
 
 ## Unreleased / Niet uitgebracht
 
+- `mvd-agent enrol` and `mvd-agent report`: the agent enrols with a one-time code and reports, read only, the sites of the local Caddy, listening ports, certificates and Tailscale entries to MVD.
+- `mvd-agent enrol` en `mvd-agent report`: de agent meldt zich aan met een eenmalige code en meldt, alleen lezend, de sites van de lokale Caddy, luisterpoorten, certificaten en Tailscale-items aan MVD.
 - System: machines with an agent (ADR 0006 step 1). A machine is made with a one-time enrolment code (risky `system.machine.manage`); `mvd-agent` trades it for a token that only polls and reports for its own machine (system migration 4); reports of what the machine's Caddy serves are kept and shown through `GET /api/system/machines`.
 - Systeem: machines met een agent (ADR 0006 stap 1). Een machine wordt gemaakt met een eenmalige aanmeldcode (risicovol `system.machine.manage`); `mvd-agent` ruilt die voor een token dat alleen ophaalt en meldt voor de eigen machine (systeemmigratie 4); meldingen van wat de Caddy van de machine serveert worden bewaard en getoond via `GET /api/system/machines`.
 - Monitoring mail: `smtp_security = "starttls"` (`MVD_MONITORING_SMTP_SECURITY`) sends over STARTTLS, default port 587, for mail services that offer only that; `tls` stays the default. The server certificate is checked either way.
