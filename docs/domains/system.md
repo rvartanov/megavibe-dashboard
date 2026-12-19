@@ -296,6 +296,26 @@ machines, enrolment and reports; managed routes per machine follow.
 - The agent principal records the person who made the machine as its creator, so core's
   separation of duties applies: that person cannot give it roles or group membership.
 
+### Running the agent
+
+`mvd-agent` is standard library only and runs as its own unprivileged system user. It changes
+nothing on the machine yet; it reads and reports.
+
+```bash
+# once: the code comes from "make a machine" in MVD and is read from standard input
+mvd-agent enrol --url https://mvd.example.test --machine server-a --token-file /var/lib/mvd-agent/token
+# every minute (a systemd service), or --once to try it
+mvd-agent report --url https://mvd.example.test --token-file /var/lib/mvd-agent/token \
+    [--caddy-admin http://127.0.0.1:2019] [--caddy /usr/bin/caddy] [--tailscale /usr/bin/tailscale]
+```
+
+It reads the running Caddy configuration from the local admin interface (loopback addresses
+only), the listening ports (`ss -Hltnp`), the certificate each site host presents on port 443 of
+the machine itself (issuer and expiry when the system trust store verifies it, otherwise
+unknown) and `tailscale serve status --json`. A reader that fails gives an empty list; the
+report still goes out. The token file must be mode 0600 and owned by the agent user; the
+address must be https.
+
 ## Known limits
 
 - Direct public listeners (`MVD_SYSTEM_PUBLIC_*`) bind IPv4 on all interfaces; there is no IPv6 listener.

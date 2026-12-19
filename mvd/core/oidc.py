@@ -278,9 +278,10 @@ def thumbprint(x: str) -> str:
     return b64u(hashlib.sha256(_json_bytes({"crv": "Ed25519", "kty": "OKP", "x": x})).digest())
 
 
-def sign_jwt(key: Ed25519PrivateKey, kid: str, claims: dict[str, Any]) -> str:
-    """A compact JWS (RFC 7515) with ``alg`` EdDSA (RFC 8037) over ``claims``."""
-    header = b64u(_json_bytes({"alg": "EdDSA", "kid": kid, "typ": "JWT"}))
+def sign_jwt(key: Ed25519PrivateKey, kid: str, claims: dict[str, Any], *, typ: str = "JWT") -> str:
+    """A compact JWS (RFC 7515) with ``alg`` EdDSA (RFC 8037) over ``claims``; ``typ`` is
+    ``JWT`` for ID tokens and ``at+jwt`` for access tokens (RFC 9068)."""
+    header = b64u(_json_bytes({"alg": "EdDSA", "kid": kid, "typ": typ}))
     payload = b64u(_json_bytes(claims))
     signing_input = f"{header}.{payload}".encode("ascii")
     return f"{header}.{payload}.{b64u(key.sign(signing_input))}"
@@ -340,6 +341,10 @@ class SigningKeys:
 
     def _wrap(self) -> AESGCM:
         return AESGCM(read_or_make_wrap_key(self._wrap_path))
+
+    def derived(self, label: bytes) -> bytes:
+        """A 32-byte key for ``label``, derived from the wrapping key (HMAC-SHA256)."""
+        return hmac.new(read_or_make_wrap_key(self._wrap_path), label, hashlib.sha256).digest()
 
     def rotate(self) -> str:
         """Make a new signing key and use it from now on; returns its ``kid``."""
@@ -624,6 +629,11 @@ class OIDC:
             "SELECT salt FROM oidc_service WHERE client_id = ?", (client_id,)
         ).fetchone()
         return bytes.fromhex(str(row[0]))
+
+    def salt(self, client_id: str) -> bytes:
+        """The service's own salt for pairwise ids."""
+        with self._store.reading() as conn:
+            return self._salt(conn, client_id)
 
     def subject(self, client_id: str, principal_id: str) -> str:
         """The pairwise subject of a person at one service: stable, and unlinkable across
