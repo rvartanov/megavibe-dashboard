@@ -943,9 +943,34 @@ def test_the_timeline_lists_openings_and_closings_of_the_last_week(
         client.post("/api/monitoring/checks/run", headers=operator, json={"check": "web-app.http"})
     timeline = client.get("/api/monitoring/status", headers=operator).json()["timeline"]
     http = [e for e in timeline if e["check"] == "web-app.http"]
-    assert [e["event"] for e in http] == ["closed", "opened"]
+    assert [e["event"] for e in http] == ["recovered", "opened"]
     assert http[0]["system_name"] == "Example web app"
+    assert http[0]["status"] == "healthy"
     assert http[1]["status"] == "failed"
+    # Five days on, only the recovery is still inside the week.
+    w.now += timedelta(days=5)
+    w.http = Status.FAILED
+    run_twice(w, client, operator)
+    incident = next(
+        i
+        for i in client.get("/api/monitoring/incidents", headers=operator).json()
+        if i["check"] == "web-app.http"
+    )
+    w.now += timedelta(seconds=60)
+    closed = client.post(
+        f"/api/monitoring/incidents/{incident['id']}/close",
+        headers=operator,
+        json={"reason": "known outage"},
+    )
+    assert closed.status_code == 200, closed.text
+    w.now += timedelta(days=3)
+    later = client.get("/api/monitoring/status", headers=operator).json()["timeline"]
+    http = [e for e in later if e["check"] == "web-app.http"]
+    # A closing by hand is no recovery, and the first incident's opening fell out of the week.
+    assert [(e["event"], e["status"]) for e in http] == [
+        ("closed", None),
+        ("opened", "failed"),
+    ]
     # After a week they drop off.
     w.now += timedelta(days=8)
     later = client.get("/api/monitoring/status", headers=operator).json()["timeline"]

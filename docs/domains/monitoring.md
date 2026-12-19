@@ -160,7 +160,7 @@ All routes are under `/api/monitoring` and go through `perform`, so each is chec
 
 | Route | Action |
 |---|---|
-| `GET /status` (with `timeline`: incidents opened or closed in the last 7 days) | `monitoring.status.read` |
+| `GET /status` (with `timeline`: incidents opened, recovered or closed by hand in the last 7 days; a closing by hand has no status) | `monitoring.status.read` |
 | `GET /systems/{system}/history` | `monitoring.status.read` |
 | `GET /incidents?state=open\|closed\|all&limit=50` | `monitoring.incident.read` |
 | `POST /checks/run` with `{"check": "<id>"}` or no check | `monitoring.check.run` |

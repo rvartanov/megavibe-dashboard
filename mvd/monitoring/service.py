@@ -32,7 +32,7 @@ from mvd.monitoring.monitors.common import setting_int
 from mvd.monitoring.registry import Check, Registry, RegistryError, load
 from mvd.monitoring.rules import Event, Policy, in_quiet_hours
 from mvd.monitoring.runner import SILENCE_SOURCES, Measured, Outcome
-from mvd.monitoring.store import Incident, Ledger, Notice
+from mvd.monitoring.store import RECOVERY_ACTOR, Incident, Ledger, Notice
 
 log = logging.getLogger(__name__)
 
@@ -154,6 +154,14 @@ def check_environment(environ: Mapping[str, str]) -> None:
 
 def _iso(value: datetime) -> str:
     return value.astimezone(UTC).isoformat().replace("+00:00", "Z")
+
+
+def _moment(text: str) -> datetime:
+    return datetime.fromisoformat(text.replace("Z", "+00:00"))
+
+
+def _after(text: str, cutoff: datetime) -> bool:
+    return _moment(text) >= cutoff
 
 
 class Service:
@@ -301,9 +309,14 @@ class Service:
         }
 
     def timeline(self, registry: Registry, now: datetime) -> list[dict[str, Any]]:
-        """Incidents opened or closed in the last week, newest first."""
+        """Incidents opened, recovered or closed by hand in the last week, newest first.
+
+        An event outside the week is left out, also when the other end of its incident falls
+        inside it. A closing by hand is not a recovery: it carries no status.
+        """
+        cutoff = now - timedelta(days=TIMELINE_DAYS)
         events: list[dict[str, Any]] = []
-        for incident in self.ledger.incidents_since(now - timedelta(days=TIMELINE_DAYS)):
+        for incident in self.ledger.incidents_since(cutoff):
             system = registry.systems.get(incident.system_id)
             base = {
                 "incident": incident.id,
@@ -311,19 +324,26 @@ class Service:
                 "system": incident.system_id,
                 "system_name": system.name if system else None,
             }
-            events.append(
-                {
-                    **base,
-                    "at": incident.opened_at,
-                    "event": "opened",
-                    "status": incident.status.value,
-                }
-            )
-            if incident.closed_at is not None:
+            if _after(incident.opened_at, cutoff):
                 events.append(
-                    {**base, "at": incident.closed_at, "event": "closed", "status": "healthy"}
+                    {
+                        **base,
+                        "at": incident.opened_at,
+                        "event": "opened",
+                        "status": incident.status.value,
+                    }
                 )
-        events.sort(key=lambda e: e["at"], reverse=True)
+            if incident.closed_at is not None and _after(incident.closed_at, cutoff):
+                recovered = incident.closed_by == RECOVERY_ACTOR
+                events.append(
+                    {
+                        **base,
+                        "at": incident.closed_at,
+                        "event": "recovered" if recovered else "closed",
+                        "status": "healthy" if recovered else None,
+                    }
+                )
+        events.sort(key=lambda e: _moment(e["at"]), reverse=True)
         return events[:TIMELINE_MAX]
 
     def history(self, system_id: str) -> dict[str, Any]:

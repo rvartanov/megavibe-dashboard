@@ -112,6 +112,10 @@ def ts(value: datetime) -> str:
     return value.astimezone(UTC).isoformat()
 
 
+RECOVERY_ACTOR = "monitoring"
+"""Who closes an incident when its check recovers; any other closer closed it by hand."""
+
+
 @dataclass(frozen=True)
 class Incident:
     id: int
