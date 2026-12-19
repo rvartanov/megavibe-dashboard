@@ -213,6 +213,12 @@ export async function renderMachineRoutes(ctx, box, machine, has, message = "") 
   });
   // While the agent has not answered, look again now and then, but never redraw over a review
   // or a form the person has started to fill in.
+  const started = box.querySelector("[data-mr-form]");
+  if (started) {
+    const mark = () => { started.dataset.edited = "1"; };
+    started.addEventListener("input", mark);
+    started.addEventListener("change", mark);
+  }
   const generation = String(Number(box.dataset.generation || 0) + 1);
   box.dataset.generation = generation;
   if (machineRouteStatus(state) === "waiting") {
@@ -220,7 +226,7 @@ export async function renderMachineRoutes(ctx, box, machine, has, message = "") 
       // Stop when the section closed, the page moved on, or a newer drawing took over.
       if (!box.isConnected || !box.closest("details")?.open || box.dataset.generation !== generation) return;
       const f = box.querySelector("[data-mr-form]");
-      const busy = planBox.innerHTML !== "" || (f && (f.elements.domain.value || f.elements.port.value || f.contains(document.activeElement)));
+      const busy = planBox.innerHTML !== "" || (f && (f.dataset.edited === "1" || f.contains(document.activeElement)));
       if (busy) setTimeout(again, POLL_MS);
       else reload();
     };
