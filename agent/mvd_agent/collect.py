@@ -212,7 +212,13 @@ def _serve_scope(scope: dict[str, Any], found: list[dict[str, Any]]) -> None:
             and not tcp.get("HTTPS")
         ):
             target = tcp.get("TCPForward") or tcp.get("TerminateTLS") or ""
-            found.append({"port": int(port), "target": f"tcp -> {target}"[:200], "funnel": False})
+            found.append(
+                {
+                    "port": int(port),
+                    "target": f"tcp -> {target}"[:200],
+                    "funnel": str(port) in funnel,
+                }
+            )
 
 
 def parse_serve(status: dict[str, Any] | None) -> list[dict[str, Any]]:

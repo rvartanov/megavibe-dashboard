@@ -263,3 +263,13 @@ def test_a_large_report_is_shortened_to_fit() -> None:
     assert cli._size(small) <= cli.REPORT_BUDGET
     assert small["caddy"]["sites"]
     assert small["listeners"]
+
+
+def test_a_tcp_forwarder_keeps_its_funnel_flag() -> None:
+    status = {
+        "TCP": {"443": {"TCPForward": "127.0.0.1:9443"}},
+        "AllowFunnel": {"node.example.test:443": True},
+    }
+    assert collect.parse_serve(status) == [
+        {"port": 443, "target": "tcp -> 127.0.0.1:9443", "funnel": True}
+    ]
