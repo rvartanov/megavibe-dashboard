@@ -263,3 +263,43 @@ def test_removing_a_machine_removes_its_routes(world: tuple[Core, TestClient]) -
     with core.store.reading() as conn:
         left = conn.execute("SELECT COUNT(*) FROM system_machine_route").fetchone()[0]
     assert left == 0
+
+
+def test_one_approval_covers_a_public_change_with_both_actions_in_approve(
+    world: tuple[Core, TestClient],
+) -> None:
+    core, client = world
+    agent_headers = machine(core, client)
+    admin = core.identities.add("admin-m", Kind.PERSON)
+    core.permissions.grant(admin, by=admin, bootstrap=True, role="admin")
+    core.permissions.grant(admin, by=admin, bootstrap=True, pattern="system.route.publish")
+    agent = core.identities.add("agent-m", Kind.AGENT)
+    core.permissions.grant(agent, by=admin, role="system-viewer")
+    core.permissions.grant(agent, by=admin, pattern="system.route.preview")
+    for action in ("apply", "publish"):
+        core.permissions.grant(agent, by=admin, pattern=f"system.route.{action}", mode="approve")
+    auth = {"Authorization": f"Bearer {core.identities.issue_token(agent.id, 't')[1]}"}
+    public = save(0, domain="www.example.nl", access=model.PUBLIC)
+    plan = client.post(f"{BASE}/machines/server-a/routes/preview", json=public, headers=auth)
+    body = {**public, "plan_id": plan.json()["plan_id"], "acknowledge_public": True}
+    asked = client.post(f"{BASE}/machines/server-a/routes/apply", json=body, headers=auth)
+    assert asked.status_code == 202, asked.text
+    approval = asked.json()["detail"]["approval"]
+    assert asked.json()["detail"]["action"] == "system.route.publish"
+    browser = TestClient(client.app, base_url="https://testserver")
+    origin = {"Origin": "https://testserver"}
+    token = core.identities.issue_token(admin.id, "t")[1]
+    assert (
+        browser.post("/api/core/session", json={"token": token}, headers=origin).status_code == 200
+    )
+    decided = browser.post(
+        f"/api/core/approvals/{approval}/decision", json={"approve": True}, headers=origin
+    )
+    assert decided.status_code == 200, decided.text
+    done = client.post(
+        f"{BASE}/machines/server-a/routes/apply",
+        json=body,
+        headers={**auth, "MVD-Approval": approval},
+    )
+    assert done.status_code == 200, done.text
+    assert client.get(f"{BASE}/agent/desired", headers=agent_headers).json()["revision"] == 1

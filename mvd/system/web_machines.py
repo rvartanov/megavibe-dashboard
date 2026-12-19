@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
 
 from mvd.core.context import Core
 from mvd.core.identity import Principal
+from mvd.core.permissions import Mode, strictest
 from mvd.core.web import CallerDep, perform
 from mvd.system import actions, model
 from mvd.system.errors import StateError, SystemProblem
@@ -245,17 +246,26 @@ def routes(api: APIRouter, core: Core, errors: Any) -> None:
         with errors():
             valid = machine_name(name)
             found = wanted.plan(valid, _change(body), body.revision)
+            base = actions.ROUTE_ROLLBACK if body.action == "rollback" else actions.ROUTE_APPLY
+            action, floor = base, Mode.FREE
             if found["public"]:
                 if not body.acknowledge_public:
                     raise StateError("acknowledge_public")
-                perform(core, who, actions.ROUTE_PUBLISH, lambda: None, scope=scope(valid))
-            base = actions.ROUTE_ROLLBACK if body.action == "rollback" else actions.ROUTE_APPLY
+                # One change, one decision (as for the built-in routes): a public change is
+                # recorded under publish with the stricter mode of both, so one approval by
+                # someone who holds publish covers it. The base action must be held too.
+                if not core.permissions.allowed(who, base, scope(valid)):
+                    perform(core, who, base, lambda: None, scope=scope(valid))  # answers 403
+                action = actions.ROUTE_PUBLISH
+                modes = (core.permissions.mode(who, m, scope(valid)) for m in (base, action))
+                floor = strictest([m for m in modes if m is not None])
             return perform(
                 core,
                 who,
-                base,
+                action,
                 lambda: wanted.apply(valid, _change(body), body.revision, body.plan_id, who.actor),
                 scope=scope(valid),
+                at_least=floor,
                 detail=f"revision={body.revision}",
                 outcome_detail=lambda done: f"revision={done['revision']}",
             )
