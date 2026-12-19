@@ -3,10 +3,13 @@
     mvd-agent enrol --url URL --machine NAME --token-file PATH   (code on standard input)
     mvd-agent report --url URL --token-file PATH [--caddy-admin URL] [--caddy PATH]
                      [--tailscale PATH] [--interval SECONDS] [--once]
+                     [--managed-file PATH --caddyfile PATH]
 
 ``enrol`` trades a one-time code from MVD for the machine's token and stores it in a private
 file. ``report`` reads what the local Caddy serves (read only) and reports it to MVD, once or
-every ``--interval`` seconds. The agent changes nothing on the machine yet.
+every ``--interval`` seconds. With ``--managed-file`` it also applies the routes MVD wants
+on this machine to that one file and reloads the local Caddy (:mod:`mvd_agent.apply`);
+without it the agent changes nothing on the machine.
 """
 
 from __future__ import annotations
@@ -20,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from mvd_agent import __version__, collect
+from mvd_agent.apply import Applier
 from mvd_agent.client import AgentError, call, check_url, read_token, write_token
 from mvd_agent.messages import text
 
@@ -91,12 +95,40 @@ def enrol(args: argparse.Namespace) -> int:
     return 0
 
 
+def applier(args: argparse.Namespace) -> Applier | None:
+    if args.managed_file is None:
+        return None
+    return Applier(
+        managed=args.managed_file,
+        caddyfile=args.caddyfile,
+        caddy=args.caddy or "caddy",
+        admin=args.caddy_admin,
+    )
+
+
 def report(args: argparse.Namespace) -> int:
     base = check_url(args.url)
+    applying = applier(args)
     while True:
         try:
             token = read_token(args.token_file)
-            call(base, "GET", f"/api/system/agent/desired?version={__version__}", token=token)
+            desired = call(
+                base, "GET", f"/api/system/agent/desired?version={__version__}", token=token
+            )
+            result = applying.step(desired) if applying and isinstance(desired, dict) else None
+            if result is not None:
+                revision, ok, code = result
+                sent = {"revision": revision, "ok": ok, "code": code}
+                call(base, "POST", "/api/system/agent/applied", sent, token=token)
+                if applying is not None:
+                    applying.delivered()  # only now: a lost answer is sent again next time
+                print(
+                    text(
+                        "cli.apply.done" if ok else "cli.apply.failed", revision=revision, code=code
+                    ),
+                    file=sys.stdout if ok else sys.stderr,
+                    flush=True,
+                )
             body = build_report(args.caddy_admin, args.caddy, args.tailscale)
             answer = call(base, "POST", "/api/system/agent/report", body, token=token)
             if args.once:
@@ -137,6 +169,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         help=text("cli.interval.help"),
     )
     p_report.add_argument("--once", action="store_true", help=text("cli.once.help"))
+    p_report.add_argument("--managed-file", type=Path, help=text("cli.managed_file.help"))
+    p_report.add_argument(
+        "--caddyfile",
+        type=Path,
+        default=Path("/etc/caddy/Caddyfile"),
+        help=text("cli.caddyfile.help"),
+    )
     p_report.set_defaults(run=report)
 
     args = parser.parse_args(argv)

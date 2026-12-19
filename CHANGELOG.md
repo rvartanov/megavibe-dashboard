@@ -2,6 +2,8 @@
 
 ## Unreleased / Niet uitgebracht
 
+- `mvd-agent report --managed-file`: the agent applies MVD's routes to one managed Caddy file, validates and reloads the local Caddy, checks the result, puts the previous file back on any failure and reports the outcome (ADR 0006 step 3).
+- `mvd-agent report --managed-file`: de agent past de routes van MVD toe op één beheerd Caddy-bestand, controleert en herlaadt de lokale Caddy, controleert de uitkomst, zet bij elke fout het vorige bestand terug en meldt de uitkomst (ADR 0006 stap 3).
 - Routes per machine (ADR 0006 step 3, server side): preview and apply the routes of a machine with a revision check and one rollback point; the agent gets the exact Caddy import file and reports the result, and a failed apply pauses changes to that machine until a person resumes them.
 - Routes per machine (ADR 0006 stap 3, serverkant): routes van een machine bekijken en toepassen met een revisiecontrole en één terugzetpunt; de agent krijgt het precieze Caddy-importbestand en meldt de uitkomst, en een mislukte toepassing zet wijzigingen op die machine stil tot een persoon ze hervat.
 - Agent tokens can be checked live before a risky step (ADR 0007 step 2): `/oidc/introspect` (RFC 7662) for a confidential registered service, only for its own tokens; MVD keeps each token's `jti`, audience and credential until it expires (OpenID Connect migration 3).

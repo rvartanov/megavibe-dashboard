@@ -280,7 +280,7 @@ and the certificates.
 
 Per [ADR 0006](../adr/0006-central-routes-dns-certificates.md) the routes of every machine
 are managed here and applied by `mvd-agent` to that machine's own Caddy. Machines, enrolment,
-reports and the desired routes per machine are in; the agent's apply step follows.
+reports, the desired routes per machine and the agent's apply step are in.
 
 - **Making a machine** (`system.machine.manage`, risky) gives a one-time enrolment code,
   valid for 15 minutes, shown once; only its hash is kept. A new code for the same machine
@@ -310,7 +310,8 @@ nothing on the machine yet; it reads and reports.
 mvd-agent enrol --url https://mvd.example.test --machine server-a --token-file /var/lib/mvd-agent/token
 # every minute (a systemd service), or --once to try it
 mvd-agent report --url https://mvd.example.test --token-file /var/lib/mvd-agent/token \
-    [--caddy-admin http://127.0.0.1:2019] [--caddy /usr/bin/caddy] [--tailscale /usr/bin/tailscale]
+    [--caddy-admin http://127.0.0.1:2019] [--caddy /usr/bin/caddy] [--tailscale /usr/bin/tailscale] \
+    [--managed-file /etc/caddy/mvd.d/mvd.caddy --caddyfile /etc/caddy/Caddyfile]
 ```
 
 It reads the running Caddy configuration from the local admin interface (loopback addresses
@@ -319,6 +320,17 @@ the machine itself (issuer and expiry when the system trust store verifies it, o
 unknown) and `tailscale serve status --json`. A reader that fails gives an empty list; the
 report still goes out. The token file must be mode 0600 and owned by the agent user; the
 address must be https.
+
+**Applying routes.** With `--managed-file /etc/caddy/mvd.d/mvd.caddy` (and `--caddyfile`,
+default `/etc/caddy/Caddyfile`) the agent also applies the routes MVD wants on the machine. The
+machine's Caddyfile imports that file (`import mvd.d/*.caddy`); the rest stays the machine's
+own. On a new revision the agent writes the file in one step (never over a file without MVD's
+header: `managed_foreign`), runs `caddy validate`, `caddy reload --address <admin>`, and checks
+that the running configuration serves every host and that every changed route answers through the local Caddy (a 502, 503 or 504, or no answer, counts as broken). When a step fails it puts the previous file
+back, reloads, and reports the failure (`caddy_invalid`, `reload_failed`, `check_failed`,
+`file_invalid`); MVD then pauses changes to the machine until a person resumes them. The agent sends a result again on every poll until MVD has it, and a file it finds on disk with the desired revision (an earlier run may have stopped halfway) is validated, reloaded and checked before it counts as applied. The agent
+user needs write access to the managed file's folder and must be able to run `caddy validate`
+on the Caddyfile (for example as the `caddy` user or group).
 
 ## Known limits
 
