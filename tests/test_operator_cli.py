@@ -240,3 +240,26 @@ def test_short_writes_are_completed_and_no_progress_fails(
               str(token_file)) == 1  # fmt: skip
     assert not token_file.exists()
     assert "undone" in capsys.readouterr().err
+
+
+def test_a_failed_commit_after_the_write_removes_the_file(
+    data: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from mvd.core.audit import AuditChain
+
+    real = AuditChain.append
+
+    def broken(self: AuditChain, actor: str, action: str, target: str, outcome: str) -> object:
+        if outcome == "ok" and "connect name=one" in target:
+            raise OSError(28, "No space left on device")
+        return real(self, actor, action, target, outcome)
+
+    assert op(data, "role", "--name", "one", "--grant", "core.service.use@service:hub") == 0
+    monkeypatch.setattr(AuditChain, "append", broken)
+    token_file = tmp_path / "tok"
+    assert op(data, "connect", "--role", "one", "--agent", "one", "--token-file",
+              str(token_file)) == 1  # fmt: skip
+    assert not token_file.exists()
+    monkeypatch.undo()
+    assert op(data, "connect", "--role", "one", "--agent", "one", "--token-file",
+              str(token_file)) == 0  # fmt: skip

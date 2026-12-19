@@ -330,10 +330,13 @@ def _new_private_file(path: Path | None, lang: str) -> Any:
         os.fsync(fd)
         written = True
 
+    kept = False
     try:
         yield write
+        # Only a step that finished (its transaction committed) keeps the file.
+        kept = written
     finally:
         os.close(fd)
-        if not written:
+        if not kept:
             with contextlib.suppress(OSError):
                 os.unlink(path)
