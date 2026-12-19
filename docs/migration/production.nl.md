@@ -61,7 +61,8 @@ leidend bij verschil.
 2. **Oefenen.** Kopieer de datamap van de testinstallatie (en bij optie A het kluisbestand)
    onder een tijdelijke naam naar `prod-host`; start die op een andere loopbackpoort; controleer
    met een token: `/api/core/me`, de rollen, de kluislijst (optie A), de auditketen
-   (`mvd audit verify`). Verwijder de tijdelijke kopie.
+   (`mvd audit verify`). Kopieer haar op dezelfde manier terug (de terugvalroute) en meet beide.
+   Verwijder de tijdelijke kopieën.
 3. **Bevriezen en kopiëren.** Meld een kort venster. Stop de testinstallatie (schrijfstop),
    maak een consistente kopie (SQLite-back-up-API, geen bestandskopie van een draaiende
    database), zet die op `prod-host`, start productie.
@@ -83,9 +84,14 @@ leidend bij verschil.
 
 ## Terugval
 
-Tot het venster sluit (14 dagen) houdt de testinstallatie haar gegevens zoals ze bij de
-schrijfstop waren. Terugvallen: laat het adres weer naar de testinstallatie wijzen en start
-die. Wijzigingen in productie tijdens het venster (nieuwe rechten, kluiswijzigingen,
-storingen) worden uit het productie-auditlog en de kluis gehaald en met de hand opnieuw
-ingevoerd; de oefening meet hoe lang dat duurt. Na het venster worden de oude gegevens op de
-testinstallatie verwijderd.
+Terugvallen is de overstap andersom, zodat er geen gegevens uit het venster verloren gaan:
+stop productie (schrijfstop), maak met de SQLite-back-up-API een consistente kopie van de
+datamap (en bij optie A het kluisbestand), zet die op `test-host` met dezelfde release, start
+die en laat het adres terugwijzen. Passkeys, tokens, rechten, kluisitems en storingen die in
+productie zijn gemaakt gaan mee, omdat de hele database meegaat; het auditlog alleen kan ze
+niet herstellen. De oefening in stap 2 draait deze kopie terug ook één keer en meet de tijd.
+
+Alleen als de gegevens van productie helemaal niet te lezen zijn, start de testinstallatie
+vanaf haar kopie van de schrijfstop; alles wat in productie tijdens het venster is gemaakt, is
+dan weg en wordt voor de beheerder opgesomd uit de laatste nachtelijke back-up. Het venster is
+14 dagen; daarna wordt de bevroren kopie op de testinstallatie verwijderd.

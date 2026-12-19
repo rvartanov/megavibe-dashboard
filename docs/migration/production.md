@@ -58,7 +58,8 @@ placeholders: `test-host`, `prod-host`, `mvd.example.test`.
 2. **Rehearse.** Copy the test install's data directory (and, for option A, the vault file)
    to `prod-host` under a scratch name; start it on another loopback port; check with a
    token: `/api/core/me`, the roles, the vault list (option A), the audit chain
-   (`mvd audit verify`). Remove the scratch copy.
+   (`mvd audit verify`). Copy it back the same way (the rollback path) and time both. Remove
+   the scratch copies.
 3. **Freeze and copy.** Announce a short window. Stop the test install (write freeze), make a
    consistent copy (SQLite backup API, not a file copy of a live database), move it to
    `prod-host`, start production.
@@ -81,8 +82,14 @@ placeholders: `test-host`, `prod-host`, `mvd.example.test`.
 
 ## Rollback
 
-Until the window closes (14 days), the test install keeps its data as it was at the freeze.
-To roll back: point the address at the test install again and start it. Changes made in
-production during the window (new grants, vault writes, incidents) are exported from the
-production audit log and the vault and reapplied by hand; the rehearsal measures how long
-that takes. After the window the old data on the test install is removed.
+Rollback is the cutover in reverse, so no state from the window is lost: stop production
+(write freeze), make a consistent copy of its data directory (and, for option A, the vault
+file) with the SQLite backup API, put it on `test-host` with the same release, start it and
+point the address back. Passkeys, tokens, grants, vault entries and incidents made in
+production come along because the whole database does; the audit log alone could not rebuild
+them. The rehearsal in step 2 also runs this reverse copy once and times it.
+
+Only if production's data cannot be read at all does the test install start from its copy
+taken at the freeze; everything made in production during the window is then lost and listed
+for the maintainer from the last nightly backup. The window is 14 days; after it the frozen
+copy on the test install is removed.
