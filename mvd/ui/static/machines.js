@@ -118,10 +118,9 @@ export async function renderMachines(ctx, box, has, shown = null) {
 
   box.querySelectorAll("details[data-machine-routes]").forEach((details) => {
     details.addEventListener("toggle", () => {
-      const target = details.querySelector(".mvd-machine__routes");
-      if (!details.open || target.dataset.loaded) return;
-      target.dataset.loaded = "1";
-      renderMachineRoutes(ctx, target, details.dataset.machineRoutes, has);
+      // Fetched again on every open: the agent applies changes in its own time.
+      if (!details.open) return;
+      renderMachineRoutes(ctx, details.querySelector(".mvd-machine__routes"), details.dataset.machineRoutes, has);
     });
   });
 

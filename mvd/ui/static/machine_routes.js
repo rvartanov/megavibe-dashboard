@@ -18,6 +18,7 @@ const ACCESS_ICON = { local_http: "house", local_https: "shield", public: "octag
 const STATUS_ICON = { applied: "circle-check", waiting: "clock", paused: "octagon-alert", empty: "circle-help" };
 export const MACHINE_ROUTE_ICONS = [...new Set([...Object.values(ACCESS_ICON), ...Object.values(STATUS_ICON)])];
 export const READ_ROUTES = ACTION.read;
+const POLL_MS = 10_000;
 
 const quietIcon = (ctx, name, label, cls = "") =>
   `<span class="mvd-state ${esc(cls)}" role="img" aria-label="${esc(label)}" title="${esc(label)}">${ctx.icons.get(name) || ""}</span>`;
@@ -178,7 +179,8 @@ export async function renderMachineRoutes(ctx, box, machine, has, message = "") 
     event.preventDefault();
     const f = event.currentTarget;
     const errorBox = f.querySelector("[data-mr-form-error]");
-    const port = Number.parseInt(f.elements.port.value, 10);
+    const raw = f.elements.port.value.trim();
+    const port = /^\d{1,5}$/.test(raw) ? Number(raw) : NaN;
     if (!Number.isInteger(port)) {
       errorBox.textContent = t("system.error.port_invalid");
       return;
@@ -209,5 +211,20 @@ export async function renderMachineRoutes(ctx, box, machine, has, message = "") 
     }
     return reload(t("system.machine_routes.resumed"));
   });
+  // While the agent has not answered, look again now and then, but never redraw over a review
+  // or a form the person has started to fill in.
+  const generation = String(Number(box.dataset.generation || 0) + 1);
+  box.dataset.generation = generation;
+  if (machineRouteStatus(state) === "waiting") {
+    const again = () => {
+      // Stop when the section closed, the page moved on, or a newer drawing took over.
+      if (!box.isConnected || !box.closest("details")?.open || box.dataset.generation !== generation) return;
+      const f = box.querySelector("[data-mr-form]");
+      const busy = planBox.innerHTML !== "" || (f && (f.elements.domain.value || f.elements.port.value || f.contains(document.activeElement)));
+      if (busy) setTimeout(again, POLL_MS);
+      else reload();
+    };
+    setTimeout(again, POLL_MS);
+  }
   return null;
 }
