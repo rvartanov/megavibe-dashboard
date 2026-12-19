@@ -112,7 +112,9 @@ function planCard(ctx, plan, can) {
 }
 
 // Draws the routes of one machine into `box`; `has(action)` says what the person may do.
-export async function renderMachineRoutes(ctx, box, machine, has, message = "") {
+// `stillFree`, given by a background poll, is asked again once the answer is in: the person
+// may have started a form or a review while the request ran; then nothing is redrawn.
+export async function renderMachineRoutes(ctx, box, machine, has, message = "", stillFree = null) {
   const t = ctx.t;
   const base = `/api/system/machines/${encodeURIComponent(machine)}/routes`;
   let state;
@@ -120,9 +122,11 @@ export async function renderMachineRoutes(ctx, box, machine, has, message = "") 
     state = await ctx.json(base);
   } catch (error) {
     if (error.signin) return location.reload();
+    if (stillFree && !stillFree()) return "busy";
     box.textContent = errorText(ctx, error);
     return null;
   }
+  if (stillFree && !stillFree()) return "busy";
   const can = {
     apply: has(ACTION.apply),
     publish: has(ACTION.publish),
@@ -222,13 +226,17 @@ export async function renderMachineRoutes(ctx, box, machine, has, message = "") 
   const generation = String(Number(box.dataset.generation || 0) + 1);
   box.dataset.generation = generation;
   if (machineRouteStatus(state) === "waiting") {
-    const again = () => {
-      // Stop when the section closed, the page moved on, or a newer drawing took over.
-      if (!box.isConnected || !box.closest("details")?.open || box.dataset.generation !== generation) return;
+    const current = () => box.isConnected && box.closest("details")?.open && box.dataset.generation === generation;
+    const busy = () => {
       const f = box.querySelector("[data-mr-form]");
-      const busy = planBox.innerHTML !== "" || (f && (f.dataset.edited === "1" || f.contains(document.activeElement)));
-      if (busy) setTimeout(again, POLL_MS);
-      else reload();
+      return planBox.innerHTML !== "" || Boolean(f && (f.dataset.edited === "1" || f.contains(document.activeElement)));
+    };
+    const again = async () => {
+      // Stop when the section closed, the page moved on, or a newer drawing took over.
+      if (!current()) return;
+      if (busy()) return void setTimeout(again, POLL_MS);
+      const drawn = await renderMachineRoutes(ctx, box, machine, has, "", () => current() && !busy());
+      if (drawn === "busy" && current()) setTimeout(again, POLL_MS);
     };
     setTimeout(again, POLL_MS);
   }
