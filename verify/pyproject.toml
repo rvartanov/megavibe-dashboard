@@ -1,0 +1,16 @@
+[project]
+name = "mvd-verify"
+version = "0.0.1.dev0"
+description = "MegaVibe Dashboard verify: check an MVD agent token in an estate service (ADR 0007)"
+license = "MIT"
+requires-python = ">=3.11"
+# One file, one dependency. A service may also copy mvd_verify/__init__.py as mvd_verify.py.
+# Pin every dependency exactly.
+dependencies = ["cryptography==51.0.1"]
+
+[build-system]
+requires = ["hatchling==1.33.0"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["mvd_verify"]

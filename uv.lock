@@ -13,6 +13,7 @@ resolution-markers = [
 members = [
     "megavibe-dashboard",
     "mvd-agent",
+    "mvd-verify",
 ]
 
 [[package]]
@@ -934,6 +935,7 @@ dependencies = [
 [package.dev-dependencies]
 dev = [
     { name = "mvd-agent" },
+    { name = "mvd-verify" },
     { name = "mypy" },
     { name = "pip-audit" },
     { name = "pytest" },
@@ -953,6 +955,7 @@ requires-dist = [
 [package.metadata.requires-dev]
 dev = [
     { name = "mvd-agent", editable = "agent" },
+    { name = "mvd-verify", editable = "verify" },
     { name = "mypy", specifier = "==2.4.1" },
     { name = "pip-audit", specifier = "==2.10.1" },
     { name = "pytest", specifier = "==9.2.0" },
@@ -1051,6 +1054,17 @@ wheels = [
 name = "mvd-agent"
 version = "0.0.1.dev0"
 source = { editable = "agent" }
+
+[[package]]
+name = "mvd-verify"
+version = "0.0.1.dev0"
+source = { editable = "verify" }
+dependencies = [
+    { name = "cryptography" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "cryptography", specifier = "==51.0.1" }]
 
 [[package]]
 name = "mypy"
