@@ -329,3 +329,24 @@ def test_removing_a_managed_record_that_is_gone_only_forgets_it(
     assert answer.json()["forgotten"] == 1
     assert len(provider.writes) == writes
     assert client.get("/api/system/dns/managed", headers=auth).json()["zones"] == {}
+
+
+def test_a_ttl_changed_at_the_provider_stays_managed(
+    world: tuple[Core, TestClient, Provider],
+) -> None:
+    core, client, provider = world
+    auth = operator(core)
+    assert change(client, auth, add(PRIVATE)).status_code == 200
+    for entry in provider.zones[ZONE]:
+        if entry["name"] == "app":
+            entry["expire"] = 3600
+    edited = {**PRIVATE, "ttl": 3600}
+    taken = change(client, auth, add(edited, revision=1), preview_only=True)
+    assert taken.json()["detail"]["code"] == "dns_record_exists"
+    body = {"action": "remove", "zone": ZONE, "old": PRIVATE, "revision": 1}
+    plan = change(client, auth, body, preview_only=True).json()
+    assert [r["ttl"] for r in plan["remove"]] == [3600]
+    answer = change(client, auth, body)
+    assert answer.status_code == 200, answer.text
+    assert [e for e in provider.zones[ZONE] if e["name"] == "app"] == []
+    assert client.get("/api/system/dns/managed", headers=auth).json()["zones"] == {}

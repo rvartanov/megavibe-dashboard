@@ -63,6 +63,11 @@ def _key(r: Record) -> tuple[str, str, str, int]:
     return (r.name, r.type, r.content, r.ttl)
 
 
+def _id(r: Record) -> tuple[str, str, str]:
+    """Who a record is, without its TTL: MVD manages a record whatever TTL it has now."""
+    return (r.name, r.type, r.content)
+
+
 def _json(r: Record) -> dict[str, Any]:
     return r.to_json()
 
@@ -159,31 +164,35 @@ class DnsChanges:
         if change.zone not in self._provider.zones():
             raise StateError("dns_unknown_zone", "not a zone of the account")
         present = self._provider.records(change.zone)
-        managed = {_key(r) for r in self.managed(change.zone)}
+        managed = {_id(r) for r in self.managed(change.zone)}
         have = {_key(r) for r in present}
         adds: list[Record] = []
         removes: list[Record] = []
         adopt: list[Record] = []
         forget: list[Record] = []
         if change.old is not None:
-            if _key(change.old) not in managed:
+            if _id(change.old) not in managed:
                 raise StateError("dns_not_managed", "MVD does not manage this record")
-            if _key(change.old) in have:
-                removes.append(change.old)
+            there = [r for r in present if _id(r) == _id(change.old)]
+            if there:
+                removes.extend(there)  # as the provider has it, also when its TTL was changed
             elif change.record is None:
                 forget.append(change.old)  # gone already: only stop managing it, no write
             else:
                 raise StateError("dns_record_gone", "the record is no longer at the provider")
         if change.record is not None:
             new = change.record
-            if _key(new) in managed:
+            replacing = change.old is not None and _id(change.old) == _id(new)
+            if _id(new) in managed and not replacing:
                 raise StateError("dns_record_exists", "MVD already manages this record")
+            if replacing:  # the provider may already have the new TTL: keep that copy
+                removes = [r for r in removes if _key(r) != _key(new)]
             if _key(new) in have:
                 adopt.append(new)  # an exact copy is there: take it over, no write
             else:
                 gone = {_key(r) for r in removes}
                 for other in present:
-                    if _key(other) in gone or _key(other) in managed:
+                    if _key(other) in gone or _id(other) in managed:
                         continue
                     same_name = other.name == new.name
                     if same_name and (other.type == new.type or "CNAME" in (other.type, new.type)):
@@ -261,16 +270,16 @@ class DnsChanges:
             # Removals first: a replace that changes only the TTL keeps the same row key.
             for r in [*recorded_removes, *forget]:
                 conn.execute(
-                    "DELETE FROM system_dns_record WHERE zone = ? AND name = ? AND type = ?"
-                    " AND content = ? AND ttl = ?",
-                    (change.zone, r.name, r.type, r.content, r.ttl),
+                    "DELETE FROM system_dns_record"
+                    " WHERE zone = ? AND name = ? AND type = ? AND content = ?",
+                    (change.zone, r.name, r.type, r.content),
                 )
             for r in recorded_adds:
                 conn.execute(
                     "INSERT INTO system_dns_record"
                     " (zone, name, type, content, ttl, created_at, created_by)"
                     " VALUES (?, ?, ?, ?, ?, ?, ?)"
-                    " ON CONFLICT (zone, name, type, content) DO NOTHING",
+                    " ON CONFLICT (zone, name, type, content) DO UPDATE SET ttl = excluded.ttl",
                     (change.zone, r.name, r.type, r.content, r.ttl, now, actor),
                 )
             conn.execute(
