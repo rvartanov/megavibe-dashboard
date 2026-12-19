@@ -9,7 +9,7 @@ domain; it talks to the rest through ``core`` (actions, events, the store).
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -47,12 +47,18 @@ class Health:
 @dataclass(frozen=True)
 class NavItem:
     """One menu entry. ``label`` is an i18n key, ``icon`` a design-system icon name,
-    ``action`` the read action a principal needs to see it."""
+    ``action`` the read action a principal needs to see it; ``also`` are other read actions
+    that each show it too (a page with parts that need different rights)."""
 
     path: str
     label: str
     icon: str
     action: str
+    also: tuple[str, ...] = ()
+
+    def visible(self, allowed: Collection[str]) -> bool:
+        """Whether a principal holding ``allowed`` sees this entry."""
+        return self.action in allowed or any(a in allowed for a in self.also)
 
 
 @dataclass(frozen=True)
