@@ -2,6 +2,8 @@
 
 ## Unreleased / Niet uitgebracht
 
+- `mvd monitoring import --argos-db FILE`: imports a copy of a running Argos's database (observations, day counts, check state, incidents with their ids), once, into empty monitoring tables; a dry run unless `--apply`.
+- `mvd monitoring import --argos-db FILE`: importeert een kopie van de database van een draaiende Argos (metingen, dagtellingen, stand per controle, storingen met hun nummers), één keer, in lege bewakingstabellen; een proefdraai tenzij `--apply`.
 - Monitoring: history per system (`GET /api/monitoring/systems/{system}/history`, MCP `monitoring_history`): uptime per day over 90 days, a day of response times and the latest measurements, from new day counts kept 400 days (monitoring migration 3); the status now carries a 7-day incident timeline. First step of moving Argos into MVD.
 - Bewaking: geschiedenis per systeem (`GET /api/monitoring/systems/{system}/history`, MCP `monitoring_history`): beschikbaarheid per dag over 90 dagen, een dag reactietijden en de laatste metingen, uit nieuwe dagtellingen die 400 dagen blijven (bewakingsmigratie 3); de status heeft nu een tijdlijn van storingen over 7 dagen. Eerste stap van Argos naar MVD.
 - UI: a one-time sign-in link opened in a tab where MVD is already open now signs in; before, only the fragment changed and the page showed "not moved yet".

@@ -1,7 +1,7 @@
 """The ``mvd`` command.
 
 Subcommands: ``mvd --version``, ``mvd init``, ``mvd serve`` and
-``mvd link``, ``mvd audit verify <path>``, ``mvd monitoring validate|run|status|record`` and
+``mvd link``, ``mvd audit verify <path>``, ``mvd monitoring validate|run|status|record|import`` and
 ``mvd system routes|preview|apply|rollback|status|recheck|abandon`` and
 ``mvd security import``.
 Messages come from the i18n catalogues; the language follows ``MVD_LANG``,
@@ -175,6 +175,17 @@ def _monitoring_parsers(commands: Any, t: Callable[[str], str]) -> None:
     common(record)
     record.add_argument("check", help=t("cli.help.monitoring_record_check"))
     record.set_defaults(func=_monitoring_record)
+    imp = sub.add_parser("import", help=t("cli.help.monitoring_import"))
+    common(imp)
+    imp.add_argument(
+        "--argos-db",
+        type=Path,
+        required=True,
+        metavar="FILE",
+        help=t("cli.help.monitoring_argos_db"),
+    )
+    imp.add_argument("--apply", action="store_true", help=t("cli.help.monitoring_import_apply"))
+    imp.set_defaults(func=_monitoring_import)
 
 
 def _system_parsers(commands: Any, t: Callable[[str], str]) -> None:
@@ -872,6 +883,54 @@ def _audit_verify(args: argparse.Namespace, lang: str) -> int:
         print(t(f"audit.problem.{problem.kind}", seq=problem.seq))
     print(t("cli.audit.verify.failed", problems=len(result.problems)))
     return EXIT_PROBLEMS
+
+
+def _monitoring_import(args: argparse.Namespace, lang: str) -> int:
+    """Import a copy of the Argos database (dry run unless --apply)."""
+    from mvd.app import (
+        MONITORING_ERRORS,
+        MONITORING_IMPORT_ERRORS,
+        build_core,
+        load_monitoring_registry,
+        monitoring_import,
+    )
+
+    def t(key: str, **params: object) -> str:
+        return i18n.translate(key, lang, **params)
+
+    path = _monitoring_registry_path(args)
+    if path is None:
+        print(t("cli.monitoring.no_registry"), file=sys.stderr)
+        return EXIT_UNREADABLE
+    try:
+        registry = load_monitoring_registry(path)
+    except MONITORING_ERRORS as exc:
+        print(t("cli.monitoring.error", reason=exc), file=sys.stderr)
+        return EXIT_UNREADABLE
+    core = build_core(args.data)
+    try:
+        report = monitoring_import(core, registry, args.argos_db, apply=args.apply)
+    except MONITORING_IMPORT_ERRORS as exc:
+        print(t("cli.monitoring.error", reason=exc), file=sys.stderr)
+        return EXIT_PROBLEMS
+    finally:
+        core.store.close()
+    key = "cli.monitoring.imported" if report.applied else "cli.monitoring.import_dry_run"
+    print(
+        t(
+            key,
+            observations=report.observations,
+            days=report.days,
+            states=report.states,
+            incidents=report.incidents,
+            open=report.open_incidents,
+        )
+    )
+    if report.unreadable:
+        print(t("cli.monitoring.import_unreadable", count=report.unreadable))
+    if report.skipped_checks:
+        print(t("cli.monitoring.import_skipped", checks=", ".join(report.skipped_checks)))
+    return EXIT_OK
 
 
 def _security_import(args: argparse.Namespace, lang: str) -> int:
