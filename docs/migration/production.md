@@ -3,9 +3,9 @@
 [Nederlands](production.nl.md)
 
 Status: accepted. MVD runs today as a test install on a private machine, reachable over the
-private network only. This plan moves it to the production server and opens it to the
-internet, so that the services which need outside access (monitoring that must not measure
-from a home line, OAuth for MCP clients, webhooks, later the hub) can move in. Names are
+private network only. This plan moves it to the production server, still reachable over
+the private network only (the maintainer's choice, 19-12-2026), so that monitoring measures
+from the production server and not from a home line. Names are
 placeholders: `test-host`, `prod-host`, `mvd.example.test`.
 
 ## Why now
@@ -13,38 +13,37 @@ placeholders: `test-host`, `prod-host`, `mvd.example.test`.
 - Monitoring must measure from the production server, not from a home connection: when the
   home line drops, every check would fail and no alert could leave. The Argos cutover
   ([monitoring](../domains/monitoring.md#migrating-a-running-argos)) waits for this install.
-- AI services outside the private network (MCP over OAuth, ADR 0003) cannot reach the test
-  install.
+- What still needs a public entrance (AI services outside the private network using MCP over
+  OAuth, webhooks, the hub) is out of scope here and gets its own decision later.
 
 ## Decisions
 
 1. **Where.** On `prod-host`, the production server, as its own system user with its own data
-   directory, behind the server's existing reverse proxy. One install: one portal, one sign-in.
+   directory, behind the server's reverse proxy on its private-network address only. One install: one portal, one sign-in.
 2. **The address stays the same.** `mvd.example.test` moves from the private address of
-   `test-host` to the public entrance of `prod-host`. Passkeys are bound to the host name, so
+   `test-host` to the private-network address of `prod-host`. Passkeys are bound to the host name, so
    every passkey keeps working; nobody signs up again.
 3. **The vault moves along** (the maintainer's choice, 19-12-2026). It stays its own encrypted
    file with its own master key; the key comes in as an encrypted systemd credential and is
    never stored next to the data. A separate vault install on the private machine was
    considered and dropped: a second install, a second sign-in path and a cross-host
    dependency.
-4. **Public and private parts.** The sign-in page, the OAuth and OIDC endpoints, `/mcp` and the
-   forward-auth endpoint are public (they are what outside clients need). Everything else
-   still needs a session or a token, as now. The administrative side may additionally be
-   limited by region at the server's firewall (the estate's geo-block, P2), never by a second
-   sign-in.
+4. **No public entrance** (the maintainer's choice, 19-12-2026). The proxy serves MVD only on
+   the server's private-network interface; the public interface does not answer for its
+   name, and the firewall keeps the loopback port closed. Every request still needs a
+   session or a token, as now. Opening a public entrance later is a separate decision.
 5. **Test install.** After the cutover the test install stops serving the old address and
    becomes the place to rehearse upgrades again, with synthetic data only.
 
-## Security baseline (public tier)
+## Security baseline (internal tier)
 
-- TLS at the entrance with the post-quantum hybrid key exchange (rule 3f), HSTS, the
+- TLS at the proxy with the post-quantum hybrid key exchange (rule 3f), HSTS, the
   security headers MVD already sends, no directory listings, request size limits.
 - Passkey sign-in only for people; tokens for services, as now. One-time sign-in links stay
   operator-only (`mvd link` on the server).
 - The service runs unprivileged with systemd hardening (no new privileges, private tmp,
   protected home and system, a write path for its data directory only).
-- Rate limits on the public endpoints at the proxy; failed sign-ins and token use stay in the
+- Rate limits on sign-in, OAuth, `/mcp` and forward-auth at the proxy; failed sign-ins and token use stay in the
   audit log.
 - A secret scan and the privacy check stay green; the install files live in the operations
   repository, not here.
@@ -62,8 +61,10 @@ placeholders: `test-host`, `prod-host`, `mvd.example.test`.
 3. **Freeze and copy.** Announce a short window. Stop the test install (write freeze), make a
    consistent copy (SQLite backup API, not a file copy of a live database), move it to
    `prod-host`, start production.
-4. **Switch the address.** Point `mvd.example.test` at the public entrance. Check sign-in with
-   a passkey, the MCP endpoint from an outside client, and forward-auth for every service that
+4. **Switch the address.** Point `mvd.example.test` at the private-network address of
+   `prod-host`, and check from outside the private network that it does not answer. Check
+   sign-in with a passkey, the MCP endpoint from a client on the private network, and
+   forward-auth for every service that
    uses single sign-on (their proxies now point at the new origin; the cookie and callback
    stay the same because the host name is the same).
 5. **Clients.** Anything that called the test install over the private network (vault clients
@@ -75,7 +76,7 @@ placeholders: `test-host`, `prod-host`, `mvd.example.test`.
 
 - Nightly backup of the data directory (and the vault file, without its key) into the
   estate's backup chain; a restore test on the test install before the cutover.
-- MVD's own health endpoint is watched from outside the server, so a dead MVD is noticed even
+- MVD's own health endpoint is watched from another machine on the private network, so a dead MVD is noticed even
   though MVD does the monitoring.
 
 ## Rollback
