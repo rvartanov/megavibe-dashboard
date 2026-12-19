@@ -28,6 +28,7 @@ from mvd.core.paths import ensure_private_file
 from mvd.monitoring import engine, notify, runner
 from mvd.monitoring.model import Observation, ObservationError, Status, worst
 from mvd.monitoring.monitors import PULL, PUSH, PullType, known_types, validate
+from mvd.monitoring.monitors.common import setting_int
 from mvd.monitoring.registry import Check, Registry, RegistryError, load
 from mvd.monitoring.rules import Event, Policy, in_quiet_hours
 from mvd.monitoring.runner import SILENCE_SOURCES, Measured, Outcome
@@ -43,6 +44,13 @@ ORDER = [Status.FAILED, Status.UNKNOWN, Status.DEGRADED, Status.HEALTHY]
 # One pass of the checks at a time on the machine: a lock file next to the store, so the
 # timer process, the API and any other worker exclude each other.
 LOCK_FILE = "monitoring.lock"
+# The history views (the Argos page design): incidents of the last week on the timeline,
+# 90 days of uptime per system, the latest measurements and a day of response times.
+TIMELINE_DAYS = 7
+TIMELINE_MAX = 12
+UPTIME_DAYS = 90
+LATEST_MAX = 8
+RESPONSE_MAX = 5000
 # How long the command line waits for a pass that is already going.
 LOCK_WAIT_SECONDS = 30.0
 # Pushed observations of one check come at most this often (or interval / 10, if longer).
@@ -57,6 +65,10 @@ class NotConfigured(LookupError):
 
 class UnknownCheck(LookupError):
     """The registry has no check with this id."""
+
+
+class UnknownSystem(LookupError):
+    """The registry has no system with this id."""
 
 
 class UnknownIncident(LookupError):
@@ -219,6 +231,7 @@ class Service:
                 "status": Status.UNKNOWN.value,
                 "counts": {s.value: 0 for s in Status},
                 "incidents": [],
+                "timeline": [],
                 "tree": [],
             }
         open_incidents = self.ledger.open_incidents()
@@ -283,7 +296,108 @@ class Service:
             "status": worst([Status(s) for s, n in total.items() for _ in range(n)]).value,
             "counts": total,
             "incidents": self._incident_rows(open_incidents, registry),
+            "timeline": self.timeline(registry, now),
             "tree": tree,
+        }
+
+    def timeline(self, registry: Registry, now: datetime) -> list[dict[str, Any]]:
+        """Incidents opened or closed in the last week, newest first."""
+        events: list[dict[str, Any]] = []
+        for incident in self.ledger.incidents_since(now - timedelta(days=TIMELINE_DAYS)):
+            system = registry.systems.get(incident.system_id)
+            base = {
+                "incident": incident.id,
+                "check": incident.check_id,
+                "system": incident.system_id,
+                "system_name": system.name if system else None,
+            }
+            events.append(
+                {
+                    **base,
+                    "at": incident.opened_at,
+                    "event": "opened",
+                    "status": incident.status.value,
+                }
+            )
+            if incident.closed_at is not None:
+                events.append(
+                    {**base, "at": incident.closed_at, "event": "closed", "status": "healthy"}
+                )
+        events.sort(key=lambda e: e["at"], reverse=True)
+        return events[:TIMELINE_MAX]
+
+    def history(self, system_id: str) -> dict[str, Any]:
+        """One system and everything under it: uptime per day, a day of response times of
+        its most important http check, and the latest measurements."""
+        registry = self.require_registry()
+        if system_id not in registry.systems:
+            raise UnknownSystem(system_id)
+        now = self.now()
+        below = {system_id} | {
+            sid for sid in registry.systems if system_id in registry.ancestors(sid)
+        }
+        checks = sorted(
+            (c for c in registry.checks.values() if c.system in below), key=lambda c: c.id
+        )
+        ids = [c.id for c in checks]
+        first = (now - timedelta(days=UPTIME_DAYS - 1)).astimezone(UTC)
+        counts = self.ledger.daily(ids, first)
+        days: list[dict[str, Any]] = []
+        up = total = 0
+        for i in range(UPTIME_DAYS):
+            day = (first + timedelta(days=i)).strftime("%Y-%m-%d")
+            c = counts.get(day, {})
+            n = sum(c.values())
+            # Unknown is no answer either way: left out of the uptime, shown as degraded.
+            total += n - c.get(Status.UNKNOWN.value, 0)
+            up += c.get(Status.HEALTHY.value, 0) + c.get(Status.DEGRADED.value, 0)
+            if n == 0:
+                state = "none"
+            elif c.get(Status.FAILED.value):
+                state = Status.FAILED.value
+            elif c.get(Status.DEGRADED.value) or c.get(Status.UNKNOWN.value):
+                state = Status.DEGRADED.value
+            else:
+                state = Status.HEALTHY.value
+            days.append(
+                {
+                    "day": day,
+                    "status": state,
+                    "measured": n,
+                    "failed": c.get(Status.FAILED.value, 0),
+                }
+            )
+        day_ago = now - timedelta(days=1)
+        http = sorted((c for c in checks if c.type == "http"), key=lambda c: (c.severity, c.id))
+        main = http[0] if http else None
+        response = []
+        if main is not None:
+            for _, obs in reversed(self.ledger.since([main.id], day_ago, RESPONSE_MAX)):
+                ms = obs.metrics.get("response_ms")
+                if isinstance(ms, int | float) and not isinstance(ms, bool):
+                    response.append({"at": _iso(obs.observed_at), "ms": float(ms)})
+        latest = [
+            {
+                "at": _iso(obs.observed_at),
+                "check": cid,
+                "status": obs.status.value,
+                "summary": {"en": obs.summary_en, "nl": obs.summary_nl},
+            }
+            for cid, obs in self.ledger.since(ids, day_ago, LATEST_MAX)
+        ]
+        system = registry.systems[system_id]
+        return {
+            "id": system_id,
+            "name": system.name,
+            "kind": system.kind,
+            "parent": system.parent,
+            "checks": ids,
+            "days": days,
+            "uptime": None if total == 0 else round(100 * up / total, 2),
+            "slow_ms": setting_int(main, "slow_ms", 3000) if main else None,
+            "response_check": main.id if main else None,
+            "response": response,
+            "latest": latest,
         }
 
     def incidents(self, which: str = "open", limit: int = 50) -> list[dict[str, Any]]:

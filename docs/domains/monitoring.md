@@ -117,7 +117,13 @@ timer (checks that are not due again are skipped, so every minute is right). A r
 that failed, is audited with its outcome; a pass in which nothing was due writes nothing and is
 not audited. `record` is always audited, a refused report as `failed`, as the actor
 `operator:cli`. Observations older than 30 days are dropped on each run,
-except the latest of every check.
+except the latest of every check. Each observation also adds one to a count per check, UTC day
+and status; those day counts feed the uptime history and are kept 400 days.
+
+The history of one system (`GET /systems/{system}/history`, MCP tool `monitoring_history`)
+covers it and everything under it: per day over 90 days the worst state and how often it was
+measured (unknown counts as no answer and is left out of the uptime percentage), the response
+times of the last 24 hours of its most important `http` check, and the latest measurements.
 
 ```ini
 # mvd-monitoring.service (the registry and mail settings stay outside the repository)
@@ -154,7 +160,8 @@ All routes are under `/api/monitoring` and go through `perform`, so each is chec
 
 | Route | Action |
 |---|---|
-| `GET /status` | `monitoring.status.read` |
+| `GET /status` (with `timeline`: incidents opened or closed in the last 7 days) | `monitoring.status.read` |
+| `GET /systems/{system}/history` | `monitoring.status.read` |
 | `GET /incidents?state=open\|closed\|all&limit=50` | `monitoring.incident.read` |
 | `POST /checks/run` with `{"check": "<id>"}` or no check | `monitoring.check.run` |
 | `POST /checks/{check}/observations` with an observation (schema version 2) | `monitoring.observation.record` |
@@ -195,7 +202,8 @@ incidents and, only for people who may run checks, a "Run checks now" button.
 | `argos/engine.py`, `runner.py` | `engine.py`, `runner.py`; measuring and applying are separate steps |
 | `argos/notify.py` (mail from `[notify]`) | `notify.py`; settings from the environment or a file, texts in the NL/EN catalogues |
 | `argos record`, `run`, `status`, `validate` | `mvd monitoring record`, `run`, `status`, `validate` |
-| `argos snapshot`, `argos serve` | `GET /api/monitoring/status` and the `#/monitoring` page |
+| `argos snapshot`, `argos serve` | `GET /api/monitoring/status`, `GET /api/monitoring/systems/{system}/history` and the `#/monitoring` page |
+| `daily` table (migration 2) | `monitoring_daily` (monitoring migration 3), same counts, same 400 days |
 
 Dates that people read (`mvd monitoring status`, the "No report received" summary in the mail
 and on the page) are `dd-mm-yyyy` with a 24-hour time in the configured zone; the machine
