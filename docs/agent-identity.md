@@ -106,8 +106,11 @@ more. When MVD cannot be reached, refuse the risky step. With `mvd-verify`:
 
 ```python
 live = Introspector(
-    "https://mvd.example.test/oidc/introspect", client_id, client_secret,
-    issuer="https://mvd.example.test", audience="service:svc",
+    "https://mvd.example.test/oidc/introspect",
+    client_id,
+    client_secret,
+    issuer="https://mvd.example.test",
+    audience="service:svc",
 )
 live.check(token)  # AgentToken; InvalidToken when no longer active, Unavailable: refuse
 ```
