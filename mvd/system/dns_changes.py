@@ -159,6 +159,13 @@ class DnsChanges:
 
     def plan(self, change: Change, revision: int) -> dict[str, Any]:
         """What the change does to the zone as the provider has it now."""
+        return self._plan(change, revision)[0]
+
+    def _plan(
+        self, change: Change, revision: int
+    ) -> tuple[dict[str, Any], dict[str, list[Record]]]:
+        """The plan for the page or the tool, and its records as they are (a record read
+        from the provider keeps its TTL, even one MVD would not choose itself)."""
         if revision != self.revision():
             raise StateError("dns_revision_changed", "the managed records changed")
         if change.zone not in self._provider.zones():
@@ -224,7 +231,7 @@ class DnsChanges:
             "forget": [_json(r) for r in forget],
             "public": public,
             "plan_id": plan_id,
-        }
+        }, {"add": adds, "remove": removes, "take_over": adopt, "forget": forget}
 
     def apply(self, change: Change, revision: int, plan_id: str, actor: str) -> dict[str, Any]:
         """Write the planned change, read the zone back and record what is really there.
@@ -233,13 +240,11 @@ class DnsChanges:
         preview. When the read-back does not show the whole change, ``complete`` is false:
         what did happen is still recorded (so MVD never loses track of a record it made) and
         the caller reports the failure after the store has committed."""
-        found = self.plan(change, revision)
+        found, parts = self._plan(change, revision)
         if found["plan_id"] != plan_id:
             raise StateError("dns_plan_changed", "the zone changed since the preview")
-        adds = [record_from(r) for r in found["add"]]
-        removes = [record_from(r) for r in found["remove"]]
-        adopt = [record_from(r) for r in found["take_over"]]
-        forget = [record_from(r) for r in found["forget"]]
+        adds, removes = parts["add"], parts["remove"]
+        adopt, forget = parts["take_over"], parts["forget"]
         problem: StateError | None = None
         added: list[Record] = []  # what the provider acknowledged
         removed: list[Record] = []

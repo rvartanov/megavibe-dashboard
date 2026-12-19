@@ -8,7 +8,8 @@ The page only reads:
 There is no DNS editor. A record changes when someone asks the Concierge, which uses the MCP
 tools below:
 
-- ``dns_records``: the zones as the provider has them (``system.dns.read``).
+- ``dns_records``: the zones as the provider has them, and the managed records with their
+  revision (``system.dns.read``).
 - ``dns_change_preview``: what a change does to the zone now, with a ``plan_id``
   (``system.dns.manage``; a public change also needs ``system.dns.publish``).
 - ``dns_change_apply``: the previewed change, written, read back and audited. A public change
@@ -102,7 +103,15 @@ def tools(core: Core, errors: Errors, shared: SharedDns) -> list[Tool]:
         fresh = args.get("fresh") is True
         with errors():
             reader = shared.get(core)
-            return perform(core, who, actions.DNS_READ, lambda: reader.read(fresh=fresh))
+
+            def run() -> dict[str, Any]:
+                found = dict(reader.read(fresh=fresh))
+                if reader.client is not None:
+                    # The managed records and their revision, which a change must name.
+                    found["managed"] = _changes(core, reader).managed_json()
+                return found
+
+            return perform(core, who, actions.DNS_READ, run)
 
     def preview(who: Principal, args: Mapping[str, Any]) -> dict[str, Any]:
         with errors():
@@ -161,7 +170,8 @@ def tools(core: Core, errors: Errors, shared: SharedDns) -> list[Tool]:
     return [
         Tool(
             "dns_records",
-            "Every DNS record of the estate's zones, each marked public or private.",
+            "Every DNS record of the estate's zones, each marked public or private, and the"
+            " records MVD manages with their revision (a change names that revision).",
             records,
             action=actions.DNS_READ,
             schema={

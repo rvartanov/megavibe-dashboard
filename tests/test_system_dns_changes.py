@@ -406,3 +406,29 @@ def test_a_public_change_through_the_concierge_waits_for_approval(
     assert answer.result.is_error
     assert answer.result.structured_content["status"] == "approval_required"
     assert provider.writes == []
+
+
+def test_the_read_tool_names_the_revision_a_change_needs(
+    world: tuple[Core, TestClient, Provider],
+) -> None:
+    core, client, _ = world
+    auth = operator(core)
+    assert change(client, auth, add(PRIVATE)).status_code == 200
+    found = call(auth, "dns_records", {}).json()
+    assert found["managed"]["revision"] == 1
+    assert found["managed"]["zones"][ZONE][0]["name"] == "app"
+
+
+def test_a_ttl_set_at_the_provider_outside_mvds_choices_can_still_be_removed(
+    world: tuple[Core, TestClient, Provider],
+) -> None:
+    core, client, provider = world
+    auth = operator(core)
+    assert change(client, auth, add(PRIVATE)).status_code == 200
+    for entry in provider.zones[ZONE]:
+        if entry["name"] == "app":
+            entry["expire"] = 600
+    body = {"action": "remove", "zone": ZONE, "old": PRIVATE, "revision": 1}
+    answer = change(client, auth, body)
+    assert answer.status_code == 200, answer.text
+    assert [e for e in provider.zones[ZONE] if e["name"] == "app"] == []
