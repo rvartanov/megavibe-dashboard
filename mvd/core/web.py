@@ -507,7 +507,7 @@ def router(core: Core) -> APIRouter:
             items = [
                 {"path": i.path, "label": i.label, "icon": i.icon}
                 for i in domain.nav
-                if i.action in allowed
+                if i.visible(allowed)
             ]
             if items:
                 menu.append(

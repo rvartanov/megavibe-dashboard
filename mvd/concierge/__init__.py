@@ -163,7 +163,7 @@ def router(core: Core) -> APIRouter:
                 {"path": item.path, "label": item.label}
                 for domain in core.domains
                 for item in domain.nav
-                if item.action in allowed
+                if item.visible(allowed)
             ]
             return {"reply": "concierge.no_ai", "places": places}
 

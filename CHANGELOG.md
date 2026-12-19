@@ -2,6 +2,8 @@
 
 ## Unreleased / Niet uitgebracht
 
+- Core: a menu entry can name other read actions that also show it (`NavItem.also`), for a page whose parts need different rights.
+- Core: een menu-item kan andere leesacties noemen die het ook tonen (`NavItem.also`), voor een pagina waarvan de delen verschillende rechten nodig hebben.
 - `mvd operator service|role|connect`: set up a service, a role with grants and an agent on the machine, as a named person through the normal permission check and audit; secrets and tokens go to a new `0600` file, never to the screen.
 - `mvd operator service|role|connect`: een dienst, een rol met rechten en een agent instellen op de machine, als een genoemde persoon via de gewone rechtencontrole en audit; geheimen en tokens gaan naar een nieuw `0600`-bestand, nooit naar het scherm.
 - DNS at the provider, read only (ADR 0006 step 4): `GET /api/system/dns` shows every record of the zones at TransIP, each marked public or private, with `system.dns.read` (in the `system-viewer` role); settings `MVD_DNS_TRANSIP_LOGIN`, `MVD_DNS_TRANSIP_KEY_FILE` (or credential `dns-transip-key`) and `MVD_DNS_ZONES`.
