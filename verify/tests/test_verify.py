@@ -364,3 +364,45 @@ def test_introspection_that_fails_means_refuse_the_risky_step(answer: object) ->
 def test_introspection_needs_a_client_secret() -> None:
     with pytest.raises(ValueError, match="secret"):
         Introspector(ISSUER + "/oidc/introspect", "client", "", issuer=ISSUER, audience=AUDIENCE)
+
+
+def test_a_deeply_nested_header_is_an_invalid_token(keys: Keys) -> None:
+    head = b64u(("[" * 3000 + "]" * 3000).encode())
+    with pytest.raises(InvalidToken):
+        verifier(keys).verify(f"{head}.e30.c2ln")
+
+
+def test_deeply_nested_answers_from_mvd_mean_unavailable() -> None:
+    def nested(request: urllib.request.Request) -> bytes:
+        return ("[" * 100_000 + "]" * 100_000).encode()
+
+    check = Verifier(ISSUER, AUDIENCE, KeySet(JWKS, fetch=nested, clock=Clock()))
+    with pytest.raises(Unavailable):
+        check.verify(sign(Ed25519PrivateKey.generate(), claims()))
+    live = Introspector(
+        ISSUER + "/oidc/introspect", "c", "s", issuer=ISSUER, audience=AUDIENCE, fetch=nested
+    )
+    with pytest.raises(Unavailable):
+        live.check("the-token")
+
+
+def test_a_cut_off_answer_means_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
+    import http.client
+
+    import mvd_verify
+
+    class Cut:
+        status = 200
+
+        def __enter__(self) -> Cut:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+        def read(self, size: int) -> bytes:
+            raise http.client.IncompleteRead(b"{")
+
+    monkeypatch.setattr(mvd_verify._OPENER, "open", lambda *a, **k: Cut())
+    with pytest.raises(Unavailable):
+        KeySet(JWKS, clock=Clock()).key("k1")

@@ -29,6 +29,7 @@ from __future__ import annotations
 import base64
 import binascii
 import contextlib
+import http.client
 import json
 import threading
 import time
@@ -107,7 +108,7 @@ def _fetch(request: urllib.request.Request) -> bytes:
             body: bytes = answer.read(MAX_RESPONSE_BYTES + 1)
     except urllib.error.HTTPError as error:
         raise Unavailable(f"MVD answered {error.code}") from None
-    except (urllib.error.URLError, OSError, ValueError) as error:
+    except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as error:
         raise Unavailable(f"MVD could not be reached: {type(error).__name__}") from None
     if len(body) > MAX_RESPONSE_BYTES:
         raise Unavailable("MVD's answer is too large")
@@ -175,7 +176,7 @@ class KeySet:
         )
         try:
             document = json.loads(self._fetch(request))
-        except (ValueError, UnicodeError):
+        except (ValueError, UnicodeError, RecursionError):
             raise Unavailable("MVD's key set is not JSON") from None
         listed = document.get("keys") if isinstance(document, dict) else None
         if not isinstance(listed, list):
@@ -221,7 +222,7 @@ def _claims_of(token: str, keys: KeySet) -> dict[str, Any]:
     try:
         header = json.loads(_b64d(header_b64))
         signature = _b64d(signature_b64)
-    except (ValueError, binascii.Error, UnicodeError):
+    except (ValueError, binascii.Error, UnicodeError, RecursionError):
         raise InvalidToken("unreadable header") from None
     if not isinstance(header, dict):
         raise InvalidToken("unreadable header")
@@ -243,7 +244,7 @@ def _claims_of(token: str, keys: KeySet) -> dict[str, Any]:
         raise InvalidToken("bad signature") from None
     try:
         claims = json.loads(_b64d(payload_b64))
-    except (ValueError, binascii.Error, UnicodeError):
+    except (ValueError, binascii.Error, UnicodeError, RecursionError):
         raise InvalidToken("unreadable claims") from None
     if not isinstance(claims, dict):
         raise InvalidToken("unreadable claims")
@@ -376,7 +377,7 @@ class Introspector:
         )
         try:
             answer = json.loads(self._fetch(request))
-        except (ValueError, UnicodeError):
+        except (ValueError, UnicodeError, RecursionError):
             raise Unavailable("MVD's introspection answer is not JSON") from None
         if not isinstance(answer, dict):
             raise Unavailable("MVD's introspection answer is not an object")
