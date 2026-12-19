@@ -45,6 +45,7 @@ class Provider:
         self.auths = 0
         self.gets: list[str] = []
         self.down = False
+        self.domains = list(ENTRIES)
 
     def __call__(self, request: urllib.request.Request) -> bytes:
         if self.down:
@@ -63,7 +64,7 @@ class Provider:
         assert request.get_header("Authorization") == f"Bearer tok-{self.auths}"
         self.gets.append(path)
         if path == "/domains":
-            return json.dumps({"domains": [{"name": n} for n in ENTRIES]}).encode()
+            return json.dumps({"domains": [{"name": n} for n in self.domains]}).encode()
         zone = path.removeprefix("/domains/").removesuffix("/dns")
         return json.dumps({"dnsEntries": ENTRIES[zone]}).encode()
 
@@ -115,6 +116,14 @@ def test_the_token_is_renewed_before_it_runs_out(tmp_path: Path) -> None:
     clock.now += 2
     client.records("example.nl")
     assert provider.auths == 2
+
+
+def test_zones_past_the_limit_are_counted(tmp_path: Path) -> None:
+    provider = Provider()
+    provider.domains = [f"zone-{i:03}.example" for i in range(dns.MAX_ZONES + 3)]
+    client = TransIP(Settings("account-a", key_file(tmp_path), ()), fetch=provider)
+    assert len(client.zones()) == dns.MAX_ZONES
+    assert client.zones_left_out == 3
 
 
 def test_configured_zones_limit_what_is_read(tmp_path: Path) -> None:

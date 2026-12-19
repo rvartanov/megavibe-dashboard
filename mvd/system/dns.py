@@ -167,6 +167,7 @@ class TransIP:
         self.settings = settings
         self._given = fetch
         self._clock = clock
+        self.zones_left_out = 0
         self._token: tuple[str, float] | None = None
 
     def _token_now(self) -> str:
@@ -217,13 +218,18 @@ class TransIP:
         return self._json(request)
 
     def zones(self) -> list[str]:
+        """The zones to read, at most :data:`MAX_ZONES`; :attr:`zones_left_out` counts the
+        domains past that limit, so a partial inventory is never shown as complete."""
+        self.zones_left_out = 0
         if self.settings.zones:
             return list(self.settings.zones)
         listed = self._get("/domains").get("domains")
         if not isinstance(listed, list):
             raise StateError("dns_unavailable", "no domain list")
         names = [d.get("name") for d in listed if isinstance(d, dict)]
-        return sorted({n.lower() for n in names if isinstance(n, str) and n})[:MAX_ZONES]
+        unique = sorted({n.lower() for n in names if isinstance(n, str) and n})
+        self.zones_left_out = max(0, len(unique) - MAX_ZONES)
+        return unique[:MAX_ZONES]
 
     def records(self, zone: str) -> list[Record]:
         entries = self._get(f"/domains/{urllib.parse.quote(zone, safe='')}/dns").get("dnsEntries")
@@ -282,6 +288,7 @@ class Dns:
                 "configured": True,
                 "provider": "transip",
                 "zones": zones,
+                "zones_left_out": self.client.zones_left_out,
                 "read_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             }
             self._cached = (now, result)

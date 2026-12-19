@@ -293,7 +293,7 @@ The first provider is TransIP (REST API v6). Settings:
 |---|---|
 | `MVD_DNS_TRANSIP_LOGIN` | The account name; without it DNS is not configured. |
 | `MVD_DNS_TRANSIP_KEY_FILE` | The account's private key (PEM, RSA). Default: the systemd credential `dns-transip-key`. It must be a private regular file (no group or other access). |
-| `MVD_DNS_ZONES` | Optional, comma separated: the zones to read. Default: every domain on the account. |
+| `MVD_DNS_ZONES` | Optional, comma separated: the zones to read. Default: every domain on the account, at most 100; `zones_left_out` in the answer counts the domains past that limit. |
 
 MVD asks for read-only tokens of 30 minutes and renews them a minute early. The key is a
 credential file for now; once connections exist (ADR 0002) it moves to the vault. A wrong
