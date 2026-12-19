@@ -84,12 +84,40 @@ SCHEMA = Schema(
                 " ON monitoring_notice (id) WHERE sent_at IS NULL",
             ),
         ),
+        Migration(
+            3,
+            "day counts per check for the uptime history; the status an incident opened with",
+            (
+                # A count per check, UTC day and status, kept much longer than the
+                # observations; filled from the observations that are still there.
+                """CREATE TABLE monitoring_daily (
+                    check_id TEXT NOT NULL,
+                    day      TEXT NOT NULL,
+                    status   TEXT NOT NULL,
+                    n        INTEGER NOT NULL,
+                    PRIMARY KEY (check_id, day, status)
+                ) STRICT, WITHOUT ROWID""",
+                "INSERT INTO monitoring_daily (check_id, day, status, n)"
+                " SELECT check_id, substr(observed_at, 1, 10), status, COUNT(*)"
+                " FROM monitoring_observation"
+                " GROUP BY check_id, substr(observed_at, 1, 10), status",
+                "CREATE INDEX monitoring_incident_opened ON monitoring_incident (opened_at)",
+                # ``status`` follows an incident as it worsens; the timeline shows how it
+                # began. Older incidents only know their latest status.
+                "ALTER TABLE monitoring_incident ADD COLUMN opened_status TEXT",
+                "UPDATE monitoring_incident SET opened_status = status",
+            ),
+        ),
     ),
 )
 
 
 def ts(value: datetime) -> str:
     return value.astimezone(UTC).isoformat()
+
+
+RECOVERY_ACTOR = "monitoring"
+"""Who closes an incident when its check recovers; any other closer closed it by hand."""
 
 
 @dataclass(frozen=True)
@@ -103,6 +131,7 @@ class Incident:
     status: Status
     closed_by: str | None
     close_reason: str | None
+    opened_status: Status
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -119,7 +148,8 @@ class Incident:
 
 
 _INCIDENT_COLUMNS = (
-    "id, check_id, system_id, severity, opened_at, closed_at, status, closed_by, close_reason"
+    "id, check_id, system_id, severity, opened_at, closed_at, status, closed_by, close_reason,"
+    " opened_status"
 )
 
 
@@ -134,6 +164,7 @@ def _incident(row: tuple[Any, ...]) -> Incident:
         status=Status(row[6]),
         closed_by=row[7],
         close_reason=row[8],
+        opened_status=Status(row[9] or row[6]),
     )
 
 
@@ -199,6 +230,11 @@ class Ledger:
                     None if received_at is None else ts(received_at),
                 ),
             )
+            conn.execute(
+                "INSERT INTO monitoring_daily (check_id, day, status, n) VALUES (?, ?, ?, 1)"
+                " ON CONFLICT (check_id, day, status) DO UPDATE SET n = n + 1",
+                (check_id, ts(obs.observed_at)[:10], obs.status.value),
+            )
 
     def latest(self, check_id: str) -> Observation | None:
         with self._store.reading() as conn:
@@ -262,9 +298,10 @@ class Ledger:
     ) -> int:
         with self._store.transaction() as conn:
             cursor = conn.execute(
-                "INSERT INTO monitoring_incident (check_id, system_id, severity, opened_at, status)"
-                " VALUES (?, ?, ?, ?, ?)",
-                (check_id, system_id, severity, ts(at), status.value),
+                "INSERT INTO monitoring_incident"
+                " (check_id, system_id, severity, opened_at, status, opened_status)"
+                " VALUES (?, ?, ?, ?, ?, ?)",
+                (check_id, system_id, severity, ts(at), status.value, status.value),
             )
             return int(cursor.lastrowid or 0)
 
@@ -298,7 +335,7 @@ class Ledger:
                 " WHERE id = ?",
                 (ts(at), by, reason, row[0]),
             )
-        return _incident((*row[:5], ts(at), *row[6:7], by, reason))
+        return _incident((*row[:5], ts(at), row[6], by, reason, *row[9:]))
 
     def open_incident_of(self, check_id: str) -> Incident | None:
         with self._store.reading() as conn:
@@ -343,6 +380,58 @@ class Ledger:
                 " (SELECT MAX(id) FROM monitoring_observation GROUP BY check_id)",
                 (ts(before),),
             )
+            return int(cursor.rowcount)
+
+    # -- history -------------------------------------------------------------------
+
+    def daily(self, check_ids: list[str], since: datetime) -> dict[str, dict[str, int]]:
+        """Counts per UTC day (``YYYY-MM-DD``) and status from ``since``'s day on, summed
+        over the checks."""
+        out: dict[str, dict[str, int]] = {}
+        if not check_ids:
+            return out
+        with self._store.reading() as conn:
+            rows = conn.execute(
+                "SELECT day, status, SUM(n) FROM monitoring_daily WHERE check_id IN"
+                " (SELECT value FROM json_each(?)) AND day >= ? GROUP BY day, status",
+                (json.dumps(check_ids), ts(since)[:10]),
+            ).fetchall()
+        for day, status, n in rows:
+            out.setdefault(str(day), {})[str(status)] = int(n)
+        return out
+
+    def since(
+        self, check_ids: list[str], since: datetime, limit: int
+    ) -> list[tuple[str, Observation]]:
+        """Observations of these checks from ``since`` on, newest first."""
+        if not check_ids:
+            return []
+        with self._store.reading() as conn:
+            rows = conn.execute(
+                "SELECT check_id, body, generated FROM monitoring_observation WHERE check_id IN"
+                " (SELECT value FROM json_each(?)) AND observed_at >= ?"
+                " ORDER BY observed_at DESC, id DESC LIMIT ?",
+                (json.dumps(check_ids), ts(since), limit),
+            ).fetchall()
+        return [
+            (str(r[0]), replace(Observation.from_dict(json.loads(r[1])), generated=bool(r[2])))
+            for r in rows
+        ]
+
+    def incidents_since(self, since: datetime) -> list[Incident]:
+        """Incidents opened or closed from ``since`` on, newest opening first."""
+        with self._store.reading() as conn:
+            rows = conn.execute(
+                f"SELECT {_INCIDENT_COLUMNS} FROM monitoring_incident"  # noqa: S608
+                " WHERE opened_at >= ? OR closed_at >= ? ORDER BY opened_at DESC, id DESC",
+                (ts(since), ts(since)),
+            ).fetchall()
+        return [_incident(r) for r in rows]
+
+    def prune_daily(self, before: datetime) -> int:
+        """Drop day counts of days before ``before``'s day."""
+        with self._store.transaction() as conn:
+            cursor = conn.execute("DELETE FROM monitoring_daily WHERE day < ?", (ts(before)[:10],))
             return int(cursor.rowcount)
 
     # -- the notice outbox ----------------------------------------------------------

@@ -76,6 +76,7 @@ class World:
     root: Path
     now: datetime = T0
     http: Status = Status.HEALTHY
+    response_ms: float = 120.0
     measured: list[str] = field(default_factory=list)
     mails: list[notify.Mail] = field(default_factory=list)
     mail_fails: bool = False
@@ -94,6 +95,7 @@ class World:
             status=self.http,
             summary_en=f"Answer is {self.http.value}",
             summary_nl=f"Antwoord is {self.http.value}",
+            metrics={"response_ms": self.response_ms},
         )
 
     def send(self, mail: notify.Mail, config: notify.MailConfig) -> None:
@@ -858,3 +860,134 @@ def test_every_authorised_run_attempt_is_audited_with_its_outcome(
         core2.store.close()
     runs = [e for e in core.audit.entries() if e.action == "monitoring.check.run"]
     assert [e.outcome for e in runs] == ["denied", "ok", "ok", "ok", "failed"]
+
+
+# -- history ------------------------------------------------------------------------------
+
+
+def test_history_shows_uptime_per_day_response_times_and_latest(
+    world: tuple[World, Core, TestClient],
+) -> None:
+    w, core, client = world
+    operator = person(core, "operator", {"role": "monitoring-operator"})
+    watcher = person(core, "watcher", {"role": "monitoring-watcher"})
+    client.post("/api/monitoring/checks/run", headers=operator)
+    w.now += timedelta(seconds=60)
+    w.http, w.response_ms = Status.FAILED, 900.0
+    client.post("/api/monitoring/checks/run", headers=operator, json={"check": "web-app.http"})
+    # The machine includes the service under it, and its checks.
+    answer = client.get("/api/monitoring/systems/server-a/history", headers=watcher)
+    assert answer.status_code == 200
+    history = answer.json()
+    where = (history["id"], history["kind"], history["parent"])
+    assert where == ("server-a", "machine", "home-net")
+    assert history["checks"] == ["web-app.backup", "web-app.http", "web-app.nightly"]
+    assert len(history["days"]) == 90
+    today = history["days"][-1]
+    # Two http answers and the two push checks' silence: one failure on the day.
+    assert (today["day"], today["status"], today["failed"]) == ("2026-12-11", "failed", 1)
+    assert history["days"][0]["status"] == "none"
+    assert history["response_check"] == "web-app.http"
+    assert [r["ms"] for r in history["response"]] == [120.0, 900.0]
+    assert history["slow_ms"] == 3000
+    assert history["latest"][0]["check"] == "web-app.http"
+    assert history["latest"][0]["status"] == "failed"
+    assert history["uptime"] is not None
+    assert 0 < history["uptime"] < 100
+
+
+def test_day_counts_outlive_the_observations(world: tuple[World, Core, TestClient]) -> None:
+    w, core, client = world
+    operator = person(core, "operator", {"role": "monitoring-operator"})
+    client.post("/api/monitoring/checks/run", headers=operator, json={"check": "web-app.http"})
+    w.now += timedelta(days=40)
+    client.post("/api/monitoring/checks/run", headers=operator, json={"check": "web-app.http"})
+    history = client.get("/api/monitoring/systems/web-app/history", headers=operator).json()
+    by_day = {d["day"]: d for d in history["days"]}
+    # The observation of 40 days ago is pruned (30 days), its day count is not.
+    assert by_day["2026-12-11"]["measured"] >= 1
+    assert by_day["2026-12-11"]["status"] == "healthy"
+    with core.store.reading() as conn:
+        oldest = conn.execute("SELECT MIN(observed_at) FROM monitoring_observation").fetchone()[0]
+    assert oldest > "2026-12-12"
+    # And day counts go after 400 days.
+    w.now += timedelta(days=400)
+    client.post("/api/monitoring/checks/run", headers=operator, json={"check": "web-app.http"})
+    with core.store.reading() as conn:
+        days = [r[0] for r in conn.execute("SELECT DISTINCT day FROM monitoring_daily")]
+    assert "2026-12-11" not in days
+
+
+def test_history_needs_the_status_grant_and_a_known_system(
+    world: tuple[World, Core, TestClient],
+) -> None:
+    _, core, client = world
+    nobody = person(core, "nobody")
+    watcher = person(core, "watcher", {"role": "monitoring-watcher"})
+    base = "/api/monitoring/systems"
+    assert client.get(f"{base}/web-app/history", headers=nobody).status_code == 403
+    assert client.get(f"{base}/no-such/history", headers=watcher).status_code == 404
+    assert client.get(f"{base}/Bad%20Id/history", headers=watcher).status_code == 404
+
+
+def test_the_timeline_lists_openings_and_closings_of_the_last_week(
+    world: tuple[World, Core, TestClient],
+) -> None:
+    w, core, client = world
+    operator = person(core, "operator", {"role": "monitoring-operator"})
+    w.http = Status.FAILED
+    run_twice(w, client, operator)
+    w.http = Status.HEALTHY
+    for _ in range(2):
+        w.now += timedelta(seconds=60)
+        client.post("/api/monitoring/checks/run", headers=operator, json={"check": "web-app.http"})
+    timeline = client.get("/api/monitoring/status", headers=operator).json()["timeline"]
+    http = [e for e in timeline if e["check"] == "web-app.http"]
+    assert [e["event"] for e in http] == ["recovered", "opened"]
+    assert http[0]["system_name"] == "Example web app"
+    assert http[0]["status"] == "healthy"
+    assert http[1]["status"] == "failed"
+    # Five days on, only the recovery is still inside the week.
+    w.now += timedelta(days=5)
+    w.http = Status.FAILED
+    run_twice(w, client, operator)
+    incident = next(
+        i
+        for i in client.get("/api/monitoring/incidents", headers=operator).json()
+        if i["check"] == "web-app.http"
+    )
+    w.now += timedelta(seconds=60)
+    closed = client.post(
+        f"/api/monitoring/incidents/{incident['id']}/close",
+        headers=operator,
+        json={"reason": "known outage"},
+    )
+    assert closed.status_code == 200, closed.text
+    w.now += timedelta(days=3)
+    later = client.get("/api/monitoring/status", headers=operator).json()["timeline"]
+    http = [e for e in later if e["check"] == "web-app.http"]
+    # A closing by hand is no recovery, and the first incident's opening fell out of the week.
+    assert [(e["event"], e["status"]) for e in http] == [
+        ("closed", None),
+        ("opened", "failed"),
+    ]
+    # After a week they drop off.
+    w.now += timedelta(days=8)
+    later = client.get("/api/monitoring/status", headers=operator).json()["timeline"]
+    assert [e for e in later if e["check"] == "web-app.http"] == []
+
+
+def test_the_timeline_keeps_the_status_an_incident_opened_with(
+    world: tuple[World, Core, TestClient],
+) -> None:
+    w, core, client = world
+    operator = person(core, "operator", {"role": "monitoring-operator"})
+    w.http = Status.DEGRADED
+    run_twice(w, client, operator)
+    w.http = Status.FAILED
+    run_twice(w, client, operator)
+    report = client.get("/api/monitoring/status", headers=operator).json()
+    incident = next(i for i in report["incidents"] if i["check"] == "web-app.http")
+    assert incident["status"] == "failed"
+    opened = [e for e in report["timeline"] if e["check"] == "web-app.http"]
+    assert [(e["event"], e["status"]) for e in opened] == [("opened", "degraded")]

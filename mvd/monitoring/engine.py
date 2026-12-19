@@ -13,7 +13,7 @@ from datetime import datetime
 from mvd.monitoring.model import MAX_AGE_SECONDS, Observation, ObservationError
 from mvd.monitoring.registry import Check
 from mvd.monitoring.rules import Event, Policy, should_notify, step
-from mvd.monitoring.store import Incident, Ledger
+from mvd.monitoring.store import RECOVERY_ACTOR, Incident, Ledger
 
 # A source may run a little ahead; more than this is a clock fault, not a fact.
 MAX_CLOCK_SKEW = 300
@@ -47,7 +47,7 @@ def apply(ledger: Ledger, check: Check, obs: Observation, now: datetime, policy:
             ledger.update_incident(check.id, new.incident_status)
             incident = ledger.open_incident_of(check.id)
         elif event is Event.RECOVERED:
-            incident = ledger.close_incident(check.id, now, by="monitoring", reason="recovered")
+            incident = ledger.close_incident(check.id, now, by=RECOVERY_ACTOR, reason="recovered")
     notify = should_notify(new, events, now, policy, check.severity)
     # Every event is queued, also in quiet hours: delivery decides when it goes out, so a
     # recovery is never lost and a failed mail is retried.

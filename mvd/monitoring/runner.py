@@ -28,6 +28,8 @@ SILENCE = "monitoring.silence"
 # Argos named its silence observations this way; imported rows keep working.
 SILENCE_SOURCES = frozenset({SILENCE, "argos.silence"})
 KEEP_DAYS = 30
+# Day counts feed the uptime history, so they stay well over a year.
+KEEP_DAILY_DAYS = 400
 # One pass measures for at most this long; checks it does not reach are noted as unknown.
 BATCH_SECONDS = 120.0
 
@@ -154,4 +156,5 @@ def apply_all(
             Outcome(item.check, item.observation, applied.events, applied.notify, applied.incident)
         )
     ledger.prune(now - timedelta(days=KEEP_DAYS))
+    ledger.prune_daily(now - timedelta(days=KEEP_DAILY_DAYS))
     return outcomes

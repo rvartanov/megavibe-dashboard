@@ -32,6 +32,7 @@ from mvd.monitoring.service import (
     TooSoon,
     UnknownCheck,
     UnknownIncident,
+    UnknownSystem,
 )
 
 _CHECK_ID = re.compile(ID_RE.pattern)
@@ -105,7 +106,7 @@ def _errors() -> Iterator[None]:
         raise HTTPException(
             status.HTTP_503_SERVICE_UNAVAILABLE, f"registry invalid: {exc}"
         ) from None
-    except (UnknownCheck, UnknownIncident):
+    except (UnknownCheck, UnknownIncident, UnknownSystem):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "not found") from None
     except AlreadyClosed:
         raise HTTPException(status.HTTP_409_CONFLICT, "the incident is closed already") from None
@@ -123,6 +124,13 @@ def router(core: Core, settings: Settings | None = None) -> APIRouter:
     def read_status(who: CallerDep) -> dict[str, Any]:
         with _errors():
             return perform(core, who, actions.STATUS_READ, service().status)
+
+    @api.get("/systems/{system_id}/history")
+    def read_history(system_id: str, who: CallerDep) -> dict[str, Any]:
+        if not _CHECK_ID.fullmatch(system_id):
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "not found")
+        with _errors():
+            return perform(core, who, actions.STATUS_READ, lambda: service().history(system_id))
 
     @api.get("/incidents")
     def read_incidents(
@@ -225,6 +233,13 @@ def tools(core: Core, settings: Settings | None = None) -> list[Tool]:
         with _errors():
             return perform(core, who, actions.STATUS_READ, service().status)
 
+    def history_read(who: Principal, args: Mapping[str, Any]) -> dict[str, Any]:
+        system_id = args.get("system")
+        if not isinstance(system_id, str) or not _CHECK_ID.fullmatch(system_id):
+            raise ToolError("system is the id of a system in the registry")
+        with _errors():
+            return perform(core, who, actions.STATUS_READ, lambda: service().history(system_id))
+
     def incidents_read(who: Principal, args: Mapping[str, Any]) -> list[dict[str, Any]]:
         state = args.get("state", "open")
         limit = args.get("limit", 50)
@@ -262,6 +277,19 @@ def tools(core: Core, settings: Settings | None = None) -> list[Tool]:
             "The current state of every check: ok, warning or down, with the reason.",
             status_read,
             action=actions.STATUS_READ,
+        ),
+        Tool(
+            "monitoring_history",
+            "One system and everything under it: uptime per day over 90 days, a day of"
+            " response times and the latest measurements.",
+            history_read,
+            action=actions.STATUS_READ,
+            schema={
+                "type": "object",
+                "properties": {"system": {"type": "string", "maxLength": 63}},
+                "required": ["system"],
+                "additionalProperties": False,
+            },
         ),
         Tool(
             "monitoring_incidents",
