@@ -105,7 +105,10 @@ def _read(conn: sqlite3.Connection, registry: Registry, report: Report) -> _Rows
         if not known(check_id):
             continue
         try:
-            obs = Observation.from_dict(json.loads(body))
+            data = json.loads(body)
+            if not isinstance(data, dict):
+                raise ObservationError("an observation is a JSON object")
+            obs = Observation.from_dict(data)
         except (ValueError, TypeError, ObservationError):
             report.unreadable += 1
             continue

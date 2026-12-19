@@ -85,6 +85,7 @@ def argos_db(path: Path) -> Path:
     rows.append(("web.tls", ts(NOW), "healthy", body("web.tls", NOW, "healthy", "argos.tls")))
     rows.append(("old.check", ts(NOW), "healthy", body("old.check", NOW, "healthy")))
     rows.append(("web.http", ts(NOW), "healthy", "{not json"))
+    rows.append(("web.http", ts(NOW), "healthy", "[]"))
     db.executemany(
         "INSERT INTO observation (check_id, observed_at, status, body) VALUES (?,?,?,?)", rows
     )
@@ -135,7 +136,7 @@ def test_a_dry_run_reports_and_writes_nothing(setup: tuple[Path, Path, Path]) ->
     core = build_core(data, monitoring_registry=registry)
     report = run_import(core, load_monitoring_registry(registry), source)
     assert (report.applied, report.observations, report.days, report.states) == (False, 7, 2, 2)
-    assert (report.incidents, report.open_incidents, report.unreadable) == (2, 1, 1)
+    assert (report.incidents, report.open_incidents, report.unreadable) == (2, 1, 2)
     assert report.skipped_checks == ["old.check"]
     with core.store.reading() as db:
         assert db.execute("SELECT COUNT(*) FROM monitoring_observation").fetchone()[0] == 0
