@@ -5,7 +5,7 @@ and shows the domains and certificates behind them. MVD runs and manages **its o
 instance for this; a Caddy, Nginx or Apache that the system runs is never touched. It replaces
 Laddy the Caddy (see [How Laddy maps to MVD](#how-laddy-maps-to-mvd)). The domain `system` also
 manages the routes on each machine through its agent ([ADR 0006](../adr/0006-central-routes-dns-certificates.md));
-DNS it only reads, it never changes records.
+DNS it shows read only; records change only through the Concierge on request.
 
 ## What it does
 

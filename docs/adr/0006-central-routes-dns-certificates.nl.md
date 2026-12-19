@@ -1,7 +1,8 @@
 # ADR 0006: Routes, DNS en certificaten centraal beheerd, uitgevoerd door de machine-agent
 
 - Status: aangenomen, 19-12-2026 (akkoord van de beheerder; gebouwd in de volgorde hieronder).
-  Aangepast 19-12-2026: MVD wijzigt geen DNS-records (besluit 6).
+  Aangepast 19-12-2026: geen DNS-bewerkscherm; de Concierge wijzigt records op verzoek
+  (besluit 6).
 - Bouwt op: [ADR 0001](0001-mvd-monorepo.nl.md) besluit 10 (mvd-agent),
   [ADR 0003](0003-roles-and-entities.nl.md) (rollen, rechten, risicovolle acties),
   het [systeemdomein](../domains/system.md) (de herschrijving van Laddy)
@@ -55,10 +56,13 @@ een eigen proxy. Het huidige model bereikt dus geen van de routes die ertoe doen
    beheerd", alleen lezen. Overnemen is een bewuste wijziging: MVD zet de site in de gewenste
    stand, de agent schrijft hem in zijn bestand, en de beheerder haalt de handgeschreven kopie
    weg in dezelfde bekeken stap. Tot dan laat MVD hem met rust.
-6. **MVD wijzigt geen DNS-records.** Aangepast op 19-12-2026 door de beheerder: MVD beheert
-   de Caddy-routes van aangesloten machines, niet DNS. DNS-records blijven beheerd bij de
-   provider, buiten MVD. MVD mag de zones lezen met een sleutel die alleen mag lezen en tonen
-   waar de naam van een route naartoe wijst; het schrijft nooit naar de provider.
+6. **Geen DNS-bewerkscherm; de Concierge wijzigt records op verzoek.** Aangepast op
+   19-12-2026 door de beheerder: MVD beheert de Caddy-routes van aangesloten machines, niet DNS.
+   De DNS-pagina is het overzicht van de beheerder en leest alleen. Een record wijzigt alleen als
+   iemand het de Concierge vraagt, via een geregistreerde actie: MVD wijzigt alleen records die
+   het beheert, toont de wijziging vooraf, past hem toe, leest hem terug en logt hem. Een record
+   dat voor iedereen oplost is een risicovolle actie (`system.dns.publish`, exact recht) en wacht
+   dus op goedkeuring van de beheerder; records op het privénetwerk vragen `system.dns.manage`.
 7. **Certificaten blijven bij de machine; MVD houdt ze in de gaten.** Elke lokale Caddy haalt en
    vernieuwt zijn eigen certificaten (ACME, of Tailscale voor namen op het privénetwerk). De agent
    meldt per host de uitgever en vervaldatum; MVD toont ze per machine en de bewaking waarschuwt
@@ -71,8 +75,8 @@ een eigen proxy. Het huidige model bereikt dus geen van de routes die ertoe doen
    Caddy" blijft alleen voor een installatie op één machine zonder systeemproxy (het
    productgeval); deze estate gebruikt die niet.
 10. **Ook buiten MVD vastgelegd.** Eens per dag exporteert het systeemdomein de gewenste stand
-    per machine (zonder geheimen) naar de operations-repository, zodat een herbouw nooit alleen
-    van MVD afhangt. MVD is de plek om te wijzigen; de export is het verslag. Dit vervangt de regel dat productieroutes alleen in Git worden bewerkt.
+    per machine en de beheerde DNS-records (zonder geheimen) naar de operations-repository, zodat
+    een herbouw nooit alleen van MVD afhangt. MVD is de plek om te wijzigen; de export is het verslag. Dit vervangt de regel dat productieroutes alleen in Git worden bewerkt.
 11. **Laddy gaat hierin op.** De routes van Laddy gaan naar de gewenste stand van de machine
     waarop hij draait, en de agent van die machine past ze toe op de lokale Caddy; de eigen Caddy
     en de pagina van Laddy stoppen na de terugdraaitermijn van het migratieplan.
@@ -101,6 +105,6 @@ een eigen proxy. Het huidige model bereikt dus geen van de routes die ertoe doen
    ze per machine (alles "niet beheerd").
 3. Beheerd importbestand: voorbeeld, toepassen, terugzetten, pauze per machine; overnemen van
    een handgeschreven site.
-4. DNS alleen lezen (geen wijzigingen, zie besluit 6).
+4. DNS alleen lezen; daarna DNS-wijzigingen als actie van de Concierge op verzoek (besluit 6).
 5. Dagelijkse export naar de operations-repository.
 6. Migratieplan en overstap van Laddy; Laddy uit na de termijn.
