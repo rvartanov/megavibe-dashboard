@@ -181,21 +181,19 @@ def certificates(hosts: Iterable[str]) -> list[dict[str, Any]]:
 # -- Tailscale --------------------------------------------------------------------------
 
 
-def parse_serve(status: dict[str, Any] | None) -> list[dict[str, Any]]:
-    """Serve and Funnel entries from ``tailscale serve status --json``: port, target, funnel."""
-    if not status:
-        return []
+def _serve_scope(scope: dict[str, Any], found: list[dict[str, Any]]) -> None:
     funnel = {
         str(key).rpartition(":")[2]
-        for key, on in (status.get("AllowFunnel") or {}).items()
+        for key, on in (scope.get("AllowFunnel") or {}).items()
         if on is True
     }
-    found: list[dict[str, Any]] = []
-    for name_port, web in (status.get("Web") or {}).items():
+    web_entries = scope.get("Web") or {}
+    for name_port, web in web_entries.items() if isinstance(web_entries, dict) else ():
         port = str(name_port).rpartition(":")[2]
         if not port.isdigit() or not 1 <= int(port) <= 65535 or not isinstance(web, dict):
             continue
-        for path, handler in (web.get("Handlers") or {}).items():
+        handlers = web.get("Handlers") or {}
+        for path, handler in handlers.items() if isinstance(handlers, dict) else ():
             if isinstance(handler, dict):
                 target = handler.get("Proxy") or handler.get("Path") or handler.get("Text") or ""
                 found.append(
@@ -205,7 +203,8 @@ def parse_serve(status: dict[str, Any] | None) -> list[dict[str, Any]]:
                         "funnel": port in funnel,
                     }
                 )
-    for port, tcp in (status.get("TCP") or {}).items():
+    tcp_entries = scope.get("TCP") or {}
+    for port, tcp in tcp_entries.items() if isinstance(tcp_entries, dict) else ():
         if (
             str(port).isdigit()
             and 1 <= int(port) <= 65535
@@ -214,6 +213,23 @@ def parse_serve(status: dict[str, Any] | None) -> list[dict[str, Any]]:
         ):
             target = tcp.get("TCPForward") or tcp.get("TerminateTLS") or ""
             found.append({"port": int(port), "target": f"tcp -> {target}"[:200], "funnel": False})
+
+
+def parse_serve(status: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """Serve and Funnel entries from ``tailscale serve status --json``: port, target, funnel.
+
+    Entries live at the top level and inside the ``Foreground`` and ``Services`` scopes; each
+    scope has its own Funnel flags.
+    """
+    if not status:
+        return []
+    found: list[dict[str, Any]] = []
+    _serve_scope(status, found)
+    for key in ("Foreground", "Services"):
+        scopes = status.get(key) or {}
+        for scope in scopes.values() if isinstance(scopes, dict) else ():
+            if isinstance(scope, dict):
+                _serve_scope(scope, found)
     unique = {(e["port"], e["target"]): e for e in found}
     return sorted(unique.values(), key=lambda e: (e["port"], e["target"]))[:MAX_ITEMS]
 

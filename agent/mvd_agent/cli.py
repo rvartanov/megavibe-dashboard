@@ -12,6 +12,7 @@ every ``--interval`` seconds. The agent changes nothing on the machine yet.
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 import time
 from collections.abc import Callable, Sequence
@@ -32,13 +33,46 @@ def build_report(
     certificate: Callable[[list[str]], list[dict[str, Any]]] = collect.certificates,
 ) -> dict[str, Any]:
     found = collect.sites(collect.caddy_config(caddy_admin))
-    return {
-        "version": __version__,
-        "caddy": {"version": collect.caddy_version(caddy), "sites": found},
-        "listeners": collect.listeners(),
-        "certificates": certificate([s["host"] for s in found]),
-        "tailscale": collect.tailscale_entries(tailscale),
-    }
+    return fit(
+        {
+            "version": __version__,
+            "caddy": {"version": collect.caddy_version(caddy), "sites": found},
+            "listeners": collect.listeners(),
+            "certificates": certificate([s["host"] for s in found]),
+            "tailscale": collect.tailscale_entries(tailscale),
+        }
+    )
+
+
+REPORT_BUDGET = 240 * 1024  # below the server's 256 KiB limit on a report
+
+
+def _size(report: dict[str, Any]) -> int:
+    return len(json.dumps(report, separators=(",", ":")).encode("utf-8"))
+
+
+def fit(report: dict[str, Any], budget: int = REPORT_BUDGET) -> dict[str, Any]:
+    """Shorten a report until it fits the server's limit, so it is never refused for size.
+
+    First fewer upstreams per site, then shorter lists, longest first. A shortened report
+    still shows the first items of every list.
+    """
+    if _size(report) <= budget:
+        return report
+    for site in report["caddy"]["sites"]:
+        site["upstreams"] = site["upstreams"][:3]
+    lists = [
+        (report["caddy"], "sites"),
+        (report, "listeners"),
+        (report, "certificates"),
+        (report, "tailscale"),
+    ]
+    while _size(report) > budget:
+        holder, key = max(lists, key=lambda hk: len(hk[0][hk[1]]))
+        if not holder[key]:
+            break
+        holder[key] = holder[key][: len(holder[key]) // 2]
+    return report
 
 
 def enrol(args: argparse.Namespace) -> int:

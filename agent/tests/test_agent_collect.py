@@ -216,3 +216,50 @@ def test_authenticated_calls_do_not_follow_redirects() -> None:
         assert len(seen) == 1  # the redirect target was never asked
     finally:
         server.shutdown()
+
+
+def test_serve_entries_in_foreground_and_services_scopes() -> None:
+    status = {
+        "Foreground": {
+            "abc": {
+                "Web": {
+                    "node.example.test:8443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:1"}}}
+                },
+                "AllowFunnel": {"node.example.test:8443": True},
+            }
+        },
+        "Services": {"svc:a": {"TCP": {"9000": {"TCPForward": "127.0.0.1:9001"}}}},
+    }
+    assert collect.parse_serve(status) == [
+        {"port": 8443, "target": "/ -> http://127.0.0.1:1", "funnel": True},
+        {"port": 9000, "target": "tcp -> 127.0.0.1:9001", "funnel": False},
+    ]
+
+
+def test_a_large_report_is_shortened_to_fit() -> None:
+    from mvd_agent import cli
+
+    report = {
+        "version": "0",
+        "caddy": {
+            "version": None,
+            "sites": [
+                {
+                    "host": f"site-number-{i}.example.test",
+                    "managed": False,
+                    "upstreams": [
+                        f"backend-{j}.internal.example.test:{10000 + j}" for j in range(20)
+                    ],
+                }
+                for i in range(500)
+            ],
+        },
+        "listeners": [{"bind": "127.0.0.1", "port": p, "process": "x"} for p in range(1, 501)],
+        "certificates": [],
+        "tailscale": [],
+    }
+    assert cli._size(report) > cli.REPORT_BUDGET
+    small = cli.fit(report)
+    assert cli._size(small) <= cli.REPORT_BUDGET
+    assert small["caddy"]["sites"]
+    assert small["listeners"]
