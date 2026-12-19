@@ -2,6 +2,8 @@
 
 ## Unreleased / Niet uitgebracht
 
+- Routes per machine (ADR 0006 step 3, server side): preview and apply the routes of a machine with a revision check and one rollback point; the agent gets the exact Caddy import file and reports the result, and a failed apply pauses changes to that machine until a person resumes them.
+- Routes per machine (ADR 0006 stap 3, serverkant): routes van een machine bekijken en toepassen met een revisiecontrole en één terugzetpunt; de agent krijgt het precieze Caddy-importbestand en meldt de uitkomst, en een mislukte toepassing zet wijzigingen op die machine stil tot een persoon ze hervat.
 - Agent tokens can be checked live before a risky step (ADR 0007 step 2): `/oidc/introspect` (RFC 7662) for a confidential registered service, only for its own tokens; MVD keeps each token's `jti`, audience and credential until it expires (OpenID Connect migration 3).
 - Agenttokens zijn live te controleren voor een risicovolle stap (ADR 0007 stap 2): `/oidc/introspect` (RFC 7662) voor een geregistreerde dienst met geheim, alleen voor de eigen tokens; MVD bewaart per token de `jti`, ontvanger en sleutel tot het verloopt (OpenID Connect-migratie 3).
 - System page: machines (ADR 0006 step 2) with their agent's state, last report and what each machine's Caddy serves (sites, certificates, Tailscale); with `system.machine.manage` add a machine with a one-time code, make a new code or remove it.

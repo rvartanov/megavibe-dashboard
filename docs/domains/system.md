@@ -261,7 +261,11 @@ A problem is `{"detail": {"code", "message", "reason"}}`; the interface translat
 | `GET /machines`, `GET /machines/{name}` | `system.machine.read` |
 | `POST /machines` `{name}`, `POST /machines/{name}/code`, `DELETE /machines/{name}` | `system.machine.manage` |
 | `POST /agent/enrol` `{machine, code, version}` | none: the one-time code is the credential |
-| `GET /agent/desired`, `POST /agent/report` | `system.agent.poll`, `system.agent.report` (the agent's own machine) |
+| `GET /agent/desired`, `POST /agent/report`, `POST /agent/applied` `{revision, ok, code}` | `system.agent.poll`, `system.agent.report` (the agent's own machine) |
+| `GET /machines/{name}/routes` | `system.route.read` |
+| `POST /machines/{name}/routes/preview` `{action, route, route_id, revision}` | `system.route.preview` |
+| `POST /machines/{name}/routes/apply` (+ `plan_id`, `acknowledge_public`) | `system.route.apply`, or `system.route.rollback`; plus `system.route.publish` for a public change |
+| `POST /machines/{name}/routes/resume` | `system.route.apply` |
 
 `revision` is the revision of the routes the change was made from; a different one is a 409
 (`stale`). Route ids are derived from the revision and the route, so a reviewed new route is
@@ -275,8 +279,8 @@ and the certificates.
 ## Machines and their agents
 
 Per [ADR 0006](../adr/0006-central-routes-dns-certificates.md) the routes of every machine
-are managed here and applied by `mvd-agent` to that machine's own Caddy. The first step is in:
-machines, enrolment and reports; managed routes per machine follow.
+are managed here and applied by `mvd-agent` to that machine's own Caddy. Machines, enrolment,
+reports and the desired routes per machine are in; the agent's apply step follows.
 
 - **Making a machine** (`system.machine.manage`, risky) gives a one-time enrolment code,
   valid for 15 minutes, shown once; only its hash is kept. A new code for the same machine
@@ -286,8 +290,8 @@ machines, enrolment and reports; managed routes per machine follow.
   principal holds `system.agent.poll` and `system.agent.report`, scoped to `machine:<name>`,
   and nothing else; the token itself is restricted to those two actions on that machine. A wrong, used or expired code and an unknown machine all get the same
   401. Enrolling with a new code revokes the agent's earlier tokens.
-- **Polling and reporting.** `GET /agent/desired` is the agent's sign of life (it answers
-  revision 0 and no routes until managed routes exist). `POST /agent/report` keeps what the
+- **Polling and reporting.** `GET /agent/desired` is the agent's sign of life and answers the
+  machine's desired revision, its routes and the exact import file to write. `POST /agent/report` keeps what the
   machine serves: the sites of its Caddy, listening ports, certificates with issuer and expiry,
   and Tailscale entries, at most 256 KiB and 500 items per list. A report that differs from the
   last one is audited with counts only; the same report again is not audited.
@@ -382,3 +386,20 @@ not built yet; it must exist and be rehearsed before the cutover.
    MVD after the cutover are not known to Laddy: export `system_state` first and re-enter them
    there. Keep Laddy installed and its directory intact until the rollback window the plan
    names has passed.
+
+### Routes per machine
+
+- **Shape.** The same route fields and checks as the built-in runtime. On a machine a route is
+  `local_http`, `local_https` or `public`; Tailscale routes come later (`access_machine`).
+- **The import file.** MVD renders a Caddyfile fragment per machine: one site block per address
+  (`http://name` for `local_http`, `tls internal` for `local_https`; local sites turn away clients from other machines; service ports 80 and 443 are refused because they loop back into Caddy), longest path first through named path matchers, a 404
+  for anything else on that address, and a header with the revision. The machine's own
+  Caddyfile imports it (for example `import mvd.d/*.caddy`); the rest of that Caddyfile stays
+  the machine's own.
+- **Preview and apply.** A preview shows the route diff and the exact file. Apply needs the
+  revision and the preview's `plan_id`, so a change made meanwhile is refused (`stale`,
+  `plan_changed`). A change the public can see needs `acknowledge_public` and the exact
+  `system.route.publish` grant. MVD keeps one rollback point per machine.
+- **The agent's result.** The agent writes the file, validates and reloads its Caddy, and
+  reports `POST /agent/applied`. A success records the applied revision (never stepping back);
+  a failure records the error and pauses changes to that machine until a person resumes them.

@@ -16,9 +16,11 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
 
 from mvd.core.context import Core
 from mvd.core.identity import Principal
+from mvd.core.permissions import Mode, strictest
 from mvd.core.web import CallerDep, perform
-from mvd.system import actions
-from mvd.system.errors import SystemProblem
+from mvd.system import actions, model
+from mvd.system.errors import StateError, SystemProblem
+from mvd.system.machine_routes import MachineRoutes
 from mvd.system.machines import Machines, counts, machine_name, principal_name, scope
 
 MAX_REPORT_BYTES = 256 * 1024
@@ -77,9 +79,43 @@ class Report(Strict):
     tailscale: list[Serve] = Field(default_factory=list, max_length=MAX_ITEMS)
 
 
+class RouteFields(Strict):
+    id: str | None = Field(default=None, max_length=32)
+    domain: str = Text
+    path: str = Field(default="/", max_length=600)
+    port: StrictInt
+    transport: str = Field(default="http", max_length=10)
+    access: str = Field(max_length=20)
+    edge_port: StrictInt | None = None
+
+
+class MachineChange(Strict):
+    action: str = Field(pattern="^(save_route|remove_route|rollback)$")
+    route: RouteFields | None = None
+    route_id: str | None = Field(default=None, max_length=32)
+    revision: StrictInt = Field(ge=0)
+
+
+class MachineApply(MachineChange):
+    plan_id: str = Field(max_length=64)
+    acknowledge_public: StrictBool = False
+
+
+class Applied(Strict):
+    revision: StrictInt = Field(ge=0)
+    ok: StrictBool
+    code: str | None = Field(default=None, pattern="^[a-z_]{1,40}$")
+
+
+def _change(body: MachineChange) -> model.Change:
+    route = None if body.route is None else body.route.model_dump()
+    return model.Change(body.action, route, body.route_id)
+
+
 def routes(api: APIRouter, core: Core, errors: Any) -> None:
     """Add the machine routes to the system router; ``errors`` turns problems into HTTP."""
     machines = Machines(core)
+    wanted = MachineRoutes(core)
 
     def own_machine(who: Principal) -> str:
         name = machines.by_principal(who.id)
@@ -167,11 +203,86 @@ def routes(api: APIRouter, core: Core, errors: Any) -> None:
 
         def run() -> dict[str, Any]:
             machines.seen(name, version)
-            # Managed routes per machine come with the next step of ADR 0006.
-            return {"machine": name, "revision": 0, "routes": []}
+            return wanted.desired(name)
 
         with errors():
             return perform(core, who, actions.AGENT_POLL, run, scope=scope(name))
+
+    @api.post("/agent/applied")
+    def agent_applied(body: Applied, who: CallerDep) -> dict[str, Any]:
+        name = own_machine(who)
+        with errors():
+            return perform(
+                core,
+                who,
+                actions.AGENT_REPORT,
+                lambda: wanted.applied(name, body.revision, body.ok, body.code),
+                scope=scope(name),
+                detail=f"applied revision={body.revision} ok={body.ok}",
+            )
+
+    @api.get("/machines/{name}/routes")
+    def machine_routes(name: str, who: CallerDep) -> dict[str, Any]:
+        with errors():
+            valid = machine_name(name)
+            return perform(
+                core, who, actions.ROUTE_READ, lambda: wanted.read(valid), scope=scope(valid)
+            )
+
+    @api.post("/machines/{name}/routes/preview")
+    def preview_machine(name: str, body: MachineChange, who: CallerDep) -> dict[str, Any]:
+        with errors():
+            valid = machine_name(name)
+            return perform(
+                core,
+                who,
+                actions.ROUTE_PREVIEW,
+                lambda: wanted.plan(valid, _change(body), body.revision),
+                scope=scope(valid),
+            )
+
+    @api.post("/machines/{name}/routes/apply")
+    def apply_machine(name: str, body: MachineApply, who: CallerDep) -> dict[str, Any]:
+        with errors():
+            valid = machine_name(name)
+            base = actions.ROUTE_ROLLBACK if body.action == "rollback" else actions.ROUTE_APPLY
+            if not core.permissions.allowed(who, base, scope(valid)):
+                # Refused and audited before anything about the machine is read.
+                perform(core, who, base, lambda: None, scope=scope(valid))
+            found = wanted.plan(valid, _change(body), body.revision)
+            action, floor = base, Mode.FREE
+            if found["public"]:
+                if not body.acknowledge_public:
+                    raise StateError("acknowledge_public")
+                # One change, one decision (as for the built-in routes): a public change is
+                # recorded under publish with the stricter mode of both, so one approval by
+                # someone who holds publish covers it. The base action must be held too.
+                action = actions.ROUTE_PUBLISH
+                modes = (core.permissions.mode(who, m, scope(valid)) for m in (base, action))
+                floor = strictest([m for m in modes if m is not None])
+            return perform(
+                core,
+                who,
+                action,
+                lambda: wanted.apply(valid, _change(body), body.revision, body.plan_id, who.actor),
+                scope=scope(valid),
+                at_least=floor,
+                detail=f"revision={body.revision}",
+                outcome_detail=lambda done: f"revision={done['revision']}",
+            )
+
+    @api.post("/machines/{name}/routes/resume")
+    def resume_machine(name: str, who: CallerDep) -> dict[str, Any]:
+        with errors():
+            valid = machine_name(name)
+            return perform(
+                core,
+                who,
+                actions.ROUTE_APPLY,
+                lambda: wanted.resume(valid),
+                scope=scope(valid),
+                detail="resume",
+            )
 
     @api.post("/agent/report")
     async def report(request: Request, who: CallerDep) -> dict[str, Any]:

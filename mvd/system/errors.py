@@ -64,6 +64,9 @@ MESSAGES = {
     "enrol_code_invalid": "The enrolment code is not valid, used or expired. Ask for a new one.",
     "not_a_machine": "This token does not belong to a machine agent.",
     "report_invalid": "The report of the agent has an unknown shape or is too large.",
+    "machine_paused": "Changes to this machine are paused after a failed apply. Resume first.",
+    "access_machine": "On a machine a route is local or public. Tailscale routes come later.",
+    "applied_invalid": "The agent reported an unknown revision or result.",
 }
 
 

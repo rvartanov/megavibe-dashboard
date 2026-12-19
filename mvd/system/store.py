@@ -105,6 +105,26 @@ SCHEMA = Schema(
                 ) STRICT""",
             ),
         ),
+        Migration(
+            5,
+            "routes per machine (ADR 0006 step 3): desired state with a rollback point, the "
+            "revision the agent applied and the pause after a failed apply",
+            (
+                """CREATE TABLE system_machine_route (
+                    machine  TEXT NOT NULL REFERENCES system_machine(name) ON DELETE CASCADE,
+                    slot     TEXT NOT NULL CHECK (slot IN ('current', 'previous')),
+                    revision INTEGER NOT NULL,
+                    body     TEXT NOT NULL,
+                    saved_at TEXT NOT NULL,
+                    saved_by TEXT NOT NULL,
+                    PRIMARY KEY (machine, slot)
+                ) STRICT""",
+                "ALTER TABLE system_machine ADD COLUMN applied_revision INTEGER",
+                "ALTER TABLE system_machine ADD COLUMN applied_at TEXT",
+                "ALTER TABLE system_machine ADD COLUMN apply_error TEXT",
+                "ALTER TABLE system_machine ADD COLUMN paused_reason TEXT",
+            ),
+        ),
     ),
 )
 
