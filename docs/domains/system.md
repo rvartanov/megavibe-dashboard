@@ -4,7 +4,8 @@ The system domain keeps the routes from host names and paths to the services on 
 and shows the domains and certificates behind them. MVD runs and manages **its own** Caddy
 instance for this; a Caddy, Nginx or Apache that the system runs is never touched. It replaces
 Laddy the Caddy (see [How Laddy maps to MVD](#how-laddy-maps-to-mvd)). The domain `system` also
-claims the place for DNS and the agent on each machine; those come later.
+manages the routes on each machine through its agent ([ADR 0006](../adr/0006-central-routes-dns-certificates.md));
+DNS it only reads, it never changes records.
 
 ## What it does
 
