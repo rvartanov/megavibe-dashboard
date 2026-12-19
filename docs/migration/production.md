@@ -2,7 +2,7 @@
 
 [Nederlands](production.nl.md)
 
-Status: proposed. MVD runs today as a test install on a private machine, reachable over the
+Status: accepted. MVD runs today as a test install on a private machine, reachable over the
 private network only. This plan moves it to the production server and opens it to the
 internet, so that the services which need outside access (monitoring that must not measure
 from a home line, OAuth for MCP clients, webhooks, later the hub) can move in. Names are
@@ -23,12 +23,11 @@ placeholders: `test-host`, `prod-host`, `mvd.example.test`.
 2. **The address stays the same.** `mvd.example.test` moves from the private address of
    `test-host` to the public entrance of `prod-host`. Passkeys are bound to the host name, so
    every passkey keeps working; nobody signs up again.
-3. **The vault.** Option A (proposed): the vault moves along, still its own encrypted file
-   with its own master key, the key delivered as an encrypted systemd credential and never
-   stored next to the data. Option B: the vault stays on `test-host` as a small separate
-   install reachable over the private network only. B keeps secrets off an internet-facing
-   machine but brings a second install, a second sign-in path and a cross-host dependency.
-   The maintainer chooses; until then nothing of the vault moves.
+3. **The vault moves along** (the maintainer's choice, 19-12-2026). It stays its own encrypted
+   file with its own master key; the key comes in as an encrypted systemd credential and is
+   never stored next to the data. A separate vault install on the private machine was
+   considered and dropped: a second install, a second sign-in path and a cross-host
+   dependency.
 4. **Public and private parts.** The sign-in page, the OAuth and OIDC endpoints, `/mcp` and the
    forward-auth endpoint are public (they are what outside clients need). Everything else
    still needs a session or a token, as now. The administrative side may additionally be
@@ -55,9 +54,9 @@ placeholders: `test-host`, `prod-host`, `mvd.example.test`.
 1. **Prepare `prod-host`.** System user, data directory (0700), unit file with hardening,
    proxy site for `mvd.example.test` pointing at the loopback port, but not yet in DNS.
    Install the release that the test install runs, from a pinned commit.
-2. **Rehearse.** Copy the test install's data directory (and, for option A, the vault file)
+2. **Rehearse.** Copy the test install's data directory (and the vault file)
    to `prod-host` under a scratch name; start it on another loopback port; check with a
-   token: `/api/core/me`, the roles, the vault list (option A), the audit chain
+   token: `/api/core/me`, the roles, the vault list, the audit chain
    (`mvd audit verify`). Copy it back the same way (the rollback path) and time both. Remove
    the scratch copies.
 3. **Freeze and copy.** Announce a short window. Stop the test install (write freeze), make a
@@ -68,8 +67,7 @@ placeholders: `test-host`, `prod-host`, `mvd.example.test`.
    uses single sign-on (their proxies now point at the new origin; the cookie and callback
    stay the same because the host name is the same).
 5. **Clients.** Anything that called the test install over the private network (vault clients
-   of the compatibility API, feeds) gets the new address. For option B the vault clients do
-   not change.
+   of the compatibility API, feeds) gets the new address.
 6. **Monitoring.** Then the Argos cutover runs on production as written in the monitoring
    plan.
 
@@ -83,7 +81,7 @@ placeholders: `test-host`, `prod-host`, `mvd.example.test`.
 ## Rollback
 
 Rollback is the cutover in reverse, so no state from the window is lost: stop production
-(write freeze), make a consistent copy of its data directory (and, for option A, the vault
+(write freeze), make a consistent copy of its data directory (and the vault
 file) with the SQLite backup API, put it on `test-host` with the same release, start it and
 point the address back. Passkeys, tokens, grants, vault entries and incidents made in
 production come along because the whole database does; the audit log alone could not rebuild

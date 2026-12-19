@@ -2,7 +2,7 @@
 
 [English](production.md)
 
-Status: voorstel. MVD draait nu als testinstallatie op een privémachine, alleen bereikbaar
+Status: aangenomen. MVD draait nu als testinstallatie op een privémachine, alleen bereikbaar
 over het privénetwerk. Dit plan zet MVD op de productieserver en maakt het bereikbaar vanaf
 internet, zodat de diensten die van buiten bereikbaar moeten zijn kunnen verhuizen (bewaking
 die niet vanaf een thuislijn mag meten, OAuth voor MCP-clients, webhooks, later de hub).
@@ -25,13 +25,11 @@ leidend bij verschil.
 2. **Het adres blijft hetzelfde.** `mvd.example.test` gaat van het privéadres van `test-host`
    naar de publieke ingang van `prod-host`. Passkeys horen bij de hostnaam, dus elke passkey
    blijft werken; niemand hoeft opnieuw te registreren.
-3. **De kluis.** Optie A (voorstel): de kluis gaat mee, nog steeds een eigen versleuteld
+3. **De kluis gaat mee** (keuze van de beheerder, 19-12-2026). Ze blijft een eigen versleuteld
    bestand met een eigen hoofdsleutel; de sleutel komt binnen als versleutelde
-   systemd-credential en staat nooit naast de data. Optie B: de kluis blijft op `test-host`
-   als kleine losse installatie, alleen bereikbaar over het privénetwerk. B houdt geheimen
-   van een machine die aan internet hangt, maar geeft een tweede installatie, een tweede
-   inlogpad en een afhankelijkheid tussen twee machines. De beheerder kiest; tot dan verhuist
-   er niets van de kluis.
+   systemd-credential en staat nooit naast de data. Een losse kluisinstallatie op de
+   privémachine is overwogen en afgevallen: een tweede installatie, een tweede inlogpad en een
+   afhankelijkheid tussen twee machines.
 4. **Publieke en private delen.** De inlogpagina, de OAuth- en OIDC-eindpunten, `/mcp` en het
    forward-auth-eindpunt zijn publiek (die hebben clients van buiten nodig). Al het andere
    vraagt nog steeds een sessie of een token, zoals nu. De beheerkant kan daarnaast per regio
@@ -58,9 +56,9 @@ leidend bij verschil.
 1. **`prod-host` klaarzetten.** Systeemgebruiker, datamap (0700), unitbestand met afscherming,
    proxysite voor `mvd.example.test` naar de loopbackpoort, nog niet in DNS. Installeer de
    release die de testinstallatie draait, vanaf een vastgepinde commit.
-2. **Oefenen.** Kopieer de datamap van de testinstallatie (en bij optie A het kluisbestand)
+2. **Oefenen.** Kopieer de datamap van de testinstallatie (en het kluisbestand)
    onder een tijdelijke naam naar `prod-host`; start die op een andere loopbackpoort; controleer
-   met een token: `/api/core/me`, de rollen, de kluislijst (optie A), de auditketen
+   met een token: `/api/core/me`, de rollen, de kluislijst, de auditketen
    (`mvd audit verify`). Kopieer haar op dezelfde manier terug (de terugvalroute) en meet beide.
    Verwijder de tijdelijke kopieën.
 3. **Bevriezen en kopiëren.** Meld een kort venster. Stop de testinstallatie (schrijfstop),
@@ -71,8 +69,7 @@ leidend bij verschil.
    elke dienst met eenmalige aanmelding (hun proxy's wijzen nu naar de nieuwe oorsprong; cookie
    en callback blijven gelijk omdat de hostnaam gelijk blijft).
 5. **Clients.** Alles wat de testinstallatie over het privénetwerk aanriep (kluisclients van
-   de compatibiliteits-API, feeds) krijgt het nieuwe adres. Bij optie B veranderen de
-   kluisclients niet.
+   de compatibiliteits-API, feeds) krijgt het nieuwe adres.
 6. **Bewaking.** Daarna volgt de Argos-overstap op productie zoals in het bewakingsplan staat.
 
 ## Back-ups en bewaking
@@ -86,7 +83,7 @@ leidend bij verschil.
 
 Terugvallen is de overstap andersom, zodat er geen gegevens uit het venster verloren gaan:
 stop productie (schrijfstop), maak met de SQLite-back-up-API een consistente kopie van de
-datamap (en bij optie A het kluisbestand), zet die op `test-host` met dezelfde release, start
+datamap (en het kluisbestand), zet die op `test-host` met dezelfde release, start
 die en laat het adres terugwijzen. Passkeys, tokens, rechten, kluisitems en storingen die in
 productie zijn gemaakt gaan mee, omdat de hele database meegaat; het auditlog alleen kan ze
 niet herstellen. De oefening in stap 2 draait deze kopie terug ook één keer en meet de tijd.
