@@ -121,6 +121,7 @@ def routes(
                 detail=(
                     f"dns revision={body.revision} add={len(found['add'])}"
                     f" remove={len(found['remove'])} take-over={len(found['take_over'])}"
+                    f" forget={len(found['forget'])}"
                 ),
                 outcome_detail=lambda r: (
                     f"revision={r['revision']} complete={r['complete']}".lower()

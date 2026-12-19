@@ -311,7 +311,8 @@ purpose. Everything else is shown and left alone. A change is one of:
 - `add`: a new record. An exact copy that is already at the provider is taken over without a
   write (`take_over` in the preview). A record of the same name and type that MVD does not
   manage, or anything next to a `CNAME`, is refused (`dns_unmanaged_conflict`).
-- `remove`: one managed record.
+- `remove`: one managed record. When it is no longer at the provider, MVD only stops managing
+  it (`forget` in the preview), without a write.
 - `replace`: one managed record for a new one; the new one is added first, then the old one
   removed, so the name never resolves to nothing.
 
@@ -324,7 +325,8 @@ again and refuses when anything moved (`dns_plan_changed`, `dns_revision_changed
 write token of five minutes, writes, reads the zone back and records only what is really
 there. When the read-back does not show the whole change the answer is a 502
 `dns_apply_incomplete`; what did happen is recorded, so MVD never loses track of a record it
-made. Audit entries carry counts and the revision, never names or addresses.
+made. When the read-back itself fails, MVD records what the provider acknowledged; a record
+that turns out not to be there can then be removed, which only stops managing it. Audit entries carry counts and the revision, never names or addresses.
 
 MVD asks for read-only tokens of 30 minutes and renews them a minute early. The key is a
 credential file for now; once connections exist (ADR 0002) it moves to the vault. A wrong

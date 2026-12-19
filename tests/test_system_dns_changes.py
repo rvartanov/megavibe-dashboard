@@ -142,6 +142,7 @@ def test_a_private_record_is_added_read_back_and_managed(
         "added": 1,
         "removed": 0,
         "taken_over": 0,
+        "forgotten": 0,
         "public": False,
     }
     assert {"name": "app", "expire": 300, "type": "A", "content": "100.64.0.9"} in provider.zones[
@@ -267,3 +268,64 @@ def test_without_manage_nothing_is_asked(world: tuple[Core, TestClient, Provider
     reader = person(core, "reader", "system.dns.read")
     assert change(client, reader, add(PRIVATE), preview_only=True).status_code == 403
     assert not provider.tokens
+
+
+def test_a_replace_of_only_the_ttl_keeps_the_record_managed(
+    world: tuple[Core, TestClient, Provider],
+) -> None:
+    core, client, provider = world
+    auth = operator(core)
+    assert change(client, auth, add(PRIVATE)).status_code == 200
+    longer = {**PRIVATE, "ttl": 3600}
+    body = {"action": "replace", "zone": ZONE, "old": PRIVATE, "record": longer, "revision": 1}
+    answer = change(client, auth, body)
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["complete"] is True
+    managed = client.get("/api/system/dns/managed", headers=auth).json()
+    assert [r["ttl"] for r in managed["zones"][ZONE]] == [3600]
+    assert [e["expire"] for e in provider.zones[ZONE] if e["name"] == "app"] == [3600]
+
+
+def test_a_failed_read_back_keeps_what_the_provider_acknowledged(
+    world: tuple[Core, TestClient, Provider], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    core, client, provider = world
+    auth = operator(core)
+    plan = client.post("/api/system/dns/preview", json=add(PRIVATE), headers=auth).json()
+    real = dns.TransIP.records
+
+    def broken(self: dns.TransIP, zone: str) -> list[Any]:
+        if provider.writes:
+            raise StateError("dns_unavailable", "read timed out")
+        return real(self, zone)
+
+    monkeypatch.setattr(dns.TransIP, "records", broken)
+    answer = client.post(
+        "/api/system/dns/apply",
+        json={**add(PRIVATE), "plan_id": plan["plan_id"]},
+        headers=auth,
+    )
+    assert answer.status_code == 502
+    monkeypatch.setattr(dns.TransIP, "records", real)
+    managed = client.get("/api/system/dns/managed", headers=auth).json()
+    assert managed["revision"] == 1
+    assert managed["zones"][ZONE][0]["name"] == "app"
+
+
+def test_removing_a_managed_record_that_is_gone_only_forgets_it(
+    world: tuple[Core, TestClient, Provider],
+) -> None:
+    core, client, provider = world
+    auth = operator(core)
+    assert change(client, auth, add(PRIVATE)).status_code == 200
+    provider.zones[ZONE] = [e for e in provider.zones[ZONE] if e["name"] != "app"]
+    writes = len(provider.writes)
+    body = {"action": "remove", "zone": ZONE, "old": PRIVATE, "revision": 1}
+    plan = change(client, auth, body, preview_only=True).json()
+    assert plan["forget"]
+    assert not plan["remove"]
+    answer = change(client, auth, body)
+    assert answer.status_code == 200
+    assert answer.json()["forgotten"] == 1
+    assert len(provider.writes) == writes
+    assert client.get("/api/system/dns/managed", headers=auth).json()["zones"] == {}

@@ -164,12 +164,16 @@ class DnsChanges:
         adds: list[Record] = []
         removes: list[Record] = []
         adopt: list[Record] = []
+        forget: list[Record] = []
         if change.old is not None:
             if _key(change.old) not in managed:
                 raise StateError("dns_not_managed", "MVD does not manage this record")
-            if _key(change.old) not in have:
+            if _key(change.old) in have:
+                removes.append(change.old)
+            elif change.record is None:
+                forget.append(change.old)  # gone already: only stop managing it, no write
+            else:
                 raise StateError("dns_record_gone", "the record is no longer at the provider")
-            removes.append(change.old)
         if change.record is not None:
             new = change.record
             if _key(new) in managed:
@@ -197,6 +201,7 @@ class DnsChanges:
                     [_key(r) for r in adds],
                     [_key(r) for r in removes],
                     [_key(r) for r in adopt],
+                    [_key(r) for r in forget],
                     zone_digest,
                 ]
             ).encode()
@@ -207,6 +212,7 @@ class DnsChanges:
             "add": [_json(r) for r in adds],
             "remove": [_json(r) for r in removes],
             "take_over": [_json(r) for r in adopt],
+            "forget": [_json(r) for r in forget],
             "public": public,
             "plan_id": plan_id,
         }
@@ -224,33 +230,48 @@ class DnsChanges:
         adds = [record_from(r) for r in found["add"]]
         removes = [record_from(r) for r in found["remove"]]
         adopt = [record_from(r) for r in found["take_over"]]
+        forget = [record_from(r) for r in found["forget"]]
         problem: StateError | None = None
+        added: list[Record] = []  # what the provider acknowledged
+        removed: list[Record] = []
         if adds or removes:
             try:
                 token = self._provider.write_token()
                 for r in adds:  # first add, then remove: the name never goes empty
                     self._provider.add(change.zone, r, token)
+                    added.append(r)
                 for r in removes:
                     self._provider.remove(change.zone, r, token)
+                    removed.append(r)
             except StateError as exc:
                 problem = exc
-        after = {_key(r) for r in self._provider.records(change.zone)}
+        try:
+            after = {_key(r) for r in self._provider.records(change.zone)}
+            recorded_adds = [r for r in [*adds, *adopt] if _key(r) in after]
+            recorded_removes = [r for r in removes if _key(r) not in after]
+        except StateError as exc:
+            # No read-back: keep what the provider acknowledged, so MVD never loses track of
+            # a record it made. A record that is not there after all can be removed later
+            # (MVD then only stops managing it).
+            problem = problem or exc
+            recorded_adds = [*added, *adopt]
+            recorded_removes = removed
         now = utc_now()
-        recorded_adds = [r for r in [*adds, *adopt] if _key(r) in after]
-        recorded_removes = [r for r in removes if _key(r) not in after]
         with self._store.unit() as conn:
+            # Removals first: a replace that changes only the TTL keeps the same row key.
+            for r in [*recorded_removes, *forget]:
+                conn.execute(
+                    "DELETE FROM system_dns_record WHERE zone = ? AND name = ? AND type = ?"
+                    " AND content = ? AND ttl = ?",
+                    (change.zone, r.name, r.type, r.content, r.ttl),
+                )
             for r in recorded_adds:
                 conn.execute(
-                    "INSERT OR IGNORE INTO system_dns_record"
+                    "INSERT INTO system_dns_record"
                     " (zone, name, type, content, ttl, created_at, created_by)"
-                    " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    " VALUES (?, ?, ?, ?, ?, ?, ?)"
+                    " ON CONFLICT (zone, name, type, content) DO NOTHING",
                     (change.zone, r.name, r.type, r.content, r.ttl, now, actor),
-                )
-            for r in recorded_removes:
-                conn.execute(
-                    "DELETE FROM system_dns_record"
-                    " WHERE zone = ? AND name = ? AND type = ? AND content = ?",
-                    (change.zone, r.name, r.type, r.content),
                 )
             conn.execute(
                 "INSERT INTO system_dns_state (id, revision) VALUES (1, ?)"
@@ -266,5 +287,6 @@ class DnsChanges:
             "added": len(adds),
             "removed": len(removes),
             "taken_over": len(adopt),
+            "forgotten": len(forget),
             "public": found["public"],
         }
