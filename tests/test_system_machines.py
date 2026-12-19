@@ -255,6 +255,7 @@ def test_a_new_code_cuts_off_the_old_agent_and_removal_cuts_off_all(
     assert client.get(f"{BASE}/agent/desired", headers=old).status_code == 401
     assert client.get(f"{BASE}/agent/desired", headers=new).status_code == 200
     assert client.delete(f"{BASE}/machines/server-a", headers=auth).json() == {"removed": True}
+    assert "machine=server-a" in core.audit.entries()[-1].target
     assert client.get(f"{BASE}/agent/desired", headers=new).status_code == 401
     assert client.get(f"{BASE}/machines", headers=auth).json() == []
     # The name stays taken: the old principal is never handed out again.

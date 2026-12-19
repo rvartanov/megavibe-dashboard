@@ -19,7 +19,7 @@ from mvd.core.identity import Principal
 from mvd.core.web import CallerDep, perform
 from mvd.system import actions
 from mvd.system.errors import SystemProblem
-from mvd.system.machines import Machines, counts, principal_name, scope
+from mvd.system.machines import Machines, counts, machine_name, principal_name, scope
 
 MAX_REPORT_BYTES = 256 * 1024
 MAX_ITEMS = 500
@@ -131,7 +131,15 @@ def routes(api: APIRouter, core: Core, errors: Any) -> None:
             return {"removed": True}
 
         with errors():
-            return perform(core, who, actions.MACHINE_MANAGE, run, detail="remove")
+            valid = machine_name(name)  # checked before it goes into the audit entry
+            return perform(
+                core,
+                who,
+                actions.MACHINE_MANAGE,
+                run,
+                detail="remove",
+                outcome_detail=lambda _: f"machine={valid}",
+            )
 
     @api.post("/agent/enrol")
     def enrol(body: Enrol) -> dict[str, Any]:
