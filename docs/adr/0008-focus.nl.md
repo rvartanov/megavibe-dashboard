@@ -57,6 +57,6 @@ bewaakt en beheert alles op de estate, en het dashboard geeft daar het overzicht
 - De DNS-pagina blijft, alleen lezen; een DNS-wijziging is een actie van de Concierge op
   verzoek (ADR 0006).
 - De pagina met bezoekersstatistieken wordt geparkeerd.
-- RelaySynergy (spraak) blijft buiten MVD.
+- RelaySynergy hoort niet bij de kern; later (lage prioriteit) kan het de stem van MVD en de Concierge worden.
 - Monitoring, routes per machine, de machinelijst en het dienstenoverzicht blijven en groeien
   naar wat de Concierge nodig heeft om te bewaken en te handelen.

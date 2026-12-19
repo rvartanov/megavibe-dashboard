@@ -54,6 +54,6 @@ the estate, and the dashboard gives the overview of it.
 
 - The DNS page stays read only; a DNS change is a Concierge action on request (ADR 0006).
 - The visitor statistics page is parked.
-- RelaySynergy (voice) stays out of MVD.
+- RelaySynergy is not part of the core; later (low priority) it may become the voice of MVD and the Concierge.
 - Monitoring, routes per machine, the machines list and the service overview stay and grow
   toward what the Concierge needs to watch and act.
