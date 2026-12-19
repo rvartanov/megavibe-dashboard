@@ -2,6 +2,8 @@
 
 ## Unreleased / Niet uitgebracht
 
+- System page: machines (ADR 0006 step 2) with their agent's state, last report and what each machine's Caddy serves (sites, certificates, Tailscale); with `system.machine.manage` add a machine with a one-time code, make a new code or remove it.
+- Systeempagina: machines (ADR 0006 stap 2) met de staat van hun agent, laatste melding en wat de Caddy van elke machine serveert (sites, certificaten, Tailscale); met `system.machine.manage` een machine toevoegen met een eenmalige code, een nieuwe code maken of hem verwijderen.
 - System: machines with an agent (ADR 0006 step 1). A machine is made with a one-time enrolment code (risky `system.machine.manage`); `mvd-agent` trades it for a token that only polls and reports for its own machine (system migration 4); reports of what the machine's Caddy serves are kept and shown through `GET /api/system/machines`.
 - Systeem: machines met een agent (ADR 0006 stap 1). Een machine wordt gemaakt met een eenmalige aanmeldcode (risicovol `system.machine.manage`); `mvd-agent` ruilt die voor een token dat alleen ophaalt en meldt voor de eigen machine (systeemmigratie 4); meldingen van wat de Caddy van de machine serveert worden bewaard en getoond via `GET /api/system/machines`.
 - ADR 0006 (accepted): routes, DNS and certificates managed centrally in MVD and applied to each machine's own Caddy by `mvd-agent`.
