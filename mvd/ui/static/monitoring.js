@@ -83,7 +83,10 @@ function network(ctx, net, sel) {
   for (const child of net.children) {
     if (child.children.length) {
       const tiles = child.checks.length ? [tile(ctx, child, sel, ctx.t("monitoring.group.all_on", { name: child.name }))] : [];
-      tiles.push(...child.children.map((k) => tile(ctx, k, sel)));
+      // Every system below the machine gets a tile, however deep it sits.
+      const below = [];
+      walk(child.children, (k) => below.push(k));
+      tiles.push(...below.map((k) => tile(ctx, k, sel)));
       groups.push(group(ctx, child.name, child.counts, child.status, tiles));
     } else {
       if (!loose.has(child.kind)) loose.set(child.kind, []);
