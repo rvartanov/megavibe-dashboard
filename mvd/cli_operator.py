@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import errno
 import os
 import sys
 from collections.abc import Callable
@@ -318,7 +319,14 @@ def _new_private_file(path: Path | None, lang: str) -> Any:
 
     def write(secret: str) -> None:
         nonlocal written
-        os.write(fd, (secret + "\n").encode())
+        rest = memoryview((secret + "\n").encode())
+        while rest:
+            # A short write (disk full, size limit) is not an error by itself: go on until
+            # everything is written, and treat no progress as a failure.
+            done = os.write(fd, rest)
+            if done <= 0:
+                raise OSError(errno.EIO, "the secret file could not be written in full")
+            rest = rest[done:]
         os.fsync(fd)
         written = True
 

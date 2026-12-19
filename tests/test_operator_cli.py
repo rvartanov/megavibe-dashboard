@@ -210,3 +210,33 @@ def test_a_failed_write_keeps_nothing(
     # Nothing in the way of doing it again.
     assert op(data, "connect", "--role", "one", "--agent", "one", "--token-file",
               str(token_file)) == 0  # fmt: skip
+
+
+def test_short_writes_are_completed_and_no_progress_fails(
+    data: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import os
+
+    from mvd.app import build_core
+
+    real = os.write
+    monkeypatch.setattr(os, "write", lambda fd, b: real(fd, bytes(b[:3])))
+    secret_file = tmp_path / "sec"
+    assert op(data, "service", "--name", "hub", "--redirect-uri", HUB, "--secret-file",
+              str(secret_file)) == 0  # fmt: skip
+    secret = private(secret_file)
+    core = build_core(data)
+    try:
+        service = core.oidc.service("hub")
+        assert service is not None
+        assert core.oidc.authenticate_client(service.client_id, secret) is not None
+    finally:
+        core.store.close()
+
+    monkeypatch.setattr(os, "write", lambda fd, b: 0)
+    assert op(data, "role", "--name", "one", "--grant", "core.service.use@service:hub") == 0
+    token_file = tmp_path / "tok"
+    assert op(data, "connect", "--role", "one", "--agent", "one", "--token-file",
+              str(token_file)) == 1  # fmt: skip
+    assert not token_file.exists()
+    assert "undone" in capsys.readouterr().err
