@@ -1,7 +1,7 @@
 # ADR 0006: Routes, DNS and certificates managed centrally, applied by the machine agent
 
 - Status: accepted, 19-12-2026 (the maintainer agreed; built in the order below). Amended
-  19-12-2026: MVD does not change DNS records (decision 6).
+  19-12-2026: no DNS editor; the Concierge changes records on request (decision 6).
 - Builds on: [ADR 0001](0001-mvd-monorepo.md) decision 10 (mvd-agent),
   [ADR 0003](0003-roles-and-entities.md) (roles, grants, risky actions),
   the [system domain](../domains/system.md) (the rewrite of Laddy)
@@ -52,10 +52,13 @@ proxy. So the current model reaches none of the routes that matter.
    Adopting one is an explicit change: MVD adds it to the desired state, the agent writes it to
    its file, and the operator removes the hand-written copy in the same reviewed step. Until
    then MVD leaves it alone.
-6. **MVD does not change DNS records.** Amended 19-12-2026 by the maintainer: MVD manages
-   the Caddy routes of connected machines, not DNS. DNS records stay managed at the provider,
-   outside MVD. MVD may read the zones with a read-only key and show where a route's name
-   points; it never writes to the provider.
+6. **No DNS editor; the Concierge changes records on request.** Amended 19-12-2026 by the
+   maintainer: MVD manages the Caddy routes of connected machines, not DNS. The DNS page is the
+   maintainer's overview and only reads. A record changes only when someone asks the
+   Concierge, through a registered action: MVD changes only records it manages, previews the
+   change, applies it, reads it back and audits it. A record that resolves for the public is a
+   risky action (`system.dns.publish`, exact grant), so it waits for the maintainer's approval;
+   private records need `system.dns.manage`.
 7. **Certificates stay with the machine; MVD watches them.** Each local Caddy keeps getting and
    renewing its own certificates (ACME, or Tailscale for private names). The agent reports per
    host the issuer and expiry; MVD shows them per machine and monitoring raises an alert before
@@ -68,7 +71,7 @@ proxy. So the current model reaches none of the routes that matter.
    stays only for a single-machine install without a system proxy (the product case); this
    estate does not use it.
 10. **Recorded outside MVD, too.** Once a day the system domain exports the desired state per
-    machine (no secrets) to the operations repository, so a rebuild never depends on MVD
+    machine and the managed DNS records (no secrets) to the operations repository, so a rebuild never depends on MVD
     alone. MVD is the place to change; the export is the record. This replaces the rule that
     production routes are only edited in Git.
 11. **Laddy retires into this.** Laddy's routes move to the desired state of the machine it runs
@@ -98,6 +101,6 @@ proxy. So the current model reaches none of the routes that matter.
    them per machine (all "unmanaged").
 3. Managed import file: preview, apply, rollback, pause per machine; adoption of a hand-written
    site.
-4. DNS read only (no changes, see decision 6).
+4. DNS read only; then DNS changes as a Concierge action on request (decision 6).
 5. Daily export to the operations repository.
 6. Laddy migration plan and cutover; Laddy off after the window.

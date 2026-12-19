@@ -29,13 +29,14 @@ bewaakt en beheert alles op de estate, en het dashboard geeft daar het overzicht
    - Bewaking van machines en diensten, met meldingen (monitoring).
    - Caddy-routes per aangesloten machine, toegepast door de agent van die machine (ADR 0006).
    - Een overzicht van de diensten op de estate en toegang tot de machines.
-   - Een DNS-overzicht, alleen lezen: waar de namen van de estate naartoe wijzen. MVD wijzigt
-     nooit records (ADR 0006 besluit 6).
+   - Een DNS-overzicht voor de beheerder, alleen lezen: waar de namen van de estate naartoe
+     wijzen. Records wijzigen alleen als de Concierge erom gevraagd wordt (ADR 0006 besluit 6),
+     nooit vanaf een pagina.
 2. **Het dashboard toont wat de Concierge bewaakt en beheert.** Elke pagina beantwoordt "hoe
    staat de estate ervoor en waar is een besluit nodig"; het is geen tweede controlepaneel voor
    een product dat er zelf een heeft.
-3. **Overgelaten aan andere producten.** MVD beheert geen DNS (dat doet de eigen console van de
-   provider; ADR 0006 besluit 6), bouwt geen eigen webstatistieken en kopieert
+3. **Overgelaten aan andere producten.** MVD heeft geen DNS-bewerkscherm (de eigen console van
+   de provider is er een; ADR 0006 besluit 6), bouwt geen eigen webstatistieken en kopieert
    geen serverconsoles, hostingpanelen of andere beheerdashboards. Waar zo'n product bestaat,
    linkt MVD ernaar of laat het de Concierge het gebruiken via een koppeling (ADR 0002), met een
    actie in het register en de gewone rechtencontrole.
@@ -45,7 +46,8 @@ bewaakt en beheert alles op de estate, en het dashboard geeft daar het overzicht
 
 ## Gevolgen
 
-- De DNS-pagina blijft, alleen lezen; DNS-wijzigingen blijven eruit (ADR 0006).
+- De DNS-pagina blijft, alleen lezen; een DNS-wijziging is een actie van de Concierge op
+  verzoek (ADR 0006).
 - De pagina met bezoekersstatistieken wordt geparkeerd.
 - Monitoring, routes per machine, de machinelijst en het dienstenoverzicht blijven en groeien
   naar wat de Concierge nodig heeft om te bewaken en te handelen.

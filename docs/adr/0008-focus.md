@@ -29,13 +29,13 @@ the estate, and the dashboard gives the overview of it.
    - Watching machines and services, with alerts (monitoring).
    - Caddy routes per connected machine, applied by the machine's agent (ADR 0006).
    - An overview of the services on the estate and access to its machines.
-   - An overview of DNS, read only: where the estate's names point. MVD never changes records
-     (ADR 0006 decision 6).
+   - An overview of DNS for the maintainer, read only: where the estate's names point. Records
+     change only when the Concierge is asked to (ADR 0006 decision 6), never from a page.
 2. **The dashboard shows what the Concierge watches and manages.** Every page answers "what is
    the state of the estate and what needs a decision"; it is not a second control panel for a
    product that has its own.
-3. **Left to other products.** MVD does not manage DNS (the provider's own console does
-   that; ADR 0006 decision 6), does not build its own web analytics, and does not
+3. **Left to other products.** MVD has no DNS editor (the provider's own console is
+   one; ADR 0006 decision 6), does not build its own web analytics, and does not
    copy server consoles, hosting panels or other admin dashboards. Where such a product exists,
    MVD links to it or lets the Concierge use it through a connection (ADR 0002), with an
    action in the registry and the normal permission check.
@@ -45,7 +45,7 @@ the estate, and the dashboard gives the overview of it.
 
 ## Consequences
 
-- The DNS page stays read only; DNS changes stay out (ADR 0006).
+- The DNS page stays read only; a DNS change is a Concierge action on request (ADR 0006).
 - The visitor statistics page is parked.
 - Monitoring, routes per machine, the machines list and the service overview stay and grow
   toward what the Concierge needs to watch and act.
