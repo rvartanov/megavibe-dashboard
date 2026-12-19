@@ -130,6 +130,22 @@ def test_enrolment_trades_the_code_once_for_a_scoped_token(world: tuple[Core, Te
     assert core.audit.entries()[-1].action == "system.machine.enrol"
 
 
+def test_the_agent_token_stays_restricted_when_the_principal_gains_rights(
+    world: tuple[Core, TestClient],
+) -> None:
+    core, client = world
+    auth = admin(core)
+    enrolled(core, client)
+    agent = core.identities.by_name("machine.server-a")
+    assert agent is not None
+    core.permissions.grant(agent, by=agent, bootstrap=True, role="system-viewer")
+    code = client.post(f"{BASE}/machines/server-a/code", headers=auth).json()["code"]
+    token = bearer(enrol(client, "server-a", code).json()["token"])
+    assert client.get(f"{BASE}/machines", headers=token).status_code == 403
+    assert client.get(f"{BASE}/routes", headers=token).status_code == 403
+    assert client.get(f"{BASE}/agent/desired", headers=token).status_code == 200
+
+
 def test_an_expired_code_does_not_enrol(world: tuple[Core, TestClient]) -> None:
     core, client = world
     code = client.post(f"{BASE}/machines", json={"name": "server-a"}, headers=admin(core)).json()[

@@ -284,7 +284,7 @@ machines, enrolment and reports; managed routes per machine follow.
 - **Enrolling.** The agent sends the machine name and the code to `POST /agent/enrol` and gets
   a token for the machine's own principal `machine.<name>` (an agent), valid 365 days. That
   principal holds `system.agent.poll` and `system.agent.report`, scoped to `machine:<name>`,
-  and nothing else. A wrong, used or expired code and an unknown machine all get the same
+  and nothing else; the token itself is restricted to those two actions on that machine. A wrong, used or expired code and an unknown machine all get the same
   401. Enrolling with a new code revokes the agent's earlier tokens.
 - **Polling and reporting.** `GET /agent/desired` is the agent's sign of life (it answers
   revision 0 and no routes until managed routes exist). `POST /agent/report` keeps what the

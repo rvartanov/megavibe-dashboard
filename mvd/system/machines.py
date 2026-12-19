@@ -24,7 +24,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from mvd.core.context import Core
-from mvd.core.identity import IdentityError, Kind, Principal
+from mvd.core.identity import IdentityError, Kind, Principal, Restriction
 from mvd.core.storage import utc_now
 from mvd.system.actions import AGENT_POLL, AGENT_REPORT
 from mvd.system.errors import RouteError, StateError
@@ -208,8 +208,13 @@ class Machines:
                 principal_id = self._principal(name, str(row[3]))
             else:
                 revoked = self._cut_off(str(principal_id))
+            # The token is restricted to the two agent actions on this machine, whatever
+            # else the principal may have been given since.
             _, token = self._core.identities.issue_token(
-                str(principal_id), f"agent {name}", days=AGENT_TOKEN_DAYS
+                str(principal_id),
+                f"agent {name}",
+                days=AGENT_TOKEN_DAYS,
+                restriction=Restriction((AGENT_POLL, AGENT_REPORT), scope(name)),
             )
             now = utc_now()
             conn.execute(
