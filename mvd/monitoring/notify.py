@@ -7,13 +7,16 @@ the registry or kept in code: the password comes from a file (a systemd credenti
 
 Settings (file key, or environment variable ``MVD_MONITORING_<NAME>``):
 
-- ``smtp_host`` (``SMTP_HOST``), ``smtp_port`` (``SMTP_PORT``, default 465), ``smtp_user``
+- ``smtp_host`` (``SMTP_HOST``), ``smtp_port`` (``SMTP_PORT``), ``smtp_user``
   (``SMTP_USER``), ``sender`` (``MAIL_SENDER``), ``recipient`` (``MAIL_RECIPIENT``)
+- ``smtp_security`` (``SMTP_SECURITY``): ``tls`` (TLS from the first byte, default port 465;
+  the default) or ``starttls`` (STARTTLS on a plain connection, default port 587). Both check
+  the server certificate; there is no unencrypted mode.
 - ``password_file`` (``SMTP_PASSWORD_FILE``)
 - ``status_page`` (``STATUS_URL``, optional link in the mail)
 - ``language`` (``MAIL_LANGUAGE``, ``nl`` or ``en``; default ``nl``)
 
-Without ``smtp_host`` no mail is sent. Transport is plain SMTP over TLS. The HTML uses inline
+Without ``smtp_host`` no mail is sent. The HTML uses inline
 styles because mail programs ignore stylesheets and design-system variables; the values are
 the design-system tokens of the light and dark theme.
 """
@@ -57,6 +60,9 @@ class NotifyError(RuntimeError):
     pass
 
 
+DEFAULT_PORTS = {"tls": 465, "starttls": 587}
+
+
 @dataclass(frozen=True)
 class MailConfig:
     host: str
@@ -67,6 +73,7 @@ class MailConfig:
     password_file: Path
     status_page: str | None = None
     language: str = DEFAULT_LANGUAGE
+    security: str = "tls"
 
 
 def config_from_environment(environ: Mapping[str, str] | None = None) -> MailConfig | None:
@@ -83,6 +90,7 @@ def config_from_environment(environ: Mapping[str, str] | None = None) -> MailCon
     names = {
         "smtp_host": "SMTP_HOST",
         "smtp_port": "SMTP_PORT",
+        "smtp_security": "SMTP_SECURITY",
         "smtp_user": "SMTP_USER",
         "sender": "MAIL_SENDER",
         "recipient": "MAIL_RECIPIENT",
@@ -108,15 +116,19 @@ def config_from_table(table: Mapping[str, Any], env: Mapping[str, str]) -> MailC
         language = str(table.get("language") or DEFAULT_LANGUAGE)
         if language not in i18n.LANGUAGES:
             raise ValueError(language)
+        security = str(table.get("smtp_security") or "tls")
+        if security not in DEFAULT_PORTS:
+            raise ValueError(security)
         return MailConfig(
             host=str(table["smtp_host"]),
-            port=int(table.get("smtp_port", 465)),
+            port=int(table.get("smtp_port") or DEFAULT_PORTS[security]),
             user=str(table["smtp_user"]),
             sender=str(table["sender"]),
             recipient=str(table["recipient"]),
             password_file=Path(password),
             status_page=str(table["status_page"]) if table.get("status_page") else None,
             language=language,
+            security=security,
         )
     except (KeyError, TypeError, ValueError) as exc:
         raise NotifyError(f"mail settings are incomplete or invalid: {exc!r}") from exc
@@ -296,8 +308,14 @@ def send(mail: Mail, cfg: MailConfig) -> None:
     try:
         password = cfg.password_file.read_text().strip()
         context = ssl.create_default_context()
-        with smtplib.SMTP_SSL(cfg.host, cfg.port, context=context, timeout=30) as smtp:
-            smtp.login(cfg.user, password)
-            smtp.send_message(msg)
+        if cfg.security == "starttls":
+            with smtplib.SMTP(cfg.host, cfg.port, timeout=30) as smtp:
+                smtp.starttls(context=context)
+                smtp.login(cfg.user, password)
+                smtp.send_message(msg)
+        else:
+            with smtplib.SMTP_SSL(cfg.host, cfg.port, context=context, timeout=30) as smtp:
+                smtp.login(cfg.user, password)
+                smtp.send_message(msg)
     except (OSError, smtplib.SMTPException) as exc:
         raise NotifyError(f"sending failed: {type(exc).__name__}") from exc

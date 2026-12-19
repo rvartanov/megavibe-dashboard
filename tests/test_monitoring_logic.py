@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import smtplib
+import ssl
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from email.message import EmailMessage
@@ -435,17 +436,23 @@ def test_incomplete_mail_settings_are_an_error(tmp_path: Path) -> None:
 
 class FakeSMTP:
     sent: ClassVar[list[EmailMessage]] = []
+    upgraded: ClassVar[list[Any]] = []
+    ports: ClassVar[list[int]] = []
     fail: ClassVar[bool] = False
 
     def __init__(self, host: str, port: int, **kwargs: Any) -> None:
         if FakeSMTP.fail:
             raise OSError("refused")
+        FakeSMTP.ports.append(port)
 
     def __enter__(self) -> FakeSMTP:
         return self
 
     def __exit__(self, *args: object) -> None:
         pass
+
+    def starttls(self, context: Any) -> None:
+        FakeSMTP.upgraded.append(context)
 
     def login(self, user: str, password: str) -> None:
         assert password == "pw"
@@ -471,6 +478,31 @@ def test_send_over_a_fake_smtp_server(tmp_path: Path, monkeypatch: pytest.Monkey
             notify.send(mail, config)
     finally:
         FakeSMTP.fail = False
+
+
+def test_starttls_upgrades_a_plain_connection_before_signing_in(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "pw").write_text("pw\n")
+    config = notify.config_from_environment(
+        mail_env(tmp_path, MVD_MONITORING_SMTP_SECURITY="starttls")
+    )
+    assert config is not None
+    assert (config.security, config.port) == ("starttls", 587)
+    mail = notify.build([outcome(Status.FAILED, [Event.OPENED])], REGISTRY, T0, P, language="en")
+    assert mail is not None
+    monkeypatch.setattr(smtplib, "SMTP", FakeSMTP)
+    monkeypatch.setattr(smtplib, "SMTP_SSL", None)  # must not be used
+    before = len(FakeSMTP.upgraded)
+    notify.send(mail, config)
+    assert len(FakeSMTP.upgraded) == before + 1
+    assert isinstance(FakeSMTP.upgraded[-1], ssl.SSLContext)
+    assert FakeSMTP.ports[-1] == 587
+
+
+def test_an_unknown_smtp_security_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(notify.NotifyError, match="invalid"):
+        notify.config_from_environment(mail_env(tmp_path, MVD_MONITORING_SMTP_SECURITY="none"))
 
 
 # -- review fixes ---------------------------------------------------------------------------
