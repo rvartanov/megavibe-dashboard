@@ -1,8 +1,10 @@
-// The System page: routes (with a Save, Preview, Apply flow), domains and certificates.
+// The System page: routes (with a Save, Preview, Apply flow), domains, certificates, machines
+// and DNS at the provider (dns.js).
 // Plain ES module, no build step. Every text goes through ctx.t, every interpolation through esc().
 import { esc } from "/static/ds/js/nav.js";
 import { formatDay } from "/static/ds/js/i18n.js";
 import { MACHINE_ICONS, renderMachines } from "/static/machines.js";
+import { READ_DNS, renderDns } from "/static/dns.js";
 
 const ACTION = {
   preview: "system.route.preview",
@@ -172,7 +174,7 @@ const readDraft = () => {
 async function load(ctx, message = "") {
   const me = await ctx.json("/api/core/me");
   const has = (action) => me.actions.includes(action);
-  if (!has(ACTION.readRoutes)) return loadMachinesOnly(ctx, has);
+  if (!has(ACTION.readRoutes)) return loadWithoutRoutes(ctx, has);
   const [status, routes] = await Promise.all([ctx.json("/api/system/status"), ctx.json("/api/system/routes")]);
   const configured = status.configured;
   const can = {
@@ -208,7 +210,8 @@ async function load(ctx, message = "") {
       ${can.manageDomains ? domainForm(ctx) : ""}` : ""}
     ${has(ACTION.readCertificates) ? `<h2>${esc(t("system.certificates.title"))}</h2>
       ${certificates.length ? `<ul class="mvd-routes">${certificates.map((c) => certificateRow(ctx, c)).join("")}</ul>` : `<p>${esc(t("system.certificates.none"))}</p>`}` : ""}
-    ${has(ACTION.readMachines) ? `<section id="system-machines"></section>` : ""}`;
+    ${has(ACTION.readMachines) ? `<section id="system-machines"></section>` : ""}
+    ${has(READ_DNS) ? `<section id="system-dns"></section>` : ""}`;
   const page = { ctx, can, revision: routes.revision, routes: routes.routes };
   if (can.edit) bindEditor(page);
   ctx.main.querySelector("#system-rollback")?.addEventListener("click", () => review(page, { action: "rollback" }, "/api/system/routes/rollback"));
@@ -225,14 +228,19 @@ async function load(ctx, message = "") {
   bindDomains(page);
   const machines = ctx.main.querySelector("#system-machines");
   if (machines) await renderMachines(ctx, machines, has);
+  const dns = ctx.main.querySelector("#system-dns");
+  if (dns) await renderDns(ctx, dns);
 }
 
-async function loadMachinesOnly(ctx, has) {
+async function loadWithoutRoutes(ctx, has) {
   await Promise.all(MACHINE_ICONS.map(ctx.loadIcon));
   ctx.main.innerHTML = `<h1>${esc(ctx.t("domain.system"))}</h1><p>${esc(ctx.t("system.intro"))}</p>
-    ${has(ACTION.readMachines) ? `<section id="system-machines"></section>` : ""}`;
+    ${has(ACTION.readMachines) ? `<section id="system-machines"></section>` : ""}
+    ${has(READ_DNS) ? `<section id="system-dns"></section>` : ""}`;
   const machines = ctx.main.querySelector("#system-machines");
   if (machines) await renderMachines(ctx, machines, has);
+  const dns = ctx.main.querySelector("#system-dns");
+  if (dns) await renderDns(ctx, dns);
 }
 
 // -- the route form -------------------------------------------------------------------------

@@ -287,6 +287,10 @@ each `public` or `private`: an `A` or `AAAA` record that points into a private r
 anything else `public`. Answers are kept one minute. A provider that cannot be reached is a 502
 `dns_unavailable`; without a provider the answer is `{"configured": false, "zones": []}`.
 
+The System page shows the same under "DNS": one block per zone with its records, each with a
+shape and a name for public or private, the time it was read and a button to read again
+(`?fresh=true`). It needs `system.dns.read`; nothing on it changes DNS.
+
 The first provider is TransIP (REST API v6). Settings:
 
 | Setting | Meaning |
