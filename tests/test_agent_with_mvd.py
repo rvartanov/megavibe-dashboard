@@ -106,3 +106,42 @@ def test_enrol_then_report_once(
         (stored,) = conn.execute("SELECT report FROM system_machine").fetchone()
     assert "app.example.test" in stored
     assert "Example CA" in stored
+
+
+def test_the_agent_applies_the_routes_and_mvd_records_it(
+    world: tuple[Core, TestClient], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    core, client = world
+    token_file = tmp_path / "agent-token"
+    monkeypatch.setattr("sys.stdin", io.StringIO(code_for(core, client) + "\n"))
+    url = "https://mvd.example.test"
+    cli.main(["enrol", "--url", url, "--machine", "server-a", "--token-file", str(token_file)])
+    who = core.identities.add("operator", Kind.PERSON)
+    core.permissions.grant(who, by=who, bootstrap=True, role="system-operator")
+    auth = {"Authorization": f"Bearer {core.identities.issue_token(who.id, 't')[1]}"}
+    change = {
+        "action": "save_route",
+        "route": {"domain": "app.example.test", "port": 8080, "access": "local_https"},
+        "revision": 0,
+    }
+    base = "/api/system/machines/server-a/routes"
+    plan = client.post(f"{base}/preview", json=change, headers=auth).json()
+    assert (
+        client.post(
+            f"{base}/apply", json={**change, "plan_id": plan["plan_id"]}, headers=auth
+        ).status_code
+        == 200
+    )
+    caddy = tmp_path / "caddy"
+    caddy.write_text("#!/bin/sh\nexit 0\n")
+    caddy.chmod(0o755)
+    managed = tmp_path / "mvd.d" / "mvd.caddy"
+    managed.parent.mkdir()
+    args = ["report", "--url", url, "--token-file", str(token_file), "--once"]
+    args += ["--caddy", str(caddy), "--managed-file", str(managed)]
+    args += ["--caddyfile", str(tmp_path / "Caddyfile")]
+    assert cli.main(args) == 0
+    assert managed.read_text() == plan["file"]
+    shown = client.get(base, headers=auth).json()
+    assert shown["applied_revision"] == 1
+    assert shown["paused"] is False

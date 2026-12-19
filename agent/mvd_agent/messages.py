@@ -27,6 +27,10 @@ TEXTS: dict[str, dict[str, str]] = {
         "cli.tailscale.help": "the tailscale program",
         "cli.interval.help": "seconds between reports",
         "cli.once.help": "report once and stop",
+        "cli.managed_file.help": "apply MVD's routes to this file, which the Caddyfile imports",
+        "cli.caddyfile.help": "the Caddyfile to validate and reload after an apply",
+        "cli.apply.done": "applied revision {revision}",
+        "cli.apply.failed": "revision {revision} not applied ({code}); the previous file is back",
         "error.url_scheme": "the MVD address must use https",
         "error.url_parts": "the MVD address takes no user, query or fragment",
         "error.token_exists": "the token file exists already; remove it to enrol again",
@@ -51,6 +55,14 @@ TEXTS: dict[str, dict[str, str]] = {
         "cli.tailscale.help": "het tailscale-programma",
         "cli.interval.help": "seconden tussen meldingen",
         "cli.once.help": "meld één keer en stop",
+        "cli.managed_file.help": (
+            "pas de routes van MVD toe op dit bestand, dat de Caddyfile importeert"
+        ),
+        "cli.caddyfile.help": "de Caddyfile om na het toepassen te controleren en te herladen",
+        "cli.apply.done": "revisie {revision} toegepast",
+        "cli.apply.failed": (
+            "revisie {revision} niet toegepast ({code}); het vorige bestand staat terug"
+        ),
         "error.url_scheme": "het adres van MVD moet https gebruiken",
         "error.url_parts": "het adres van MVD heeft geen gebruiker, query of fragment",
         "error.token_exists": "het tokenbestand bestaat al; verwijder het om opnieuw aan te melden",
