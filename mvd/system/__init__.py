@@ -12,8 +12,10 @@ from fastapi import APIRouter
 
 from mvd.core.context import Core
 from mvd.core.domain import Domain, Health, NavItem, Status
+from mvd.core.tools import Tool
 from mvd.system import web
 from mvd.system.actions import ACTIONS, DNS_READ, MACHINE_READ, ROLES, ROUTE_READ
+from mvd.system.dns import SharedDns
 from mvd.system.errors import RouteError, RuntimeFailure, StateError, SystemProblem
 from mvd.system.runtime import CaddyRuntime
 from mvd.system.service import (
@@ -71,9 +73,14 @@ def domain(settings: Settings | None = None) -> Domain:
 
     # One service per core: its certificate cache is what keeps /health cheap.
     shared = SharedService(settings)
+    # One DNS reader per core, shared by the page and the Concierge's tools.
+    dns = SharedDns()
 
     def router(core: Core) -> APIRouter:
-        return web.router(core, settings, shared)
+        return web.router(core, settings, shared, dns)
+
+    def tools(core: Core) -> list[Tool]:
+        return web.tools(core, dns)
 
     def health(core: Core) -> Health:
         try:
@@ -99,6 +106,7 @@ def domain(settings: Settings | None = None) -> Domain:
             ),
         ),
         router=router,
+        tools=tools,
         health=health,
         order=60,
     )
