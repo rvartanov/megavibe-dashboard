@@ -13,9 +13,10 @@ from mvd.core.context import Core
 from mvd.core.identity import Principal
 from mvd.core.paths import InsecurePathError
 from mvd.core.permissions import Mode, strictest
+from mvd.core.tools import Tool
 from mvd.core.web import CallerDep, perform, require
-from mvd.system import actions, web_machines
-from mvd.system.dns import Dns
+from mvd.system import actions, web_dns, web_machines
+from mvd.system.dns import SharedDns
 from mvd.system.errors import RouteError, RuntimeFailure, StateError, SystemProblem
 from mvd.system.model import Change
 from mvd.system.service import Applied, Hooks, Plan, Service, Settings, SharedService, route_effects
@@ -32,6 +33,9 @@ STATUS = {
     "machine_unknown": 404,
     "dns_unavailable": 502,
     "dns_settings_invalid": 503,
+    "dns_unknown_zone": 404,
+    "dns_apply_incomplete": 502,
+    "dns_not_configured": 409,
 }
 
 
@@ -113,7 +117,7 @@ def router(
     core: Core,
     settings: Settings | None = None,
     shared: SharedService | None = None,
-    dns_reader: Dns | None = None,
+    dns: SharedDns | None = None,
 ) -> APIRouter:
     api = APIRouter()
     held = shared or SharedService(settings)
@@ -307,13 +311,11 @@ def router(
         with _errors():
             return perform(core, who, actions.CERTIFICATE_READ, service().certificates)
 
-    reader = dns_reader if dns_reader is not None else Dns.from_env()
-
-    @api.get("/dns")
-    def read_dns(who: CallerDep, fresh: bool = False) -> dict[str, Any]:
-        """Every record of the zones at the provider, each marked public or private."""
-        with _errors():
-            return perform(core, who, actions.DNS_READ, lambda: reader.read(fresh=fresh))
-
+    web_dns.routes(api, core, _errors, dns or SharedDns())
     web_machines.routes(api, core, _errors)
     return api
+
+
+def tools(core: Core, dns: SharedDns) -> list[Tool]:
+    """The domain's MCP tools: DNS changes for the Concierge (ADR 0006 decision 6)."""
+    return web_dns.tools(core, _errors, dns)

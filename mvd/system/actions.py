@@ -1,10 +1,11 @@
 """The actions of the system domain and the role templates over them.
 
-``system.route.publish`` is a ``risky`` action: any change that makes a route public
-(access ``funnel`` or ``public``), through apply or through rollback. ``system.intent.abandon``
-is another: it gives up an unfinished change without undoing it. ``system.machine.manage``
-makes a machine and its enrolment code, which becomes an agent token. Core grants a risky action
-only by its exact name, so no role template, no ``system.*`` and no ``*`` ever hands it out.
+``system.route.publish`` is a ``risky`` action: any change that makes a route public (access
+``funnel`` or ``public``), through apply or through rollback. ``system.dns.publish`` is its DNS
+twin: any DNS change that touches a record resolving for the public. ``system.intent.abandon``
+is another: it gives up an unfinished change without undoing it. ``system.machine.manage`` makes
+a machine and its enrolment code, which becomes an agent token. Core grants a risky action only
+by its exact name, so no role template, no ``system.*`` and no ``*`` ever hands it out.
 Everything else stays inside the machine or the tailnet.
 """
 
@@ -27,6 +28,8 @@ MACHINE_READ = "system.machine.read"
 MACHINE_MANAGE = "system.machine.manage"
 AGENT_POLL = "system.agent.poll"
 DNS_READ = "system.dns.read"
+DNS_MANAGE = "system.dns.manage"
+DNS_PUBLISH = "system.dns.publish"
 AGENT_REPORT = "system.agent.report"
 
 ACTIONS = (
@@ -48,8 +51,11 @@ ACTIONS = (
     Action(MACHINE_MANAGE, Risk.RISKY, "action.system.machine.manage", proposable=False),
     Action(AGENT_POLL, Risk.READ, "action.system.agent.poll", proposable=False),
     Action(AGENT_REPORT, Risk.WRITE, "action.system.agent.report", proposable=False),
-    # DNS at the provider (ADR 0006 decision 6); changes come in a later step.
+    # DNS at the provider (ADR 0006 decision 6). A change that touches a record resolving
+    # for the public is recorded under publish (exact grant) and needs manage too.
     Action(DNS_READ, Risk.READ, "action.system.dns.read"),
+    Action(DNS_MANAGE, Risk.WRITE, "action.system.dns.manage", proposable=False),
+    Action(DNS_PUBLISH, Risk.RISKY, "action.system.dns.publish", proposable=False),
 )
 
 READ_ACTIONS = (ROUTE_READ, DOMAIN_READ, CERTIFICATE_READ, MACHINE_READ, DNS_READ)
@@ -59,6 +65,14 @@ ROLES = (
     RoleTemplate(
         "system-operator",
         "role.system_operator",
-        (*READ_ACTIONS, ROUTE_PREVIEW, ROUTE_APPLY, ROUTE_ROLLBACK, ROUTE_RECHECK, DOMAIN_MANAGE),
+        (
+            *READ_ACTIONS,
+            ROUTE_PREVIEW,
+            ROUTE_APPLY,
+            ROUTE_ROLLBACK,
+            ROUTE_RECHECK,
+            DOMAIN_MANAGE,
+            DNS_MANAGE,
+        ),
     ),
 )
