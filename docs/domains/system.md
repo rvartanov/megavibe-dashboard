@@ -230,6 +230,7 @@ audited. A change that makes a route public needs `--confirm-public` and is audi
 | `system.machine.manage` | **risky** | Add or remove a machine and hand out its enrolment code. Exact grant only. |
 | `system.agent.poll` | read | The agent of one machine asks for its changes. Granted only scoped to `machine:<name>`. |
 | `system.agent.report` | write | The agent of one machine reports what it serves. Granted only scoped to `machine:<name>`. |
+| `system.dns.read` | read | Every DNS record of the zones at the provider, each marked public or private. |
 
 Role templates: `system-viewer` (the read actions that show state) and `system-operator`
 (viewer, preview, apply, rollback, recheck and domain management). Neither holds `system.route.publish` or `system.intent.abandon`.
@@ -266,6 +267,7 @@ A problem is `{"detail": {"code", "message", "reason"}}`; the interface translat
 | `POST /machines/{name}/routes/preview` `{action, route, route_id, revision}` | `system.route.preview` |
 | `POST /machines/{name}/routes/apply` (+ `plan_id`, `acknowledge_public`) | `system.route.apply`, or `system.route.rollback`; plus `system.route.publish` for a public change |
 | `POST /machines/{name}/routes/resume` | `system.route.apply` |
+| `GET /dns` (`?fresh=true` skips the one-minute cache) | `system.dns.read` |
 
 `revision` is the revision of the routes the change was made from; a different one is a 409
 (`stale`). Route ids are derived from the revision and the route, so a reviewed new route is
@@ -275,6 +277,27 @@ The page `#/system` shows the same: the routes with an icon per access type, a f
 (save, review, apply; public access types are greyed with their reason when you may not use
 them; a public change needs a confirmation checkbox), going back with a preview, the domains
 and the certificates.
+
+## DNS at the provider
+
+MVD reads DNS from the provider itself (ADR 0006 decision 6); this step only reads. `GET
+/api/system/dns` gives every zone with its records (`name`, `type`, `content`, `ttl`) and marks
+each `public` or `private`: an `A` or `AAAA` record that points into a private range (RFC 1918,
+`100.64.0.0/10` as used by Tailscale, unique local IPv6, loopback, link local) is `private`,
+anything else `public`. Answers are kept one minute. A provider that cannot be reached is a 502
+`dns_unavailable`; without a provider the answer is `{"configured": false, "zones": []}`.
+
+The first provider is TransIP (REST API v6). Settings:
+
+| Setting | Meaning |
+|---|---|
+| `MVD_DNS_TRANSIP_LOGIN` | The account name; without it DNS is not configured. |
+| `MVD_DNS_TRANSIP_KEY_FILE` | The account's private key (PEM, RSA). Default: the systemd credential `dns-transip-key`. It must be a private regular file (no group or other access). |
+| `MVD_DNS_ZONES` | Optional, comma separated: the zones to read. Default: every domain on the account, at most 100; `zones_left_out` in the answer counts the domains past that limit. |
+
+MVD asks for read-only tokens of 30 minutes and renews them a minute early. The key is a
+credential file for now; once connections exist (ADR 0002) it moves to the vault. A wrong
+setting never stops MVD from starting: the DNS page reports `dns_settings_invalid`.
 
 ## Machines and their agents
 

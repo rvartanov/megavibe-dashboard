@@ -26,6 +26,7 @@ CERTIFICATE_READ = "system.certificate.read"
 MACHINE_READ = "system.machine.read"
 MACHINE_MANAGE = "system.machine.manage"
 AGENT_POLL = "system.agent.poll"
+DNS_READ = "system.dns.read"
 AGENT_REPORT = "system.agent.report"
 
 ACTIONS = (
@@ -47,9 +48,11 @@ ACTIONS = (
     Action(MACHINE_MANAGE, Risk.RISKY, "action.system.machine.manage", proposable=False),
     Action(AGENT_POLL, Risk.READ, "action.system.agent.poll", proposable=False),
     Action(AGENT_REPORT, Risk.WRITE, "action.system.agent.report", proposable=False),
+    # DNS at the provider (ADR 0006 decision 6); changes come in a later step.
+    Action(DNS_READ, Risk.READ, "action.system.dns.read"),
 )
 
-READ_ACTIONS = (ROUTE_READ, DOMAIN_READ, CERTIFICATE_READ, MACHINE_READ)
+READ_ACTIONS = (ROUTE_READ, DOMAIN_READ, CERTIFICATE_READ, MACHINE_READ, DNS_READ)
 
 ROLES = (
     RoleTemplate("system-viewer", "role.system_viewer", READ_ACTIONS),
