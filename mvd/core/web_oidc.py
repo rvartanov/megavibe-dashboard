@@ -61,6 +61,7 @@ DISCOVERY = "/.well-known/openid-configuration"
 AUTHORIZE = "/oidc/authorize"
 RESUME = "/oidc/resume"
 TOKEN = "/oidc/token"  # noqa: S105 (a path, not a secret)
+INTROSPECT = "/oidc/introspect"
 JWKS = "/oidc/jwks"
 USERINFO = "/oidc/userinfo"
 SIGN_IN_PAGE = "/#/oidc?request="
@@ -127,6 +128,7 @@ def public_router(core: Core) -> APIRouter:
                 "issuer": issuer,
                 "authorization_endpoint": issuer + AUTHORIZE,
                 "token_endpoint": issuer + TOKEN,
+                "introspection_endpoint": issuer + INTROSPECT,
                 "jwks_uri": issuer + JWKS,
                 "userinfo_endpoint": issuer + USERINFO,
                 "response_types_supported": ["code"],
@@ -291,6 +293,31 @@ def public_router(core: Core) -> APIRouter:
             extra = {"WWW-Authenticate": 'Basic realm="mvd"'} if by_basic else None
             return _error(exc, extra if exc.status == 401 else None)
         return JSONResponse(answer, headers={**NO_STORE, **CORS})
+
+    @api.post(INTROSPECT)
+    async def introspect(request: Request) -> JSONResponse:
+        """RFC 7662 for agent tokens; only a confidential registered service may ask, and
+        only about tokens made for itself."""
+        issuer = _need_issuer(core, request)
+        try:
+            refuse_if_throttled(request)
+        except HTTPException:
+            return _error(OAuthError("slow_down", "too many failed attempts; wait a while", 429))
+        by_basic = False
+        try:
+            form = await _form(request)
+            client_id, secret, by_basic = _client_auth(request, form)
+            if secret is None:
+                raise OAuthError("invalid_client", "client authentication failed", 401)
+            service = core.oidc.authenticate_client(client_id, secret)
+        except OAuthError as exc:
+            if exc.error == "invalid_client":
+                guards_of(request).failures.add(client_key(request))
+                audit_failed_auth(request, "oidc-introspect")
+            extra = {"WWW-Authenticate": 'Basic realm="mvd"'} if by_basic else None
+            return _error(exc, extra if exc.status == 401 else None)
+        answer = agent_tokens.introspect(core, service, form.get("token", ""), issuer=issuer)
+        return JSONResponse(answer, headers=NO_STORE)
 
     async def userinfo(request: Request) -> JSONResponse:
         _need_issuer(core, request)

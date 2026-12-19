@@ -21,7 +21,10 @@ the principal may do ``core.service.use`` on it, through :meth:`Core.perform`, w
 writes the audit entry. A narrowed token stays narrowed: it needs ``core.service.use`` on
 that audience in its restriction. Ending the assignment, disabling the role or the entity, or
 removing the grant stops new tokens at once; issued ones run out within
-:data:`TOKEN_SECONDS`. Nothing is stored: a token is checked by its signature.
+:data:`TOKEN_SECONDS`. A service checks a token by its signature; for a risky step it asks
+MVD (introspection, RFC 7662, decision 4), which checks all of the above again, live. For
+that MVD keeps, per token until it expires, its ``jti``, audience and which credential it
+was issued for; never the token itself.
 
 Pairwise ids at a service use the service's own salt (the one its people's subjects use).
 Roles have no salt row; their ids use a key derived from the signing keys' wrapping key, so
@@ -30,24 +33,32 @@ they stay stable while that file does.
 
 from __future__ import annotations
 
+import base64
+import binascii
 import hashlib
 import hmac
+import json
 import secrets
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
+
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from mvd.core.approvals import ApprovalRequired
 from mvd.core.context import Core, Forbidden
 from mvd.core.identity import Kind, Principal
 from mvd.core.oauth import MAX_TOKEN_LENGTH, OAuthError
-from mvd.core.oidc import USE_ACTION, b64u, service_scope, sign_jwt
+from mvd.core.oidc import USE_ACTION, Service, b64u, service_scope, sign_jwt
 from mvd.core.permissions import scope_segment
 from mvd.core.proposals import ProposalFiled
+from mvd.core.storage import utc_now
 
 GRANT = "urn:ietf:params:oauth:grant-type:token-exchange"
 ACCESS_TOKEN_TYPE = "urn:ietf:params:oauth:token-type:access_token"  # noqa: S105 (a URN)
 TOKEN_SECONDS = 5 * 60
 MAX_AUDIENCE_LENGTH = 200
+MAX_JWT_LENGTH = 4096
 
 
 def role_scope(name: str) -> str:
@@ -58,20 +69,33 @@ def _pairwise(salt: bytes, value: str) -> str:
     return b64u(hmac.new(salt, value.encode("utf-8"), hashlib.sha256).digest())
 
 
-def _principal(core: Core, token: str, issuer: str) -> Principal:
-    """The agent a credential belongs to: an MVD token, or an OAuth access token of the
-    MCP server at this issuer (ADR 0003 decision 9)."""
+def _principal(core: Core, token: str, issuer: str) -> tuple[str, Principal]:
+    """``(credential, principal)`` for the agent a credential belongs to: an MVD token, or
+    an OAuth access token of the MCP server at this issuer (ADR 0003 decision 9). The
+    credential reference (``token:<id>``, or ``access:<hash>`` for the one OAuth access
+    token) lets introspection check it again later: revoked or expired is inactive."""
     failure = OAuthError("invalid_grant", "the subject token is not valid", 400)
     if not token or len(token) > MAX_TOKEN_LENGTH:
         raise failure
-    found = (
-        core.oauth.authenticate(token, issuer=issuer)
-        if core.oauth.is_access_token(token)
-        else core.identities.authenticate(token)
-    )
-    if found is None or not found.active or found.kind is not Kind.AGENT:
+    if core.oauth.is_access_token(token):
+        by_access = core.oauth.lookup(token, issuer=issuer)
+        found = None if by_access is None else (f"access:{by_access[0]}", by_access[1])
+    else:
+        by_token = core.identities.lookup(token)
+        found = None if by_token is None else (f"token:{by_token[0]}", by_token[1])
+    if found is None or not found[1].active or found[1].kind is not Kind.AGENT:
         raise failure
     return found
+
+
+def _live_credential(core: Core, credential: str, issuer: str) -> Principal | None:
+    kind, _, ident = credential.partition(":")
+    if kind == "token":
+        live = core.identities.token_principal(ident)
+        return live[0] if live is not None else None
+    if kind == "access":
+        return core.oauth.access_principal(ident, issuer=issuer)
+    return None
 
 
 def _audience(core: Core, audience: str) -> tuple[str, bytes]:
@@ -108,12 +132,23 @@ def exchange(
         raise OAuthError("invalid_request", "subject_token_type must be an access token", 400)
     if requested_token_type not in (None, "", ACCESS_TOKEN_TYPE):
         raise OAuthError("invalid_request", "only an access token can be requested", 400)
-    who = _principal(core, subject_token, issuer)
+    credential, who = _principal(core, subject_token, issuer)
     scope, salt = _audience(core, audience)
     signing = core.oidc.keys.current()
 
     def issue() -> str:
         now = int(datetime.now(UTC).timestamp())
+        jti = secrets.token_urlsafe(16)
+        expires = (datetime.now(UTC) + timedelta(seconds=TOKEN_SECONDS)).isoformat(
+            timespec="microseconds"
+        )
+        with core.store.unit() as conn:
+            conn.execute("DELETE FROM oidc_agent_token WHERE expires_at <= ?", (utc_now(),))
+            conn.execute(
+                "INSERT INTO oidc_agent_token (jti, audience, credential, issuer, expires_at)"
+                " VALUES (?, ?, ?, ?, ?)",
+                (jti, audience, credential, issuer, expires),
+            )
         entity = _pairwise(salt, who.id)
         claims: dict[str, Any] = {
             "iss": issuer,
@@ -122,7 +157,7 @@ def exchange(
             "client_id": entity,
             "iat": now,
             "exp": now + TOKEN_SECONDS,
-            "jti": secrets.token_urlsafe(16),
+            "jti": jti,
             "name": who.name,
         }
         if who.role is not None and who.assignment is not None:
@@ -146,3 +181,70 @@ def exchange(
         "token_type": "Bearer",
         "expires_in": TOKEN_SECONDS,
     }
+
+
+# -- introspection (ADR 0007 decision 4) ------------------------------------------------
+
+
+def _b64d(text: str) -> bytes:
+    return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+
+
+def _verified(core: Core, token: str) -> dict[str, Any] | None:
+    """The claims of an agent token whose signature verifies with a published key."""
+    if not token or len(token) > MAX_JWT_LENGTH or token.count(".") != 2:
+        return None
+    header_b64, payload_b64, signature_b64 = token.split(".")
+    try:
+        header = json.loads(_b64d(header_b64))
+        if not isinstance(header, dict) or header.get("typ") != "at+jwt":
+            return None
+        if header.get("alg") != "EdDSA":
+            return None
+        keys = {k["kid"]: k for k in core.oidc.keys.published()}
+        jwk = keys.get(str(header.get("kid")))
+        if jwk is None:
+            return None
+        public = Ed25519PublicKey.from_public_bytes(_b64d(jwk["x"]))
+        public.verify(_b64d(signature_b64), f"{header_b64}.{payload_b64}".encode("ascii"))
+        claims = json.loads(_b64d(payload_b64))
+    except (ValueError, binascii.Error, InvalidSignature, UnicodeError):
+        return None
+    return claims if isinstance(claims, dict) else None
+
+
+INACTIVE: dict[str, object] = {"active": False}
+
+
+def introspect(core: Core, service: Service, token: str, *, issuer: str) -> dict[str, object]:
+    """RFC 7662 for a registered service: ``active`` only for an agent token made for this
+    service, at this issuer, not expired, whose credential, assignment and grant still
+    stand. Anything else is ``{"active": false}`` with nothing more."""
+    claims = _verified(core, token)
+    audience = f"service:{service.name}"
+    if (
+        claims is None
+        or claims.get("iss") != issuer
+        or claims.get("aud") != audience
+        or not isinstance(claims.get("exp"), int)
+        or claims["exp"] <= int(datetime.now(UTC).timestamp())
+        or service.disabled
+    ):
+        return INACTIVE
+    with core.store.reading() as conn:
+        row = conn.execute(
+            "SELECT audience, credential, issuer, expires_at FROM oidc_agent_token WHERE jti = ?",
+            (str(claims.get("jti")),),
+        ).fetchone()
+    if row is None or row[0] != audience or row[2] != issuer or str(row[3]) <= utc_now():
+        return INACTIVE
+    who = _live_credential(core, str(row[1]), issuer)
+    if (
+        who is None
+        or not who.active
+        or who.kind is not Kind.AGENT
+        or not core.permissions.allowed(who, USE_ACTION, service_scope(service.name))
+    ):
+        return INACTIVE
+    kept = ("iss", "aud", "sub", "client_id", "iat", "exp", "jti", "name", "act", "mvd_role")
+    return {"active": True, "token_type": "Bearer"} | {k: claims[k] for k in kept if k in claims}

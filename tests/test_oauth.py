@@ -236,6 +236,21 @@ def test_an_access_token_works_only_at_the_mcp_server(core: Core, client: TestCl
     assert refresh_as_access.status_code == 401
 
 
+def test_a_recheck_follows_the_one_access_token_not_only_its_grant(
+    core: Core, client: TestClient
+) -> None:
+    # Introspection of an exchanged agent token rechecks the access token it came from: when
+    # that token alone is revoked, the grant still stands but the recheck fails.
+    got = _connected(core, client)
+    found = core.oauth.lookup(got["access_token"], issuer=MVD)
+    assert found is not None
+    hashed = found[0]
+    assert core.oauth.access_principal(hashed, issuer=MVD) is not None
+    core.oauth.revoke(got["access_token"])
+    assert core.oauth.access_principal(hashed, issuer=MVD) is None
+    assert _tools(client, got["refresh_token"]).status_code == 401  # a refresh is no access
+
+
 def test_a_refresh_token_rotates_and_a_reused_one_ends_the_grant(
     core: Core, client: TestClient
 ) -> None:
