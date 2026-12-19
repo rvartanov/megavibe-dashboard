@@ -72,14 +72,14 @@ def _pairwise(salt: bytes, value: str) -> str:
 def _principal(core: Core, token: str, issuer: str) -> tuple[str, Principal]:
     """``(credential, principal)`` for the agent a credential belongs to: an MVD token, or
     an OAuth access token of the MCP server at this issuer (ADR 0003 decision 9). The
-    credential reference (``token:<id>`` or ``grant:<id>``) lets introspection check it
-    again later."""
+    credential reference (``token:<id>``, or ``access:<hash>`` for the one OAuth access
+    token) lets introspection check it again later: revoked or expired is inactive."""
     failure = OAuthError("invalid_grant", "the subject token is not valid", 400)
     if not token or len(token) > MAX_TOKEN_LENGTH:
         raise failure
     if core.oauth.is_access_token(token):
-        by_grant = core.oauth.lookup(token, issuer=issuer)
-        found = None if by_grant is None else (f"grant:{by_grant[0]}", by_grant[1])
+        by_access = core.oauth.lookup(token, issuer=issuer)
+        found = None if by_access is None else (f"access:{by_access[0]}", by_access[1])
     else:
         by_token = core.identities.lookup(token)
         found = None if by_token is None else (f"token:{by_token[0]}", by_token[1])
@@ -93,8 +93,8 @@ def _live_credential(core: Core, credential: str, issuer: str) -> Principal | No
     if kind == "token":
         live = core.identities.token_principal(ident)
         return live[0] if live is not None else None
-    if kind == "grant":
-        return core.oauth.grant_principal(ident, issuer=issuer)
+    if kind == "access":
+        return core.oauth.access_principal(ident, issuer=issuer)
     return None
 
 
