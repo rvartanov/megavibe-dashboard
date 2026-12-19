@@ -99,12 +99,13 @@ def test_the_file_has_one_block_per_address_and_longest_path_first() -> None:
         4,
     )
     assert text.startswith("# Managed by MVD: changes here are overwritten. Revision 4.\n")
-    assert "app.example.test {\n\tbind 127.0.0.1 [::1]\n\ttls internal\n" in text
+    local = "\t@mvd_outside not remote_ip 127.0.0.0/8 ::1\n\thandle @mvd_outside {\n\t\tabort\n"
+    assert f"app.example.test {{\n{local}\t}}\n\ttls internal\n" in text
     # One matcher token per handle; the longest path comes first.
     assert "\t@mvd1 path /api /api/*\n\thandle @mvd1 {\n" in text
     assert text.index("handle @mvd1") < text.index("reverse_proxy https://127.0.0.1:8080")
     # A local HTTP address is plain HTTP on loopback; without "/" anything else is a 404.
-    assert "http://plain.example.test {\n\tbind 127.0.0.1 [::1]\n\t@mvd2 path /x /x/*\n" in text
+    assert f"http://plain.example.test {{\n{local}\t}}\n\t@mvd2 path /x /x/*\n" in text
     assert text.count("respond 404") == 1
 
 
@@ -112,7 +113,10 @@ def test_a_public_route_gets_no_internal_certificate_and_tailscale_waits() -> No
     text = render_caddyfile((r("a", domain="www.example.nl", access=model.PUBLIC),), 1)
     assert "www.example.nl {\n\thandle {" in text
     assert "tls internal" not in text
-    assert "bind" not in text
+    assert "remote_ip" not in text
+    with pytest.raises(RouteError) as looped:
+        render_caddyfile((r("c", access=model.LOCAL_HTTP, port=80),), 1)
+    assert looped.value.code == "port_reserved"
     with pytest.raises(RouteError) as caught:
         render_caddyfile((r("b", access=model.TAILNET, edge_port=8443),), 1)
     assert caught.value.code == "access_machine"
@@ -209,6 +213,11 @@ def test_the_agent_cannot_claim_a_future_revision_or_step_back(
     # The agent may not change routes itself, nor answer for another machine's routes.
     own = client.post(f"{BASE}/machines/server-a/routes/preview", json=save(2), headers=agent)
     assert own.status_code == 403
+    # Nor probe another machine's state through apply: refused before anything is read.
+    for name in ("server-a", "server-z"):
+        probe = {"action": "rollback", "revision": 9, "plan_id": "0" * 64}
+        refused = client.post(f"{BASE}/machines/{name}/routes/apply", json=probe, headers=agent)
+        assert refused.status_code == 403
     machine(core, client, "server-b")
     assert client.get(f"{BASE}/machines/server-b/routes", headers=agent).status_code == 403
 

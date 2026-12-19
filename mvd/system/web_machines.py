@@ -245,8 +245,11 @@ def routes(api: APIRouter, core: Core, errors: Any) -> None:
     def apply_machine(name: str, body: MachineApply, who: CallerDep) -> dict[str, Any]:
         with errors():
             valid = machine_name(name)
-            found = wanted.plan(valid, _change(body), body.revision)
             base = actions.ROUTE_ROLLBACK if body.action == "rollback" else actions.ROUTE_APPLY
+            if not core.permissions.allowed(who, base, scope(valid)):
+                # Refused and audited before anything about the machine is read.
+                perform(core, who, base, lambda: None, scope=scope(valid))
+            found = wanted.plan(valid, _change(body), body.revision)
             action, floor = base, Mode.FREE
             if found["public"]:
                 if not body.acknowledge_public:
@@ -254,8 +257,6 @@ def routes(api: APIRouter, core: Core, errors: Any) -> None:
                 # One change, one decision (as for the built-in routes): a public change is
                 # recorded under publish with the stricter mode of both, so one approval by
                 # someone who holds publish covers it. The base action must be held too.
-                if not core.permissions.allowed(who, base, scope(valid)):
-                    perform(core, who, base, lambda: None, scope=scope(valid))  # answers 403
                 action = actions.ROUTE_PUBLISH
                 modes = (core.permissions.mode(who, m, scope(valid)) for m in (base, action))
                 floor = strictest([m for m in modes if m is not None])
