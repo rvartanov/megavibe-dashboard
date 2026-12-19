@@ -41,6 +41,7 @@ from mvd.core.proposals import Proposals
 from mvd.core.roles import Roles
 from mvd.core.sessions import Sessions
 from mvd.core.storage import Store
+from mvd.monitoring import importer as monitoring_importer
 from mvd.monitoring import model as monitoring_model
 from mvd.security import compat as security_compat
 from mvd.security import importer as security_importer
@@ -230,6 +231,16 @@ def check_monitoring_environment() -> None:
 def load_monitoring_registry(path: Path) -> monitoring.Registry:
     """Read and validate a monitoring registry file; raises ``monitoring.RegistryError``."""
     return monitoring.load_registry(path)
+
+
+MONITORING_IMPORT_ERRORS = (monitoring_importer.ArgosImportError,)
+
+
+def monitoring_import(
+    core: Core, registry: monitoring.Registry, source: Path, *, apply: bool
+) -> monitoring_importer.Report:
+    """Import a running Argos's database (``mvd monitoring import``)."""
+    return monitoring_importer.run_import(core, registry, source, apply=apply)
 
 
 APPROVABLE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
