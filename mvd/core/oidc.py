@@ -187,6 +187,20 @@ SCHEMA = Schema(
                 "CREATE INDEX oidc_forward_session_grant ON oidc_forward_session (grant_id)",
             ),
         ),
+        Migration(
+            3,
+            "agent tokens: what each short token was issued for, for introspection",
+            (
+                """CREATE TABLE oidc_agent_token (
+                    jti        TEXT PRIMARY KEY,
+                    audience   TEXT NOT NULL,
+                    credential TEXT NOT NULL,
+                    issuer     TEXT NOT NULL,
+                    expires_at TEXT NOT NULL
+                ) STRICT""",
+                "CREATE INDEX oidc_agent_token_expiry ON oidc_agent_token (expires_at)",
+            ),
+        ),
     ),
 )
 

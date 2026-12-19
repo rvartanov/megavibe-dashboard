@@ -2,6 +2,8 @@
 
 ## Unreleased / Niet uitgebracht
 
+- Agent tokens can be checked live before a risky step (ADR 0007 step 2): `/oidc/introspect` (RFC 7662) for a confidential registered service, only for its own tokens; MVD keeps each token's `jti`, audience and credential until it expires (OpenID Connect migration 3).
+- Agenttokens zijn live te controleren voor een risicovolle stap (ADR 0007 stap 2): `/oidc/introspect` (RFC 7662) voor een geregistreerde dienst met geheim, alleen voor de eigen tokens; MVD bewaart per token de `jti`, ontvanger en sleutel tot het verloopt (OpenID Connect-migratie 3).
 - `mvd-agent enrol` and `mvd-agent report`: the agent enrols with a one-time code and reports, read only, the sites of the local Caddy, listening ports, certificates and Tailscale entries to MVD. Its messages are in NL and EN; it never follows a redirect, so its token stays with MVD.
 - `mvd-agent enrol` en `mvd-agent report`: de agent meldt zich aan met een eenmalige code en meldt, alleen lezend, de sites van de lokale Caddy, luisterpoorten, certificaten en Tailscale-items aan MVD. De meldingen zijn in NL en EN; de agent volgt nooit een doorverwijzing, zodat het token bij MVD blijft.
 - Agents prove who they are (ADR 0007 step 1): an agent trades its MVD credential at `/oidc/token` (token exchange) for a 5-minute signed access token for one service or role, naming the role and the acting entity; see `docs/agent-identity.md`.

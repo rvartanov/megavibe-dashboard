@@ -3,8 +3,8 @@
 An agent (an AI service or a program) that acts for the estate proves itself to another
 service with a short token from MVD ([ADR 0007](adr/0007-agent-identity.md)). The token names
 the role the agent acts as and the entity that actually acts, for exactly one audience, and
-lasts five minutes. This page covers step 1: the token exchange and checking a token.
-Introspection for risky steps, key-bound tokens (DPoP) and identity cards come later.
+lasts five minutes. This page covers the token exchange, checking a token, and asking MVD about a token before a
+risky step. Key-bound tokens (DPoP) and identity cards come later.
 
 ## Getting a token
 
@@ -61,8 +61,27 @@ their records. They stay the same for one service. MVD's internal ids never appe
 A token says who is asking, not what to do: the service decides with its own rights what the
 role may do there, and text in a request never grants authority.
 
+## Before a risky step: ask MVD
+
+A token stays valid until it expires, even when its assignment ended a minute ago. Before an
+action the service counts as risky, it asks MVD (introspection, RFC 7662). Only a registered
+service with a client secret may ask, and only about tokens made for itself.
+
+```bash
+curl -s https://mvd.example.test/oidc/introspect \
+  -u "$CLIENT_ID:$CLIENT_SECRET" --data-urlencode token="$AGENT_TOKEN"
+```
+
+The answer is `{"active": true, ...}` with the token's claims while everything still stands:
+the signature, the audience (this service), the expiry, the agent's credential, its
+assignment and its grant `core.service.use`. Otherwise it is `{"active": false}` and nothing
+more. When MVD cannot be reached, refuse the risky step.
+
+MVD keeps, per token until it expires, its `jti`, audience and which credential it was issued
+for; never the token.
+
 ## Revoking
 
 Ending the assignment, disabling the role, the entity, the service or the audience role, or
-removing the grant stops new tokens at once. Tokens already issued run out within five
-minutes.
+removing the grant stops new tokens at once, and introspection answers `active: false` at
+once. Tokens already issued run out within five minutes.

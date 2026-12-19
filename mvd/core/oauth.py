@@ -820,6 +820,12 @@ class OAuth:
     def authenticate(self, token: str, *, issuer: str | None) -> Principal | None:
         """The entity, acting as its role, for a live access token presented at the MCP
         server of ``issuer``; None otherwise, and always None without an issuer."""
+        found = self.lookup(token, issuer=issuer)
+        return found[1] if found else None
+
+    def lookup(self, token: str, *, issuer: str | None) -> tuple[str, Principal] | None:
+        """``(grant_id, principal)`` for a live access token at the MCP server of
+        ``issuer``, or None."""
         if issuer is None:
             return None
         if not self.is_access_token(token) or len(token) > MAX_TOKEN_LENGTH:
@@ -831,4 +837,10 @@ class OAuth:
             ).fetchone()
             if row is None or not hmac.compare_digest(str(row[2]), digest(token)) or _past(row[1]):
                 return None
-            return self._live_grant(conn, str(row[0]), canonical_resource(issuer))
+            found = self._live_grant(conn, str(row[0]), canonical_resource(issuer))
+        return (str(row[0]), found) if found is not None else None
+
+    def grant_principal(self, grant_id: str, *, issuer: str) -> Principal | None:
+        """The entity acting as its role through a grant that still stands, or None."""
+        with self._store.reading() as conn:
+            return self._live_grant(conn, grant_id, canonical_resource(issuer))

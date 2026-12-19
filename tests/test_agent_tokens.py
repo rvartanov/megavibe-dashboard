@@ -247,3 +247,77 @@ def test_the_request_must_be_well_formed(core: Core, client: TestClient) -> None
     assert wrong_out.json()["error"] == "invalid_request"
     with_client = _ask(client, token, "service:svc", client_id="mvdsvc_x")
     assert with_client.json()["error"] == "invalid_request"
+
+
+# -- introspection (ADR 0007 step 2) --------------------------------------------------
+
+
+def _introspect(client: TestClient, service: dict[str, Any], token: str) -> Any:
+    auth = base64.b64encode(f"{service['client_id']}:{service['client_secret']}".encode())
+    return client.post(
+        "/oidc/introspect",
+        data={"token": token},
+        headers={"Authorization": f"Basic {auth.decode()}"},
+    )
+
+
+def test_discovery_names_the_introspection_endpoint(client: TestClient) -> None:
+    found = client.get("/.well-known/openid-configuration").json()
+    assert found["introspection_endpoint"] == MVD + "/oidc/introspect"
+
+
+def test_introspection_says_active_while_everything_still_stands(
+    core: Core, client: TestClient
+) -> None:
+    service = _service(core, client)
+    token = _role_token(core)
+    _allow(core, "director", "service:svc")
+    access = _ask(client, token, "service:svc").json()["access_token"]
+    answer = _introspect(client, service, access)
+    assert answer.status_code == 200
+    assert answer.headers["cache-control"] == "no-store"
+    body = answer.json()
+    assert body["active"] is True
+    assert body["aud"] == "service:svc"
+    assert body["mvd_role"] == "director"
+    assert body["act"]["name"] == "agent-a"
+    # Ending the assignment makes the same token inactive at once.
+    role = core.roles.role_by_name("director")
+    assert role is not None
+    for assignment in core.roles.assignments(role.id):
+        core.roles.end_assignment(assignment.id, by=_admin(core))
+    assert _introspect(client, service, access).json() == {"active": False}
+
+
+def test_removing_the_grant_makes_it_inactive(core: Core, client: TestClient) -> None:
+    service = _service(core, client)
+    token = _role_token(core)
+    _allow(core, "director", "service:svc")
+    access = _ask(client, token, "service:svc").json()["access_token"]
+    role = core.roles.role_by_name("director")
+    assert role is not None
+    for grant in core.permissions.holder_grants(role.holder):
+        core.permissions.revoke(grant.id, by=_admin(core))
+    assert _introspect(client, service, access).json() == {"active": False}
+
+
+def test_a_service_only_learns_about_its_own_tokens(core: Core, client: TestClient) -> None:
+    svc = _service(core, client, "svc")
+    other = _service(core, client, "other")
+    token = _role_token(core)
+    _allow(core, "director", "service:svc")
+    access = _ask(client, token, "service:svc").json()["access_token"]
+    assert _introspect(client, other, access).json() == {"active": False}
+    assert _introspect(client, svc, access).json()["active"] is True
+    # A tampered or foreign token is inactive.
+    head, payload, sig = access.split(".")
+    assert _introspect(client, svc, f"{head}.{payload}.{sig[:-2]}AA").json() == {"active": False}
+    assert _introspect(client, svc, "not-a-token").json() == {"active": False}
+
+
+def test_introspection_needs_a_confidential_service(core: Core, client: TestClient) -> None:
+    service = _service(core, client)
+    wrong = dict(service, client_secret="mvdss_wrong")
+    assert _introspect(client, wrong, "x").status_code == 401
+    public = client.post("/oidc/introspect", data={"token": "x", "client_id": service["client_id"]})
+    assert public.status_code == 401
