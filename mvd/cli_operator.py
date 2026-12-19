@@ -1,0 +1,342 @@
+"""``mvd operator``: set up services, roles and agents on the machine itself.
+
+For the steps an install needs before anyone can use the web interface for them, such as
+connecting an estate service on a fresh production install. Every step runs as a named
+person (``--admin``) through :meth:`mvd.core.context.Core.perform`: the same permission
+check, approval rule and audit entry as the web interface, so the command line can do
+nothing that person could not do in the browser. A secret or token never goes to the
+screen: it is written once to a new file that only the operator can read (``0600``).
+
+- ``service``: register a service for sign-in and agent tokens (``core.service.manage``).
+- ``role``: create a role if missing and give it grants (``core.role.manage``,
+  ``core.grant.manage``). Run again, it only adds what is missing.
+- ``connect``: a new agent with the role and one token for it (``core.role.manage``), as
+  the web interface's connection flow (ADR 0003 decision 9).
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import errno
+import os
+import sys
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from mvd.core import i18n
+
+EXIT_OK = 0
+EXIT_PROBLEMS = 1
+VIA = "via=cli"
+
+
+class Refused(Exception):
+    """A step that did not happen; the message is already translated."""
+
+
+def add_parsers(commands: Any, t: Callable[[str], str]) -> None:
+    from mvd.core.identity import DEFAULT_TOKEN_DAYS
+
+    group = commands.add_parser("operator", help=t("cli.help.operator"))
+    sub = group.add_subparsers(dest="operator_command", metavar="COMMAND")
+
+    def common(parser: argparse.ArgumentParser) -> None:
+        parser.add_argument("--data", type=Path, required=True, help=t("cli.help.data"))
+        parser.add_argument("--admin", required=True, help=t("cli.help.operator_admin"))
+
+    service = sub.add_parser("service", help=t("cli.help.operator_service"))
+    common(service)
+    service.add_argument("--name", required=True, help=t("cli.help.operator_service_name"))
+    service.add_argument(
+        "--redirect-uri",
+        action="append",
+        required=True,
+        metavar="URL",
+        help=t("cli.help.operator_redirect_uri"),
+    )
+    kind = service.add_mutually_exclusive_group()
+    kind.add_argument("--forward", action="store_true", help=t("cli.help.operator_forward"))
+    kind.add_argument("--no-secret", action="store_true", help=t("cli.help.operator_no_secret"))
+    service.add_argument(
+        "--secret-file", type=Path, metavar="PATH", help=t("cli.help.operator_secret_file")
+    )
+    service.set_defaults(func=_service)
+
+    role = sub.add_parser("role", help=t("cli.help.operator_role"))
+    common(role)
+    role.add_argument("--name", required=True, help=t("cli.help.operator_role_name"))
+    role.add_argument("--description", default="", help=t("cli.help.operator_description"))
+    role.add_argument(
+        "--grant",
+        action="append",
+        default=[],
+        metavar="ACTION[@SCOPE]",
+        help=t("cli.help.operator_grant"),
+    )
+    role.set_defaults(func=_role)
+
+    connect = sub.add_parser("connect", help=t("cli.help.operator_connect"))
+    common(connect)
+    connect.add_argument("--role", required=True, help=t("cli.help.operator_connect_role"))
+    connect.add_argument("--agent", required=True, help=t("cli.help.operator_agent"))
+    connect.add_argument(
+        "--token-file", type=Path, required=True, metavar="PATH", help=t("cli.help.operator_token")
+    )
+    connect.add_argument(
+        "--days", type=int, default=DEFAULT_TOKEN_DAYS, help=t("cli.help.operator_days")
+    )
+    connect.set_defaults(func=_connect)
+
+
+# -- the steps ------------------------------------------------------------
+
+
+def _service(args: argparse.Namespace, lang: str) -> int:
+    def step(core: Any, admin: Any) -> str:
+        from mvd.core.oidc import service_scope
+
+        confidential = not (args.forward or args.no_secret)
+        if confidential and args.secret_file is None:
+            raise Refused(i18n.translate("cli.operator.secret_file_needed", lang))
+        if not confidential and args.secret_file is not None:
+            raise Refused(i18n.translate("cli.operator.no_secret_file", lang))
+        found = core.oidc.service(args.name)
+        if found is not None:
+            if sorted(found.redirect_uris) != sorted(args.redirect_uri):
+                raise Refused(i18n.translate("cli.operator.service_differs", lang, name=args.name))
+            return i18n.translate("cli.operator.service_exists", lang, name=args.name)
+        try:
+            scope = service_scope(args.name)
+        except ValueError as exc:
+            raise Refused(str(exc)) from None
+        # The file first: if it cannot be made, no secret exists that nobody holds.
+        with _new_private_file(args.secret_file, lang) as write:
+
+            def register() -> Any:
+                made = core.oidc.register(
+                    args.name,
+                    list(args.redirect_uri),
+                    confidential=confidential,
+                    logout_uri=None,
+                    by=admin,
+                    forward=args.forward,
+                )
+                if made[1] is not None:
+                    # Inside the transaction: if the file cannot be written, nothing is kept.
+                    write(made[1])
+                return made
+
+            service, _secret = _perform(
+                core,
+                admin,
+                lang,
+                "core.service.manage",
+                register,
+                scope=scope,
+                detail=(
+                    f"register uris={len(args.redirect_uri)} confidential={confidential}"
+                    f" forward={args.forward} {VIA}"
+                ),
+                outcome_detail=lambda r: f"client={r[0].client_id}",
+            )
+        return i18n.translate(
+            "cli.operator.service_done", lang, name=service.name, client=service.client_id
+        )
+
+    return _run(args, lang, step)
+
+
+def _role(args: argparse.Namespace, lang: str) -> int:
+    def step(core: Any, admin: Any) -> str:
+        wanted = [_parse_grant(g, lang) for g in args.grant]
+        role = core.roles.role_by_name(args.name)
+        if role is None:
+            role = _perform(
+                core,
+                admin,
+                lang,
+                "core.role.manage",
+                lambda: core.roles.create_role(args.name, by=admin, description=args.description),
+                detail=f"create name={args.name} {VIA}",
+                outcome_detail=lambda r: f"role={r.id}",
+            )
+            created = True
+        else:
+            created = False
+        have = {
+            (g.pattern, g.scope)
+            for g in core.permissions.holder_grants(role.holder)
+            if g.role is None and not g.excluded
+        }
+        added = 0
+        for pattern, scope in wanted:
+            if (pattern, scope) in have:
+                continue
+
+            def give(p: str = pattern, s: str | None = scope) -> Any:
+                return core.permissions.grant_holder(role.holder, by=admin, pattern=p, scope=s)
+
+            _perform(
+                core,
+                admin,
+                lang,
+                "core.grant.manage",
+                give,
+                scope=f"role:{role.id}",
+                detail=f"role=None pattern={pattern} scope={scope} mode=free {VIA}",
+                outcome_detail=lambda g: f"grant={g.id}",
+            )
+            have.add((pattern, scope))
+            added += 1
+        key = "cli.operator.role_created" if created else "cli.operator.role_exists"
+        return i18n.translate(key, lang, name=role.name, count=added)
+
+    return _run(args, lang, step)
+
+
+def _connect(args: argparse.Namespace, lang: str) -> int:
+    def step(core: Any, admin: Any) -> str:
+        from mvd.core.identity import MAX_TOKEN_DAYS
+
+        if not 1 <= args.days <= MAX_TOKEN_DAYS:
+            raise Refused(i18n.translate("cli.operator.bad_days", lang, most=MAX_TOKEN_DAYS))
+        role = core.roles.role_by_name(args.role)
+        if role is None:
+            raise Refused(i18n.translate("cli.operator.no_role", lang, name=args.role))
+        if core.identities.by_name(args.agent) is not None:
+            # A second token for an existing agent is a separate, deliberate step.
+            raise Refused(i18n.translate("cli.operator.agent_exists", lang, name=args.agent))
+        with _new_private_file(args.token_file, lang) as write:
+
+            def connect() -> Any:
+                made = core.roles.connect(role.id, args.agent, by=admin, days=args.days)
+                # Inside the transaction: if the file cannot be written, nothing is kept.
+                write(made[2])
+                return made
+
+            entity, _assignment, _token = _perform(
+                core,
+                admin,
+                lang,
+                "core.role.manage",
+                connect,
+                scope=f"role:{role.id}",
+                detail=f"connect name={args.agent} via=bearer days={args.days} {VIA}",
+                outcome_detail=lambda r: f"principal={r[0].id} assignment={r[1].id}",
+            )
+        return i18n.translate(
+            "cli.operator.connected",
+            lang,
+            agent=entity.name,
+            role=role.name,
+            path=str(args.token_file),
+        )
+
+    return _run(args, lang, step)
+
+
+# -- shared ---------------------------------------------------------------
+
+
+def _run(args: argparse.Namespace, lang: str, step: Callable[[Any, Any], str]) -> int:
+    from mvd.app import build_core
+    from mvd.core.identity import Kind
+
+    core = build_core(args.data)
+    try:
+        admin = core.identities.by_name(args.admin)
+        if admin is None or admin.kind is not Kind.PERSON or not admin.active:
+            print(i18n.translate("cli.operator.no_admin", lang, name=args.admin), file=sys.stderr)
+            return EXIT_PROBLEMS
+        try:
+            print(step(core, admin))
+        except Refused as exc:
+            print(str(exc), file=sys.stderr)
+            return EXIT_PROBLEMS
+    finally:
+        core.store.close()
+    return EXIT_OK
+
+
+def _perform(
+    core: Any,
+    admin: Any,
+    lang: str,
+    action: str,
+    run: Callable[[], Any],
+    **kwargs: Any,
+) -> Any:
+    from mvd.core.approvals import ApprovalRequired
+    from mvd.core.context import Forbidden
+    from mvd.core.proposals import ProposalFiled
+
+    try:
+        return core.perform(admin, action, run, **kwargs)
+    except (Forbidden, ProposalFiled):
+        raise Refused(i18n.translate("cli.operator.forbidden", lang, action=action)) from None
+    except ApprovalRequired:
+        raise Refused(i18n.translate("cli.operator.needs_approval", lang, action=action)) from None
+    except OSError as exc:
+        # The secret file could not be written: the step was rolled back.
+        raise Refused(
+            i18n.translate("cli.operator.write_failed", lang, reason=exc.strerror or str(exc))
+        ) from None
+    except ValueError as exc:
+        # A refusal by the rules themselves (a role one fills, a name in use, ...).
+        raise Refused(i18n.translate("cli.operator.refused", lang, reason=str(exc))) from None
+
+
+def _parse_grant(text: str, lang: str) -> tuple[str, str | None]:
+    pattern, _, scope = text.partition("@")
+    if not pattern or (_ and not scope):
+        raise Refused(i18n.translate("cli.operator.bad_grant", lang, grant=text))
+    return pattern, scope or None
+
+
+@contextlib.contextmanager
+def _new_private_file(path: Path | None, lang: str) -> Any:
+    """Yield a writer for a new file only its owner can read; with ``path`` None, a writer
+    that refuses. The file is made before the secret exists and written inside the step's
+    transaction, and removed again when the step fails, so a secret is never kept that
+    nobody holds."""
+    if path is None:
+
+        def nowhere(_: str) -> None:
+            raise Refused(i18n.translate("cli.operator.secret_file_needed", lang))
+
+        yield nowhere
+        return
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(path, flags, 0o600)
+    except OSError as exc:
+        raise Refused(
+            i18n.translate("cli.operator.file_unusable", lang, path=str(path), reason=exc.strerror)
+        ) from None
+    written = False
+
+    def write(secret: str) -> None:
+        nonlocal written
+        rest = memoryview((secret + "\n").encode())
+        while rest:
+            # A short write (disk full, size limit) is not an error by itself: go on until
+            # everything is written, and treat no progress as a failure.
+            done = os.write(fd, rest)
+            if done <= 0:
+                raise OSError(errno.EIO, "the secret file could not be written in full")
+            rest = rest[done:]
+        os.fsync(fd)
+        written = True
+
+    kept = False
+    try:
+        yield write
+        # Only a step that finished (its transaction committed) keeps the file.
+        kept = written
+    finally:
+        os.close(fd)
+        if not kept:
+            with contextlib.suppress(OSError):
+                os.unlink(path)

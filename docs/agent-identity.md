@@ -118,6 +118,32 @@ live.check(token)  # AgentToken; InvalidToken when no longer active, Unavailable
 MVD keeps, per token until it expires, its `jti`, audience and which credential it was issued
 for; never the token.
 
+## Setting it up on the machine
+
+Before the web interface is in use, for example on a fresh install, the operator sets up a
+service, a role and an agent with `mvd operator`. Each step runs as the named person
+(`--admin`) through the same permission check, approval rule and audit entry as the web
+interface, marked `via=cli`; it can do nothing that person could not do in the browser. A
+secret or token is written once to a new file that only the operator can read (`0600`) and is
+never shown. `service` and `role` can run again: they change nothing that is already there.
+
+```bash
+mvd operator service --data DIR --admin NAME --name svc \
+  --redirect-uri https://svc.example.test/_mvd/callback --secret-file /root/svc-secret
+mvd operator role --data DIR --admin NAME --name agent-role \
+  --grant core.service.use@service:svc
+mvd operator connect --data DIR --admin NAME --role agent-role --agent agent-a \
+  --token-file /root/agent-a-token
+```
+
+- `service`: a service with a secret needs `--secret-file`; `--no-secret` or `--forward`
+  register one without. An existing service with the same addresses is left as it is.
+- `role`: `--grant ACTION[@SCOPE]`, repeatable; only missing grants are added.
+- `connect`: a new agent that fills the role, with one token (`--days`, default 90). An
+  existing name is refused: a second token for an agent is a separate step.
+
+Move the files into the vault or a systemd credential and delete them.
+
 ## Revoking
 
 Ending the assignment, disabling the role, the entity, the service or the audience role, or

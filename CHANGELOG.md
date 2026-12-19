@@ -2,6 +2,8 @@
 
 ## Unreleased / Niet uitgebracht
 
+- `mvd operator service|role|connect`: set up a service, a role with grants and an agent on the machine, as a named person through the normal permission check and audit; secrets and tokens go to a new `0600` file, never to the screen.
+- `mvd operator service|role|connect`: een dienst, een rol met rechten en een agent instellen op de machine, als een genoemde persoon via de gewone rechtencontrole en audit; geheimen en tokens gaan naar een nieuw `0600`-bestand, nooit naar het scherm.
 - DNS at the provider, read only (ADR 0006 step 4): `GET /api/system/dns` shows every record of the zones at TransIP, each marked public or private, with `system.dns.read` (in the `system-viewer` role); settings `MVD_DNS_TRANSIP_LOGIN`, `MVD_DNS_TRANSIP_KEY_FILE` (or credential `dns-transip-key`) and `MVD_DNS_ZONES`.
 - DNS bij de provider, alleen lezen (ADR 0006 stap 4): `GET /api/system/dns` toont alle records van de zones bij TransIP, elk gemarkeerd als publiek of privé, met `system.dns.read` (in de rol `system-viewer`); instellingen `MVD_DNS_TRANSIP_LOGIN`, `MVD_DNS_TRANSIP_KEY_FILE` (of credential `dns-transip-key`) en `MVD_DNS_ZONES`.
 - `mvd-verify` (ADR 0007 step 3): a one-file Python library for estate services to check an MVD agent token offline (key set kept at most 5 minutes, refused when MVD's keys cannot be had) and to ask MVD before a risky step.
