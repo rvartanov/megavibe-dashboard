@@ -1,6 +1,6 @@
 # ADR 0006: Routes, DNS en certificaten centraal beheerd, uitgevoerd door de machine-agent
 
-- Status: voorstel, 19-12-2026 (alleen ontwerp; er is nog niets van gebouwd)
+- Status: aangenomen, 19-12-2026 (akkoord van de beheerder; gebouwd in de volgorde hieronder)
 - Bouwt op: [ADR 0001](0001-mvd-monorepo.nl.md) besluit 10 (mvd-agent),
   [ADR 0003](0003-roles-and-entities.nl.md) (rollen, rechten, risicovolle acties),
   het [systeemdomein](../domains/system.md) (de herschrijving van Laddy)

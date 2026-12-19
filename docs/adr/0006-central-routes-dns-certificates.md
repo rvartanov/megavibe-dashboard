@@ -1,6 +1,6 @@
 # ADR 0006: Routes, DNS and certificates managed centrally, applied by the machine agent
 
-- Status: proposed, 19-12-2026 (design only; nothing is built from this ADR yet)
+- Status: accepted, 19-12-2026 (the maintainer agreed; built in the order below)
 - Builds on: [ADR 0001](0001-mvd-monorepo.md) decision 10 (mvd-agent),
   [ADR 0003](0003-roles-and-entities.md) (roles, grants, risky actions),
   the [system domain](../domains/system.md) (the rewrite of Laddy)
