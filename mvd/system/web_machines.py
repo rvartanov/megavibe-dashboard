@@ -136,16 +136,19 @@ def routes(api: APIRouter, core: Core, errors: Any) -> None:
     @api.post("/agent/enrol")
     def enrol(body: Enrol) -> dict[str, Any]:
         try:
-            machine, token, revoked = machines.enrol(body.machine, body.code, body.version)
+            # The code, the token, the revocation of earlier tokens and the audit entry
+            # commit together or not at all.
+            with core.store.atomic():
+                machine, token, revoked = machines.enrol(body.machine, body.code, body.version)
+                agent = core.identities.by_name(principal_name(machine))
+                actor = agent.actor if agent is not None else principal_name(machine)
+                core.audit.append(actor, "system.machine.enrol", f"revoked={revoked}", "ok")
         except SystemProblem as exc:
             # One answer for a wrong, used or expired code and an unknown machine.
             raise HTTPException(
                 status.HTTP_401_UNAUTHORIZED,
                 {"code": exc.code, "message": str(exc), "reason": ""},
             ) from None
-        agent = core.identities.by_name(principal_name(machine))
-        actor = agent.actor if agent is not None else principal_name(machine)
-        core.audit.append(actor, "system.machine.enrol", f"revoked={revoked}", "ok")
         return {"machine": machine, "token": token, "scope": scope(machine)}
 
     @api.get("/agent/desired")

@@ -146,6 +146,26 @@ def test_the_agent_token_stays_restricted_when_the_principal_gains_rights(
     assert client.get(f"{BASE}/agent/desired", headers=token).status_code == 200
 
 
+def test_enrolment_and_its_audit_entry_commit_together(
+    world: tuple[Core, TestClient], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    core, client = world
+    code = client.post(f"{BASE}/machines", json={"name": "server-a"}, headers=admin(core)).json()[
+        "code"
+    ]
+
+    def broken(*args: Any) -> Any:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(core.audit, "append", broken)
+    with pytest.raises(OSError, match="disk full"):
+        enrol(client, "server-a", code)
+    monkeypatch.undo()
+    # Nothing was used up: the same code still enrols.
+    assert core.identities.by_name("machine.server-a") is None
+    assert enrol(client, "server-a", code).status_code == 200
+
+
 def test_an_expired_code_does_not_enrol(world: tuple[Core, TestClient]) -> None:
     core, client = world
     code = client.post(f"{BASE}/machines", json={"name": "server-a"}, headers=admin(core)).json()[
