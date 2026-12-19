@@ -1,15 +1,16 @@
 // The machines part of the System page (ADR 0006): each machine with its agent's state, and on
-// request what its own Caddy serves. People with system.machine.manage add a machine (the
+// request what its own Caddy serves and the routes MVD manages there (machine_routes.js). People with system.machine.manage add a machine (the
 // one-time enrolment code is shown once), hand out a new code or remove a machine.
 // Plain ES module, no build step. Every text goes through ctx.t, every interpolation through esc().
 import { esc } from "/static/ds/js/nav.js";
 import { formatDateTime } from "/static/ds/js/i18n.js";
+import { MACHINE_ROUTE_ICONS, READ_ROUTES, renderMachineRoutes } from "/static/machine_routes.js";
 
 const MANAGE = "system.machine.manage";
 const STALE_MS = 5 * 60 * 1000;
 const STATE_ICON = { online: "circle-check", stale: "triangle-alert", waiting: "clock" };
 const STATE_TONE = { online: "mvd-cert--valid", stale: "mvd-cert--expiring", waiting: "" };
-export const MACHINE_ICONS = Object.values(STATE_ICON);
+export const MACHINE_ICONS = [...new Set([...Object.values(STATE_ICON), ...MACHINE_ROUTE_ICONS])];
 
 const quietIcon = (ctx, svg, name, cls) =>
   `<span class="mvd-state ${esc(cls)}" role="img" aria-label="${esc(name)}" title="${esc(name)}">${svg || ""}</span>`;
@@ -32,7 +33,7 @@ function countsText(ctx, counts) {
   return ctx.t("system.machine.counts", counts);
 }
 
-function machineRow(ctx, machine, canManage) {
+function machineRow(ctx, machine, canManage, canRoutes) {
   const state = machineState(machine);
   const stateName = ctx.t(`system.machine.state.${state}`);
   const seen = machine.last_seen ? ctx.t("system.machine.seen", { when: formatDateTime(machine.last_seen) }) : "";
@@ -46,11 +47,14 @@ function machineRow(ctx, machine, canManage) {
   const details = machine.counts
     ? `<details class="mvd-machine__details" data-machine="${esc(machine.name)}"><summary>${esc(ctx.t("system.machine.show"))}</summary><div class="mvd-machine__report"></div></details>`
     : "";
+  const routes = canRoutes && machine.enrolled
+    ? `<details class="mvd-machine__details" data-machine-routes="${esc(machine.name)}"><summary>${esc(ctx.t("system.machine_routes.show"))}</summary><div class="mvd-machine__routes"></div></details>`
+    : "";
   return `<li class="ds-card mvd-route" data-machine-row="${esc(machine.name)}">${quietIcon(ctx, ctx.icons.get(STATE_ICON[state]), stateName, STATE_TONE[state])}
     <span class="mvd-route__body"><strong>${esc(machine.name)}</strong>
     <span>${esc(stateName)} · ${esc(countsText(ctx, machine.counts))}</span>
     ${meta ? `<span class="ds-muted">${meta}</span>` : ""}
-    ${details}<span class="mvd-machine__notice" role="status"></span></span>${actions}</li>`;
+    ${details}${routes}<span class="mvd-machine__notice" role="status"></span></span>${actions}</li>`;
 }
 
 function reportHtml(ctx, report) {
@@ -93,7 +97,7 @@ export async function renderMachines(ctx, box, has, shown = null) {
   const t = ctx.t;
   box.innerHTML = `<h2>${esc(t("system.machines.title"))}</h2><p>${esc(t("system.machines.intro"))}</p>
     ${shown ? codeCallout(ctx, shown) : ""}
-    ${machines.length ? `<ul class="mvd-routes" aria-label="${esc(t("system.machines.title"))}">${machines.map((m) => machineRow(ctx, m, canManage)).join("")}</ul>` : `<p>${esc(t("system.machines.none"))}</p>`}
+    ${machines.length ? `<ul class="mvd-routes" aria-label="${esc(t("system.machines.title"))}">${machines.map((m) => machineRow(ctx, m, canManage, has(READ_ROUTES))).join("")}</ul>` : `<p>${esc(t("system.machines.none"))}</p>`}
     ${canManage ? addForm(ctx) : ""}`;
 
   box.querySelectorAll("details[data-machine]").forEach((details) => {
@@ -109,6 +113,14 @@ export async function renderMachines(ctx, box, has, shown = null) {
         target.textContent = errorText(ctx, error);
       }
       return null;
+    });
+  });
+
+  box.querySelectorAll("details[data-machine-routes]").forEach((details) => {
+    details.addEventListener("toggle", () => {
+      // Fetched again on every open: the agent applies changes in its own time.
+      if (!details.open) return;
+      renderMachineRoutes(ctx, details.querySelector(".mvd-machine__routes"), details.dataset.machineRoutes, has);
     });
   });
 
