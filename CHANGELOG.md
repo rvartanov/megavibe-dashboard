@@ -2,6 +2,8 @@
 
 ## Unreleased / Niet uitgebracht
 
+- System page: per machine, the routes MVD manages there (ADR 0006 step 3): whether the agent applied them, add or remove a route with a review of the change and the exact file, go back one change, and resume after a failed apply.
+- Systeempagina: per machine de routes die MVD daar beheert (ADR 0006 stap 3): of de agent ze heeft toegepast, een route toevoegen of verwijderen met een controle van de wijziging en het precieze bestand, één wijziging terug, en hervatten na een mislukte toepassing.
 - `mvd-agent report --managed-file`: the agent applies MVD's routes to one managed Caddy file, validates and reloads the local Caddy, checks the result, puts the previous file back on any failure and reports the outcome (ADR 0006 step 3).
 - `mvd-agent report --managed-file`: de agent past de routes van MVD toe op één beheerd Caddy-bestand, controleert en herlaadt de lokale Caddy, controleert de uitkomst, zet bij elke fout het vorige bestand terug en meldt de uitkomst (ADR 0006 stap 3).
 - Routes per machine (ADR 0006 step 3, server side): preview and apply the routes of a machine with a revision check and one rollback point; the agent gets the exact Caddy import file and reports the result, and a failed apply pauses changes to that machine until a person resumes them.

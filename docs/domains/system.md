@@ -401,6 +401,8 @@ not built yet; it must exist and be rehearsed before the cutover.
 
 ### Routes per machine
 
+On the System page each enrolled machine has a section "Routes managed by MVD": the status (applied, waiting for the agent, or paused with the agent's reason), the routes, a form to add one, Remove per route, "Go back one change" and "Resume changes". Every change shows the route diff and the exact file before Apply.
+
 - **Shape.** The same route fields and checks as the built-in runtime. On a machine a route is
   `local_http`, `local_https` or `public`; Tailscale routes come later (`access_machine`).
 - **The import file.** MVD renders a Caddyfile fragment per machine: one site block per address
