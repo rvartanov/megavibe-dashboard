@@ -311,7 +311,9 @@ def test_a_service_only_learns_about_its_own_tokens(core: Core, client: TestClie
     assert _introspect(client, svc, access).json()["active"] is True
     # A tampered or foreign token is inactive.
     head, payload, sig = access.split(".")
-    assert _introspect(client, svc, f"{head}.{payload}.{sig[:-2]}AA").json() == {"active": False}
+    # Change a character in the middle: the last ones carry padding bits and may decode the same.
+    flipped = sig[:10] + ("B" if sig[10] == "A" else "A") + sig[11:]
+    assert _introspect(client, svc, f"{head}.{payload}.{flipped}").json() == {"active": False}
     assert _introspect(client, svc, "not-a-token").json() == {"active": False}
 
 
