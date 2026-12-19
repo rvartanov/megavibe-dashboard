@@ -250,6 +250,8 @@
   "monitoring.detail.legend": "One bar per day. Full bar: all fine. Lower bar: degraded. Short bar: a failure. Dot: not measured.",
   "monitoring.detail.loading": "Loading the history…",
   "monitoring.detail.no_uptime": "No measurements yet",
+  "monitoring.detail.problem_days": "Days with a problem ({n})",
+  "monitoring.detail.problem_days_none": "No day with a problem in the last 90 days.",
   "monitoring.detail.response": "Response time, {check}",
   "monitoring.detail.response_label": "Response times over the last day, highest {ms} ms.",
   "monitoring.detail.response_none": "No response times measured in the last day.",

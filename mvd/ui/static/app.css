@@ -127,6 +127,8 @@
 .mvd-spark__line{fill:none;stroke:var(--accent);stroke-width:2;vector-effect:non-scaling-stroke}
 .mvd-spark__slow{stroke:var(--line);stroke-dasharray:4 4;vector-effect:non-scaling-stroke}
 .mvd-hint{font-size:var(--type-small);margin:var(--space-1) 0 0}
+.mvd-problem-days{list-style:none;margin:var(--space-2) 0 0;padding:0;display:grid;gap:var(--space-1)}
+.mvd-problem-days li{display:flex;align-items:center;gap:var(--space-1)}
 .mvd-scroll{overflow-x:auto}
 .mvd-latest{width:100%;border-collapse:collapse;font-size:var(--type-secondary)}
 .mvd-latest caption{text-align:start;font-size:var(--type-small);color:var(--secondary);padding-bottom:var(--space-1)}

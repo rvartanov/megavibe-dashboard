@@ -139,6 +139,14 @@ const dayText = (ctx, d) => {
   return d.status === "none" ? ctx.t("monitoring.detail.day_none", { day }) : ctx.t("monitoring.detail.day", { day, failed: d.failed, measured: d.measured });
 };
 
+// The bars are a picture; the days with a problem are also a list, for keyboard and screen reader.
+function problemDays(ctx, days) {
+  const bad = days.filter((d) => d.status === "failed" || d.status === "degraded").reverse();
+  if (!bad.length) return `<p class="ds-muted mvd-hint">${esc(ctx.t("monitoring.detail.problem_days_none"))}</p>`;
+  return `<details class="mvd-hint"><summary>${esc(ctx.t("monitoring.detail.problem_days", { n: bad.length }))}</summary>
+    <ul class="mvd-problem-days">${bad.map((d) => `<li>${stateIcon(ctx, d.status)} ${esc(dayText(ctx, d))}</li>`).join("")}</ul></details>`;
+}
+
 function spark(ctx, history) {
   const points = history.response;
   if (!points.length) return `<p class="ds-muted">${esc(ctx.t("monitoring.detail.response_none"))}</p>`;
@@ -181,6 +189,7 @@ function detail(ctx, history, node, names) {
     <div class="mvd-metric__head"><span>${esc(t("monitoring.detail.uptime"))}</span><strong>${esc(uptime)}</strong></div>
     <div class="mvd-days" role="img" aria-label="${esc(t("monitoring.detail.days_label", { failed: failedDays }))}">${bars}</div>
     <div class="mvd-days__axis ds-muted"><span>${esc(t("monitoring.detail.days_back"))}</span><span>${esc(t("monitoring.detail.today"))}</span></div>
+    ${problemDays(ctx, history.days)}
     <p class="ds-muted mvd-hint">${esc(t("monitoring.detail.legend"))}</p></div>
     <div class="mvd-metric">${spark(ctx, history)}</div></div>${table}${checks}`;
 }
