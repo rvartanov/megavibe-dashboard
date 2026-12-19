@@ -13,7 +13,7 @@ from fastapi import APIRouter
 from mvd.core.context import Core
 from mvd.core.domain import Domain, Health, NavItem, Status
 from mvd.system import web
-from mvd.system.actions import ACTIONS, ROLES, ROUTE_READ
+from mvd.system.actions import ACTIONS, DNS_READ, MACHINE_READ, ROLES, ROUTE_READ
 from mvd.system.errors import RouteError, RuntimeFailure, StateError, SystemProblem
 from mvd.system.runtime import CaddyRuntime
 from mvd.system.service import (
@@ -88,7 +88,16 @@ def domain(settings: Settings | None = None) -> Domain:
         actions=ACTIONS,
         roles=ROLES,
         schemas=(SCHEMA,),
-        nav=(NavItem("/system", "domain.system", "server", ROUTE_READ),),
+        # Machines and DNS have their own read actions: either also opens the page.
+        nav=(
+            NavItem(
+                "/system",
+                "domain.system",
+                "server",
+                ROUTE_READ,
+                also=(MACHINE_READ, DNS_READ),
+            ),
+        ),
         router=router,
         health=health,
         order=60,
