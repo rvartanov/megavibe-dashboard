@@ -165,11 +165,16 @@ def routes(api: APIRouter, core: Core, errors: Any) -> None:
     @api.post("/agent/report")
     async def report(request: Request, who: CallerDep) -> dict[str, Any]:
         name = own_machine(who)
-        raw = await request.body()
-        if len(raw) > MAX_REPORT_BYTES:
+        declared = request.headers.get("content-length", "")
+        if declared.isdigit() and int(declared) > MAX_REPORT_BYTES:
             raise _invalid()
+        raw = bytearray()
+        async for chunk in request.stream():
+            raw += chunk
+            if len(raw) > MAX_REPORT_BYTES:
+                raise _invalid()  # stop reading at the limit, also for a streamed body
         try:
-            body = Report.model_validate_json(raw)
+            body = Report.model_validate_json(bytes(raw))
         except ValueError:
             raise _invalid() from None
         data = body.model_dump()

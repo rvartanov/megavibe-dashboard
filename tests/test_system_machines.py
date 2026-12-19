@@ -192,6 +192,19 @@ def test_a_report_of_unknown_shape_or_size_is_refused(world: tuple[Core, TestCli
     )
     assert big.status_code == 400
 
+    def chunks() -> Iterator[bytes]:
+        yield b'{"version":"'
+        for _ in range(400):
+            yield b"x" * 1024
+        yield b'"}'
+
+    streamed = client.post(
+        f"{BASE}/agent/report",
+        content=chunks(),
+        headers={**agent, "Content-Type": "application/json"},
+    )
+    assert streamed.status_code == 400
+
 
 def test_a_new_code_cuts_off_the_old_agent_and_removal_cuts_off_all(
     world: tuple[Core, TestClient],
