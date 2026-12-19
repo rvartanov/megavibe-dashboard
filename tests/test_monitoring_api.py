@@ -975,3 +975,19 @@ def test_the_timeline_lists_openings_and_closings_of_the_last_week(
     w.now += timedelta(days=8)
     later = client.get("/api/monitoring/status", headers=operator).json()["timeline"]
     assert [e for e in later if e["check"] == "web-app.http"] == []
+
+
+def test_the_timeline_keeps_the_status_an_incident_opened_with(
+    world: tuple[World, Core, TestClient],
+) -> None:
+    w, core, client = world
+    operator = person(core, "operator", {"role": "monitoring-operator"})
+    w.http = Status.DEGRADED
+    run_twice(w, client, operator)
+    w.http = Status.FAILED
+    run_twice(w, client, operator)
+    report = client.get("/api/monitoring/status", headers=operator).json()
+    incident = next(i for i in report["incidents"] if i["check"] == "web-app.http")
+    assert incident["status"] == "failed"
+    opened = [e for e in report["timeline"] if e["check"] == "web-app.http"]
+    assert [(e["event"], e["status"]) for e in opened] == [("opened", "degraded")]

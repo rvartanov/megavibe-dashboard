@@ -330,7 +330,7 @@ class Service:
                         **base,
                         "at": incident.opened_at,
                         "event": "opened",
-                        "status": incident.status.value,
+                        "status": incident.opened_status.value,
                     }
                 )
             if incident.closed_at is not None and _after(incident.closed_at, cutoff):
