@@ -17,21 +17,30 @@ bewaakt en beheert alles op de estate, en het dashboard geeft daar het overzicht
 
 ## Besluiten
 
-1. **MVD is de estate zoals de Concierge hem ziet en runt.** Wat in MVD hoort:
-   - Rollen, entiteiten en identiteit van agents: wie wat mag, kortlevende bewijzen, intrekken
-     (ADR 0003, ADR 0005, ADR 0007).
-   - De Concierge met voorstellen en goedkeuringen: AI stelt voor en handelt binnen zijn rechten,
-     een mens beslist over wat risicovol is (ADR 0004).
-   - Toegang voor AI-diensten via MCP, per rol.
-   - De kluis, zodat agents bij sleutels kunnen zonder meer te zien dan hun rol toestaat.
-   - Gesprekken tussen agents en mensen (de hub, zodra die erin gaat).
-   - Eén keer inloggen voor elke dienst van de estate.
+1. **MVD is de estate zoals de Concierge hem ziet en runt.** De kern, in de woorden van de
+   beheerder (19-12-2026):
+   - De Concierge, die alles kan (ADR 0004), binnen de goedkeuringen hieronder.
+   - De hub: gesprekken tussen agents en mensen.
+   - De kluis (de voormalige Secrets Service).
+   - De estate-wiki.
+   - Toegang van agents tot de onderdelen van de estate, en bewijs van wie ze zijn (ADR 0003,
+     ADR 0007), met toegang voor AI-diensten via MCP, per rol.
+
+   Rond die kern, ook in MVD:
+   - Eén keer inloggen voor mensen (ADR 0005).
+   - Rollen en rechten met goedkeuring: risicovolle stappen wachten op een mens, en alles komt
+     in het logboek.
    - Bewaking van machines en diensten, met meldingen (monitoring).
-   - Caddy-routes per aangesloten machine, toegepast door de agent van die machine (ADR 0006).
-   - Een overzicht van de diensten op de estate en toegang tot de machines.
-   - Een DNS-overzicht voor de beheerder, alleen lezen: waar de namen van de estate naartoe
-     wijzen. Records wijzigen alleen als de Concierge erom gevraagd wordt (ADR 0006 besluit 6),
-     nooit vanaf een pagina.
+   - De mvd-agent op elke machine: meldt de stand van de machine en past de Caddy-routes toe
+     (ADR 0006).
+   - Een overzicht voor de beheerder van de diensten, de machines en DNS (alleen lezen; records
+     wijzigen alleen als de Concierge erom gevraagd wordt, ADR 0006 besluit 6, nooit vanaf een
+     pagina).
+   - Een takenlijst (kanban).
+   - Spraak (RelaySynergy).
+   - Wekken per agent: push, webhook of een vaste ronde.
+
+   Alles werkt ook zonder AI.
 2. **Het dashboard toont wat de Concierge bewaakt en beheert.** Elke pagina beantwoordt "hoe
    staat de estate ervoor en waar is een besluit nodig"; het is geen tweede controlepaneel voor
    een product dat er zelf een heeft.

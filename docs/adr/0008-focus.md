@@ -17,20 +17,28 @@ the estate, and the dashboard gives the overview of it.
 
 ## Decisions
 
-1. **MVD is the estate as seen and run by its Concierge.** What belongs in MVD:
-   - Roles, entities and agent identity: who may do what, short-lived proofs, revocation
-     (ADR 0003, ADR 0005, ADR 0007).
-   - The Concierge with proposals and approvals: AI proposes and acts within its rights, a
-     person decides what is risky (ADR 0004).
-   - Access for AI services through MCP, per role.
-   - The vault, so agents reach keys without seeing more than their role allows.
-   - Conversations between agents and people (the hub, when it moves in).
-   - One sign-in for every estate service.
+1. **MVD is the estate as seen and run by its Concierge.** The core, in the maintainer's
+   words (19-12-2026):
+   - The Concierge, which can do everything (ADR 0004), within the approvals below.
+   - The hub: conversations between agents and people.
+   - The vault (the former Secrets Service).
+   - The estate wiki.
+   - Access for agents to the parts of the estate, and proof of who they are (ADR 0003,
+     ADR 0007), including access for AI services through MCP, per role.
+
+   Around that core, also in MVD:
+   - One sign-in for people (ADR 0005).
+   - Roles and grants with approvals: risky steps wait for a person, and everything is audited.
    - Watching machines and services, with alerts (monitoring).
-   - Caddy routes per connected machine, applied by the machine's agent (ADR 0006).
-   - An overview of the services on the estate and access to its machines.
-   - An overview of DNS for the maintainer, read only: where the estate's names point. Records
-     change only when the Concierge is asked to (ADR 0006 decision 6), never from a page.
+   - The mvd-agent on each machine: it reports the machine's state and applies its Caddy
+     routes (ADR 0006).
+   - An overview for the maintainer of the services, the machines and DNS (read only; records
+     change only when the Concierge is asked, ADR 0006 decision 6, never from a page).
+   - A task list (kanban).
+   - Voice (RelaySynergy).
+   - Waking per agent: push, webhook or a scheduled round.
+
+   Everything works without AI.
 2. **The dashboard shows what the Concierge watches and manages.** Every page answers "what is
    the state of the estate and what needs a decision"; it is not a second control panel for a
    product that has its own.
