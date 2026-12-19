@@ -167,6 +167,7 @@
   "cli.operator.service_differs": "Dienst {name} bestaat al met andere redirect-adressen; niets gewijzigd.",
   "cli.operator.service_done": "Dienst {name} geregistreerd, client {client}.",
   "cli.operator.service_exists": "Dienst {name} bestaat al met deze adressen; niets gewijzigd.",
+  "cli.operator.write_failed": "Kon het geheim niet naar het bestand schrijven ({reason}); de stap is teruggedraaid, niets gewijzigd.",
   "cli.security.dry_run": "Proefrun: {tokens} tokens ({kinds}), {live} geldig, {grants} rechten. Er is niets geschreven; voeg --apply toe om te importeren.",
   "cli.security.error": "Beveiliging: {reason}",
   "cli.security.imported": "{tokens} tokens geïmporteerd ({kinds}), {live} geldig, {grants} rechten.",

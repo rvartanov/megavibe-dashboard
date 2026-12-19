@@ -167,6 +167,7 @@
   "cli.operator.service_differs": "Service {name} exists with other redirect addresses; nothing changed.",
   "cli.operator.service_done": "Service {name} registered, client {client}.",
   "cli.operator.service_exists": "Service {name} exists with these addresses; nothing changed.",
+  "cli.operator.write_failed": "Could not write the secret file ({reason}); the step was undone, nothing changed.",
   "cli.security.dry_run": "Dry run: {tokens} tokens ({kinds}), {live} live, {grants} grants. Nothing was written; add --apply to import.",
   "cli.security.error": "Security: {reason}",
   "cli.security.imported": "Imported {tokens} tokens ({kinds}), {live} live, {grants} grants.",

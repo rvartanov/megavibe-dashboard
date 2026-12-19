@@ -112,19 +112,27 @@ def _service(args: argparse.Namespace, lang: str) -> int:
             raise Refused(str(exc)) from None
         # The file first: if it cannot be made, no secret exists that nobody holds.
         with _new_private_file(args.secret_file, lang) as write:
-            service, secret = _perform(
-                core,
-                admin,
-                lang,
-                "core.service.manage",
-                lambda: core.oidc.register(
+
+            def register() -> Any:
+                made = core.oidc.register(
                     args.name,
                     list(args.redirect_uri),
                     confidential=confidential,
                     logout_uri=None,
                     by=admin,
                     forward=args.forward,
-                ),
+                )
+                if made[1] is not None:
+                    # Inside the transaction: if the file cannot be written, nothing is kept.
+                    write(made[1])
+                return made
+
+            service, _secret = _perform(
+                core,
+                admin,
+                lang,
+                "core.service.manage",
+                register,
                 scope=scope,
                 detail=(
                     f"register uris={len(args.redirect_uri)} confidential={confidential}"
@@ -132,8 +140,6 @@ def _service(args: argparse.Namespace, lang: str) -> int:
                 ),
                 outcome_detail=lambda r: f"client={r[0].client_id}",
             )
-            if secret is not None:
-                write(secret)
         return i18n.translate(
             "cli.operator.service_done", lang, name=service.name, client=service.client_id
         )
@@ -202,17 +208,23 @@ def _connect(args: argparse.Namespace, lang: str) -> int:
             # A second token for an existing agent is a separate, deliberate step.
             raise Refused(i18n.translate("cli.operator.agent_exists", lang, name=args.agent))
         with _new_private_file(args.token_file, lang) as write:
-            entity, _assignment, token = _perform(
+
+            def connect() -> Any:
+                made = core.roles.connect(role.id, args.agent, by=admin, days=args.days)
+                # Inside the transaction: if the file cannot be written, nothing is kept.
+                write(made[2])
+                return made
+
+            entity, _assignment, _token = _perform(
                 core,
                 admin,
                 lang,
                 "core.role.manage",
-                lambda: core.roles.connect(role.id, args.agent, by=admin, days=args.days),
+                connect,
                 scope=f"role:{role.id}",
                 detail=f"connect name={args.agent} via=bearer days={args.days} {VIA}",
                 outcome_detail=lambda r: f"principal={r[0].id} assignment={r[1].id}",
             )
-            write(token)
         return i18n.translate(
             "cli.operator.connected",
             lang,
@@ -265,6 +277,11 @@ def _perform(
         raise Refused(i18n.translate("cli.operator.forbidden", lang, action=action)) from None
     except ApprovalRequired:
         raise Refused(i18n.translate("cli.operator.needs_approval", lang, action=action)) from None
+    except OSError as exc:
+        # The secret file could not be written: the step was rolled back.
+        raise Refused(
+            i18n.translate("cli.operator.write_failed", lang, reason=exc.strerror or str(exc))
+        ) from None
     except ValueError as exc:
         # A refusal by the rules themselves (a role one fills, a name in use, ...).
         raise Refused(i18n.translate("cli.operator.refused", lang, reason=str(exc))) from None
@@ -280,8 +297,9 @@ def _parse_grant(text: str, lang: str) -> tuple[str, str | None]:
 @contextlib.contextmanager
 def _new_private_file(path: Path | None, lang: str) -> Any:
     """Yield a writer for a new file only its owner can read; with ``path`` None, a writer
-    that refuses. The file is made before the secret exists, and removed again when the
-    step fails, so a secret is never made that nobody holds."""
+    that refuses. The file is made before the secret exists and written inside the step's
+    transaction, and removed again when the step fails, so a secret is never kept that
+    nobody holds."""
     if path is None:
 
         def nowhere(_: str) -> None:

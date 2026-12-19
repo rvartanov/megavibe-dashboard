@@ -174,3 +174,39 @@ def test_bad_days(data: Path, tmp_path: Path) -> None:
     args = ("connect", "--role", "one", "--agent", "one", "--token-file", str(tmp_path / "t"))
     assert op(data, *args, "--days", "0") == 1
     assert not (tmp_path / "t").exists()
+
+
+def test_a_failed_write_keeps_nothing(
+    data: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import errno
+    import os
+
+    from mvd.app import build_core
+
+    assert op(data, "role", "--name", "one", "--grant", "core.service.use@service:hub") == 0
+
+    def full(fd: int, data: bytes) -> int:
+        raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+
+    monkeypatch.setattr(os, "write", full)
+    token_file, secret_file = tmp_path / "tok", tmp_path / "sec"
+    assert op(data, "connect", "--role", "one", "--agent", "one", "--token-file",
+              str(token_file)) == 1  # fmt: skip
+    assert op(data, "service", "--name", "hub", "--redirect-uri", HUB, "--secret-file",
+              str(secret_file)) == 1  # fmt: skip
+    assert "undone" in capsys.readouterr().err
+    assert not token_file.exists()
+    assert not secret_file.exists()
+    monkeypatch.undo()
+    core = build_core(data)
+    try:
+        assert core.identities.by_name("one") is None
+        assert core.oidc.service("hub") is None
+        failed = [e for e in core.audit.recent(50) if e.outcome == "failed"]
+        assert sorted(e.action for e in failed) == ["core.role.manage", "core.service.manage"]
+    finally:
+        core.store.close()
+    # Nothing in the way of doing it again.
+    assert op(data, "connect", "--role", "one", "--agent", "one", "--token-file",
+              str(token_file)) == 0  # fmt: skip
