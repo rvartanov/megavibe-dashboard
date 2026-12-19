@@ -86,7 +86,8 @@ named by `MVD_MONITORING_MAIL_FILE` (the environment wins). Without `smtp_host` 
 
 | File key | Environment variable (`MVD_MONITORING_...`) |
 |---|---|
-| `smtp_host`, `smtp_port` (465), `smtp_user` | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER` |
+| `smtp_host`, `smtp_port`, `smtp_user` | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER` |
+| `smtp_security`: `tls` (default, port 465) or `starttls` (port 587) | `SMTP_SECURITY` |
 | `sender`, `recipient` | `MAIL_SENDER`, `MAIL_RECIPIENT` |
 | `password_file` | `SMTP_PASSWORD_FILE` |
 | `status_page` (link in the mail) | `STATUS_URL` |

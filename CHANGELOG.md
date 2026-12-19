@@ -2,6 +2,8 @@
 
 ## Unreleased / Niet uitgebracht
 
+- Monitoring mail: `smtp_security = "starttls"` (`MVD_MONITORING_SMTP_SECURITY`) sends over STARTTLS, default port 587, for mail services that offer only that; `tls` stays the default. The server certificate is checked either way.
+- Bewakingsmail: `smtp_security = "starttls"` (`MVD_MONITORING_SMTP_SECURITY`) verstuurt via STARTTLS, standaardpoort 587, voor maildiensten die alleen dat bieden; `tls` blijft de standaard. Het servercertificaat wordt altijd gecontroleerd.
 - Monitoring page in the Argos design: a summary row, tiles per network, machine and service, open incidents with a 7-day timeline, and the history of the chosen system (90 day bars, response times, latest measurements); refreshes every minute while open.
 - Bewakingspagina in het Argos-ontwerp: een samenvattingsrij, tegels per netwerk, machine en dienst, open storingen met een tijdlijn van 7 dagen, en de geschiedenis van het gekozen systeem (90 dagstaven, reactietijden, laatste metingen); ververst elke minuut zolang hij open staat.
 - `mvd monitoring import --argos-db FILE`: imports a copy of a running Argos's database (observations, day counts, check state, incidents with their ids), once, into empty monitoring tables; a dry run unless `--apply`.
