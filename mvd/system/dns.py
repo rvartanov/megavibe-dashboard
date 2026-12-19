@@ -1,0 +1,286 @@
+"""DNS read from the provider (ADR 0006 decision 6, step 4: read only).
+
+DNS is an API at the provider, not a machine, so the system domain talks to it itself. This
+first step reads every record of the zones and shows them; nothing is changed. Each record is
+marked ``public`` or ``private``: an ``A`` or ``AAAA`` record that points into a private range
+(RFC 1918, the shared range Tailscale uses, unique local IPv6, loopback) only resolves to
+something on the private network, so changing it later needs ``system.dns.manage``; anything
+else resolves for the public and will need ``system.dns.publish``.
+
+The first provider is TransIP (REST API v6). The account name comes from
+``MVD_DNS_TRANSIP_LOGIN``, the private key from ``MVD_DNS_TRANSIP_KEY_FILE`` or the systemd
+credential ``dns-transip-key``; the key file must be a private regular file. Tokens are asked
+read only and kept until shortly before they expire. ``MVD_DNS_ZONES`` (comma separated) limits
+the zones; without it every domain on the account is read. Until connections (ADR 0002) exist,
+the key is a credential file like the mail password, not a vault item.
+"""
+
+from __future__ import annotations
+
+import base64
+import ipaddress
+import json
+import os
+import secrets
+import stat
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import padding, rsa
+
+from mvd.system.errors import StateError
+
+API = "https://api.transip.nl/v6"
+CREDENTIAL = "dns-transip-key"
+TOKEN_SECONDS = 30 * 60
+CACHE_SECONDS = 60
+TIMEOUT = 10.0
+MAX_RESPONSE_BYTES = 4 * 1024 * 1024
+MAX_ZONES = 100
+# Ranges that only resolve to something on the private network.
+PRIVATE = tuple(
+    ipaddress.ip_network(n)
+    for n in (
+        "10.0.0.0/8",
+        "172.16.0.0/12",
+        "192.168.0.0/16",
+        "100.64.0.0/10",
+        "127.0.0.0/8",
+        "169.254.0.0/16",
+        "fc00::/7",
+        "fe80::/10",
+        "::1/128",
+    )
+)
+
+Fetch = Callable[[urllib.request.Request], bytes]
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+        return None
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect)
+
+
+def _fetch(request: urllib.request.Request) -> bytes:
+    try:
+        with _OPENER.open(request, timeout=TIMEOUT) as answer:
+            body: bytes = answer.read(MAX_RESPONSE_BYTES + 1)
+    except urllib.error.HTTPError as error:
+        raise StateError("dns_unavailable", f"provider answered {error.code}") from None
+    except (urllib.error.URLError, OSError, ValueError) as error:
+        raise StateError("dns_unavailable", type(error).__name__) from None
+    if len(body) > MAX_RESPONSE_BYTES:
+        raise StateError("dns_unavailable", "answer too large")
+    return body
+
+
+def reach(kind: str, content: str) -> str:
+    """``private`` for an address record into a private range, ``public`` otherwise."""
+    if kind not in ("A", "AAAA"):
+        return "public"
+    try:
+        address = ipaddress.ip_address(content.strip())
+    except ValueError:
+        return "public"
+    return "private" if any(address in net for net in PRIVATE) else "public"
+
+
+@dataclass(frozen=True)
+class Settings:
+    login: str
+    key_file: Path
+    zones: tuple[str, ...] = ()
+    api: str = API
+
+
+def settings_from_env(env: Mapping[str, str] | None = None) -> Settings | None:
+    """DNS settings, or ``None`` when no provider is configured."""
+    env = os.environ if env is None else env
+    login = env.get("MVD_DNS_TRANSIP_LOGIN", "").strip()
+    if not login:
+        return None
+    path = env.get("MVD_DNS_TRANSIP_KEY_FILE", "").strip()
+    if not path and env.get("CREDENTIALS_DIRECTORY"):
+        path = str(Path(env["CREDENTIALS_DIRECTORY"]) / CREDENTIAL)
+    if not path:
+        raise StateError("dns_settings_invalid", "no key file")
+    zones = tuple(z.strip().lower().rstrip(".") for z in env.get("MVD_DNS_ZONES", "").split(","))
+    return Settings(login, Path(path), tuple(z for z in zones if z))
+
+
+def _private_key(path: Path) -> rsa.RSAPrivateKey:
+    try:
+        info = path.stat()
+        if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077:
+            raise StateError("dns_settings_invalid", "the key file must be private")
+        key = serialization.load_pem_private_key(path.read_bytes(), password=None)
+    except OSError:
+        raise StateError("dns_settings_invalid", "the key file cannot be read") from None
+    except ValueError:
+        raise StateError("dns_settings_invalid", "the key file is not a PEM key") from None
+    if not isinstance(key, rsa.RSAPrivateKey):
+        raise StateError("dns_settings_invalid", "the key is not an RSA key")
+    return key
+
+
+@dataclass(frozen=True)
+class Record:
+    name: str
+    type: str
+    content: str
+    ttl: int
+    reach: str
+
+    def to_json(self) -> dict[str, Any]:
+        return {
+            "name": self.name,
+            "type": self.type,
+            "content": self.content,
+            "ttl": self.ttl,
+            "reach": self.reach,
+        }
+
+
+class TransIP:
+    """A read-only client for TransIP's REST API v6."""
+
+    def __init__(
+        self,
+        settings: Settings,
+        *,
+        fetch: Fetch | None = None,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self.settings = settings
+        self._given = fetch
+        self._clock = clock
+        self._token: tuple[str, float] | None = None
+
+    def _token_now(self) -> str:
+        if self._token is not None and self._clock() < self._token[1]:
+            return self._token[0]
+        body = json.dumps(
+            {
+                "login": self.settings.login,
+                "nonce": secrets.token_hex(16),
+                "read_only": True,
+                "expiration_time": "30 minutes",
+                "label": f"mvd read {secrets.token_hex(4)}",
+                "global_key": True,
+            }
+        ).encode("utf-8")
+        key = _private_key(self.settings.key_file)
+        signature = key.sign(body, padding.PKCS1v15(), hashes.SHA512())
+        request = urllib.request.Request(  # noqa: S310 (fixed https address)
+            self.settings.api + "/auth",
+            data=body,
+            headers={
+                "Content-Type": "application/json",
+                "Signature": base64.b64encode(signature).decode("ascii"),
+            },
+            method="POST",
+        )
+        token = self._json(request).get("token")
+        if not isinstance(token, str) or not token:
+            raise StateError("dns_unavailable", "no token in the answer")
+        # Renew a minute early, so a token never runs out during a read.
+        self._token = (token, self._clock() + TOKEN_SECONDS - 60)
+        return token
+
+    def _json(self, request: urllib.request.Request) -> dict[str, Any]:
+        try:
+            answer = json.loads((self._given or _fetch)(request))
+        except (ValueError, UnicodeError, RecursionError):
+            raise StateError("dns_unavailable", "answer is not JSON") from None
+        if not isinstance(answer, dict):
+            raise StateError("dns_unavailable", "answer is not an object")
+        return answer
+
+    def _get(self, path: str) -> dict[str, Any]:
+        request = urllib.request.Request(  # noqa: S310 (fixed https address)
+            self.settings.api + path,
+            headers={"Authorization": f"Bearer {self._token_now()}", "Accept": "application/json"},
+        )
+        return self._json(request)
+
+    def zones(self) -> list[str]:
+        if self.settings.zones:
+            return list(self.settings.zones)
+        listed = self._get("/domains").get("domains")
+        if not isinstance(listed, list):
+            raise StateError("dns_unavailable", "no domain list")
+        names = [d.get("name") for d in listed if isinstance(d, dict)]
+        return sorted({n.lower() for n in names if isinstance(n, str) and n})[:MAX_ZONES]
+
+    def records(self, zone: str) -> list[Record]:
+        entries = self._get(f"/domains/{urllib.parse.quote(zone, safe='')}/dns").get("dnsEntries")
+        if not isinstance(entries, list):
+            raise StateError("dns_unavailable", "no record list")
+        found = []
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            name, kind = entry.get("name"), entry.get("type")
+            content, ttl = entry.get("content"), entry.get("expire")
+            if not (isinstance(name, str) and isinstance(kind, str) and isinstance(content, str)):
+                continue
+            if not isinstance(ttl, int) or isinstance(ttl, bool):
+                ttl = 0
+            kind = kind.upper()
+            found.append(Record(name, kind, content, ttl, reach(kind, content)))
+        return sorted(found, key=lambda r: (r.name, r.type, r.content))
+
+
+@dataclass
+class Dns:
+    """The zones as last read, kept :data:`CACHE_SECONDS` so a page reload does not ask the
+    provider again. Shared by all requests of one process."""
+
+    client: TransIP | None
+    problem: StateError | None = None
+    clock: Callable[[], float] = time.monotonic
+    _cached: tuple[float, dict[str, Any]] | None = field(default=None, init=False)
+    _lock: threading.Lock = field(default_factory=threading.Lock, init=False)
+
+    @classmethod
+    def from_env(cls, env: Mapping[str, str] | None = None) -> Dns:
+        """From the environment; a bad setting is kept and reported on use, so it never
+        stops MVD from starting."""
+        try:
+            settings = settings_from_env(env)
+        except StateError as problem:
+            return cls(None, problem)
+        return cls(None if settings is None else TransIP(settings))
+
+    def read(self, *, fresh: bool = False) -> dict[str, Any]:
+        if self.problem is not None:
+            raise self.problem
+        if self.client is None:
+            return {"configured": False, "zones": []}
+        with self._lock:
+            now = self.clock()
+            if not fresh and self._cached and now - self._cached[0] < CACHE_SECONDS:
+                return self._cached[1]
+            zones = [
+                {"name": z, "records": [r.to_json() for r in self.client.records(z)]}
+                for z in self.client.zones()
+            ]
+            result = {
+                "configured": True,
+                "provider": "transip",
+                "zones": zones,
+                "read_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            }
+            self._cached = (now, result)
+            return result

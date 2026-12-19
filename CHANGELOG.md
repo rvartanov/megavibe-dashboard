@@ -2,6 +2,8 @@
 
 ## Unreleased / Niet uitgebracht
 
+- DNS at the provider, read only (ADR 0006 step 4): `GET /api/system/dns` shows every record of the zones at TransIP, each marked public or private, with `system.dns.read` (in the `system-viewer` role); settings `MVD_DNS_TRANSIP_LOGIN`, `MVD_DNS_TRANSIP_KEY_FILE` (or credential `dns-transip-key`) and `MVD_DNS_ZONES`.
+- DNS bij de provider, alleen lezen (ADR 0006 stap 4): `GET /api/system/dns` toont alle records van de zones bij TransIP, elk gemarkeerd als publiek of privé, met `system.dns.read` (in de rol `system-viewer`); instellingen `MVD_DNS_TRANSIP_LOGIN`, `MVD_DNS_TRANSIP_KEY_FILE` (of credential `dns-transip-key`) en `MVD_DNS_ZONES`.
 - `mvd-verify` (ADR 0007 step 3): a one-file Python library for estate services to check an MVD agent token offline (key set kept at most 5 minutes, refused when MVD's keys cannot be had) and to ask MVD before a risky step.
 - `mvd-verify` (ADR 0007 stap 3): een Python-bibliotheek van één bestand waarmee estate-diensten een agenttoken van MVD offline controleren (sleutelset hooguit 5 minuten bewaard, geweigerd als de sleutels van MVD niet op te halen zijn) en MVD vragen voor een risicovolle stap.
 - System page: per machine, the routes MVD manages there (ADR 0006 step 3): whether the agent applied them, add or remove a route with a review of the change and the exact file, go back one change, and resume after a failed apply.

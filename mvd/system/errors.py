@@ -67,6 +67,9 @@ MESSAGES = {
     "machine_paused": "Changes to this machine are paused after a failed apply. Resume first.",
     "access_machine": "On a machine a route is local or public. Tailscale routes come later.",
     "applied_invalid": "The agent reported an unknown revision or result.",
+    # DNS (ADR 0006 decision 6)
+    "dns_unavailable": "The DNS provider could not be read. Try again later.",
+    "dns_settings_invalid": "The DNS provider settings are not valid (account name or key).",
 }
 
 
