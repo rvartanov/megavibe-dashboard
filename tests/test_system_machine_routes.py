@@ -213,6 +213,11 @@ def test_the_agent_cannot_claim_a_future_revision_or_step_back(
     # The agent may not change routes itself, nor answer for another machine's routes.
     own = client.post(f"{BASE}/machines/server-a/routes/preview", json=save(2), headers=agent)
     assert own.status_code == 403
+    # Nor probe another machine's state through apply: refused before anything is read.
+    for name in ("server-a", "server-z"):
+        probe = {"action": "rollback", "revision": 9, "plan_id": "0" * 64}
+        refused = client.post(f"{BASE}/machines/{name}/routes/apply", json=probe, headers=agent)
+        assert refused.status_code == 403
     machine(core, client, "server-b")
     assert client.get(f"{BASE}/machines/server-b/routes", headers=agent).status_code == 403
 
