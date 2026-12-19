@@ -86,7 +86,7 @@ SCHEMA = Schema(
         ),
         Migration(
             3,
-            "day counts per check for the uptime history",
+            "day counts per check for the uptime history; the status an incident opened with",
             (
                 # A count per check, UTC day and status, kept much longer than the
                 # observations; filled from the observations that are still there.
@@ -102,6 +102,10 @@ SCHEMA = Schema(
                 " FROM monitoring_observation"
                 " GROUP BY check_id, substr(observed_at, 1, 10), status",
                 "CREATE INDEX monitoring_incident_opened ON monitoring_incident (opened_at)",
+                # ``status`` follows an incident as it worsens; the timeline shows how it
+                # began. Older incidents only know their latest status.
+                "ALTER TABLE monitoring_incident ADD COLUMN opened_status TEXT",
+                "UPDATE monitoring_incident SET opened_status = status",
             ),
         ),
     ),
@@ -127,6 +131,7 @@ class Incident:
     status: Status
     closed_by: str | None
     close_reason: str | None
+    opened_status: Status
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -143,7 +148,8 @@ class Incident:
 
 
 _INCIDENT_COLUMNS = (
-    "id, check_id, system_id, severity, opened_at, closed_at, status, closed_by, close_reason"
+    "id, check_id, system_id, severity, opened_at, closed_at, status, closed_by, close_reason,"
+    " opened_status"
 )
 
 
@@ -158,6 +164,7 @@ def _incident(row: tuple[Any, ...]) -> Incident:
         status=Status(row[6]),
         closed_by=row[7],
         close_reason=row[8],
+        opened_status=Status(row[9] or row[6]),
     )
 
 
@@ -291,9 +298,10 @@ class Ledger:
     ) -> int:
         with self._store.transaction() as conn:
             cursor = conn.execute(
-                "INSERT INTO monitoring_incident (check_id, system_id, severity, opened_at, status)"
-                " VALUES (?, ?, ?, ?, ?)",
-                (check_id, system_id, severity, ts(at), status.value),
+                "INSERT INTO monitoring_incident"
+                " (check_id, system_id, severity, opened_at, status, opened_status)"
+                " VALUES (?, ?, ?, ?, ?, ?)",
+                (check_id, system_id, severity, ts(at), status.value, status.value),
             )
             return int(cursor.lastrowid or 0)
 
@@ -327,7 +335,7 @@ class Ledger:
                 " WHERE id = ?",
                 (ts(at), by, reason, row[0]),
             )
-        return _incident((*row[:5], ts(at), *row[6:7], by, reason))
+        return _incident((*row[:5], ts(at), row[6], by, reason, *row[9:]))
 
     def open_incident_of(self, check_id: str) -> Incident | None:
         with self._store.reading() as conn:
