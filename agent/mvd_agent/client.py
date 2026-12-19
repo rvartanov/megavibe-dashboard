@@ -15,20 +15,44 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from mvd_agent.messages import text
+
 TIMEOUT = 30
 
 
 class AgentError(Exception):
-    """Something the operator should know; the message never holds the token."""
+    """Something the operator should know; the message never holds the token.
+
+    It carries a catalogue key and its parameters; ``str()`` gives the text in the
+    operator's language.
+    """
+
+    def __init__(self, key: str, **params: object) -> None:
+        super().__init__(key)
+        self.key = key
+        self.params = params
+
+    def __str__(self) -> str:
+        return text(self.key, **self.params)
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Never follow a redirect: the bearer token must not reach another address."""
+
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+        return None
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect)
 
 
 def check_url(url: str) -> str:
     parts = urlsplit(url)
     local = parts.hostname in ("127.0.0.1", "localhost", "::1")
     if parts.scheme != "https" and not (parts.scheme == "http" and local):
-        raise AgentError("the MVD address must use https")
+        raise AgentError("error.url_scheme")
     if parts.username or parts.password or parts.query or parts.fragment:
-        raise AgentError("the MVD address takes no user, query or fragment")
+        raise AgentError("error.url_parts")
     return url.rstrip("/")
 
 
@@ -51,12 +75,12 @@ def read_token(path: Path) -> str:
     try:
         info = path.lstat()
     except OSError as exc:
-        raise AgentError(f"cannot read the token file ({type(exc).__name__})") from None
+        raise AgentError("error.token_unreadable", kind=type(exc).__name__) from None
     if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077 or info.st_uid != os.getuid():
-        raise AgentError("the token file must be a regular file of this user with mode 0600")
+        raise AgentError("error.token_mode")
     token = path.read_text(encoding="ascii").strip()
     if not token:
-        raise AgentError("the token file is empty")
+        raise AgentError("error.token_empty")
     return token
 
 
@@ -70,9 +94,11 @@ def call(base: str, method: str, path: str, body: Any = None, token: str | None 
     if token is not None:
         request.add_header("Authorization", f"Bearer {token}")
     try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT) as answer:  # noqa: S310
+        with _OPENER.open(request, timeout=TIMEOUT) as answer:
             return json.loads(answer.read(1024 * 1024) or b"null")
     except urllib.error.HTTPError as exc:
+        if 300 <= exc.code < 400:
+            raise AgentError("error.redirect") from None
         code = ""
         try:
             detail = json.loads(exc.read(64 * 1024)).get("detail")
@@ -80,6 +106,6 @@ def call(base: str, method: str, path: str, body: Any = None, token: str | None 
                 code = str(detail.get("code") or "")
         except (ValueError, AttributeError):
             pass
-        raise AgentError(f"MVD answered {exc.code} {code}".strip()) from None
+        raise AgentError("error.http", status=exc.code, code=code) from None
     except (OSError, ValueError) as exc:
-        raise AgentError(f"cannot reach MVD ({type(exc).__name__})") from None
+        raise AgentError("error.unreachable", kind=type(exc).__name__) from None

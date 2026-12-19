@@ -7,8 +7,8 @@ import os
 from pathlib import Path
 
 import pytest
-from mvd_agent import collect
-from mvd_agent.client import AgentError, check_url, read_token, write_token
+from mvd_agent import collect, messages
+from mvd_agent.client import AgentError, call, check_url, read_token, write_token
 
 CONFIG = {
     "apps": {
@@ -124,3 +124,95 @@ def test_the_address_must_be_https() -> None:
     for bad in ("http://mvd.example.test", "https://u:p@mvd.example.test", "ftp://x"):
         with pytest.raises(AgentError):
             check_url(bad)
+
+
+def test_hosts_inside_subroutes_are_found() -> None:
+    config = {
+        "apps": {
+            "http": {
+                "servers": {
+                    "srv0": {
+                        "routes": [
+                            {
+                                "handle": [
+                                    {
+                                        "handler": "subroute",
+                                        "routes": [
+                                            {
+                                                "match": [{"host": ["inner.example.test"]}],
+                                                "handle": [
+                                                    {
+                                                        "handler": "reverse_proxy",
+                                                        "upstreams": [{"dial": "127.0.0.1:9001"}],
+                                                    }
+                                                ],
+                                            }
+                                        ],
+                                    }
+                                ]
+                            },
+                            {
+                                "match": [{"host": ["outer.example.test"]}],
+                                "handle": [
+                                    {
+                                        "handler": "subroute",
+                                        "routes": [
+                                            {
+                                                "handle": [
+                                                    {
+                                                        "handler": "reverse_proxy",
+                                                        "upstreams": [{"dial": "127.0.0.1:9002"}],
+                                                    }
+                                                ]
+                                            }
+                                        ],
+                                    }
+                                ],
+                            },
+                        ]
+                    }
+                }
+            }
+        }
+    }
+    assert collect.sites(config) == [
+        {"host": "inner.example.test", "managed": False, "upstreams": ["127.0.0.1:9001"]},
+        {"host": "outer.example.test", "managed": False, "upstreams": ["127.0.0.1:9002"]},
+    ]
+
+
+def test_messages_follow_the_operator_language() -> None:
+    assert "https" in messages.text_in("nl", "error.url_scheme")
+    assert messages.language({"LANG": "nl_NL.UTF-8"}) == "nl"
+    assert messages.language({"MVD_LANG": "en", "LANG": "nl_NL.UTF-8"}) == "en"
+    assert messages.language({"LANG": "C.UTF-8"}) == "en"
+    assert set(messages.TEXTS["nl"]) == set(messages.TEXTS["en"])
+
+
+def test_authenticated_calls_do_not_follow_redirects() -> None:
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    seen: list[str | None] = []
+
+    class Redirect(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            seen.append(self.headers.get("Authorization"))
+            self.send_response(302)
+            self.send_header("Location", f"http://127.0.0.1:{self.server.server_port}/next")
+            self.end_headers()
+
+        def log_message(self, *args: object) -> None:
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Redirect)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        base = f"http://127.0.0.1:{server.server_port}"
+        with pytest.raises(AgentError) as caught:
+            call(base, "GET", "/first", token="secret-token")
+        assert caught.value.key == "error.redirect"
+        assert len(seen) == 1  # the redirect target was never asked
+    finally:
+        server.shutdown()

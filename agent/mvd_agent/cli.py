@@ -20,6 +20,7 @@ from typing import Any
 
 from mvd_agent import __version__, collect
 from mvd_agent.client import AgentError, call, check_url, read_token, write_token
+from mvd_agent.messages import text
 
 DEFAULT_ADMIN = "http://127.0.0.1:2019"
 
@@ -43,7 +44,7 @@ def build_report(
 def enrol(args: argparse.Namespace) -> int:
     base = check_url(args.url)
     if args.token_file.exists():
-        raise AgentError("the token file exists already; remove it to enrol again")
+        raise AgentError("error.token_exists")
     code = sys.stdin.readline().strip()
     answer = call(
         base,
@@ -52,7 +53,7 @@ def enrol(args: argparse.Namespace) -> int:
         {"machine": args.machine, "code": code, "version": __version__},
     )
     write_token(args.token_file, str(answer["token"]))
-    print(f"enrolled as {answer['machine']}; token stored in {args.token_file}")
+    print(text("cli.enrol.done", machine=answer["machine"], path=args.token_file))
     return 0
 
 
@@ -65,7 +66,7 @@ def report(args: argparse.Namespace) -> int:
             body = build_report(args.caddy_admin, args.caddy, args.tailscale)
             answer = call(base, "POST", "/api/system/agent/report", body, token=token)
             if args.once:
-                print("reported" + (" (changed)" if answer.get("changed") else ""))
+                print(text("cli.report.changed" if answer.get("changed") else "cli.report.done"))
                 return 0
         except AgentError as exc:
             if args.once:
@@ -79,22 +80,29 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--version", action="version", version=f"mvd-agent {__version__}")
     sub = parser.add_subparsers(dest="command")
 
-    p_enrol = sub.add_parser("enrol", help="trade a one-time code (on stdin) for a token")
-    p_enrol.add_argument("--url", required=True, help="the MVD address, https://...")
-    p_enrol.add_argument("--machine", required=True, help="the machine's name in MVD")
-    p_enrol.add_argument("--token-file", type=Path, required=True)
+    p_enrol = sub.add_parser("enrol", help=text("cli.enrol.help"))
+    p_enrol.add_argument("--url", required=True, help=text("cli.url.help"))
+    p_enrol.add_argument("--machine", required=True, help=text("cli.machine.help"))
+    p_enrol.add_argument("--token-file", type=Path, required=True, help=text("cli.token_file.help"))
     p_enrol.set_defaults(run=enrol)
 
-    p_report = sub.add_parser("report", help="report what the local Caddy serves")
-    p_report.add_argument("--url", required=True)
-    p_report.add_argument("--token-file", type=Path, required=True)
-    p_report.add_argument("--caddy-admin", default=DEFAULT_ADMIN)
-    p_report.add_argument("--caddy", help="the caddy program, for its version")
-    p_report.add_argument("--tailscale", help="the tailscale program")
+    p_report = sub.add_parser("report", help=text("cli.report.help"))
+    p_report.add_argument("--url", required=True, help=text("cli.url.help"))
     p_report.add_argument(
-        "--interval", type=int, default=60, choices=range(10, 3601), metavar="10-3600"
+        "--token-file", type=Path, required=True, help=text("cli.token_file.help")
     )
-    p_report.add_argument("--once", action="store_true")
+    p_report.add_argument("--caddy-admin", default=DEFAULT_ADMIN, help=text("cli.caddy_admin.help"))
+    p_report.add_argument("--caddy", help=text("cli.caddy.help"))
+    p_report.add_argument("--tailscale", help=text("cli.tailscale.help"))
+    p_report.add_argument(
+        "--interval",
+        type=int,
+        default=60,
+        choices=range(10, 3601),
+        metavar="10-3600",
+        help=text("cli.interval.help"),
+    )
+    p_report.add_argument("--once", action="store_true", help=text("cli.once.help"))
     p_report.set_defaults(run=report)
 
     args = parser.parse_args(argv)

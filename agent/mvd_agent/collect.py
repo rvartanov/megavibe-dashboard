@@ -51,19 +51,39 @@ def caddy_config(admin: str) -> dict[str, Any] | None:
     return body if isinstance(body, dict) else None
 
 
-def _upstreams(handlers: Iterable[Any]) -> list[str]:
-    found: list[str] = []
-    for handler in handlers:
-        if not isinstance(handler, dict):
+def _hosts(route: dict[str, Any]) -> list[str]:
+    return [
+        h
+        for m in route.get("match") or []
+        if isinstance(m, dict)
+        for h in m.get("host") or []
+        if isinstance(h, str)
+    ]
+
+
+def _walk(routes: Any, inherited: list[str], by_host: dict[str, set[str]], depth: int = 0) -> None:
+    """Visit routes and the routes of their subroute handlers.
+
+    A route's own host matcher applies to everything below it; without one it inherits the
+    hosts of the route around it. Each reverse proxy's upstreams belong to those hosts.
+    """
+    if depth > 16 or not isinstance(routes, list):
+        return
+    for route in routes:
+        if not isinstance(route, dict):
             continue
-        if handler.get("handler") == "reverse_proxy":
-            for upstream in handler.get("upstreams") or []:
-                if isinstance(upstream, dict) and isinstance(upstream.get("dial"), str):
-                    found.append(upstream["dial"])
-        for route in handler.get("routes") or []:  # subroute
-            if isinstance(route, dict):
-                found.extend(_upstreams(route.get("handle") or []))
-    return found
+        hosts = _hosts(route) or inherited
+        for host in hosts:
+            by_host.setdefault(host[:253], set())
+        for handler in route.get("handle") or []:
+            if not isinstance(handler, dict):
+                continue
+            if handler.get("handler") == "reverse_proxy":
+                for upstream in handler.get("upstreams") or []:
+                    if isinstance(upstream, dict) and isinstance(upstream.get("dial"), str):
+                        for host in hosts:
+                            by_host[host[:253]].add(upstream["dial"][:200])
+            _walk(handler.get("routes"), hosts, by_host, depth + 1)  # subroute
 
 
 def sites(config: dict[str, Any] | None) -> list[dict[str, Any]]:
@@ -73,19 +93,8 @@ def sites(config: dict[str, Any] | None) -> list[dict[str, Any]]:
     servers = ((config.get("apps") or {}).get("http") or {}).get("servers") or {}
     by_host: dict[str, set[str]] = {}
     for server in servers.values() if isinstance(servers, dict) else []:
-        for route in (server or {}).get("routes") or []:
-            if not isinstance(route, dict):
-                continue
-            hosts = [
-                h
-                for m in route.get("match") or []
-                if isinstance(m, dict)
-                for h in m.get("host") or []
-                if isinstance(h, str)
-            ]
-            upstreams = _upstreams(route.get("handle") or [])
-            for host in hosts:
-                by_host.setdefault(host[:253], set()).update(u[:200] for u in upstreams)
+        if isinstance(server, dict):
+            _walk(server.get("routes"), [], by_host)
     return [
         {"host": host, "managed": False, "upstreams": sorted(ups)[:20]}
         for host, ups in sorted(by_host.items())

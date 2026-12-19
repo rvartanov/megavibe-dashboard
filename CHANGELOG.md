@@ -2,8 +2,8 @@
 
 ## Unreleased / Niet uitgebracht
 
-- `mvd-agent enrol` and `mvd-agent report`: the agent enrols with a one-time code and reports, read only, the sites of the local Caddy, listening ports, certificates and Tailscale entries to MVD.
-- `mvd-agent enrol` en `mvd-agent report`: de agent meldt zich aan met een eenmalige code en meldt, alleen lezend, de sites van de lokale Caddy, luisterpoorten, certificaten en Tailscale-items aan MVD.
+- `mvd-agent enrol` and `mvd-agent report`: the agent enrols with a one-time code and reports, read only, the sites of the local Caddy, listening ports, certificates and Tailscale entries to MVD. Its messages are in NL and EN; it never follows a redirect, so its token stays with MVD.
+- `mvd-agent enrol` en `mvd-agent report`: de agent meldt zich aan met een eenmalige code en meldt, alleen lezend, de sites van de lokale Caddy, luisterpoorten, certificaten en Tailscale-items aan MVD. De meldingen zijn in NL en EN; de agent volgt nooit een doorverwijzing, zodat het token bij MVD blijft.
 - System: machines with an agent (ADR 0006 step 1). A machine is made with a one-time enrolment code (risky `system.machine.manage`); `mvd-agent` trades it for a token that only polls and reports for its own machine (system migration 4); reports of what the machine's Caddy serves are kept and shown through `GET /api/system/machines`.
 - Systeem: machines met een agent (ADR 0006 stap 1). Een machine wordt gemaakt met een eenmalige aanmeldcode (risicovol `system.machine.manage`); `mvd-agent` ruilt die voor een token dat alleen ophaalt en meldt voor de eigen machine (systeemmigratie 4); meldingen van wat de Caddy van de machine serveert worden bewaard en getoond via `GET /api/system/machines`.
 - ADR 0006 (accepted): routes, DNS and certificates managed centrally in MVD and applied to each machine's own Caddy by `mvd-agent`.

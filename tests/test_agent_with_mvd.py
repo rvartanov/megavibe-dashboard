@@ -27,7 +27,7 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[Cor
         headers = {} if token is None else {"Authorization": f"Bearer {token}"}
         answer = client.request(method, path, json=body, headers=headers)
         if answer.status_code >= 400:
-            raise AgentError(f"MVD answered {answer.status_code}")
+            raise AgentError("error.http", status=answer.status_code, code="")
         return answer.json()
 
     monkeypatch.setattr(cli, "call", call)
