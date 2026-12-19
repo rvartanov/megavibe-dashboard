@@ -2,7 +2,8 @@
 
 ``system.route.publish`` is a ``risky`` action: any change that makes a route public
 (access ``funnel`` or ``public``), through apply or through rollback. ``system.intent.abandon``
-is the other: it gives up an unfinished change without undoing it. Core grants a risky action
+is another: it gives up an unfinished change without undoing it. ``system.machine.manage``
+makes a machine and its enrolment code, which becomes an agent token. Core grants a risky action
 only by its exact name, so no role template, no ``system.*`` and no ``*`` ever hands it out.
 Everything else stays inside the machine or the tailnet.
 """
@@ -22,6 +23,10 @@ INTENT_ABANDON = "system.intent.abandon"
 DOMAIN_READ = "system.domain.read"
 DOMAIN_MANAGE = "system.domain.manage"
 CERTIFICATE_READ = "system.certificate.read"
+MACHINE_READ = "system.machine.read"
+MACHINE_MANAGE = "system.machine.manage"
+AGENT_POLL = "system.agent.poll"
+AGENT_REPORT = "system.agent.report"
 
 ACTIONS = (
     # Route changes run in several audited steps under more than one action name, so
@@ -36,9 +41,15 @@ ACTIONS = (
     Action(DOMAIN_READ, Risk.READ, "action.system.domain.read"),
     Action(DOMAIN_MANAGE, Risk.WRITE, "action.system.domain.manage", proposable=False),
     Action(CERTIFICATE_READ, Risk.READ, "action.system.certificate.read"),
+    # Machines (ADR 0006). Making a machine hands out an enrolment code that becomes a
+    # token, so it is risky; the agent's own actions are granted only scoped to its machine.
+    Action(MACHINE_READ, Risk.READ, "action.system.machine.read"),
+    Action(MACHINE_MANAGE, Risk.RISKY, "action.system.machine.manage", proposable=False),
+    Action(AGENT_POLL, Risk.READ, "action.system.agent.poll", proposable=False),
+    Action(AGENT_REPORT, Risk.WRITE, "action.system.agent.report", proposable=False),
 )
 
-READ_ACTIONS = (ROUTE_READ, DOMAIN_READ, CERTIFICATE_READ)
+READ_ACTIONS = (ROUTE_READ, DOMAIN_READ, CERTIFICATE_READ, MACHINE_READ)
 
 ROLES = (
     RoleTemplate("system-viewer", "role.system_viewer", READ_ACTIONS),

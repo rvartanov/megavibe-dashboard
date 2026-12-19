@@ -226,8 +226,12 @@ audited. A change that makes a route public needs `--confirm-public` and is audi
 | `system.domain.read` | read | The list of domains. |
 | `system.domain.manage` | write | Save and remove domains in the list. |
 | `system.certificate.read` | read | Certificates and expiry. |
+| `system.machine.read` | read | The machines and the last report of their agents. |
+| `system.machine.manage` | **risky** | Add or remove a machine and hand out its enrolment code. Exact grant only. |
+| `system.agent.poll` | read | The agent of one machine asks for its changes. Granted only scoped to `machine:<name>`. |
+| `system.agent.report` | write | The agent of one machine reports what it serves. Granted only scoped to `machine:<name>`. |
 
-Role templates: `system-viewer` (the three read actions that show state) and `system-operator`
+Role templates: `system-viewer` (the read actions that show state) and `system-operator`
 (viewer, preview, apply, rollback, recheck and domain management). Neither holds `system.route.publish` or `system.intent.abandon`.
 Core grants a risky action only by its exact name, never through `*`, `system.*` or a role
 template, so publishing needs its own grant: the pattern `system.route.publish` on the person.
@@ -254,6 +258,10 @@ A problem is `{"detail": {"code", "message", "reason"}}`; the interface translat
 | `POST /intents/{id}/abandon` with `{acknowledge: true}` | `system.intent.abandon` |
 | `GET /domains`, `POST /domains` `{domain, mode}`, `DELETE /domains/{name}` | `system.domain.read`, `system.domain.manage` |
 | `GET /certificates` | `system.certificate.read` |
+| `GET /machines`, `GET /machines/{name}` | `system.machine.read` |
+| `POST /machines` `{name}`, `POST /machines/{name}/code`, `DELETE /machines/{name}` | `system.machine.manage` |
+| `POST /agent/enrol` `{machine, code, version}` | none: the one-time code is the credential |
+| `GET /agent/desired`, `POST /agent/report` | `system.agent.poll`, `system.agent.report` (the agent's own machine) |
 
 `revision` is the revision of the routes the change was made from; a different one is a 409
 (`stale`). Route ids are derived from the revision and the route, so a reviewed new route is
@@ -263,6 +271,28 @@ The page `#/system` shows the same: the routes with an icon per access type, a f
 (save, review, apply; public access types are greyed with their reason when you may not use
 them; a public change needs a confirmation checkbox), going back with a preview, the domains
 and the certificates.
+
+## Machines and their agents
+
+Per [ADR 0006](../adr/0006-central-routes-dns-certificates.md) the routes of every machine
+are managed here and applied by `mvd-agent` to that machine's own Caddy. The first step is in:
+machines, enrolment and reports; managed routes per machine follow.
+
+- **Making a machine** (`system.machine.manage`, risky) gives a one-time enrolment code,
+  valid for 15 minutes, shown once; only its hash is kept. A new code for the same machine
+  replaces an unused one.
+- **Enrolling.** The agent sends the machine name and the code to `POST /agent/enrol` and gets
+  a token for the machine's own principal `machine.<name>` (an agent), valid 365 days. That
+  principal holds `system.agent.poll` and `system.agent.report`, scoped to `machine:<name>`,
+  and nothing else. A wrong, used or expired code and an unknown machine all get the same
+  401. Enrolling with a new code revokes the agent's earlier tokens.
+- **Polling and reporting.** `GET /agent/desired` is the agent's sign of life (it answers
+  revision 0 and no routes until managed routes exist). `POST /agent/report` keeps what the
+  machine serves: the sites of its Caddy, listening ports, certificates with issuer and expiry,
+  and Tailscale entries, at most 256 KiB and 500 items per list. A report that differs from the
+  last one is audited with counts only; the same report again is not audited.
+- **Removing** a machine switches off its principal and revokes its tokens. Made again under the
+  same name, it gets the same principal back on enrolment.
 
 ## Known limits
 

@@ -57,6 +57,13 @@ MESSAGES = {
     "intent_not_pending": "This unfinished change does not exist or is no longer pending.",
     "acknowledge_abandon": "Confirm first that you take over what the change left behind.",
     "restore_failed": "The previous configuration could not be confirmed. Changes are paused.",
+    # Machines and their agents
+    "machine_name_invalid": "A machine name is lowercase letters, digits and dashes, up to 31.",
+    "machine_exists": "A machine with this name exists already.",
+    "machine_unknown": "This machine does not exist.",
+    "enrol_code_invalid": "The enrolment code is not valid, used or expired. Ask for a new one.",
+    "not_a_machine": "This token does not belong to a machine agent.",
+    "report_invalid": "The report of the agent has an unknown shape or is too large.",
 }
 
 

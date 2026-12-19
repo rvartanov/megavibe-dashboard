@@ -14,7 +14,7 @@ from mvd.core.identity import Principal
 from mvd.core.paths import InsecurePathError
 from mvd.core.permissions import Mode, strictest
 from mvd.core.web import CallerDep, perform, require
-from mvd.system import actions
+from mvd.system import actions, web_machines
 from mvd.system.errors import RouteError, RuntimeFailure, StateError, SystemProblem
 from mvd.system.model import Change
 from mvd.system.service import Applied, Hooks, Plan, Service, Settings, SharedService, route_effects
@@ -28,6 +28,7 @@ STATUS = {
     "public_not_enabled": 400,
     "domain_unknown": 404,
     "route_unknown": 404,
+    "machine_unknown": 404,
 }
 
 
@@ -300,4 +301,5 @@ def router(
         with _errors():
             return perform(core, who, actions.CERTIFICATE_READ, service().certificates)
 
+    web_machines.routes(api, core, _errors)
     return api
