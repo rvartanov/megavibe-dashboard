@@ -14,6 +14,7 @@ const ACTION = {
   readDomains: "system.domain.read",
   readCertificates: "system.certificate.read",
   readMachines: "system.machine.read",
+  readRoutes: "system.route.read",
 };
 const ACCESS = ["local_http", "local_https", "tailnet", "funnel", "public"];
 const ON_EDGE = new Set(["tailnet", "funnel"]);
@@ -171,6 +172,7 @@ const readDraft = () => {
 async function load(ctx, message = "") {
   const me = await ctx.json("/api/core/me");
   const has = (action) => me.actions.includes(action);
+  if (!has(ACTION.readRoutes)) return loadMachinesOnly(ctx, has);
   const [status, routes] = await Promise.all([ctx.json("/api/system/status"), ctx.json("/api/system/routes")]);
   const configured = status.configured;
   const can = {
@@ -221,6 +223,14 @@ async function load(ctx, message = "") {
     return load(ctx, ctx.t("system.recheck.done"));
   });
   bindDomains(page);
+  const machines = ctx.main.querySelector("#system-machines");
+  if (machines) await renderMachines(ctx, machines, has);
+}
+
+async function loadMachinesOnly(ctx, has) {
+  await Promise.all(MACHINE_ICONS.map(ctx.loadIcon));
+  ctx.main.innerHTML = `<h1>${esc(ctx.t("domain.system"))}</h1><p>${esc(ctx.t("system.intro"))}</p>
+    ${has(ACTION.readMachines) ? `<section id="system-machines"></section>` : ""}`;
   const machines = ctx.main.querySelector("#system-machines");
   if (machines) await renderMachines(ctx, machines, has);
 }
