@@ -2,6 +2,8 @@
 
 ## Unreleased / Niet uitgebracht
 
+- ADR 0006 (proposed): routes, DNS and certificates managed centrally in MVD and applied to each machine's own Caddy by `mvd-agent`.
+- ADR 0006 (voorstel): routes, DNS en certificaten centraal beheerd in MVD en door `mvd-agent` toegepast op de eigen Caddy van elke machine.
 - Monitoring mail: `smtp_security = "starttls"` (`MVD_MONITORING_SMTP_SECURITY`) sends over STARTTLS, default port 587, for mail services that offer only that; `tls` stays the default. The server certificate is checked either way.
 - Bewakingsmail: `smtp_security = "starttls"` (`MVD_MONITORING_SMTP_SECURITY`) verstuurt via STARTTLS, standaardpoort 587, voor maildiensten die alleen dat bieden; `tls` blijft de standaard. Het servercertificaat wordt altijd gecontroleerd.
 - Monitoring page in the Argos design: a summary row, tiles per network, machine and service, open incidents with a 7-day timeline, and the history of the chosen system (90 day bars, response times, latest measurements); refreshes every minute while open.
