@@ -31,13 +31,12 @@ bewaakt en beheert alles op de estate, en het dashboard geeft daar het overzicht
    - Rollen en rechten met goedkeuring: risicovolle stappen wachten op een mens, en alles komt
      in het logboek.
    - Bewaking van machines en diensten, met meldingen (monitoring).
-   - De mvd-agent op elke machine: meldt de stand van de machine en past de Caddy-routes toe
-     (ADR 0006).
+   - De mvd-agent op elke machine: meldt de stand van de machine, past de Caddy-routes toe
+     (ADR 0006) en draagt Aria, de tunnel naar de machine; later volgen meer modules.
    - Een overzicht voor de beheerder van de diensten, de machines en DNS (alleen lezen; records
      wijzigen alleen als de Concierge erom gevraagd wordt, ADR 0006 besluit 6, nooit vanaf een
      pagina).
    - Een takenlijst (kanban).
-   - Spraak (RelaySynergy).
    - Wekken per agent: push, webhook of een vaste ronde.
 
    Alles werkt ook zonder AI.
@@ -58,5 +57,6 @@ bewaakt en beheert alles op de estate, en het dashboard geeft daar het overzicht
 - De DNS-pagina blijft, alleen lezen; een DNS-wijziging is een actie van de Concierge op
   verzoek (ADR 0006).
 - De pagina met bezoekersstatistieken wordt geparkeerd.
+- RelaySynergy (spraak) blijft buiten MVD.
 - Monitoring, routes per machine, de machinelijst en het dienstenoverzicht blijven en groeien
   naar wat de Concierge nodig heeft om te bewaken en te handelen.

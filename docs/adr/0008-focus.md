@@ -30,12 +30,11 @@ the estate, and the dashboard gives the overview of it.
    - One sign-in for people (ADR 0005).
    - Roles and grants with approvals: risky steps wait for a person, and everything is audited.
    - Watching machines and services, with alerts (monitoring).
-   - The mvd-agent on each machine: it reports the machine's state and applies its Caddy
-     routes (ADR 0006).
+   - The mvd-agent on each machine: it reports the machine's state, applies its Caddy routes
+     (ADR 0006) and carries Aria, the tunnel to the machine; more modules follow.
    - An overview for the maintainer of the services, the machines and DNS (read only; records
      change only when the Concierge is asked, ADR 0006 decision 6, never from a page).
    - A task list (kanban).
-   - Voice (RelaySynergy).
    - Waking per agent: push, webhook or a scheduled round.
 
    Everything works without AI.
@@ -55,5 +54,6 @@ the estate, and the dashboard gives the overview of it.
 
 - The DNS page stays read only; a DNS change is a Concierge action on request (ADR 0006).
 - The visitor statistics page is parked.
+- RelaySynergy (voice) stays out of MVD.
 - Monitoring, routes per machine, the machines list and the service overview stay and grow
   toward what the Concierge needs to watch and act.
