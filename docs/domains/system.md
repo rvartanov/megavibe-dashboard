@@ -392,7 +392,7 @@ not built yet; it must exist and be rehearsed before the cutover.
 - **Shape.** The same route fields and checks as the built-in runtime. On a machine a route is
   `local_http`, `local_https` or `public`; Tailscale routes come later (`access_machine`).
 - **The import file.** MVD renders a Caddyfile fragment per machine: one site block per address
-  (`http://name` for `local_http`, `tls internal` for `local_https`), longest path first, a 404
+  (`http://name` for `local_http`, `tls internal` for `local_https`; local sites listen on loopback only), longest path first through named path matchers, a 404
   for anything else on that address, and a header with the revision. The machine's own
   Caddyfile imports it (for example `import mvd.d/*.caddy`); the rest of that Caddyfile stays
   the machine's own.

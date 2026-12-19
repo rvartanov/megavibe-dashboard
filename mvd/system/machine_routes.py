@@ -34,8 +34,8 @@ FILE_HEADER = "# Managed by MVD: changes here are overwritten. Revision {revisio
 
 
 def render_caddyfile(routes: tuple[model.Route, ...], revision: int) -> str:
-    """The import file for a machine's Caddy: one site block per address, longest path
-    first, and a 404 for anything else on that address."""
+    """The import file for a machine's Caddy: one site block per address, local sites bound
+    to loopback, longest path first, and a 404 for anything else on that address."""
     model.check_state(routes)
     if any(r.access not in MACHINE_ACCESS for r in routes):
         raise RouteError("access_machine")
@@ -44,14 +44,23 @@ def render_caddyfile(routes: tuple[model.Route, ...], revision: int) -> str:
         address = f"http://{route.domain}" if route.access == model.LOCAL_HTTP else route.domain
         sites.setdefault((address, route.access), []).append(route)
     out = [FILE_HEADER.format(revision=revision)]
+    number = 0
     for (address, access), members in sorted(sites.items()):
         out.append(f"\n{address} {{\n")
+        if access in (model.LOCAL_HTTP, model.LOCAL_HTTPS):
+            # Local means this machine only: Caddy listens on every interface by default.
+            out.append("\tbind 127.0.0.1 [::1]\n")
         if access == model.LOCAL_HTTPS:
             out.append("\ttls internal\n")
+        # Named matchers keep the order written here, so the longest path wins.
         for route in sorted(members, key=lambda r: (-len(r.path), r.path)):
-            matcher = "" if route.path == "/" else f" {route.path} {route.path}/*"
             scheme = "https://" if route.transport == "https" else ""
-            out.append(f"\thandle{matcher} {{\n")
+            if route.path == "/":
+                out.append("\thandle {\n")
+            else:
+                number += 1
+                out.append(f"\t@mvd{number} path {route.path} {route.path}/*\n")
+                out.append(f"\thandle @mvd{number} {{\n")
             out.append(f"\t\treverse_proxy {scheme}127.0.0.1:{route.port}\n")
             out.append("\t}\n")
         if not any(r.path == "/" for r in members):

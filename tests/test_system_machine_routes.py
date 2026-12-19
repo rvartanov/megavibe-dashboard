@@ -99,10 +99,12 @@ def test_the_file_has_one_block_per_address_and_longest_path_first() -> None:
         4,
     )
     assert text.startswith("# Managed by MVD: changes here are overwritten. Revision 4.\n")
-    assert "app.example.test {\n\ttls internal\n" in text
-    assert text.index("handle /api /api/*") < text.index("reverse_proxy https://127.0.0.1:8080")
-    # A local HTTP address is plain HTTP; without a "/" route anything else is a 404.
-    assert "http://plain.example.test {\n\thandle /x /x/* {" in text
+    assert "app.example.test {\n\tbind 127.0.0.1 [::1]\n\ttls internal\n" in text
+    # One matcher token per handle; the longest path comes first.
+    assert "\t@mvd1 path /api /api/*\n\thandle @mvd1 {\n" in text
+    assert text.index("handle @mvd1") < text.index("reverse_proxy https://127.0.0.1:8080")
+    # A local HTTP address is plain HTTP on loopback; without "/" anything else is a 404.
+    assert "http://plain.example.test {\n\tbind 127.0.0.1 [::1]\n\t@mvd2 path /x /x/*\n" in text
     assert text.count("respond 404") == 1
 
 
@@ -110,6 +112,7 @@ def test_a_public_route_gets_no_internal_certificate_and_tailscale_waits() -> No
     text = render_caddyfile((r("a", domain="www.example.nl", access=model.PUBLIC),), 1)
     assert "www.example.nl {\n\thandle {" in text
     assert "tls internal" not in text
+    assert "bind" not in text
     with pytest.raises(RouteError) as caught:
         render_caddyfile((r("b", access=model.TAILNET, edge_port=8443),), 1)
     assert caught.value.code == "access_machine"
