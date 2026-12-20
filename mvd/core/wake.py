@@ -286,7 +286,9 @@ class Wakes:
                 " ON CONFLICT (principal) DO UPDATE SET kind = 'schedule', url = NULL,"
                 " salt = NULL, every_minutes = excluded.every_minutes, set_by = excluded.set_by,"
                 " set_at = excluded.set_at, pending_since = NULL, failures = 0,"
-                " last_error = NULL",
+                # No webhook delivery state carries over to a later webhook.
+                " last_error = NULL, sent_at = NULL, reminded = 0, seen_at = NULL,"
+                " due_kind = NULL, claimed_at = NULL, tried_at = NULL, claimed_seq = NULL",
                 (principal_id, every_minutes, by.actor, utc_now()),
             )
 
