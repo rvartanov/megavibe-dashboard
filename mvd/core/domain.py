@@ -74,5 +74,8 @@ class Domain:
     health: Callable[[Core], Health] | None = None
     # The tools this domain offers on the MCP server at ``/mcp``.
     tools: Callable[[Core], Sequence[Tool]] | None = None
+    # Subscribes this domain's event handlers on ``core.events``; called once per core, after
+    # it is built (so also in a command-line process that publishes events).
+    listen: Callable[[Core], None] | None = None
     # Lower numbers come first in the menu.
     order: int = 100
