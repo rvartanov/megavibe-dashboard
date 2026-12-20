@@ -6,12 +6,14 @@ depends on MVD alone. ``mvd system export --data DIR --out DIR`` writes, without
 - ``machines/<name>.json``: the machine's revision and desired routes;
 - ``machines/<name>.caddy``: the exact import file its agent writes;
 - ``dns.json``: the DNS records MVD manages and their revision;
-- ``README.md``: what the directory is.
+- ``README.md``: what the directory is;
+- ``.mvd-export.json``: the machine files this export wrote, so the next one removes only
+  its own files.
 
 The files hold no timestamps, so committing the directory to the operations repository shows
 a difference only when the desired state changed. A machine that is no longer in MVD loses
-its files. Every file is written next to its final name and then renamed into place, so a
-reader never sees half a file.
+its files; a file MVD did not write is never removed. Every file is written next to its final
+name and then renamed into place, so a reader never sees half a file.
 """
 
 from __future__ import annotations
@@ -25,6 +27,7 @@ from mvd.core.context import Core
 from mvd.system.machine_routes import MachineRoutes
 from mvd.system.machines import MACHINE, Machines
 
+MANIFEST = ".mvd-export.json"
 README = """# MVD export
 
 Written by `mvd system export`. Do not edit: MVD is the place to change routes and DNS
@@ -86,12 +89,23 @@ def export(core: Core, out: Path) -> dict[str, int]:
         for file, text in ((f"{name}.json", _json(state)), (f"{name}.caddy", desired["file"])):
             keep.add(file)
             changed += _write(machines_dir / file, text)
-    for path in machines_dir.iterdir():
-        stem, _, suffix = path.name.rpartition(".")
-        ours = suffix in ("json", "caddy") and MACHINE.fullmatch(stem) is not None
-        if ours and path.name not in keep and path.is_file() and not path.is_symlink():
+    # Only files an earlier export wrote (its manifest) are ever removed.
+    manifest = out / MANIFEST
+    try:
+        before = json.loads(manifest.read_text(encoding="utf-8")).get("machine_files", [])
+    except (FileNotFoundError, ValueError, AttributeError):
+        before = []
+    for file in before:
+        if not isinstance(file, str) or file in keep:
+            continue
+        stem, _, suffix = file.rpartition(".")
+        if suffix not in ("json", "caddy") or MACHINE.fullmatch(stem) is None:
+            continue
+        path = machines_dir / file
+        if path.is_file() and not path.is_symlink():
             path.unlink()
             changed += 1
     changed += _write(out / "dns.json", _json(_dns(core)))
     changed += _write(out / "README.md", README)
+    changed += _write(manifest, _json({"machine_files": sorted(keep)}))
     return {"machines": len(names), "changed": changed}

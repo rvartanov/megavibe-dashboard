@@ -406,10 +406,11 @@ depends on MVD alone ([ADR 0006](../adr/0006-central-routes-dns-certificates.md)
 | `machines/<name>.caddy` | The exact import file the machine's agent writes. |
 | `dns.json` | The DNS records MVD manages, per zone, and their revision. |
 | `README.md` | What the directory is, and that it is not edited by hand. |
+| `.mvd-export.json` | The machine files this export wrote. |
 
 A file is only rewritten when its content changed, and every write goes through a temporary
-file and a rename. A machine that is no longer in MVD loses its two files; other files in the
-directory are left alone. Committing the directory to the operations repository is the
+file and a rename. A machine that is no longer in MVD loses its two files; only files listed in the
+previous `.mvd-export.json` are ever removed, so other files in the directory stay. Committing the directory to the operations repository is the
 operator's step, for example a daily systemd timer that runs the export into a checkout and
 then commits and pushes with a deploy key that may write to that repository only:
 

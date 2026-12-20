@@ -60,7 +60,7 @@ def test_the_export_holds_the_desired_routes_and_the_import_file(
     add_route(core, client)
     out = tmp_path / "export"
     done = export(core, out)
-    assert done == {"machines": 1, "changed": 4}
+    assert done == {"machines": 1, "changed": 5}
     state = json.loads((out / "machines" / "server-a.json").read_text())
     assert state["revision"] == 1
     assert [r["domain"] for r in state["routes"]] == ["app.example.test"]
@@ -90,12 +90,12 @@ def test_a_removed_machine_loses_its_files_and_others_are_left_alone(
     machine(core, client)
     out = tmp_path / "export"
     export(core, out)
-    note = out / "machines" / "notes.txt"
-    note.write_text("kept")
+    (out / "machines" / "notes.txt").write_text("kept")
+    (out / "machines" / "notes.json").write_text("kept too")
     removed = client.delete(f"{BASE}/machines/server-a", headers=operator(core))
     assert removed.status_code in (200, 204), removed.text
-    assert export(core, out) == {"machines": 0, "changed": 2}
-    assert sorted(p.name for p in (out / "machines").iterdir()) == ["notes.txt"]
+    assert export(core, out) == {"machines": 0, "changed": 3}
+    assert sorted(p.name for p in (out / "machines").iterdir()) == ["notes.json", "notes.txt"]
 
 
 def test_the_command_line_writes_the_export(tmp_path: Path) -> None:
