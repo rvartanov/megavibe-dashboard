@@ -3,7 +3,7 @@
 // Works without AI. Plain ES module, no build step. Every text goes through ctx.t, every
 // interpolation through esc(); signal texts are data, shown as text only.
 import { esc } from "/static/ds/js/nav.js";
-import { formatDay } from "/static/ds/js/i18n.js";
+import { formatDateTime, formatDay } from "/static/ds/js/i18n.js";
 
 const API = "/api/concierge/cases";
 export const CASE_ICONS = ["bell", "circle-check"];
@@ -18,11 +18,22 @@ export async function loadCases(json) {
   }
 }
 
+// Signal data fields that hold a timestamp; shown as dd-mm-yyyy and 24-hour time.
+const TIME_FIELDS = ["last_seen", "not_after"];
+
+export function signalVars(data) {
+  const vars = { ...(data || {}) };
+  for (const field of TIME_FIELDS) {
+    if (typeof vars[field] === "string" && vars[field]) vars[field] = formatDateTime(vars[field]);
+  }
+  return vars;
+}
+
 function lastText(ctx, entry) {
   if (!entry) return "";
   if (entry.note) return entry.note;
   const own = entry.text && (entry.text[ctx.i18n?.locale] || entry.text.en);
-  return own || ctx.t(entry.key, entry.data || {});
+  return own || ctx.t(entry.key, signalVars(entry.data));
 }
 
 const quietIcon = (ctx, name, label) =>
