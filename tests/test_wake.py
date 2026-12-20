@@ -367,3 +367,30 @@ def test_a_call_in_during_a_reminder_pause_cancels_the_reminder(core: Core) -> N
     assert option is not None
     assert option.failures == 0
     assert len(inbox.calls) == 2  # the wake and the one failed reminder
+
+
+@pytest.mark.parametrize("old_fails", [True, False])
+def test_replacing_a_webhook_during_a_send_drops_the_old_delivery(
+    core: Core, old_fails: bool
+) -> None:
+    person = _person(core)
+    agent = core.identities.add("agent-a", Kind.AGENT)
+    core.wakes.set_webhook(agent.id, HOOK, person)
+    new_hook = "https://agent.example.test/new"
+    urls: list[str] = []
+
+    def send(url: str, headers: Mapping[str, str], body: bytes) -> None:
+        urls.append(url)
+        if url == HOOK:
+            core.wakes.set_webhook(agent.id, new_hook, person)
+            if old_fails:
+                raise RuntimeError("old endpoint gone")
+
+    core.wakes.wake([agent.id])
+    core.wakes.deliver_due(send, now=T0)
+    option = core.wakes.get(agent.id)
+    assert option is not None
+    assert option.failures == 0
+    assert option.last_error is None
+    assert core.wakes.deliver_due(send, now=T0 + timedelta(seconds=10)) == 1
+    assert urls == [HOOK, new_hook]

@@ -264,7 +264,9 @@ class Wakes:
                 " set_at) VALUES (?, 'webhook', ?, ?, NULL, ?, ?)"
                 " ON CONFLICT (principal) DO UPDATE SET kind = 'webhook', url = excluded.url,"
                 " salt = excluded.salt, every_minutes = NULL, set_by = excluded.set_by,"
-                " set_at = excluded.set_at, failures = 0, last_error = NULL",
+                " set_at = excluded.set_at, failures = 0, last_error = NULL,"
+                # A delivery in flight to the old webhook no longer counts for this one.
+                " claimed_at = NULL, tried_at = NULL",
                 (principal_id, url, salt, by.actor, utc_now()),
             )
         return self._show(self._secret(principal_id, salt))
@@ -447,8 +449,8 @@ class Wakes:
                     # The same kind is tried again after a pause; the claim is let go.
                     conn.execute(
                         "UPDATE wake_option SET failures = failures + 1, last_error = ?,"
-                        " claimed_at = NULL WHERE principal = ? AND claimed_at = ?",
-                        (reason, principal, stamp),
+                        " claimed_at = NULL WHERE principal = ? AND claimed_at = ? AND salt = ?",
+                        (reason, principal, stamp, salt),
                     )
                 continue
             with self._store.unit() as conn:
@@ -456,8 +458,8 @@ class Wakes:
                     conn.execute(
                         "UPDATE wake_option SET reminded = 1, sent_at = ?, due_kind = NULL,"
                         " claimed_at = NULL, failures = 0, last_error = NULL"
-                        " WHERE principal = ? AND claimed_at = ?",
-                        (stamp, principal, stamp),
+                        " WHERE principal = ? AND claimed_at = ? AND salt = ?",
+                        (stamp, principal, stamp, salt),
                     )
                 else:
                     conn.execute(
@@ -465,8 +467,8 @@ class Wakes:
                         "UPDATE wake_option SET pending_since = CASE WHEN pending_seq ="
                         " claimed_seq THEN NULL ELSE pending_since END, reminded = 0, sent_at = ?,"
                         " due_kind = NULL, claimed_at = NULL, failures = 0, last_error = NULL"
-                        " WHERE principal = ? AND claimed_at = ?",
-                        (stamp, principal, stamp),
+                        " WHERE principal = ? AND claimed_at = ? AND salt = ?",
+                        (stamp, principal, stamp, salt),
                     )
             sent += 1
         return sent
