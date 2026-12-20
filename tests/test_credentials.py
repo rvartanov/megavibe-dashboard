@@ -152,6 +152,14 @@ def test_the_last_second_step_stays_while_a_password_is_set(core: Core) -> None:
     assert core.credentials.status(who) == type(core.credentials.status(who))(False, False, False)
 
 
+def test_a_change_voids_tickets_waiting_for_a_second_step(core: Core) -> None:
+    who, phone = ready(core)
+    ticket, _ = core.credentials.check_password("person-a", PASSWORD)
+    core.credentials.set_password(who, "another long password")
+    with pytest.raises(SignInFailed):
+        core.credentials.second_step(ticket, phone.code())
+
+
 def test_changing_the_password_ends_other_password_sessions(core: Core) -> None:
     who, phone = ready(core)
     sessions = []
@@ -179,6 +187,7 @@ def test_the_web_sign_in_needs_both_steps(core: Core) -> None:
     assert first.status_code == 200
     assert first.json() == {"second_step": ["totp"]}
     assert TICKET_COOKIE in first.headers["set-cookie"]
+    assert "Path=/;" in first.headers["set-cookie"]  # required by the __Host- prefix
     assert client.get("/api/core/me").status_code == 401  # no session from a password alone
     done = client.post("/api/core/session/second-step", json={"code": phone.code()}, headers=ORIGIN)
     assert done.status_code == 200

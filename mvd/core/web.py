@@ -399,8 +399,9 @@ def bad_request(exc: Exception) -> HTTPException:
     return HTTPException(status.HTTP_400_BAD_REQUEST, str(exc))
 
 
-# The second-step ticket only travels to the two sign-in calls that need it.
-TICKET_PATH = "/api/core/session"
+# The second-step ticket cookie: a __Host- cookie must have Path=/ (browsers refuse it
+# otherwise); it is HttpOnly, SameSite=Strict and lives 5 minutes.
+TICKET_PATH = "/"
 
 # -- the core domain ----------------------------------------------------------
 
