@@ -232,6 +232,6 @@ def test_the_account_api_manages_password_and_authenticator(core: Core) -> None:
 
 def test_non_ascii_digits_are_a_wrong_code(core: Core) -> None:
     _, _ = ready(core)
-    ticket, _ = core.credentials.check_password("person-a", PASSWORD)
+    ticket, _, _ = core.credentials.check_password("person-a", PASSWORD)
     with pytest.raises(SignInFailed):
         core.credentials.second_step(ticket, "\uff11\uff12\uff13\uff14\uff15\uff16")
