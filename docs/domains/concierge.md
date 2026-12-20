@@ -65,3 +65,26 @@ after the maintainer confirms the exact action with a passkey. On the Roles page
 A lower mode for one kind of action (for example `report` for resuming a machine) is the
 maintainer's choice later, through the same grants. Secrets stay out: the role gets no
 security grants.
+
+## Instructions: the Concierge acts for you
+
+When a person writes to the Concierge in MVD itself, signed in with a passkey, in their own
+thread, MVD marks that message as their instruction (ADR 0003 decision 18, ADR 0004
+decision 6). The mark shows as a key icon next to the message. A message sent with a token, a
+sign-in link, over MCP or by anyone else is never marked: it is data, and what it asks goes
+the normal way (the Concierge's own rights, or a proposal).
+
+The entity that fills the `concierge` role sees `instruction_ref` on a marked message when
+it reads the thread (`concierge_read`). To carry the instruction out it sends that reference
+as `mvd_instruction` on the tool that does the change. The call then runs with the writer's
+current rights, never more, and is audited as
+`role:concierge via … instruction=concierge:<thread>#<seq> on behalf of person:<name>`.
+
+- An instruction counts while it is the writer's newest message in an open thread, and at
+  most 24 hours. A newer message replaces it; closing the thread ends it.
+- A risky change, or one only a person may decide (grants, assignments), waits for an
+  approval even when you could do it freely yourself. You approve it yourself in the
+  approvals screen, in a fresh browser session; the approval binds the exact call and the
+  instruction.
+- On your behalf the Concierge never acts as you yourself: it cannot change grants,
+  decide approvals or file proposals, and it only uses tools that change something.
