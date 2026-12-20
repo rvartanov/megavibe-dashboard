@@ -394,3 +394,15 @@ def test_replacing_a_webhook_during_a_send_drops_the_old_delivery(
     assert option.last_error is None
     assert core.wakes.deliver_due(send, now=T0 + timedelta(seconds=10)) == 1
     assert urls == [HOOK, new_hook]
+
+
+def test_a_schedule_in_between_leaves_no_old_reminder(core: Core) -> None:
+    person = _person(core)
+    agent = core.identities.add("agent-a", Kind.AGENT)
+    core.wakes.set_webhook(agent.id, HOOK, person)
+    inbox = Inbox()
+    core.wakes.wake([agent.id])
+    assert core.wakes.deliver_due(inbox, now=T0) == 1  # not answered
+    core.wakes.set_schedule(agent.id, 30, person)
+    core.wakes.set_webhook(agent.id, HOOK, person)
+    assert core.wakes.deliver_due(inbox, now=T0 + timedelta(hours=2)) == 0
