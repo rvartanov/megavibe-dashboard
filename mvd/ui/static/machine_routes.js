@@ -13,8 +13,8 @@ const ACTION = {
   publish: "system.route.publish",
 };
 // On a machine a route is local or public; Tailscale routes come later.
-const ACCESS = ["local_http", "local_https", "public"];
-const ACCESS_ICON = { local_http: "house", local_https: "shield", public: "octagon-alert" };
+const ACCESS = ["local_http", "local_https", "tailnet_https", "public"];
+const ACCESS_ICON = { local_http: "house", local_https: "shield", tailnet_https: "server", public: "octagon-alert" };
 const STATUS_ICON = { applied: "circle-check", waiting: "clock", paused: "octagon-alert", empty: "circle-help" };
 export const MACHINE_ROUTE_ICONS = [...new Set([...Object.values(ACCESS_ICON), ...Object.values(STATUS_ICON)])];
 export const READ_ROUTES = ACTION.read;

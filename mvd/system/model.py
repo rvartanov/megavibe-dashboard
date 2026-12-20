@@ -31,7 +31,10 @@ LOCAL_HTTPS = "local_https"
 TAILNET = "tailnet"
 FUNNEL = "funnel"
 PUBLIC = "public"
-ACCESS = (LOCAL_HTTP, LOCAL_HTTPS, TAILNET, FUNNEL, PUBLIC)
+# Tailnet clients only, served by a machine's own Caddy with that Caddy's certificate (no
+# Tailscale Serve, no edge port). Only routes per machine have it, not the built-in runtime.
+TAILNET_HTTPS = "tailnet_https"
+ACCESS = (LOCAL_HTTP, LOCAL_HTTPS, TAILNET, FUNNEL, PUBLIC, TAILNET_HTTPS)
 PUBLIC_ACCESS = (FUNNEL, PUBLIC)
 EDGE_ACCESS = (TAILNET, FUNNEL)
 TRANSPORT = ("http", "https")
@@ -80,10 +83,14 @@ class Route:
 
     @property
     def tls(self) -> str:
-        """Who manages the HTTPS certificate: ``off``, ``internal``, ``tailscale`` or ``acme``."""
-        return {LOCAL_HTTP: "off", LOCAL_HTTPS: "internal", PUBLIC: "acme"}.get(
-            self.access, "tailscale"
-        )
+        """Who manages the HTTPS certificate: ``off``, ``internal``, ``tailscale``, ``acme``
+        or ``machine`` (the machine's own Caddy)."""
+        return {
+            LOCAL_HTTP: "off",
+            LOCAL_HTTPS: "internal",
+            PUBLIC: "acme",
+            TAILNET_HTTPS: "machine",
+        }.get(self.access, "tailscale")
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -222,11 +229,12 @@ def check_state(routes: tuple[Route, ...]) -> None:
             edge_ports.add(r.edge_port)
         if r.port in ADMIN_PORTS:
             raise RouteError("admin_port")
-    # Caddy picks one certificate policy per name.
-    internal = {r.domain for r in routes if r.access == LOCAL_HTTPS}
-    public = {r.domain for r in routes if r.access == PUBLIC}
-    if internal & public:
-        raise RouteError("tls_conflict")
+    # Caddy picks one certificate policy per name, and one HTTPS site per name.
+    seen: dict[str, str] = {}
+    for r in routes:
+        https = r.access in (LOCAL_HTTPS, PUBLIC, TAILNET_HTTPS)
+        if https and seen.setdefault(r.domain, r.access) != r.access:
+            raise RouteError("tls_conflict")
     # No recursion through the dedicated listeners for Tailscale.
     forwarded = {e + EDGE_BACKEND_OFFSET for e in edge_ports}
     if any(r.port in forwarded for r in routes):
@@ -363,6 +371,8 @@ def render_caddy(
     them is the operator's job.
     """
     check_state(routes)
+    if any(r.access == TAILNET_HTTPS for r in routes):
+        raise RouteError("access_runtime")  # only a machine's own Caddy serves these
     local = port(local_port, "ports_clash", 1024)
     internal = [r for r in routes if r.access == LOCAL_HTTPS]
     direct = sorted((r for r in routes if r.access == PUBLIC), key=_order)
