@@ -162,7 +162,9 @@ async function oneAtATime(el, work) {
 
 function messageRow(ctx, thread, m) {
     const who = m.from_concierge ? ctx.t("concierge.title") : m.author === thread.principal ? thread.principal_name : m.author;
-  return `<li class="${m.from_concierge ? "" : "mvd-mine"}"><span class="ds-muted">${esc(who)} · ${esc(formatDay(m.created_at))}</span><br>${esc(m.text)}</li>`;
+  // A person's own instruction (written with a passkey): a quiet key icon with its name.
+  const mark = m.instruction ? `${quietIcon(ctx, "key-round", ctx.t("concierge.page.instruction"))} ` : "";
+  return `<li class="${m.from_concierge ? "" : "mvd-mine"}"><span class="ds-muted">${mark}${esc(who)} · ${esc(formatDay(m.created_at))}</span><br>${esc(m.text)}</li>`;
 }
 
 async function showThread(ctx, id) {
@@ -207,7 +209,7 @@ async function showThread(ctx, id) {
 }
 
 export async function showConcierge(ctx) {
-  await Promise.all(["bell", "clock", "circle-check"].map(ctx.loadIcon));
+  await Promise.all(["bell", "clock", "circle-check", "key-round"].map(ctx.loadIcon));
   const id = threadFromHash();
   if (id) return showThread(ctx, id);
   return showList(ctx);

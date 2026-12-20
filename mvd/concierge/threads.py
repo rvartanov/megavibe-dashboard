@@ -13,6 +13,7 @@ thread's own principal or acts as the ``concierge`` role.
 
 from __future__ import annotations
 
+import re
 import secrets
 import sqlite3
 from dataclasses import dataclass
@@ -64,8 +65,23 @@ SCHEMA = Schema(
             ),
         ),
         CASES_MIGRATION,
+        Migration(
+            3,
+            "a person's own instruction to the Concierge",
+            (
+                # Set by MVD only, when a person wrote the message in a passkey session in
+                # their own thread (ADR 0004 decision 6); nobody can set or change it later.
+                "ALTER TABLE concierge_message ADD COLUMN instruction INTEGER NOT NULL"
+                " DEFAULT 0 CHECK (instruction IN (0, 1))",
+            ),
+        ),
     ),
 )
+
+# How long a person's instruction may be carried out: while it is their newest message in an
+# open thread, and at most this long (as long as an approval it may need stays open).
+INSTRUCTION_LIFETIME = timedelta(hours=24)
+INSTRUCTION_REF = re.compile(r"concierge:(th_[0-9a-f]{16})#([1-9][0-9]{0,8})")
 
 
 class ThreadError(ValueError):
@@ -88,6 +104,11 @@ class Message:
     concierge: bool
     created_at: str
     body: str
+    # The person's own instruction (ADR 0004 decision 6); see ``Threads.instruction``.
+    instruction: bool = False
+
+    def ref(self, thread_id: str) -> str:
+        return f"concierge:{thread_id}#{self.seq}"
 
     def to_json(self) -> dict[str, object]:
         return {
@@ -97,6 +118,7 @@ class Message:
             "from_concierge": self.concierge,
             "created_at": self.created_at,
             "text": self.body,
+            "instruction": self.instruction,
         }
 
 
@@ -191,8 +213,8 @@ class Threads:
     def messages(self, thread_id: str, *, after: int = 0) -> list[Message]:
         with self._store.reading() as conn:
             rows = conn.execute(
-                "SELECT seq, author, role, concierge, created_at, body FROM concierge_message"
-                " WHERE thread = ? AND seq > ? ORDER BY seq",
+                "SELECT seq, author, role, concierge, created_at, body, instruction"
+                " FROM concierge_message WHERE thread = ? AND seq > ? ORDER BY seq",
                 (thread_id, after),
             ).fetchall()
         return [
@@ -203,6 +225,7 @@ class Threads:
                 bool(r[3]),
                 str(r[4]),
                 str(r[5]),
+                bool(r[6]),
             )
             for r in rows
         ]
@@ -226,7 +249,13 @@ class Threads:
             raise TooMany("messages")
 
     def _append(
-        self, conn: sqlite3.Connection, thread_id: str, who: Principal, text: str, concierge: bool
+        self,
+        conn: sqlite3.Connection,
+        thread_id: str,
+        who: Principal,
+        text: str,
+        concierge: bool,
+        instruction: bool = False,
     ) -> Message:
         now = utc_now()
         seq = conn.execute(
@@ -235,15 +264,18 @@ class Threads:
         ).fetchone()[0]
         conn.execute(
             "INSERT INTO concierge_message (thread, seq, author, role, concierge, created_at,"
-            " body) VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (thread_id, seq, who.id, who.role, int(concierge), now, text),
+            " body, instruction) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (thread_id, seq, who.id, who.role, int(concierge), now, text, int(instruction)),
         )
         # A reply leaves the read mark alone: only a read moves it, to what was returned.
         conn.execute("UPDATE concierge_thread SET updated_at = ? WHERE id = ?", (now, thread_id))
-        return Message(int(seq), who.id, who.role, concierge, now, text)
+        return Message(int(seq), who.id, who.role, concierge, now, text, instruction)
 
-    def open(self, who: Principal, text: str) -> tuple[Thread, Message]:
-        """A new thread of ``who`` with its first message."""
+    def open(
+        self, who: Principal, text: str, *, instruction: bool = False
+    ) -> tuple[Thread, Message]:
+        """A new thread of ``who`` with its first message. ``instruction``: the caller (the
+        web route) has checked that a person wrote it in a passkey session."""
         check_text(text)
         thread_id = "th_" + secrets.token_hex(8)
         # ``concierge.chat.ask`` is a read action, so core does not audit it; a new
@@ -262,12 +294,16 @@ class Threads:
                 " VALUES (?, ?, ?, ?)",
                 (thread_id, who.id, now, now),
             )
-            message = self._append(conn, thread_id, who, text, concierge=False)
+            message = self._append(
+                conn, thread_id, who, text, concierge=False, instruction=instruction
+            )
             self._record(who, thread_id, message, "thread open")
         return self.get(thread_id), message
 
-    def write(self, who: Principal, thread_id: str, text: str) -> Message:
-        """A message by the thread's own principal."""
+    def write(
+        self, who: Principal, thread_id: str, text: str, *, instruction: bool = False
+    ) -> Message:
+        """A message by the thread's own principal (``instruction``: as for ``open``)."""
         check_text(text)
         with self._store.atomic() as conn:
             row = conn.execute(
@@ -278,17 +314,49 @@ class Threads:
             if row[1] is not None:
                 raise ThreadError("the thread is closed")
             self._rate(conn, who)
-            message = self._append(conn, thread_id, who, text, concierge=False)
+            message = self._append(
+                conn, thread_id, who, text, concierge=False, instruction=instruction
+            )
             self._record(who, thread_id, message, "message")
             return message
 
     def _record(self, who: Principal, thread_id: str, message: Message, what: str) -> None:
+        mark = " instruction" if message.instruction else ""
         self._audit.append(
             who.actor,
             ASK,
-            f"concierge:{thread_id} {what} seq={message.seq} len={len(message.body)}",
+            f"concierge:{thread_id} {what} seq={message.seq} len={len(message.body)}{mark}",
             "ok",
         )
+
+    def instruction(self, ref: str) -> str | None:
+        """The person whose instruction ``ref`` (``concierge:<thread>#<seq>``) is, while it
+        may be carried out: a message MVD marked as an instruction, by the thread's own
+        principal, in a thread that is open, still that principal's newest message there,
+        and at most ``INSTRUCTION_LIFETIME`` old. Otherwise None."""
+        found = INSTRUCTION_REF.fullmatch(ref)
+        if found is None:
+            return None
+        thread_id, seq = found.group(1), int(found.group(2))
+        with self._store.reading() as conn:
+            row = conn.execute(
+                "SELECT m.author, m.created_at FROM concierge_message m"
+                " JOIN concierge_thread t ON t.id = m.thread"
+                " WHERE m.thread = ? AND m.seq = ? AND m.instruction = 1 AND m.concierge = 0"
+                " AND m.author = t.principal AND t.closed_at IS NULL",
+                (thread_id, seq),
+            ).fetchone()
+            if row is None:
+                return None
+            later = conn.execute(
+                "SELECT 1 FROM concierge_message WHERE thread = ? AND seq > ? AND author = ?"
+                " AND concierge = 0",
+                (thread_id, seq, str(row[0])),
+            ).fetchone()
+        written = datetime.fromisoformat(str(row[1]))
+        if later is not None or datetime.now(UTC) - written > INSTRUCTION_LIFETIME:
+            return None
+        return str(row[0])
 
     def reply(self, who: Principal, thread_id: str, text: str) -> Message:
         """A message by the Concierge; it does not move the read mark."""
