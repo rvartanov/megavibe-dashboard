@@ -157,6 +157,10 @@ function showSignin(problem = "") {
     <label class="ds-field"><span class="ds-label">${esc(t("signin.password"))}</span>
     <input class="ds-input" name="password" type="password" autocomplete="current-password" required maxlength="200"></label>
     <button class="ds-btn" type="submit">${esc(t("signin.next"))}</button></form>
+    <details class="mvd-recover"><summary>${esc(t("signin.recover_title"))}</summary>
+    <form><p>${esc(t("signin.recover_intro"))}</p><label class="ds-field"><span class="ds-label">${esc(t("signin.name"))}</span>
+    <input class="ds-input" name="name" autocomplete="username" autocapitalize="none" spellcheck="false" required maxlength="200"></label>
+    <button class="ds-btn" type="submit">${esc(t("signin.recover_send"))}</button><p role="status"></p></form></details>
     <details><summary>${esc(t("signin.or_token"))}</summary>
     <form class="mvd-token-signin"><label class="ds-field"><span class="ds-label">${esc(t("signin.token"))}</span>
     <input class="ds-input" name="token" type="password" autocomplete="off" required></label>
@@ -173,6 +177,15 @@ function showSignin(problem = "") {
       .then(showSecondStep)
       .catch((error) => failed(error, "password"));
   });
+  main.querySelector(".mvd-recover form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const form = event.target;
+    const body = JSON.stringify({ name: new FormData(form).get("name").trim() });
+    const said = (key) => { form.querySelector("[role=status]").textContent = t(key); };
+    json("/api/core/session/recover", { method: "POST", keepOn401: true, body })
+      .then(() => said("signin.recover_sent"))
+      .catch((error) => said(error.status === 429 ? "signin.too_many" : "error.load"));
+  });
   main.querySelector(".mvd-token-signin").addEventListener("submit", (event) => {
     event.preventDefault();
     const token = new FormData(event.target).get("token").trim();
@@ -182,24 +195,35 @@ function showSignin(problem = "") {
   });
 }
 
-// The second step of a password sign-in: the code from the authenticator app (ADR 0010).
-function showSecondStep(problem = "") {
+// The second step of a password sign-in (ADR 0010): the code from the authenticator app,
+// or a code by mail. methods: what this person has, e.g. ["totp", "mail"].
+function showSecondStep(answer, problem = "", method = "") {
+  const methods = answer.second_step || [];
+  method ||= methods.includes("totp") ? "totp" : "mail";
+  const other = method === "totp" && methods.includes("mail");
   main.innerHTML = `<section class="mvd-signin ds-card">
     <h1>${esc(t("signin.second_title"))}</h1>
     ${problem ? `<p class="ds-callout ds-callout--danger" role="alert">${esc(t(problem))}</p>` : ""}
     <form><label class="ds-field"><span class="ds-label">${esc(t("signin.code"))}</span>
     <input class="ds-input" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,8}" maxlength="8" required>
-    <span class="ds-hint">${esc(t("signin.code_hint"))}</span></label>
+    <span class="ds-hint">${esc(t(method === "totp" ? "signin.code_hint" : "signin.mail_code_hint"))}</span></label>
     <button class="ds-btn ds-btn--primary" type="submit">${esc(t("signin.submit"))}</button></form>
+    ${other ? `<button class="ds-btn mvd-signin-mail" type="button">${esc(t("signin.mail_instead"))}</button>` : ""}
     <button class="ds-btn mvd-signin-back" type="button">${esc(t("signin.back"))}</button></section>`;
   main.querySelector("input").focus();
+  const sendMail = () => json("/api/core/session/second-step/mail", { method: "POST", keepOn401: true }).catch(() => null);
+  if (method === "mail" && !problem) sendMail();
+  main.querySelector(".mvd-signin-mail")?.addEventListener("click", () => {
+    sendMail();
+    showSecondStep(answer, "", "mail");
+  });
   main.querySelector(".mvd-signin-back").addEventListener("click", () => showSignin());
   main.querySelector("form").addEventListener("submit", (event) => {
     event.preventDefault();
     const code = new FormData(event.target).get("code").trim();
-    json("/api/core/session/second-step", { method: "POST", keepOn401: true, body: JSON.stringify({ code }) })
+    json("/api/core/session/second-step", { method: "POST", keepOn401: true, body: JSON.stringify({ code, method }) })
       .then(start)
-      .catch((error) => (error.status === 429 ? showSignin("throttled") : showSecondStep("signin.code_failed")));
+      .catch((error) => (error.status === 429 ? showSignin("throttled") : showSecondStep(answer, "signin.code_failed", method)));
   });
 }
 
@@ -261,23 +285,38 @@ async function showPasskeys() {
   }
 }
 
-// Password and authenticator on the account page (ADR 0010). A password needs the
-// authenticator, so the authenticator comes first.
+// Mail address, authenticator and password on the account page (ADR 0010). A password
+// needs a second step (authenticator or confirmed mail address), so those come first.
 async function showPasswordMethods(box) {
   const state = await json("/api/core/account/sign-in");
   const say = (key) => { box.querySelector("[role=status]").textContent = key ? t(key) : ""; };
+  const seconds = (state.totp ? 1 : 0) + (state.mail && state.email ? 1 : 0);
+  // While a password is set, its last second step stays (the server refuses it too).
+  const canRemoveSecond = !state.password || seconds > 1;
+  const email = !state.mail
+    ? `<p class="ds-muted">${esc(t("account.email.no_mail"))}</p>`
+    : `${state.email ? `<p>${esc(t("account.email.on", { address: state.email }))}</p>` : `<p>${esc(t("account.email.off"))}</p>`}
+       ${state.email_pending ? `<form data-act="email-confirm"><p>${esc(t("account.email.pending", { address: state.email_pending }))}</p>
+       <label class="ds-field"><span class="ds-label">${esc(t("signin.code"))}</span>
+       <input class="ds-input" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,8}" maxlength="8" required></label>
+       <button class="ds-btn ds-btn--primary" type="submit">${esc(t("account.email.confirm"))}</button></form>` : ""}
+       <form data-act="email"><label class="ds-field"><span class="ds-label">${esc(t(state.email ? "account.email.change" : "account.email.new"))}</span>
+       <input class="ds-input" name="address" type="email" autocomplete="email" maxlength="254" required></label>
+       <button class="ds-btn" type="submit">${esc(t("account.email.send"))}</button></form>
+       ${state.email && canRemoveSecond ? `<button class="ds-btn" type="button" data-act="email-remove">${esc(t("account.email.remove"))}</button>` : ""}`;
   const totp = state.totp
-    ? `<p>${esc(t("account.totp.on"))}</p>${state.password ? "" : `<button class="ds-btn" type="button" data-act="totp-remove">${esc(t("account.totp.remove"))}</button>`}`
+    ? `<p>${esc(t("account.totp.on"))}</p>${!canRemoveSecond ? "" : `<button class="ds-btn" type="button" data-act="totp-remove">${esc(t("account.totp.remove"))}</button>`}`
     : `<p>${esc(t("account.totp.off"))}</p><button class="ds-btn ds-btn--primary" type="button" data-act="totp-begin">${esc(t(state.totp_setup ? "account.totp.resume" : "account.totp.begin"))}</button>`;
-  const password = state.totp
+  const password = seconds
     ? `<form data-act="password"><label class="ds-field"><span class="ds-label">${esc(t(state.password ? "account.password.change" : "account.password.new"))}</span>
        <input class="ds-input" name="password" type="password" autocomplete="new-password" minlength="10" maxlength="200" required>
        <span class="ds-hint">${esc(t("account.password.hint"))}</span></label>
        <button class="ds-btn ds-btn--primary" type="submit">${esc(t("account.password.save"))}</button></form>
        ${state.password ? `<button class="ds-btn" type="button" data-act="password-remove">${esc(t("account.password.remove"))}</button>` : ""}`
-    : `<p class="ds-muted">${esc(t("account.password.needs_totp"))}</p>`;
+    : `<p class="ds-muted">${esc(t("account.password.needs_second"))}</p>`;
   box.innerHTML = `<h2 id="password-methods-title">${esc(t("account.title"))}</h2>
     <p>${esc(t("account.intro"))}</p><p role="status"></p>
+    <h3>${esc(t("account.email.title"))}</h3><div>${email}</div>
     <h3>${esc(t("account.totp.title"))}</h3><div class="mvd-totp">${totp}</div>
     <h3>${esc(t("account.password.title"))}</h3><div>${password}</div>`;
   const run = async (call, key) => {
@@ -290,6 +329,10 @@ async function showPasswordMethods(box) {
       say(error.status === 403 ? "passkeys.sign_in_again" : error.status === 409 ? "account.refused" : "error.load");
     }
   };
+  const submit = (act, handler) => box.querySelector(`form[data-act=${act}]`)?.addEventListener("submit", (event) => {
+    event.preventDefault();
+    handler(new FormData(event.target));
+  });
   box.querySelector("[data-act=totp-begin]")?.addEventListener("click", async () => {
     try {
       const setup = await json("/api/core/account/totp", { method: "POST" });
@@ -303,11 +346,14 @@ async function showPasswordMethods(box) {
     run(() => json("/api/core/account/totp", { method: "DELETE" }), "account.totp.removed"));
   box.querySelector("[data-act=password-remove]")?.addEventListener("click", () =>
     run(() => json("/api/core/account/password", { method: "DELETE" }), "account.password.removed"));
-  box.querySelector("form[data-act=password]")?.addEventListener("submit", (event) => {
-    event.preventDefault();
-    const password = new FormData(event.target).get("password");
-    run(() => json("/api/core/account/password", { method: "PUT", body: JSON.stringify({ password }) }), "account.password.saved");
-  });
+  box.querySelector("[data-act=email-remove]")?.addEventListener("click", () =>
+    run(() => json("/api/core/account/email", { method: "DELETE" }), "account.email.removed"));
+  submit("password", (data) =>
+    run(() => json("/api/core/account/password", { method: "PUT", body: JSON.stringify({ password: data.get("password") }) }), "account.password.saved"));
+  submit("email", (data) =>
+    run(() => json("/api/core/account/email", { method: "PUT", body: JSON.stringify({ address: data.get("address").trim() }) }), "account.email.sent"));
+  submit("email-confirm", (data) =>
+    run(() => json("/api/core/account/email/confirm", { method: "POST", body: JSON.stringify({ code: data.get("code").trim() }) }), "account.email.confirmed"));
 }
 
 function showTotpSetup(box, setup) {

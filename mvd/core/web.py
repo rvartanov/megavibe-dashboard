@@ -18,6 +18,7 @@ address; ``X-Forwarded-For`` is not trusted) and their audit is bounded per minu
 from __future__ import annotations
 
 import ipaddress
+import logging
 import threading
 import time
 from collections import OrderedDict
@@ -26,9 +27,18 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Annotated, Any, NoReturn, TypeVar
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    HTTPException,
+    Request,
+    Response,
+    status,
+)
 from pydantic import BaseModel, Field
 
+from mvd.core import i18n
 from mvd.core.actions import Action, Risk
 from mvd.core.approvals import ApprovalError, ApprovalRequired
 from mvd.core.context import Core, Forbidden
@@ -64,6 +74,8 @@ from mvd.core.tools import Tool, ToolError
 from mvd.core.wake import MANAGE as WAKE_MANAGE
 from mvd.core.wake import READ as WAKE_READ
 from mvd.core.wake import WakeError
+
+log = logging.getLogger(__name__)
 
 BINDING_COOKIE = "__Secure-mvd_passkey_binding"
 BINDING_PATH = "/api/core/session/passkey"
@@ -435,6 +447,8 @@ ACTIONS = (
     Action("core.password.remove", Risk.WRITE, "action.core.password.remove"),
     Action("core.totp.add", Risk.WRITE, "action.core.totp.add"),
     Action("core.totp.remove", Risk.WRITE, "action.core.totp.remove"),
+    Action("core.email.set", Risk.WRITE, "action.core.email.set"),
+    Action("core.email.remove", Risk.WRITE, "action.core.email.remove"),
     # A person's decision on an approval request is audited directly: the decider must
     # hold the requested action themselves, which is the check that matters.
     Action("core.approval.decide", Risk.WRITE, "action.core.approval.decide"),
@@ -479,6 +493,33 @@ class PasswordSignIn(BaseModel):
 
 class SecondStep(BaseModel):
     code: str = Field(min_length=1, max_length=20)
+    method: str = Field(default="totp", pattern="^(totp|mail)$")
+
+
+class Recovery(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+
+
+def send_mail(
+    core: Core, address: str, key: str, texts: dict[str, str] | None = None, **values: str
+) -> None:
+    """Send one of MVD's own mails, Dutch then English; a failure is logged, never raised
+    (it runs after the answer went out). ``texts`` maps a placeholder to a catalogue key,
+    filled in per language."""
+    sender = core.credentials.sender
+    if sender is None:
+        return
+    subject = f"{i18n.translate(key + '.subject', 'nl')} / {i18n.translate(key + '.subject', 'en')}"
+
+    def body(language: str) -> str:
+        own = {name: i18n.translate(k, language) for name, k in (texts or {}).items()}
+        return i18n.translate(key + ".body", language, **values, **own)
+
+    text = body("nl") + "\n\n---\n\n" + body("en")
+    try:
+        sender(address, subject, text)
+    except Exception as exc:  # noqa: BLE001 (logged; the person can ask again)
+        log.warning("mail %s not sent: %s", key, type(exc).__name__)
 
 
 class PasskeyAnswer(BaseModel):
@@ -651,7 +692,7 @@ def router(core: Core) -> APIRouter:
         ticket in a cookie, never a session. The second step finishes it."""
         own_origin_if_given(request)
         try:
-            ticket, _ = core.credentials.check_password(body.name, body.password)
+            ticket, _, methods = core.credentials.check_password(body.name, body.password)
         except SignInFailed as exc:
             raise sign_in_failed(request, "password", exc.principal) from None
         response.set_cookie(
@@ -663,23 +704,49 @@ def router(core: Core) -> APIRouter:
             httponly=True,
             samesite="strict",
         )
-        return {"second_step": ["totp"]}
+        return {"second_step": methods}
+
+    @api.post("/session/second-step/mail", status_code=202)
+    def second_step_mail(request: Request, background: BackgroundTasks) -> dict[str, bool]:
+        """Send a sign-in code by mail for the ticket in this browser. The answer is the same
+        whether or not a mail went out."""
+        own_origin_if_given(request)
+        found = core.credentials.ticket_mail_code(request.cookies.get(TICKET_COOKIE))
+        if found is not None:
+            address, code = found
+            background.add_task(send_mail, core, address, "mail.code", code=code)
+        return {"accepted": True}
+
+    @api.post("/session/recover", status_code=202)
+    def recover(body: Recovery, request: Request, background: BackgroundTasks) -> dict[str, bool]:
+        """Recovery by mail (ADR 0010 decision 3): a one-time sign-in link to the person's
+        confirmed address. Always the same answer, so it tells nobody whether a name exists."""
+        own_origin_if_given(request)
+        rp = core.origins.match(request.headers.get("origin"))
+        guards_of(request).failures.add(client_key(request))  # each request counts
+        found = core.credentials.recovery(body.name)
+        if found is not None and rp is not None:
+            address, secret = found
+            link = f"{rp.origin}/#link={secret}"
+            background.add_task(send_mail, core, address, "mail.recovery", link=link)
+            core.audit.append("system:mail", "core.session.link", "recovery", "ok")
+        return {"accepted": True}
 
     @api.post("/session/second-step")
     def second_step(body: SecondStep, request: Request, response: Response) -> dict[str, Any]:
         own_origin_if_given(request)
         try:
             sid, who, expires = core.credentials.second_step(
-                request.cookies.get(TICKET_COOKIE), body.code
+                request.cookies.get(TICKET_COOKIE), body.code, body.method
             )
         except SignInFailed as exc:
-            raise sign_in_failed(request, "password+totp", exc.principal) from None
+            raise sign_in_failed(request, f"password+{body.method}", exc.principal) from None
         end_old_session(request)
         start_cookie(response, sid, expires)
         response.delete_cookie(
             TICKET_COOKIE, path=TICKET_PATH, secure=True, httponly=True, samesite="strict"
         )
-        signed_in(who, "password+totp")
+        signed_in(who, f"password+{body.method}")
         return _me(who)
 
     def passkey_http(exc: PasskeyError) -> HTTPException:
