@@ -227,7 +227,7 @@ def address(route: Route, proxy_port: int) -> str:
             return f"http://{route.domain}:{proxy_port}{route.path}"
         case model.LOCAL_HTTPS:
             return f"https://{route.domain}:{proxy_port + 1}{route.path}"
-        case model.PUBLIC:
+        case model.PUBLIC | model.TAILNET_HTTPS:
             return f"https://{route.domain}{route.path}"
     return f"https://{route.domain}:{route.edge_port}{route.path}"
 

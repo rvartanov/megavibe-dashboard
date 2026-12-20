@@ -9,8 +9,10 @@ own import file, validates the whole Caddy configuration, reloads and reports th
 (:meth:`MachineRoutes.applied`). A failed apply on the machine pauses changes for that machine
 until a person resumes them; the agent has already put the previous file back.
 
-On a machine a route is local (``local_http``, ``local_https``) or public (``public``);
-Tailscale routes need the agent's Serve support and come later (``access_machine``).
+On a machine a route is local (``local_http``, ``local_https``), on the private network
+(``tailnet_https``: only clients with a Tailscale address, HTTPS with the certificate the
+machine's Caddy has for the name) or public (``public``). Routes through Tailscale Serve or
+Funnel (``tailnet``, ``funnel``) are not served by a machine (``access_machine``).
 
 The file is a Caddyfile fragment the machine's own Caddyfile imports (for example
 ``import mvd.d/*.caddy``). Host names and paths have passed the model's checks (letters,
@@ -29,7 +31,10 @@ from mvd.system import model
 from mvd.system.errors import RouteError, StateError
 from mvd.system.machines import machine_name
 
-MACHINE_ACCESS = (model.LOCAL_HTTP, model.LOCAL_HTTPS, model.PUBLIC)
+MACHINE_ACCESS = (model.LOCAL_HTTP, model.LOCAL_HTTPS, model.TAILNET_HTTPS, model.PUBLIC)
+LOOPBACK = "127.0.0.0/8 ::1"
+# Tailscale's address ranges (IPv4 CGNAT block and its IPv6 ULA prefix), plus this machine.
+TAILNET_CLIENTS = f"100.64.0.0/10 fd7a:115c:a1e0::/48 {LOOPBACK}"
 CADDY_PORTS = (80, 443)  # the default listeners of the machine's own Caddy
 FILE_HEADER = "# Managed by MVD: changes here are overwritten. Revision {revision}.\n"
 
@@ -50,11 +55,17 @@ def render_caddyfile(routes: tuple[model.Route, ...], revision: int) -> str:
     number = 0
     for (address, access), members in sorted(sites.items()):
         out.append(f"\n{address} {{\n")
-        if access in (model.LOCAL_HTTP, model.LOCAL_HTTPS):
-            # Local means this machine only. Not a loopback ``bind``: that makes a listener of
-            # its own, which hides every wildcard site on the same port from local clients.
-            # The first handle turns away any client that is not on this machine.
-            out.append("\t@mvd_outside not remote_ip 127.0.0.0/8 ::1\n")
+        allowed = {
+            model.LOCAL_HTTP: LOOPBACK,
+            model.LOCAL_HTTPS: LOOPBACK,
+            model.TAILNET_HTTPS: TAILNET_CLIENTS,
+        }.get(access)
+        if allowed:
+            # Local means this machine only, tailnet the machine and Tailscale clients. Not a
+            # ``bind``: that makes a listener of its own, which hides every wildcard site on
+            # the same port from those clients. The first handle turns away anyone else, by
+            # the address of the connection itself (not a forwarded header).
+            out.append(f"\t@mvd_outside not remote_ip {allowed}\n")
             out.append("\thandle @mvd_outside {\n\t\tabort\n\t}\n")
         if access == model.LOCAL_HTTPS:
             out.append("\ttls internal\n")

@@ -65,7 +65,13 @@ MESSAGES = {
     "not_a_machine": "This token does not belong to a machine agent.",
     "report_invalid": "The report of the agent has an unknown shape or is too large.",
     "machine_paused": "Changes to this machine are paused after a failed apply. Resume first.",
-    "access_machine": "On a machine a route is local or public. Tailscale routes come later.",
+    "access_machine": (
+        "On a machine a route is local, on your private network through its Caddy, or public."
+    ),
+    "access_runtime": (
+        "Routes on your private network through Caddy belong to a machine,"
+        " not to the built-in runtime."
+    ),
     "applied_invalid": "The agent reported an unknown revision or result.",
     # DNS (ADR 0006 decision 6)
     "dns_unavailable": "The DNS provider could not be read. Try again later.",

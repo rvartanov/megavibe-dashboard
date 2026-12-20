@@ -12,7 +12,7 @@ DNS it shows read only; records change only through the Concierge on request.
 - **Routes to loopback only.** A route sends a host name and a path to one service on the same
   machine (`127.0.0.1:<port>`), over plain or encrypted HTTP. It is not a general Caddyfile
   editor, a DNS manager or a full Tailscale control plane.
-- **Five access types.** The icon and the accessible name of a route tell which one; colour is
+- **Six access types.** The icon and the accessible name of a route tell which one; colour is
   never the only sign.
 
   | Access | Who can connect | HTTPS |
@@ -22,6 +22,7 @@ DNS it shows read only; records change only through the Concierge on request.
   | `tailnet` | Clients the tailnet policy allows | Tailscale, on the `.ts.net` name of the machine |
   | `funnel` | Anyone on the internet, through Tailscale (port 8443 or 10000; 443 is left alone) | Tailscale |
   | `public` | Anyone on the internet who can reach the ingress | Caddy requests and renews an ACME certificate for your domain |
+  | `tailnet_https` | Tailscale clients and the machine itself; only on a machine's own Caddy (routes per machine) | The certificate the machine's Caddy has for the name (wildcard or DNS challenge) |
 
   `funnel` and `public` make a route **public**. Taking a direct public (`public`) route away,
   or making it private, also counts as a public change when its host keeps another direct
@@ -394,6 +395,16 @@ back, reloads, and reports the failure (`caddy_invalid`, `reload_failed`, `check
 user needs write access to the managed file's folder and must be able to run `caddy validate`
 on the Caddyfile (for example as the `caddy` user or group).
 
+**Certificates for private-network routes.** A `tailnet_https` name is not reachable from the
+internet, so the HTTP challenge cannot work. The machine's own Caddyfile provides the
+certificate, for example with a wildcard site for the domain plus `auto_https prefer_wildcard`
+in the global options (Caddy 2.10 and later), or with a DNS challenge in the global options
+(`acme_dns <provider> ...`, in a Caddy built with that provider's module). The DNS record of the
+name points at the machine's Tailscale address; the Concierge can make it on request. The range
+`100.64.0.0/10` is shared address space that some internet providers also use: where the
+machine's Caddy ports are reachable from such a provider network, limit those ports to the
+loopback, LAN and Tailscale interfaces in the firewall.
+
 ### The daily export
 
 MVD is the place to change routes; a daily export is the record outside MVD, so a rebuild never
@@ -451,51 +462,50 @@ ExecStart=/usr/local/bin/mvd-export-commit /var/lib/mvd/ops
 Differences to know: Laddy had no roles, MVD has them; the management port 8877 disappears;
 domains are kept outside the rollback point; the Caddy admin interface is only the socket.
 
-## Migrating a running Laddy
+## Moving routes into MVD (replacing Laddy)
 
-Per the migration gate of [ADR 0001](../adr/0001-mvd-monorepo.md). The plan must be rehearsed
-once on the test machine with synthetic data before Laddy is switched off. An import command is
-not built yet; it must exist and be rehearsed before the cutover.
+Per [ADR 0006](../adr/0006-central-routes-dns-certificates.md) the machine's own Caddy stays and
+serves the routes; MVD keeps the desired routes and the machine's `mvd-agent` writes them into
+that Caddy. Laddy's separate managed Caddy and its page go away. Rehearse once on a test machine
+with synthetic data.
 
-1. **Authority.** Laddy has one shared management password (`web-password`, `web-username`).
-   It is **not** carried over: whoever managed routes needs an MVD account (a person with a
-   passkey or token) with `system-operator`; only the person who may publish gets
-   `system.route.publish` by name. Nothing is gained in other domains. Remove the Laddy
-   password files with the old installation.
-2. **Passkeys, sessions, OAuth.** Not applicable: Laddy has none. People sign in to MVD once.
-3. **Legacy interfaces.** The Laddy page (default port 8877) is not served by MVD. Bookmarks and
-   any route that fronted it move to the MVD address.
-4. **Routing and certificates stay in place.** Routes keep their host names, paths, ports and
-   Tailscale ports (the Tailscale entry of a route is `edge port` to `127.0.0.1:<edge port +
-   20000>` in both), so existing Serve and Funnel entries are recognised as owned. The Caddy
-   storage holds the local certificate authority that clients trust and the ACME accounts:
-   keep it by pointing `MVD_SYSTEM_DIR` at Laddy's state directory (or by copying
-   `caddy-config` and `caddy-data` into the MVD one). Without it every client must trust a new
-   authority and certificates are issued again.
-5. **Data.** Stop Laddy (its Caddy stops with it; take a consistent copy now, the write
-   freeze). From `state.json` carry over `routes` into `system_state` slot `current` with the
-   same ids (`access` `local` with `tls` `off` becomes `local_http`, with `internal` becomes
-   `local_https`; the others keep their name), from `previous.json` the slot `previous`, and
-   `domains` into `system_domain`. Start `mvd serve --system-caddy ...` with the same proxy and
-   public ports. Reconcile: the same routes in `mvd system routes` as in Laddy's list, the same
-   Tailscale Serve and Funnel entries, a request per route answered as before. A leftover
-   `pending.json` means Laddy was paused: resolve it before importing.
-6. **Serving during the cutover.** The routes are served by Caddy, which stops with Laddy and
-   starts with `mvd serve`: the gap is the seconds of that switch, with the Tailscale entries
-   and the DNS untouched. Do it in a quiet window and rehearse it; a Caddy that already answers
-   on the admin socket in the MVD directory is adopted, so later restarts of `mvd serve` do not
-   interrupt it.
-7. **Rollback.** Stop `mvd serve` and start Laddy on its own directory again. Changes made in
-   MVD after the cutover are not known to Laddy: export `system_state` first and re-enter them
-   there. Keep Laddy installed and its directory intact until the rollback window the plan
-   names has passed.
+1. **Authority.** Laddy's shared management password (`web-password`, `web-username`) is not
+   carried over. Whoever manages routes gets an MVD account with `system-operator`; only the
+   person who may publish gets `system.route.publish` by name.
+2. **Legacy interface.** The Laddy page (default port 8877) is not served by MVD; bookmarks move
+   to the System page.
+3. **The machine.** Enrol the machine and run the agent with `--managed-file`; the machine's
+   Caddyfile imports the managed file and provides certificates for private-network names (see
+   "Running the agent"). The System page shows the agent's report: the sites the running Caddy
+   serves, the listeners and the Tailscale Serve entries.
+4. **Routes, one at a time.** For each site the machine's Caddyfile (or Laddy's `state.json`)
+   still serves by hand, add the same route in MVD (`local_http`, `local_https`,
+   `tailnet_https` or `public`; same name, path and service port), then remove the hand-written
+   site block from the Caddyfile and reload. Both cannot claim the same name at once: Caddy
+   refuses the configuration and the agent reports `caddy_invalid` and pauses the machine, with
+   the previous file back. So remove the block and apply the route in one quiet window; the gap
+   is the seconds of a reload. Check that the route answers as before.
+5. **Tailscale Serve and Funnel.** Entries that Tailscale serves itself stay with Tailscale and
+   are only reported. A service moved to a `tailnet_https` route needs its DNS name and no
+   Serve entry; remove the Serve entry after the route answers.
+6. **Rollback.** "Go back one change" on the System page restores the previous routes; to leave
+   MVD for a machine, remove the managed import from its Caddyfile and put the site blocks back
+   from the daily export. Keep Laddy's directory until the rollback window has passed.
 
 ### Routes per machine
 
 On the System page each enrolled machine has a section "Routes managed by MVD": the status (applied, waiting for the agent, or paused with the agent's reason), the routes, a form to add one, Remove per route, "Go back one change" and "Resume changes". Every change shows the route diff and the exact file before Apply.
 
 - **Shape.** The same route fields and checks as the built-in runtime. On a machine a route is
-  `local_http`, `local_https` or `public`; Tailscale routes come later (`access_machine`).
+  `local_http`, `local_https`, `tailnet_https` or `public`. Routes through Tailscale Serve or
+  Funnel (`tailnet`, `funnel`) belong to the built-in runtime (`access_machine`), and
+  `tailnet_https` only to a machine (`access_runtime`).
+- **Private network through Caddy (`tailnet_https`).** A site block for the name that turns away
+  every connection not from a Tailscale address (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`) or the
+  machine itself, by the address of the connection, not a forwarded header. It brings no `tls`
+  line: the certificate is the one the machine's Caddy has for that name (see "Running the
+  agent"). Not public, so no `system.route.publish`. One name has one kind of HTTPS site:
+  `local_https`, `tailnet_https` and `public` on the same name are refused (`tls_conflict`).
 - **The import file.** MVD renders a Caddyfile fragment per machine: one site block per address
   (`http://name` for `local_http`, `tls internal` for `local_https`; local sites turn away clients from other machines; service ports 80 and 443 are refused because they loop back into Caddy), longest path first through named path matchers, a 404
   for anything else on that address, and a header with the revision. The machine's own

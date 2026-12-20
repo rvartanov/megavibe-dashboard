@@ -109,7 +109,7 @@ def test_the_file_has_one_block_per_address_and_longest_path_first() -> None:
     assert text.count("respond 404") == 1
 
 
-def test_a_public_route_gets_no_internal_certificate_and_tailscale_waits() -> None:
+def test_a_public_route_gets_no_internal_certificate_and_serve_routes_are_refused() -> None:
     text = render_caddyfile((r("a", domain="www.example.nl", access=model.PUBLIC),), 1)
     assert "www.example.nl {\n\thandle {" in text
     assert "tls internal" not in text
@@ -255,7 +255,7 @@ def test_a_public_route_needs_acknowledgement_and_the_publish_grant(
     assert done.json()["public"] is True
 
 
-def test_tailscale_access_is_not_offered_on_a_machine_yet(world: tuple[Core, TestClient]) -> None:
+def test_tailscale_serve_access_is_not_offered_on_a_machine(world: tuple[Core, TestClient]) -> None:
     core, client = world
     machine(core, client)
     body = save(0, access=model.TAILNET, edge_port=8443)
@@ -315,3 +315,66 @@ def test_one_approval_covers_a_public_change_with_both_actions_in_approve(
     )
     assert done.status_code == 200, done.text
     assert client.get(f"{BASE}/agent/desired", headers=agent_headers).json()["revision"] == 1
+
+
+def test_a_tailnet_route_admits_only_tailscale_clients_and_brings_no_certificate() -> None:
+    text = render_caddyfile(
+        (r("a", domain="home.example.nl", access=model.TAILNET_HTTPS, path="/", port=8123),), 2
+    )
+    guard = (
+        "\t@mvd_outside not remote_ip 100.64.0.0/10 fd7a:115c:a1e0::/48 127.0.0.0/8 ::1\n"
+        "\thandle @mvd_outside {\n\t\tabort\n\t}\n"
+    )
+    assert f"home.example.nl {{\n{guard}\thandle {{\n" in text
+    # The certificate is the machine Caddy's own business (a wildcard or DNS challenge).
+    assert "tls" not in text.replace("# Managed", "")
+    assert "http://home.example.nl" not in text
+
+
+def test_one_name_has_one_kind_of_https_site() -> None:
+    for other in (model.LOCAL_HTTPS, model.PUBLIC):
+        with pytest.raises(RouteError) as caught:
+            render_caddyfile(
+                (
+                    r("a", domain="www.example.nl", access=model.TAILNET_HTTPS),
+                    r("b", domain="www.example.nl", access=other, path="/x"),
+                ),
+                1,
+            )
+        assert caught.value.code == "tls_conflict"
+    # Plain local HTTP on the same name is another site and stays allowed.
+    render_caddyfile(
+        (
+            r("a", domain="www.example.nl", access=model.TAILNET_HTTPS),
+            r("b", domain="www.example.nl", access=model.LOCAL_HTTP),
+        ),
+        1,
+    )
+
+
+def test_the_built_in_runtime_refuses_tailnet_routes_through_caddy() -> None:
+    with pytest.raises(RouteError) as caught:
+        model.render_caddy((r("a", access=model.TAILNET_HTTPS),), 18421)
+    assert caught.value.code == "access_runtime"
+
+
+def test_a_tailnet_route_is_previewed_and_applied_without_publish(
+    world: tuple[Core, TestClient],
+) -> None:
+    core, client = world
+    machine(core, client)
+    who = operator(core)
+    body = save(0, domain="home.example.nl", access=model.TAILNET_HTTPS)
+    seen = client.post(f"{BASE}/machines/server-a/routes/preview", json=body, headers=who)
+    assert seen.status_code == 200, seen.text
+    assert seen.json()["public"] is False
+    assert "100.64.0.0/10" in seen.json()["file"]
+    done = client.post(
+        f"{BASE}/machines/server-a/routes/apply",
+        json={**body, "plan_id": seen.json()["plan_id"]},
+        headers=who,
+    )
+    assert done.status_code == 200, done.text
+    routes = client.get(f"{BASE}/machines/server-a/routes", headers=who).json()["routes"]
+    assert routes[0]["tls"] == "machine"
+    assert routes[0]["public"] is False
