@@ -1,0 +1,70 @@
+"""What the system domain tells whoever watches the estate (ADR 0009 decision 2).
+
+``mvd system watch`` runs from a timer. For every enrolled machine it publishes whether the
+agent has gone silent or is back, and for every certificate in the agent's last report whether
+it expires soon or not. The Concierge's cases follow these events; publishing the same state
+again changes nothing there. No secrets and no report text beyond host names and dates.
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from mvd.core.context import Core
+
+ACTOR = "operator:cli"
+SILENT_AFTER = timedelta(minutes=15)
+EXPIRES_WITHIN = timedelta(days=14)
+
+
+def _when(value: object) -> datetime | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        found = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return found if found.tzinfo else found.replace(tzinfo=UTC)
+
+
+def watch(core: Core, now: datetime | None = None) -> dict[str, int]:
+    """Publish the machine and certificate events; how many of each kind went out."""
+    now = now or datetime.now(UTC)
+    with core.store.reading() as conn:
+        rows = conn.execute(
+            "SELECT name, last_seen, report FROM system_machine"
+            " WHERE enrolled_at IS NOT NULL ORDER BY name"
+        ).fetchall()
+    counts = {"machines": 0, "silent": 0, "expiring": 0}
+    for name, last_seen, body in rows:
+        counts["machines"] += 1
+        seen = _when(last_seen)
+        if seen is None or now - seen > SILENT_AFTER:
+            counts["silent"] += 1
+            core.events.publish(
+                "system.machine.silent", ACTOR, {"machine": name, "last_seen": last_seen}
+            )
+        else:
+            core.events.publish("system.machine.back", ACTOR, {"machine": name})
+        try:
+            report: dict[str, Any] = json.loads(body) if body else {}
+        except ValueError:
+            report = {}
+        for cert in report.get("certificates") or []:
+            if not isinstance(cert, dict) or not isinstance(cert.get("host"), str):
+                continue
+            after = _when(cert.get("not_after"))
+            data = {"machine": name, "host": cert["host"]}
+            if after is not None and after - now <= EXPIRES_WITHIN:
+                counts["expiring"] += 1
+                days = max(0, (after - now).days)
+                core.events.publish(
+                    "system.certificate.expiring",
+                    ACTOR,
+                    {**data, "not_after": cert["not_after"], "days": days},
+                )
+            elif after is not None:
+                core.events.publish("system.certificate.renewed", ACTOR, data)
+    return counts

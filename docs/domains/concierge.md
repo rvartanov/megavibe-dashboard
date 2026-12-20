@@ -15,6 +15,8 @@ A case closes by itself when its signal clears, or by hand with a note.
 |---|---|---|---|
 | `monitoring.incident` | `check:<id>` | `monitoring.incident.opened` | `monitoring.incident.closed` |
 | `system.apply` | `machine:<name>` | `system.routes.apply_failed` (the machine is paused) | `system.routes.applied`, `system.routes.resumed` |
+| `system.silent` | `machine:<name>` | `system.machine.silent` (no report for 15 minutes) | `system.machine.back` |
+| `system.certificate` | `host:<name>` | `system.certificate.expiring` (expires within 14 days) | `system.certificate.renewed` |
 | `concierge.overflow` | `estate:all` | a new case while 200 are open | by hand |
 
 A signal keeps the catalogue key of its text, our own text in both languages where the
@@ -23,7 +25,17 @@ Signals and notes are data: they grant nothing. The start page shows the open ca
 Concierge page lists them with a form to close one with a note.
 
 The handlers run in the process that publishes the event, also `mvd monitoring run` from a
-timer, so a case opens when the incident does.
+timer, so a case opens when the incident does. Silent machines and certificates come from
+`mvd system watch --data DIR`, which looks at every enrolled machine's last report; run it from
+a timer (every five minutes is enough). The same state told again adds no entry to a case.
+
+```ini
+# /etc/systemd/system/mvd-watch.timer (with an mvd-watch.service that runs the command as
+# the MVD user)
+[Timer]
+OnCalendar=*:0/5
+Persistent=true
+```
 
 | Action | Risk | What |
 |---|---|---|

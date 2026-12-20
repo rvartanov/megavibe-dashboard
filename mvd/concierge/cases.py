@@ -184,6 +184,13 @@ class Cases:
                 )
             else:
                 case_id = str(row[0])
+                newest = conn.execute(
+                    "SELECT body FROM concierge_case_entry WHERE case_id = ? AND source = 'signal'"
+                    " ORDER BY seq DESC LIMIT 1",
+                    (case_id,),
+                ).fetchone()
+                if newest is not None and json.loads(newest[0]) == body:
+                    return case_id  # the same state told again (a timer): nothing new
             self._add(conn, case_id, "signal", ACTOR, body)
         return case_id
 
@@ -316,6 +323,8 @@ def _entry(row: Any) -> Entry:
 
 INCIDENT = "monitoring.incident"
 APPLY = "system.apply"
+SILENT = "system.silent"
+CERTIFICATE = "system.certificate"
 
 
 def listen(cases: Cases, subscribe: Any) -> None:
@@ -368,6 +377,40 @@ def listen(cases: Cases, subscribe: Any) -> None:
                     revision=revision,
                 )
 
+    def machine_silent(event: Event) -> None:
+        machine = event.data.get("machine")
+        if isinstance(machine, str):
+            cases.signal(
+                SILENT,
+                f"machine:{machine}",
+                key="case.signal.silent",
+                data={"last_seen": event.data.get("last_seen")},
+            )
+
+    def machine_back(event: Event) -> None:
+        machine = event.data.get("machine")
+        if isinstance(machine, str):
+            cases.clear(SILENT, f"machine:{machine}", key="case.signal.back")
+
+    def certificate_expiring(event: Event) -> None:
+        host = event.data.get("host")
+        if isinstance(host, str):
+            cases.signal(
+                CERTIFICATE,
+                f"host:{host}",
+                key="case.signal.certificate_expiring",
+                data={k: event.data.get(k) for k in ("machine", "not_after", "days")},
+            )
+
+    def certificate_renewed(event: Event) -> None:
+        host = event.data.get("host")
+        if isinstance(host, str):
+            cases.clear(CERTIFICATE, f"host:{host}", key="case.signal.certificate_renewed")
+
+    subscribe("system.machine.silent", machine_silent)
+    subscribe("system.machine.back", machine_back)
+    subscribe("system.certificate.expiring", certificate_expiring)
+    subscribe("system.certificate.renewed", certificate_renewed)
     subscribe("monitoring.incident.opened", incident_opened)
     subscribe("monitoring.incident.closed", incident_closed)
     subscribe("system.routes.apply_failed", apply_failed)

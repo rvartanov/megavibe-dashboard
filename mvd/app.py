@@ -49,6 +49,7 @@ from mvd.security import service as security_service
 from mvd.security import vault as security_vault
 from mvd.system import export as system_export_module
 from mvd.system import model as system_model
+from mvd.system import watch as system_watch_module
 
 DOMAINS: tuple[Domain, ...] = tuple(
     sorted(
@@ -192,6 +193,11 @@ def system_service(core: Core, settings: system.Settings | None = None) -> syste
 def system_export(core: Core, out: Path) -> dict[str, int]:
     """The daily export of the desired state (``mvd system export``, ADR 0006 decision 10)."""
     return system_export_module.export(core, out)
+
+
+def system_watch(core: Core) -> dict[str, int]:
+    """Publish machine and certificate events for the Concierge (``mvd system watch``)."""
+    return system_watch_module.watch(core)
 
 
 def system_settings_from(

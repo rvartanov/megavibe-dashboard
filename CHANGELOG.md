@@ -2,6 +2,8 @@
 
 ## Unreleased / Niet uitgebracht
 
+- Concierge cases for silent machines (no report for 15 minutes) and certificates that expire within 14 days, from `mvd system watch --data DIR` (for a timer); a signal that repeats the same state adds nothing to its case (ADR 0009 step 1).
+- Concierge-zaken voor stille machines (15 minuten geen melding) en certificaten die binnen 14 dagen verlopen, uit `mvd system watch --data MAP` (voor een timer); een signaal dat dezelfde stand herhaalt voegt niets toe aan zijn zaak (ADR 0009 stap 1).
 - Concierge: cases (ADR 0009 step 1). Monitoring incidents and failed route applies on a machine open one case per subject, which closes when the signal clears or by hand with a note; the start page shows open cases first and the Concierge page lists them. New actions `concierge.case.read` and `concierge.case.close`; the system domain publishes `system.routes.applied`, `system.routes.apply_failed` and `system.routes.resumed`.
 - Concierge: zaken (ADR 0009 stap 1). Storingen uit de bewaking en mislukt toepassen van routes op een machine openen één zaak per onderwerp, die sluit als het signaal verdwijnt of met de hand met een notitie; de startpagina toont eerst de open zaken en de Concierge-pagina somt ze op. Nieuwe acties `concierge.case.read` en `concierge.case.close`; het systeemdomein publiceert `system.routes.applied`, `system.routes.apply_failed` en `system.routes.resumed`.
 - Core: a domain can subscribe its event handlers when the core is built (`Domain.listen`), also in command-line processes, so the Concierge can turn other domains' events into cases (ADR 0009).
