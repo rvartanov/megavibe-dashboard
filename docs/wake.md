@@ -35,9 +35,13 @@ timestamp, then call MVD (MCP or API) to see what waits.
 
 - One wake per change and at most one a minute per agent.
 - When the agent has not called MVD an hour after a wake, it is reminded once.
-- A proposal filed for the concierge (ADR 0003 decision 15) wakes whoever fills `concierge`.
-- A failed delivery (anything but 2xx, no redirects followed, 5 seconds) is tried again
-  after a growing pause, at most an hour; the option shows the failures and the last error.
+- A proposal filed for the concierge (ADR 0003 decision 15) wakes whoever fills `concierge`:
+  the agent it is assigned to and the members of an assigned group or umbrella group.
+- A failed delivery (anything but 2xx, no redirects followed, 5 seconds) is tried again,
+  as the same wake or reminder, after a growing pause, at most an hour; the option shows the
+  failures and the last error.
+- A delivery is claimed before it is sent. If the process stops in between, the claim lapses
+  after two minutes and the delivery is sent then.
 
 The server sends due wakes every 20 seconds. `mvd wake send --data DIR` does the same once,
 for a timer when the server does not run.

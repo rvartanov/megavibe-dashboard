@@ -244,3 +244,55 @@ def test_a_filed_proposal_wakes_the_concierge(core: Core) -> None:
     inbox = Inbox()
     assert core.wakes.deliver_due(inbox, now=T0) == 1
     assert json.loads(inbox.calls[0][2])["entity"] == concierge.id
+
+
+def test_a_delivery_claimed_by_a_stopped_process_is_sent_after_the_lease(core: Core) -> None:
+    person = _person(core)
+    agent = core.identities.add("agent-a", Kind.AGENT)
+    core.wakes.set_webhook(agent.id, HOOK, person)
+    core.wakes.wake([agent.id])
+    assert len(core.wakes._claim(T0)) == 1  # claimed, then the process stops
+    inbox = Inbox()
+    assert core.wakes.deliver_due(inbox, now=T0 + timedelta(minutes=1)) == 0  # still leased
+    assert core.wakes.deliver_due(inbox, now=T0 + timedelta(minutes=3)) == 1
+    assert json.loads(inbox.calls[0][2])["reminder"] is False
+
+
+def test_a_failed_reminder_is_tried_again_as_a_reminder(core: Core) -> None:
+    person = _person(core)
+    agent = core.identities.add("agent-a", Kind.AGENT)
+    core.wakes.set_webhook(agent.id, HOOK, person)
+    inbox = Inbox()
+    core.wakes.wake([agent.id])
+    assert core.wakes.deliver_due(inbox, now=T0) == 1
+    inbox.fail = "timeout"
+    assert core.wakes.deliver_due(inbox, now=T0 + timedelta(minutes=61)) == 0
+    inbox.fail = None
+    assert core.wakes.deliver_due(inbox, now=T0 + timedelta(minutes=64)) == 1
+    assert json.loads(inbox.calls[-1][2])["reminder"] is True
+    option = core.wakes.get(agent.id)
+    assert option is not None
+    assert option.failures == 0
+    assert core.wakes.deliver_due(inbox, now=T0 + timedelta(hours=4)) == 0  # one reminder
+
+
+def test_wake_role_wakes_group_and_umbrella_members(core: Core) -> None:
+    person = _person(core)
+    role = core.roles.create_role("concierge", by=person)
+    direct = core.roles.create_group("keepers", by=person)
+    inner = core.roles.create_group("night-shift", by=person)
+    umbrella = core.roles.create_group("all-keepers", by=person, umbrella=True)
+    in_group = core.identities.add("agent-a", Kind.AGENT)
+    in_umbrella = core.identities.add("agent-b", Kind.AGENT)
+    outside = core.identities.add("agent-c", Kind.AGENT)
+    core.roles.add_member(direct.id, in_group, by=person)
+    core.roles.add_member(inner.id, in_umbrella, by=person)
+    core.roles.add_to_umbrella(umbrella.id, inner.id, by=person)
+    core.roles.assign(role.id, by=person, group_id=direct.id)
+    core.roles.assign(role.id, by=person, group_id=umbrella.id)
+    for who in (in_group, in_umbrella, outside):
+        core.wakes.set_webhook(who.id, HOOK, person)
+    core.wakes.wake_role("concierge")
+    inbox = Inbox()
+    assert core.wakes.deliver_due(inbox, now=T0) == 2
+    assert {json.loads(c[2])["entity"] for c in inbox.calls} == {in_group.id, in_umbrella.id}
