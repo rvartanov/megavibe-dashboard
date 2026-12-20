@@ -244,3 +244,16 @@ def test_only_the_checked_pending_address_is_confirmed(
     with pytest.raises(CredentialError):
         core.credentials.email_confirm(who, code)
     assert core.credentials.status(who).email is None
+
+
+def test_no_recovery_link_without_a_configured_origin(tmp_path: Path, outbox: Outbox) -> None:
+    core = build_core(tmp_path / "data", mail_sender=outbox)
+    try:
+        with_address(core)
+        outbox.sent.clear()
+        client = TestClient(create_app(core), base_url=MVD)
+        answer = client.post("/api/core/session/recover", json={"name": "person-a"}, headers=ORIGIN)
+        assert answer.status_code == 202
+        assert outbox.sent == []
+    finally:
+        core.store.close()

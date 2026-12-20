@@ -725,8 +725,13 @@ def router(core: Core) -> APIRouter:
         own_origin_if_given(request)
         rp = core.origins.match(request.headers.get("origin"))
         guards_of(request).failures.add(client_key(request))  # each request counts
+        if rp is None:
+            # A link only ever points at a configured address (`serve --origin`): an
+            # address taken from the request could send the secret to someone else's site.
+            log.warning("recovery asked without a configured origin; no link sent")
+            return {"accepted": True}
         found = core.credentials.recovery(body.name)
-        if found is not None and rp is not None:
+        if found is not None:
             address, secret = found
             link = f"{rp.origin}/#link={secret}"
             background.add_task(send_mail, core, address, "mail.recovery", link=link)

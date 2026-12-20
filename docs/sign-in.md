@@ -12,7 +12,8 @@ People sign in to MVD in one of these ways (ADR 0001, ADR 0010):
   cannot be removed while a password is set.
 - **A link by mail.** "No access?" on the sign-in page mails a one-time sign-in link to the
   person's confirmed mail address. The page gives the same answer whether or not the name
-  exists.
+  exists. The link always uses a configured address (`mvd serve --origin`); without one no
+  link is sent.
 - **A pasted token.** For a quick test; it is not a strong sign-in.
 - **A one-time link.** `mvd link --data DIR --origin https://<address> <name>` on the server
   prints a link that works once within 15 minutes. It is the way back in when nothing else
