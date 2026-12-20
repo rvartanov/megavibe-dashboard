@@ -1,21 +1,23 @@
-"""A person's own password and authenticator under ``/api/core/account`` (ADR 0010).
+"""A person's own password, authenticator and mail address under ``/api/core/account``
+(ADR 0010).
 
 Only the person, in a fresh full browser session, changes them; every change is audited
-without secrets and ends the person's other password sessions. Signing in with them lives
-next to the other sign-in calls in :mod:`mvd.core.web`.
+without secrets, ends the person's other password sessions and sends a security notice to
+the confirmed mail address (and to the old one when the address changes). Signing in with
+them lives next to the other sign-in calls in :mod:`mvd.core.web`.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Request, status
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, status
 from pydantic import BaseModel, Field
 
 from mvd.core.context import Core
 from mvd.core.credentials import PASSWORD_MAX, CredentialError
 from mvd.core.sessions import COOKIE
-from mvd.core.web import BrowserDep, CallerDep
+from mvd.core.web import BrowserDep, CallerDep, send_mail
 
 
 class NewPassword(BaseModel):
@@ -26,13 +28,22 @@ class Code(BaseModel):
     code: str = Field(min_length=1, max_length=20)
 
 
+class Address(BaseModel):
+    address: str = Field(min_length=3, max_length=254)
+
+
 def _refused(exc: CredentialError) -> HTTPException:
     return HTTPException(status.HTTP_409_CONFLICT, str(exc))
 
 
 def routes(api: APIRouter, core: Core) -> None:
-    def done(who: Any, action: str, detail: str = "") -> None:
+    def done(
+        who: Any, action: str, background: BackgroundTasks, also: str = "", detail: str = ""
+    ) -> None:
         core.audit.append(who.actor, action, f"principal:{who.id}{detail}", "ok")
+        texts = {"what": "action." + action}
+        for address in {core.credentials.notice_address(who), also or None} - {None}:
+            background.add_task(send_mail, core, str(address), "mail.notice", texts)
 
     @api.get("/account/sign-in")
     def sign_in_methods(who: CallerDep) -> dict[str, Any]:
@@ -40,24 +51,35 @@ def routes(api: APIRouter, core: Core) -> None:
             found = core.credentials.status(who)
         except CredentialError as exc:
             raise _refused(exc) from None
-        return {"password": found.password, "totp": found.totp, "totp_setup": found.totp_setup}
+        return {
+            "password": found.password,
+            "totp": found.totp,
+            "totp_setup": found.totp_setup,
+            "email": found.email,
+            "email_pending": found.email_pending,
+            "mail": core.credentials.mail,
+        }
 
     @api.put("/account/password")
-    def set_password(body: NewPassword, who: BrowserDep, request: Request) -> dict[str, bool]:
+    def set_password(
+        body: NewPassword, who: BrowserDep, request: Request, background: BackgroundTasks
+    ) -> dict[str, bool]:
         try:
             core.credentials.set_password(who, body.password, request.cookies.get(COOKIE))
         except CredentialError as exc:
             raise _refused(exc) from None
-        done(who, "core.password.set")
+        done(who, "core.password.set", background)
         return {"set": True}
 
     @api.delete("/account/password")
-    def remove_password(who: BrowserDep, request: Request) -> dict[str, bool]:
+    def remove_password(
+        who: BrowserDep, request: Request, background: BackgroundTasks
+    ) -> dict[str, bool]:
         try:
             core.credentials.remove_password(who, request.cookies.get(COOKIE))
         except CredentialError as exc:
             raise _refused(exc) from None
-        done(who, "core.password.remove")
+        done(who, "core.password.remove", background)
         return {"removed": True}
 
     @api.post("/account/totp")
@@ -69,20 +91,56 @@ def routes(api: APIRouter, core: Core) -> None:
         return {"secret": secret, "uri": uri}
 
     @api.post("/account/totp/confirm")
-    def confirm_totp(body: Code, who: BrowserDep, request: Request) -> dict[str, bool]:
+    def confirm_totp(
+        body: Code, who: BrowserDep, request: Request, background: BackgroundTasks
+    ) -> dict[str, bool]:
         try:
             core.credentials.totp_confirm(who, body.code, request.cookies.get(COOKIE))
         except CredentialError as exc:
             core.audit.append(who.actor, "core.totp.add", f"principal:{who.id}", "failed")
             raise _refused(exc) from None
-        done(who, "core.totp.add")
+        done(who, "core.totp.add", background)
         return {"confirmed": True}
 
     @api.delete("/account/totp")
-    def remove_totp(who: BrowserDep, request: Request) -> dict[str, bool]:
+    def remove_totp(
+        who: BrowserDep, request: Request, background: BackgroundTasks
+    ) -> dict[str, bool]:
         try:
             core.credentials.totp_remove(who, request.cookies.get(COOKIE))
         except CredentialError as exc:
             raise _refused(exc) from None
-        done(who, "core.totp.remove")
+        done(who, "core.totp.remove", background)
+        return {"removed": True}
+
+    @api.put("/account/email", status_code=202)
+    def begin_email(body: Address, who: BrowserDep, background: BackgroundTasks) -> dict[str, bool]:
+        try:
+            address, code = core.credentials.email_begin(who, body.address)
+        except CredentialError as exc:
+            raise _refused(exc) from None
+        background.add_task(send_mail, core, address, "mail.confirm", code=code)
+        return {"sent": True}
+
+    @api.post("/account/email/confirm")
+    def confirm_email(
+        body: Code, who: BrowserDep, request: Request, background: BackgroundTasks
+    ) -> dict[str, bool]:
+        try:
+            old = core.credentials.email_confirm(who, body.code, request.cookies.get(COOKIE))
+        except CredentialError as exc:
+            core.audit.append(who.actor, "core.email.set", f"principal:{who.id}", "failed")
+            raise _refused(exc) from None
+        done(who, "core.email.set", background, also=old)
+        return {"confirmed": True}
+
+    @api.delete("/account/email")
+    def remove_email(
+        who: BrowserDep, request: Request, background: BackgroundTasks
+    ) -> dict[str, bool]:
+        try:
+            old = core.credentials.email_remove(who, request.cookies.get(COOKIE))
+        except CredentialError as exc:
+            raise _refused(exc) from None
+        done(who, "core.email.remove", background, also=old)
         return {"removed": True}

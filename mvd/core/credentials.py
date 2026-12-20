@@ -15,6 +15,10 @@
   own), so the other password sessions end.
 - Failures count per person: after ``LOCK_FAILURES`` in ``LOCK_MINUTES`` that person's
   password sign-in waits. A wrong password, an unknown name and a locked person look alike.
+- A confirmed mail address (migration 2) is a second step too: a code by mail
+  (``MAIL_CODE_MINUTES``, ``MAIL_CODE_TRIES``), and the address for recovery: a one-time
+  sign-in link, the same as ``mvd link``. At most ``MAIL_PER_HOUR`` mails per person per hour.
+  This module only makes the codes and links; the caller sends them.
 """
 
 from __future__ import annotations
@@ -22,6 +26,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import re
 import secrets
 import sqlite3
 import struct
@@ -36,6 +41,7 @@ from argon2.exceptions import InvalidHashError, VerificationError
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from mvd.core.identity import Identities, Kind, Principal
+from mvd.core.mail import Sender
 from mvd.core.sessions import SessionError, Sessions, digest, iso
 from mvd.core.storage import Migration, Schema, Store, utc_now
 
@@ -51,6 +57,12 @@ TOTP_DIGITS = 6
 TOKEN_DAYS = 1  # the session never outlives its token; a new sign-in makes a new one
 ISSUER = "MVD"
 TICKET_COOKIE = "__Host-mvd_second_step"
+MAIL_CODE_MINUTES = 10
+MAIL_CODE_TRIES = 5
+MAIL_PER_HOUR = 3
+ADDRESS_MAX = 254
+TOTP, MAIL = "totp", "mail"
+_ADDRESS = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 
 SCHEMA = Schema(
     "credentials",
@@ -93,6 +105,34 @@ SCHEMA = Schema(
                 "CREATE INDEX signin_failure_principal ON signin_failure (principal, at)",
             ),
         ),
+        Migration(
+            2,
+            "mail address, mail codes and recovery",
+            (
+                """CREATE TABLE person_email (
+                    principal       TEXT PRIMARY KEY REFERENCES principal(id),
+                    address         TEXT,
+                    confirmed_at    TEXT,
+                    -- a new address waits for its code
+                    pending         TEXT,
+                    pending_code    TEXT,
+                    pending_expires TEXT,
+                    pending_tries   INTEGER NOT NULL DEFAULT 0
+                ) STRICT""",
+                """CREATE TABLE mail_code (
+                    ticket     TEXT PRIMARY KEY,
+                    principal  TEXT NOT NULL REFERENCES principal(id),
+                    code       TEXT NOT NULL,
+                    expires_at TEXT NOT NULL,
+                    tries      INTEGER NOT NULL DEFAULT 0
+                ) STRICT""",
+                """CREATE TABLE mail_sent (
+                    principal TEXT NOT NULL REFERENCES principal(id),
+                    at        TEXT NOT NULL
+                ) STRICT""",
+                "CREATE INDEX mail_sent_principal ON mail_sent (principal, at)",
+            ),
+        ),
     ),
 )
 
@@ -114,6 +154,8 @@ class Status:
     password: bool
     totp: bool
     totp_setup: bool
+    email: str | None = None
+    email_pending: str | None = None
 
 
 def _b32(raw: bytes) -> str:
@@ -149,6 +191,7 @@ class Credentials:
         sessions: Sessions,
         derive: Callable[[bytes], bytes],
         clock: Callable[[], float] = time.time,
+        sender: Sender | None = None,
     ) -> None:
         if SCHEMA.name not in {s.name for s in store.schemas}:
             raise ValueError("the store was opened without the credentials schema")
@@ -157,6 +200,9 @@ class Credentials:
         self._sessions = sessions
         self._derive = derive
         self._clock = clock
+        # How MVD sends mail (codes, recovery, notices); None when the server sends none.
+        self.sender = sender
+        self.mail = sender is not None
         self._hasher = PasswordHasher()
         # Checked when the name is unknown, so both cases take as long.
         self._dummy = self._hasher.hash(secrets.token_urlsafe(16))
@@ -191,7 +237,14 @@ class Credentials:
             setup = conn.execute(
                 "SELECT 1 FROM totp_setup WHERE principal = ? AND expires_at > ?", (who.id, now)
             ).fetchone()
-        return Status(password is not None, totp is not None, setup is not None)
+            email = conn.execute(
+                "SELECT address, confirmed_at, pending, pending_expires FROM person_email"
+                " WHERE principal = ?",
+                (who.id,),
+            ).fetchone()
+        confirmed = str(email[0]) if email and email[1] else None
+        pending = str(email[2]) if email and email[2] and str(email[3]) > now else None
+        return Status(password is not None, totp is not None, setup is not None, confirmed, pending)
 
     # -- the authenticator ------------------------------------------------
 
@@ -256,7 +309,7 @@ class Credentials:
         with self._store.transaction() as conn:
             if conn.execute(
                 "SELECT 1 FROM person_password WHERE principal = ?", (who.id,)
-            ).fetchone():
+            ).fetchone() and MAIL not in self._usable(conn, who.id):
                 raise CredentialError("remove the password first: it needs a second step")
             removed = conn.execute(
                 "DELETE FROM person_totp WHERE principal = ?", (who.id,)
@@ -283,10 +336,10 @@ class Credentials:
             raise CredentialError(f"a password has {PASSWORD_MIN} to {PASSWORD_MAX} characters")
         hashed = self._hasher.hash(password)
         with self._store.transaction() as conn:
-            if not conn.execute(
-                "SELECT 1 FROM person_totp WHERE principal = ?", (who.id,)
-            ).fetchone():
-                raise CredentialError("set up an authenticator first: a password needs it")
+            if not self._usable(conn, who.id):
+                raise CredentialError(
+                    "set up an authenticator or a mail address first: a password needs one"
+                )
             conn.execute(
                 "INSERT INTO person_password (principal, hash, set_at) VALUES (?, ?, ?)"
                 " ON CONFLICT (principal) DO UPDATE SET hash = excluded.hash,"
@@ -307,21 +360,22 @@ class Credentials:
 
     # -- signing in -------------------------------------------------------
 
-    def check_password(self, name: str, password: str) -> tuple[str, Principal]:
-        """A correct password of an active person with a second step: ``(ticket, person)``.
+    def check_password(self, name: str, password: str) -> tuple[str, Principal, list[str]]:
+        """A correct password of an active person with a second step:
+        ``(ticket, person, second steps)``; the authenticator first when there is one.
 
         The ticket is the secret for the second step (shown once, kept as a digest).
         """
         person = self._identities.by_name(name.strip()) if len(name) <= 200 else None
         stored = None
+        methods: list[str] = []
         if person is not None and person.kind is Kind.PERSON and person.active:
             with self._store.reading() as conn:
                 row = conn.execute(
-                    "SELECT p.hash FROM person_password p JOIN person_totp t"
-                    " ON t.principal = p.principal WHERE p.principal = ?",
-                    (person.id,),
+                    "SELECT hash FROM person_password WHERE principal = ?", (person.id,)
                 ).fetchone()
-            stored = str(row[0]) if row else None
+                methods = self._usable(conn, person.id)
+            stored = str(row[0]) if row and methods else None
         ok = self._verify(stored or self._dummy, password[:PASSWORD_MAX])
         if person is None or stored is None:
             raise SignInFailed(person)
@@ -338,10 +392,12 @@ class Credentials:
                 "INSERT INTO password_ticket (hash, principal, expires_at) VALUES (?, ?, ?)",
                 (digest(ticket), person.id, iso(now + timedelta(minutes=TICKET_MINUTES))),
             )
-        return ticket, person
+        return ticket, person, methods
 
-    def second_step(self, ticket: str | None, code: str) -> tuple[str, Principal, datetime]:
-        """Finish a password sign-in with an authenticator code: a strong session."""
+    def second_step(
+        self, ticket: str | None, code: str, method: str = TOTP
+    ) -> tuple[str, Principal, datetime]:
+        """Finish a password sign-in with an authenticator or mail code: a strong session."""
         if not ticket or len(ticket) > 200:
             raise SignInFailed()
         key = digest(ticket)
@@ -361,6 +417,13 @@ class Credentials:
         if self._locked(principal_id):
             raise SignInFailed(person)
         clean = _clean_code(code)
+        if method == MAIL:
+            if not self._mail_code_matches(key, principal_id, clean):
+                self._failed(principal_id)
+                raise SignInFailed(person)
+            if not self._drop_ticket(key):
+                raise SignInFailed(person)  # another request used this ticket first
+            return self._start(person)
         with self._store.transaction() as conn:
             totp = conn.execute(
                 "SELECT secret, last_step FROM person_totp WHERE principal = ?", (principal_id,)
@@ -381,7 +444,8 @@ class Credentials:
         if step is None:
             self._failed(principal_id)
             raise SignInFailed(person)
-        self._drop_ticket(key)
+        if not self._drop_ticket(key):
+            raise SignInFailed(person)  # another request used this ticket first
         return self._start(person)
 
     def _start(self, person: Principal) -> tuple[str, Principal, datetime]:
@@ -399,9 +463,189 @@ class Credentials:
         except SessionError:
             raise SignInFailed(person) from None
 
-    def _drop_ticket(self, key: str) -> None:
+    def _drop_ticket(self, key: str) -> bool:
+        """Use up a ticket and its mail code; True only for the one call that removed it, so
+        two overlapping requests with the same code never both get a session."""
         with self._store.transaction() as conn:
-            conn.execute("DELETE FROM password_ticket WHERE hash = ?", (key,))
+            dropped = conn.execute("DELETE FROM password_ticket WHERE hash = ?", (key,)).rowcount
+            conn.execute("DELETE FROM mail_code WHERE ticket = ?", (key,))
+        return bool(dropped)
+
+    def _usable(self, conn: sqlite3.Connection, principal_id: str) -> list[str]:
+        """The person's second steps that work now (mail only when the server sends mail)."""
+        return [m for m in _methods(conn, principal_id) if m != MAIL or self.mail]
+
+    # -- mail -------------------------------------------------------------
+
+    def _code_digest(self, principal_id: str, code: str) -> str:
+        key = self._derive(b"credentials mail code")
+        return hmac.new(key, f"{principal_id}:{code}".encode(), hashlib.sha256).hexdigest()
+
+    def _new_code(self) -> str:
+        return str(secrets.randbelow(10**TOTP_DIGITS)).zfill(TOTP_DIGITS)
+
+    def _take_mail_slot(self, conn: sqlite3.Connection, principal_id: str) -> bool:
+        """Count a mail against the person's hourly allowance; False when it is used up."""
+        now = datetime.now(UTC)
+        hour_ago = iso(now - timedelta(hours=1))
+        conn.execute("DELETE FROM mail_sent WHERE at < ?", (hour_ago,))
+        (sent,) = conn.execute(
+            "SELECT COUNT(*) FROM mail_sent WHERE principal = ? AND at > ?",
+            (principal_id, hour_ago),
+        ).fetchone()
+        if int(sent) >= MAIL_PER_HOUR:
+            return False
+        conn.execute(
+            "INSERT INTO mail_sent (principal, at) VALUES (?, ?)", (principal_id, iso(now))
+        )
+        return True
+
+    def ticket_mail_code(self, ticket: str | None) -> tuple[str, str] | None:
+        """A sign-in code by mail for a password ticket: ``(address, code)`` to send, or None
+        (no valid ticket, no confirmed address, mail off, or the hourly allowance is used)."""
+        if not self.mail or not ticket or len(ticket) > 200:
+            return None
+        key = digest(ticket)
+        code = self._new_code()
+        with self._store.transaction() as conn:
+            row = conn.execute(
+                "SELECT principal FROM password_ticket WHERE hash = ? AND expires_at > ?",
+                (key, utc_now()),
+            ).fetchone()
+            if row is None:
+                return None
+            principal_id = str(row[0])
+            address = _confirmed_address(conn, principal_id)
+            if address is None or not self._take_mail_slot(conn, principal_id):
+                return None
+            expires = iso(datetime.now(UTC) + timedelta(minutes=MAIL_CODE_MINUTES))
+            conn.execute(
+                "INSERT INTO mail_code (ticket, principal, code, expires_at) VALUES (?, ?, ?, ?)"
+                " ON CONFLICT (ticket) DO UPDATE SET code = excluded.code,"
+                " expires_at = excluded.expires_at, tries = 0",
+                (key, principal_id, self._code_digest(principal_id, code), expires),
+            )
+            # The ticket lives as long as the code the mail promises (the browser's ticket
+            # cookie is renewed for the same time).
+            conn.execute("UPDATE password_ticket SET expires_at = ? WHERE hash = ?", (expires, key))
+        return address, code
+
+    def _mail_code_matches(self, key: str, principal_id: str, code: str | None) -> bool:
+        with self._store.transaction() as conn:
+            row = conn.execute(
+                "SELECT code, tries FROM mail_code WHERE ticket = ? AND principal = ?"
+                " AND expires_at > ?",
+                (key, principal_id, utc_now()),
+            ).fetchone()
+            if row is None or int(row[1]) >= MAIL_CODE_TRIES:
+                return False
+            conn.execute("UPDATE mail_code SET tries = tries + 1 WHERE ticket = ?", (key,))
+        return code is not None and hmac.compare_digest(
+            str(row[0]), self._code_digest(principal_id, code)
+        )
+
+    def email_begin(self, who: Principal, address: str) -> tuple[str, str]:
+        """Start adding (or changing) the mail address: ``(address, code)`` to send to it."""
+        _person(who)
+        if not self.mail:
+            raise CredentialError("this server does not send mail")
+        clean = address.strip()
+        if len(clean) > ADDRESS_MAX or not _ADDRESS.fullmatch(clean):
+            raise CredentialError("that is not a mail address")
+        code = self._new_code()
+        with self._store.transaction() as conn:
+            if not self._take_mail_slot(conn, who.id):
+                raise CredentialError("too many mails this hour; try again later")
+            conn.execute(
+                "INSERT INTO person_email (principal, pending, pending_code, pending_expires)"
+                " VALUES (?, ?, ?, ?) ON CONFLICT (principal) DO UPDATE SET"
+                " pending = excluded.pending, pending_code = excluded.pending_code,"
+                " pending_expires = excluded.pending_expires, pending_tries = 0",
+                (
+                    who.id,
+                    clean,
+                    self._code_digest(who.id, code),
+                    iso(datetime.now(UTC) + timedelta(minutes=MAIL_CODE_MINUTES)),
+                ),
+            )
+        return clean, code
+
+    def email_confirm(self, who: Principal, code: str, keep_sid: str | None = None) -> str:
+        """Confirm the new address with its code; returns the earlier confirmed one (or "")."""
+        _person(who)
+        clean = _clean_code(code)
+        with self._store.transaction() as conn:
+            row = conn.execute(
+                "SELECT pending, pending_code, pending_tries, address, confirmed_at"
+                " FROM person_email WHERE principal = ? AND pending IS NOT NULL"
+                " AND pending_expires > ?",
+                (who.id, utc_now()),
+            ).fetchone()
+            if row is None or int(row[2]) >= MAIL_CODE_TRIES:
+                raise CredentialError("no mail address waits for a code")
+            conn.execute(
+                "UPDATE person_email SET pending_tries = pending_tries + 1 WHERE principal = ?",
+                (who.id,),
+            )
+        if clean is None or not hmac.compare_digest(str(row[1]), self._code_digest(who.id, clean)):
+            raise CredentialError("the code does not match")
+        with self._store.transaction() as conn:
+            # Only the address whose code was checked: a change started in between wins.
+            confirmed = conn.execute(
+                "UPDATE person_email SET address = pending, confirmed_at = ?, pending = NULL,"
+                " pending_code = NULL, pending_expires = NULL, pending_tries = 0"
+                " WHERE principal = ? AND pending = ? AND pending_code = ?",
+                (utc_now(), who.id, str(row[0]), str(row[1])),
+            ).rowcount
+            if not confirmed:
+                raise CredentialError("no mail address waits for a code")
+            self._end_password_sessions(conn, who.id, keep_sid)
+        return str(row[3]) if row[3] and row[4] else ""
+
+    def email_remove(self, who: Principal, keep_sid: str | None = None) -> str:
+        """Remove the mail address; returns it (for the security notice)."""
+        _person(who)
+        with self._store.transaction() as conn:
+            address = _confirmed_address(conn, who.id)
+            has_password = conn.execute(
+                "SELECT 1 FROM person_password WHERE principal = ?", (who.id,)
+            ).fetchone()
+            has_totp = conn.execute(
+                "SELECT 1 FROM person_totp WHERE principal = ?", (who.id,)
+            ).fetchone()
+            if has_password and not has_totp:
+                raise CredentialError("remove the password first: it needs a second step")
+            removed = conn.execute(
+                "DELETE FROM person_email WHERE principal = ?", (who.id,)
+            ).rowcount
+            if not removed:
+                raise CredentialError("no mail address is set")
+            self._end_password_sessions(conn, who.id, keep_sid)
+        return address or ""
+
+    def notice_address(self, who: Principal) -> str | None:
+        """Where security notices for this person go: the confirmed address, if mail works."""
+        if not self.mail:
+            return None
+        with self._store.reading() as conn:
+            return _confirmed_address(conn, who.id)
+
+    def recovery(self, name: str) -> tuple[str, str] | None:
+        """Recovery by mail: ``(address, sign-in link secret)`` for an active person with a
+        confirmed address, within the hourly allowance; otherwise None."""
+        if not self.mail or len(name) > 200:
+            return None
+        person = self._identities.by_name(name.strip())
+        if person is None or person.kind is not Kind.PERSON or not person.active:
+            return None
+        with self._store.transaction() as conn:
+            address = _confirmed_address(conn, person.id)
+            if address is None or not self._take_mail_slot(conn, person.id):
+                return None
+        try:
+            return address, self._sessions.new_link(person.id)
+        except SessionError:
+            return None
 
     def _verify(self, stored: str, password: str) -> bool:
         try:
@@ -436,6 +680,7 @@ class Credentials:
         """Revoke the person's password tokens (their sessions end), except the caller's,
         and drop tickets still waiting for a second step: they rest on the old methods."""
         conn.execute("DELETE FROM password_ticket WHERE principal = ?", (principal_id,))
+        conn.execute("DELETE FROM mail_code WHERE principal = ?", (principal_id,))
         keep = (
             conn.execute(
                 "SELECT token FROM web_session WHERE hash = ?", (digest(keep_sid),)
@@ -461,6 +706,24 @@ class Credentials:
                 "UPDATE web_session SET ended_at = ? WHERE token = ? AND ended_at IS NULL",
                 (now, token_id),
             )
+
+
+def _confirmed_address(conn: sqlite3.Connection, principal_id: str) -> str | None:
+    row = conn.execute(
+        "SELECT address FROM person_email WHERE principal = ? AND confirmed_at IS NOT NULL",
+        (principal_id,),
+    ).fetchone()
+    return str(row[0]) if row and row[0] else None
+
+
+def _methods(conn: sqlite3.Connection, principal_id: str) -> list[str]:
+    """The person's second steps, the authenticator first."""
+    found = []
+    if conn.execute("SELECT 1 FROM person_totp WHERE principal = ?", (principal_id,)).fetchone():
+        found.append(TOTP)
+    if _confirmed_address(conn, principal_id):
+        found.append(MAIL)
+    return found
 
 
 def _person(who: Principal) -> None:

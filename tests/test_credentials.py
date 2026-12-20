@@ -92,7 +92,7 @@ def test_password_and_code_give_a_strong_session(core: Core) -> None:
     who, phone = ready(core)
     with pytest.raises(SignInFailed):
         core.credentials.check_password("person-a", "wrong password!")
-    ticket, found = core.credentials.check_password("person-a", PASSWORD)
+    ticket, found, _ = core.credentials.check_password("person-a", PASSWORD)
     assert found.id == who.id
     with pytest.raises(SignInFailed):
         core.credentials.second_step(ticket, "12345")
@@ -105,7 +105,7 @@ def test_password_and_code_give_a_strong_session(core: Core) -> None:
     # The ticket is spent, and the same code does not work twice.
     with pytest.raises(SignInFailed):
         core.credentials.second_step(ticket, phone.code())
-    ticket, _ = core.credentials.check_password("person-a", PASSWORD)
+    ticket, _, _ = core.credentials.check_password("person-a", PASSWORD)
     with pytest.raises(SignInFailed):
         core.credentials.second_step(ticket, code)
 
@@ -134,7 +134,7 @@ def test_a_person_is_locked_after_repeated_failures(core: Core) -> None:
 
 def test_a_ticket_allows_only_a_few_tries(core: Core) -> None:
     _, phone = ready(core)
-    ticket, _ = core.credentials.check_password("person-a", PASSWORD)
+    ticket, _, _ = core.credentials.check_password("person-a", PASSWORD)
     for _ in range(5):
         with pytest.raises(SignInFailed):
             core.credentials.second_step(ticket, "000000")
@@ -154,7 +154,7 @@ def test_the_last_second_step_stays_while_a_password_is_set(core: Core) -> None:
 
 def test_a_change_voids_tickets_waiting_for_a_second_step(core: Core) -> None:
     who, phone = ready(core)
-    ticket, _ = core.credentials.check_password("person-a", PASSWORD)
+    ticket, _, _ = core.credentials.check_password("person-a", PASSWORD)
     core.credentials.set_password(who, "another long password")
     with pytest.raises(SignInFailed):
         core.credentials.second_step(ticket, phone.code())
@@ -164,7 +164,7 @@ def test_changing_the_password_ends_other_password_sessions(core: Core) -> None:
     who, phone = ready(core)
     sessions = []
     for _ in range(2):
-        ticket, _ = core.credentials.check_password("person-a", PASSWORD)
+        ticket, _, _ = core.credentials.check_password("person-a", PASSWORD)
         sessions.append(core.credentials.second_step(ticket, phone.code())[0])
     mine, other = sessions
     core.credentials.set_password(who, "another long password", keep_sid=mine)
@@ -207,6 +207,9 @@ def test_the_account_api_manages_password_and_authenticator(core: Core) -> None:
         "password": False,
         "totp": False,
         "totp_setup": False,
+        "email": None,
+        "email_pending": None,
+        "mail": False,
     }
     refused = client.put("/api/core/account/password", json={"password": PASSWORD}, headers=ORIGIN)
     assert refused.status_code == 409
@@ -229,6 +232,6 @@ def test_the_account_api_manages_password_and_authenticator(core: Core) -> None:
 
 def test_non_ascii_digits_are_a_wrong_code(core: Core) -> None:
     _, _ = ready(core)
-    ticket, _ = core.credentials.check_password("person-a", PASSWORD)
+    ticket, _, _ = core.credentials.check_password("person-a", PASSWORD)
     with pytest.raises(SignInFailed):
         core.credentials.second_step(ticket, "\uff11\uff12\uff13\uff14\uff15\uff16")

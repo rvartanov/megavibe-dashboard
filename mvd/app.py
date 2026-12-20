@@ -13,6 +13,7 @@ import os
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from pathlib import Path
+from typing import Literal
 from urllib.parse import unquote
 
 import anyio
@@ -26,6 +27,7 @@ from mvd.core import (
     audit,
     credentials,
     identity,
+    mail,
     oauth,
     oidc,
     passkeys,
@@ -108,17 +110,23 @@ def build_core(
     monitoring_registry: Path | None = None,
     system_settings: system.Settings | None = None,
     oauth_fetch: oauth.Fetcher = oauth.fetch_metadata,
+    mail_sender: mail.Sender | Literal["environment"] | None = "environment",
 ) -> Core:
     """Open the store and wire the core. ``origins`` are the public https origins that
     passkeys work on; none means passkeys are off and tokens still work.
     ``monitoring_registry`` is the monitoring registry file (default: the environment);
-    ``system_settings`` say where Caddy and Tailscale are (default: the environment)."""
+    ``system_settings`` say where Caddy and Tailscale are (default: the environment);
+    ``mail_sender`` sends MVD's own mail (default: ``MVD_MAIL_*`` in the environment, none
+    when unset)."""
     if monitoring_registry is not None:
         settings = monitoring.Settings(registry=monitoring_registry)
         domains = [monitoring.domain(settings) if d.name == "monitoring" else d for d in domains]
     if system_settings is not None:
         domains = [system.domain(system_settings) if d.name == "system" else d for d in domains]
     allowed = Origins(origins)
+    if mail_sender == "environment":
+        mail_settings = mail.MailSettings.from_environment()
+        mail_sender = mail.smtp_sender(mail_settings) if mail_settings else None
     schemas = [
         audit.SCHEMA,
         identity.SCHEMA,
@@ -151,7 +159,9 @@ def build_core(
         events=EventBus(),
         sessions=web_sessions,
         passkeys=Passkeys(store, identities, web_sessions),
-        credentials=credentials.Credentials(store, identities, web_sessions, provider.keys.derived),
+        credentials=credentials.Credentials(
+            store, identities, web_sessions, provider.keys.derived, sender=mail_sender
+        ),
         roles=Roles(store, identities, perms),
         approvals=Approvals(store, perms),
         proposals=Proposals(store, perms),
