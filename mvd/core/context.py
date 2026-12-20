@@ -24,6 +24,7 @@ from typing import TypeVar
 from mvd.core.actions import ActionRegistry, Risk
 from mvd.core.approvals import ApprovalRequired, Approvals, current
 from mvd.core.audit import AuditChain
+from mvd.core.credentials import Credentials
 from mvd.core.domain import Domain
 from mvd.core.events import EventBus
 from mvd.core.identity import Identities, Kind, Principal, Restriction
@@ -59,6 +60,7 @@ class Core:
     events: EventBus
     sessions: Sessions
     passkeys: Passkeys
+    credentials: Credentials
     roles: Roles
     approvals: Approvals
     proposals: Proposals

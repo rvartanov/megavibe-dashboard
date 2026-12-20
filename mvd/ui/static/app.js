@@ -1,4 +1,4 @@
-// MVD shell: sign-in (passkey, token or one-time link), the domain menu from /api/core/nav, the Reception and the Concierge panel.
+// MVD shell: sign-in (passkey, password with a second step, token or one-time link), the domain menu from /api/core/nav, the Reception and the Concierge panel.
 // Plain ES module, no build step, no eval (AGENTS.md).
 import { boot, esc, markCurrent, pageFromHash } from "/static/ds/js/nav.js";
 import { createI18n, formatDay } from "/static/ds/js/i18n.js";
@@ -139,27 +139,67 @@ function setSignedIn(signedIn) {
   for (const el of document.querySelectorAll(".mvd-account")) el.hidden = !signedIn;
 }
 
-// problem: "token", "passkey", "link", "throttled" or "" (nothing failed yet)
+// problem: "token", "passkey", "password", "code", "link", "throttled" or "" (nothing failed yet)
 function showSignin(problem = "") {
   setSignedIn(false);
-  const message = { token: "signin.failed", passkey: "signin.passkey_failed", link: "signin.link_failed", throttled: "signin.too_many" }[problem];
+  const message = {
+    token: "signin.failed", passkey: "signin.passkey_failed", password: "signin.password_failed",
+    code: "signin.code_failed", link: "signin.link_failed", throttled: "signin.too_many",
+  }[problem];
   main.innerHTML = `<section class="mvd-signin ds-card">
     <h1>${esc(t("signin.title"))}</h1>
     <p>${esc(t("signin.intro"))}</p>
     ${message ? `<p class="ds-callout ds-callout--danger" role="alert">${esc(t(message))}</p>` : ""}
     ${passkeysSupported() ? `<button class="ds-btn ds-btn--primary mvd-passkey-signin" type="button">${esc(t("signin.passkey"))}</button>` : ""}
-    <form><label class="ds-field"><span class="ds-label">${esc(t("signin.or_token"))}</span>
+    <form class="mvd-password-signin"><h2>${esc(t("signin.password_title"))}</h2>
+    <label class="ds-field"><span class="ds-label">${esc(t("signin.name"))}</span>
+    <input class="ds-input" name="name" autocomplete="username" autocapitalize="none" spellcheck="false" required maxlength="200"></label>
+    <label class="ds-field"><span class="ds-label">${esc(t("signin.password"))}</span>
+    <input class="ds-input" name="password" type="password" autocomplete="current-password" required maxlength="200"></label>
+    <button class="ds-btn" type="submit">${esc(t("signin.next"))}</button></form>
+    <details><summary>${esc(t("signin.or_token"))}</summary>
+    <form class="mvd-token-signin"><label class="ds-field"><span class="ds-label">${esc(t("signin.token"))}</span>
     <input class="ds-input" name="token" type="password" autocomplete="off" required></label>
-    <button class="ds-btn" type="submit">${esc(t("signin.submit"))}</button></form></section>`;
+    <button class="ds-btn" type="submit">${esc(t("signin.submit"))}</button></form></details></section>`;
+  const failed = (error, problem) => showSignin(error.status === 429 ? "throttled" : problem);
   main.querySelector(".mvd-passkey-signin")?.addEventListener("click", () => {
-    signInWithPasskey().then(start).catch((error) => showSignin(error.status === 429 ? "throttled" : "passkey"));
+    signInWithPasskey().then(start).catch((error) => failed(error, "passkey"));
   });
-  main.querySelector("form").addEventListener("submit", (event) => {
+  main.querySelector(".mvd-password-signin").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const data = new FormData(event.target);
+    const body = JSON.stringify({ name: data.get("name").trim(), password: data.get("password") });
+    json("/api/core/session/password", { method: "POST", keepOn401: true, body })
+      .then(showSecondStep)
+      .catch((error) => failed(error, "password"));
+  });
+  main.querySelector(".mvd-token-signin").addEventListener("submit", (event) => {
     event.preventDefault();
     const token = new FormData(event.target).get("token").trim();
     json("/api/core/session", { method: "POST", keepOn401: true, body: JSON.stringify({ token }) })
       .then(start)
-      .catch((error) => showSignin(error.status === 429 ? "throttled" : "token"));
+      .catch((error) => failed(error, "token"));
+  });
+}
+
+// The second step of a password sign-in: the code from the authenticator app (ADR 0010).
+function showSecondStep(problem = "") {
+  main.innerHTML = `<section class="mvd-signin ds-card">
+    <h1>${esc(t("signin.second_title"))}</h1>
+    ${problem ? `<p class="ds-callout ds-callout--danger" role="alert">${esc(t(problem))}</p>` : ""}
+    <form><label class="ds-field"><span class="ds-label">${esc(t("signin.code"))}</span>
+    <input class="ds-input" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,8}" maxlength="8" required>
+    <span class="ds-hint">${esc(t("signin.code_hint"))}</span></label>
+    <button class="ds-btn ds-btn--primary" type="submit">${esc(t("signin.submit"))}</button></form>
+    <button class="ds-btn mvd-signin-back" type="button">${esc(t("signin.back"))}</button></section>`;
+  main.querySelector("input").focus();
+  main.querySelector(".mvd-signin-back").addEventListener("click", () => showSignin());
+  main.querySelector("form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const code = new FormData(event.target).get("code").trim();
+    json("/api/core/session/second-step", { method: "POST", keepOn401: true, body: JSON.stringify({ code }) })
+      .then(start)
+      .catch((error) => (error.status === 429 ? showSignin("throttled") : showSecondStep("signin.code_failed")));
   });
 }
 
@@ -191,8 +231,10 @@ async function showPasskeys() {
     <form class="mvd-passkey-add"><label class="ds-field"><span class="ds-label">${esc(t("passkeys.name"))}</span>
     <input class="ds-input" name="name" maxlength="60" autocomplete="off"><span class="ds-hint">${esc(t("passkeys.name_hint"))}</span></label>
     <button class="ds-btn ds-btn--primary" type="submit"${passkeysSupported() ? "" : " disabled"}>${esc(t("passkeys.add"))}</button></form>
-    <p class="ds-muted">${esc(t("passkeys.recovery"))}</p>`;
+    <p class="ds-muted">${esc(t("passkeys.recovery"))}</p>
+    <section class="mvd-password-methods" aria-labelledby="password-methods-title"></section>`;
   const status = (key) => { document.getElementById("passkeys-status").textContent = t(key); };
+  await showPasswordMethods(main.querySelector(".mvd-password-methods"));
   main.querySelector("form").addEventListener("submit", async (event) => {
     event.preventDefault();
     const name = new FormData(event.target).get("name").trim();
@@ -217,6 +259,79 @@ async function showPasskeys() {
       }
     });
   }
+}
+
+// Password and authenticator on the account page (ADR 0010). A password needs the
+// authenticator, so the authenticator comes first.
+async function showPasswordMethods(box) {
+  const state = await json("/api/core/account/sign-in");
+  const say = (key) => { box.querySelector("[role=status]").textContent = key ? t(key) : ""; };
+  const totp = state.totp
+    ? `<p>${esc(t("account.totp.on"))}</p>${state.password ? "" : `<button class="ds-btn" type="button" data-act="totp-remove">${esc(t("account.totp.remove"))}</button>`}`
+    : `<p>${esc(t("account.totp.off"))}</p><button class="ds-btn ds-btn--primary" type="button" data-act="totp-begin">${esc(t(state.totp_setup ? "account.totp.resume" : "account.totp.begin"))}</button>`;
+  const password = state.totp
+    ? `<form data-act="password"><label class="ds-field"><span class="ds-label">${esc(t(state.password ? "account.password.change" : "account.password.new"))}</span>
+       <input class="ds-input" name="password" type="password" autocomplete="new-password" minlength="10" maxlength="200" required>
+       <span class="ds-hint">${esc(t("account.password.hint"))}</span></label>
+       <button class="ds-btn ds-btn--primary" type="submit">${esc(t("account.password.save"))}</button></form>
+       ${state.password ? `<button class="ds-btn" type="button" data-act="password-remove">${esc(t("account.password.remove"))}</button>` : ""}`
+    : `<p class="ds-muted">${esc(t("account.password.needs_totp"))}</p>`;
+  box.innerHTML = `<h2 id="password-methods-title">${esc(t("account.title"))}</h2>
+    <p>${esc(t("account.intro"))}</p><p role="status"></p>
+    <h3>${esc(t("account.totp.title"))}</h3><div class="mvd-totp">${totp}</div>
+    <h3>${esc(t("account.password.title"))}</h3><div>${password}</div>`;
+  const run = async (call, key) => {
+    try {
+      await call();
+      await showPasswordMethods(box);
+      say(key);
+    } catch (error) {
+      if (error.signin) return showSignin();
+      say(error.status === 403 ? "passkeys.sign_in_again" : error.status === 409 ? "account.refused" : "error.load");
+    }
+  };
+  box.querySelector("[data-act=totp-begin]")?.addEventListener("click", async () => {
+    try {
+      const setup = await json("/api/core/account/totp", { method: "POST" });
+      showTotpSetup(box, setup);
+    } catch (error) {
+      if (error.signin) return showSignin();
+      say(error.status === 403 ? "passkeys.sign_in_again" : "error.load");
+    }
+  });
+  box.querySelector("[data-act=totp-remove]")?.addEventListener("click", () =>
+    run(() => json("/api/core/account/totp", { method: "DELETE" }), "account.totp.removed"));
+  box.querySelector("[data-act=password-remove]")?.addEventListener("click", () =>
+    run(() => json("/api/core/account/password", { method: "DELETE" }), "account.password.removed"));
+  box.querySelector("form[data-act=password]")?.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const password = new FormData(event.target).get("password");
+    run(() => json("/api/core/account/password", { method: "PUT", body: JSON.stringify({ password }) }), "account.password.saved");
+  });
+}
+
+function showTotpSetup(box, setup) {
+  const spaced = setup.secret.replace(/(.{4})/g, "$1 ").trim();
+  box.querySelector(".mvd-totp").innerHTML = `<ol>
+      <li>${esc(t("account.totp.step_app"))}</li>
+      <li>${esc(t("account.totp.step_key"))}<br><code class="mvd-secret">${esc(spaced)}</code><br>
+        <a href="${esc(setup.uri)}">${esc(t("account.totp.open_app"))}</a></li>
+      <li>${esc(t("account.totp.step_code"))}</li></ol>
+    <form><label class="ds-field"><span class="ds-label">${esc(t("signin.code"))}</span>
+    <input class="ds-input" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,8}" maxlength="8" required></label>
+    <button class="ds-btn ds-btn--primary" type="submit">${esc(t("account.totp.confirm"))}</button></form>`;
+  box.querySelector(".mvd-totp form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const code = new FormData(event.target).get("code").trim();
+    try {
+      await json("/api/core/account/totp/confirm", { method: "POST", body: JSON.stringify({ code }) });
+      await showPasswordMethods(box);
+      box.querySelector("[role=status]").textContent = t("account.totp.added");
+    } catch (error) {
+      if (error.signin) return showSignin();
+      box.querySelector("[role=status]").textContent = t(error.status === 403 ? "passkeys.sign_in_again" : "account.totp.wrong_code");
+    }
+  });
 }
 
 async function renderNav(menu) {

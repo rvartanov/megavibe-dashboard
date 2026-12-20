@@ -68,7 +68,9 @@ SCHEMA = Schema(
 @dataclass(frozen=True)
 class LiveSession:
     """A live session: the person (with the restriction of its token, if any), when the
-    session was started and whether a passkey started it (not a token or a sign-in link)."""
+    session was started and whether it is a strong sign-in: a passkey, or a password with a
+    second step (ADR 0010), not a pasted token or a sign-in link. ``by_passkey`` keeps its
+    name for the places that ask for a strong sign-in."""
 
     principal: Principal
     started_at: datetime
@@ -183,13 +185,24 @@ class Sessions:
         )
 
     def _passkey_token(self, token_id: str) -> bool:
-        """Whether a passkey owns this token row: only a passkey sign-in starts a session on
-        it, because its secret is never shown."""
-        if "passkeys" not in {s.name for s in self._store.schemas}:
-            return False
+        """Whether this token row belongs to a strong sign-in: a passkey owns it, or a
+        password sign-in with a second step made it. Its secret is never shown, so only that
+        sign-in starts a session on it."""
+        schemas = {s.name for s in self._store.schemas}
         with self._store.reading() as conn:
-            row = conn.execute("SELECT 1 FROM passkey WHERE token = ?", (token_id,)).fetchone()
-        return row is not None
+            if (
+                "passkeys" in schemas
+                and conn.execute("SELECT 1 FROM passkey WHERE token = ?", (token_id,)).fetchone()
+            ):
+                return True
+            if (
+                "credentials" in schemas
+                and conn.execute(
+                    "SELECT 1 FROM password_token WHERE token = ?", (token_id,)
+                ).fetchone()
+            ):
+                return True
+        return False
 
     def principal(self, sid: str) -> Principal | None:
         """The person a session id belongs to, if the session is still live."""
