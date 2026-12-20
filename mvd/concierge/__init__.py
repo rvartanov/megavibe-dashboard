@@ -41,7 +41,7 @@ from mvd.core.context import Core
 from mvd.core.domain import Domain, NavItem
 from mvd.core.identity import Kind, Principal
 from mvd.core.permissions import RoleTemplate
-from mvd.core.proposals import is_concierge
+from mvd.core.proposals import CONCIERGE, is_concierge
 from mvd.core.sessions import COOKIE
 from mvd.core.tools import Instruction, InstructionCheck, Tool, ToolError
 from mvd.core.web import CallerDep, perform
@@ -125,7 +125,7 @@ def instructions(core: Core) -> InstructionCheck:
     """Whether the caller may carry out a person's instruction in a thread (ADR 0004 decision
     6): only an entity acting as the ``concierge`` role that may read threads, and only for
     an instruction :meth:`Threads.instruction` still counts."""
-    threads = Threads(core.store, core.audit)
+    threads = Threads(core.store, core.audit, core.wakes)
 
     def check(who: Principal, ref: str) -> Instruction | None:
         if not is_concierge(who) or core.permissions.mode(who, THREAD_READ) is None:
@@ -138,7 +138,7 @@ def instructions(core: Core) -> InstructionCheck:
 
 def router(core: Core) -> APIRouter:
     api = APIRouter()
-    threads = Threads(core.store, core.audit)
+    threads = Threads(core.store, core.audit, core.wakes)
     cases = Cases(core.store)
 
     @api.get("/cases")
@@ -293,7 +293,7 @@ def router(core: Core) -> APIRouter:
 def tools(core: Core) -> list[Tool]:
     """MCP tools: anyone with ``concierge.chat.ask`` writes to the Concierge; the role that
     fills ``concierge`` reads the queue and replies (ADR 0004 decision 5)."""
-    threads = Threads(core.store, core.audit)
+    threads = Threads(core.store, core.audit, core.wakes)
 
     def call(run: Any) -> Any:
         try:
@@ -587,7 +587,10 @@ DOMAIN = Domain(
     schemas=(SCHEMA,),
     router=router,
     tools=tools,
-    listen=lambda core: case_signals.listen(Cases(core.store), core.events.subscribe),
+    listen=lambda core: case_signals.listen(
+        Cases(core.store, on_signal=lambda: core.wakes.wake_role(CONCIERGE)),
+        core.events.subscribe,
+    ),
     instructions=instructions,
     order=900,
 )

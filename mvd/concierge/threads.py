@@ -22,8 +22,9 @@ from datetime import UTC, datetime, timedelta
 from mvd.concierge.cases import MIGRATION as CASES_MIGRATION
 from mvd.core.audit import AuditChain
 from mvd.core.identity import Principal
-from mvd.core.proposals import is_concierge
+from mvd.core.proposals import CONCIERGE, is_concierge
 from mvd.core.storage import Migration, Schema, Store, utc_now
+from mvd.core.wake import Wakes
 
 ASK = "concierge.chat.ask"
 THREAD_READ = "concierge.thread.read"
@@ -175,9 +176,12 @@ def _thread(row: sqlite3.Row | tuple[object, ...]) -> Thread:
 class Threads:
     """Threads and messages in the core store."""
 
-    def __init__(self, store: Store, audit: AuditChain) -> None:
+    def __init__(self, store: Store, audit: AuditChain, wakes: Wakes | None = None) -> None:
         self._store = store
         self._audit = audit
+        # A message to the Concierge wakes whoever fills the role; a reply wakes the
+        # thread's principal when it is an agent with a webhook (ADR 0009 decision 5).
+        self._wakes = wakes
 
     # -- reading ----------------------------------------------------------
 
@@ -298,6 +302,8 @@ class Threads:
                 conn, thread_id, who, text, concierge=False, instruction=instruction
             )
             self._record(who, thread_id, message, "thread open")
+        if self._wakes is not None:
+            self._wakes.wake_role(CONCIERGE)
         return self.get(thread_id), message
 
     def write(
@@ -318,7 +324,9 @@ class Threads:
                 conn, thread_id, who, text, concierge=False, instruction=instruction
             )
             self._record(who, thread_id, message, "message")
-            return message
+        if self._wakes is not None:
+            self._wakes.wake_role(CONCIERGE)
+        return message
 
     def _record(self, who: Principal, thread_id: str, message: Message, what: str) -> None:
         mark = " instruction" if message.instruction else ""
@@ -372,7 +380,13 @@ class Threads:
             if row[0] is not None:
                 raise ThreadError("the thread is closed")
             self._rate(conn, who)
-            return self._append(conn, thread_id, who, text, concierge=True)
+            message = self._append(conn, thread_id, who, text, concierge=True)
+            principal = conn.execute(
+                "SELECT principal FROM concierge_thread WHERE id = ?", (thread_id,)
+            ).fetchone()[0]
+        if self._wakes is not None:
+            self._wakes.wake([str(principal)])
+        return message
 
     def mark_read(self, who: Principal, thread_id: str, upto: int) -> None:
         """Mark the thread read up to ``upto``, the last message the Concierge was given;

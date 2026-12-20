@@ -41,3 +41,14 @@ timestamp, then call MVD (MCP or API) to see what waits.
 
 The server sends due wakes every 20 seconds. `mvd wake send --data DIR` does the same once,
 for a timer when the server does not run.
+
+## What wakes whom
+
+- A new case, or a new signal on an open case, wakes whoever fills `concierge`. The same
+  state told again by a timer wakes nobody.
+- A message in a thread with the Concierge wakes whoever fills `concierge`; the Concierge's
+  reply wakes the thread's own agent, when it has a webhook.
+- A filed proposal wakes whoever fills `concierge`.
+
+The Roles page shows, under each agent that fills a role, how it is woken; whoever holds
+`core.wake.manage` changes it there and sees a webhook's secret once.
