@@ -15,7 +15,7 @@ from __future__ import annotations
 import json
 import re
 import secrets
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -144,8 +144,11 @@ class Cases:
     """Cases on the core store. Opening and clearing follow from events and are recorded as
     the case's own entries; closing by hand runs inside ``perform`` and is audited there."""
 
-    def __init__(self, store: Store) -> None:
+    def __init__(self, store: Store, on_signal: Callable[[], None] | None = None) -> None:
         self._store = store
+        # Called after a new signal (a new case, or news on an open one): wakes the
+        # Concierge (ADR 0009 decision 5). The same state told again calls nothing.
+        self._on_signal = on_signal
 
     # -- signals from other domains -------------------------------------------------------
 
@@ -194,6 +197,8 @@ class Cases:
                 if newest is not None and json.loads(newest[0]) == body:
                     return case_id  # the same state told again (a timer): nothing new
             self._add(conn, case_id, "signal", ACTOR, body)
+        if self._on_signal is not None:
+            self._on_signal()
         return case_id
 
     def clear(
