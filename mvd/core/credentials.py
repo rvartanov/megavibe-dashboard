@@ -433,7 +433,9 @@ class Credentials:
     def _end_password_sessions(
         self, conn: sqlite3.Connection, principal_id: str, keep_sid: str | None
     ) -> None:
-        """Revoke the person's password tokens (their sessions end), except the caller's."""
+        """Revoke the person's password tokens (their sessions end), except the caller's,
+        and drop tickets still waiting for a second step: they rest on the old methods."""
+        conn.execute("DELETE FROM password_ticket WHERE principal = ?", (principal_id,))
         keep = (
             conn.execute(
                 "SELECT token FROM web_session WHERE hash = ?", (digest(keep_sid),)
