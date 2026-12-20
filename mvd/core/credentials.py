@@ -673,6 +673,7 @@ class Credentials:
         """Revoke the person's password tokens (their sessions end), except the caller's,
         and drop tickets still waiting for a second step: they rest on the old methods."""
         conn.execute("DELETE FROM password_ticket WHERE principal = ?", (principal_id,))
+        conn.execute("DELETE FROM mail_code WHERE principal = ?", (principal_id,))
         keep = (
             conn.execute(
                 "SELECT token FROM web_session WHERE hash = ?", (digest(keep_sid),)
