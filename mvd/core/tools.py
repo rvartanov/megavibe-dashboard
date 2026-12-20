@@ -18,6 +18,21 @@ from mvd.core.identity import Principal
 Handler = Callable[[Principal, Mapping[str, Any]], Any]
 
 
+@dataclass(frozen=True)
+class Instruction:
+    """A person's instruction that a tool call may carry out (ADR 0004 decision 6): the
+    person's principal id, and how the audit names the instruction (for example
+    ``concierge:th_0123456789abcdef#3``)."""
+
+    person: str
+    ref: str
+
+
+# Checks an instruction reference for the caller: the instruction, or None when the caller
+# may not carry out this reference (unknown, not marked, expired, someone else's role).
+InstructionCheck = Callable[[Principal, str], Instruction | None]
+
+
 class ToolError(Exception):
     """A tool call that cannot be done as asked; the message goes back to the caller."""
 

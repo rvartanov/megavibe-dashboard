@@ -20,7 +20,7 @@ from fastapi import APIRouter
 from mvd.core.actions import Action
 from mvd.core.permissions import RoleTemplate
 from mvd.core.storage import Schema
-from mvd.core.tools import Tool
+from mvd.core.tools import InstructionCheck, Tool
 
 if TYPE_CHECKING:
     from mvd.core.context import Core
@@ -77,5 +77,8 @@ class Domain:
     # Subscribes this domain's event handlers on ``core.events``; called once per core, after
     # it is built (so also in a command-line process that publishes events).
     listen: Callable[[Core], None] | None = None
+    # Checks a person's instruction that a tool call names (``mvd_instruction``): only the
+    # domain that keeps the instruction knows whether it is real. Core builds the principal.
+    instructions: Callable[[Core], InstructionCheck] | None = None
     # Lower numbers come first in the menu.
     order: int = 100
