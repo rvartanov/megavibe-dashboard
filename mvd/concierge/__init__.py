@@ -15,6 +15,8 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Query, status
 from pydantic import BaseModel, Field
 
+from mvd.concierge import cases as case_signals
+from mvd.concierge.cases import CASE_CLOSE, CASE_READ, CaseError, CaseNotFound, Cases
 from mvd.concierge.threads import (
     ASK,
     MAX_TEXT,
@@ -38,7 +40,13 @@ ACTIONS = (
     Action(ASK, Risk.READ, "action.concierge.chat.ask"),
     Action(THREAD_READ, Risk.READ, "action.concierge.thread.read"),
     Action(THREAD_REPLY, Risk.WRITE, "action.concierge.thread.reply"),
+    Action(CASE_READ, Risk.READ, "action.concierge.case.read"),
+    Action(CASE_CLOSE, Risk.WRITE, "action.concierge.case.close"),
 )
+
+
+class Note(BaseModel):
+    note: str = Field(min_length=1, max_length=4000)
 
 
 class Question(BaseModel):
@@ -77,6 +85,43 @@ def _own_or_concierge(threads: Threads, who: Principal, thread_id: str) -> tuple
 def router(core: Core) -> APIRouter:
     api = APIRouter()
     threads = Threads(core.store, core.audit)
+    cases = Cases(core.store)
+
+    @api.get("/cases")
+    def list_cases(who: CallerDep, closed: bool = Query(default=False)) -> dict[str, Any]:
+        """Open cases first; ``closed`` adds the recently closed ones."""
+        found = perform(core, who, CASE_READ, lambda: cases.all(open_only=not closed))
+        return {"cases": [c.to_json() for c in found]}
+
+    @api.get("/cases/{case_id}")
+    def read_case(case_id: str, who: CallerDep) -> dict[str, Any]:
+        def read() -> dict[str, Any]:
+            return {
+                "case": cases.get(case_id).to_json(),
+                "entries": [e.to_json() for e in cases.entries(case_id)],
+            }
+
+        try:
+            result: dict[str, Any] = perform(core, who, CASE_READ, read, detail=f"case={case_id}")
+        except CaseNotFound:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "no such case") from None
+        return result
+
+    @api.post("/cases/{case_id}/close")
+    def close_case(case_id: str, body: Note, who: CallerDep) -> dict[str, Any]:
+        try:
+            done = perform(
+                core,
+                who,
+                CASE_CLOSE,
+                lambda: cases.close(who, case_id, body.note),
+                detail=f"case={case_id} note len={len(body.note)}",
+            )
+        except CaseNotFound:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "no such case") from None
+        except CaseError as exc:
+            raise HTTPException(status.HTTP_409_CONFLICT, f"case {exc}") from None
+        return {"case": done.to_json()}
 
     @api.get("/threads")
     def list_threads(
@@ -342,5 +387,6 @@ DOMAIN = Domain(
     schemas=(SCHEMA,),
     router=router,
     tools=tools,
+    listen=lambda core: case_signals.listen(Cases(core.store), core.events.subscribe),
     order=900,
 )

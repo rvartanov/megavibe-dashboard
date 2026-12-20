@@ -2,6 +2,7 @@
 // Plain ES module, no build step, no eval (AGENTS.md).
 import { boot, esc, markCurrent, pageFromHash } from "/static/ds/js/nav.js";
 import { createI18n, formatDay } from "/static/ds/js/i18n.js";
+import { CASE_ICONS, casesSection, loadCases } from "/static/cases.js";
 import { showMonitoring } from "/static/monitoring.js";
 import { showSystem } from "/static/system.js";
 import { showRoles } from "/static/roles.js";
@@ -239,9 +240,12 @@ async function renderNav(menu) {
 }
 
 async function showReception() {
-  const rows = await json("/api/ui/reception");
+  const [rows, cases] = await Promise.all([json("/api/ui/reception"), loadCases(json)]);
+  await Promise.all(CASE_ICONS.map(loadIcon));
   const state = { ok: "success", warning: "warning", down: "danger" };
-  main.innerHTML = `<h1>${esc(t("reception.title"))}</h1><p>${esc(t("reception.intro"))}</p>
+  // What needs attention comes first (ADR 0009 decision 6); closing is on the Concierge page.
+  const open = casesSection({ t, i18n, icons }, cases, { id: "reception-cases" });
+  main.innerHTML = `<h1>${esc(t("reception.title"))}</h1><p>${esc(t("reception.intro"))}</p>${open}
     <ul class="mvd-health">${rows.map((r) => `<li class="ds-card">${icons.get(r.icon) || ""}
       <span>${esc(t(r.label))}</span>
       <span class="ds-status ds-status--${r.moved && Object.hasOwn(state, r.status) ? state[r.status] : "info"}">${esc(t(r.moved ? `status.${r.status}` : "status.not_moved"))}</span></li>`).join("")}</ul>`;
@@ -263,7 +267,7 @@ async function route() {
     else if (page === "roles") await showRoles({ main, t, i18n, json, icons, loadIcon });
     else if (page === "oauth") await showOAuth({ main, t, i18n, json, icons, loadIcon });
     else if (page === "oidc") await showOidc({ main, t, json, passkey: passkeysSupported() ? signInWithPasskey : null });
-    else if (page === "concierge") await showConcierge({ main, t, json, icons, loadIcon, signin: () => showSignin() });
+    else if (page === "concierge") await showConcierge({ main, t, i18n, json, icons, loadIcon, signin: () => showSignin() });
     else if (page === "security") await showSecurity({ main, t, i18n, json, icons, loadIcon, passkey: passkeysSupported() ? signInWithPasskey : null });
     else showDomain(page);
   } catch (error) {

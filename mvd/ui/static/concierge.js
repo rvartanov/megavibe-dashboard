@@ -4,6 +4,7 @@
 // Plain ES module, no build step. Every text goes through ctx.t, every interpolation through esc().
 import { esc } from "/static/ds/js/nav.js";
 import { formatDay } from "/static/ds/js/i18n.js";
+import { bindCaseClose, casesSection, loadCases } from "/static/cases.js";
 
 const API = "/api/concierge/threads";
 const THREAD_ID = /^th_[0-9a-f]{16}$/;
@@ -64,6 +65,7 @@ async function showList(ctx) {
     if (error.signin) throw error;
     if (error.status !== 403) throw error;
   }
+  const cases = await loadCases(json);
   let proposals = [];
   try {
     proposals = (await json("/api/core/proposals")).to_decide;
@@ -77,7 +79,7 @@ async function showList(ctx) {
     <ul class="mvd-proposals">${proposals.map((p) => proposalRow(ctx, p)).join("")}</ul></section>` : "";
   main.innerHTML = `<h1>${esc(t("concierge.page.title"))}</h1><p>${esc(t("concierge.page.intro"))}</p>
     <p id="concierge-status" role="status"></p>
-    ${queueBlock}${proposalBlock}
+    ${casesSection(ctx, cases, { closable: true, id: "concierge-cases" })}${queueBlock}${proposalBlock}
     <section aria-labelledby="concierge-mine"><h2 id="concierge-mine">${esc(t("concierge.page.mine"))}</h2>
     ${mine.length ? `<ul class="mvd-routes">${mine.map((th) => threadRow(ctx, th, { showWho: false })).join("")}</ul>` : `<p class="ds-muted">${esc(t("concierge.page.mine_empty"))}</p>`}
     <form class="mvd-concierge-new"><label class="ds-field"><span class="ds-label">${esc(t("concierge.page.new"))}</span>
@@ -99,6 +101,7 @@ async function showList(ctx) {
       status(errorText(ctx, error));
     }
   });
+  bindCaseClose(ctx, main, { redraw: () => showList(ctx), status });
   for (const item of main.querySelectorAll("[data-proposal]")) {
     for (const button of item.querySelectorAll("[data-decide]")) {
       button.addEventListener("click", async () => {

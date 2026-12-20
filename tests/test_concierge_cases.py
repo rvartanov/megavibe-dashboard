@@ -1,0 +1,155 @@
+"""Cases the Concierge watches (ADR 0009 step 1). Synthetic data only."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+from mvd.app import build_core, create_app
+from mvd.concierge.cases import ACTOR, MAX_OPEN, Cases
+from mvd.core.context import Core
+from mvd.core.identity import Kind
+
+SYSTEM = "/api/system"
+CASES = "/api/concierge/cases"
+
+
+@pytest.fixture
+def world(tmp_path: Path) -> Iterator[tuple[Core, TestClient]]:
+    core = build_core(tmp_path / "data")
+    yield core, TestClient(create_app(core))
+    core.store.close()
+
+
+def person(core: Core, *grants: dict[str, str]) -> dict[str, str]:
+    who = core.identities.add(f"p-{len(core.identities.all())}", Kind.PERSON)
+    for grant in grants:
+        core.permissions.grant(who, by=who, bootstrap=True, **grant)
+    return {"Authorization": f"Bearer {core.identities.issue_token(who.id, 't')[1]}"}
+
+
+def watcher(core: Core) -> dict[str, str]:
+    return person(core, {"pattern": "concierge.case.*"})
+
+
+def incident(core: Core, check: str = "web-a", opened: bool = True, **more: Any) -> None:
+    if opened:
+        data = {
+            "incident": 7,
+            "check": check,
+            "system": "site",
+            "severity": "critical",
+            "status": "down",
+            "summary": {"en": "No answer", "nl": "Geen antwoord"},
+        }
+        core.events.publish("monitoring.incident.opened", "operator:cli", data | more)
+    else:
+        data = {"incident": 7, "check": check, "how": "recovered"}
+        core.events.publish("monitoring.incident.closed", "operator:cli", data)
+
+
+def test_an_incident_opens_one_case_and_its_recovery_closes_it(
+    world: tuple[Core, TestClient],
+) -> None:
+    core, client = world
+    incident(core)
+    incident(core, status="still down")
+    found = client.get(CASES, headers=watcher(core)).json()["cases"]
+    assert len(found) == 1
+    case = found[0]
+    assert case["kind"] == "monitoring.incident"
+    assert case["subject"] == "check:web-a"
+    assert case["entries"] == 2
+    assert case["last"]["text"] == {"en": "No answer", "nl": "Geen antwoord"}
+    incident(core, opened=False)
+    assert client.get(CASES, headers=watcher(core)).json()["cases"] == []
+    closed = client.get(f"{CASES}/{case['id']}", headers=watcher(core)).json()
+    assert closed["case"]["closed_by"] == ACTOR
+    assert [e["source"] for e in closed["entries"]] == ["signal", "signal", "clear"]
+    assert closed["entries"][-1]["data"] == {"how": "recovered"}
+    # A new incident later is a new case.
+    incident(core)
+    again = client.get(CASES, headers=watcher(core)).json()["cases"]
+    assert len(again) == 1
+    assert again[0]["id"] != case["id"]
+
+
+def test_only_short_plain_values_of_an_event_are_kept(world: tuple[Core, TestClient]) -> None:
+    core, client = world
+    incident(core, status={"nested": "no"}, summary="not two languages")
+    case = client.get(CASES, headers=watcher(core)).json()["cases"][0]
+    assert "status" not in case["last"]["data"]
+    assert "text" not in case["last"]
+
+
+def test_reading_and_closing_need_their_actions(world: tuple[Core, TestClient]) -> None:
+    core, client = world
+    incident(core)
+    plain = person(core, {"pattern": "concierge.chat.ask"})
+    assert client.get(CASES, headers=plain).status_code == 403
+    reader = person(core, {"pattern": "concierge.case.read"})
+    case_id = client.get(CASES, headers=reader).json()["cases"][0]["id"]
+    refused = client.post(f"{CASES}/{case_id}/close", json={"note": "seen"}, headers=reader)
+    assert refused.status_code == 403
+    who = watcher(core)
+    done = client.post(f"{CASES}/{case_id}/close", json={"note": "Known, fixed"}, headers=who)
+    assert done.status_code == 200, done.text
+    assert done.json()["case"]["closed"] is True
+    again = client.post(f"{CASES}/{case_id}/close", json={"note": "again"}, headers=who)
+    assert again.status_code == 409
+    missing = client.post(f"{CASES}/cs_{'0' * 16}/close", json={"note": "x"}, headers=who)
+    assert missing.status_code == 404
+    assert client.get(f"{CASES}/not-a-case", headers=who).status_code == 404
+    entries = client.get(f"{CASES}/{case_id}", headers=who).json()["entries"]
+    assert entries[-1]["source"] == "note"
+    assert entries[-1]["note"] == "Known, fixed"
+    # The note text stays out of the audit log; only its length is there.
+    audited = [e.target for e in core.audit.entries() if e.action == "concierge.case.close"]
+    assert any("note len=12" in t for t in audited)
+    assert not any("Known" in t for t in audited)
+
+
+def test_a_failed_route_apply_opens_a_case_and_resuming_closes_it(
+    world: tuple[Core, TestClient],
+) -> None:
+    core, client = world
+    op = person(core, {"role": "system-operator"}, {"pattern": "system.machine.manage"})
+    made = client.post(f"{SYSTEM}/machines", json={"name": "server-a"}, headers=op)
+    enrol = {"machine": "server-a", "code": made.json()["code"], "version": "0.1"}
+    token = client.post(f"{SYSTEM}/agent/enrol", json=enrol).json()["token"]
+    agent = {"Authorization": f"Bearer {token}"}
+    route = {"domain": "app.example.test", "path": "/", "port": 8080, "access": "local_https"}
+    body = {"action": "save_route", "route": route, "revision": 0}
+    seen = client.post(f"{SYSTEM}/machines/server-a/routes/preview", json=body, headers=op)
+    plan = {**body, "plan_id": seen.json()["plan_id"]}
+    assert client.post(f"{SYSTEM}/machines/server-a/routes/apply", json=plan, headers=op).is_success
+    failed = {"revision": 1, "ok": False, "code": "caddy_invalid"}
+    assert client.post(f"{SYSTEM}/agent/applied", json=failed, headers=agent).is_success
+    case = client.get(CASES, headers=watcher(core)).json()["cases"][0]
+    assert (case["kind"], case["subject"]) == ("system.apply", "machine:server-a")
+    assert case["last"]["data"] == {"revision": 1, "code": "caddy_invalid"}
+    # A late answer for the same revision changes nothing and adds no signal.
+    assert client.post(f"{SYSTEM}/agent/applied", json=failed, headers=agent).is_success
+    assert client.get(CASES, headers=watcher(core)).json()["cases"][0]["entries"] == 1
+    resumed = client.post(f"{SYSTEM}/machines/server-a/routes/resume", headers=op)
+    assert resumed.status_code == 200, resumed.text
+    assert client.get(CASES, headers=watcher(core)).json()["cases"] == []
+
+
+def test_past_the_limit_new_kinds_go_into_one_overflow_case(
+    world: tuple[Core, TestClient], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    core, _ = world
+    monkeypatch.setattr("mvd.concierge.cases.MAX_OPEN", 2)
+    cases = Cases(core.store)
+    for name in ("a", "b", "c", "d"):
+        cases.signal("monitoring.incident", f"check:{name}", key="case.signal.incident_opened")
+    open_cases = cases.all(open_only=True)
+    assert sorted(c.subject for c in open_cases) == ["check:a", "check:b", "estate:all"]
+    overflow = next(c for c in open_cases if c.subject == "estate:all")
+    assert overflow.entries == 2
+    assert MAX_OPEN == 200
