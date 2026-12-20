@@ -154,7 +154,7 @@ def test_the_last_second_step_stays_while_a_password_is_set(core: Core) -> None:
 
 def test_a_change_voids_tickets_waiting_for_a_second_step(core: Core) -> None:
     who, phone = ready(core)
-    ticket, _ = core.credentials.check_password("person-a", PASSWORD)
+    ticket, _, _ = core.credentials.check_password("person-a", PASSWORD)
     core.credentials.set_password(who, "another long password")
     with pytest.raises(SignInFailed):
         core.credentials.second_step(ticket, phone.code())
