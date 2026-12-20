@@ -174,7 +174,7 @@ function showSignin(problem = "") {
     const data = new FormData(event.target);
     const body = JSON.stringify({ name: data.get("name").trim(), password: data.get("password") });
     json("/api/core/session/password", { method: "POST", keepOn401: true, body })
-      .then(() => showSecondStep())
+      .then((answer) => showSecondStep(answer))
       .catch((error) => failed(error, "password"));
   });
   main.querySelector(".mvd-recover form").addEventListener("submit", (event) => {
