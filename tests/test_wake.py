@@ -219,3 +219,28 @@ def test_the_signature_matches_the_standard_webhooks_scheme() -> None:
         hmac.new(secret, b"msg_1.1700000000." + body, hashlib.sha256).digest()
     ).decode()
     assert signature(secret, "msg_1", 1700000000, body) == "v1," + expected
+
+
+def test_a_filed_proposal_wakes_the_concierge(core: Core) -> None:
+    from collections.abc import Mapping as M
+    from typing import Any
+
+    from mvd.core.mcp import run_tool
+    from mvd.core.tools import Tool
+
+    person = _person(core)
+    role = core.roles.create_role("concierge", by=person)
+    concierge = core.identities.add("concierge-ai", Kind.AGENT)
+    core.roles.assign(role.id, by=person, principal=concierge)
+    core.wakes.set_webhook(concierge.id, HOOK, person)
+    agent = core.identities.add("agent-a", Kind.AGENT)
+
+    def make(who: Principal, args: M[str, Any]) -> None:
+        core.perform(who, "core.principal.manage", lambda: None)
+
+    tool = Tool("make", "test", make, action="core.principal.manage", read_only=False)
+    filed = run_tool(core, agent, tool, {"mvd_propose": True})
+    assert filed.structured_content["status"] == "proposal_filed"
+    inbox = Inbox()
+    assert core.wakes.deliver_due(inbox, now=T0) == 1
+    assert json.loads(inbox.calls[0][2])["entity"] == concierge.id
