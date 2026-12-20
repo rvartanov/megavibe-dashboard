@@ -320,11 +320,14 @@ class Wakes:
         self.wake(str(r[0]) for r in rows)
 
     def seen(self, principal_id: str) -> None:
-        """The entity made an authenticated call: no reminder for what it was woken for."""
+        """The entity made an authenticated call: no reminder for what it was woken for.
+
+        Recorded always, also while a wake is being sent (a delivery's ``sent_at`` is its
+        claim time, so a call during the send counts as after it).
+        """
         with self._store.unit() as conn:
             conn.execute(
-                "UPDATE wake_option SET seen_at = ? WHERE principal = ?"
-                " AND sent_at IS NOT NULL AND (seen_at IS NULL OR seen_at < sent_at)",
+                "UPDATE wake_option SET seen_at = ? WHERE principal = ?",
                 (utc_now(), principal_id),
             )
 
@@ -372,6 +375,15 @@ class Wakes:
                     str(tried)
                 ) >= self._backoff(int(failures))
                 kind = None
+                answered = seen is not None and last is not None and str(seen) >= str(sent)
+                if due_kind == "reminder" and answered:
+                    # The agent called in during the pause: the reminder is no longer needed.
+                    conn.execute(
+                        "UPDATE wake_option SET due_kind = NULL, reminded = 1, failures = 0,"
+                        " last_error = NULL WHERE principal = ? AND claimed_at IS ?",
+                        (principal, claimed_at),
+                    )
+                    due_kind = None
                 if due_kind == "reminder":
                     kind = "reminder" if retry_ok else None
                 elif pending is not None:
@@ -380,7 +392,7 @@ class Wakes:
                 elif (
                     last is not None
                     and not reminded
-                    and (seen is None or str(seen) < str(sent))
+                    and not answered
                     and now - last >= REMIND_AFTER
                 ):
                     kind = "reminder"
