@@ -354,3 +354,24 @@ def test_the_concierge_page_is_in_the_menu_with_its_texts(core: Core, client: Te
     for lang in ("en", "nl"):
         catalogue = json.loads((folder / f"{lang}.json").read_text(encoding="utf-8"))
         assert sorted(k for k in texts if k not in catalogue) == [], lang
+
+
+def test_a_domain_listens_once_per_core_and_hears_events(tmp_path: Path) -> None:
+    from mvd.core.domain import Domain
+    from mvd.core.events import Event
+
+    heard: list[Event] = []
+    calls: list[Core] = []
+
+    def listen(core: Core) -> None:
+        calls.append(core)
+        core.events.subscribe("sample.thing.happened", heard.append)
+
+    sample = Domain(name="sample", label="nav.sample", icon="circle", listen=listen)
+    core = build_core(tmp_path / "data", domains=(*DOMAINS, sample))
+    try:
+        assert calls == [core]
+        core.events.publish("sample.thing.happened", "operator:cli", {"n": 1})
+        assert [e.data["n"] for e in heard] == [1]
+    finally:
+        core.store.close()

@@ -251,16 +251,19 @@ class MachineRoutes:
                 raise StateError("applied_invalid")
             if ok:
                 # Never step back: a late answer for an older revision changes nothing.
-                conn.execute(
+                changed = conn.execute(
                     "UPDATE system_machine SET applied_revision = ?, applied_at = ?,"
                     " apply_error = NULL WHERE name = ?"
                     " AND (applied_revision IS NULL OR applied_revision < ?)",
                     (revision, utc_now(), name, revision),
-                )
+                ).rowcount
             else:
-                conn.execute(
+                error, reason = code or "apply_failed", f"revision {revision} failed"
+                # The agent may send the same result again; that is no new failure.
+                changed = conn.execute(
                     "UPDATE system_machine SET apply_error = ?, paused_reason = ?"
-                    " WHERE name = ? AND (applied_revision IS NULL OR applied_revision < ?)",
-                    (code or "apply_failed", f"revision {revision} failed", name, revision),
-                )
-        return {"machine": name, "revision": revision, "ok": ok}
+                    " WHERE name = ? AND (applied_revision IS NULL OR applied_revision < ?)"
+                    " AND (apply_error IS NOT ? OR paused_reason IS NOT ?)",
+                    (error, reason, name, revision, error, reason),
+                ).rowcount
+        return {"machine": name, "revision": revision, "ok": ok, "changed": changed > 0}

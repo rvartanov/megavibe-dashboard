@@ -1,0 +1,78 @@
+// Cases the Concierge watches (ADR 0009): open cases first, each with its last signal or note,
+// and a way to close one with a note. Shown on the Concierge page and on the start page.
+// Works without AI. Plain ES module, no build step. Every text goes through ctx.t, every
+// interpolation through esc(); signal texts are data, shown as text only.
+import { esc } from "/static/ds/js/nav.js";
+import { formatDay } from "/static/ds/js/i18n.js";
+
+const API = "/api/concierge/cases";
+export const CASE_ICONS = ["bell", "circle-check"];
+
+// The open cases, or null when the caller may not see cases.
+export async function loadCases(json) {
+  try {
+    return (await json(API)).cases;
+  } catch (error) {
+    if (error.signin || error.status !== 403) throw error;
+    return null;
+  }
+}
+
+function lastText(ctx, entry) {
+  if (!entry) return "";
+  if (entry.note) return entry.note;
+  const own = entry.text && (entry.text[ctx.i18n?.locale] || entry.text.en);
+  return own || ctx.t(entry.key, entry.data || {});
+}
+
+const quietIcon = (ctx, name, label) =>
+  `<span class="mvd-state" role="img" aria-label="${esc(label)}" title="${esc(label)}">${ctx.icons.get(name) || ""}</span>`;
+
+function caseRow(ctx, c, { closable }) {
+  const state = c.closed
+    ? quietIcon(ctx, "circle-check", ctx.t("cases.closed"))
+    : quietIcon(ctx, "bell", ctx.t("cases.open"));
+  const close = closable && !c.closed
+    ? `<details class="mvd-case-close"><summary>${esc(ctx.t("cases.close"))}</summary>
+      <form data-case="${esc(c.id)}"><label class="ds-field"><span class="ds-label">${esc(ctx.t("cases.note"))}</span>
+      <textarea class="ds-textarea" name="note" rows="2" maxlength="4000" required></textarea></label>
+      <button class="ds-btn" type="submit">${esc(ctx.t("cases.close_now"))}</button></form></details>`
+    : "";
+  return `<li class="mvd-route">${state}<span class="mvd-route__body"><strong>${esc(ctx.t(`case.kind.${c.kind}`))}</strong>
+    <code>${esc(c.subject)}</code><br>${esc(lastText(ctx, c.last))}
+    <span class="ds-muted">${esc(ctx.t("cases.since", { date: formatDay(c.opened_at) }))}</span>${close}</span></li>`;
+}
+
+// The section for a list of cases; empty text when there are none to show.
+export function casesSection(ctx, cases, { closable = false, id = "cases" } = {}) {
+  if (cases === null) return "";
+  const body = cases.length
+    ? `<ul class="mvd-routes">${cases.map((c) => caseRow(ctx, c, { closable })).join("")}</ul>`
+    : `<p class="ds-muted">${esc(ctx.t("cases.none"))}</p>`;
+  return `<section aria-labelledby="${esc(id)}"><h2 id="${esc(id)}">${esc(ctx.t("cases.title"))}</h2>${body}</section>`;
+}
+
+// Close forms: one request at a time; ``redraw`` draws the page again on success.
+export function bindCaseClose(ctx, root, { redraw, status }) {
+  for (const form of root.querySelectorAll("form[data-case]")) {
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (form.dataset.busy) return;
+      const note = new FormData(form).get("note").trim();
+      if (!note) return;
+      form.dataset.busy = "1";
+      try {
+        await ctx.json(`${API}/${encodeURIComponent(form.dataset.case)}/close`, {
+          method: "POST",
+          body: JSON.stringify({ note }),
+        });
+        await redraw();
+        status(ctx.t("cases.closed_done"));
+      } catch (error) {
+        delete form.dataset.busy;
+        if (error.signin) return ctx.signin?.();
+        status(ctx.t(error.status === 409 ? "cases.error.closed" : "cases.error.generic"));
+      }
+    });
+  }
+}

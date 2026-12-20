@@ -1,0 +1,375 @@
+"""Cases: what the Concierge watches on the estate (ADR 0009 decisions 1, 2, 7 and 8).
+
+Other domains publish events; :func:`listen` turns the ones that may need attention into a
+**case** per kind and subject (``monitoring.incident`` / ``check:web-a``). One open case per
+kind and subject: a new signal is added to it. A case closes by itself when its signal clears,
+or when a person or the Concierge closes it with a note. Signals carry our own texts and names
+only; they grant nothing. Without AI, cases open and close all the same.
+
+The handlers run in whatever process publishes the event (the server, or ``mvd monitoring
+run`` from a timer); they join the publisher's transaction when there is one.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import secrets
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Any
+
+from mvd.core.events import Event
+from mvd.core.identity import Principal
+from mvd.core.storage import Migration, Store, utc_now
+
+CASE_READ = "concierge.case.read"
+CASE_CLOSE = "concierge.case.close"
+ACTOR = "concierge:cases"
+
+MAX_OPEN = 200
+MAX_NOTE = 4000
+OVERFLOW = ("concierge.overflow", "estate:all")
+CASE_ID = re.compile(r"cs_[0-9a-f]{16}")
+_SUBJECT = re.compile(r"[a-z]+:[A-Za-z0-9._-]{1,120}")
+
+MIGRATION = Migration(
+    2,
+    "cases the Concierge watches",
+    (
+        """CREATE TABLE concierge_case (
+            id         TEXT PRIMARY KEY,
+            kind       TEXT NOT NULL,
+            subject    TEXT NOT NULL,
+            opened_at  TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            closed_at  TEXT,
+            closed_by  TEXT
+        ) STRICT""",
+        "CREATE UNIQUE INDEX concierge_case_open ON concierge_case (kind, subject)"
+        " WHERE closed_at IS NULL",
+        """CREATE TABLE concierge_case_entry (
+            case_id TEXT NOT NULL REFERENCES concierge_case(id),
+            seq     INTEGER NOT NULL,
+            at      TEXT NOT NULL,
+            source  TEXT NOT NULL CHECK (source IN ('signal', 'clear', 'note')),
+            author  TEXT NOT NULL,
+            body    TEXT NOT NULL,
+            PRIMARY KEY (case_id, seq)
+        ) STRICT""",
+    ),
+)
+
+
+_OPEN_CASE = "SELECT id FROM concierge_case WHERE kind = ? AND subject = ? AND closed_at IS NULL"
+
+
+class CaseError(ValueError):
+    """A request about a case that cannot be done as asked."""
+
+
+class CaseNotFound(LookupError):
+    """No such case."""
+
+
+@dataclass(frozen=True)
+class Entry:
+    seq: int
+    at: str
+    source: str
+    author: str
+    body: dict[str, Any]
+
+    def to_json(self) -> dict[str, Any]:
+        return {
+            "seq": self.seq,
+            "at": self.at,
+            "source": self.source,
+            "author": self.author,
+            **self.body,
+        }
+
+
+@dataclass(frozen=True)
+class Case:
+    id: str
+    kind: str
+    subject: str
+    opened_at: str
+    updated_at: str
+    closed_at: str | None
+    closed_by: str | None
+    entries: int
+    last: Entry | None
+
+    def to_json(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "kind": self.kind,
+            "subject": self.subject,
+            "opened_at": self.opened_at,
+            "updated_at": self.updated_at,
+            "closed": self.closed_at is not None,
+            "closed_at": self.closed_at,
+            "closed_by": self.closed_by,
+            "entries": self.entries,
+            "last": self.last.to_json() if self.last else None,
+        }
+
+
+def _text(value: object) -> dict[str, str] | None:
+    """A text in both languages from our own domains, or nothing."""
+    if not isinstance(value, Mapping):
+        return None
+    en, nl = value.get("en"), value.get("nl")
+    if not isinstance(en, str) or not isinstance(nl, str):
+        return None
+    return {"en": en[:500], "nl": nl[:500]}
+
+
+def _plain(data: Mapping[str, Any]) -> dict[str, Any]:
+    """Only short plain values from an event go into a case."""
+    kept: dict[str, Any] = {}
+    for key, value in data.items():
+        if isinstance(value, bool | int | float) or value is None:
+            kept[key] = value
+        elif isinstance(value, str):
+            kept[key] = value[:200]
+    return kept
+
+
+class Cases:
+    """Cases on the core store. Opening and clearing follow from events and are recorded as
+    the case's own entries; closing by hand runs inside ``perform`` and is audited there."""
+
+    def __init__(self, store: Store) -> None:
+        self._store = store
+
+    # -- signals from other domains -------------------------------------------------------
+
+    def signal(
+        self,
+        kind: str,
+        subject: str,
+        *,
+        key: str,
+        text: dict[str, str] | None = None,
+        data: Mapping[str, Any] | None = None,
+    ) -> str:
+        """Open the case for ``kind`` and ``subject``, or add the signal to the open one.
+        ``key`` names the catalogue text of the signal; ``text`` is an own text in NL and EN."""
+        if not _SUBJECT.fullmatch(subject):
+            raise CaseError("subject")
+        body: dict[str, Any] = {"key": key, "data": _plain(data or {})}
+        if text:
+            body["text"] = text
+        with self._store.unit() as conn:
+            row = conn.execute(
+                _OPEN_CASE,
+                (kind, subject),
+            ).fetchone()
+            if row is None:
+                count = conn.execute(
+                    "SELECT count(*) FROM concierge_case WHERE closed_at IS NULL"
+                ).fetchone()[0]
+                if count >= MAX_OPEN and (kind, subject) != OVERFLOW:
+                    body["data"] = {"kind": kind, "subject": subject}
+                    return self.signal(*OVERFLOW, key="case.signal.overflow", data=body["data"])
+                case_id = f"cs_{secrets.token_hex(8)}"
+                now = utc_now()
+                conn.execute(
+                    "INSERT INTO concierge_case (id, kind, subject, opened_at, updated_at)"
+                    " VALUES (?, ?, ?, ?, ?)",
+                    (case_id, kind, subject, now, now),
+                )
+            else:
+                case_id = str(row[0])
+            self._add(conn, case_id, "signal", ACTOR, body)
+        return case_id
+
+    def clear(
+        self,
+        kind: str,
+        subject: str,
+        *,
+        key: str,
+        data: Mapping[str, Any] | None = None,
+        revision: int | None = None,
+    ) -> str | None:
+        """The signal cleared: close the open case, if there is one. With ``revision``, only
+        when the case's newest signal is about that revision or an older one (a late success
+        for an older revision does not clear a newer failure)."""
+        with self._store.unit() as conn:
+            row = conn.execute(
+                _OPEN_CASE,
+                (kind, subject),
+            ).fetchone()
+            if row is None:
+                return None
+            case_id = str(row[0])
+            if revision is not None:
+                newest = conn.execute(
+                    "SELECT body FROM concierge_case_entry WHERE case_id = ? AND source = 'signal'"
+                    " ORDER BY seq DESC LIMIT 1",
+                    (case_id,),
+                ).fetchone()
+                failed = json.loads(newest[0]).get("data", {}).get("revision") if newest else None
+                if isinstance(failed, int) and revision < failed:
+                    return None
+            self._add(conn, case_id, "clear", ACTOR, {"key": key, "data": _plain(data or {})})
+            conn.execute(
+                "UPDATE concierge_case SET closed_at = updated_at, closed_by = ? WHERE id = ?",
+                (ACTOR, case_id),
+            )
+        return case_id
+
+    # -- people and the Concierge ---------------------------------------------------------
+
+    def close(self, who: Principal, case_id: str, note: str) -> Case:
+        """Close an open case with a note (runs inside the caller's ``perform``)."""
+        note = note.strip()
+        if not note or len(note) > MAX_NOTE:
+            raise CaseError("note")
+        with self._store.unit() as conn:
+            found = self.get(case_id)
+            if found.closed_at is not None:
+                raise CaseError("closed")
+            self._add(conn, case_id, "note", who.actor, {"note": note})
+            conn.execute(
+                "UPDATE concierge_case SET closed_at = updated_at, closed_by = ? WHERE id = ?",
+                (who.actor, case_id),
+            )
+        return self.get(case_id)
+
+    def all(self, *, open_only: bool) -> list[Case]:
+        where = "WHERE closed_at IS NULL" if open_only else ""
+        with self._store.reading() as conn:
+            ids = [
+                str(r[0])
+                for r in conn.execute(
+                    f"SELECT id FROM concierge_case {where}"  # noqa: S608 (constant)
+                    " ORDER BY closed_at IS NOT NULL, updated_at DESC LIMIT 500"
+                ).fetchall()
+            ]
+        return [self.get(i) for i in ids]
+
+    def get(self, case_id: str) -> Case:
+        if not CASE_ID.fullmatch(case_id):
+            raise CaseNotFound(case_id)
+        with self._store.reading() as conn:
+            row = conn.execute(
+                "SELECT id, kind, subject, opened_at, updated_at, closed_at, closed_by"
+                " FROM concierge_case WHERE id = ?",
+                (case_id,),
+            ).fetchone()
+            if row is None:
+                raise CaseNotFound(case_id)
+            count = conn.execute(
+                "SELECT count(*) FROM concierge_case_entry WHERE case_id = ?", (case_id,)
+            ).fetchone()[0]
+            last = conn.execute(
+                "SELECT seq, at, source, author, body FROM concierge_case_entry"
+                " WHERE case_id = ? ORDER BY seq DESC LIMIT 1",
+                (case_id,),
+            ).fetchone()
+        return Case(
+            id=str(row[0]),
+            kind=str(row[1]),
+            subject=str(row[2]),
+            opened_at=str(row[3]),
+            updated_at=str(row[4]),
+            closed_at=row[5],
+            closed_by=row[6],
+            entries=int(count),
+            last=_entry(last) if last else None,
+        )
+
+    def entries(self, case_id: str) -> list[Entry]:
+        self.get(case_id)
+        with self._store.reading() as conn:
+            rows = conn.execute(
+                "SELECT seq, at, source, author, body FROM concierge_case_entry"
+                " WHERE case_id = ? ORDER BY seq",
+                (case_id,),
+            ).fetchall()
+        return [_entry(r) for r in rows]
+
+    def _add(self, conn: Any, case_id: str, source: str, author: str, body: dict[str, Any]) -> None:
+        now = utc_now()
+        seq = conn.execute(
+            "SELECT coalesce(max(seq), 0) + 1 FROM concierge_case_entry WHERE case_id = ?",
+            (case_id,),
+        ).fetchone()[0]
+        conn.execute(
+            "INSERT INTO concierge_case_entry (case_id, seq, at, source, author, body)"
+            " VALUES (?, ?, ?, ?, ?, ?)",
+            (case_id, seq, now, source, author, json.dumps(body, sort_keys=True)),
+        )
+        conn.execute("UPDATE concierge_case SET updated_at = ? WHERE id = ?", (now, case_id))
+
+
+def _entry(row: Any) -> Entry:
+    return Entry(int(row[0]), str(row[1]), str(row[2]), str(row[3]), json.loads(row[4]))
+
+
+# -- the signals (ADR 0009 decision 2) -----------------------------------------------------
+
+INCIDENT = "monitoring.incident"
+APPLY = "system.apply"
+
+
+def listen(cases: Cases, subscribe: Any) -> None:
+    """Subscribe the case handlers; ``subscribe`` is ``core.events.subscribe``."""
+
+    def incident_opened(event: Event) -> None:
+        check = event.data.get("check")
+        if isinstance(check, str):
+            cases.signal(
+                INCIDENT,
+                f"check:{check}",
+                key="case.signal.incident_opened",
+                text=_text(event.data.get("summary")),
+                data={k: event.data.get(k) for k in ("incident", "severity", "status", "system")},
+            )
+
+    def incident_closed(event: Event) -> None:
+        check = event.data.get("check")
+        if isinstance(check, str):
+            cases.clear(
+                INCIDENT,
+                f"check:{check}",
+                key="case.signal.incident_closed",
+                data={"how": event.data.get("how")},
+            )
+
+    def apply_failed(event: Event) -> None:
+        machine = event.data.get("machine")
+        if isinstance(machine, str):
+            cases.signal(
+                APPLY,
+                f"machine:{machine}",
+                key="case.signal.apply_failed",
+                data={k: event.data.get(k) for k in ("revision", "code")},
+            )
+
+    def apply_cleared(event: Event) -> None:
+        machine = event.data.get("machine")
+        if isinstance(machine, str):
+            revision = event.data.get("revision")
+            if event.name.endswith("resumed"):
+                # A person looked at the machine and lifted the pause.
+                cases.clear(APPLY, f"machine:{machine}", key="case.signal.resumed")
+            elif isinstance(revision, int):
+                cases.clear(
+                    APPLY,
+                    f"machine:{machine}",
+                    key="case.signal.applied",
+                    data={"revision": revision},
+                    revision=revision,
+                )
+
+    subscribe("monitoring.incident.opened", incident_opened)
+    subscribe("monitoring.incident.closed", incident_closed)
+    subscribe("system.routes.apply_failed", apply_failed)
+    subscribe("system.routes.applied", apply_cleared)
+    subscribe("system.routes.resumed", apply_cleared)

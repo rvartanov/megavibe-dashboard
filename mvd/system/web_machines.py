@@ -212,7 +212,7 @@ def routes(api: APIRouter, core: Core, errors: Any) -> None:
     def agent_applied(body: Applied, who: CallerDep) -> dict[str, Any]:
         name = own_machine(who)
         with errors():
-            return perform(
+            done: dict[str, Any] = perform(
                 core,
                 who,
                 actions.AGENT_REPORT,
@@ -220,6 +220,12 @@ def routes(api: APIRouter, core: Core, errors: Any) -> None:
                 scope=scope(name),
                 detail=f"applied revision={body.revision} ok={body.ok}",
             )
+        if done["changed"]:
+            # For whoever watches the estate (the Concierge's cases, ADR 0009).
+            event = "system.routes.applied" if body.ok else "system.routes.apply_failed"
+            data = {"machine": name, "revision": body.revision, "code": body.code}
+            core.events.publish(event, who.actor, data)
+        return done
 
     @api.get("/machines/{name}/routes")
     def machine_routes(name: str, who: CallerDep) -> dict[str, Any]:
@@ -275,7 +281,7 @@ def routes(api: APIRouter, core: Core, errors: Any) -> None:
     def resume_machine(name: str, who: CallerDep) -> dict[str, Any]:
         with errors():
             valid = machine_name(name)
-            return perform(
+            done: dict[str, Any] = perform(
                 core,
                 who,
                 actions.ROUTE_APPLY,
@@ -283,6 +289,8 @@ def routes(api: APIRouter, core: Core, errors: Any) -> None:
                 scope=scope(valid),
                 detail="resume",
             )
+        core.events.publish("system.routes.resumed", who.actor, {"machine": valid})
+        return done
 
     @api.post("/agent/report")
     async def report(request: Request, who: CallerDep) -> dict[str, Any]:
