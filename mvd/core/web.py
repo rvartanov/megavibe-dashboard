@@ -32,6 +32,12 @@ from pydantic import BaseModel, Field
 from mvd.core.actions import Action, Risk
 from mvd.core.approvals import ApprovalError, ApprovalRequired
 from mvd.core.context import Core, Forbidden
+from mvd.core.credentials import (
+    PASSWORD_MAX,
+    TICKET_COOKIE,
+    TICKET_MINUTES,
+    SignInFailed,
+)
 from mvd.core.domain import Domain, NavItem
 from mvd.core.identity import (
     DEFAULT_TOKEN_DAYS,
@@ -381,6 +387,10 @@ def bad_request(exc: Exception) -> HTTPException:
     return HTTPException(status.HTTP_400_BAD_REQUEST, str(exc))
 
 
+# The second-step ticket cookie: a __Host- cookie must have Path=/ (browsers refuse it
+# otherwise); it is HttpOnly, SameSite=Strict and lives 5 minutes.
+TICKET_PATH = "/"
+
 # -- the core domain ----------------------------------------------------------
 
 ACTIONS = (
@@ -422,6 +432,10 @@ ACTIONS = (
     Action("core.session.link", Risk.WRITE, "action.core.session.link"),
     Action("core.passkey.add", Risk.WRITE, "action.core.passkey.add"),
     Action("core.passkey.remove", Risk.WRITE, "action.core.passkey.remove"),
+    Action("core.password.set", Risk.WRITE, "action.core.password.set"),
+    Action("core.password.remove", Risk.WRITE, "action.core.password.remove"),
+    Action("core.totp.add", Risk.WRITE, "action.core.totp.add"),
+    Action("core.totp.remove", Risk.WRITE, "action.core.totp.remove"),
     # A person's decision on an approval request is audited directly: the decider must
     # hold the requested action themselves, which is the check that matters.
     Action("core.approval.decide", Risk.WRITE, "action.core.approval.decide"),
@@ -457,6 +471,15 @@ class SignIn(BaseModel):
 
 class LinkSignIn(BaseModel):
     secret: str = Field(min_length=1, max_length=200)
+
+
+class PasswordSignIn(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    password: str = Field(min_length=1, max_length=PASSWORD_MAX)
+
+
+class SecondStep(BaseModel):
+    code: str = Field(min_length=1, max_length=20)
 
 
 class PasskeyAnswer(BaseModel):
@@ -619,6 +642,45 @@ def router(core: Core) -> APIRouter:
         end_old_session(request)
         start_cookie(response, sid, expires)
         signed_in(who, "link")
+        return _me(who)
+
+    @api.post("/session/password")
+    def password_sign_in(
+        body: PasswordSignIn, request: Request, response: Response
+    ) -> dict[str, Any]:
+        """First half of a password sign-in (ADR 0010): a correct password gives a short
+        ticket in a cookie, never a session. The second step finishes it."""
+        own_origin_if_given(request)
+        try:
+            ticket, _ = core.credentials.check_password(body.name, body.password)
+        except SignInFailed as exc:
+            raise sign_in_failed(request, "password", exc.principal) from None
+        response.set_cookie(
+            TICKET_COOKIE,
+            ticket,
+            max_age=TICKET_MINUTES * 60,
+            path=TICKET_PATH,
+            secure=True,
+            httponly=True,
+            samesite="strict",
+        )
+        return {"second_step": ["totp"]}
+
+    @api.post("/session/second-step")
+    def second_step(body: SecondStep, request: Request, response: Response) -> dict[str, Any]:
+        own_origin_if_given(request)
+        try:
+            sid, who, expires = core.credentials.second_step(
+                request.cookies.get(TICKET_COOKIE), body.code
+            )
+        except SignInFailed as exc:
+            raise sign_in_failed(request, "password+totp", exc.principal) from None
+        end_old_session(request)
+        start_cookie(response, sid, expires)
+        response.delete_cookie(
+            TICKET_COOKIE, path=TICKET_PATH, secure=True, httponly=True, samesite="strict"
+        )
+        signed_in(who, "password+totp")
         return _me(who)
 
     def passkey_http(exc: PasskeyError) -> HTTPException:
@@ -1049,6 +1111,10 @@ def router(core: Core) -> APIRouter:
     def roles(who: CallerDep) -> list[dict[str, Any]]:
         found = perform(core, who, "core.principal.read", core.permissions.roles)
         return [{"name": r.name, "label": r.label, "patterns": list(r.patterns)} for r in found]
+
+    from mvd.core import web_credentials  # imports this module; only at router time
+
+    web_credentials.routes(api, core)
 
     from mvd.core import web_roles  # imports this module; only at router time
 

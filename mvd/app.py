@@ -22,7 +22,17 @@ from fastapi.staticfiles import StaticFiles
 from starlette.routing import Route
 
 from mvd import __version__, ai, communication, concierge, docs, monitoring, security, system, ui
-from mvd.core import audit, identity, oauth, oidc, passkeys, permissions, sessions, wake
+from mvd.core import (
+    audit,
+    credentials,
+    identity,
+    oauth,
+    oidc,
+    passkeys,
+    permissions,
+    sessions,
+    wake,
+)
 from mvd.core import web as core_web
 from mvd.core import web_oauth as core_web_oauth
 from mvd.core import web_oidc as core_web_oidc
@@ -115,6 +125,7 @@ def build_core(
         permissions.SCHEMA,
         sessions.SCHEMA,
         passkeys.SCHEMA,
+        credentials.SCHEMA,
         oauth.SCHEMA,
         oidc.SCHEMA,
         wake.SCHEMA,
@@ -140,6 +151,7 @@ def build_core(
         events=EventBus(),
         sessions=web_sessions,
         passkeys=Passkeys(store, identities, web_sessions),
+        credentials=credentials.Credentials(store, identities, web_sessions, provider.keys.derived),
         roles=Roles(store, identities, perms),
         approvals=Approvals(store, perms),
         proposals=Proposals(store, perms),
