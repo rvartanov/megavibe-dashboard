@@ -31,10 +31,11 @@ from mvd.core.oauth import OAuth
 from mvd.core.oidc import OIDC
 from mvd.core.passkeys import Origins, Passkeys
 from mvd.core.permissions import Mode, Permissions, strictest
-from mvd.core.proposals import ProposalFiled, Proposals
+from mvd.core.proposals import CONCIERGE, ProposalFiled, Proposals
 from mvd.core.roles import Roles
 from mvd.core.sessions import Sessions
 from mvd.core.storage import Store, utc_now
+from mvd.core.wake import Wakes
 
 T = TypeVar("T")
 
@@ -63,6 +64,7 @@ class Core:
     proposals: Proposals
     oauth: OAuth
     oidc: OIDC
+    wakes: Wakes
     domains: Sequence[Domain] = field(default_factory=tuple)
     origins: Origins = field(default_factory=Origins)
 
@@ -135,6 +137,8 @@ class Core:
                     self.audit.append(
                         principal.actor, action, f"{target} proposal={filed}{why}", "proposed"
                     )
+                    # A proposal waits for the concierge (ADR 0009 decision 5).
+                    self.wakes.wake_role(CONCIERGE)
                 raise ProposalFiled(action, scope, filed)
         if mode is None and proposal is None:
             # Every refusal is recorded, reads included.

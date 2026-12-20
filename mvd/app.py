@@ -8,18 +8,21 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import logging
 import os
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from pathlib import Path
 from urllib.parse import unquote
 
+import anyio
+import anyio.to_thread
 from fastapi import FastAPI, Request, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.routing import Route
 
 from mvd import __version__, ai, communication, concierge, docs, monitoring, security, system, ui
-from mvd.core import audit, identity, oauth, oidc, passkeys, permissions, sessions
+from mvd.core import audit, identity, oauth, oidc, passkeys, permissions, sessions, wake
 from mvd.core import web as core_web
 from mvd.core import web_oauth as core_web_oauth
 from mvd.core import web_oidc as core_web_oidc
@@ -114,6 +117,7 @@ def build_core(
         passkeys.SCHEMA,
         oauth.SCHEMA,
         oidc.SCHEMA,
+        wake.SCHEMA,
     ]
     for domain in domains:
         schemas.extend(domain.schemas)
@@ -126,6 +130,7 @@ def build_core(
         perms.add_roles(domain.roles)
     identities = Identities(store)
     web_sessions = Sessions(store, identities)
+    provider = OIDC(store, identities, web_sessions, perms)
     core = Core(
         store=store,
         actions=actions,
@@ -139,7 +144,8 @@ def build_core(
         approvals=Approvals(store, perms),
         proposals=Proposals(store, perms),
         oauth=OAuth(store, identities, oauth_fetch),
-        oidc=OIDC(store, identities, web_sessions, perms),
+        oidc=provider,
+        wakes=wake.Wakes(store, provider.keys.derived),
         domains=tuple(domains),
         origins=allowed,
     )
@@ -269,13 +275,32 @@ PROPOSAL_HEADER = "MVD-Proposal"
 PROPOSAL_ID = re.compile(r"pr_[0-9a-f]{24}")
 
 
+log = logging.getLogger(__name__)
+WAKE_INTERVAL = 20.0  # seconds between looks for wakes that are due
+
+
+async def _send_wakes(core: Core) -> None:
+    """Send due wakes while the server runs (ADR 0009 decision 5); ``mvd wake send`` does the
+    same once from a timer. Claims are atomic, so both may run."""
+    while True:
+        try:
+            await anyio.to_thread.run_sync(core.wakes.deliver_due)
+        except Exception:  # a store hiccup must not stop the loop
+            log.exception("sending wakes failed")
+        await anyio.sleep(WAKE_INTERVAL)
+
+
 def create_app(core: Core) -> FastAPI:
     mcp = McpServer(core)
 
     @contextlib.asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-        async with mcp.running():
-            yield
+        async with mcp.running(), anyio.create_task_group() as tasks:
+            tasks.start_soon(_send_wakes, core)
+            try:
+                yield
+            finally:
+                tasks.cancel_scope.cancel()
 
     app = FastAPI(
         title="MegaVibe Dashboard",

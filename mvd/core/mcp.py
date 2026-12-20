@@ -48,7 +48,7 @@ from starlette.types import Receive, Scope, Send
 
 from mvd import __version__
 from mvd.core.approvals import ApprovalRequired, RequestContext, request_digest, serving
-from mvd.core.identity import Principal
+from mvd.core.identity import Kind, Principal
 from mvd.core.proposals import ProposalFiled
 from mvd.core.tools import Tool, ToolError
 
@@ -382,6 +382,9 @@ class McpServer:
                 {"WWW-Authenticate": challenge(self._core, request)},
             )(scope, receive, send)
             return
+        if who.kind is Kind.AGENT:
+            # An agent that calls in has seen what it was woken for (no reminder).
+            await anyio.to_thread.run_sync(self._core.wakes.seen, who.id)
         reset = _caller.set(who)
         try:
             await self._asgi(scope, receive, send)
