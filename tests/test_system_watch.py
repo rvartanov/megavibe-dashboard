@@ -1,0 +1,132 @@
+"""Silent machines and expiring certificates become cases (ADR 0009 step 1). Synthetic data."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from mvd.app import build_core, create_app
+from mvd.cli import main
+from mvd.concierge.cases import Cases
+from mvd.core.context import Core
+from mvd.core.identity import Kind
+from mvd.system.watch import watch
+
+NOW = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
+
+
+@pytest.fixture
+def world(tmp_path: Path) -> Iterator[tuple[Core, TestClient]]:
+    core = build_core(tmp_path / "data")
+    client = TestClient(create_app(core))
+    who = core.identities.add("op", Kind.PERSON)
+    for grant in ({"role": "system-operator"}, {"pattern": "system.machine.manage"}):
+        core.permissions.grant(who, by=who, bootstrap=True, **grant)
+    op = {"Authorization": f"Bearer {core.identities.issue_token(who.id, 't')[1]}"}
+    made = client.post("/api/system/machines", json={"name": "server-a"}, headers=op)
+    enrol = {"machine": "server-a", "code": made.json()["code"], "version": "0.1"}
+    assert client.post("/api/system/agent/enrol", json=enrol).status_code == 200
+    yield core, client
+    core.store.close()
+
+
+def seen(core: Core, ago: timedelta, certificates: list[dict[str, object]] | None = None) -> None:
+    report = json.dumps({"version": "0.1", "certificates": certificates or []})
+    with core.store.transaction() as conn:
+        conn.execute(
+            "UPDATE system_machine SET last_seen = ?, report = ? WHERE name = 'server-a'",
+            ((NOW - ago).isoformat(timespec="seconds"), report),
+        )
+
+
+def open_cases(core: Core) -> dict[tuple[str, str], int]:
+    return {(c.kind, c.subject): c.entries for c in Cases(core.store).all(open_only=True)}
+
+
+def test_a_silent_machine_opens_one_case_until_it_reports_again(
+    world: tuple[Core, TestClient],
+) -> None:
+    core, _ = world
+    seen(core, timedelta(minutes=5))
+    assert watch(core, NOW)["silent"] == 0
+    assert open_cases(core) == {}
+    seen(core, timedelta(minutes=20))
+    watch(core, NOW)
+    watch(core, NOW + timedelta(minutes=5))  # the same state again adds nothing
+    assert open_cases(core) == {("system.silent", "machine:server-a"): 1}
+    seen(core, timedelta(minutes=1))
+    watch(core, NOW)
+    assert open_cases(core) == {}
+
+
+def test_a_certificate_close_to_expiry_opens_a_case_until_a_newer_one_is_seen(
+    world: tuple[Core, TestClient],
+) -> None:
+    core, _ = world
+    soon: dict[str, object] = {
+        "host": "app.example.test",
+        "not_after": (NOW + timedelta(days=10)).isoformat(),
+    }
+    later: dict[str, object] = {
+        "host": "app.example.test",
+        "not_after": (NOW + timedelta(days=80)).isoformat(),
+    }
+    unknown: dict[str, object] = {"host": "other.example.test", "not_after": None}
+    seen(core, timedelta(minutes=1), [soon, unknown])
+    assert watch(core, NOW)["expiring"] == 1
+    case = next(c for c in Cases(core.store).all(open_only=True))
+    assert (case.kind, case.subject) == ("system.certificate", "host:app.example.test@server-a")
+    assert case.last is not None
+    assert case.last.body["data"] == {
+        "machine": "server-a",
+        "not_after": soon["not_after"],
+        "days": 10,
+    }
+    watch(core, NOW + timedelta(days=1))  # a day later: one more signal, nine days left
+    assert open_cases(core)[("system.certificate", "host:app.example.test@server-a")] == 2
+    seen(core, timedelta(minutes=1), [later, unknown])
+    watch(core, NOW)
+    assert open_cases(core) == {}  # renewed, and the machine reports again
+
+
+def test_the_command_line_watches(world: tuple[Core, TestClient], tmp_path: Path) -> None:
+    core, _ = world
+    core.store.close()
+    assert main(["system", "watch", "--data", str(tmp_path / "data")]) == 0
+
+
+def test_one_machines_renewal_does_not_hide_anothers_expiry(world: tuple[Core, TestClient]) -> None:
+    core, client = world
+    who = core.identities.add("op2", Kind.PERSON)
+    for grant in ({"role": "system-operator"}, {"pattern": "system.machine.manage"}):
+        core.permissions.grant(who, by=who, bootstrap=True, **grant)
+    op = {"Authorization": f"Bearer {core.identities.issue_token(who.id, 't')[1]}"}
+    made = client.post("/api/system/machines", json={"name": "server-b"}, headers=op)
+    enrol = {"machine": "server-b", "code": made.json()["code"], "version": "0.1"}
+    assert client.post("/api/system/agent/enrol", json=enrol).status_code == 200
+    soon: dict[str, object] = {
+        "host": "app.example.test",
+        "not_after": (NOW + timedelta(days=3)).isoformat(),
+    }
+    later = {"host": "app.example.test", "not_after": (NOW + timedelta(days=80)).isoformat()}
+    seen(core, timedelta(minutes=1), [soon])
+    with core.store.transaction() as conn:
+        conn.execute(
+            "UPDATE system_machine SET last_seen = ?, report = ? WHERE name = 'server-b'",
+            (NOW.isoformat(), json.dumps({"version": "0.1", "certificates": [later]})),
+        )
+    watch(core, NOW)
+    assert open_cases(core) == {("system.certificate", "host:app.example.test@server-a"): 1}
+
+
+def test_a_long_host_name_still_opens_its_case(world: tuple[Core, TestClient]) -> None:
+    core, _ = world
+    host = ".".join(["a" * 60] * 4) + ".test"
+    seen(core, timedelta(minutes=1), [{"host": host, "not_after": NOW.isoformat()}])
+    watch(core, NOW)
+    assert ("system.certificate", f"host:{host}@server-a") in open_cases(core)
