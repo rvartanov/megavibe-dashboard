@@ -174,3 +174,43 @@ def test_someone_who_only_manages_cases_finds_the_page(world: tuple[Core, TestCl
     menu = client.get("/api/core/nav", headers=watcher(core)).json()
     paths = [i["path"] for d in menu if d["domain"] == "concierge" for i in d["items"]]
     assert paths == ["/concierge"]
+
+
+def test_the_concierge_works_cases_through_mcp(world: tuple[Core, TestClient]) -> None:
+    from mvd.core.mcp import run_tool, tools_of
+
+    core, client = world
+    incident(core)
+    keeper = core.identities.add("keeper", Kind.PERSON)
+    core.permissions.grant(keeper, by=keeper, bootstrap=True, role="concierge-keeper")
+    tools = tools_of(core)
+
+    def run(name: str, args: dict[str, Any]) -> Any:
+        result = run_tool(core, keeper, tools[name], args)
+        assert not result.is_error, result.content
+        return result.structured_content
+
+    case_id = run("concierge_cases", {})["cases"][0]["id"]
+    note = run("concierge_case_note", {"case": case_id, "note": "Looked at the check; propose X"})
+    assert note["entry"]["note"] == "Looked at the check; propose X"
+    entries = run("concierge_case", {"case": case_id})["entries"]
+    assert [e["source"] for e in entries] == ["signal", "note"]
+    run("concierge_case_close", {"case": case_id, "note": "Handled"})
+    assert run("concierge_cases", {})["cases"] == []
+    assert len(run("concierge_cases", {"include_closed": True})["cases"]) == 1
+    late = run_tool(core, keeper, tools["concierge_case_note"], {"case": case_id, "note": "x"})
+    assert late.is_error
+    # The web route for notes answers the same way.
+    shut = client.post(f"{CASES}/{case_id}/notes", json={"note": "x"}, headers=watcher(core))
+    assert shut.status_code == 409
+
+
+def test_a_note_through_the_web_needs_its_action(world: tuple[Core, TestClient]) -> None:
+    core, client = world
+    incident(core)
+    reader = person(core, {"pattern": "concierge.case.read"})
+    case_id = client.get(CASES, headers=reader).json()["cases"][0]["id"]
+    refused = client.post(f"{CASES}/{case_id}/notes", json={"note": "x"}, headers=reader)
+    assert refused.status_code == 403
+    made = client.post(f"{CASES}/{case_id}/notes", json={"note": "seen"}, headers=watcher(core))
+    assert made.status_code == 201, made.text

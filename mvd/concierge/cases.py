@@ -25,6 +25,7 @@ from mvd.core.storage import Migration, Store, utc_now
 
 CASE_READ = "concierge.case.read"
 CASE_CLOSE = "concierge.case.close"
+CASE_NOTE = "concierge.case.note"
 ACTOR = "concierge:cases"
 
 MAX_OPEN = 200
@@ -248,6 +249,17 @@ class Cases:
                 (who.actor, case_id),
             )
         return self.get(case_id)
+
+    def note(self, who: Principal, case_id: str, note: str) -> Entry:
+        """Add a note to an open case (what was looked at, what is proposed)."""
+        note = note.strip()
+        if not note or len(note) > MAX_NOTE:
+            raise CaseError("note")
+        with self._store.unit() as conn:
+            if self.get(case_id).closed_at is not None:
+                raise CaseError("closed")
+            self._add(conn, case_id, "note", who.actor, {"note": note})
+        return self.entries(case_id)[-1]
 
     def all(self, *, open_only: bool) -> list[Case]:
         where = "WHERE closed_at IS NULL" if open_only else ""
