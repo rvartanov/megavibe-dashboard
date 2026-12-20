@@ -134,7 +134,7 @@ def totp_code(secret: bytes, step: int) -> str:
 
 def _clean_code(code: str) -> str | None:
     text = "".join(code.split())
-    if len(text) != TOTP_DIGITS or not text.isdigit():
+    if len(text) != TOTP_DIGITS or not (text.isascii() and text.isdigit()):
         return None
     return text
 
