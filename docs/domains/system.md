@@ -205,6 +205,7 @@ mvd system rollback --data DIR --caddy PATH [--preview] [--confirm-public]
 mvd system status   --data DIR
 mvd system recheck  --data DIR --caddy PATH [--tailscale PATH]
 mvd system abandon  --data DIR INTENT_ID --confirm [--tailscale PATH]
+mvd system export   --data DIR --out DIR
 mvd serve --data DIR --system-caddy PATH [--system-tailscale PATH]
 ```
 
@@ -392,6 +393,34 @@ back, reloads, and reports the failure (`caddy_invalid`, `reload_failed`, `check
 `file_invalid`); MVD then pauses changes to the machine until a person resumes them. The agent sends a result again on every poll until MVD has it, and a file it finds on disk with the desired revision (an earlier run may have stopped halfway) is validated, reloaded and checked before it counts as applied. The agent
 user needs write access to the managed file's folder and must be able to run `caddy validate`
 on the Caddyfile (for example as the `caddy` user or group).
+
+### The daily export
+
+MVD is the place to change routes; a daily export is the record outside MVD, so a rebuild never
+depends on MVD alone ([ADR 0006](../adr/0006-central-routes-dns-certificates.md) decision 10).
+`mvd system export --data DIR --out DIR` writes, without secrets or timestamps:
+
+| File | What it holds |
+| --- | --- |
+| `machines/<name>.json` | The machine's revision and desired routes. |
+| `machines/<name>.caddy` | The exact import file the machine's agent writes. |
+| `dns.json` | The DNS records MVD manages, per zone, and their revision. |
+| `README.md` | What the directory is, and that it is not edited by hand. |
+
+A file is only rewritten when its content changed, and every write goes through a temporary
+file and a rename. A machine that is no longer in MVD loses its two files; other files in the
+directory are left alone. Committing the directory to the operations repository is the
+operator's step, for example a daily systemd timer that runs the export into a checkout and
+then commits and pushes with a deploy key that may write to that repository only:
+
+```ini
+# /etc/systemd/system/mvd-export.service (example)
+[Service]
+Type=oneshot
+User=mvd
+ExecStart=/usr/local/bin/mvd system export --data /var/lib/mvd/data --out /var/lib/mvd/ops/mvd
+ExecStart=/usr/local/bin/mvd-export-commit /var/lib/mvd/ops
+```
 
 ## Known limits
 
