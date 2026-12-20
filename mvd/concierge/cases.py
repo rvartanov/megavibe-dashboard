@@ -188,9 +188,17 @@ class Cases:
         return case_id
 
     def clear(
-        self, kind: str, subject: str, *, key: str, data: Mapping[str, Any] | None = None
+        self,
+        kind: str,
+        subject: str,
+        *,
+        key: str,
+        data: Mapping[str, Any] | None = None,
+        revision: int | None = None,
     ) -> str | None:
-        """The signal cleared: close the open case, if there is one."""
+        """The signal cleared: close the open case, if there is one. With ``revision``, only
+        when the case's newest signal is about that revision or an older one (a late success
+        for an older revision does not clear a newer failure)."""
         with self._store.unit() as conn:
             row = conn.execute(
                 _OPEN_CASE,
@@ -199,6 +207,15 @@ class Cases:
             if row is None:
                 return None
             case_id = str(row[0])
+            if revision is not None:
+                newest = conn.execute(
+                    "SELECT body FROM concierge_case_entry WHERE case_id = ? AND source = 'signal'"
+                    " ORDER BY seq DESC LIMIT 1",
+                    (case_id,),
+                ).fetchone()
+                failed = json.loads(newest[0]).get("data", {}).get("revision") if newest else None
+                if isinstance(failed, int) and revision < failed:
+                    return None
             self._add(conn, case_id, "clear", ACTOR, {"key": key, "data": _plain(data or {})})
             conn.execute(
                 "UPDATE concierge_case SET closed_at = updated_at, closed_by = ? WHERE id = ?",
@@ -338,10 +355,18 @@ def listen(cases: Cases, subscribe: Any) -> None:
     def apply_cleared(event: Event) -> None:
         machine = event.data.get("machine")
         if isinstance(machine, str):
-            key = "case.signal.resumed" if event.name.endswith("resumed") else "case.signal.applied"
-            cases.clear(
-                APPLY, f"machine:{machine}", key=key, data={"revision": event.data.get("revision")}
-            )
+            revision = event.data.get("revision")
+            if event.name.endswith("resumed"):
+                # A person looked at the machine and lifted the pause.
+                cases.clear(APPLY, f"machine:{machine}", key="case.signal.resumed")
+            elif isinstance(revision, int):
+                cases.clear(
+                    APPLY,
+                    f"machine:{machine}",
+                    key="case.signal.applied",
+                    data={"revision": revision},
+                    revision=revision,
+                )
 
     subscribe("monitoring.incident.opened", incident_opened)
     subscribe("monitoring.incident.closed", incident_closed)

@@ -383,7 +383,7 @@ DOMAIN = Domain(
     label="domain.concierge",
     icon="concierge-bell",
     actions=ACTIONS,
-    nav=(NavItem("/concierge", "domain.concierge", "concierge-bell", ASK),),
+    nav=(NavItem("/concierge", "domain.concierge", "concierge-bell", ASK, also=(CASE_READ,)),),
     schemas=(SCHEMA,),
     router=router,
     tools=tools,

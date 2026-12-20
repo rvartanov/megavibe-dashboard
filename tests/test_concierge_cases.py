@@ -153,3 +153,24 @@ def test_past_the_limit_new_kinds_go_into_one_overflow_case(
     overflow = next(c for c in open_cases if c.subject == "estate:all")
     assert overflow.entries == 2
     assert MAX_OPEN == 200
+
+
+def test_a_late_success_for_an_older_revision_does_not_clear_a_newer_failure(
+    world: tuple[Core, TestClient],
+) -> None:
+    core, client = world
+    failed = {"machine": "server-a", "revision": 2, "code": "caddy_invalid"}
+    core.events.publish("system.routes.apply_failed", "machine:server-a", failed)
+    late = {"machine": "server-a", "revision": 1}
+    core.events.publish("system.routes.applied", "machine:server-a", late)
+    assert len(client.get(CASES, headers=watcher(core)).json()["cases"]) == 1
+    current = {"machine": "server-a", "revision": 2}
+    core.events.publish("system.routes.applied", "machine:server-a", current)
+    assert client.get(CASES, headers=watcher(core)).json()["cases"] == []
+
+
+def test_someone_who_only_manages_cases_finds_the_page(world: tuple[Core, TestClient]) -> None:
+    core, client = world
+    menu = client.get("/api/core/nav", headers=watcher(core)).json()
+    paths = [i["path"] for d in menu if d["domain"] == "concierge" for i in d["items"]]
+    assert paths == ["/concierge"]
