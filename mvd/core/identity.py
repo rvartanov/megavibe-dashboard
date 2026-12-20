@@ -172,11 +172,18 @@ class Principal:
     # assignment (ADR 0003 decision 2): the assignment id and the role's name.
     assignment: str | None = None
     role: str | None = None
+    # Set when someone acts for this person on the person's own instruction (ADR 0003
+    # decision 18, ADR 0004 decision 6): who acts and which instruction, as the audit names
+    # it. Such a principal carries the person's rights, never acts as the person themselves
+    # (it has a restriction), and sees risky actions in mode ``approve``.
+    via: str | None = None
 
     @property
     def actor(self) -> str:
         """How the principal is named in the audit log."""
         own = f"{self.kind.value}:{self.name}"
+        if self.via is not None:
+            return f"{self.via} on behalf of {own}"
         return f"role:{self.role} via {own}" if self.role is not None else own
 
 

@@ -177,6 +177,14 @@ SCHEMA = Schema(
                 "ALTER TABLE holder_grant ADD COLUMN excluded TEXT",
             ),
         ),
+        Migration(
+            6,
+            "approvals for a request on a person's instruction",
+            (
+                # Who carried out the person's instruction (Principal.via), or NULL.
+                "ALTER TABLE approval ADD COLUMN via TEXT",
+            ),
+        ),
     ),
 )
 
@@ -813,6 +821,11 @@ class Permissions:
         if registered.person_decides and (
             principal.kind is not Kind.PERSON or principal.assignment is not None
         ):
+            return Mode.APPROVE
+        if principal.via is not None and (
+            registered.risk is Risk.RISKY or registered.person_decides
+        ):
+            # On a person's instruction, a risky change still waits for that person.
             return Mode.APPROVE
         return found
 

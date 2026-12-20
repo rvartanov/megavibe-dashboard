@@ -18,15 +18,15 @@ authority and mode, and the proposal is used in the action's transaction.
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TypeVar
 
-from mvd.core.actions import ActionRegistry
+from mvd.core.actions import ActionRegistry, Risk
 from mvd.core.approvals import ApprovalRequired, Approvals, current
 from mvd.core.audit import AuditChain
 from mvd.core.domain import Domain
 from mvd.core.events import EventBus
-from mvd.core.identity import Identities, Principal
+from mvd.core.identity import Identities, Kind, Principal, Restriction
 from mvd.core.oauth import OAuth
 from mvd.core.oidc import OIDC
 from mvd.core.passkeys import Origins, Passkeys
@@ -65,6 +65,19 @@ class Core:
     oidc: OIDC
     domains: Sequence[Domain] = field(default_factory=tuple)
     origins: Origins = field(default_factory=Origins)
+
+    def on_behalf(self, person_id: str, via: str) -> Principal | None:
+        """The principal through which ``via`` carries out an instruction of a person (ADR
+        0003 decision 18, ADR 0004 decision 6), or None when the person is not an active
+        person. It holds the person's rights, read fresh; it carries a restriction, so it
+        never acts as the person themselves (it cannot change grants, decide approvals or
+        file proposals), and risky actions and actions a person decides are in mode
+        ``approve``, which the person decides with their own passkey."""
+        person = self.identities.get(person_id)
+        if person is None or not person.active or person.kind is not Kind.PERSON:
+            return None
+        risky = tuple(a.name for a in self.actions if a.risk is Risk.RISKY)
+        return replace(person, restriction=Restriction(("*", *risky)), via=via)
 
     def perform(
         self,

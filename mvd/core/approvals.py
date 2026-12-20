@@ -128,11 +128,13 @@ class Approval:
     expires_at: str
     decided_by: str | None
     reason: str | None
+    # Set when the request was made on the principal's own instruction (Principal.via).
+    via: str | None = None
 
 
 _COLUMNS = (
     "id, principal, assignment, actor, action, scope, summary, status, created_at,"
-    " expires_at, decided_by, reason"
+    " expires_at, decided_by, reason, via"
 )
 
 
@@ -153,6 +155,7 @@ def _approval(row: sqlite3.Row | tuple[object, ...]) -> Approval:
         str(row[9]),
         text(row[10]),
         text(row[11]),
+        text(row[12]),
     )
 
 
@@ -215,25 +218,26 @@ class Approvals:
         now = datetime.now(UTC)
         with self._store.transaction() as conn:
             rows = conn.execute(
-                "SELECT id, assignment, action, scope, digest, expires_at FROM approval"
+                "SELECT id, assignment, action, scope, digest, expires_at, via FROM approval"
                 " WHERE principal = ? AND status = 'pending'",
                 (principal.id,),
             ).fetchall()
             live = [r for r in rows if _live(r[5])]
             for r in live:
-                if (r[1], r[2], r[3], r[4]) == (
+                if (r[1], r[2], r[3], r[4], r[6]) == (
                     principal.assignment,
                     action,
                     scope,
                     context.digest,
+                    principal.via,
                 ):
                     return str(r[0])
             if len(live) >= PENDING_LIMIT:
                 return None
             conn.execute(
                 "INSERT INTO approval (id, principal, assignment, actor, action, scope, summary,"
-                " status, created_at, expires_at, digest)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)",
+                " status, created_at, expires_at, digest, via)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)",
                 (
                     approval_id,
                     principal.id,
@@ -245,6 +249,7 @@ class Approvals:
                     now.isoformat(timespec="microseconds"),
                     (now + LIFETIME).isoformat(timespec="microseconds"),
                     context.digest,
+                    principal.via,
                 ),
             )
         return approval_id
@@ -306,7 +311,9 @@ class Approvals:
     def _may_decide(self, decider: Principal, request: Approval) -> bool:
         # A person acting as themselves, who did not ask for it, is not the object it
         # changes, and holds the action as their own in a mode looser than approve (so
-        # nobody approves through a proxy what they would need approval for).
+        # nobody approves through a proxy what they would need approval for). A request made
+        # on a person's own instruction (``via``) that person may decide as well: it is
+        # their instruction, carried out by someone else (ADR 0004 decision 6).
         own = self._permissions.own_mode(decider, request.action, request.scope)
         effective = self._permissions.mode(decider, request.action, request.scope)
         return (
@@ -314,7 +321,7 @@ class Approvals:
             and decider.kind is Kind.PERSON
             and decider.assignment is None
             and decider.restriction is None
-            and decider.id != request.principal
+            and (decider.id != request.principal or request.via is not None)
             and not self._is_object(decider, request.scope)
             and own is not None
             and own is not Mode.APPROVE
@@ -344,8 +351,8 @@ class Approvals:
     ) -> bool:
         """Mark a matching approved request used; inside the action's transaction."""
         row = conn.execute(
-            "SELECT principal, assignment, action, scope, digest, status, expires_at, decider"
-            " FROM approval WHERE id = ?",
+            "SELECT principal, assignment, action, scope, digest, status, expires_at, decider,"
+            " via FROM approval WHERE id = ?",
             (approval_id,),
         ).fetchone()
         if row is None or row[7] is None:
@@ -358,6 +365,7 @@ class Approvals:
             and secrets.compare_digest(str(row[4]), digest)
             and str(row[5]) == "approved"
             and _live(row[6])
+            and (None if row[8] is None else str(row[8])) == principal.via
         )
         if not matches:
             return False

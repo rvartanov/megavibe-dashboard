@@ -89,7 +89,17 @@ def log_config() -> dict[str, Any]:
 BODY_LIMIT = 64 * 1024
 APPROVAL_ID = re.compile(r"ap_[0-9a-f]{24}")
 PROPOSAL_ID = re.compile(r"pr_[0-9a-f]{24}")
+INSTRUCTION_MAX = 200
 RESERVED: Mapping[str, Mapping[str, Any]] = {
+    "mvd_instruction": {
+        "type": "string",
+        "maxLength": INSTRUCTION_MAX,
+        "description": (
+            "The reference of a person's own instruction to you (for example a message the"
+            " maintainer marked as an instruction), to carry out this call with that"
+            " person's rights."
+        ),
+    },
     "mvd_approval": {
         "type": "string",
         "description": "The id of an approved request, to run this exact call again.",
@@ -176,10 +186,48 @@ def _error(message: str, **extra: Any) -> types.CallToolResult:
     )
 
 
+def instructed(
+    core: Core, who: Principal, tool: Tool, arguments: Mapping[str, Any]
+) -> Principal | types.CallToolResult:
+    """The principal a call that names ``mvd_instruction`` runs as, or the error to return.
+
+    Only the domain that keeps the instruction says whether ``who`` may carry it out; core
+    then builds the principal from the person's current rights (``Core.on_behalf``). An
+    instruction is carried out, never proposed, and only by a tool that changes something.
+    A refused reference is recorded like any refusal."""
+    ref = arguments.get("mvd_instruction")
+    if not isinstance(ref, str) or not ref or len(ref) > INSTRUCTION_MAX:
+        return _error("mvd_instruction is a reference of at most 200 characters")
+    if tool.read_only or tool.action is None:
+        return _error("an instruction is carried out by a tool that changes something")
+    if "mvd_propose" in arguments or "mvd_proposal" in arguments:
+        return _error("an instruction is carried out, not proposed")
+    found = None
+    for domain in core.domains:
+        if domain.instructions is not None:
+            found = domain.instructions(core)(who, ref)
+            if found is not None:
+                break
+    acting = (
+        core.on_behalf(found.person, f"{who.actor} instruction={found.ref}")
+        if found is not None
+        else None
+    )
+    if acting is None:
+        core.audit.append(who.actor, tool.action, f"instruction={ref[:100]!r}", "denied")
+        return _error("not an instruction you may carry out")
+    return acting
+
+
 def run_tool(core: Core, who: Principal, tool: Tool, arguments: Mapping[str, Any]) -> Any:
     """Run one tool call as ``who`` (used by the server and by tests)."""
     from mvd.core.context import Forbidden
 
+    if "mvd_instruction" in arguments:
+        acting = instructed(core, who, tool, arguments)
+        if isinstance(acting, types.CallToolResult):
+            return acting
+        who = acting
     context, plain = call_context(tool.name, arguments)
     try:
         with serving(context):
