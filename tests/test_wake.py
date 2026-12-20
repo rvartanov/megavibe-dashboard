@@ -251,7 +251,7 @@ def test_a_delivery_claimed_by_a_stopped_process_is_sent_after_the_lease(core: C
     agent = core.identities.add("agent-a", Kind.AGENT)
     core.wakes.set_webhook(agent.id, HOOK, person)
     core.wakes.wake([agent.id])
-    assert len(core.wakes._claim(T0)) == 1  # claimed, then the process stops
+    assert core.wakes._claim(T0) is not None  # claimed, then the process stops
     inbox = Inbox()
     assert core.wakes.deliver_due(inbox, now=T0 + timedelta(minutes=1)) == 0  # still leased
     assert core.wakes.deliver_due(inbox, now=T0 + timedelta(minutes=3)) == 1
@@ -296,3 +296,40 @@ def test_wake_role_wakes_group_and_umbrella_members(core: Core) -> None:
     inbox = Inbox()
     assert core.wakes.deliver_due(inbox, now=T0) == 2
     assert {json.loads(c[2])["entity"] for c in inbox.calls} == {in_group.id, in_umbrella.id}
+
+
+def test_a_wake_that_comes_in_while_sending_is_not_lost(core: Core) -> None:
+    person = _person(core)
+    agent = core.identities.add("agent-a", Kind.AGENT)
+    core.wakes.set_webhook(agent.id, HOOK, person)
+    calls: list[bytes] = []
+
+    def send(url: str, headers: Mapping[str, str], body: bytes) -> None:
+        if not calls:
+            core.wakes.wake([agent.id])  # a new change while the first wake is sent
+        calls.append(body)
+
+    core.wakes.wake([agent.id])
+    assert core.wakes.deliver_due(send, now=T0) == 1
+    assert core.wakes.deliver_due(send, now=T0 + timedelta(seconds=30)) == 0  # spacing
+    assert core.wakes.deliver_due(send, now=T0 + timedelta(minutes=1)) == 1
+    assert core.wakes.deliver_due(send, now=T0 + timedelta(minutes=3)) == 0
+
+
+def test_each_delivery_is_claimed_right_before_it_is_sent(core: Core) -> None:
+    person = _person(core)
+    agents = [core.identities.add(f"agent-{n}", Kind.AGENT) for n in "abc"]
+    for who in agents:
+        core.wakes.set_webhook(who.id, HOOK, person)
+    claimed: list[int] = []
+
+    def send(url: str, headers: Mapping[str, str], body: bytes) -> None:
+        with core.store.reading() as conn:
+            row = conn.execute(
+                "SELECT count(*) FROM wake_option WHERE claimed_at IS NOT NULL"
+            ).fetchone()
+        claimed.append(int(row[0]))
+
+    core.wakes.wake(a.id for a in agents)
+    assert core.wakes.deliver_due(send, now=T0) == 3
+    assert claimed == [1, 1, 1]
