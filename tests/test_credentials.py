@@ -228,3 +228,10 @@ def test_the_account_api_manages_password_and_authenticator(core: Core) -> None:
     # Another origin cannot drive it.
     foreign = client.delete("/api/core/account/password", headers={"Origin": "https://x.test"})
     assert foreign.status_code == 403
+
+
+def test_non_ascii_digits_are_a_wrong_code(core: Core) -> None:
+    _, _ = ready(core)
+    ticket, _ = core.credentials.check_password("person-a", PASSWORD)
+    with pytest.raises(SignInFailed):
+        core.credentials.second_step(ticket, "\uff11\uff12\uff13\uff14\uff15\uff16")
