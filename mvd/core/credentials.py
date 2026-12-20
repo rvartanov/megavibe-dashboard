@@ -518,17 +518,16 @@ class Credentials:
             address = _confirmed_address(conn, principal_id)
             if address is None or not self._take_mail_slot(conn, principal_id):
                 return None
+            expires = iso(datetime.now(UTC) + timedelta(minutes=MAIL_CODE_MINUTES))
             conn.execute(
                 "INSERT INTO mail_code (ticket, principal, code, expires_at) VALUES (?, ?, ?, ?)"
                 " ON CONFLICT (ticket) DO UPDATE SET code = excluded.code,"
                 " expires_at = excluded.expires_at, tries = 0",
-                (
-                    key,
-                    principal_id,
-                    self._code_digest(principal_id, code),
-                    iso(datetime.now(UTC) + timedelta(minutes=MAIL_CODE_MINUTES)),
-                ),
+                (key, principal_id, self._code_digest(principal_id, code), expires),
             )
+            # The ticket lives as long as the code the mail promises (the browser's ticket
+            # cookie is renewed for the same time).
+            conn.execute("UPDATE password_ticket SET expires_at = ? WHERE hash = ?", (expires, key))
         return address, code
 
     def _mail_code_matches(self, key: str, principal_id: str, code: str | None) -> bool:

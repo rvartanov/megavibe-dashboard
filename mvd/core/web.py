@@ -43,6 +43,7 @@ from mvd.core.actions import Action, Risk
 from mvd.core.approvals import ApprovalError, ApprovalRequired
 from mvd.core.context import Core, Forbidden
 from mvd.core.credentials import (
+    MAIL_CODE_MINUTES,
     PASSWORD_MAX,
     TICKET_COOKIE,
     TICKET_MINUTES,
@@ -708,14 +709,26 @@ def router(core: Core) -> APIRouter:
         return {"second_step": methods}
 
     @api.post("/session/second-step/mail", status_code=202)
-    def second_step_mail(request: Request, background: BackgroundTasks) -> dict[str, bool]:
+    def second_step_mail(
+        request: Request, response: Response, background: BackgroundTasks
+    ) -> dict[str, bool]:
         """Send a sign-in code by mail for the ticket in this browser. The answer is the same
         whether or not a mail went out."""
         own_origin_if_given(request)
-        found = core.credentials.ticket_mail_code(request.cookies.get(TICKET_COOKIE))
-        if found is not None:
+        ticket = request.cookies.get(TICKET_COOKIE)
+        found = core.credentials.ticket_mail_code(ticket)
+        if found is not None and ticket:
             address, code = found
             background.add_task(send_mail, core, address, "mail.code", code=code)
+            response.set_cookie(  # the ticket now lasts as long as the mailed code
+                TICKET_COOKIE,
+                ticket,
+                max_age=MAIL_CODE_MINUTES * 60,
+                path=TICKET_PATH,
+                secure=True,
+                httponly=True,
+                samesite="strict",
+            )
         return {"accepted": True}
 
     @api.post("/session/recover", status_code=202)

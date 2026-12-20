@@ -140,7 +140,9 @@ def test_the_web_sign_in_with_a_mail_code(core: Core, outbox: Outbox) -> None:
         headers=ORIGIN,
     )
     assert first.json() == {"second_step": ["mail"]}
-    assert client.post("/api/core/session/second-step/mail", headers=ORIGIN).status_code == 202
+    sent = client.post("/api/core/session/second-step/mail", headers=ORIGIN)
+    assert sent.status_code == 202
+    assert "Max-Age=600" in sent.headers["set-cookie"]  # ticket lives as long as the code
     assert outbox.sent[-1][0] == ADDRESS
     done = client.post(
         "/api/core/session/second-step",
