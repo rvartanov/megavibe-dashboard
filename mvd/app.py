@@ -47,6 +47,7 @@ from mvd.security import compat as security_compat
 from mvd.security import importer as security_importer
 from mvd.security import service as security_service
 from mvd.security import vault as security_vault
+from mvd.system import export as system_export_module
 from mvd.system import model as system_model
 
 DOMAINS: tuple[Domain, ...] = tuple(
@@ -182,6 +183,11 @@ def security_import(core: Core, *, apply: bool) -> security_importer.Report:
 def system_service(core: Core, settings: system.Settings | None = None) -> system.Service:
     """The system service for the command line (``mvd system``)."""
     return system.Service(core, settings)
+
+
+def system_export(core: Core, out: Path) -> dict[str, int]:
+    """The daily export of the desired state (``mvd system export``, ADR 0006 decision 10)."""
+    return system_export_module.export(core, out)
 
 
 def system_settings_from(

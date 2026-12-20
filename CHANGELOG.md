@@ -2,6 +2,8 @@
 
 ## Unreleased / Niet uitgebracht
 
+- `mvd system export --data DIR --out DIR` (ADR 0006 decision 10): writes the desired routes and import file per machine and the managed DNS records, without secrets or timestamps, for a daily commit to the operations repository.
+- `mvd system export --data MAP --out MAP` (ADR 0006 besluit 10): schrijft per machine de gewenste routes en het importbestand, en de beheerde DNS-records, zonder geheimen of tijdstempels, voor een dagelijkse commit naar de operations-repository.
 - DNS changes by the Concierge on request (ADR 0006 decision 6, ADR 0008): MCP tools `dns_records`, `dns_change_preview` and `dns_change_apply` add, remove, replace or take over records MVD manages, with a preview, a read-back and audit; the page has no editor; records MVD does not manage are left alone; a public record needs `system.dns.publish` (new risky action) next to `system.dns.manage` (new, in `system-operator`).
 - DNS wijzigen door de Concierge op verzoek (ADR 0006 besluit 6, ADR 0008): MCP-tools `dns_records`, `dns_change_preview` en `dns_change_apply` voegen records die MVD beheert toe, verwijderen, vervangen of nemen ze over, met controle vooraf, teruglezen en audit; de pagina heeft geen bewerkscherm; records die MVD niet beheert blijven ongemoeid; een openbaar record vraagt `system.dns.publish` (nieuwe risicovolle actie) naast `system.dns.manage` (nieuw, in `system-operator`).
 - System page: a DNS section (ADR 0006 step 4) with every record per zone at the provider, marked public or private, read only, with a button to read again.

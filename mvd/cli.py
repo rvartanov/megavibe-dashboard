@@ -244,6 +244,31 @@ def _system_parsers(commands: Any, t: Callable[[str], str]) -> None:
         "--confirm", action="store_true", help=t("cli.help.system_abandon_confirm")
     )
     abandon.set_defaults(func=_system_abandon)
+    export = sub.add_parser("export", help=t("cli.help.system_export"))
+    export.add_argument("--data", type=Path, required=True, help=t("cli.help.data"))
+    export.add_argument(
+        "--out", type=Path, required=True, metavar="DIR", help=t("cli.help.system_export_out")
+    )
+    export.set_defaults(func=_system_export)
+
+
+def _system_export(args: argparse.Namespace, lang: str) -> int:
+    from mvd.app import build_core, system_export
+
+    core = build_core(args.data)
+    try:
+        try:
+            done = system_export(core, args.out)
+        except OSError as exc:
+            print(
+                i18n.translate("cli.system.export.failed", lang, reason=exc.strerror or exc),
+                file=sys.stderr,
+            )
+            return EXIT_UNREADABLE
+    finally:
+        core.store.close()
+    print(i18n.translate("cli.system.export.done", lang, **done))
+    return EXIT_OK
 
 
 def _system_change(args: argparse.Namespace) -> Any:
