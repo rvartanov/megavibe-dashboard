@@ -202,3 +202,45 @@ def test_mail_settings_from_the_environment(tmp_path: Path) -> None:
         MailSettings.from_environment({**env, "MVD_MAIL_SMTP_SECURITY": "plain"})
     with pytest.raises(MailError):
         MailSettings.from_environment({"MVD_MAIL_SMTP_HOST": "smtp.example.test"})
+
+
+def test_a_mail_code_gives_one_session_even_when_requests_overlap(
+    core: Core, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    who = with_address(core)
+    core.credentials.set_password(who, PASSWORD)
+    ticket, _, _ = core.credentials.check_password("person-a", PASSWORD)
+    found = core.credentials.ticket_mail_code(ticket)
+    assert found is not None
+    # Simulate a second request with the same code that consumed the ticket right after
+    # this one checked the code.
+    checked = core.credentials._mail_code_matches
+
+    def then_overlap(key: str, principal_id: str, code: str | None) -> bool:
+        ok = checked(key, principal_id, code)
+        assert core.credentials._drop_ticket(key)
+        return ok
+
+    monkeypatch.setattr(core.credentials, "_mail_code_matches", then_overlap)
+    with pytest.raises(SignInFailed):
+        core.credentials.second_step(ticket, found[1], "mail")
+
+
+def test_only_the_checked_pending_address_is_confirmed(
+    core: Core, outbox: Outbox, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    who = core.identities.add("person-a", Kind.PERSON)
+    _, code = core.credentials.email_begin(who, ADDRESS)
+    digest = core.credentials._code_digest
+
+    def change_in_between(principal_id: str, clean: str) -> str:
+        # Another request starts a new address change after this one read the pending row.
+        monkeypatch.setattr(core.credentials, "_code_digest", digest)
+        expected = digest(principal_id, clean)
+        core.credentials.email_begin(who, "other@example.test")
+        return expected
+
+    monkeypatch.setattr(core.credentials, "_code_digest", change_in_between)
+    with pytest.raises(CredentialError):
+        core.credentials.email_confirm(who, code)
+    assert core.credentials.status(who).email is None

@@ -213,10 +213,8 @@ function showSecondStep(answer, problem = "", method = "") {
   main.querySelector("input").focus();
   const sendMail = () => json("/api/core/session/second-step/mail", { method: "POST", keepOn401: true }).catch(() => null);
   if (method === "mail" && !problem) sendMail();
-  main.querySelector(".mvd-signin-mail")?.addEventListener("click", () => {
-    sendMail();
-    showSecondStep(answer, "", "mail");
-  });
+  // Switching to mail renders the mail form, which sends the one code.
+  main.querySelector(".mvd-signin-mail")?.addEventListener("click", () => showSecondStep(answer, "", "mail"));
   main.querySelector(".mvd-signin-back").addEventListener("click", () => showSignin());
   main.querySelector("form").addEventListener("submit", (event) => {
     event.preventDefault();

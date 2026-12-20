@@ -421,7 +421,8 @@ class Credentials:
             if not self._mail_code_matches(key, principal_id, clean):
                 self._failed(principal_id)
                 raise SignInFailed(person)
-            self._drop_ticket(key)
+            if not self._drop_ticket(key):
+                raise SignInFailed(person)  # another request used this ticket first
             return self._start(person)
         with self._store.transaction() as conn:
             totp = conn.execute(
@@ -443,7 +444,8 @@ class Credentials:
         if step is None:
             self._failed(principal_id)
             raise SignInFailed(person)
-        self._drop_ticket(key)
+        if not self._drop_ticket(key):
+            raise SignInFailed(person)  # another request used this ticket first
         return self._start(person)
 
     def _start(self, person: Principal) -> tuple[str, Principal, datetime]:
@@ -461,10 +463,13 @@ class Credentials:
         except SessionError:
             raise SignInFailed(person) from None
 
-    def _drop_ticket(self, key: str) -> None:
+    def _drop_ticket(self, key: str) -> bool:
+        """Use up a ticket and its mail code; True only for the one call that removed it, so
+        two overlapping requests with the same code never both get a session."""
         with self._store.transaction() as conn:
-            conn.execute("DELETE FROM password_ticket WHERE hash = ?", (key,))
+            dropped = conn.execute("DELETE FROM password_ticket WHERE hash = ?", (key,)).rowcount
             conn.execute("DELETE FROM mail_code WHERE ticket = ?", (key,))
+        return bool(dropped)
 
     def _usable(self, conn: sqlite3.Connection, principal_id: str) -> list[str]:
         """The person's second steps that work now (mail only when the server sends mail)."""
@@ -586,12 +591,15 @@ class Credentials:
         if clean is None or not hmac.compare_digest(str(row[1]), self._code_digest(who.id, clean)):
             raise CredentialError("the code does not match")
         with self._store.transaction() as conn:
-            conn.execute(
+            # Only the address whose code was checked: a change started in between wins.
+            confirmed = conn.execute(
                 "UPDATE person_email SET address = pending, confirmed_at = ?, pending = NULL,"
                 " pending_code = NULL, pending_expires = NULL, pending_tries = 0"
-                " WHERE principal = ?",
-                (utc_now(), who.id),
-            )
+                " WHERE principal = ? AND pending = ? AND pending_code = ?",
+                (utc_now(), who.id, str(row[0]), str(row[1])),
+            ).rowcount
+            if not confirmed:
+                raise CredentialError("no mail address waits for a code")
             self._end_password_sessions(conn, who.id, keep_sid)
         return str(row[3]) if row[3] and row[4] else ""
 
