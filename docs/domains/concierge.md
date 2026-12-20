@@ -16,7 +16,7 @@ A case closes by itself when its signal clears, or by hand with a note.
 | `monitoring.incident` | `check:<id>` | `monitoring.incident.opened` | `monitoring.incident.closed` |
 | `system.apply` | `machine:<name>` | `system.routes.apply_failed` (the machine is paused) | `system.routes.applied`, `system.routes.resumed` |
 | `system.silent` | `machine:<name>` | `system.machine.silent` (no report for 15 minutes) | `system.machine.back` |
-| `system.certificate` | `host:<name>` | `system.certificate.expiring` (expires within 14 days) | `system.certificate.renewed` |
+| `system.certificate` | `host:<name>@<machine>` | `system.certificate.expiring` (expires within 14 days) | `system.certificate.renewed` |
 | `concierge.overflow` | `estate:all` | a new case while 200 are open | by hand |
 
 A signal keeps the catalogue key of its text, our own text in both languages where the

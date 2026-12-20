@@ -80,7 +80,7 @@ def test_a_certificate_close_to_expiry_opens_a_case_until_a_newer_one_is_seen(
     seen(core, timedelta(minutes=1), [soon, unknown])
     assert watch(core, NOW)["expiring"] == 1
     case = next(c for c in Cases(core.store).all(open_only=True))
-    assert (case.kind, case.subject) == ("system.certificate", "host:app.example.test")
+    assert (case.kind, case.subject) == ("system.certificate", "host:app.example.test@server-a")
     assert case.last is not None
     assert case.last.body["data"] == {
         "machine": "server-a",
@@ -88,7 +88,7 @@ def test_a_certificate_close_to_expiry_opens_a_case_until_a_newer_one_is_seen(
         "days": 10,
     }
     watch(core, NOW + timedelta(days=1))  # a day later: one more signal, nine days left
-    assert open_cases(core)[("system.certificate", "host:app.example.test")] == 2
+    assert open_cases(core)[("system.certificate", "host:app.example.test@server-a")] == 2
     seen(core, timedelta(minutes=1), [later, unknown])
     watch(core, NOW)
     assert open_cases(core) == {}  # renewed, and the machine reports again
@@ -98,3 +98,35 @@ def test_the_command_line_watches(world: tuple[Core, TestClient], tmp_path: Path
     core, _ = world
     core.store.close()
     assert main(["system", "watch", "--data", str(tmp_path / "data")]) == 0
+
+
+def test_one_machines_renewal_does_not_hide_anothers_expiry(world: tuple[Core, TestClient]) -> None:
+    core, client = world
+    who = core.identities.add("op2", Kind.PERSON)
+    for grant in ({"role": "system-operator"}, {"pattern": "system.machine.manage"}):
+        core.permissions.grant(who, by=who, bootstrap=True, **grant)
+    op = {"Authorization": f"Bearer {core.identities.issue_token(who.id, 't')[1]}"}
+    made = client.post("/api/system/machines", json={"name": "server-b"}, headers=op)
+    enrol = {"machine": "server-b", "code": made.json()["code"], "version": "0.1"}
+    assert client.post("/api/system/agent/enrol", json=enrol).status_code == 200
+    soon: dict[str, object] = {
+        "host": "app.example.test",
+        "not_after": (NOW + timedelta(days=3)).isoformat(),
+    }
+    later = {"host": "app.example.test", "not_after": (NOW + timedelta(days=80)).isoformat()}
+    seen(core, timedelta(minutes=1), [soon])
+    with core.store.transaction() as conn:
+        conn.execute(
+            "UPDATE system_machine SET last_seen = ?, report = ? WHERE name = 'server-b'",
+            (NOW.isoformat(), json.dumps({"version": "0.1", "certificates": [later]})),
+        )
+    watch(core, NOW)
+    assert open_cases(core) == {("system.certificate", "host:app.example.test@server-a"): 1}
+
+
+def test_a_long_host_name_still_opens_its_case(world: tuple[Core, TestClient]) -> None:
+    core, _ = world
+    host = ".".join(["a" * 60] * 4) + ".test"
+    seen(core, timedelta(minutes=1), [{"host": host, "not_after": NOW.isoformat()}])
+    watch(core, NOW)
+    assert ("system.certificate", f"host:{host}@server-a") in open_cases(core)

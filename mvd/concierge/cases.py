@@ -31,7 +31,8 @@ MAX_OPEN = 200
 MAX_NOTE = 4000
 OVERFLOW = ("concierge.overflow", "estate:all")
 CASE_ID = re.compile(r"cs_[0-9a-f]{16}")
-_SUBJECT = re.compile(r"[a-z]+:[A-Za-z0-9._-]{1,120}")
+# kind:name, with host names up to 253 characters and "@machine" for one per machine
+_SUBJECT = re.compile(r"[a-z]+:[A-Za-z0-9._@-]{1,320}")
 
 MIGRATION = Migration(
     2,
@@ -392,20 +393,23 @@ def listen(cases: Cases, subscribe: Any) -> None:
         if isinstance(machine, str):
             cases.clear(SILENT, f"machine:{machine}", key="case.signal.back")
 
+    # One case per host and machine: one machine's renewal does not hide another's expiry.
     def certificate_expiring(event: Event) -> None:
-        host = event.data.get("host")
-        if isinstance(host, str):
+        host, machine = event.data.get("host"), event.data.get("machine")
+        if isinstance(host, str) and isinstance(machine, str):
             cases.signal(
                 CERTIFICATE,
-                f"host:{host}",
+                f"host:{host}@{machine}",
                 key="case.signal.certificate_expiring",
                 data={k: event.data.get(k) for k in ("machine", "not_after", "days")},
             )
 
     def certificate_renewed(event: Event) -> None:
-        host = event.data.get("host")
-        if isinstance(host, str):
-            cases.clear(CERTIFICATE, f"host:{host}", key="case.signal.certificate_renewed")
+        host, machine = event.data.get("host"), event.data.get("machine")
+        if isinstance(host, str) and isinstance(machine, str):
+            cases.clear(
+                CERTIFICATE, f"host:{host}@{machine}", key="case.signal.certificate_renewed"
+            )
 
     subscribe("system.machine.silent", machine_silent)
     subscribe("system.machine.back", machine_back)
