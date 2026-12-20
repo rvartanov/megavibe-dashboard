@@ -28,8 +28,28 @@ timer, so a case opens when the incident does.
 | Action | Risk | What |
 |---|---|---|
 | `concierge.case.read` | read | List and read cases |
+| `concierge.case.note` | write | Add a note to an open case |
 | `concierge.case.close` | write | Close an open case with a note (the note's length is audited, not its text) |
 
 API: `GET /api/concierge/cases[?closed=true]`, `GET /api/concierge/cases/{id}` (with its
-entries), `POST /api/concierge/cases/{id}/close` with `{"note": "..."}` (409 when it is closed
-already).
+entries), `POST /api/concierge/cases/{id}/notes` and `POST /api/concierge/cases/{id}/close`
+with `{"note": "..."}` (409 when it is closed already).
+
+MCP tools: `concierge_cases`, `concierge_case`, `concierge_case_note` and
+`concierge_case_close`, each behind the action above.
+
+## Setting up the Concierge role
+
+The `concierge` role holds what it may read freely, and the estate's change actions in mode
+`approve` (ADR 0009 decision 3): the Concierge can propose every fix, and each one runs only
+after the maintainer confirms the exact action with a passkey. On the Roles page give the role:
+
+| Grant | Mode |
+|---|---|
+| role template `concierge-keeper` (threads and cases) | free |
+| role templates `monitoring-watcher` and `system-viewer` (read the estate) | free |
+| role templates `monitoring-operator` and `system-operator` (change the estate, DNS changes included) | approve |
+
+A lower mode for one kind of action (for example `report` for resuming a machine) is the
+maintainer's choice later, through the same grants. Secrets stay out: the role gets no
+security grants.
