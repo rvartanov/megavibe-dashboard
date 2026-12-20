@@ -333,3 +333,37 @@ def test_each_delivery_is_claimed_right_before_it_is_sent(core: Core) -> None:
     core.wakes.wake(a.id for a in agents)
     assert core.wakes.deliver_due(send, now=T0) == 3
     assert claimed == [1, 1, 1]
+
+
+def test_a_call_in_while_the_wake_is_sent_counts(core: Core) -> None:
+    person = _person(core)
+    agent = core.identities.add("agent-a", Kind.AGENT)
+    core.wakes.set_webhook(agent.id, HOOK, person)
+    calls: list[bytes] = []
+
+    def send(url: str, headers: Mapping[str, str], body: bytes) -> None:
+        core.wakes.seen(agent.id)  # the receiver calls MVD before it answers
+        calls.append(body)
+
+    core.wakes.wake([agent.id])
+    assert core.wakes.deliver_due(send, now=T0) == 1
+    assert core.wakes.deliver_due(send, now=T0 + timedelta(hours=2)) == 0  # no reminder
+
+
+def test_a_call_in_during_a_reminder_pause_cancels_the_reminder(core: Core) -> None:
+    person = _person(core)
+    agent = core.identities.add("agent-a", Kind.AGENT)
+    core.wakes.set_webhook(agent.id, HOOK, person)
+    inbox = Inbox()
+    core.wakes.wake([agent.id])
+    early = T0 - timedelta(hours=2)
+    assert core.wakes.deliver_due(inbox, now=early) == 1
+    inbox.fail = "timeout"
+    assert core.wakes.deliver_due(inbox, now=early + timedelta(minutes=61)) == 0
+    core.wakes.seen(agent.id)  # now, after the failed reminder
+    inbox.fail = None
+    assert core.wakes.deliver_due(inbox, now=T0 + timedelta(minutes=5)) == 0
+    option = core.wakes.get(agent.id)
+    assert option is not None
+    assert option.failures == 0
+    assert len(inbox.calls) == 2  # the wake and the one failed reminder
