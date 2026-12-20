@@ -125,7 +125,7 @@ def build_core(
         perms.add_roles(domain.roles)
     identities = Identities(store)
     web_sessions = Sessions(store, identities)
-    return Core(
+    core = Core(
         store=store,
         actions=actions,
         identities=identities,
@@ -142,6 +142,10 @@ def build_core(
         domains=tuple(domains),
         origins=allowed,
     )
+    for domain in domains:
+        if domain.listen is not None:
+            domain.listen(core)
+    return core
 
 
 def monitoring_service(core: Core, registry: Path | None = None) -> monitoring.Service:

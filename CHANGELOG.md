@@ -2,6 +2,8 @@
 
 ## Unreleased / Niet uitgebracht
 
+- Core: a domain can subscribe its event handlers when the core is built (`Domain.listen`), also in command-line processes, so the Concierge can turn other domains' events into cases (ADR 0009).
+- Core: een domein kan zijn luisteraars voor gebeurtenissen aanmelden zodra de core is gebouwd (`Domain.listen`), ook in processen op de opdrachtregel, zodat de Concierge gebeurtenissen van andere domeinen in zaken kan omzetten (ADR 0009).
 - Routes per machine: access `tailnet_https` ("Your private network, through Caddy"): a site on the machine's own Caddy that only Tailscale clients and the machine itself reach, with the certificate that Caddy has for the name; not public. One name has one kind of HTTPS site (`tls_conflict`). The built-in runtime refuses it (`access_runtime`). The docs describe moving routes from a machine's Caddyfile or Laddy into MVD under the agent model.
 - Routes per machine: toegang `tailnet_https` ("Je eigen privénetwerk, via Caddy"): een site op de eigen Caddy van de machine die alleen Tailscale-clients en de machine zelf bereiken, met het certificaat dat die Caddy voor de naam heeft; niet openbaar. Eén naam heeft één soort HTTPS-site (`tls_conflict`). De ingebouwde runtime weigert hem (`access_runtime`). De docs beschrijven het overzetten van routes uit de Caddyfile van een machine of uit Laddy naar MVD volgens het agentmodel.
 - `mvd system export --data DIR --out DIR` (ADR 0006 decision 10): writes the desired routes and import file per machine and the managed DNS records, without secrets or timestamps, for a daily commit to the operations repository.
