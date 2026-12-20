@@ -1,6 +1,6 @@
 # ADR 0009: The Concierge watches the estate and proposes the fix
 
-- Status: proposed, 20-12-2026
+- Status: accepted, 20-12-2026 (the maintainer agreed; built in the order below)
 - Builds on: [ADR 0003](0003-roles-and-entities.md) (roles, modes, proposals),
   [ADR 0004](0004-concierge.md) (threads, the instruction route, waking),
   [ADR 0006](0006-central-routes-dns-certificates.md) (routes per machine, DNS on request),

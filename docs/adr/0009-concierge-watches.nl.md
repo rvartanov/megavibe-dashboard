@@ -1,6 +1,6 @@
 # ADR 0009: De Concierge bewaakt de estate en stelt de oplossing voor
 
-- Status: voorgesteld, 20-12-2026
+- Status: aanvaard, 20-12-2026 (de beheerder ging akkoord; gebouwd in de volgorde hieronder)
 - Bouwt op: [ADR 0003](0003-roles-and-entities.nl.md) (rollen, modi, voorstellen),
   [ADR 0004](0004-concierge.nl.md) (gesprekken, de opdrachtroute, wekken),
   [ADR 0006](0006-central-routes-dns-certificates.nl.md) (routes per machine, DNS op verzoek),
