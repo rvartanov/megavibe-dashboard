@@ -41,8 +41,9 @@ leidend bij verschil.
 
 - TLS in de proxy met de post-quantum hybride sleuteluitwisseling (regel 3f), HSTS, de
   beveiligingskoppen die MVD al stuurt, geen maplijsten, grenzen aan de grootte van verzoeken.
-- Alleen passkeys voor mensen; tokens voor diensten, zoals nu. Eenmalige inloglinks blijven
-  alleen voor de beheerder (`mvd link` op de server).
+- Mensen loggen in met een passkey, of een wachtwoord met tweede stap (ADR 0010); tokens voor
+  diensten, zoals nu. Eenmalige inloglinks komen van `mvd link` op de server of, naar een
+  bevestigd mailadres, van herstel (ADR 0010).
 - De dienst draait zonder rechten met systemd-afscherming (geen nieuwe rechten, eigen tmp,
   afgeschermde home en systeem, alleen schrijven in de eigen datamap).
 - Snelheidsgrenzen op inloggen, OAuth, `/mcp` en forward-auth in de proxy; mislukte inlogs en tokengebruik

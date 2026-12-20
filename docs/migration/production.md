@@ -39,8 +39,9 @@ placeholders: `test-host`, `prod-host`, `mvd.example.test`.
 
 - TLS at the proxy with the post-quantum hybrid key exchange (rule 3f), HSTS, the
   security headers MVD already sends, no directory listings, request size limits.
-- Passkey sign-in only for people; tokens for services, as now. One-time sign-in links stay
-  operator-only (`mvd link` on the server).
+- People sign in with a passkey, or a password with a second step (ADR 0010); tokens for
+  services, as now. One-time sign-in links come from `mvd link` on the server or, to a
+  confirmed mail address, from recovery (ADR 0010).
 - The service runs unprivileged with systemd hardening (no new privileges, private tmp,
   protected home and system, a write path for its data directory only).
 - Rate limits on sign-in, OAuth, `/mcp` and forward-auth at the proxy; failed sign-ins and token use stay in the
