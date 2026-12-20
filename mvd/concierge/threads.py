@@ -18,6 +18,7 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
+from mvd.concierge.cases import MIGRATION as CASES_MIGRATION
 from mvd.core.audit import AuditChain
 from mvd.core.identity import Principal
 from mvd.core.proposals import is_concierge
@@ -62,6 +63,7 @@ SCHEMA = Schema(
                 " ON concierge_message (author, created_at)",
             ),
         ),
+        CASES_MIGRATION,
     ),
 )
 
