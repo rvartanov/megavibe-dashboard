@@ -157,17 +157,27 @@ export async function showRoles(ctx) {
     grant: actions.has("core.grant.manage"),
     wake: actions.has("core.wake.manage"),
   };
-  const seeWake = actions.has("core.wake.read");
+  // Wake options are optional on this page: a grant scoped to one entity cannot list them
+  // all, so a refused lookup hides them instead of breaking the page.
   const [roles, people, wakeList] = await Promise.all([
     ctx.json(`${API}/roles`),
     actions.has("core.principal.read") ? ctx.json("/api/core/principals") : Promise.resolve([]),
-    seeWake ? ctx.json("/api/core/wake").then((a) => a.options) : Promise.resolve([]),
+    actions.has("core.wake.read")
+      ? ctx.json("/api/core/wake").then(
+          (a) => a.options,
+          (e) => {
+            if (e.signin) throw e;
+            return null;
+          },
+        )
+      : Promise.resolve(null),
   ]);
+  const seeWake = wakeList !== null;
   const names = new Map(people.map((p) => [p.id, p.name]));
   const extra = {
     seeWake,
     agents: new Set(people.filter((p) => p.kind === "agent").map((p) => p.id)),
-    wakes: new Map(wakeList.map((o) => [o.principal, o])),
+    wakes: new Map((wakeList || []).map((o) => [o.principal, o])),
   };
   const createForm = can.manage
     ? `<details><summary>${esc(t("roles.create"))}</summary>
