@@ -2,6 +2,8 @@
 
 ## Unreleased / Niet uitgebracht
 
+- Concierge cases for silent machines (no report for 15 minutes) and certificates that expire within 14 days, from `mvd system watch --data DIR` (for a timer); a signal that repeats the same state adds nothing to its case (ADR 0009 step 1).
+- Concierge-zaken voor stille machines (15 minuten geen melding) en certificaten die binnen 14 dagen verlopen, uit `mvd system watch --data MAP` (voor een timer); een signaal dat dezelfde stand herhaalt voegt niets toe aan zijn zaak (ADR 0009 stap 1).
 - Concierge works cases through MCP (ADR 0009 step 2): tools `concierge_cases`, `concierge_case`, `concierge_case_note` and `concierge_case_close`; new action `concierge.case.note` and `POST /api/concierge/cases/{id}/notes`; role template `concierge-keeper`; the docs say how to set up the `concierge` role with estate changes in mode approve.
 - De Concierge werkt zaken af via MCP (ADR 0009 stap 2): tools `concierge_cases`, `concierge_case`, `concierge_case_note` en `concierge_case_close`; nieuwe actie `concierge.case.note` en `POST /api/concierge/cases/{id}/notes`; rolsjabloon `concierge-keeper`; de docs beschrijven hoe je de rol `concierge` inricht met estate-wijzigingen in modus approve.
 - Concierge: cases (ADR 0009 step 1). Monitoring incidents and failed route applies on a machine open one case per subject, which closes when the signal clears or by hand with a note; the start page shows open cases first and the Concierge page lists them. New actions `concierge.case.read` and `concierge.case.close`; the system domain publishes `system.routes.applied`, `system.routes.apply_failed` and `system.routes.resumed`.

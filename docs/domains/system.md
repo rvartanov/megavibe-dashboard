@@ -207,6 +207,7 @@ mvd system status   --data DIR
 mvd system recheck  --data DIR --caddy PATH [--tailscale PATH]
 mvd system abandon  --data DIR INTENT_ID --confirm [--tailscale PATH]
 mvd system export   --data DIR --out DIR
+mvd system watch    --data DIR
 mvd serve --data DIR --system-caddy PATH [--system-tailscale PATH]
 ```
 

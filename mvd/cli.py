@@ -250,6 +250,9 @@ def _system_parsers(commands: Any, t: Callable[[str], str]) -> None:
         "--out", type=Path, required=True, metavar="DIR", help=t("cli.help.system_export_out")
     )
     export.set_defaults(func=_system_export)
+    watch = sub.add_parser("watch", help=t("cli.help.system_watch"))
+    watch.add_argument("--data", type=Path, required=True, help=t("cli.help.data"))
+    watch.set_defaults(func=_system_watch)
 
 
 def _system_export(args: argparse.Namespace, lang: str) -> int:
@@ -268,6 +271,18 @@ def _system_export(args: argparse.Namespace, lang: str) -> int:
     finally:
         core.store.close()
     print(i18n.translate("cli.system.export.done", lang, **done))
+    return EXIT_OK
+
+
+def _system_watch(args: argparse.Namespace, lang: str) -> int:
+    from mvd.app import build_core, system_watch
+
+    core = build_core(args.data)
+    try:
+        done = system_watch(core)
+    finally:
+        core.store.close()
+    print(i18n.translate("cli.system.watch.done", lang, **done))
     return EXIT_OK
 
 
