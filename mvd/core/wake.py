@@ -13,10 +13,12 @@ person set for that entity.
 - no option: the entity looks when it is opened.
 
 One wake per change and at most one a minute per entity: :meth:`Wakes.wake` only marks that
-something waits; :meth:`Wakes.deliver_due` sends what is due, claimed atomically so two
-processes never send the same wake. When the entity has not been seen (an authenticated
-call to MVD) an hour after a wake, it is reminded once. A failed delivery is tried again
-with a growing pause, at most an hour.
+something waits; :meth:`Wakes.deliver_due` sends what is due. A delivery is claimed with a
+lease, so two processes never send it at once, and it is only marked done after the send
+succeeded: a process that stops in between leaves a claim that expires and is taken again.
+When the entity has not been seen (an authenticated call to MVD) an hour after a wake, it is
+reminded once. A failed delivery, wake or reminder, is tried again as the same kind with a
+growing pause, at most an hour.
 """
 
 from __future__ import annotations
@@ -50,6 +52,9 @@ SPACING = timedelta(minutes=1)
 REMIND_AFTER = timedelta(hours=1)
 MAX_BACKOFF = timedelta(hours=1)
 TIMEOUT = 5.0
+# A claimed delivery that was neither done nor failed after this long (the process stopped)
+# may be claimed again.
+LEASE = timedelta(minutes=2)
 MAX_ERROR = 200
 
 SCHEMA = Schema(
@@ -68,12 +73,18 @@ SCHEMA = Schema(
                     every_minutes INTEGER,
                     set_by        TEXT NOT NULL,
                     set_at        TEXT NOT NULL,
-                    -- something waits since (cleared when a wake is sent)
+                    -- something waits since (cleared when a wake is delivered)
                     pending_since TEXT,
+                    -- the last delivery that succeeded
                     sent_at       TEXT,
-                    -- whether the reminder after the last wake was sent
+                    -- whether the reminder after the last wake was delivered
                     reminded      INTEGER NOT NULL DEFAULT 0 CHECK (reminded IN (0, 1)),
                     seen_at       TEXT,
+                    -- the delivery being tried ('wake' or 'reminder'), kept across failures
+                    due_kind      TEXT CHECK (due_kind IN ('wake', 'reminder')),
+                    -- set while one process delivers it; stale after LEASE
+                    claimed_at    TEXT,
+                    tried_at      TEXT,
                     failures      INTEGER NOT NULL DEFAULT 0,
                     last_error    TEXT,
                     CHECK ((kind = 'webhook' AND url IS NOT NULL AND salt IS NOT NULL
@@ -85,6 +96,25 @@ SCHEMA = Schema(
         ),
     ),
 )
+
+
+# Who fills a role (parameters: role name and now, three times): the assignee, the members
+# of an assigned group, and the members of the groups in an assigned umbrella group.
+_ROLE_HOLDERS = """
+    SELECT a.principal FROM assignment a JOIN role r ON r.id = a.role
+     WHERE r.name = ? AND r.active = 1 AND a.ended_at IS NULL
+       AND (a.ends_at IS NULL OR a.ends_at > ?) AND a.principal IS NOT NULL
+    UNION
+    SELECT m.principal FROM assignment a JOIN role r ON r.id = a.role
+      JOIN group_member m ON m.grp = a.grp
+     WHERE r.name = ? AND r.active = 1 AND a.ended_at IS NULL
+       AND (a.ends_at IS NULL OR a.ends_at > ?)
+    UNION
+    SELECT m.principal FROM assignment a JOIN role r ON r.id = a.role
+      JOIN umbrella_member u ON u.umbrella = a.grp JOIN group_member m ON m.grp = u.grp
+     WHERE r.name = ? AND r.active = 1 AND a.ended_at IS NULL
+       AND (a.ends_at IS NULL OR a.ends_at > ?)
+"""
 
 
 class WakeError(ValueError):
@@ -281,12 +311,9 @@ class Wakes:
         """Wake every principal that fills ``role_name`` through a live assignment."""
         now = utc_now()
         with self._store.reading() as conn:
-            rows = conn.execute(
-                "SELECT a.principal FROM assignment a JOIN role r ON r.id = a.role"
-                " WHERE r.name = ? AND r.active = 1 AND a.principal IS NOT NULL"
-                " AND a.ended_at IS NULL AND (a.ends_at IS NULL OR a.ends_at > ?)",
-                (role_name, now),
-            ).fetchall()
+            # The assignee, the members of an assigned group, and the members of the groups
+            # in an assigned umbrella group (as ``identity.live_assignment`` counts them).
+            rows = conn.execute(_ROLE_HOLDERS, (role_name, now) * 3).fetchall()
         self.wake(str(r[0]) for r in rows)
 
     def seen(self, principal_id: str) -> None:
@@ -305,41 +332,65 @@ class Wakes:
         pause: timedelta = SPACING * (2 ** min(failures, 10))
         return min(pause, MAX_BACKOFF)
 
-    def _claim(self, now: datetime) -> list[tuple[str, str, str, bool]]:
-        """Claim the wakes due now: (principal, url, salt, reminder)."""
-        claimed: list[tuple[str, str, str, bool]] = []
+    def _claim(self, now: datetime) -> list[tuple[str, str, str, str, str]]:
+        """Claim the deliveries due now: (principal, url, salt, kind, claim time)."""
+        claimed: list[tuple[str, str, str, str, str]] = []
+        stamp = _iso(now)
         with self._store.unit() as conn:
             rows = conn.execute(
                 "SELECT principal, url, salt, pending_since, sent_at, seen_at, reminded,"
-                " failures FROM wake_option WHERE kind = 'webhook'"
+                " due_kind, claimed_at, tried_at, failures FROM wake_option"
+                " WHERE kind = 'webhook'"
             ).fetchall()
-            for principal, url, salt, pending, sent, seen, reminded, failures in rows:
+            for (
+                principal,
+                url,
+                salt,
+                pending,
+                sent,
+                seen,
+                reminded,
+                due_kind,
+                claimed_at,
+                tried,
+                failures,
+            ) in rows:
+                if claimed_at is not None and now - datetime.fromisoformat(str(claimed_at)) < LEASE:
+                    continue  # another process is delivering it
                 last = datetime.fromisoformat(str(sent)) if sent is not None else None
-                spaced = last is None or now - last >= self._backoff(int(failures))
-                reminder = (
-                    pending is None
-                    and last is not None
+                retry_ok = tried is None or now - datetime.fromisoformat(
+                    str(tried)
+                ) >= self._backoff(int(failures))
+                kind = None
+                if due_kind == "reminder":
+                    kind = "reminder" if retry_ok else None
+                elif pending is not None:
+                    spaced = last is None or now - last >= SPACING
+                    kind = "wake" if spaced and (int(failures) == 0 or retry_ok) else None
+                elif (
+                    last is not None
                     and not reminded
-                    and int(failures) == 0
                     and (seen is None or str(seen) < str(sent))
                     and now - last >= REMIND_AFTER
-                )
-                if not ((pending is not None and spaced) or reminder):
+                ):
+                    kind = "reminder"
+                if kind is None:
                     continue
                 done = conn.execute(
-                    "UPDATE wake_option SET sent_at = ?, pending_since = NULL, reminded = ?"
-                    " WHERE principal = ? AND sent_at IS ? AND pending_since IS ?",
-                    (_iso(now), int(reminder), principal, sent, pending),
+                    "UPDATE wake_option SET claimed_at = ?, tried_at = ?, due_kind = ?"
+                    " WHERE principal = ? AND claimed_at IS ? AND salt = ?",
+                    (stamp, stamp, kind, principal, claimed_at, salt),
                 ).rowcount
                 if done:
-                    claimed.append((str(principal), str(url), str(salt), reminder))
+                    claimed.append((str(principal), str(url), str(salt), kind, stamp))
         return claimed
 
     def deliver_due(self, send: Sender = http_send, now: datetime | None = None) -> int:
-        """Send every wake that is due; returns how many were sent successfully."""
+        """Send every delivery that is due; returns how many succeeded."""
         moment = now or datetime.now(UTC)
         sent = 0
-        for principal, url, salt, reminder in self._claim(moment):
+        for principal, url, salt, kind, stamp in self._claim(moment):
+            reminder = kind == "reminder"
             message_id = "msg_" + secrets.token_hex(12)
             timestamp = int(moment.timestamp())
             body = json.dumps(
@@ -364,18 +415,27 @@ class Wakes:
             except Exception as exc:  # noqa: BLE001 (any failure is recorded and retried)
                 reason = (str(exc) or type(exc).__name__)[:MAX_ERROR]
                 with self._store.unit() as conn:
+                    # The same kind is tried again after a pause; the claim is let go.
                     conn.execute(
                         "UPDATE wake_option SET failures = failures + 1, last_error = ?,"
-                        " pending_since = COALESCE(pending_since, ?)"
-                        " WHERE principal = ? AND salt = ?",
-                        (reason, _iso(moment), principal, salt),
+                        " claimed_at = NULL WHERE principal = ? AND claimed_at = ?",
+                        (reason, principal, stamp),
                     )
                 continue
             with self._store.unit() as conn:
-                conn.execute(
-                    "UPDATE wake_option SET failures = 0, last_error = NULL"
-                    " WHERE principal = ? AND salt = ?",
-                    (principal, salt),
-                )
+                if reminder:
+                    conn.execute(
+                        "UPDATE wake_option SET reminded = 1, sent_at = ?, due_kind = NULL,"
+                        " claimed_at = NULL, failures = 0, last_error = NULL"
+                        " WHERE principal = ? AND claimed_at = ?",
+                        (stamp, principal, stamp),
+                    )
+                else:
+                    conn.execute(
+                        "UPDATE wake_option SET pending_since = NULL, reminded = 0, sent_at = ?,"
+                        " due_kind = NULL, claimed_at = NULL, failures = 0, last_error = NULL"
+                        " WHERE principal = ? AND claimed_at = ?",
+                        (stamp, principal, stamp),
+                    )
             sent += 1
         return sent
