@@ -35,6 +35,7 @@ from mvd.core.proposals import ProposalFiled, Proposals
 from mvd.core.roles import Roles
 from mvd.core.sessions import Sessions
 from mvd.core.storage import Store, utc_now
+from mvd.core.wake import Wakes
 
 T = TypeVar("T")
 
@@ -63,6 +64,7 @@ class Core:
     proposals: Proposals
     oauth: OAuth
     oidc: OIDC
+    wakes: Wakes
     domains: Sequence[Domain] = field(default_factory=tuple)
     origins: Origins = field(default_factory=Origins)
 

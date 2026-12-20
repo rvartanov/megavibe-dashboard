@@ -131,6 +131,11 @@ def build_parser(lang: str) -> argparse.ArgumentParser:
 
     _monitoring_parsers(commands, t)
     _system_parsers(commands, t)
+    wake = commands.add_parser("wake", help=t("cli.help.wake"))
+    wake_commands = wake.add_subparsers(dest="wake_command", required=True)
+    send = wake_commands.add_parser("send", help=t("cli.help.wake_send"))
+    send.add_argument("--data", type=Path, required=True, help=t("cli.help.data"))
+    send.set_defaults(func=_wake_send)
     _security_parsers(commands, t)
     cli_operator.add_parsers(commands, t)
 
@@ -271,6 +276,18 @@ def _system_export(args: argparse.Namespace, lang: str) -> int:
     finally:
         core.store.close()
     print(i18n.translate("cli.system.export.done", lang, **done))
+    return EXIT_OK
+
+
+def _wake_send(args: argparse.Namespace, lang: str) -> int:
+    from mvd.app import build_core
+
+    core = build_core(args.data)
+    try:
+        sent = core.wakes.deliver_due()
+    finally:
+        core.store.close()
+    print(i18n.translate("cli.wake.sent", lang, count=sent))
     return EXIT_OK
 
 

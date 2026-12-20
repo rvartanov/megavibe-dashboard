@@ -1,0 +1,381 @@
+"""Waking an agent (ADR 0004 decision 7, ADR 0009 decision 5): MVD does not keep a model
+running; when something waits for an agent entity, MVD tells it through the wake option a
+person set for that entity.
+
+- ``webhook``: an HTTPS address. MVD posts a small signed JSON body that says only that
+  something waits (``{"type": "mvd.wake", ...}``), never what. The signature follows the
+  Standard Webhooks scheme (``webhook-id``, ``webhook-timestamp``, ``webhook-signature:
+  v1,<base64 HMAC-SHA256>``). The secret is not stored: it is derived from MVD's private
+  wrapping key and a per-option salt, shown once when the option is set, and a new salt
+  (setting the option again) replaces it.
+- ``schedule``: the entity looks by itself every so many minutes; MVD sends nothing and only
+  shows the round.
+- no option: the entity looks when it is opened.
+
+One wake per change and at most one a minute per entity: :meth:`Wakes.wake` only marks that
+something waits; :meth:`Wakes.deliver_due` sends what is due, claimed atomically so two
+processes never send the same wake. When the entity has not been seen (an authenticated
+call to MVD) an hour after a wake, it is reminded once. A failed delivery is tried again
+with a growing pause, at most an hour.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import json
+import secrets
+import sqlite3
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from urllib.parse import urlsplit
+
+import httpx
+
+from mvd.core.identity import Kind, Principal
+from mvd.core.storage import Migration, Schema, Store, utc_now
+
+MANAGE = "core.wake.manage"
+READ = "core.wake.read"
+
+WEBHOOK = "webhook"
+SCHEDULE = "schedule"
+KINDS = (WEBHOOK, SCHEDULE)
+
+MAX_URL = 500
+MIN_EVERY, MAX_EVERY = 5, 1440
+SPACING = timedelta(minutes=1)
+REMIND_AFTER = timedelta(hours=1)
+MAX_BACKOFF = timedelta(hours=1)
+TIMEOUT = 5.0
+MAX_ERROR = 200
+
+SCHEMA = Schema(
+    "wake",
+    (
+        Migration(
+            1,
+            "wake options per agent entity",
+            (
+                """CREATE TABLE wake_option (
+                    principal     TEXT PRIMARY KEY REFERENCES principal(id),
+                    kind          TEXT NOT NULL CHECK (kind IN ('webhook', 'schedule')),
+                    url           TEXT,
+                    -- webhook: with the wrapping key, gives the signing secret (never stored)
+                    salt          TEXT,
+                    every_minutes INTEGER,
+                    set_by        TEXT NOT NULL,
+                    set_at        TEXT NOT NULL,
+                    -- something waits since (cleared when a wake is sent)
+                    pending_since TEXT,
+                    sent_at       TEXT,
+                    -- whether the reminder after the last wake was sent
+                    reminded      INTEGER NOT NULL DEFAULT 0 CHECK (reminded IN (0, 1)),
+                    seen_at       TEXT,
+                    failures      INTEGER NOT NULL DEFAULT 0,
+                    last_error    TEXT,
+                    CHECK ((kind = 'webhook' AND url IS NOT NULL AND salt IS NOT NULL
+                            AND every_minutes IS NULL)
+                        OR (kind = 'schedule' AND url IS NULL AND salt IS NULL
+                            AND every_minutes IS NOT NULL))
+                ) STRICT""",
+            ),
+        ),
+    ),
+)
+
+
+class WakeError(ValueError):
+    """A wake option that cannot be set as asked."""
+
+
+@dataclass(frozen=True)
+class WakeOption:
+    principal: str
+    kind: str
+    url: str | None
+    every_minutes: int | None
+    set_by: str
+    set_at: str
+    pending_since: str | None
+    sent_at: str | None
+    seen_at: str | None
+    failures: int
+    last_error: str | None
+
+    def to_json(self) -> dict[str, object]:
+        return {
+            "principal": self.principal,
+            "kind": self.kind,
+            "url": self.url,
+            "every_minutes": self.every_minutes,
+            "set_by": self.set_by,
+            "set_at": self.set_at,
+            "waiting": self.pending_since is not None,
+            "sent_at": self.sent_at,
+            "seen_at": self.seen_at,
+            "failures": self.failures,
+            "last_error": self.last_error,
+        }
+
+
+_COLUMNS = (
+    "principal, kind, url, every_minutes, set_by, set_at, pending_since, sent_at, seen_at,"
+    " failures, last_error"
+)
+
+
+def _option(row: sqlite3.Row | tuple[object, ...]) -> WakeOption:
+    def text(value: object) -> str | None:
+        return None if value is None else str(value)
+
+    return WakeOption(
+        str(row[0]),
+        str(row[1]),
+        text(row[2]),
+        None if row[3] is None else int(str(row[3])),
+        str(row[4]),
+        str(row[5]),
+        text(row[6]),
+        text(row[7]),
+        text(row[8]),
+        int(str(row[9])),
+        text(row[10]),
+    )
+
+
+def check_url(url: object) -> str:
+    """An absolute https address with a host, no user or password, at most 500 characters."""
+    if not isinstance(url, str) or not url or len(url) > MAX_URL:
+        raise WakeError(f"a webhook address is 1 to {MAX_URL} characters")
+    parts = urlsplit(url)
+    if parts.scheme != "https" or not parts.hostname:
+        raise WakeError("a webhook address starts with https:// and names a host")
+    if parts.username is not None or parts.password is not None or parts.fragment:
+        raise WakeError("a webhook address carries no user, password or fragment")
+    if any(c.isspace() or ord(c) < 0x21 for c in url):
+        raise WakeError("a webhook address has no spaces or control characters")
+    return url
+
+
+def signature(secret: bytes, message_id: str, timestamp: int, body: bytes) -> str:
+    """The Standard Webhooks ``webhook-signature`` value for one delivery."""
+    signed = f"{message_id}.{timestamp}.".encode() + body
+    digest = hmac.new(secret, signed, hashlib.sha256).digest()
+    return "v1," + base64.b64encode(digest).decode("ascii")
+
+
+# Sends one wake: (url, headers, body) -> None, or raises with a short reason.
+Sender = Callable[[str, Mapping[str, str], bytes], None]
+
+
+def http_send(url: str, headers: Mapping[str, str], body: bytes) -> None:
+    """POST without following redirects; anything but 2xx is a failure."""
+    response = httpx.post(
+        url, content=body, headers=dict(headers), timeout=TIMEOUT, follow_redirects=False
+    )
+    if not 200 <= response.status_code < 300:
+        raise WakeError(f"HTTP {response.status_code}")
+
+
+def _iso(moment: datetime) -> str:
+    return moment.isoformat(timespec="microseconds")
+
+
+class Wakes:
+    """Wake options in one store; ``derive`` turns a label into a 32-byte key (the wrapping
+    key's HMAC), so a webhook secret is never stored."""
+
+    def __init__(self, store: Store, derive: Callable[[bytes], bytes]) -> None:
+        self._store = store
+        self._derive = derive
+
+    def _secret(self, principal_id: str, salt: str) -> bytes:
+        return self._derive(b"wake webhook " + principal_id.encode() + b" " + salt.encode())
+
+    @staticmethod
+    def _show(secret: bytes) -> str:
+        return "whsec_" + base64.b64encode(secret).decode("ascii")
+
+    def get(self, principal_id: str) -> WakeOption | None:
+        with self._store.reading() as conn:
+            row = conn.execute(
+                f"SELECT {_COLUMNS} FROM wake_option WHERE principal = ?",  # noqa: S608 (constant)
+                (principal_id,),
+            ).fetchone()
+        return _option(row) if row else None
+
+    def all(self) -> list[WakeOption]:
+        with self._store.reading() as conn:
+            rows = conn.execute(
+                f"SELECT {_COLUMNS} FROM wake_option ORDER BY principal"  # noqa: S608 (constant)
+            ).fetchall()
+        return [_option(r) for r in rows]
+
+    @staticmethod
+    def _agent(conn: sqlite3.Connection, principal_id: str) -> None:
+        row = conn.execute("SELECT kind FROM principal WHERE id = ?", (principal_id,)).fetchone()
+        if row is None or str(row[0]) != Kind.AGENT.value:
+            raise WakeError("wake options are for agent entities")
+
+    def set_webhook(self, principal_id: str, url: str, by: Principal) -> str:
+        """Set (or replace) a webhook; returns the signing secret, shown this once."""
+        check_url(url)
+        salt = secrets.token_hex(16)
+        with self._store.unit() as conn:
+            self._agent(conn, principal_id)
+            conn.execute(
+                "INSERT INTO wake_option (principal, kind, url, salt, every_minutes, set_by,"
+                " set_at) VALUES (?, 'webhook', ?, ?, NULL, ?, ?)"
+                " ON CONFLICT (principal) DO UPDATE SET kind = 'webhook', url = excluded.url,"
+                " salt = excluded.salt, every_minutes = NULL, set_by = excluded.set_by,"
+                " set_at = excluded.set_at, failures = 0, last_error = NULL",
+                (principal_id, url, salt, by.actor, utc_now()),
+            )
+        return self._show(self._secret(principal_id, salt))
+
+    def set_schedule(self, principal_id: str, every_minutes: object, by: Principal) -> None:
+        if (
+            not isinstance(every_minutes, int)
+            or isinstance(every_minutes, bool)
+            or not MIN_EVERY <= every_minutes <= MAX_EVERY
+        ):
+            raise WakeError(f"a round is every {MIN_EVERY} to {MAX_EVERY} minutes")
+        with self._store.unit() as conn:
+            self._agent(conn, principal_id)
+            conn.execute(
+                "INSERT INTO wake_option (principal, kind, url, salt, every_minutes, set_by,"
+                " set_at) VALUES (?, 'schedule', NULL, NULL, ?, ?, ?)"
+                " ON CONFLICT (principal) DO UPDATE SET kind = 'schedule', url = NULL,"
+                " salt = NULL, every_minutes = excluded.every_minutes, set_by = excluded.set_by,"
+                " set_at = excluded.set_at, pending_since = NULL, failures = 0,"
+                " last_error = NULL",
+                (principal_id, every_minutes, by.actor, utc_now()),
+            )
+
+    def clear(self, principal_id: str) -> bool:
+        with self._store.unit() as conn:
+            return (
+                conn.execute(
+                    "DELETE FROM wake_option WHERE principal = ?", (principal_id,)
+                ).rowcount
+                > 0
+            )
+
+    def wake(self, principal_ids: Iterable[str]) -> None:
+        """Mark that something waits for these entities; only webhooks are sent later."""
+        ids = sorted(set(principal_ids))
+        if not ids:
+            return
+        now = utc_now()
+        with self._store.unit() as conn:
+            conn.executemany(
+                "UPDATE wake_option SET pending_since = COALESCE(pending_since, ?)"
+                " WHERE principal = ? AND kind = 'webhook'",
+                [(now, i) for i in ids],
+            )
+
+    def wake_role(self, role_name: str) -> None:
+        """Wake every principal that fills ``role_name`` through a live assignment."""
+        now = utc_now()
+        with self._store.reading() as conn:
+            rows = conn.execute(
+                "SELECT a.principal FROM assignment a JOIN role r ON r.id = a.role"
+                " WHERE r.name = ? AND r.active = 1 AND a.principal IS NOT NULL"
+                " AND a.ended_at IS NULL AND (a.ends_at IS NULL OR a.ends_at > ?)",
+                (role_name, now),
+            ).fetchall()
+        self.wake(str(r[0]) for r in rows)
+
+    def seen(self, principal_id: str) -> None:
+        """The entity made an authenticated call: no reminder for what it was woken for."""
+        with self._store.unit() as conn:
+            conn.execute(
+                "UPDATE wake_option SET seen_at = ? WHERE principal = ?"
+                " AND sent_at IS NOT NULL AND (seen_at IS NULL OR seen_at < sent_at)",
+                (utc_now(), principal_id),
+            )
+
+    @staticmethod
+    def _backoff(failures: int) -> timedelta:
+        if failures <= 0:
+            return SPACING
+        pause: timedelta = SPACING * (2 ** min(failures, 10))
+        return min(pause, MAX_BACKOFF)
+
+    def _claim(self, now: datetime) -> list[tuple[str, str, str, bool]]:
+        """Claim the wakes due now: (principal, url, salt, reminder)."""
+        claimed: list[tuple[str, str, str, bool]] = []
+        with self._store.unit() as conn:
+            rows = conn.execute(
+                "SELECT principal, url, salt, pending_since, sent_at, seen_at, reminded,"
+                " failures FROM wake_option WHERE kind = 'webhook'"
+            ).fetchall()
+            for principal, url, salt, pending, sent, seen, reminded, failures in rows:
+                last = datetime.fromisoformat(str(sent)) if sent is not None else None
+                spaced = last is None or now - last >= self._backoff(int(failures))
+                reminder = (
+                    pending is None
+                    and last is not None
+                    and not reminded
+                    and int(failures) == 0
+                    and (seen is None or str(seen) < str(sent))
+                    and now - last >= REMIND_AFTER
+                )
+                if not ((pending is not None and spaced) or reminder):
+                    continue
+                done = conn.execute(
+                    "UPDATE wake_option SET sent_at = ?, pending_since = NULL, reminded = ?"
+                    " WHERE principal = ? AND sent_at IS ? AND pending_since IS ?",
+                    (_iso(now), int(reminder), principal, sent, pending),
+                ).rowcount
+                if done:
+                    claimed.append((str(principal), str(url), str(salt), reminder))
+        return claimed
+
+    def deliver_due(self, send: Sender = http_send, now: datetime | None = None) -> int:
+        """Send every wake that is due; returns how many were sent successfully."""
+        moment = now or datetime.now(UTC)
+        sent = 0
+        for principal, url, salt, reminder in self._claim(moment):
+            message_id = "msg_" + secrets.token_hex(12)
+            timestamp = int(moment.timestamp())
+            body = json.dumps(
+                {
+                    "type": "mvd.wake",
+                    "entity": principal,
+                    "reminder": reminder,
+                    "time": moment.isoformat(timespec="seconds"),
+                },
+                separators=(",", ":"),
+            ).encode()
+            headers = {
+                "content-type": "application/json",
+                "webhook-id": message_id,
+                "webhook-timestamp": str(timestamp),
+                "webhook-signature": signature(
+                    self._secret(principal, salt), message_id, timestamp, body
+                ),
+            }
+            try:
+                send(url, headers, body)
+            except Exception as exc:  # noqa: BLE001 (any failure is recorded and retried)
+                reason = (str(exc) or type(exc).__name__)[:MAX_ERROR]
+                with self._store.unit() as conn:
+                    conn.execute(
+                        "UPDATE wake_option SET failures = failures + 1, last_error = ?,"
+                        " pending_since = COALESCE(pending_since, ?)"
+                        " WHERE principal = ? AND salt = ?",
+                        (reason, _iso(moment), principal, salt),
+                    )
+                continue
+            with self._store.unit() as conn:
+                conn.execute(
+                    "UPDATE wake_option SET failures = 0, last_error = NULL"
+                    " WHERE principal = ? AND salt = ?",
+                    (principal, salt),
+                )
+            sent += 1
+        return sent

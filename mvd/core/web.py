@@ -55,6 +55,9 @@ from mvd.core.permissions import Grant, GrantError, Mode, strictest, valid_scope
 from mvd.core.proposals import DECISIONS, ProposalError, ProposalFiled, is_concierge
 from mvd.core.sessions import COOKIE, FRESH_MINUTES, SessionError
 from mvd.core.tools import Tool, ToolError
+from mvd.core.wake import MANAGE as WAKE_MANAGE
+from mvd.core.wake import READ as WAKE_READ
+from mvd.core.wake import WakeError
 
 BINDING_COOKIE = "__Secure-mvd_passkey_binding"
 BINDING_PATH = "/api/core/session/passkey"
@@ -238,6 +241,9 @@ def caller(request: Request) -> Principal:
         scheme, _, token = header.partition(" ")
         if scheme.lower() == "bearer" and token:
             principal = core.identities.authenticate(token.strip())
+            if principal is not None and principal.kind is Kind.AGENT:
+                # An agent that calls in has seen what it was woken for (no reminder).
+                core.wakes.seen(principal.id)
         # A valid token always works; only a client that keeps failing is slowed down.
         if principal is None:
             refuse_if_throttled(request)
@@ -398,6 +404,12 @@ ACTIONS = (
         proposable=False,
     ),
     Action("core.audit.read", Risk.READ, "action.core.audit.read"),
+    # How an agent entity is woken (ADR 0009 decision 5). A webhook hands out a signing
+    # secret and sends to an address outside MVD, so a person sets it, by name.
+    Action(WAKE_READ, Risk.READ, "action.core.wake.read"),
+    Action(
+        WAKE_MANAGE, Risk.RISKY, "action.core.wake.manage", person_decides=True, proposable=False
+    ),
     # Services that sign people in through MVD (ADR 0005): registering one gives out a
     # client secret, so it is risky and asked for by name, never proposed.
     Action("core.service.read", Risk.READ, "action.core.service.read"),
@@ -465,6 +477,12 @@ class NewGrant(BaseModel):
 
 class GrantMode(BaseModel):
     mode: Mode
+
+
+class WakeChoice(BaseModel):
+    kind: str = Field(pattern="^(webhook|schedule)$")
+    url: str | None = Field(default=None, max_length=500)
+    every_minutes: int | None = None
 
 
 class Decision(BaseModel):
@@ -878,6 +896,53 @@ def router(core: Core) -> APIRouter:
         if not changed:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "no such grant")
         return {"id": grant_id, "mode": body.mode}
+
+    @api.get("/wake")
+    def wake_options(who: CallerDep) -> dict[str, Any]:
+        """Every agent's wake option (ADR 0009 decision 5); none set means "looks when
+        opened"."""
+        found = perform(core, who, WAKE_READ, core.wakes.all)
+        return {"options": [o.to_json() for o in found]}
+
+    @api.put("/wake/{principal_id}")
+    def wake_set(principal_id: str, body: WakeChoice, who: CallerDep) -> dict[str, Any]:
+        """Set how an agent is woken. A webhook's signing secret is in this answer only."""
+
+        def run() -> str | None:
+            target_of(principal_id)
+            if body.kind == "webhook":
+                return core.wakes.set_webhook(principal_id, body.url or "", who)
+            core.wakes.set_schedule(principal_id, body.every_minutes, who)
+            return None
+
+        try:
+            secret = perform(
+                core,
+                who,
+                WAKE_MANAGE,
+                run,
+                scope=f"principal:{principal_id}",
+                detail=f"kind={body.kind} every={body.every_minutes}",
+            )
+        except WakeError as exc:
+            raise bad_request(exc) from None
+        option = core.wakes.get(principal_id)
+        answer: dict[str, Any] = {"option": option.to_json() if option else None}
+        if secret is not None:
+            answer["secret"] = secret
+        return answer
+
+    @api.delete("/wake/{principal_id}")
+    def wake_clear(principal_id: str, who: CallerDep) -> dict[str, bool]:
+        cleared = perform(
+            core,
+            who,
+            WAKE_MANAGE,
+            lambda: core.wakes.clear(principal_id),
+            scope=f"principal:{principal_id}",
+            detail="clear",
+        )
+        return {"cleared": cleared}
 
     @api.get("/approvals")
     def approvals(who: CallerDep) -> dict[str, list[dict[str, Any]]]:
