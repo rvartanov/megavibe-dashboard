@@ -435,7 +435,7 @@ class Pages:
             path,
             old.body,
             base_version,
-            reason=reason or f"restore version {version}",
+            reason=reason,
             source=source,
             restored_from=version,
         )

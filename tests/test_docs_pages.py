@@ -79,7 +79,7 @@ def test_versions_history_diff_and_restore(core: Core) -> None:
     assert "+Kept for 30 days." in pages.diff("services/backups", 1, 2)
     restored = pages.restore(who, "services/backups", 1, 2)
     assert (restored.version, restored.restored_from, restored.body) == (3, 1, PAGE)
-    assert restored.reason == "restore version 1"
+    assert restored.reason == ""
     assert [v.version for v in pages.history("services/backups")] == [3, 2, 1]
     assert pages.version("services/backups", 2).body.endswith("30 days.\n")
     page = pages.page("services/backups")
