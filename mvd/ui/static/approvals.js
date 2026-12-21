@@ -102,11 +102,18 @@ async function showStanding(ctx) {
   let roles = [];
   let me = {};
   try {
-    [orders, roles, me] = await Promise.all([json("/api/core/standing-orders"), json("/api/core/estate/roles"), json("/api/core/me")]);
+    orders = await json("/api/core/standing-orders");
   } catch (error) {
     if (error.signin) throw error;
     box.remove();
     return;
+  }
+  // Without the role list nobody can pick a role for a new order, but the orders that are
+  // live still show, each with its End button.
+  try {
+    [roles, me] = await Promise.all([json("/api/core/estate/roles"), json("/api/core/me")]);
+  } catch (error) {
+    if (error.signin) throw error;
   }
   const live = orders.filter((o) => o.live);
   const row = (o) => `<li class="ds-card" data-order="${esc(o.id)}">
@@ -125,7 +132,7 @@ async function showStanding(ctx) {
   box.innerHTML = `<h2 id="standing-title">${esc(t("standing.title"))}</h2>
     <p>${esc(t("standing.intro"))}</p>
     ${live.length ? `<ul class="mvd-approvals">${live.map(row).join("")}</ul>` : `<p>${esc(t("standing.none"))}</p>`}
-    <details><summary>${esc(t("standing.new"))}</summary>
+    ${options ? `<details><summary>${esc(t("standing.new"))}</summary>
     <form class="ds-stack" data-standing>
       <label class="ds-field"><span class="ds-label">${esc(t("standing.role"))}</span><select class="ds-input" name="assignment" required>${options}</select></label>
       <fieldset><legend>${esc(t("standing.actions"))}</legend>
@@ -133,7 +140,7 @@ async function showStanding(ctx) {
       </fieldset>
       <label class="ds-field"><span class="ds-label">${esc(t("standing.days"))}</span><input class="ds-input" name="days" type="number" min="1" max="90" value="30" required></label>
       <button class="ds-btn ds-btn--primary">${esc(t("standing.give"))}</button>
-    </form></details>`;
+    </form></details>` : ""}`;
   const say = (text) => { document.getElementById("approvals-status").textContent = text; };
   for (const item of box.querySelectorAll("[data-order]")) {
     item.querySelector("[data-end]").addEventListener("click", async () => {
@@ -147,7 +154,7 @@ async function showStanding(ctx) {
       }
     });
   }
-  box.querySelector("[data-standing]").addEventListener("submit", async (event) => {
+  box.querySelector("[data-standing]")?.addEventListener("submit", async (event) => {
     event.preventDefault();
     const data = new FormData(event.target);
     const actions = data.getAll("action");

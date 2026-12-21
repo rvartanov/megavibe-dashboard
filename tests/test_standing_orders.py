@@ -397,6 +397,24 @@ def test_an_order_never_widens_what_its_agent_made(core: Core, client: TestClien
         )
 
 
+def test_an_order_never_loosens_or_removes_grants_of_what_its_agent_made(
+    core: Core, client: TestClient
+) -> None:
+    estate = Estate(core)
+    _order(core, estate)
+    made = core.identities.add("agent-made", Kind.AGENT, created_by=estate.agent.id)
+    strict = core.permissions.grant(
+        made, by=estate.person, pattern="monitoring.status.read", mode="approve"
+    )
+    loosened = client.put(
+        f"{API}/grants/{strict.id}/mode", json={"mode": "free"}, headers=estate.stand_in()
+    )
+    assert loosened.status_code in (400, 403), loosened.text
+    gone = client.delete(f"{API}/grants/{strict.id}", headers=estate.stand_in())
+    assert gone.status_code in (400, 403), gone.text
+    assert [g.mode.value for g in core.permissions.grants(made)] == ["approve"]
+
+
 def test_what_the_person_may_only_do_after_approval_is_outside_the_order(core: Core) -> None:
     estate = Estate(core)
     _order(core, estate)

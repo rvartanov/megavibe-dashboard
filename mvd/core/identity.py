@@ -30,6 +30,7 @@ TOKEN_PREFIX = "mvd_"  # noqa: S105 (a prefix, not a secret)
 MAX_TOKEN_LENGTH = 200
 DEFAULT_TOKEN_DAYS = 90
 MAX_TOKEN_DAYS = 3650
+ACTOR_ROLES_MAX = 600  # characters of extra role names in an audit actor
 NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,47}")
 
 SCHEMA = Schema(
@@ -214,8 +215,16 @@ class Principal:
         if self.role is None:
             return own
         # Other roles the connection fills add their grants; the audit names them too.
+        # Bounded, so the actor stays within the audit's text limit however many roles.
         others = [r for r in self.roles if r != self.role]
-        also = f" with role:{',role:'.join(others)}" if others else ""
+        named: list[str] = []
+        for r in others:
+            if sum(len(n) + 6 for n in named) + len(r) + 6 > ACTOR_ROLES_MAX:
+                break
+            named.append(r)
+        also = f" with role:{',role:'.join(named)}" if named else ""
+        if len(named) < len(others):
+            also += f" +{len(others) - len(named)} more"
         return f"role:{self.role} via {own}{also}"
 
 

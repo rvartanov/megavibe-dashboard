@@ -537,6 +537,11 @@ class Permissions:
             raise GrantError("a standing order never changes its own agent's grants")
         if by.standing is not None and str(row[0]) == by.id:
             raise GrantError("a standing order never changes the grants of its own person")
+        if by.standing is not None:
+            with self._store.reading() as conn:
+                maker = _created_by(conn, str(row[0]))
+            if maker in (by.standing.agent, by.id):
+                raise GrantError("a standing order never changes a principal its agent made")
         return Grant(
             grant_id,
             str(row[0]),
