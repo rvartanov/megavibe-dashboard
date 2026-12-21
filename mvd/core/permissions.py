@@ -185,6 +185,19 @@ SCHEMA = Schema(
                 "ALTER TABLE approval ADD COLUMN via TEXT",
             ),
         ),
+        Migration(
+            7,
+            "approvals reach the people who decide",
+            (
+                # Telling the people who may decide of an open request (by mail): when a
+                # round claimed it (a lease, so a crashed round is taken over), when every
+                # notice went out, and to whom one went (a JSON list of principal ids), so
+                # a retry after a mail failure never mails someone twice.
+                "ALTER TABLE approval ADD COLUMN notice_claimed_at TEXT",
+                "ALTER TABLE approval ADD COLUMN notified_at TEXT",
+                "ALTER TABLE approval ADD COLUMN notified_to TEXT",
+            ),
+        ),
     ),
 )
 

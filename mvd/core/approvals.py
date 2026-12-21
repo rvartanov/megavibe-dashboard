@@ -46,6 +46,9 @@ from mvd.core.permissions import Holder, Mode, Permissions
 from mvd.core.storage import Store, utc_now
 
 LIFETIME = timedelta(hours=24)
+# A round of approval notices holds a request this long; after a mail failure or a crash,
+# a later round takes it over and tells whoever was not told yet.
+NOTICE_LEASE = timedelta(minutes=5)
 BODY_LIMIT = 64 * 1024
 PENDING_LIMIT = 20  # open requests per principal
 SECRET_KEY = re.compile(r"(?i)(password|passphrase|secret|token|key|credential)")
@@ -280,6 +283,72 @@ class Approvals:
                 (principal.id,),
             ).fetchall()
         return [_approval(r) for r in rows]
+
+    def withdraw(self, approval_id: str, requester: Principal) -> Approval:
+        """The requester takes back its own open request; it is closed as rejected, with
+        the requester as decider and the reason "withdrawn"."""
+        with self._store.unit() as conn:
+            found = self.get(approval_id)
+            if (
+                found is None
+                or found.status != "pending"
+                or found.principal != requester.id
+                or found.assignment != requester.assignment
+            ):
+                raise ApprovalError("no open request of yours with this id")
+            conn.execute(
+                "UPDATE approval SET status = 'rejected', decided_by = ?, decider = ?,"
+                " decided_at = ?, reason = 'withdrawn' WHERE id = ? AND status = 'pending'",
+                (requester.actor, requester.id, utc_now(), approval_id),
+            )
+        withdrawn = self.get(approval_id)
+        if withdrawn is None:
+            raise ApprovalError("no request with this id")
+        return withdrawn
+
+    def to_notify(self, now: datetime | None = None) -> list[Approval]:
+        """Open requests whose deciders were not all told yet and that no round holds now,
+        oldest first."""
+        cutoff = ((now or datetime.now(UTC)) - NOTICE_LEASE).isoformat(timespec="seconds")
+        with self._store.reading() as conn:
+            rows = conn.execute(
+                f"SELECT {_COLUMNS} FROM approval"  # noqa: S608 (constant)
+                " WHERE status = 'pending' AND notified_at IS NULL"
+                " AND (notice_claimed_at IS NULL OR notice_claimed_at < ?) ORDER BY created_at",
+                (cutoff,),
+            ).fetchall()
+        return [_approval(r) for r in rows if _live(r[9])]
+
+    def claim_notice(self, approval_id: str, now: datetime | None = None) -> set[str] | None:
+        """Take one request for a round of notices, unless another round holds it: the ids
+        already told, or None when not taken."""
+        at = now or datetime.now(UTC)
+        cutoff = (at - NOTICE_LEASE).isoformat(timespec="seconds")
+        with self._store.transaction() as conn:
+            changed = conn.execute(
+                "UPDATE approval SET notice_claimed_at = ? WHERE id = ? AND notified_at IS NULL"
+                " AND (notice_claimed_at IS NULL OR notice_claimed_at < ?)",
+                (at.isoformat(timespec="seconds"), approval_id, cutoff),
+            ).rowcount
+            if changed != 1:
+                return None
+            row = conn.execute(
+                "SELECT notified_to FROM approval WHERE id = ?", (approval_id,)
+            ).fetchone()
+        return set(json.loads(row[0])) if row and row[0] else set()
+
+    def notice_done(self, approval_id: str, told: set[str], complete: bool) -> None:
+        """Record who was told; when ``complete``, the request needs no more notices. When
+        not, the claim stays until its lease ends, and a later round tells the rest."""
+        with self._store.transaction() as conn:
+            conn.execute(
+                "UPDATE approval SET notified_to = ?, notified_at = ? WHERE id = ?",
+                (json.dumps(sorted(told)), utc_now() if complete else None, approval_id),
+            )
+
+    def may_decide(self, decider: Principal, request: Approval) -> bool:
+        """Whether ``decider`` may decide on ``request`` now."""
+        return self._may_decide(decider, request)
 
     def decide(
         self, approval_id: str, decider: Principal, *, approve: bool, reason: str = ""
