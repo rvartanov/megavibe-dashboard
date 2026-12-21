@@ -114,3 +114,14 @@ def test_a_wildcard_grant_does_not_make_a_role_watch(core: Core) -> None:
     role = core.roles.create_role("broad", by=person)
     core.permissions.grant_holder(role.holder, by=person, pattern="concierge.*")
     assert "broad" not in watching_roles(core)
+
+
+def test_a_scoped_watch_grant_does_not_make_a_role_watch(core: Core) -> None:
+    from mvd.concierge import watching_roles
+
+    person, _, _ = _setup(core)
+    role = core.roles.create_role("narrow", by=person)
+    core.permissions.grant_holder(
+        role.holder, by=person, pattern="concierge.case.watch", scope="service:app-a"
+    )
+    assert "narrow" not in watching_roles(core)

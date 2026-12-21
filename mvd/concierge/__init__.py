@@ -580,14 +580,16 @@ def tools(core: Core) -> list[Tool]:
 
 
 def watching_roles(core: Core) -> list[str]:
-    """Names of the active roles granted ``concierge.case.watch`` by name (issue #100). A
-    wildcard grant does not count: watching is chosen on purpose, per role."""
+    """Names of the active roles granted ``concierge.case.watch`` by name and without a
+    scope (issue #100). Watching covers every case of the installation, so a wildcard
+    grant or a grant limited to a scope does not count: watching is chosen on purpose,
+    per role, for the whole installation."""
     return [
         role.name
         for role in core.roles.roles()
         if role.active
         and any(
-            g.pattern == CASE_WATCH and not g.excluded
+            g.pattern == CASE_WATCH and g.scope is None and not g.excluded
             for g in core.permissions.holder_grants(role.holder)
         )
     ]
