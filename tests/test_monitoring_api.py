@@ -1125,6 +1125,13 @@ def test_an_ended_incident_keeps_what_was_wrong(world: tuple[World, Core, TestCl
     row = next(r for r in closed if r["check"] == "web-app.http")
     assert row["summary"] == {"en": "Answer is failed", "nl": "Antwoord is failed"}
     assert row["first_bad_at"] <= row["opened_at"]
+    # Observations are pruned after 30 days; what was wrong stays with the incident.
+    assert w.settings is not None
+    ledger = monitoring.Service(core, w.settings).ledger
+    ledger.prune(w.now + timedelta(days=60))
+    closed = client.get("/api/monitoring/incidents?state=closed", headers=operator).json()
+    row = next(r for r in closed if r["check"] == "web-app.http")
+    assert row["summary"] == {"en": "Answer is failed", "nl": "Antwoord is failed"}
 
 
 def test_history_says_since_when_it_measures(world: tuple[World, Core, TestClient]) -> None:

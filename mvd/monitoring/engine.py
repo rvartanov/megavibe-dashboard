@@ -10,7 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from datetime import datetime
 
-from mvd.monitoring.model import MAX_AGE_SECONDS, Observation, ObservationError
+from mvd.monitoring.model import MAX_AGE_SECONDS, Observation, ObservationError, Status
 from mvd.monitoring.registry import Check
 from mvd.monitoring.rules import Event, Policy, should_notify, step
 from mvd.monitoring.store import RECOVERY_ACTOR, Incident, Ledger
@@ -48,6 +48,8 @@ def apply(ledger: Ledger, check: Check, obs: Observation, now: datetime, policy:
             incident = ledger.open_incident_of(check.id)
         elif event is Event.RECOVERED:
             incident = ledger.close_incident(check.id, now, by=RECOVERY_ACTOR, reason="recovered")
+    if obs.effective_status(now) is not Status.HEALTHY:
+        ledger.note_bad(check.id, obs)
     notify = should_notify(new, events, now, policy, check.severity)
     # Every event is queued, also in quiet hours: delivery decides when it goes out, so a
     # recovery is never lost and a failed mail is retried.

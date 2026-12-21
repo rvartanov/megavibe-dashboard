@@ -199,20 +199,24 @@ function problemRow(ctx, incident, folded, cases) {
   const reason = textOf(ctx, incident.summary);
   const doing = doingText(ctx, caseFor(cases, incident));
   const since = t("monitoring.since", { when: when(ctx, incident.first_bad_at || incident.opened_at) });
+  // Problems of services on this machine stay reachable, each with its own link.
   const more = folded.length
-    ? `<span class="ds-muted">${esc(t("monitoring.problem.also", { n: folded.length }))}</span>`
+    ? `<details class="mvd-mon-more"><summary>${esc(t("monitoring.problem.also", { n: folded.length }))}</summary>
+      <ul class="mvd-mon-list">${folded.map((f) => problemRow(ctx, f, [], cases)).join("")}</ul></details>`
     : "";
   return `<li><a class="mvd-mon-row" href="${PAGE}/problem/${incident.id}">${stateIcon(ctx, incident.status, "", true)}
     <span class="mvd-mon-row__body"><span class="mvd-mon-row__title"><strong>${esc(title)}</strong>${urgent}</span>
     ${reason ? `<span>${esc(reason)}</span>` : ""}
-    <span class="ds-muted">${esc([since, incident.notified_at || incident.mail === "configured" ? mailText(ctx, incident) : "", doing].filter(Boolean).join(" · "))}</span>${more}</span></a></li>`;
+    <span class="ds-muted">${esc([since, incident.notified_at || incident.mail === "configured" ? mailText(ctx, incident) : "", doing].filter(Boolean).join(" · "))}</span></span></a>${more}</li>`;
 }
 
 // One row per cause: problems of services on a machine that itself has a problem fold under it.
 function problemList(ctx, incidents, tree, cases) {
   const machines = machineOf(tree);
   const open = [...incidents].sort((a, b) => a.severity - b.severity || a.opened_at.localeCompare(b.opened_at));
-  const machineProblems = new Map(open.filter((i) => machines.get(i.system) === i.system).map((i) => [i.system, i]));
+  // Only a machine that does not work takes its services' problems under it; a machine
+  // that merely needs attention (a full disk) does not hide a broken website.
+  const machineProblems = new Map(open.filter((i) => machines.get(i.system) === i.system && i.status === "failed").map((i) => [i.system, i]));
   const folded = new Map();
   const rows = [];
   for (const incident of open) {
@@ -472,8 +476,11 @@ async function runChecks(ctx, page, button, check) {
   let message;
   try {
     const result = await ctx.json("/api/monitoring/checks/run", { method: "POST", body: JSON.stringify(check ? { check } : {}) });
-    const broken = result.outcomes.filter((o) => o.status === "failed").length;
-    message = ctx.t(broken ? "monitoring.run.done" : "monitoring.run.done_ok", { count: result.outcomes.length, broken });
+    const count = result.outcomes.length;
+    const broken = result.outcomes.filter((o) => o.status !== "healthy").length;
+    message = !count
+      ? ctx.t("monitoring.run.done_none")
+      : ctx.t(broken ? "monitoring.run.done" : "monitoring.run.done_ok", { count, broken });
   } catch (error) {
     if (error.signin) return location.reload();
     message = ctx.t(error.status === 409 ? "monitoring.run.running" : error.status === 429 ? "monitoring.run.soon" : "monitoring.run.failed");

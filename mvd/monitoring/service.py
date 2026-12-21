@@ -505,16 +505,22 @@ class Service:
             row["type"] = check.type if check else None
             row["target"] = target_of(check) if check else None
             # What was wrong: for an ended incident the last bad reading, not today's.
+            kept = self.ledger.bad_text(incident.id) if incident.closed_at else None
             latest = (
                 self.ledger.latest(incident.check_id)
                 if incident.closed_at is None
+                else None
+                if kept
                 else self.ledger.last_bad_until(incident.check_id, incident.closed_at)
             )
-            row["summary"] = (
-                {"en": latest.summary_en, "nl": latest.summary_nl}
-                if latest is not None
-                else {"en": "", "nl": ""}
-            )
+            if kept is not None:
+                row["summary"] = {"en": kept[0], "nl": kept[1]}
+            else:
+                row["summary"] = (
+                    {"en": latest.summary_en, "nl": latest.summary_nl}
+                    if latest is not None
+                    else {"en": "", "nl": ""}
+                )
             row["first_bad_at"] = (
                 self.ledger.first_bad_before(incident.check_id, incident.opened_at)
                 or incident.opened_at

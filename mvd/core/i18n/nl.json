@@ -483,6 +483,7 @@
   "monitoring.run": "Nu controleren",
   "monitoring.run.busy": "Bezig met controleren…",
   "monitoring.run.done": "{count} gecontroleerd; niet in orde: {broken}.",
+  "monitoring.run.done_none": "Er hoefde niets gecontroleerd te worden.",
   "monitoring.run.done_ok": "{count} gecontroleerd; alles werkt.",
   "monitoring.run.failed": "Controleren lukte niet. Probeer het opnieuw.",
   "monitoring.run.running": "Er loopt al een controle.",

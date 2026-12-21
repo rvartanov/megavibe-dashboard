@@ -121,6 +121,10 @@ SCHEMA = Schema(
                 # A notice finished while no mail was set up: nobody was told. The page must
                 # not say "mailed" for it.
                 "ALTER TABLE monitoring_notice ADD COLUMN dropped INTEGER NOT NULL DEFAULT 0",
+                # What was wrong, kept on the incident: observations are pruned after 30
+                # days, the incident and its story stay.
+                "ALTER TABLE monitoring_incident ADD COLUMN bad_en TEXT",
+                "ALTER TABLE monitoring_incident ADD COLUMN bad_nl TEXT",
             ),
         ),
     ),
@@ -319,6 +323,25 @@ class Ledger:
                 (check_id, system_id, severity, ts(at), status.value, status.value),
             )
             return int(cursor.lastrowid or 0)
+
+    def note_bad(self, check_id: str, obs: Observation) -> None:
+        """Keep a bad reading's text on the check's open incident."""
+        with self._store.transaction() as conn:
+            conn.execute(
+                "UPDATE monitoring_incident SET bad_en = ?, bad_nl = ?"
+                " WHERE check_id = ? AND closed_at IS NULL",
+                (obs.summary_en, obs.summary_nl, check_id),
+            )
+
+    def bad_text(self, incident_id: int) -> tuple[str, str] | None:
+        """The last bad reading's text kept on an incident, if any."""
+        with self._store.reading() as conn:
+            row = conn.execute(
+                "SELECT bad_en, bad_nl FROM monitoring_incident WHERE id = ?", (incident_id,)
+            ).fetchone()
+        if row is None or row[0] is None:
+            return None
+        return str(row[0]), str(row[1] or row[0])
 
     def update_incident(self, check_id: str, status: Status) -> None:
         with self._store.transaction() as conn:
