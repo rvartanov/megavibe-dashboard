@@ -125,6 +125,10 @@ def http_post(url: str, headers: Mapping[str, str], body: bytes) -> int:
     return response.status_code
 
 
+# MVD itself as the sender of its own messages (approvals, problems).
+SYSTEM_SENDER = Principal(id="system:mvd", name="MVD", kind=Kind.AGENT, active=True)
+
+
 class PushError(ValueError):
     """A device, setting or message that cannot be accepted as asked."""
 
@@ -387,6 +391,20 @@ class Push:
         if person is None or person.kind is not Kind.PERSON or not person.active:
             raise PushError("messages go to an active person only")
         return person
+
+    def has_devices(self, principal_id: str) -> bool:
+        with self._store.reading() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM push_device WHERE principal = ? LIMIT 1", (principal_id,)
+            ).fetchone()
+        return row is not None
+
+    def from_system(
+        self, to: Principal, title: str, text: str, link: str = "", urgent: bool = False
+    ) -> dict[str, str]:
+        """A message MVD itself sends (an approval that waits, a problem): no grant, the
+        same limits, as sender ``system:mvd``."""
+        return self.send(SYSTEM_SENDER, to, title, text, link, urgent)
 
     def send(
         self,

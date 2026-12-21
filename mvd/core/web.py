@@ -73,6 +73,7 @@ from mvd.core.permissions import Grant, GrantError, Mode, strictest, valid_scope
 from mvd.core.proposals import DECISIONS, ProposalError, ProposalFiled, is_concierge
 from mvd.core.push import SEND as PUSH_SEND
 from mvd.core.push import URGENT as PUSH_URGENT
+from mvd.core.push import both
 from mvd.core.sessions import COOKIE, FRESH_MINUTES, SessionError
 from mvd.core.standing import HEADER as STANDING_HEADER
 from mvd.core.standing import MAX_DAYS, ORDERABLE, StandingError, StandingOrder, route_allowed
@@ -581,6 +582,16 @@ def deliver_push(core: Core) -> int:
     return core.push.deliver_due(mailer=mailer)
 
 
+def push_approval(core: Core, person: Principal, request: Any) -> None:
+    """One push to a decider about an open approval: who asks and which action."""
+    core.push.from_system(
+        person,
+        both("push.message.approval"),
+        f"{request.actor}: {both('action.' + request.action)}",
+        f"#/approvals?id={request.id}",
+    )
+
+
 def notify_approvals(core: Core) -> int:
     """Tell the people who may decide on each new open approval, by mail, once each (plan
     step 0a). The mail names who asks, the action and where to decide; the request itself
@@ -604,7 +615,13 @@ def notify_approvals(core: Core) -> int:
             ):
                 continue
             address = core.credentials.notice_address(person)
+            # A push next to the mail, once (ADR 0014): only to people with a device, so it
+            # never turns into a second mail.
+            pushed = core.push.has_devices(person.id)
             if address is None:
+                if pushed:
+                    push_approval(core, person, request)
+                    told.add(person.id)
                 continue
             if send_mail(
                 core,
@@ -616,6 +633,8 @@ def notify_approvals(core: Core) -> int:
             ):
                 told.add(person.id)
                 sent += 1
+                if pushed:
+                    push_approval(core, person, request)
             else:
                 complete = False
         core.approvals.notice_done(request.id, told, complete)
