@@ -373,6 +373,21 @@ def test_a_message_waits_for_the_end_of_the_quiet_hours(core: Core) -> None:
     assert core.push.deliver_due(mailer=mail, now=night) == 1
 
 
+def test_a_retry_that_falls_in_the_quiet_hours_waits_for_their_end(core: Core) -> None:
+    who = person(core)
+    agent = sender(core)
+    _device(core, who, Browser())
+    core.push.set_quiet(who, "23:00", "08:00", "Europe/Amsterdam")
+    before = datetime(2026, 6, 1, 20, 59, tzinfo=UTC)  # 22:59 in Amsterdam
+    core.push.send(agent, who, "t", "x", now=before)
+    assert core.push.deliver_due(poster=Service(503), mailer=Mail(), now=before) == 0
+    up = Service(201)
+    assert core.push.deliver_due(poster=up, mailer=Mail(), now=before + timedelta(minutes=3)) == 0
+    assert up.calls == []
+    morning = datetime(2026, 6, 2, 6, 1, tzinfo=UTC)
+    assert core.push.deliver_due(poster=up, mailer=Mail(), now=morning) == 1
+
+
 def test_past_the_limit_one_more_waiting_message_then_nothing(core: Core) -> None:
     who = person(core)
     agent = sender(core)

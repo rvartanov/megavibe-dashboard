@@ -13,8 +13,9 @@ self.addEventListener("push", (event) => {
   }
   const note = message.notification || {};
   const target = new URL(note.navigate || "/", self.location.origin);
-  // Only links into MVD itself are opened.
-  const link = target.origin === self.location.origin ? target.href : self.location.origin + "/";
+  // Only links into MVD itself are opened, always on the address this device signed up on
+  // (MVD may be reached under more than one address).
+  const link = self.location.origin + target.pathname + target.search + target.hash;
   event.waitUntil(
     self.registration.showNotification(String(note.title || "MVD"), {
       body: String(note.body || ""),

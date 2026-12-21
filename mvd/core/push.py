@@ -194,6 +194,16 @@ def quiet_end(
     return datetime.combine(day, end, tzinfo=local.tzinfo).astimezone(UTC)
 
 
+def _quiet_until(conn: sqlite3.Connection, principal: str, moment: datetime) -> datetime | None:
+    """When the person's quiet hours around ``moment`` end, or None outside them."""
+    quiet = conn.execute(
+        "SELECT quiet_from, quiet_to, time_zone FROM push_quiet WHERE principal = ?",
+        (principal,),
+    ).fetchone()
+    start, end, zone = quiet or (*DEFAULT_QUIET, DEFAULT_ZONE)
+    return quiet_end(moment, start, end, zone)
+
+
 @dataclass(frozen=True)
 class Device:
     id: str
@@ -412,14 +422,7 @@ class Push:
                 clean_title = sender.name[:MAX_TITLE]
                 clean_text = both("push.message.more")
                 clean_link = "#/"
-            due = moment
-            if not urgent:
-                quiet = conn.execute(
-                    "SELECT quiet_from, quiet_to, time_zone FROM push_quiet WHERE principal = ?",
-                    (to.id,),
-                ).fetchone()
-                start, end, zone = quiet or (*DEFAULT_QUIET, DEFAULT_ZONE)
-                due = quiet_end(moment, start, end, zone) or moment
+            due = moment if urgent else (_quiet_until(conn, to.id, moment) or moment)
             message_id = "pm_" + secrets.token_hex(10)
             conn.execute(
                 "INSERT INTO push_message (id, principal, sender, kind, title, body, link,"
@@ -537,6 +540,18 @@ class Push:
             if claim is None:
                 break
             message_id, principal, title, text, link, urgent, tries = claim
+            if not urgent:
+                # Quiet hours may have started since the message was queued (a retry, or a
+                # server that was down): wait for them to end.
+                with self._store.transaction() as conn:
+                    later = _quiet_until(conn, principal, moment)
+                    if later is not None:
+                        conn.execute(
+                            "UPDATE push_message SET due_at = ?, claimed_until = NULL WHERE id = ?",
+                            (_iso(later), message_id),
+                        )
+                if later is not None:
+                    continue
             with self._store.reading() as conn:
                 devices = conn.execute(
                     "SELECT id, endpoint, p256dh, auth FROM push_device WHERE principal = ?",
