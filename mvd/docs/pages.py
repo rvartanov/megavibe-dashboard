@@ -23,7 +23,7 @@ import unicodedata
 from dataclasses import dataclass
 
 from mvd.core.identity import Principal
-from mvd.core.storage import Migration, Schema, Store, utc_now
+from mvd.core.storage import Store, utc_now
 from mvd.docs.privacy import findings
 
 PAGE_READ = "docs.page.read"
@@ -40,45 +40,6 @@ SNIPPET = 60  # characters on each side of the first hit
 
 PATH = re.compile(r"[a-z0-9][a-z0-9-]*(?:/[a-z0-9][a-z0-9-]*){0,5}")
 _HEADING = re.compile(r"^#\s+(.+?)\s*#*\s*$", re.MULTILINE)
-
-SCHEMA = Schema(
-    "docs",
-    (
-        Migration(
-            1,
-            "wiki pages and their versions",
-            (
-                """CREATE TABLE docs_page (
-                    path       TEXT PRIMARY KEY,
-                    version    INTEGER NOT NULL,
-                    owner      TEXT REFERENCES principal(id),
-                    created_at TEXT NOT NULL,
-                    updated_at TEXT NOT NULL
-                ) STRICT""",
-                """CREATE TABLE docs_version (
-                    path          TEXT NOT NULL REFERENCES docs_page(path),
-                    version       INTEGER NOT NULL,
-                    title         TEXT NOT NULL,
-                    body          TEXT NOT NULL,
-                    reason        TEXT NOT NULL DEFAULT '',
-                    source        TEXT NOT NULL DEFAULT '',
-                    author        TEXT NOT NULL REFERENCES principal(id),
-                    actor         TEXT NOT NULL,
-                    restored_from INTEGER,
-                    created_at    TEXT NOT NULL,
-                    PRIMARY KEY (path, version)
-                ) STRICT""",
-                # Versions are kept forever, and so are the pages they belong to.
-                "CREATE TRIGGER docs_version_fixed BEFORE UPDATE ON docs_version"
-                " BEGIN SELECT RAISE(ABORT, 'a version is never changed'); END",
-                "CREATE TRIGGER docs_version_kept BEFORE DELETE ON docs_version"
-                " BEGIN SELECT RAISE(ABORT, 'a version is never deleted'); END",
-                "CREATE TRIGGER docs_page_kept BEFORE DELETE ON docs_page"
-                " BEGIN SELECT RAISE(ABORT, 'a page is never deleted'); END",
-            ),
-        ),
-    ),
-)
 
 
 class PageError(ValueError):
