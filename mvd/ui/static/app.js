@@ -1,5 +1,6 @@
 // MVD shell: sign-in (passkey, password with a second step, token or one-time link), the domain menu from /api/core/nav, the Reception and the Concierge panel.
 // Plain ES module, no build step, no eval (AGENTS.md).
+import { registerWorker, showPush } from "/static/push.js";
 import { boot, esc, markCurrent, pageFromHash } from "/static/ds/js/nav.js";
 import { createI18n, formatDay } from "/static/ds/js/i18n.js";
 import { CASE_ICONS, casesSection, loadCases } from "/static/cases.js";
@@ -138,6 +139,8 @@ const header = document.querySelector(".ds-top");
 
 function setSignedIn(signedIn) {
   for (const el of document.querySelectorAll(".mvd-account")) el.hidden = !signedIn;
+  // The service worker only shows push messages (ADR 0014); registering it again is harmless.
+  if (signedIn) registerWorker();
 }
 
 // problem: "token", "passkey", "password", "code", "link", "throttled" or "" (nothing failed yet)
@@ -423,6 +426,7 @@ async function route() {
     if (page === "reception") await showReception();
     else if (page === "passkeys") await showPasskeys();
     else if (page === "approvals") await showApprovals({ main, t, i18n, json });
+    else if (page === "push") await showPush({ main, t, json });
     else if (page === "monitoring") await showMonitoring({ main, t, i18n, json, icons, loadIcon });
     else if (page === "system") await showSystem({ main, t, i18n, json, icons, loadIcon });
     else if (page === "roles") await showRoles({ main, t, i18n, json, icons, loadIcon });

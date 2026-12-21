@@ -43,6 +43,7 @@ from mvd.core.domain import Domain, NavItem
 from mvd.core.identity import Kind, Principal
 from mvd.core.permissions import RoleTemplate
 from mvd.core.proposals import CONCIERGE, is_concierge
+from mvd.core.push import SEND as PUSH_SEND
 from mvd.core.sessions import COOKIE
 from mvd.core.tools import Instruction, InstructionCheck, Tool, ToolError
 from mvd.core.web import CallerDep, perform
@@ -63,7 +64,7 @@ ROLES = (
     RoleTemplate(
         "concierge-keeper",
         "role.concierge_keeper",
-        (THREAD_READ, THREAD_REPLY, CASE_READ, CASE_NOTE, CASE_CLOSE),
+        (THREAD_READ, THREAD_REPLY, CASE_READ, CASE_NOTE, CASE_CLOSE, PUSH_SEND),
     ),
 )
 

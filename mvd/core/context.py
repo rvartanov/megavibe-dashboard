@@ -33,6 +33,7 @@ from mvd.core.oidc import OIDC
 from mvd.core.passkeys import Origins, Passkeys
 from mvd.core.permissions import Mode, Permissions, strictest
 from mvd.core.proposals import CONCIERGE, ProposalFiled, Proposals
+from mvd.core.push import Push
 from mvd.core.roles import Roles
 from mvd.core.sessions import Sessions
 from mvd.core.standing import StandingOrders
@@ -69,6 +70,7 @@ class Core:
     oidc: OIDC
     wakes: Wakes
     standing: StandingOrders
+    push: Push
     domains: Sequence[Domain] = field(default_factory=tuple)
     origins: Origins = field(default_factory=Origins)
 

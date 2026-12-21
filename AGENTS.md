@@ -37,6 +37,7 @@ privacy check in CI must stay green; do not try to get around it.
 - User-facing text goes through the NL and EN catalogues. Dates `dd-mm-yyyy`, 24-hour times.
 - The interface follows VibeSynergy and the vendored design system in `mvd/ui/static/ds/`:
   no own colours, plain ES modules, no build step, no `eval`. WCAG 2.2 AA, phone first.
+- Artwork and icons: use [`brand/`](brand/README.md); never draw a new logo.
 - Everything works without AI. Text from an agent or a message never grants authority.
 - Every behaviour change adds a line under `## Unreleased` in `CHANGELOG.md`.
 

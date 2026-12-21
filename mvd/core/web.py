@@ -71,6 +71,8 @@ from mvd.core.passkeys import (
 )
 from mvd.core.permissions import Grant, GrantError, Mode, strictest, valid_scope
 from mvd.core.proposals import DECISIONS, ProposalError, ProposalFiled, is_concierge
+from mvd.core.push import SEND as PUSH_SEND
+from mvd.core.push import URGENT as PUSH_URGENT
 from mvd.core.sessions import COOKIE, FRESH_MINUTES, SessionError
 from mvd.core.standing import HEADER as STANDING_HEADER
 from mvd.core.standing import MAX_DAYS, ORDERABLE, StandingError, StandingOrder, route_allowed
@@ -491,6 +493,11 @@ ACTIONS = (
     # A decision on a proposal is audited directly for the same reason: approving
     # needs the proposed action itself (ADR 0003 decision 15).
     Action("core.proposal.decide", Risk.WRITE, "action.core.proposal.decide"),
+    # A push message to a person (scope ``principal:<id>``, ADR 0014); breaking through
+    # their quiet hours is a right of its own. A person's own devices need no grant.
+    Action(PUSH_SEND, Risk.WRITE, "action.core.push.send"),
+    Action(PUSH_URGENT, Risk.WRITE, "action.core.push.urgent"),
+    Action("core.push.device", Risk.WRITE, "action.core.push.device"),
 )
 # The risky actions are never covered by a wildcard; the first administrator
 # gets them by name (``mvd init``).
@@ -558,6 +565,20 @@ def send_mail(
         log.warning("mail %s not sent: %s", key, type(exc).__name__)
         return False
     return True
+
+
+def deliver_push(core: Core) -> int:
+    """Send the push messages that are due (ADR 0014); a message no device took goes by mail
+    to the person's confirmed address. Returns how many arrived either way."""
+
+    def mailer(principal_id: str, title: str, text: str, link: str) -> bool | None:
+        person = core.identities.get(principal_id)
+        address = core.credentials.notice_address(person) if person else None
+        if not address or core.credentials.sender is None:
+            return None  # no way to mail them: trying again does not help
+        return send_mail(core, address, "mail.push", title=title, text=text, link=link)
+
+    return core.push.deliver_due(mailer=mailer)
 
 
 def notify_approvals(core: Core) -> int:
@@ -1455,6 +1476,9 @@ def router(core: Core) -> APIRouter:
     from mvd.core import web_credentials  # imports this module; only at router time
 
     web_credentials.routes(api, core)
+    from mvd.core import web_push  # imports this module; only at router time
+
+    web_push.routes(api, core)
 
     from mvd.core import web_roles  # imports this module; only at router time
 
@@ -1506,6 +1530,23 @@ def tools(core: Core) -> list[Tool]:
             lambda: [e.__dict__ for e in core.audit.recent(limit)],
         )
 
+    def notify_person(who: Principal, args: Mapping[str, Any]) -> dict[str, str]:
+        from mvd.core.push import PushError
+        from mvd.core.web_push import send_message
+
+        try:
+            return send_message(
+                core,
+                who,
+                str(args["to"]),
+                str(args["title"]),
+                str(args["text"]),
+                str(args.get("link", "")),
+                bool(args.get("urgent", False)),
+            )
+        except PushError as exc:
+            raise ToolError(str(exc)) from None
+
     return [
         Tool(
             "mvd_whoami",
@@ -1516,6 +1557,28 @@ def tools(core: Core) -> list[Tool]:
             "mvd_my_requests",
             "The state of your own approval requests and proposals.",
             my_requests,
+        ),
+        Tool(
+            "notify_person",
+            "Send a short push message to a person (an @mention): it arrives on their phone or"
+            " computer where they turned on push, or by mail. Give their name, a title, a short"
+            " text and optionally a link inside MVD (#/...). Waits until their quiet hours end"
+            " unless urgent.",
+            notify_person,
+            action=PUSH_SEND,
+            schema={
+                "type": "object",
+                "properties": {
+                    "to": {"type": "string", "minLength": 1, "maxLength": 200},
+                    "title": {"type": "string", "minLength": 1, "maxLength": 100},
+                    "text": {"type": "string", "minLength": 1, "maxLength": 500},
+                    "link": {"type": "string", "maxLength": 300},
+                    "urgent": {"type": "boolean"},
+                },
+                "required": ["to", "title", "text"],
+                "additionalProperties": False,
+            },
+            read_only=False,
         ),
         Tool(
             "core_audit_read",
