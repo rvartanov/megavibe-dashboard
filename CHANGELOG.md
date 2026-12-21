@@ -2,6 +2,8 @@
 
 ## Unreleased / Niet uitgebracht
 
+- Monitoring: new check type `tcp` (host, port): does a device or service accept a connection, for NAS, router, printer, file share or SSH without a web page.
+- Monitoring: nieuw checktype `tcp` (host, port): neemt een apparaat of dienst een verbinding aan, voor NAS, router, printer, bestandsdeling of SSH zonder webpagina.
 - Menu groups (plan step 2): every menu entry names its group (`estate`, `ai`, `access` or `none`), returned as `group` by `GET /api/core/nav`; Communication, Documentation and AI have no menu entry until they are built.
 - Menugroepen (planstap 2): elk menu-item noemt zijn groep (`estate`, `ai`, `access` of `none`), als `group` in `GET /api/core/nav`; Communicatie, Documentatie en AI hebben geen menu-item tot ze gebouwd zijn.
 - Vault over MCP (plan step 7a): tools `vault_folders`, `vault_items`, `vault_search`, `vault_read` and `vault_write`, with the same actions, `vault:<folder>` scopes, modes and audit as the API; a value only with a grant that names the action and covers the folder.

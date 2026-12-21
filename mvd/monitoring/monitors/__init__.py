@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from mvd.monitoring.model import Observation
-from mvd.monitoring.monitors import dns, domain, http, tls
+from mvd.monitoring.monitors import dns, domain, http, tcp, tls
 from mvd.monitoring.registry import Check, Registry, RegistryError
 
 
@@ -29,6 +29,7 @@ PULL: dict[str, PullType] = {
     "tls": PullType(tls.run, tls.validate),
     "domain": PullType(domain.run, domain.validate),
     "dns": PullType(dns.run, dns.validate),
+    "tcp": PullType(tcp.run, tcp.validate),
 }
 PUSH: frozenset[str] = frozenset({"push"})
 
