@@ -491,6 +491,7 @@
   "oauth.registered_warning": "Deze dienst maakte zich niet bekend met een webadres. Wees extra voorzichtig.",
   "oauth.rights_hint": "Kies wat de dienst mag. MVD maakt een rol voor alleen deze koppeling met precies deze rechten; die kun je later aanpassen onder Rollen.",
   "oauth.rights_none": "Kies minstens één recht.",
+  "oauth.rights_too_many": "Kies hoogstens {max} rechten. Voor meer: maak een rol en koppel daarmee.",
   "oauth.risky": "riskant",
   "oauth.role": "Rol",
   "oauth.role_hint": "De dienst kan precies wat deze rol mag, niet meer.",

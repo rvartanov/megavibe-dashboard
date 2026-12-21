@@ -491,6 +491,7 @@
   "oauth.registered_warning": "This service did not identify itself with a web address. Be extra careful.",
   "oauth.rights_hint": "Pick what the service may do. MVD makes a role for this connection alone with exactly these rights; you can change it later under Roles.",
   "oauth.rights_none": "Pick at least one right.",
+  "oauth.rights_too_many": "Pick at most {max} rights. For more, make a role and connect with that.",
   "oauth.risky": "risky",
   "oauth.role": "Role",
   "oauth.role_hint": "The service can do exactly what this role may do, nothing more.",

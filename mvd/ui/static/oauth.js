@@ -15,6 +15,9 @@ function requestId() {
 }
 
 // A name suggestion from the client's own name: lower case, safe characters only.
+// The most separate rights one connection gets (``OAuthDecision.grants`` on the server).
+const MAX_RIGHTS = 30;
+
 function suggestName(text) {
   const slug = String(text).toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^[^a-z0-9]+/, "").slice(0, 40);
   return slug || "mcp-client";
@@ -141,6 +144,7 @@ export async function showOAuth(ctx) {
     if (data.get("kind") === "role") return decide({ ...base, role: data.get("role") });
     const picked = data.getAll("action");
     if (!picked.length) return say(t("oauth.rights_none"));
+    if (picked.length > MAX_RIGHTS) return say(t("oauth.rights_too_many", { max: String(MAX_RIGHTS) }));
     const mode = data.get("mode");
     decide({ ...base, grants: picked.map((pattern) => ({ pattern, mode })) });
   });
