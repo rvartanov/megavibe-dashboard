@@ -604,6 +604,7 @@
   "push.failed": "Notifications could not be turned on here.",
   "push.intro": "Get a message on your phone or computer when an AI or a person mentions you, an approval waits for you or something breaks. Messages are short; the details stay in MVD.",
   "push.last_ok": "last reached {when}",
+  "push.message.approval": "Approval asked",
   "push.message.more": "More messages are waiting in MVD.",
   "push.message.test": "Push works on this device.",
   "push.never": "not reached yet",

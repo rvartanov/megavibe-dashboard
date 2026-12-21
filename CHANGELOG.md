@@ -2,6 +2,8 @@
 
 ## Unreleased / Niet uitgebracht
 
+- Approvals: a decider with a device also gets one push message (from MVD itself, within quiet hours and limits) next to the mail; also when they have no mail address.
+- Goedkeuringen: wie mag beslissen en een apparaat heeft, krijgt naast de mail ook één pushbericht (van MVD zelf, binnen stille uren en limieten); ook zonder mailadres.
 - MVD as an app with push messages (ADR 0014): its own icon and web app manifest, a service worker that only shows messages, a Notifications page (turn on per device, test, remove, quiet hours), `core.push.send` / `core.push.urgent`, MCP tool `notify_person`, `POST /api/core/push/send`, Web Push encrypted per RFC 8291 with a VAPID key derived from the wrapping key, mail when no device takes a message (push migration 1).
 - MVD als app met pushmeldingen (ADR 0014): eigen icoon en webappmanifest, een service worker die alleen berichten toont, een pagina Meldingen (aan per apparaat, test, weghalen, stille uren), `core.push.send` / `core.push.urgent`, MCP-hulpmiddel `notify_person`, `POST /api/core/push/send`, Web Push versleuteld volgens RFC 8291 met een VAPID-sleutel afgeleid van de wrapping-sleutel, mail als geen apparaat het bericht aanneemt (push-migratie 1).
 - Monitoring: new check type `tcp` (host, port): does a device or service accept a connection, for NAS, router, printer, file share or SSH without a web page.

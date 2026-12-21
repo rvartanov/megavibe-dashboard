@@ -187,3 +187,69 @@ def test_a_failed_mail_is_tried_again_without_mailing_the_others_twice(
     assert core_web.notify_approvals(core) == 1
     assert sorted(m[0] for m in outbox.sent) == ["person-a@example.test", "person-b@example.test"]
     assert core.approvals.to_notify(later) == []
+
+
+def _phone(core: Core, who: Principal) -> None:
+    """A device for ``who``, without quiet hours so the test does not depend on the clock."""
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    from mvd.core.webpush import b64url, public_bytes
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    core.push.add_device(
+        who,
+        f"https://web.push.apple.com/device-{who.name}",
+        b64url(public_bytes(key.public_key())),
+        b64url(b"0123456789abcdef"),
+        "phone",
+    )
+    core.push.set_quiet(who, None, None, "UTC")
+
+
+def test_a_decider_with_a_device_also_gets_one_push(core: Core, outbox: Outbox) -> None:
+    admin, _ = _person(core, "person-a", "person-a@example.test")
+    nomail, _ = _person(core, "person-b", None)
+    _phone(core, admin)
+    _phone(core, nomail)
+    _, token = _agent(core, admin)
+    approval = _ask(TestClient(create_app(core), base_url=MVD), token)
+    assert core_web.notify_approvals(core) == 1
+    assert core_web.notify_approvals(core) == 0  # once
+    core.push.poster = lambda url, headers, body: 201
+    assert core.push.deliver_due() == 2  # one per person, also without a mail address
+    with core.store.reading() as conn:
+        links = {r[0] for r in conn.execute("SELECT link FROM push_message")}
+    assert links == {f"#/approvals?id={approval}"}
+
+
+def _pushes(core: Core) -> int:
+    with core.store.reading() as conn:
+        return int(conn.execute("SELECT COUNT(*) FROM push_message").fetchone()[0])
+
+
+def test_the_push_does_not_wait_for_a_failing_mail(core: Core) -> None:
+    admin, _ = _person(core, "person-a", "person-a@example.test")
+    _phone(core, admin)
+    _, token = _agent(core, admin)
+    approval = _ask(TestClient(create_app(core), base_url=MVD), token)
+
+    def down(recipient: str, subject: str, text: str) -> None:
+        raise OSError("mail server away")
+
+    core.credentials.sender = down
+    assert core_web.notify_approvals(core) == 0
+    assert _pushes(core) == 1
+    with core.store.transaction() as conn:
+        conn.execute("UPDATE approval SET notice_claimed_at = NULL WHERE id = ?", (approval,))
+    assert core_web.notify_approvals(core) == 0  # the mail is tried again, the push is not
+    assert _pushes(core) == 1
+
+
+def test_without_mail_set_up_a_decider_with_a_device_still_gets_a_push(core: Core) -> None:
+    admin, _ = _person(core, "person-a", None)
+    _phone(core, admin)
+    _, token = _agent(core, admin)
+    _ask(TestClient(create_app(core), base_url=MVD), token)
+    core.credentials.sender = None
+    assert core_web.notify_approvals(core) == 0
+    assert _pushes(core) == 1

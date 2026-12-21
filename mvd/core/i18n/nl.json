@@ -604,6 +604,7 @@
   "push.failed": "Meldingen konden hier niet aangezet worden.",
   "push.intro": "Krijg een bericht op je telefoon of computer als een AI of een persoon je noemt, er een goedkeuring op je wacht of er iets stukgaat. Berichten zijn kort; de details blijven in MVD.",
   "push.last_ok": "laatst bereikt {when}",
+  "push.message.approval": "Goedkeuring gevraagd",
   "push.message.more": "Er wachten meer berichten in MVD.",
   "push.message.test": "Push werkt op dit apparaat.",
   "push.never": "nog niet bereikt",
