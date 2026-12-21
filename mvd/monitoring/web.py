@@ -143,6 +143,13 @@ def router(core: Core, settings: Settings | None = None) -> APIRouter:
                 core, who, actions.INCIDENT_READ, lambda: service().incidents(state, limit)
             )
 
+    @api.get("/incidents/{incident_id}")
+    def read_incident(incident_id: int, who: CallerDep) -> dict[str, Any]:
+        with _errors():
+            return perform(
+                core, who, actions.INCIDENT_READ, lambda: service().incident(incident_id)
+            )
+
     @api.post("/checks/run")
     def run_checks(who: CallerDep, body: RunBody | None = None) -> dict[str, Any]:
         only = body.check if body else None

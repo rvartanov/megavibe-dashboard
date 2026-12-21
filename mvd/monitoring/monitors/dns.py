@@ -13,7 +13,7 @@ from datetime import datetime
 
 from mvd.monitoring.model import Observation, Status
 from mvd.monitoring.monitors import net
-from mvd.monitoring.monitors.common import result, timeout
+from mvd.monitoring.monitors.common import plain_error, result, timeout
 from mvd.monitoring.registry import Check
 
 
@@ -43,9 +43,8 @@ def run(check: Check, now: datetime) -> Observation:
     try:
         found = resolve(host, timeout(check))
     except OSError as exc:
-        return result(
-            check, now, Status.FAILED, f"Does not resolve: {exc}", f"Naam lost niet op: {exc}"
-        )
+        en, nl = plain_error(exc)
+        return result(check, now, Status.FAILED, en, nl, facts={"error": type(exc).__name__})
     facts: dict[str, str | int | float | bool] = {"addresses": len(found)}
     expect = check.settings.get("expect")
     if expect is not None:

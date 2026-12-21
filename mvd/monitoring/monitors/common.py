@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import errno
+import socket
+import ssl
 from datetime import datetime
 from typing import Any
 
@@ -53,3 +56,29 @@ def result(
         },
         generated=True,
     )
+
+
+def plain_error(exc: BaseException) -> tuple[str, str]:
+    """A network error as a person reads it, ``(en, nl)``: never the raw exception text,
+    which is meant for programmers (``[Errno -2] Name or service not known``)."""
+    from mvd.monitoring.monitors.net import NotPublic
+
+    if isinstance(exc, TimeoutError):
+        return "No answer in time.", "Geen antwoord op tijd."
+    if isinstance(exc, socket.gaierror):
+        return "This name does not exist.", "Deze naam bestaat niet."
+    if isinstance(exc, NotPublic):
+        return "The name points to a private address.", "De naam wijst naar een intern adres."
+    if isinstance(exc, ConnectionRefusedError):
+        return "The connection was refused.", "De verbinding werd geweigerd."
+    if isinstance(exc, ConnectionResetError | BrokenPipeError | ConnectionAbortedError):
+        return "The connection was broken off.", "De verbinding werd verbroken."
+    if isinstance(exc, ssl.SSLError):
+        return "The secure connection failed.", "De beveiligde verbinding mislukte."
+    if isinstance(exc, OSError) and exc.errno in (errno.ENETUNREACH, errno.EHOSTUNREACH):
+        return "The server cannot be reached.", "De server is niet bereikbaar."
+    if isinstance(exc, OSError) and "no address" in str(exc):
+        return "This name has no address.", "Deze naam heeft geen adres."
+    if isinstance(exc, ValueError):
+        return "The address is not understood.", "Het adres wordt niet begrepen."
+    return "No answer from the server.", "Geen antwoord van de server."

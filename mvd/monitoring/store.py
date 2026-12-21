@@ -108,6 +108,18 @@ SCHEMA = Schema(
                 "UPDATE monitoring_incident SET opened_status = status",
             ),
         ),
+        Migration(
+            4,
+            "the runner's heartbeat",
+            (
+                # One row: when the scheduled run last went through, whether or not a check
+                # was due. Measurement age cannot tell a stopped runner from slow checks.
+                """CREATE TABLE monitoring_runner (
+                    id      INTEGER PRIMARY KEY CHECK (id = 1),
+                    beat_at TEXT NOT NULL
+                ) STRICT""",
+            ),
+        ),
     ),
 )
 
@@ -507,6 +519,67 @@ class Ledger:
                         " AND sent_at IS NULL",
                         (notice_id,),
                     )
+
+    def beat(self, at: datetime) -> None:
+        """The scheduled run went through at ``at``."""
+        with self._store.transaction() as conn:
+            conn.execute(
+                "INSERT INTO monitoring_runner (id, beat_at) VALUES (1, ?)"
+                " ON CONFLICT (id) DO UPDATE SET beat_at = excluded.beat_at",
+                (ts(at),),
+            )
+
+    def last_beat(self) -> datetime | None:
+        with self._store.reading() as conn:
+            row = conn.execute("SELECT beat_at FROM monitoring_runner WHERE id = 1").fetchone()
+        return datetime.fromisoformat(row[0]) if row else None
+
+    def last_generated(self) -> datetime | None:
+        """When the domain last measured something itself (not a pushed report)."""
+        with self._store.reading() as conn:
+            row = conn.execute(
+                "SELECT MAX(observed_at) FROM monitoring_observation WHERE generated = 1"
+            ).fetchone()
+        return datetime.fromisoformat(row[0]) if row and row[0] else None
+
+    def first_day(self, check_ids: list[str]) -> str | None:
+        """The first UTC day (``yyyy-mm-dd``) with a measurement of any of these checks."""
+        if not check_ids:
+            return None
+        marks = ",".join("?" * len(check_ids))
+        with self._store.reading() as conn:
+            row = conn.execute(
+                f"SELECT MIN(day) FROM monitoring_daily WHERE check_id IN ({marks})",  # noqa: S608 (placeholders only)
+                check_ids,
+            ).fetchone()
+        return str(row[0]) if row and row[0] else None
+
+    def notices_of(self, incident_id: int) -> list[tuple[str, str, str | None]]:
+        """``(kind, created_at, sent_at)`` of an incident's notices, oldest first."""
+        with self._store.reading() as conn:
+            rows = conn.execute(
+                "SELECT kind, created_at, sent_at FROM monitoring_notice"
+                " WHERE incident_id = ? ORDER BY id",
+                (incident_id,),
+            ).fetchall()
+        return [(str(r[0]), str(r[1]), None if r[2] is None else str(r[2])) for r in rows]
+
+    def first_bad_before(self, check_id: str, opened_at: str) -> str | None:
+        """When the run of bad measurements that opened an incident began: the first
+        measurement that was not healthy after the last healthy one before ``opened_at``."""
+        with self._store.reading() as conn:
+            good = conn.execute(
+                "SELECT MAX(observed_at) FROM monitoring_observation"
+                " WHERE check_id = ? AND observed_at <= ? AND status = 'healthy'",
+                (check_id, opened_at),
+            ).fetchone()
+            row = conn.execute(
+                "SELECT MIN(observed_at) FROM monitoring_observation"
+                " WHERE check_id = ? AND observed_at <= ? AND observed_at > ?"
+                " AND status <> 'healthy'",
+                (check_id, opened_at, good[0] if good and good[0] else ""),
+            ).fetchone()
+        return str(row[0]) if row and row[0] else None
 
     def prune_notices(self, before: datetime) -> int:
         with self._store.transaction() as conn:
