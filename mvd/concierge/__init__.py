@@ -20,6 +20,7 @@ from mvd.concierge.cases import (
     CASE_CLOSE,
     CASE_NOTE,
     CASE_READ,
+    CASE_WATCH,
     MAX_NOTE,
     CaseError,
     CaseNotFound,
@@ -53,6 +54,7 @@ ACTIONS = (
     Action(CASE_READ, Risk.READ, "action.concierge.case.read"),
     Action(CASE_CLOSE, Risk.WRITE, "action.concierge.case.close"),
     Action(CASE_NOTE, Risk.WRITE, "action.concierge.case.note"),
+    Action(CASE_WATCH, Risk.READ, "action.concierge.case.watch"),
 )
 
 # What the Concierge needs for its own work; the maintainer adds the other domains' read
@@ -577,6 +579,28 @@ def tools(core: Core) -> list[Tool]:
     ]
 
 
+def watching_roles(core: Core) -> list[str]:
+    """Names of the active roles granted ``concierge.case.watch`` by name and without a
+    scope (issue #100). Watching covers every case of the installation, so a wildcard
+    grant or a grant limited to a scope does not count: watching is chosen on purpose,
+    per role, for the whole installation."""
+    return [
+        role.name
+        for role in core.roles.roles()
+        if role.active
+        and any(
+            g.pattern == CASE_WATCH and g.scope is None and not g.excluded
+            for g in core.permissions.holder_grants(role.holder)
+        )
+    ]
+
+
+def wake_case_watchers(core: Core) -> None:
+    """A new, renewed or cleared case wakes the Concierge and every watching role."""
+    for name in dict.fromkeys([CONCIERGE, *watching_roles(core)]):
+        core.wakes.wake_role(name)
+
+
 DOMAIN = Domain(
     name="concierge",
     label="domain.concierge",
@@ -588,7 +612,7 @@ DOMAIN = Domain(
     router=router,
     tools=tools,
     listen=lambda core: case_signals.listen(
-        Cases(core.store, on_signal=lambda: core.wakes.wake_role(CONCIERGE)),
+        Cases(core.store, on_signal=lambda: wake_case_watchers(core)),
         core.events.subscribe,
     ),
     instructions=instructions,
