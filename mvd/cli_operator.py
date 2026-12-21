@@ -12,6 +12,9 @@ screen: it is written once to a new file that only the operator can read (``0600
   ``core.grant.manage``). Run again, it only adds what is missing.
 - ``connect``: a new agent with the role and one token for it (``core.role.manage``), as
   the web interface's connection flow (ADR 0003 decision 9).
+- ``renew``: a new token for an agent that fills the role (``core.role.manage``): its
+  current token is renewed with the same reach and ends after a grace period; with no valid
+  token left, a fresh one on the same assignment (issue #101).
 """
 
 from __future__ import annotations
@@ -88,6 +91,21 @@ def add_parsers(commands: Any, t: Callable[[str], str]) -> None:
         "--days", type=int, default=DEFAULT_TOKEN_DAYS, help=t("cli.help.operator_days")
     )
     connect.set_defaults(func=_connect)
+
+    renew = sub.add_parser("renew", help=t("cli.help.operator_renew"))
+    common(renew)
+    renew.add_argument("--role", required=True, help=t("cli.help.operator_connect_role"))
+    renew.add_argument("--agent", required=True, help=t("cli.help.operator_agent"))
+    renew.add_argument(
+        "--token-file", type=Path, required=True, metavar="PATH", help=t("cli.help.operator_token")
+    )
+    renew.add_argument(
+        "--days", type=int, default=DEFAULT_TOKEN_DAYS, help=t("cli.help.operator_days")
+    )
+    renew.add_argument(
+        "--grace-hours", type=int, default=24, help=t("cli.help.operator_grace_hours")
+    )
+    renew.set_defaults(func=_renew)
 
 
 # -- the steps ------------------------------------------------------------
@@ -232,6 +250,87 @@ def _connect(args: argparse.Namespace, lang: str) -> int:
             agent=entity.name,
             role=role.name,
             path=str(args.token_file),
+        )
+
+    return _run(args, lang, step)
+
+
+def _renew(args: argparse.Namespace, lang: str) -> int:
+    def step(core: Any, admin: Any) -> str:
+        from datetime import timedelta
+
+        from mvd.core.identity import MAX_TOKEN_DAYS, IdentityError, Kind
+
+        if not 1 <= args.days <= MAX_TOKEN_DAYS:
+            raise Refused(i18n.translate("cli.operator.bad_days", lang, most=MAX_TOKEN_DAYS))
+        if not 0 <= args.grace_hours <= 24 * 7:
+            raise Refused(i18n.translate("cli.operator.bad_grace", lang))
+        role = core.roles.role_by_name(args.role)
+        if role is None:
+            raise Refused(i18n.translate("cli.operator.no_role", lang, name=args.role))
+        agent = core.identities.by_name(args.agent)
+        assignment = None
+        if agent is not None and agent.kind is Kind.AGENT:
+            assignment = next(
+                (
+                    a
+                    for a in core.roles.assignments(role.id)
+                    if a.principal == agent.id and a.ended_at is None
+                ),
+                None,
+            )
+        if agent is None or assignment is None:
+            raise Refused(
+                i18n.translate("cli.operator.not_filling", lang, agent=args.agent, role=role.name)
+            )
+        # The newest valid token on this assignment; a token already renewed is in its
+        # grace period and its replacement is newer, so the newest is the one to renew.
+        current = None
+        for info in reversed(core.identities.tokens(agent.id)):
+            live = core.identities.token_principal(str(info["id"]))
+            if live is not None and live[0].assignment == assignment.id:
+                current = str(info["id"])
+                break
+        with _new_private_file(args.token_file, lang) as write:
+
+            def renew() -> Any:
+                try:
+                    if current is not None:
+                        new_id, token, _ = core.identities.rotate_token(
+                            current, grace=timedelta(hours=args.grace_hours), days=args.days
+                        )
+                    else:
+                        new_id, token = core.identities.issue_token(
+                            agent.id,
+                            f"connection {role.name}",
+                            args.days,
+                            assignment=assignment.id,
+                        )
+                except IdentityError as exc:
+                    raise ValueError(str(exc)) from None
+                # Inside the transaction: if the file cannot be written, nothing is kept.
+                write(token)
+                return new_id
+
+            _perform(
+                core,
+                admin,
+                lang,
+                "core.role.manage",
+                renew,
+                scope=f"role:{role.id}",
+                detail=(
+                    f"renew principal={agent.id} assignment={assignment.id}"
+                    f" old={current} days={args.days} grace_hours={args.grace_hours} {VIA}"
+                ),
+                outcome_detail=lambda new_id: f"token={new_id}",
+            )
+        return i18n.translate(
+            "cli.operator.renewed",
+            lang,
+            agent=agent.name,
+            path=str(args.token_file),
+            hours=args.grace_hours if current is not None else 0,
         )
 
     return _run(args, lang, step)
