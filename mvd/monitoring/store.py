@@ -396,16 +396,18 @@ class Ledger:
         return self.incidents("open", 1000)
 
     def incidents(self, which: str, limit: int) -> list[Incident]:
-        """Incidents newest first; ``which`` is ``open``, ``closed`` or ``all``."""
+        """Incidents newest first; ``which`` is ``open``, ``closed`` or ``all``. Closed ones
+        come by when they ended, so a long problem that ended today is among the first."""
         where = {
             "open": "WHERE closed_at IS NULL",
             "closed": "WHERE closed_at IS NOT NULL",
             "all": "",
         }[which]
+        order = "closed_at DESC, id DESC" if which == "closed" else "opened_at DESC, id DESC"
         with self._store.reading() as conn:
             rows = conn.execute(
                 f"SELECT {_INCIDENT_COLUMNS} FROM monitoring_incident {where}"  # noqa: S608
-                " ORDER BY opened_at DESC, id DESC LIMIT ?",
+                f" ORDER BY {order} LIMIT ?",
                 (limit,),
             ).fetchall()
         return [_incident(r) for r in rows]
