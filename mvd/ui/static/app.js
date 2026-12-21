@@ -10,6 +10,7 @@ import { showOAuth } from "/static/oauth.js";
 import { showOidc } from "/static/oidc.js";
 import { showSecurity } from "/static/security.js";
 import { showConcierge } from "/static/concierge.js";
+import { approvalsBlock, showApprovals } from "/static/approvals.js";
 
 // Signed-in browsers hold an HttpOnly session cookie; script never sees a secret.
 const OLD_TOKEN_KEY = "mvd.token";
@@ -399,12 +400,12 @@ async function renderNav(menu) {
 }
 
 async function showReception() {
-  const [rows, cases] = await Promise.all([json("/api/ui/reception"), loadCases(json)]);
+  const [rows, cases, waiting] = await Promise.all([json("/api/ui/reception"), loadCases(json), approvalsBlock({ t, json })]);
   await Promise.all(CASE_ICONS.map(loadIcon));
   const state = { ok: "success", warning: "warning", down: "danger" };
   // What needs attention comes first (ADR 0009 decision 6); closing is on the Concierge page.
   const open = casesSection({ t, i18n, icons }, cases, { id: "reception-cases" });
-  main.innerHTML = `<h1>${esc(t("reception.title"))}</h1><p>${esc(t("reception.intro"))}</p>${open}
+  main.innerHTML = `<h1>${esc(t("reception.title"))}</h1><p>${esc(t("reception.intro"))}</p>${waiting}${open}
     <ul class="mvd-health">${rows.map((r) => `<li class="ds-card">${icons.get(r.icon) || ""}
       <span>${esc(t(r.label))}</span>
       <span class="ds-status ds-status--${r.moved && Object.hasOwn(state, r.status) ? state[r.status] : "info"}">${esc(t(r.moved ? `status.${r.status}` : "status.not_moved"))}</span></li>`).join("")}</ul>`;
@@ -421,6 +422,7 @@ async function route() {
   try {
     if (page === "reception") await showReception();
     else if (page === "passkeys") await showPasskeys();
+    else if (page === "approvals") await showApprovals({ main, t, i18n, json });
     else if (page === "monitoring") await showMonitoring({ main, t, i18n, json, icons, loadIcon });
     else if (page === "system") await showSystem({ main, t, i18n, json, icons, loadIcon });
     else if (page === "roles") await showRoles({ main, t, i18n, json, icons, loadIcon });

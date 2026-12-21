@@ -529,6 +529,36 @@ def send_mail(
         log.warning("mail %s not sent: %s", key, type(exc).__name__)
 
 
+def notify_approvals(core: Core) -> int:
+    """Tell the people who may decide on each new open approval, by mail, once (plan step
+    0a). The mail names who asks, the action and where to decide; the request itself is
+    shown only on the page. Returns the number of mails handed to the sender."""
+    if core.credentials.sender is None:
+        return 0
+    base = core.origins.consent or next(iter(core.origins.all()), "")
+    sent = 0
+    for request in core.approvals.to_notify():
+        if not core.approvals.claim_notice(request.id):
+            continue  # another process told them
+        link = f"{base}/#/approvals?id={request.id}" if base else ""
+        for person in core.identities.all():
+            if person.kind is not Kind.PERSON or not core.approvals.may_decide(person, request):
+                continue
+            address = core.credentials.notice_address(person)
+            if address is None:
+                continue
+            send_mail(
+                core,
+                address,
+                "mail.approval",
+                {"what": "action." + request.action},
+                who=request.actor,
+                link=link,
+            )
+            sent += 1
+    return sent
+
+
 class PasskeyAnswer(BaseModel):
     credential: dict[str, Any]
 
@@ -1188,12 +1218,30 @@ def router(core: Core) -> APIRouter:
                     f"approval={approval_id} {decided.action} {decided.scope or ''}".strip(),
                     decided.status,
                 )
+                # The requester sends its request again with the approval: wake it.
+                core.wakes.wake([decided.principal])
         except ApprovalError as exc:
             core.audit.append(
                 who.actor, "core.approval.decide", f"approval={approval_id}", "denied"
             )
             raise bad_request(exc) from None
         return decided.__dict__
+
+    @api.post("/approvals/{approval_id}/withdraw")
+    def withdraw(approval_id: str, who: CallerDep) -> dict[str, Any]:
+        """The requester takes back its own open request."""
+        try:
+            with core.store.atomic():
+                withdrawn = core.approvals.withdraw(approval_id, who)
+                core.audit.append(
+                    who.actor,
+                    "core.approval.withdraw",
+                    f"approval={approval_id} {withdrawn.action} {withdrawn.scope or ''}".strip(),
+                    "ok",
+                )
+        except ApprovalError as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from None
+        return withdrawn.__dict__
 
     @api.get("/proposals")
     def proposals(who: CallerDep) -> dict[str, list[dict[str, Any]]]:

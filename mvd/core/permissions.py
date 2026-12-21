@@ -185,6 +185,15 @@ SCHEMA = Schema(
                 "ALTER TABLE approval ADD COLUMN via TEXT",
             ),
         ),
+        Migration(
+            7,
+            "approvals reach the people who decide",
+            (
+                # When the people who may decide were told of an open request (by mail), or
+                # NULL while nobody was told yet.
+                "ALTER TABLE approval ADD COLUMN notified_at TEXT",
+            ),
+        ),
     ),
 )
 

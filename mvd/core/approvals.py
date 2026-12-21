@@ -281,6 +281,50 @@ class Approvals:
             ).fetchall()
         return [_approval(r) for r in rows]
 
+    def withdraw(self, approval_id: str, requester: Principal) -> Approval:
+        """The requester takes back its own open request; it is closed as rejected, with
+        the requester as decider and the reason "withdrawn"."""
+        with self._store.unit() as conn:
+            found = self.get(approval_id)
+            if (
+                found is None
+                or found.status != "pending"
+                or found.principal != requester.id
+                or found.assignment != requester.assignment
+            ):
+                raise ApprovalError("no open request of yours with this id")
+            conn.execute(
+                "UPDATE approval SET status = 'rejected', decided_by = ?, decider = ?,"
+                " decided_at = ?, reason = 'withdrawn' WHERE id = ? AND status = 'pending'",
+                (requester.actor, requester.id, utc_now(), approval_id),
+            )
+        withdrawn = self.get(approval_id)
+        if withdrawn is None:
+            raise ApprovalError("no request with this id")
+        return withdrawn
+
+    def to_notify(self) -> list[Approval]:
+        """Open requests whose deciders were not told yet, oldest first."""
+        with self._store.reading() as conn:
+            rows = conn.execute(
+                f"SELECT {_COLUMNS} FROM approval"  # noqa: S608 (constant)
+                " WHERE status = 'pending' AND notified_at IS NULL ORDER BY created_at"
+            ).fetchall()
+        return [_approval(r) for r in rows if _live(r[9])]
+
+    def claim_notice(self, approval_id: str) -> bool:
+        """Mark one request as told, once: True for the caller that marked it."""
+        with self._store.transaction() as conn:
+            changed = conn.execute(
+                "UPDATE approval SET notified_at = ? WHERE id = ? AND notified_at IS NULL",
+                (utc_now(), approval_id),
+            ).rowcount
+        return changed == 1
+
+    def may_decide(self, decider: Principal, request: Approval) -> bool:
+        """Whether ``decider`` may decide on ``request`` now."""
+        return self._may_decide(decider, request)
+
     def decide(
         self, approval_id: str, decider: Principal, *, approve: bool, reason: str = ""
     ) -> Approval:

@@ -150,3 +150,22 @@
   align-items: center;
   cursor: pointer;
 }
+
+/* Approvals: the exact request, readable on a phone. */
+.mvd-approvals {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  gap: var(--space-3);
+}
+.mvd-approval--focus {
+  outline: var(--focus-ring-width) solid var(--focus);
+}
+.mvd-approval__request {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: var(--type-secondary);
+}
+.mvd-waits ul {
+  padding-left: var(--space-4);
+}

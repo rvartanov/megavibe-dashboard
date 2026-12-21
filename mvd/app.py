@@ -311,6 +311,11 @@ async def _send_wakes(core: Core) -> None:
             await anyio.to_thread.run_sync(core.wakes.deliver_due)
         except Exception:  # a store hiccup must not stop the loop
             log.exception("sending wakes failed")
+        try:
+            # New approvals reach the people who decide (plan step 0a).
+            await anyio.to_thread.run_sync(core_web.notify_approvals, core)
+        except Exception:  # a mail server hiccup must not stop the loop
+            log.exception("sending approval notices failed")
         await anyio.sleep(WAKE_INTERVAL)
 
 
