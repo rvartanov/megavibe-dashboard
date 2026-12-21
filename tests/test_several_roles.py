@@ -218,3 +218,19 @@ def test_the_audit_names_every_role_a_connection_acts_with(core: Core) -> None:
     acting = core.identities.authenticate(token)
     assert acting is not None
     assert acting.actor == "role:watcher via agent:agent-a with role:reader"
+
+
+def test_the_audit_actor_stays_short_with_many_roles(core: Core) -> None:
+    person = _person(core)
+    first = _role(core, person, "w" * 48, "monitoring.status.read")
+    agent, _, token = core.roles.connect(first, "agent-a", by=person, days=30)
+    assert token is not None
+    for n in range(24):
+        name = f"{n:02d}" + "r" * 46
+        core.roles.assign(_role(core, person, name, "core.role.read"), by=person, principal=agent)
+    acting = core.identities.authenticate(token)
+    assert acting is not None
+    assert len(acting.actor) <= 1000
+    assert acting.actor.endswith(" more")
+    # An audited action still goes through.
+    core.audit.append(actor=acting.actor, action="test.many", target="role:x", outcome="ok")
