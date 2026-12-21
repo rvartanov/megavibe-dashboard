@@ -80,11 +80,6 @@ def test_revoked_tokens_and_ended_assignments_renew_nothing(core: Core) -> None:
     core.roles.end_assignment(assignment, by=admin)
     with pytest.raises(IdentityError):
         core.identities.rotate_token(token_id, grace=timedelta(0))
-    other = core.identities.add("agent-b", Kind.AGENT)
-    other_id, _ = core.identities.issue_token(other.id, "test", 5)
-    core.identities.revoke_token(other_id)
-    with pytest.raises(IdentityError):
-        core.identities.rotate_token(other_id, grace=timedelta(0))
 
 
 def test_an_agent_renews_its_own_token_near_the_end(core: Core, client: TestClient) -> None:
@@ -113,3 +108,30 @@ def test_renewal_waits_for_the_last_days(core: Core, client: TestClient) -> None
 def test_renewal_needs_a_valid_bearer_token(client: TestClient) -> None:
     assert client.post("/api/core/token/rotate").status_code == 401
     assert client.post("/api/core/token/rotate", headers=_bearer("nope")).status_code == 401
+
+
+def test_only_a_role_connection_token_is_renewed(core: Core, client: TestClient) -> None:
+    other = core.identities.add("agent-b", Kind.AGENT)
+    token_id, token = core.identities.issue_token(other.id, "carried over", 5)
+    with pytest.raises(IdentityError):
+        core.identities.rotate_token(token_id, grace=timedelta(0))
+    assert client.post("/api/core/token/rotate", headers=_bearer(token)).status_code == 409
+    assert core.identities.lookup(token) is not None  # untouched
+
+
+def test_a_failed_audit_entry_leaves_the_old_token_renewable(
+    core: Core, client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, _, _, token = _agent(core)
+    real = core.audit.append
+
+    def broken(actor: str, action: str, target: str, outcome: str) -> object:
+        if action == "core.token.rotate" and outcome == "ok":
+            raise RuntimeError("disk full")
+        return real(actor, action, target, outcome)
+
+    monkeypatch.setattr(core.audit, "append", broken)
+    with pytest.raises(RuntimeError):
+        client.post("/api/core/token/rotate", headers=_bearer(token))
+    monkeypatch.setattr(core.audit, "append", real)
+    assert client.post("/api/core/token/rotate", headers=_bearer(token)).status_code == 201

@@ -1009,18 +1009,21 @@ def router(core: Core) -> APIRouter:
                 f"a token can be renewed in its last {RENEW_WINDOW_DAYS} days",
             )
         try:
-            new_id, token, expires = core.identities.rotate_token(
-                token_id, grace=timedelta(minutes=ROTATE_GRACE_MINUTES)
-            )
+            # The renewal and its audit entry commit together: if the entry cannot be
+            # written, the old token is untouched and the agent can try again.
+            with core.store.atomic():
+                new_id, token, expires = core.identities.rotate_token(
+                    token_id, grace=timedelta(minutes=ROTATE_GRACE_MINUTES)
+                )
+                core.audit.append(
+                    who.actor,
+                    "core.token.rotate",
+                    f"principal:{who.id} token={token_id} new={new_id}",
+                    "ok",
+                )
         except IdentityError as exc:
             core.audit.append(who.actor, "core.token.rotate", f"token={token_id}", "failed")
             raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
-        core.audit.append(
-            who.actor,
-            "core.token.rotate",
-            f"principal:{who.id} token={token_id} new={new_id}",
-            "ok",
-        )
         return {
             "id": new_id,
             "token": token,
