@@ -2,6 +2,8 @@
 
 ## Unreleased / Niet uitgebracht
 
+- MVD as an app with push messages (ADR 0014): its own icon and web app manifest, a service worker that only shows messages, a Notifications page (turn on per device, test, remove, quiet hours), `core.push.send` / `core.push.urgent`, MCP tool `notify_person`, `POST /api/core/push/send`, Web Push encrypted per RFC 8291 with a VAPID key derived from the wrapping key, mail when no device takes a message (push migration 1).
+- MVD als app met pushmeldingen (ADR 0014): eigen icoon en webappmanifest, een service worker die alleen berichten toont, een pagina Meldingen (aan per apparaat, test, weghalen, stille uren), `core.push.send` / `core.push.urgent`, MCP-hulpmiddel `notify_person`, `POST /api/core/push/send`, Web Push versleuteld volgens RFC 8291 met een VAPID-sleutel afgeleid van de wrapping-sleutel, mail als geen apparaat het bericht aanneemt (push-migratie 1).
 - Monitoring: new check type `tcp` (host, port): does a device or service accept a connection, for NAS, router, printer, file share or SSH without a web page.
 - Monitoring: nieuw checktype `tcp` (host, port): neemt een apparaat of dienst een verbinding aan, voor NAS, router, printer, bestandsdeling of SSH zonder webpagina.
 - Menu groups (plan step 2): every menu entry names its group (`estate`, `ai`, `access` or `none`), returned as `group` by `GET /api/core/nav`; Communication, Documentation and AI have no menu entry until they are built.

@@ -36,3 +36,5 @@ through the migration gate in ADR 0001.
 ## Licence
 
 MIT, see [LICENSE](LICENSE).
+
+The app's artwork and icons are in [`brand/`](brand/README.md) (interface rule 46).

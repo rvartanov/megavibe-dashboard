@@ -32,6 +32,7 @@ from mvd.core import (
     oidc,
     passkeys,
     permissions,
+    push,
     sessions,
     wake,
 )
@@ -140,6 +141,7 @@ def build_core(
         oauth.SCHEMA,
         oidc.SCHEMA,
         wake.SCHEMA,
+        push.SCHEMA,
     ]
     for domain in domains:
         schemas.extend(domain.schemas)
@@ -173,6 +175,12 @@ def build_core(
         oidc=provider,
         wakes=wake.Wakes(store, provider.keys.derived),
         standing=StandingOrders(store, identities, perms, roles),
+        push=push.Push(
+            store,
+            identities,
+            provider.keys.derived(b"web push server key"),
+            allowed.consent or next(iter(allowed.all()), None),
+        ),
         domains=tuple(domains),
         origins=allowed,
     )
@@ -319,6 +327,11 @@ async def _send_wakes(core: Core) -> None:
             await anyio.to_thread.run_sync(core_web.notify_approvals, core)
         except Exception:  # a mail server hiccup must not stop the loop
             log.exception("sending approval notices failed")
+        try:
+            # Push messages that are due (ADR 0014), mail when no device took them.
+            await anyio.to_thread.run_sync(core_web.deliver_push, core)
+        except Exception:  # a push service hiccup must not stop the loop
+            log.exception("sending push messages failed")
         await anyio.sleep(WAKE_INTERVAL)
 
 
@@ -408,5 +421,7 @@ def create_app(core: Core) -> FastAPI:
     app.router.routes.append(Route(MCP_PATH, mcp, methods=["GET", "POST", "DELETE"]))
     app.router.routes.append(Route(MCP_URL_PATH, mcp, methods=["GET", "POST", "DELETE"]))
     app.add_api_route("/", ui.index, include_in_schema=False)
+    # The service worker must come from the root to serve the whole app (ADR 0014).
+    app.add_api_route("/sw.js", ui.service_worker, include_in_schema=False)
     app.mount("/static", StaticFiles(directory=ui.STATIC), name="static")
     return app

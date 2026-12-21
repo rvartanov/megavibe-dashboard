@@ -63,6 +63,13 @@ def index() -> FileResponse:
     return FileResponse(STATIC / "index.html", media_type="text/html")
 
 
+def service_worker() -> FileResponse:
+    """The push service worker; never cached, so a new version takes over at once."""
+    return FileResponse(
+        STATIC / "sw.js", media_type="text/javascript", headers={"Cache-Control": "no-cache"}
+    )
+
+
 DOMAIN = Domain(
     name="ui",
     label="domain.reception",

@@ -4,6 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MegaVibe Dashboard</title>
+<link rel="icon" href="/static/icons/icon.svg" type="image/svg+xml">
+<link rel="icon" href="/static/icons/favicon-32.png" sizes="32x32" type="image/png">
+<link rel="icon" href="/static/icons/favicon-16.png" sizes="16x16" type="image/png">
+<link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
+<link rel="manifest" href="/static/icons/manifest.webmanifest">
+<meta name="theme-color" content="#05070f">
 <link rel="stylesheet" href="/static/ds/css/tokens.css">
 <link rel="stylesheet" href="/static/ds/css/base.css">
 <link rel="stylesheet" href="/static/ds/css/semantic.css">
@@ -15,6 +21,7 @@
 <header class="ds-top">
   <a class="ds-brand" href="#/reception"><span class="mvd-brand-name">MVD</span></a>
   <span class="mvd-spacer"></span>
+  <a class="ds-btn mvd-account" href="#/push" data-i18n="push.title" hidden>Notifications</a>
   <a class="ds-btn mvd-account" href="#/passkeys" data-i18n="passkeys.title" hidden>Passkeys</a>
   <button class="ds-btn mvd-account" id="signout" type="button" data-i18n="signout" hidden>Sign out</button>
   <button class="ds-bell mvd-concierge-open" type="button" aria-controls="concierge" aria-expanded="false" data-i18n-aria-label="concierge.open" aria-label="Open the Concierge" data-icon="concierge-bell"></button>
