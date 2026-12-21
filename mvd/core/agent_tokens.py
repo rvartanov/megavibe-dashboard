@@ -39,6 +39,7 @@ import hashlib
 import hmac
 import json
 import secrets
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -171,6 +172,10 @@ def exchange(
         kid, key = signing
         return sign_jwt(key, kid, claims, typ="at+jwt")
 
+    # The token names one role (``sub``, ``mvd_role``), so that role alone must allow the
+    # audience: a connection's other roles (plan step 0c) do not lend it their rights here.
+    if who.assignment is not None and who.role is not None:
+        who = replace(who, roles=(who.role,))
     try:
         token = core.perform(who, USE_ACTION, issue, scope=scope, detail="agent-token")
     except (Forbidden, ApprovalRequired, ProposalFiled):

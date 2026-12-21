@@ -27,6 +27,14 @@ It then acts as you, for the ordered actions only:
 - no new agents, tokens, proposals or decisions;
 - only the role, assignment and grant routes (and the reads to find them): any other route with the header is refused, so none of your own shortcuts (your tokens, sessions, standing orders) are reachable.
 
+What it may change is what you could change yourself: the roles and rights of others,
+other agents you connected included (that is the point: "give MoMo the web editor role").
+Each such change is reported to you. An order rests on your current state: while you, the
+role or your right are switched off it does not work, and it works again when they are back,
+within its days. End the order to stop it for good. Someone with access to the server who
+renewed the agent's credential before you gave the order also holds that credential: give
+orders only to agents whose credential only you hold.
+
 Without an order, or for anything else, the header is refused with `403`
 (`detail.code = no_standing_order`). The MCP endpoint does not read the header: there the
 agent only acts as itself.

@@ -354,9 +354,15 @@ def api_routes(api: APIRouter, core: Core) -> None:
         # records one action), so the person connects with fewer roles.
         modes = [core.permissions.mode(who, manage, f"role:{r}") for r in also]
         if None in modes:
-            perform(core, who, manage, lambda: None, scope=f"role:{also[modes.index(None)]}")
+            refused = also[modes.index(None)]
+            core.audit.append(who.actor, manage, f"connect name={name} role={refused}", "denied")
+            raise HTTPException(
+                status.HTTP_403_FORBIDDEN,
+                {"code": "role_not_allowed", "message": "you may not give one of these roles"},
+            )
         if Mode.APPROVE in modes:
-            core.audit.append(who.actor, manage, f"connect name={name} via=oauth", "denied")
+            guarded = also[modes.index(Mode.APPROVE)]
+            core.audit.append(who.actor, manage, f"connect name={name} role={guarded}", "denied")
             raise HTTPException(
                 status.HTTP_403_FORBIDDEN,
                 {
@@ -369,12 +375,11 @@ def api_routes(api: APIRouter, core: Core) -> None:
             entity, assignment, _ = core.roles.connect(
                 role_id, name, by=who, days=body.days, via=None
             )
-            for extra in also:
-                core.roles.assign(extra, by=who, principal=entity)
+            extras = [core.roles.assign(r, by=who, principal=entity).id for r in also]
             redirect = core.oauth.approve(
                 request_id, entity=entity, assignment=assignment.id, days=body.days, by=who
             )
-            return entity, assignment.id, redirect
+            return entity, " ".join([assignment.id, *extras]), redirect
 
         try:
             _, _, redirect = perform(

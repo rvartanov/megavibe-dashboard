@@ -512,13 +512,13 @@ class Roles:
         """Whether ``by`` adds a role to an AI connection it made itself (plan step 0c):
         the same exception as connecting it (a person acting as themselves, giving an
         agent that already fills a role), so one connection can carry several roles.
-        Groups stay out."""
+        Under a standing order the person's connections count too (the order is for this);
+        the acting agent and what it made are refused before this. Groups stay out."""
         return (
             by.kind is Kind.PERSON
             and by.assignment is None
             and by.restriction is None
             and by.via is None
-            and by.standing is None
             and receiver.kind is Kind.AGENT
             and bool(self.live_roles_direct(receiver))
         )

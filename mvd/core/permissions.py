@@ -825,8 +825,12 @@ class Permissions:
                 live = live_assignment(conn, principal.assignment, principal.id)
                 if live is None:
                     return []
+                # Only the roles named when the principal signed in (``roles``), each still
+                # live: a caller can narrow a principal to its own role by leaving the rest out.
                 role_ids = [live[0]] + [
-                    r for a, r, _ in direct_roles(conn, principal.id) if a != principal.assignment
+                    r
+                    for a, r, name in direct_roles(conn, principal.id)
+                    if a != principal.assignment and name in principal.roles
                 ]
             acting: list[Grant | HolderGrant] = []
             for role_id in dict.fromkeys(role_ids):

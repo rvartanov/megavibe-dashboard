@@ -4,11 +4,13 @@ fills directly; their grants add up and each ends with its own assignment. Synth
 from __future__ import annotations
 
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 
-from mvd.app import build_core
+from mvd.app import build_core, create_app
 from mvd.core.context import Core
 from mvd.core.identity import Kind, Principal
 from mvd.core.proposals import CONCIERGE, is_concierge
@@ -117,3 +119,37 @@ def test_the_concierge_role_counts_as_a_second_role(core: Core) -> None:
     acting = core.identities.authenticate(token)
     assert acting is not None
     assert is_concierge(acting)
+
+
+def test_a_signed_agent_token_uses_its_own_role_only(core: Core) -> None:
+    person = _person(core)
+    watcher = _role(core, person, "watcher", "monitoring.status.read")
+    reader = _role(core, person, "reader", "core.role.read")
+    agent, _, token = core.roles.connect(watcher, "agent-a", by=person, days=30)
+    assert token is not None
+    core.roles.assign(reader, by=person, principal=agent)
+    acting = core.identities.authenticate(token)
+    assert acting is not None
+    narrowed = replace(acting, roles=(acting.role or "",))
+    assert core.permissions.mode(narrowed, "core.role.read") is None
+    assert core.permissions.mode(acting, "core.role.read") is not None
+
+
+def test_adding_a_role_to_your_connection_needs_a_fresh_browser_session(core: Core) -> None:
+    person = _person(core)
+    watcher = _role(core, person, "watcher", "monitoring.status.read")
+    reader = _role(core, person, "reader", "core.role.read")
+    agent, _, _ = core.roles.connect(watcher, "agent-a", by=person, days=30)
+    token = core.identities.issue_token(person.id, "test")[1]
+    client = TestClient(create_app(core), base_url=MVD)
+    path = f"/api/core/estate/roles/{reader}/assignments"
+    by_token = client.post(
+        path, json={"principal": agent.id}, headers={"Authorization": f"Bearer {token}"}
+    )
+    assert by_token.status_code == 403
+    origin = {"Origin": MVD}
+    assert (
+        client.post("/api/core/session", json={"token": token}, headers=origin).status_code == 200
+    )
+    in_browser = client.post(path, json={"principal": agent.id}, headers=origin)
+    assert in_browser.status_code == 201, in_browser.text
