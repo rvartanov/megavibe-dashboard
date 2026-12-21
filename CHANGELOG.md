@@ -2,6 +2,8 @@
 
 ## Unreleased / Niet uitgebracht
 
+- `mvd operator renew --role ROLE --agent NAME --token-file PATH [--days N] [--grace-hours H]`: the maintainer renews an agent's token on the machine (issue #101); the old token ends after the grace period, audited like `connect`.
+- `mvd operator renew --role ROL --agent NAAM --token-file PAD [--days N] [--grace-hours U]`: de beheerder vernieuwt het token van een agent op de machine (issue #101); het oude token stopt na de overgangstijd, gelogd zoals `connect`.
 - Concierge: a role granted `concierge.case.watch` by name is woken on every new, renewed or cleared case, next to the Concierge, so an operations agent hears about monitoring incidents directly (issue #100). A cleared case (a recovered incident) now also wakes.
 - Concierge: een rol met de grant `concierge.case.watch` (bij naam) wordt gewekt bij elke nieuwe, vernieuwde of afgehandelde zaak, naast de Concierge, zodat een beheeragent storingen direct hoort (issue #100). Een afgehandelde zaak (een hersteld incident) wekt nu ook.
 - Core: an agent renews its own token in its last 30 days with `POST /api/core/token/rotate` (issue #101): a new token with the same reach and lifetime, shown once; the old one works 60 more minutes and is renewed only once. `GET /api/core/token` shows the expiry and from when renewal works. Audited as `core.token.rotate` (identity migration 4).

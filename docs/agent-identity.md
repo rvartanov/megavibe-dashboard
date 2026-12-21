@@ -140,7 +140,11 @@ mvd operator connect --data DIR --admin NAME --role agent-role --agent agent-a \
   register one without. An existing service with the same addresses is left as it is.
 - `role`: `--grant ACTION[@SCOPE]`, repeatable; only missing grants are added.
 - `connect`: a new agent that fills the role, with one token (`--days`, default 90). An
-  existing name is refused: a second token for an agent is a separate step.
+  existing name is refused: a second token for an agent is `renew`.
+- `renew --role ROLE --agent NAME --token-file PATH`: a new token for an agent that fills
+  the role. Its current token is renewed with the same reach and keeps working for
+  `--grace-hours` (default 24, 0 stops it now); when it has no valid token left, a fresh one
+  is made on the same assignment.
 
 Move the files into the vault or a systemd credential and delete them.
 

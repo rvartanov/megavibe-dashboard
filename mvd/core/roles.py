@@ -437,6 +437,35 @@ class Roles:
             live = [_assignment(r) for r in rows if live_assignment(conn, str(r[0]), principal.id)]
         return [(a, r) for a in live if (r := self.role(a.role)) is not None]
 
+    def live_assignment_of(self, role_id: str, principal: Principal) -> Assignment | None:
+        """The direct assignment (not through a group) that gives ``principal`` the role
+        right now, if any: not ended, not past its end, the role active."""
+        return next(
+            (
+                a
+                for a, r in self.live_roles(principal)
+                if r.id == role_id and a.principal == principal.id
+            ),
+            None,
+        )
+
+    def check_credential(self, role_id: str, *, by: Principal) -> None:
+        """Raise unless ``by`` may give out a credential for the role: the same rule as
+        :meth:`connect` (an active role; a person acting as themselves who holds every
+        grant of the role and does not fill it). Renewing a connection's token gives out
+        the role's reach again, so it needs no less."""
+        role = self.role(role_id)
+        if role is None:
+            raise RoleError("unknown role")
+        if not role.active:
+            raise RoleError("the role is disabled")
+        self._check_authority(by)
+        if by.kind is not Kind.PERSON:
+            raise RoleError("only a person gives out a role's credential")
+        if self._permissions.part_of(by, role.holder):
+            raise RoleError("nobody hands out a role they fill")
+        self._check_holder(by, role.holder)
+
     # -- checks -----------------------------------------------------------
 
     def _check_authority(self, by: Principal) -> None:
