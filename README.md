@@ -29,7 +29,7 @@ through the migration gate in ADR 0001.
 
 - Decision record: [ADR 0001](docs/adr/0001-mvd-monorepo.md)
 - Working rules: [AGENTS.md](AGENTS.md)
-- Domains: [monitoring](docs/domains/monitoring.md), [system](docs/domains/system.md)
+- Domains: [monitoring](docs/domains/monitoring.md), [system](docs/domains/system.md), [docs](docs/domains/docs.md)
 - Domains: [docs/domains](docs/domains/)
 - Earlier LED design (history): [docs/history/led](docs/history/led/README.md)
 
