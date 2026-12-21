@@ -518,10 +518,14 @@ function bind(ctx, page) {
 
 async function draw(ctx, page, first) {
   const t = ctx.t;
-  let report;
+  const { view } = page.route;
+  // A problem page reads its own incident, which stays readable after its system left the
+  // registry: it does not wait on the current status.
+  let report = view === "problem" ? { configured: true, tree: [true] } : null;
   try {
     // Cases come fresh with every draw, so "who is on it" follows the Concierge.
-    [report, page.cases] = await Promise.all([ctx.json("/api/monitoring/status"), loadCases(ctx, page.canCases)]);
+    const status = report ? Promise.resolve(report) : ctx.json("/api/monitoring/status");
+    [report, page.cases] = await Promise.all([status, loadCases(ctx, page.canCases)]);
   } catch (error) {
     if (error.signin) throw error;
     const key = error.status === 503 ? "monitoring.registry_invalid" : "error.load";
@@ -530,7 +534,6 @@ async function draw(ctx, page, first) {
   }
   if (!onPage(page.shown)) return;
   const focus = focusKey(ctx.main);
-  const { view } = page.route;
   let body;
   if (!report.configured || !report.tree.length) {
     body = `<h1>${esc(t("domain.monitoring"))}</h1><p>${esc(t("monitoring.empty"))}</p>`;
