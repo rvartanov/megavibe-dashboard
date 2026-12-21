@@ -130,3 +130,40 @@ def test_a_long_host_name_still_opens_its_case(world: tuple[Core, TestClient]) -
     seen(core, timedelta(minutes=1), [{"host": host, "not_after": NOW.isoformat()}])
     watch(core, NOW)
     assert ("system.certificate", f"host:{host}@server-a") in open_cases(core)
+
+
+def test_an_agent_token_close_to_its_end_opens_a_case_until_renewed(
+    world: tuple[Core, TestClient],
+) -> None:
+    core, _ = world
+    seen(core, timedelta(minutes=1))
+    agent = core.identities.add("agent-a", Kind.AGENT)
+    core.identities.issue_token(agent.id, "t", 5)
+    real_now = datetime.now(UTC)
+    watch(core, now=real_now)
+    assert ("core.token", "agent:agent-a") in open_cases(core)
+    # A token valid for longer (as after a renewal) clears the case.
+    core.identities.issue_token(agent.id, "t2", 60)
+    watch(core, now=real_now)
+    assert ("core.token", "agent:agent-a") not in open_cases(core)
+
+
+def test_a_token_case_closes_when_the_agent_is_blocked_or_its_token_revoked(
+    world: tuple[Core, TestClient],
+) -> None:
+    core, _ = world
+    seen(core, timedelta(minutes=1))
+    real_now = datetime.now(UTC)
+    blocked = core.identities.add("agent-a", Kind.AGENT)
+    core.identities.issue_token(blocked.id, "t", 5)
+    revoked = core.identities.add("agent-b", Kind.AGENT)
+    token_id, _ = core.identities.issue_token(revoked.id, "t", 5)
+    watch(core, now=real_now)
+    assert {("core.token", "agent:agent-a"), ("core.token", "agent:agent-b")} <= set(
+        open_cases(core)
+    )
+    core.identities.set_active(blocked.id, False)
+    core.identities.revoke_token(token_id)
+    watch(core, now=real_now)
+    assert ("core.token", "agent:agent-a") not in open_cases(core)
+    assert ("core.token", "agent:agent-b") not in open_cases(core)

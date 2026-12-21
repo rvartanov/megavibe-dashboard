@@ -2,6 +2,8 @@
 
 ## Unreleased / Niet uitgebracht
 
+- `mvd system watch` also opens a Concierge case `core.token` a week before an active agent's last token runs out, and closes it when a token valid for longer is seen (issue #101). The docs show a daily timer that renews a token file.
+- `mvd system watch` opent ook een Concierge-zaak `core.token` een week voordat het laatste token van een actieve agent verloopt, en sluit die zodra er een token is dat langer geldig is (issue #101). De docs tonen een dagelijkse timer die een tokenbestand vernieuwt.
 - `mvd operator renew --role ROLE --agent NAME --token-file PATH [--days N] [--grace-hours H]`: the maintainer renews an agent's token on the machine (issue #101); the old token ends after the grace period, audited like `connect`.
 - `mvd operator renew --role ROL --agent NAAM --token-file PAD [--days N] [--grace-hours U]`: de beheerder vernieuwt het token van een agent op de machine (issue #101); het oude token stopt na de overgangstijd, gelogd zoals `connect`.
 - Concierge: a role granted `concierge.case.watch` by name is woken on every new, renewed or cleared case, next to the Concierge, so an operations agent hears about monitoring incidents directly (issue #100). A cleared case (a recovered incident) now also wakes.

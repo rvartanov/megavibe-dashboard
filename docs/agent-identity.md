@@ -166,6 +166,34 @@ an ended assignment renews nothing. Every renewal is audited (`core.token.rotate
 the token itself. Only the token of a role connection (bound to an assignment) is renewed;
 other tokens, such as ones carried over from an earlier service, are not.
 
+### Renewing from a timer
+
+On the machine that keeps the agent's token in a file, a daily timer can renew it; it does
+nothing until the last 30 days, and writes the new token atomically:
+
+```bash
+#!/bin/sh
+# renew-mvd-token FILE: renew the token in FILE when MVD allows it (last 30 days).
+set -eu
+file=$1
+command -v curl >/dev/null && command -v jq >/dev/null || { echo "needs curl and jq" >&2; exit 1; }
+new=$(curl -fsS -X POST -H "Authorization: Bearer $(cat "$file")" \
+  https://mvd.example.test/api/core/token/rotate 2>/dev/null) || exit 0  # 409: not yet
+token=$(printf '%s' "$new" | jq -er .token)  # fails on a missing or empty token
+[ -n "$token" ] || exit 1
+umask 077
+printf '%s\n' "$token" > "$file.new"
+mv "$file.new" "$file"
+```
+
+The old token keeps working for an hour after a renewal, so a failed write can be fixed in
+that hour with `mvd operator renew` on the MVD machine.
+
+If renewal stops working, `mvd system watch` opens a Concierge case `core.token` for the
+agent a week before its last token runs out (and closes it once a token valid for longer is
+seen), so nobody has to look at expiry dates. Block an agent you no longer use, or its old
+tokens keep that case open.
+
 ## Revoking
 
 Ending the assignment, disabling the role, the entity, the service or the audience role, or
