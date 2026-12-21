@@ -343,6 +343,7 @@ INCIDENT = "monitoring.incident"
 APPLY = "system.apply"
 SILENT = "system.silent"
 CERTIFICATE = "system.certificate"
+TOKEN = "core.token"  # noqa: S105 (a case kind, not a secret)
 
 
 def listen(cases: Cases, subscribe: Any) -> None:
@@ -428,6 +429,23 @@ def listen(cases: Cases, subscribe: Any) -> None:
                 CERTIFICATE, f"host:{host}@{machine}", key="case.signal.certificate_renewed"
             )
 
+    def token_ending(event: Event) -> None:
+        agent = event.data.get("agent")
+        if isinstance(agent, str):
+            cases.signal(
+                TOKEN,
+                f"agent:{agent}",
+                key="case.signal.token_ending",
+                data={k: event.data.get(k) for k in ("ends_at", "days")},
+            )
+
+    def token_renewed(event: Event) -> None:
+        agent = event.data.get("agent")
+        if isinstance(agent, str):
+            cases.clear(TOKEN, f"agent:{agent}", key="case.signal.token_renewed")
+
+    subscribe("core.token.ending", token_ending)
+    subscribe("core.token.renewed", token_renewed)
     subscribe("system.machine.silent", machine_silent)
     subscribe("system.machine.back", machine_back)
     subscribe("system.certificate.expiring", certificate_expiring)
