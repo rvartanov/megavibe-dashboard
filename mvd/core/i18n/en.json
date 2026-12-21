@@ -43,6 +43,7 @@
   "action.concierge.case.close": "Close a case with a note",
   "action.concierge.case.note": "Add a note to a case",
   "action.concierge.case.read": "Read the cases the Concierge watches",
+  "action.concierge.case.watch": "Be woken on new and cleared Concierge cases",
   "action.concierge.chat.ask": "Ask the Concierge",
   "action.concierge.thread.read": "Read every thread with the Concierge (the Concierge role)",
   "action.concierge.thread.reply": "Reply as the Concierge",
