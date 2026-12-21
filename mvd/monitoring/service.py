@@ -505,12 +505,14 @@ class Service:
             row["type"] = check.type if check else None
             row["target"] = target_of(check) if check else None
             # What was wrong: for an ended incident the last bad reading, not today's.
-            kept = self.ledger.bad_text(incident.id) if incident.closed_at else None
+            # What went wrong, kept on the incident: a first good reading while the incident
+            # is still open (or pruning after it ended) never replaces it.
+            kept = self.ledger.bad_text(incident.id)
             latest = (
-                self.ledger.latest(incident.check_id)
-                if incident.closed_at is None
-                else None
+                None
                 if kept
+                else self.ledger.latest(incident.check_id)
+                if incident.closed_at is None
                 else self.ledger.last_bad_until(incident.check_id, incident.closed_at)
             )
             if kept is not None:

@@ -1118,6 +1118,12 @@ def test_an_ended_incident_keeps_what_was_wrong(world: tuple[World, Core, TestCl
     w.http = Status.FAILED
     run_twice(w, client, operator)
     w.http = Status.HEALTHY
+    w.now += timedelta(seconds=60)
+    assert client.post("/api/monitoring/checks/run", headers=operator).status_code == 200
+    still = client.get("/api/monitoring/incidents", headers=operator).json()
+    for row in (r for r in still if r["check"] == "web-app.http"):
+        # One good reading does not close it yet, and does not hide what went wrong.
+        assert row["summary"]["en"] == "Answer is failed"
     for _ in range(3):
         w.now += timedelta(seconds=60)
         assert client.post("/api/monitoring/checks/run", headers=operator).status_code == 200
