@@ -66,7 +66,13 @@ def plain_error(exc: BaseException) -> tuple[str, str]:
     if isinstance(exc, TimeoutError):
         return "No answer in time.", "Geen antwoord op tijd."
     if isinstance(exc, socket.gaierror):
-        return "This name does not exist.", "Deze naam bestaat niet."
+        missing = {socket.EAI_NONAME, getattr(socket, "EAI_NODATA", socket.EAI_NONAME)}
+        if exc.errno in missing:
+            return "This name does not exist.", "Deze naam bestaat niet."
+        return (
+            "The name could not be looked up right now.",
+            "De naam kon nu niet worden opgezocht.",
+        )
     if isinstance(exc, NotPublic):
         return "The name points to a private address.", "De naam wijst naar een intern adres."
     if isinstance(exc, ConnectionRefusedError):

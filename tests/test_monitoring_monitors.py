@@ -613,3 +613,15 @@ def test_domain_run_keeps_a_large_status_list_within_the_limits() -> None:
         obs = domain.run(check("domain", name="big.test", rdap_base=url), T0)
         assert obs.status is Status.HEALTHY
         assert len(str(obs.facts["rdap_status"])) <= 500
+
+
+def test_plain_error_tells_a_missing_name_from_a_lookup_hiccup() -> None:
+    from mvd.monitoring.monitors.common import plain_error
+
+    missing = socket.gaierror(socket.EAI_NONAME, "Name or service not known")
+    hiccup = socket.gaierror(socket.EAI_AGAIN, "Temporary failure in name resolution")
+    assert plain_error(missing)[0] == "This name does not exist."
+    assert plain_error(hiccup) == (
+        "The name could not be looked up right now.",
+        "De naam kon nu niet worden opgezocht.",
+    )
