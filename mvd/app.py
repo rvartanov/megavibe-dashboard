@@ -107,13 +107,15 @@ def build_core(
     data_dir: Path,
     domains: Sequence[Domain] = DOMAINS,
     origins: Sequence[str] = (),
+    consent_origin: str | None = None,
     monitoring_registry: Path | None = None,
     system_settings: system.Settings | None = None,
     oauth_fetch: oauth.Fetcher = oauth.fetch_metadata,
     mail_sender: mail.Sender | Literal["environment"] | None = "environment",
 ) -> Core:
     """Open the store and wire the core. ``origins`` are the public https origins that
-    passkeys work on; none means passkeys are off and tokens still work.
+    passkeys work on; none means passkeys are off and tokens still work. ``consent_origin``,
+    one of them, is where a person decides on an OAuth request that came in on another.
     ``monitoring_registry`` is the monitoring registry file (default: the environment);
     ``system_settings`` say where Caddy and Tailscale are (default: the environment);
     ``mail_sender`` sends MVD's own mail (default: ``MVD_MAIL_*`` in the environment, none
@@ -123,7 +125,7 @@ def build_core(
         domains = [monitoring.domain(settings) if d.name == "monitoring" else d for d in domains]
     if system_settings is not None:
         domains = [system.domain(system_settings) if d.name == "system" else d for d in domains]
-    allowed = Origins(origins)
+    allowed = Origins(origins, consent_origin)
     if mail_sender == "environment":
         mail_settings = mail.MailSettings.from_environment()
         mail_sender = mail.smtp_sender(mail_settings) if mail_settings else None

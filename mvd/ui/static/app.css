@@ -142,3 +142,11 @@
 .mvd-latest th{color:var(--secondary);font-weight:600}
 .mvd-latest td:first-child{white-space:nowrap}
 @media (max-width:600px){.mvd-days{gap:1px}}
+
+/* Separate rights on the OAuth consent page: one foldable group per domain. */
+.mvd-rights summary {
+  min-height: var(--control);
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+}

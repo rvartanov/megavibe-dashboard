@@ -1267,6 +1267,26 @@ def router(core: Core) -> APIRouter:
         )
         return {"revoked": removed}
 
+    @api.get("/actions")
+    def actions(who: CallerDep) -> list[dict[str, Any]]:
+        """Every registered action with its risk and label, for picking separate rights;
+        ``held`` says whether the caller may hand it on unscoped, the way the picker gives it
+        (own grants only: rights through a group, a role or a scope are not handed on)."""
+
+        def run() -> list[dict[str, Any]]:
+            return [
+                {
+                    "name": a.name,
+                    "domain": a.domain,
+                    "risk": a.risk.value,
+                    "label": a.label,
+                    "held": core.permissions.holds(who, a.name, None),
+                }
+                for a in sorted(core.actions, key=lambda a: a.name)
+            ]
+
+        return perform(core, who, "core.role.read", run)
+
     @api.get("/roles")
     def roles(who: CallerDep) -> list[dict[str, Any]]:
         found = perform(core, who, "core.principal.read", core.permissions.roles)
