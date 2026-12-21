@@ -11,11 +11,28 @@ other way in is closed here, whatever the proxy in front passes on:
 - MCP with the secret in the URL,
 - a bearer token on ``/api/*`` (a leaked agent token reaches MCP only).
 
-Private entrances are not limited by this."""
+Private entrances are not limited by this. What makes a request public is the listener
+it came in on (``mvd serve --public-listen``): a public listener applies these rules to every
+request whatever its ``Host``, so a caller cannot pick a private host to get around them."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, MutableMapping
+from typing import Any
+
+# The key in the ASGI scope that marks a request as one through a public entrance.
+SCOPE_KEY = "mvd.public"
+
+
+def mark(scope: MutableMapping[str, Any], public: bool) -> None:
+    scope[SCOPE_KEY] = public
+
+
+def on_public(scope: Mapping[str, Any]) -> bool:
+    """Whether the request came in through a public entrance (set by the app's middleware:
+    always on the public listener, and on the private one for a public entrance's host)."""
+    return bool(scope.get(SCOPE_KEY, False))
+
 
 # Sign-in ways that are closed on a public entrance: (method, exact path).
 CLOSED: frozenset[tuple[str, str]] = frozenset(

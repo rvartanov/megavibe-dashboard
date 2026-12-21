@@ -226,23 +226,12 @@ class Origins:
     def all(self) -> tuple[str, ...]:
         return tuple(self._rps)
 
-    def public_request(self, host: str | None) -> bool:
-        """Whether a request sent to ``host`` (its ``Host`` header) follows the rules of a
-        public entrance (ADR 0013 A.3). Fail closed: once any entrance is public, only a
-        private entrance's own host or a loopback address (the server itself) counts as
-        private; an unknown host is public."""
-        if not any(rp.public for rp in self._rps.values()):
-            return False
+    def public_host(self, host: str | None) -> bool:
+        """Whether ``host`` (a ``Host`` header) names a public entrance. Only a hint on the
+        private listener: what makes a request public is the listener it came in on
+        (``mvd serve --public-listen``), never a header the caller chooses."""
         wanted = (host or "").strip().lower()
-        if any(not rp.public and urlsplit(rp.origin).netloc == wanted for rp in self._rps.values()):
-            return False
-        name = urlsplit("//" + wanted).hostname or ""
-        if name == "localhost":
-            return False
-        try:
-            return not ipaddress.ip_address(name).is_loopback
-        except ValueError:
-            return True
+        return any(rp.public and urlsplit(rp.origin).netloc == wanted for rp in self._rps.values())
 
 
 class PasskeyError(Exception):

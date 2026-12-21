@@ -97,6 +97,11 @@ def build_parser(lang: str) -> argparse.ArgumentParser:
         help=t("cli.help.public_origin"),
     )
     serve.add_argument(
+        "--public-listen",
+        metavar="HOST:PORT",
+        help=t("cli.help.public_listen"),
+    )
+    serve.add_argument(
         "--trusted-proxy",
         action="append",
         default=[],
@@ -778,6 +783,14 @@ def _serve(args: argparse.Namespace, lang: str) -> int:
                 file=sys.stderr,
             )
             return EXIT_UNREADABLE
+    public_listen = None
+    if args.public_origin or args.public_listen:
+        # A public entrance has its own listener: what makes a request public is the port it
+        # came in on, never a Host header the caller chooses (ADR 0013 A).
+        public_listen = _host_port(args.public_listen or "")
+        if public_listen is None or not args.public_origin:
+            print(i18n.translate("cli.serve.bad_public_listen", lang), file=sys.stderr)
+            return EXIT_UNREADABLE
     try:
         check_monitoring_environment()
     except MONITORING_ERRORS as exc:
@@ -805,6 +818,8 @@ def _serve(args: argparse.Namespace, lang: str) -> int:
     runtime = None
     compat: Any = None
     compat_thread: Any = None
+    public_server: Any = None
+    public_thread: Any = None
     try:
         # The server must come up even when Caddy does not: sign-in may sit behind it.
         try:
@@ -830,6 +845,17 @@ def _serve(args: argparse.Namespace, lang: str) -> int:
                     file=sys.stderr,
                 )
                 return EXIT_UNREADABLE
+        if public_listen is not None:
+            try:
+                public_server, public_thread = _start_listener(
+                    create_app(core, public_listener=True),
+                    public_listen,
+                    trusted,
+                    "public-entrance",
+                )
+            except OSError:
+                print(i18n.translate("cli.serve.public_listen_down", lang), file=sys.stderr)
+                return EXIT_UNREADABLE
         uvicorn.run(
             create_app(core),
             host=args.host,
@@ -841,6 +867,10 @@ def _serve(args: argparse.Namespace, lang: str) -> int:
             log_config=mcp_log_config(),
         )
     finally:
+        if public_server is not None:
+            public_server.should_exit = True
+            if public_thread is not None:
+                public_thread.join(timeout=10)
         if compat is not None:
             compat.should_exit = True
             if compat_thread is not None:
@@ -849,6 +879,51 @@ def _serve(args: argparse.Namespace, lang: str) -> int:
             runtime.stop()
         core.store.close()
     return EXIT_OK
+
+
+def _host_port(value: str) -> tuple[str, int] | None:
+    """``HOST:PORT`` (IPv6 in brackets) or None."""
+    host, sep, port = value.rpartition(":")
+    host = host.strip("[]")
+    if not sep or not host or not port.isdigit() or not 0 < int(port) < 65536:
+        return None
+    return host, int(port)
+
+
+def _start_listener(app: Any, listen: tuple[str, int], trusted: str, name: str) -> tuple[Any, Any]:
+    """Serve ``app`` on a second address in a thread (the public entrance's listener); the
+    main server keeps the signals and stops it on the way out."""
+    import threading
+
+    import uvicorn
+
+    from mvd.core.mcp import log_config as mcp_log_config
+
+    server = uvicorn.Server(
+        uvicorn.Config(
+            app,
+            host=listen[0],
+            port=listen[1],
+            proxy_headers=bool(trusted),
+            forwarded_allow_ips=trusted or None,
+            log_config=mcp_log_config(),
+        )
+    )
+
+    def run() -> None:
+        with contextlib.suppress(SystemExit):
+            server.run()
+
+    thread = threading.Thread(target=run, name=name, daemon=True)
+    thread.start()
+    deadline = time.monotonic() + COMPAT_START_SECONDS
+    while not server.started and thread.is_alive() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    if not server.started:
+        server.should_exit = True
+        thread.join(timeout=5)
+        raise OSError(f"the {name} listener did not start")
+    return server, thread
 
 
 def _start_vault_compat(core: Any, listen: str, port: int, gateway: Any = None) -> tuple[Any, Any]:

@@ -758,8 +758,7 @@ def router(core: Core) -> APIRouter:
 
     def entrance(request: Request) -> str:
         """Which kind of entrance the request came in on, for the audit (ADR 0013 A.4)."""
-        public_one = core.origins.public_request(request.headers.get("host"))
-        return " entrance=public" if public_one else ""
+        return " entrance=public" if public.on_public(request.scope) else ""
 
     def notice(
         background: BackgroundTasks | None, request: Request, who: Principal, key: str
@@ -816,7 +815,7 @@ def router(core: Core) -> APIRouter:
     @api.get("/session/methods")
     def session_methods(request: Request) -> dict[str, bool]:
         """The ways to sign in at this address (ADR 0013 A.3)."""
-        return public.methods(core.origins.public_request(request.headers.get("host")))
+        return public.methods(public.on_public(request.scope))
 
     @api.post("/session")
     def start_session(body: SignIn, request: Request, response: Response) -> dict[str, Any]:

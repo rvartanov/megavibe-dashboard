@@ -65,6 +65,7 @@ and mark it public:
 mvd serve --origin https://mvd.example.test \
   --origin https://connect.mvd.example.test=mvd.example.test \
   --public-origin https://connect.mvd.example.test \
+  --public-listen 127.0.0.1:8791 \
   --consent-origin https://connect.mvd.example.test
 ```
 
@@ -80,10 +81,10 @@ mvd serve --origin https://mvd.example.test \
 - Every successful sign-in through a public entrance mails the person (time and address), and
   so does every lockout after five wrong tries. The audit marks public sign-ins with
   `entrance=public`.
-- MVD decides by the `Host` header and fails closed: once a public entrance is configured,
-  only the host of a private `--origin` and the server's own loopback address count as
-  private; every other host follows the public rules. Let the public proxy pass the public
-  host as `Host`.
+- The public entrance has its own listener (`--public-listen`), and only the public proxy
+  points at it. Every request on that listener follows the public rules, whatever its `Host`,
+  so a caller cannot name a private host to get around them. The private listener applies the
+  same rules to the public host, in case a proxy sends it there.
 - At least one address stays private: that is where recovery, links and tokens work.
 - Opening a public entrance (DNS, proxy, flag) is an operator step with the maintainer's yes.
 

@@ -1111,11 +1111,6 @@ def test_a_public_origin_must_be_configured_and_not_the_only_one() -> None:
     with pytest.raises(OriginError):
         Origins([CONNECT], public=[CONNECT])
     origins = Origins([MVD, CONNECT], public=[CONNECT])
-    assert origins.public_request("connect.mvd.example.test")
-    assert not origins.public_request("mvd.example.test")
-    # Fail closed: an unknown host follows the public rules; the server itself does not.
-    assert origins.public_request("elsewhere.example.test")
-    assert origins.public_request(None)
-    for local in ("127.0.0.1:8790", "localhost", "[::1]:8790"):
-        assert not origins.public_request(local), local
-    assert not Origins([MVD]).public_request("elsewhere.example.test")
+    assert origins.public_host("connect.mvd.example.test")
+    assert not origins.public_host("mvd.example.test")
+    assert not origins.public_host(None)

@@ -48,7 +48,9 @@ def core(tmp_path: Path, outbox: Outbox) -> Iterator[Core]:
 
 
 def browser(core: Core, base: str) -> TestClient:
-    return TestClient(create_app(core), base_url=base)
+    """A browser on ``base``: the public entrance's own listener for CONNECT, else the
+    private one."""
+    return TestClient(create_app(core, public_listener=base == CONNECT), base_url=base)
 
 
 def ready(core: Core, outbox: Outbox, name: str = "person-a") -> tuple[Principal, Phone, str]:
@@ -110,15 +112,23 @@ def test_bearer_tokens_reach_mcp_only(core: Core, outbox: Outbox) -> None:
     outside = browser(core, CONNECT)
     assert outside.get("/api/core/me", headers=auth).status_code == 403
     assert outside.get("/mcp/u/some-secret").status_code == 403
-    with TestClient(create_app(core), base_url=CONNECT) as mcp:
+    with TestClient(create_app(core, public_listener=True), base_url=CONNECT) as mcp:
         assert mcp.post("/mcp", headers=auth, json={}).status_code != 403
     inside = browser(core, MVD)
     assert inside.get("/api/core/me", headers=auth).status_code == 200
-    # Fail closed: an address MVD does not know follows the public rules.
-    unknown = browser(core, "https://other.example.test")
-    assert unknown.get("/api/core/me", headers=auth).status_code == 403
-    local = browser(core, "http://127.0.0.1:8790")
-    assert local.get("/api/core/me", headers=auth).status_code == 200
+    # The private listener also applies the rules to a public entrance's host.
+    misrouted = TestClient(create_app(core), base_url=CONNECT)
+    assert misrouted.get("/api/core/me", headers=auth).status_code == 403
+
+
+def test_a_caller_cannot_pick_a_private_host_on_the_public_listener(core: Core) -> None:
+    agent = core.identities.add("agent-a", Kind.AGENT)
+    _, token = core.identities.issue_token(agent.id, "test")
+    auth = {"Authorization": f"Bearer {token}"}
+    for base in (MVD, "http://localhost:8790", "http://127.0.0.1:8790", "https://x.example.test"):
+        spoofed = TestClient(create_app(core, public_listener=True), base_url=base)
+        assert spoofed.get("/api/core/me", headers=auth).status_code == 403, base
+        assert sign_in_token(spoofed, token, None).status_code == 403, base
 
 
 def test_a_public_sign_in_is_mailed_and_audited(core: Core, outbox: Outbox) -> None:
@@ -167,3 +177,13 @@ def test_a_lockout_is_mailed_once(core: Core, outbox: Outbox) -> None:
     locked = [m for m in outbox.sent if "paused" in m[1]]
     assert len(locked) == 1
     assert CONNECT in locked[0][2]
+
+
+def test_serve_needs_its_own_listener_for_a_public_entrance(tmp_path: Path) -> None:
+    from mvd import cli
+
+    base = ["serve", "--data", str(tmp_path / "d"), "--origin", MVD, "--origin", CONNECT]
+    assert cli.main([*base, "--public-origin", CONNECT], {}) == cli.EXIT_UNREADABLE
+    assert cli.main([*base, "--public-listen", "127.0.0.1:8791"], {}) == cli.EXIT_UNREADABLE
+    bad = [*base, "--public-origin", CONNECT, "--public-listen", "127.0.0.1:x"]
+    assert cli.main(bad, {}) == cli.EXIT_UNREADABLE
