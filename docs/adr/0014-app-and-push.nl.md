@@ -44,14 +44,14 @@ Twee manieren zijn afgewogen voor een iPhone:
    - een goedkeuring die op hem wacht (planstap 0a, ADR 0011; push naast de mail);
    - een zaak of monitoringprobleem dat hij volgt (ADR 0009), bij de hoogste ernst altijd.
    De tekst is kort: wie, wat, een link in MVD. Details pas na het inloggen.
-5. **Rechten en grenzen.** `core.push.send` is een geregistreerde actie, risico `low`, toe te
+5. **Rechten en grenzen.** `core.push.send` is een geregistreerde actie, risico `write`, toe te
    kennen aan een rol (het Concierge-sjabloon heeft hem); hij stuurt alleen naar mensen, nooit
-   naar agents, en alleen naar mensen die push aanzetten. Hoogstens 10 per afzender per persoon
-   per uur; daarna één bericht "er wacht meer" per uur. Elke verzending staat in de audit
+   naar agents. Hoogstens 10 per afzender per persoon per uur; daarna één bericht "er wacht
+   meer" per uur. Elke verzending staat in de audit
    (afzender, persoon, uitkomst; geen tekst).
 6. **Stille uren.** Per persoon, standaard 23:00 tot 08:00 in zijn tijdzone: een bericht wacht
-   tot het einde, tenzij de afzender het `urgent` markeert (recht `core.push.urgent`, risico
-   `medium`) of het de hoogste monitoringernst is.
+   tot het einde, tenzij de afzender het `urgent` markeert (eigen recht `core.push.urgent`, risico
+   `write`) of het de hoogste monitoringernst is.
 7. **Mail blijft de terugval.** Heeft een persoon geen apparaat, of faalde elk apparaat, dan
    gaat de ping per mail als hij een bevestigd adres heeft.
 

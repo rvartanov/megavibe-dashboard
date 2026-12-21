@@ -44,13 +44,12 @@ Two ways were weighed for an iPhone:
    - an approval waiting on them (plan step 0a, ADR 0011; push next to the mail);
    - a case or monitoring problem they watch (ADR 0009), at the highest severity always.
    The text is short: who, what, a link into MVD. Details are shown only after sign-in.
-5. **Rights and limits.** `core.push.send` is a registered action, risk `low`, granted to a
-   role (the Concierge template has it); it sends to people only, never to agents, and only to
-   people who turned push on. At most 10 per sender per person per hour; past that one
-   "more waiting" message per hour. Every send is audited (sender, person, outcome; no text).
+5. **Rights and limits.** `core.push.send` is a registered action, risk `write`, granted to a
+   role (the Concierge template has it); it sends to people only, never to agents. At most
+   10 per sender per person per hour; past that one "more waiting" message per hour. Every send is audited (sender, person, outcome; no text).
 6. **Quiet hours.** Per person, default 23:00 to 08:00 in their time zone: a message waits
-   until the end, unless the sender marks it `urgent` (right `core.push.urgent`, risk
-   `medium`) or it is the highest monitoring severity.
+   until the end, unless the sender marks it `urgent` (its own right `core.push.urgent`, risk
+   `write`) or it is the highest monitoring severity.
 7. **Mail stays the fallback.** When a person has no device, or every device failed, the
    ping goes by mail if they have a confirmed address.
 
