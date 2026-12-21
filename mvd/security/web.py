@@ -23,6 +23,7 @@ from pydantic import BaseModel, Field
 
 from mvd.core.context import Core
 from mvd.core.identity import Principal
+from mvd.core.mcp import RESERVED
 from mvd.core.paths import InsecurePathError
 from mvd.core.sessions import COOKIE
 from mvd.core.tools import Tool, ToolError
@@ -346,7 +347,8 @@ def tools(core: Core, settings: Settings | None = None) -> list[Tool]:
             action=actions.SECRET_READ,
             schema={
                 "type": "object",
-                "properties": ref,
+                # A read in mode approve is sent again with the approved request's id.
+                "properties": {**ref, "mvd_approval": dict(RESERVED["mvd_approval"])},
                 "required": ["folder", "name"],
                 "additionalProperties": False,
             },

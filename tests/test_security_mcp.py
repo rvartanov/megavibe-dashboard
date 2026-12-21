@@ -149,3 +149,27 @@ def test_a_free_write_saves_and_create_only_refuses_an_existing_item(
     assert again["isError"] is True
     entry = core.audit.entries()[-1]
     assert "s3" not in repr(entry)
+
+
+def test_a_read_in_approve_mode_runs_after_a_person_approved(
+    core: Core, client: TestClient
+) -> None:
+    grant = {"pattern": "security.secret.read", "scope": "vault:demo", "mode": Mode.APPROVE}
+    token = _agent(core, "reader", grant)
+    listed = _rpc(client, token, "tools/list")["tools"]
+    schema = next(t["inputSchema"] for t in listed if t["name"] == "vault_read")
+    assert "mvd_approval" in schema["properties"]
+    asked = _call(client, token, "vault_read", folder="demo", name="example-service")
+    assert asked["structuredContent"]["status"] == "approval_required"
+    assert "synthetic" not in repr(asked)
+    boss = core.identities.by_name("boss")
+    assert boss is not None
+    core.permissions.grant(
+        boss, by=boss, bootstrap=True, pattern="security.secret.read", scope="vault:demo"
+    )
+    approval = asked["structuredContent"]["approval"]
+    core.approvals.decide(approval, boss, approve=True)
+    done = _call(
+        client, token, "vault_read", folder="demo", name="example-service", mvd_approval=approval
+    )
+    assert done["structuredContent"]["value"] == "synthetic-value-1"
