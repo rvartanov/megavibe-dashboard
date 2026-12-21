@@ -75,7 +75,7 @@ def domain(settings: Settings | None = None) -> Domain:
         actions=ACTIONS,
         roles=ROLES,
         schemas=(SCHEMA,),
-        nav=(NavItem("/monitoring", "domain.monitoring", "activity", STATUS_READ),),
+        nav=(NavItem("/monitoring", "domain.monitoring", "activity", STATUS_READ, group="estate"),),
         router=router,
         health=health,
         tools=tools,

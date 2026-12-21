@@ -48,7 +48,7 @@ def domain(settings: Settings | None = None) -> Domain:
         icon="shield",
         actions=ACTIONS,
         roles=ROLES,
-        nav=(NavItem("/security", "domain.security", "shield", OVERVIEW_READ),),
+        nav=(NavItem("/security", "domain.security", "shield", OVERVIEW_READ, group="estate"),),
         router=router,
         tools=tools,
         health=health,

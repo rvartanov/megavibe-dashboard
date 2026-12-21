@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from mvd.app import DOMAINS, build_core, create_app
 from mvd.core.audit import Entry
 from mvd.core.context import Core
+from mvd.core.domain import NavItem
 from mvd.core.identity import Kind, Restriction
 
 
@@ -62,7 +63,21 @@ def test_the_menu_shows_only_what_the_caller_may_see(core: Core, client: TestCli
     viewer = _token(core, "viewer", {"role": "viewer"})
     names = [d["domain"] for d in client.get("/api/core/nav", headers=_auth(viewer)).json()]
     assert names[0] == "ui"
-    assert {"monitoring", "communication", "security"} <= set(names)
+    assert {"monitoring", "security"} <= set(names)
+    # Domains that have not moved in yet have no menu entry (ADR 0011).
+    assert not {"communication", "docs", "ai"} & set(names)
+    groups = {
+        i["path"]: i["group"]
+        for d in client.get("/api/core/nav", headers=_auth(viewer)).json()
+        for i in d["items"]
+    }
+    assert groups["/reception"] == "none"
+    assert groups["/monitoring"] == "estate"
+
+
+def test_a_menu_entry_names_a_known_group() -> None:
+    with pytest.raises(ValueError, match="menu group"):
+        NavItem("/x", "nav.x", "circle", "x.read", group="elsewhere")
 
 
 def test_a_refused_write_is_403_and_audited(core: Core, client: TestClient) -> None:

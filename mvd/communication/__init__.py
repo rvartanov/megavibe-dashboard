@@ -1,14 +1,14 @@
 """Communication: Conversations and tasks between people and agents, the secure inbox, file sharing
 and notifications.
 
-Not moved into MVD yet; this domain only claims its place in the menu. Its
+Not moved into MVD yet; this domain only holds its name and actions. Its
 code arrives, rewritten onto ``mvd.core``, in its own change.
 """
 
 from __future__ import annotations
 
 from mvd.core.actions import Action, Risk
-from mvd.core.domain import Domain, NavItem
+from mvd.core.domain import Domain
 
 ACTIONS = (Action("communication.overview.read", Risk.READ, "action.communication.overview.read"),)
 
@@ -17,13 +17,6 @@ DOMAIN = Domain(
     label="domain.communication",
     icon="bell",
     actions=ACTIONS,
-    nav=(
-        NavItem(
-            "/communication",
-            "domain.communication",
-            "bell",
-            "communication.overview.read",
-        ),
-    ),
+    # No menu entry until the domain is built (ADR 0011).
     order=20,
 )

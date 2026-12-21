@@ -671,7 +671,7 @@ def router(core: Core) -> APIRouter:
         menu = []
         for domain in core.domains:
             items = [
-                {"path": i.path, "label": i.label, "icon": i.icon}
+                {"path": i.path, "label": i.label, "icon": i.icon, "group": i.group}
                 for i in domain.nav
                 if i.visible(allowed)
             ]
@@ -1538,6 +1538,6 @@ DOMAIN = Domain(
     actions=ACTIONS,
     router=router,
     tools=tools,
-    nav=(NavItem("/roles", "domain.roles", "key-round", "core.role.read"),),
+    nav=(NavItem("/roles", "domain.roles", "key-round", "core.role.read", group="access"),),
     order=1000,
 )
