@@ -85,6 +85,11 @@ def build_parser(lang: str) -> argparse.ArgumentParser:
         help=t("cli.help.origin"),
     )
     serve.add_argument(
+        "--consent-origin",
+        metavar="URL",
+        help=t("cli.help.consent_origin"),
+    )
+    serve.add_argument(
         "--trusted-proxy",
         action="append",
         default=[],
@@ -782,6 +787,7 @@ def _serve(args: argparse.Namespace, lang: str) -> int:
         core = build_core(
             args.data,
             origins=args.origin,
+            consent_origin=args.consent_origin,
             monitoring_registry=args.monitoring_registry,
             system_settings=system,
         )

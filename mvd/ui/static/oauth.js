@@ -39,6 +39,21 @@ function signInAgain(ctx) {
   });
 }
 
+// Separate rights: every action, grouped per domain; one the person does not hold is shown
+// greyed with the reason, because nobody gives what they do not have.
+function rightsPicker(ctx, actions) {
+  const { t } = ctx;
+  const groups = new Map();
+  for (const a of actions) {
+    if (!groups.has(a.domain)) groups.set(a.domain, []);
+    groups.get(a.domain).push(a);
+  }
+  return [...groups].map(([domain, list]) => `<details class="mvd-rights"><summary>${esc(t(domain === "ui" ? "domain.reception" : `domain.${domain}`))}</summary>
+    ${list.map((a) => `<label class="ds-check"><input type="checkbox" name="action" value="${esc(a.name)}" ${a.held ? "" : "disabled"}>
+      <span>${esc(t(a.label))}${a.risk === "risky" ? ` <span class="ds-muted">(${esc(t("oauth.risky"))})</span>` : ""}${a.held ? "" : ` <span class="ds-muted">${esc(t("oauth.not_held"))}</span>`}</span></label>`).join("")}
+  </details>`).join("");
+}
+
 export async function showOAuth(ctx) {
   const { main, t } = ctx;
   const id = requestId();
@@ -48,9 +63,11 @@ export async function showOAuth(ctx) {
   }
   let request;
   let roles;
+  let actions;
   try {
     request = await ctx.json(`${API}/oauth/requests/${id}`);
     roles = (await ctx.json(`${API}/estate/roles`)).filter((r) => r.active);
+    actions = await ctx.json(`${API}/actions`);
   } catch (error) {
     if (error.signin) throw error;
     if (error.status === 403 && !error.detail?.code) return signInAgain(ctx);
@@ -69,10 +86,23 @@ export async function showOAuth(ctx) {
       <p class="ds-muted">${esc(t("oauth.goes_back_to", { host: request.redirect_host || t("oauth.this_computer") }))}</p>
     </section>
     <p id="oauth-status" role="status"></p>
-    ${roles.length ? `<form class="mvd-route-form">
+    <form class="mvd-route-form">
+      <fieldset class="ds-field"><legend class="ds-label">${esc(t("oauth.gets"))}</legend>
+      <label class="ds-check"><input type="radio" name="kind" value="role" ${roles.length ? "checked" : "disabled"}> ${esc(t("oauth.gets_role"))}</label>
+      <label class="ds-check"><input type="radio" name="kind" value="rights" ${roles.length ? "" : "checked"}> ${esc(t("oauth.gets_rights"))}</label></fieldset>
+      <div data-kind="role" ${roles.length ? "" : "hidden"}>
       <label class="ds-field"><span class="ds-label">${esc(t("oauth.role"))}</span>
-      <select class="ds-select" name="role" required>${roleOptions}</select>
-      <span class="ds-hint">${esc(t("oauth.role_hint"))}</span></label>
+      <select class="ds-select" name="role">${roleOptions}</select>
+      <span class="ds-hint">${esc(t("oauth.role_hint"))}</span></label></div>
+      <div data-kind="rights" ${roles.length ? "hidden" : ""}>
+      <p class="ds-hint">${esc(t("oauth.rights_hint"))}</p>
+      ${rightsPicker(ctx, actions)}
+      <label class="ds-field"><span class="ds-label">${esc(t("oauth.mode"))}</span>
+      <select class="ds-select" name="mode">
+        <option value="free">${esc(t("oauth.mode.free"))}</option>
+        <option value="report">${esc(t("oauth.mode.report"))}</option>
+        <option value="approve">${esc(t("oauth.mode.approve"))}</option>
+      </select><span class="ds-hint">${esc(t("oauth.mode_hint"))}</span></label></div>
       <label class="ds-field"><span class="ds-label">${esc(t("oauth.name"))}</span>
       <input class="ds-input" name="name" required maxlength="48" pattern="${NAME_PATTERN}" autocomplete="off" autocapitalize="none" spellcheck="false" value="${esc(suggestName(client.name))}">
       <span class="ds-hint">${esc(t("oauth.name_hint"))}</span></label>
@@ -82,9 +112,7 @@ export async function showOAuth(ctx) {
       <div class="mvd-form-actions">
         <button class="ds-btn ds-btn--primary" type="submit">${esc(t("oauth.allow"))}</button>
         <button class="ds-btn" type="button" data-deny>${esc(t("oauth.deny"))}</button>
-      </div></form>`
-    : `<p class="ds-callout ds-callout--info">${esc(t("oauth.no_roles"))}</p>
-      <div class="mvd-form-actions"><button class="ds-btn" type="button" data-deny>${esc(t("oauth.deny"))}</button></div>`}`;
+      </div></form>`;
 
   const say = (text) => { document.getElementById("oauth-status").textContent = text; };
   const decide = async (body) => {
@@ -99,10 +127,21 @@ export async function showOAuth(ctx) {
       say(errorText(ctx, error));
     }
   };
-  main.querySelector("form")?.addEventListener("submit", (event) => {
+  const form = main.querySelector("form");
+  for (const radio of form.querySelectorAll('input[name="kind"]')) {
+    radio.addEventListener("change", () => {
+      for (const part of form.querySelectorAll("[data-kind]")) part.hidden = part.dataset.kind !== radio.value;
+    });
+  }
+  form.addEventListener("submit", (event) => {
     event.preventDefault();
-    const data = new FormData(event.target);
-    decide({ approve: true, role: data.get("role"), name: data.get("name").trim(), days: Number(data.get("days")) });
+    const data = new FormData(form);
+    const base = { approve: true, name: data.get("name").trim(), days: Number(data.get("days")) };
+    if (data.get("kind") === "role") return decide({ ...base, role: data.get("role") });
+    const picked = data.getAll("action");
+    if (!picked.length) return say(t("oauth.rights_none"));
+    const mode = data.get("mode");
+    decide({ ...base, grants: picked.map((pattern) => ({ pattern, mode })) });
   });
   main.querySelector("button[data-deny]").addEventListener("click", () => decide({ approve: false }));
 }

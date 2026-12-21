@@ -152,7 +152,7 @@ def normalize_origin(value: str, schemes: tuple[str, ...] = ("https",)) -> str |
 class Origins:
     """The public https origins this server answers for. Empty means no passkeys."""
 
-    def __init__(self, origins: Iterable[str] = ()) -> None:
+    def __init__(self, origins: Iterable[str] = (), consent: str | None = None) -> None:
         self._rps: dict[str, RelyingParty] = {}
         for text in origins:
             origin = normalize_origin(text)
@@ -166,6 +166,18 @@ class Origins:
             else:
                 raise OriginError(text)
             self._rps[origin] = RelyingParty(origin, host)
+        self._consent: str | None = None
+        if consent is not None:
+            normal = normalize_origin(consent)
+            if normal is None or normal not in self._rps:
+                raise OriginError(consent)
+            self._consent = normal
+
+    @property
+    def consent(self) -> str | None:
+        """The origin where a person decides on an OAuth request, when it is not the
+        address the client used (a private address behind a public agent entrance)."""
+        return self._consent
 
     @property
     def enabled(self) -> bool:

@@ -575,3 +575,174 @@ def test_a_grant_is_bound_to_the_address_it_was_made_for(tmp_path: Path) -> None
             assert mcp_at(here, "mvd.example.test", got["access_token"]) == 200
     finally:
         built.store.close()
+
+
+# -- separate rights and a consent address (plan step 1b) -------------------------------
+
+
+def _pending(client: TestClient, admin_token: str) -> tuple[str, str]:
+    verifier, challenge = _pkce()
+    started = _authorize(client, code_challenge=challenge)
+    assert started.status_code == 303, started.text
+    _signed_in(client, admin_token)
+    return started.headers["location"].split("request=")[1], verifier
+
+
+def test_separate_rights_become_a_role_of_this_connection_alone(
+    core: Core, client: TestClient
+) -> None:
+    admin = _admin(core)
+    request_id, verifier = _pending(client, admin)
+    decided = client.post(
+        f"/api/core/oauth/requests/{request_id}/decision",
+        json={
+            "approve": True,
+            "name": "helper",
+            "days": 30,
+            "grants": [{"pattern": "monitoring.status.read"}],
+        },
+        headers=ORIGIN,
+    )
+    assert decided.status_code == 200, decided.text
+    code = _query(decided.json()["redirect"])["code"]
+    client.cookies.clear()
+    got = _exchange(client, code, verifier).json()
+    names = {t["name"] for t in _tools(client, got["access_token"]).json()["result"]["tools"]}
+    assert "monitoring_status" in names
+    assert "core_audit_read" not in names
+    role = core.roles.role_by_name("helper")
+    assert role is not None
+    entity = core.identities.by_name("helper")
+    assert entity is not None
+    assert [a.principal for a in core.roles.assignments(role.id)] == [entity.id]
+    entry = [e for e in core.audit.entries() if e.action == "core.role.manage"][-1]
+    assert "rights=monitoring.status.read@*:free" in entry.target
+
+
+def test_separate_rights_are_only_what_the_person_may_give(core: Core, client: TestClient) -> None:
+    admin = _admin(core)
+    request_id, _ = _pending(client, admin)
+    refused = client.post(
+        f"/api/core/oauth/requests/{request_id}/decision",
+        json={
+            "approve": True,
+            "name": "greedy",
+            "grants": [
+                {"pattern": "monitoring.status.read"},
+                {"pattern": "security.secret.read"},  # risky, not held by name
+            ],
+        },
+        headers=ORIGIN,
+    )
+    assert refused.status_code == 400, refused.text
+    # One transaction: no half-made role and no connection are left behind.
+    assert core.roles.role_by_name("greedy") is None
+    assert core.identities.by_name("greedy") is None
+
+
+def test_a_role_or_separate_rights_not_both(core: Core, client: TestClient) -> None:
+    admin = _admin(core)
+    _signed_in(client, admin)
+    role_id = _role(client)
+    request_id, _ = _pending(client, admin)
+    for body in (
+        {"approve": True, "name": "x", "role": role_id, "grants": [{"pattern": "a.b.c"}]},
+        {"approve": True, "name": "x"},
+    ):
+        answer = client.post(
+            f"/api/core/oauth/requests/{request_id}/decision", json=body, headers=ORIGIN
+        )
+        assert answer.status_code == 400, answer.text
+
+
+def test_separate_rights_need_the_right_to_give_rights(core: Core, client: TestClient) -> None:
+    who = core.identities.add("keeper", Kind.PERSON)
+    core.permissions.grant(who, by=who, bootstrap=True, role="admin")
+    core.permissions.grant(who, by=who, bootstrap=True, pattern="core.role.manage")
+    token = core.identities.issue_token(who.id, "test")[1]
+    request_id, _ = _pending(client, token)
+    refused = client.post(
+        f"/api/core/oauth/requests/{request_id}/decision",
+        json={"approve": True, "name": "x", "grants": [{"pattern": "monitoring.status.read"}]},
+        headers=ORIGIN,
+    )
+    assert refused.status_code == 403
+    assert core.roles.role_by_name("x") is None
+
+
+def test_the_action_list_says_what_the_caller_holds(core: Core, client: TestClient) -> None:
+    _signed_in(client, _admin(core))
+    listed = client.get("/api/core/actions")
+    assert listed.status_code == 200
+    by_name = {a["name"]: a for a in listed.json()}
+    assert by_name["security.secret.read"]["risk"] == "risky"
+    assert by_name["security.secret.read"]["held"] is False
+    assert by_name["monitoring.status.read"]["held"] is True
+
+
+def test_a_public_entrance_sends_the_person_to_the_consent_address(tmp_path: Path) -> None:
+    public = "https://agents.example.test"
+    built = build_core(
+        tmp_path / "two",
+        origins=[MVD, public],
+        consent_origin=MVD,
+        oauth_fetch=fake_fetch,
+    )
+    DOCUMENTS[DOC_URL] = {
+        "client_id": DOC_URL,
+        "client_name": "Example Client",
+        "redirect_uris": [CALLBACK],
+        "token_endpoint_auth_method": "none",
+    }
+    try:
+        with TestClient(create_app(built), base_url=public, follow_redirects=False) as outside:
+            verifier, challenge = _pkce()
+            started = outside.get(
+                "/oauth/authorize",
+                params={
+                    "response_type": "code",
+                    "client_id": DOC_URL,
+                    "redirect_uri": CALLBACK,
+                    "code_challenge": challenge,
+                    "code_challenge_method": "S256",
+                    "state": "xyz",
+                    "resource": f"{public}/mcp",
+                },
+            )
+            assert started.status_code == 303, started.text
+            location = started.headers["location"]
+            assert location.startswith(f"{MVD}/#/oauth?request=")
+            request_id = location.split("request=")[1]
+        with TestClient(create_app(built), base_url=MVD, follow_redirects=False) as inside:
+            _signed_in(inside, _admin(built))
+            decided = inside.post(
+                f"/api/core/oauth/requests/{request_id}/decision",
+                json={"approve": True, "name": "agent", "grants": [{"pattern": "monitoring.*"}]},
+                headers=ORIGIN,
+            )
+            assert decided.status_code == 200, decided.text
+            back = _query(decided.json()["redirect"])
+            assert back["iss"] == public  # the client's own issuer, not the consent address
+        with TestClient(create_app(built), base_url=public, follow_redirects=False) as outside:
+            answer = outside.post(
+                "/oauth/token",
+                data={
+                    "client_id": DOC_URL,
+                    "grant_type": "authorization_code",
+                    "code": back["code"],
+                    "code_verifier": verifier,
+                    "redirect_uri": CALLBACK,
+                    "resource": f"{public}/mcp",
+                },
+                headers=FORM,
+            )
+            assert answer.status_code == 200, answer.text
+    finally:
+        built.store.close()
+
+
+def test_the_consent_address_must_be_one_of_the_origins(tmp_path: Path) -> None:
+    from mvd.core.passkeys import OriginError
+
+    with pytest.raises(OriginError):
+        build_core(tmp_path / "bad", origins=[MVD], consent_origin="https://elsewhere.example.test")
