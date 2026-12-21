@@ -608,7 +608,11 @@ DOMAIN = Domain(
     icon="concierge-bell",
     actions=ACTIONS,
     roles=ROLES,
-    nav=(NavItem("/concierge", "domain.concierge", "concierge-bell", ASK, also=(CASE_READ,)),),
+    nav=(
+        NavItem(
+            "/concierge", "domain.concierge", "concierge-bell", ASK, also=(CASE_READ,), group="ai"
+        ),
+    ),
     schemas=(SCHEMA,),
     router=router,
     tools=tools,

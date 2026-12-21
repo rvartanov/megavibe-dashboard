@@ -2,6 +2,8 @@
 
 ## Unreleased / Niet uitgebracht
 
+- Menu groups (plan step 2): every menu entry names its group (`estate`, `ai`, `access` or `none`), returned as `group` by `GET /api/core/nav`; Communication, Documentation and AI have no menu entry until they are built.
+- Menugroepen (planstap 2): elk menu-item noemt zijn groep (`estate`, `ai`, `access` of `none`), als `group` in `GET /api/core/nav`; Communicatie, Documentatie en AI hebben geen menu-item tot ze gebouwd zijn.
 - Vault over MCP (plan step 7a): tools `vault_folders`, `vault_items`, `vault_search`, `vault_read` and `vault_write`, with the same actions, `vault:<folder>` scopes, modes and audit as the API; a value only with a grant that names the action and covers the folder.
 - Kluis via MCP (planstap 7a): tools `vault_folders`, `vault_items`, `vault_search`, `vault_read` en `vault_write`, met dezelfde acties, `vault:<map>`-scopes, modi en audit als de API; een waarde alleen met een recht dat de actie noemt en de map dekt.
 - Review follow-ups for standing orders and several roles: an order no longer changes or removes existing grants of a principal its agent made; the Approvals page keeps showing live orders (with End) when the role list cannot be read; the audit actor of a connection with many roles stays within the audit text limit (`... +N more`).

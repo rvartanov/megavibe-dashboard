@@ -44,17 +44,27 @@ class Health:
         return {"status": self.status.value, "reason": self.reason, "time": self.time}
 
 
+NAV_GROUPS = ("estate", "ai", "access", "none")
+
+
 @dataclass(frozen=True)
 class NavItem:
     """One menu entry. ``label`` is an i18n key, ``icon`` a design-system icon name,
     ``action`` the read action a principal needs to see it; ``also`` are other read actions
-    that each show it too (a page with parts that need different rights)."""
+    that each show it too (a page with parts that need different rights). ``group`` is the
+    menu group it sits in (ADR 0011): ``estate``, ``ai``, ``access`` or ``none`` (top level,
+    like Reception)."""
 
     path: str
     label: str
     icon: str
     action: str
     also: tuple[str, ...] = ()
+    group: str = "none"
+
+    def __post_init__(self) -> None:
+        if self.group not in NAV_GROUPS:
+            raise ValueError(f"unknown menu group: {self.group}")
 
     def visible(self, allowed: Collection[str]) -> bool:
         """Whether a principal holding ``allowed`` sees this entry."""

@@ -103,6 +103,7 @@ def domain(settings: Settings | None = None) -> Domain:
                 "server",
                 ROUTE_READ,
                 also=(MACHINE_READ, DNS_READ),
+                group="estate",
             ),
         ),
         router=router,
