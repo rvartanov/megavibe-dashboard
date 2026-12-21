@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 
 from mvd.monitoring.model import Status
-from mvd.monitoring.monitors import dns, domain, http, net, tls
+from mvd.monitoring.monitors import dns, domain, http, net, tcp, tls
 from mvd.monitoring.registry import Check
 
 T0 = datetime(2026, 12, 11, 12, 0, tzinfo=UTC)
@@ -625,3 +625,46 @@ def test_plain_error_tells_a_missing_name_from_a_lookup_hiccup() -> None:
         "The name could not be looked up right now.",
         "De naam kon nu niet worden opgezocht.",
     )
+
+
+# -- tcp --------------------------------------------------------------------------------
+
+
+def test_tcp_an_open_port_answers() -> None:
+    server = socket.socket()
+    server.bind(("127.0.0.1", 0))
+    server.listen(1)
+    try:
+        port = server.getsockname()[1]
+        observed = tcp.run(check("tcp", host="127.0.0.1", port=port), T0)
+        assert observed.status is Status.HEALTHY
+        assert observed.source == "monitoring.tcp"
+        assert "connect_ms" in observed.metrics
+    finally:
+        server.close()
+
+
+def test_tcp_a_closed_port_fails() -> None:
+    spare = socket.socket()
+    spare.bind(("127.0.0.1", 0))
+    port = spare.getsockname()[1]
+    spare.close()  # nothing listens there now
+    observed = tcp.run(check("tcp", host="127.0.0.1", port=port, timeout_seconds=2), T0)
+    assert observed.status is Status.FAILED
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        {"port": 22},
+        {"host": "nas-a", "port": 0},
+        {"host": "nas-a", "port": 70000},
+        {"host": "nas-a", "port": "22"},
+        {"host": "nas-a", "port": True},
+        {"host": "nas-a/x", "port": 22},
+        {"host": "user@nas-a", "port": 22},
+    ],
+)
+def test_tcp_invalid_settings(settings: dict[str, object]) -> None:
+    with pytest.raises(ValueError, match=r"check site\.tcp"):
+        tcp.validate(check("tcp", **settings))

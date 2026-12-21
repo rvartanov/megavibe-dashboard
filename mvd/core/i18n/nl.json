@@ -514,6 +514,7 @@
   "monitoring.type.domain": "Domein geregistreerd",
   "monitoring.type.http": "Website bereikbaar",
   "monitoring.type.push": "Meldt zich",
+  "monitoring.type.tcp": "Poort antwoordt",
   "monitoring.type.tls": "Certificaat geldig",
   "monitoring.unknown_problem": "Dit probleem bestaat niet.",
   "monitoring.unknown_thing": "Dit onderdeel staat niet in de monitoringlijst.",

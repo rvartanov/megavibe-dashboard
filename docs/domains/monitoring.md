@@ -8,7 +8,7 @@ without AI. It replaces Argos (see [How Argos maps to MVD](#how-argos-maps-to-mv
 ## What it does
 
 - **Monitor types, not custom jobs.** A *pull* type is measured by MVD itself: `http`, `tls`,
-  `domain` (registration, over RDAP) and `dns`. A *push* type (`push`) is reported by a service
+  `domain` (registration, over RDAP), `dns` and `tcp` (a port answers). A *push* type (`push`) is reported by a service
   or a script. A new kind of watching is a new monitor type in code, with tests; the registry
   never holds a free-form command.
 - **The observation contract (LED, schema version 2).** Statuses are `healthy`, `degraded`,
@@ -47,7 +47,7 @@ parent = "home-net"      # optional; the tree must not loop
 [[check]]
 id = "web-app.http"
 system = "web-app"
-type = "http"            # http, tls, domain, dns or push
+type = "http"            # http, tls, domain, dns, tcp or push
 interval_seconds = 60    # at least 30; default 300
 severity = 1             # 1 is the most urgent; default 2
 url = "https://app.example.test/health"
@@ -61,6 +61,7 @@ Settings per type (everything else is refused when the registry loads):
 | `tls` | `host`, `port` (443), `warn_days` (30), `fail_days` (7), `timeout_seconds`. An untrusted or mismatched certificate is failed whatever its dates. |
 | `domain` | `name`, `warn_days`, `fail_days`, `timeout_seconds` (20). Some registries publish no expiry date; then only the status counts. An answer that is not an RDAP domain object (empty, wrong shape, bad date) is `unknown`. |
 | `dns` | `host`, `expect` (a list of addresses; the answer must be exactly this set). |
+| `tcp` | `host`, `port` (required), `slow_ms` (1000), `timeout_seconds`. Opens and closes a connection, sends nothing: for a NAS, router, printer, file share or SSH. |
 | `push` | none. Reported with `mvd monitoring record` or `monitoring.observation.record`. |
 
 `timeout_seconds` is the total time of one check: resolving, connecting and the whole answer
@@ -69,7 +70,7 @@ worker with the same limit). A pass of the checks measures for at most 120 secon
 does not reach are recorded as `unknown` with the reason, and a check that raises is `unknown`
 while the rest of the pass goes on.
 
-Targets of `http`, `tls` and `dns` are the operator's own and may be internal addresses:
+Targets of `http`, `tls`, `dns` and `tcp` are the operator's own and may be internal addresses:
 watching the inside of a network is the purpose. The `domain` type reaches out to addresses
 that it did not choose itself (the IANA server list and redirects): those must be `https` and
 resolve to public addresses only (no loopback, private, link-local, multicast, reserved or
@@ -213,7 +214,7 @@ count as silence like `monitoring.silence`, so imported rows keep working.
 
 Differences to know when moving over:
 
-- `mvd monitoring record` refuses a pull-type check (`http`, `tls`, `domain`, `dns`) and a
+- `mvd monitoring record` refuses a pull-type check (`http`, `tls`, `domain`, `dns`, `tcp`) and a
   `resource_id` that is not the check's system.
 - A `[notify]` table in the registry is refused; the mail settings come from the environment
   or a mail file (see [Notices](#notices)).
