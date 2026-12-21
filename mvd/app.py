@@ -19,6 +19,7 @@ from urllib.parse import unquote
 import anyio
 import anyio.to_thread
 from fastapi import FastAPI, Request, Response
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.routing import Route
 
@@ -32,6 +33,7 @@ from mvd.core import (
     oidc,
     passkeys,
     permissions,
+    public,
     push,
     sessions,
     wake,
@@ -110,6 +112,7 @@ def build_core(
     domains: Sequence[Domain] = DOMAINS,
     origins: Sequence[str] = (),
     consent_origin: str | None = None,
+    public_origins: Sequence[str] = (),
     monitoring_registry: Path | None = None,
     system_settings: system.Settings | None = None,
     oauth_fetch: oauth.Fetcher = oauth.fetch_metadata,
@@ -117,7 +120,8 @@ def build_core(
 ) -> Core:
     """Open the store and wire the core. ``origins`` are the public https origins that
     passkeys work on; none means passkeys are off and tokens still work. ``consent_origin``,
-    one of them, is where a person decides on an OAuth request that came in on another.
+    one of them, is where a person decides on an OAuth request that came in on another;
+    ``public_origins``, also among them, are public entrances (ADR 0013 A).
     ``monitoring_registry`` is the monitoring registry file (default: the environment);
     ``system_settings`` say where Caddy and Tailscale are (default: the environment);
     ``mail_sender`` sends MVD's own mail (default: ``MVD_MAIL_*`` in the environment, none
@@ -127,7 +131,7 @@ def build_core(
         domains = [monitoring.domain(settings) if d.name == "monitoring" else d for d in domains]
     if system_settings is not None:
         domains = [system.domain(system_settings) if d.name == "system" else d for d in domains]
-    allowed = Origins(origins, consent_origin)
+    allowed = Origins(origins, consent_origin, public_origins)
     if mail_sender == "environment":
         mail_settings = mail.MailSettings.from_environment()
         mail_sender = mail.smtp_sender(mail_settings) if mail_settings else None
@@ -335,13 +339,17 @@ async def _send_wakes(core: Core) -> None:
         await anyio.sleep(WAKE_INTERVAL)
 
 
-def create_app(core: Core) -> FastAPI:
+def create_app(core: Core, public_listener: bool = False) -> FastAPI:
+    """The web app. ``public_listener``: this app serves a public entrance's own listener
+    (ADR 0013 A), where every request follows the public rules; the background rounds run
+    in the private app only."""
     mcp = McpServer(core)
 
     @contextlib.asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         async with mcp.running(), anyio.create_task_group() as tasks:
-            tasks.start_soon(_send_wakes, core)
+            if not public_listener:
+                tasks.start_soon(_send_wakes, core)
             try:
                 yield
             finally:
@@ -387,6 +395,19 @@ def create_app(core: Core) -> FastAPI:
                 )
         with serving(context):
             return await call_next(request)
+
+    @app.middleware("http")
+    async def public_entrance(
+        request: Request, call_next: Callable[[Request], Awaitable[Response]]
+    ) -> Response:
+        # A public entrance closes every way in but its two front doors (``mvd.core.public``),
+        # whatever the proxy in front of it passes on. On the public listener that holds for
+        # every request; on the private one also for a public entrance's host.
+        is_public = public_listener or core.origins.public_host(request.headers.get("host"))
+        public.mark(request.scope, is_public)
+        if is_public and public.refused(request.method, request.url.path, request.headers):
+            return JSONResponse({"detail": "not on this address"}, status_code=403)
+        return await call_next(request)
 
     @app.middleware("http")
     async def security_headers(

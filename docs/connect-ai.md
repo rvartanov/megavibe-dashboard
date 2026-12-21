@@ -56,6 +56,38 @@ On the public address the proxy opens only what a client needs:
 address, where your passkey works; the request keeps the public address as its issuer, so
 the codes and tokens are valid there and only there.
 
+## A public entrance (ADR 0013)
+
+To use MVD from anywhere, without the tailnet, give it a public address under the private one
+and mark it public:
+
+```
+mvd serve --origin https://mvd.example.test \
+  --origin https://connect.mvd.example.test=mvd.example.test \
+  --public-origin https://connect.mvd.example.test \
+  --public-listen 127.0.0.1:8791 \
+  --consent-origin https://connect.mvd.example.test
+```
+
+- `URL=DOMAIN` sets the passkey domain (RP ID) of that address to a parent domain of its
+  host, so the passkeys made on `mvd.example.test` work on `connect.mvd.example.test` too.
+  MVD refuses a domain that is not a parent of the host or has a single label.
+- A public entrance serves the same MVD, the whole portal and MCP, through two front doors
+  only: people sign in with a passkey, or with name, password and second step; agents use
+  `/mcp` (OAuth, or a role token in the `Authorization` header) and the token exchange.
+- Closed there, whatever the proxy passes on (`mvd/core/public.py`): pasting a token on the
+  sign-in page, one-time sign-in links and recovery by mail, MCP with the secret in the URL
+  (`/mcp/u/…`), and bearer tokens on `/api/*`. These answer 403.
+- Every successful sign-in through a public entrance mails the person (time and address), and
+  so does every lockout after five wrong tries. The audit marks public sign-ins with
+  `entrance=public`.
+- The public entrance has its own listener (`--public-listen`), and only the public proxy
+  points at it. Every request on that listener follows the public rules, whatever its `Host`,
+  so a caller cannot name a private host to get around them. The private listener applies the
+  same rules to the public host, in case a proxy sends it there.
+- At least one address stays private: that is where recovery, links and tokens work.
+- Opening a public entrance (DNS, proxy, flag) is an operator step with the maintainer's yes.
+
 ## Without OAuth
 
 A service that cannot do OAuth gets a role token or a secret MCP address, made on the Roles

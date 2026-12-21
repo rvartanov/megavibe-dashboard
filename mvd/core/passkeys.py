@@ -27,10 +27,11 @@ from __future__ import annotations
 import hmac
 import ipaddress
 import json
+import re
 import secrets
 import sqlite3
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import urlsplit
@@ -118,10 +119,26 @@ class OriginError(ValueError):
 
 @dataclass(frozen=True)
 class RelyingParty:
-    """A configured origin and the RP ID that goes with it (its host)."""
+    """A configured origin and the RP ID that goes with it: its host, or a parent domain of
+    it (``--origin URL=RPID``) so passkeys made on that domain work here too."""
 
     origin: str
     rp_id: str
+    # A public entrance (``--public-origin``, ADR 0013 A): the same MVD, through two front
+    # doors only (``mvd.core.public``).
+    public: bool = False
+
+
+def _rp_id(text: str, host: str) -> str:
+    """The RP ID for ``host``: the host itself, or a parent domain of it with at least two
+    labels (WebAuthn: a registrable suffix of the origin's host)."""
+    rp_id = text.strip().lower().rstrip(".")
+    labels = rp_id.split(".")
+    if (rp_id == host or (host.endswith("." + rp_id) and len(labels) >= 2 and all(labels))) and all(
+        re.fullmatch(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?", label) for label in labels
+    ):
+        return rp_id
+    raise OriginError(text)
 
 
 def normalize_origin(value: str, schemes: tuple[str, ...] = ("https",)) -> str | None:
@@ -152,10 +169,16 @@ def normalize_origin(value: str, schemes: tuple[str, ...] = ("https",)) -> str |
 class Origins:
     """The public https origins this server answers for. Empty means no passkeys."""
 
-    def __init__(self, origins: Iterable[str] = (), consent: str | None = None) -> None:
+    def __init__(
+        self,
+        origins: Iterable[str] = (),
+        consent: str | None = None,
+        public: Iterable[str] = (),
+    ) -> None:
         self._rps: dict[str, RelyingParty] = {}
         for text in origins:
-            origin = normalize_origin(text)
+            address, _, rp_text = text.partition("=")
+            origin = normalize_origin(address)
             host = urlsplit(origin).hostname if origin else None
             if origin is None or host is None:
                 raise OriginError(text)
@@ -165,7 +188,16 @@ class Origins:
                 pass
             else:
                 raise OriginError(text)
-            self._rps[origin] = RelyingParty(origin, host)
+            rp_id = _rp_id(rp_text, host) if rp_text else host
+            self._rps[origin] = RelyingParty(origin, rp_id)
+        for text in public:
+            normal = normalize_origin(text)
+            if normal is None or normal not in self._rps:
+                raise OriginError(text)
+            self._rps[normal] = replace(self._rps[normal], public=True)
+        if self._rps and all(rp.public for rp in self._rps.values()):
+            # Someone has to be able to make a passkey and use the rest of MVD.
+            raise OriginError(", ".join(public))
         self._consent: str | None = None
         if consent is not None:
             normal = normalize_origin(consent)
@@ -193,6 +225,13 @@ class Origins:
 
     def all(self) -> tuple[str, ...]:
         return tuple(self._rps)
+
+    def public_host(self, host: str | None) -> bool:
+        """Whether ``host`` (a ``Host`` header) names a public entrance. Only a hint on the
+        private listener: what makes a request public is the listener it came in on
+        (``mvd serve --public-listen``), never a header the caller chooses."""
+        wanted = (host or "").strip().lower()
+        return any(rp.public and urlsplit(rp.origin).netloc == wanted for rp in self._rps.values())
 
 
 class PasskeyError(Exception):
