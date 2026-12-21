@@ -37,6 +37,7 @@ from __future__ import annotations
 import json
 import re
 import secrets
+import sqlite3
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from enum import StrEnum
@@ -212,7 +213,8 @@ SCHEMA = Schema(
                 " created_at TEXT NOT NULL,"
                 " ends_at TEXT NOT NULL,"
                 " ended_at TEXT,"
-                " ended_by TEXT)",
+                " ended_by TEXT"
+                ") STRICT",
                 "CREATE INDEX standing_order_role ON standing_order (role, ended_at)",
             ),
         ),
@@ -422,6 +424,11 @@ class Permissions:
                     raise GrantError("nobody grants rights to themselves")
                 if by.standing is not None and by.standing.agent == principal.id:
                     raise GrantError("a standing order never widens its own agent")
+                if by.standing is not None and _created_by(conn, principal.id) in (
+                    by.standing.agent,
+                    by.id,
+                ):
+                    raise GrantError("a standing order never widens a principal its agent made")
                 self._check_holds(by, patterns, scope, chosen, cut)
             grant = Grant(
                 "g_" + secrets.token_hex(8), principal.id, role, pattern, scope, chosen, cut
@@ -527,6 +534,8 @@ class Permissions:
             raise GrantError("nobody loosens their own grant")
         if by.standing is not None and str(row[0]) == by.standing.agent:
             raise GrantError("a standing order never changes its own agent's grants")
+        if by.standing is not None and str(row[0]) == by.id:
+            raise GrantError("a standing order never changes the grants of its own person")
         return Grant(
             grant_id,
             str(row[0]),
@@ -870,7 +879,11 @@ class Permissions:
                 return None
             if registered.risk is Risk.READ:
                 return Mode.FREE
-            return strictest([strictest(modes), Mode.REPORT])
+            held = strictest(modes)
+            if held is Mode.APPROVE:
+                # What the person may only do after an approval is outside any order.
+                return None
+            return strictest([held, Mode.REPORT])
         if registered.risk is Risk.READ:
             return Mode.FREE
         found = strictest(modes)
@@ -903,3 +916,8 @@ class Permissions:
             if any(_covers(p, a.name, a.risk) for p in patterns)
             and (limit is None or any(_covers(p, a.name, a.risk) for p in limit.patterns))
         ]
+
+
+def _created_by(conn: sqlite3.Connection, principal_id: str) -> str | None:
+    row = conn.execute("SELECT created_by FROM principal WHERE id = ?", (principal_id,)).fetchone()
+    return str(row[0]) if row and row[0] is not None else None

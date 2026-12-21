@@ -161,6 +161,7 @@ class Roles:
                     raise RoleError("nobody hands out a role they fill")
                 if self._permissions.touches_stand_in(by, role.holder):
                     raise RoleError("a standing order never enables a role its agent fills")
+                self._check_order_owner(by, role.id)
                 self._check_holder(by, role.holder)
             conn.execute("UPDATE role SET active = ? WHERE id = ?", (int(active), role_id))
 
@@ -322,6 +323,7 @@ class Roles:
             raise RoleError("nobody hands out a role they fill")
         if self._permissions.touches_stand_in(by, role.holder):
             raise RoleError("a standing order never hands out a role its agent fills")
+        self._check_order_owner(by, role.id)
         self._check_holder(by, role.holder)
         assignment = Assignment(
             "a_" + secrets.token_hex(8),
@@ -378,6 +380,7 @@ class Roles:
             raise RoleError("nobody hands out a role they fill")
         if self._permissions.touches_stand_in(by, role.holder):
             raise RoleError("a standing order never hands out a role its agent fills")
+        self._check_order_owner(by, role.id)
         self._check_holder(by, role.holder)
         with self._store.unit() as conn:
             try:
@@ -421,6 +424,13 @@ class Roles:
                 (assignment_id,),
             ).fetchone()
         return _assignment(row) if row else None
+
+    def assignment_created_at(self, assignment_id: str) -> str:
+        with self._store.reading() as conn:
+            row = conn.execute(
+                "SELECT created_at FROM assignment WHERE id = ?", (assignment_id,)
+            ).fetchone()
+        return str(row[0]) if row else "9999"
 
     def assignments(self, role_id: str) -> list[Assignment]:
         with self._store.reading() as conn:
@@ -467,12 +477,13 @@ class Roles:
         if not role.active:
             raise RoleError("the role is disabled")
         self._check_authority(by)
-        if by.kind is not Kind.PERSON:
+        if by.kind is not Kind.PERSON or by.standing is not None:
             raise RoleError("only a person gives out a role's credential")
         if self._permissions.part_of(by, role.holder):
             raise RoleError("nobody hands out a role they fill")
         if self._permissions.touches_stand_in(by, role.holder):
             raise RoleError("a standing order never hands out a role its agent fills")
+        self._check_order_owner(by, role.id)
         self._check_holder(by, role.holder)
 
     # -- checks -----------------------------------------------------------
@@ -490,6 +501,22 @@ class Roles:
             raise RoleError("a standing order never gives its own agent a role or a group")
         if self._identities.created_by(receiver.id) == by.id:
             raise RoleError("nobody gives a role or a group to a principal they created")
+        if by.standing is not None and self._identities.created_by(receiver.id) == (
+            by.standing.agent
+        ):
+            raise RoleError("a standing order never gives a role to a principal its agent made")
+
+    def _check_order_owner(self, by: Principal, role_id: str) -> None:
+        """A role with a live standing order lets its agent act for the order's person, so
+        only that person hands it out, gives out its credential or enables it."""
+        with self._store.reading() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM standing_order WHERE role = ? AND ended_at IS NULL"
+                " AND ends_at > ? AND person <> ? LIMIT 1",
+                (role_id, utc_now(), by.id),
+            ).fetchone()
+        if row is not None:
+            raise RoleError("only the person who gave this role a standing order hands it out")
 
     def _check_covers(self, by: Principal, group_ids: list[str]) -> None:
         """``by`` holds every grant of these groups and of the roles assigned to them."""
@@ -505,6 +532,7 @@ class Roles:
                     raise RoleError("nobody hands out a role they fill")
                 if self._permissions.touches_stand_in(by, Holder("role", str(role_id))):
                     raise RoleError("a standing order never hands out a role its agent fills")
+                self._check_order_owner(by, str(role_id))
                 self._check_holder(by, Holder("role", str(role_id)))
 
     def _check_holder(self, by: Principal, holder: Holder) -> None:

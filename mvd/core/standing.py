@@ -223,6 +223,15 @@ class StandingOrders:
         if not orders:
             raise StandingError("no standing order for this role from this person")
         order = orders[-1]
+        assignment = self._roles.assignment(agent.assignment)
+        if (
+            assignment is None
+            or assignment.principal != agent.id
+            or self._roles.assignment_created_at(assignment.id) > order.created_at
+        ):
+            # Only an agent that already filled the role (directly) when the person gave
+            # the order acts on it; a later connection is not what the person saw.
+            raise StandingError("no standing order for this role from this person")
         if not self._holds_free(person, order.actions):
             # The person no longer may do it without approval: the order cannot either.
             raise StandingError("the person no longer holds what the order covers")

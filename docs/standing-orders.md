@@ -6,11 +6,13 @@ lets that role make such changes at once, for you, and lists each change for you
 
 ## Give one
 
-Approvals page (`#/approvals`), section *Standing orders*, in a fresh passkey session: pick the
+Approvals page (`#/approvals`), section *Standing orders*, in a fresh session from a passkey (or password with a second step) sign-in: pick the
 role, what it may do for you (change roles and assignments, change grants) and for how many
 days (at most 90). A new order to the same role replaces the earlier one. End it at any time.
 
 You can only order what you may do yourself without approval, and never to a role you fill.
+While your order is live, only you hand out that role, give out its credential or enable it.
+Only an agent that already filled the role when you gave the order acts on it.
 
 ## How the agent uses it
 
@@ -19,18 +21,21 @@ It then acts as you, for the ordered actions only:
 
 - with your rights as they are now; if you lose one, the order stops working;
 - each change in mode `report`: it runs at once and is listed under reports;
-- never on itself: no role or grant for the acting agent, no role it fills, no group it is in;
+- never on itself: no role or grant for the acting agent, no role it fills, no group it is in, and nothing for a principal it created;
+- never on you: your own grants stay as they are;
+- never what you may only do after an approval;
 - no new agents, tokens, proposals or decisions;
 - only the role, assignment and grant routes (and the reads to find them): any other route with the header is refused, so none of your own shortcuts (your tokens, sessions, standing orders) are reachable.
 
 Without an order, or for anything else, the header is refused with `403`
-(`detail.code = no_standing_order`).
+(`detail.code = no_standing_order`). The MCP endpoint does not read the header: there the
+agent only acts as itself.
 
 ---
 
 Een **vaste opdracht** laat een rol die voor je werkt wijzigingen in rollen en rechten meteen
 voor je doen, zonder elke keer goedkeuring; je ziet achteraf elke wijziging. Je geeft hem op
-de pagina Goedkeuringen in een verse passkey-sessie (rol, wat, hoeveel dagen, hoogstens 90) en
+de pagina Goedkeuringen in een verse sessie na aanmelden met passkey (of wachtwoord met tweede stap) (rol, wat, hoeveel dagen, hoogstens 90) en
 stopt hem wanneer je wilt. De agent stuurt `MVD-For: <jouw naam>` met het eigen roltoken. Hij
 werkt dan met jouw huidige rechten, alleen voor de opgedragen acties, elke wijziging gemeld, en
-nooit aan zichzelf, aan een rol die hij vervult of een groep waarin hij zit.
+nooit aan zichzelf, aan een rol die hij vervult, een groep waarin hij zit of iets dat hij zelf maakte, en nooit aan jouw eigen rechten. Zolang de opdracht loopt deel jij alleen die rol uit, en alleen een agent die de rol al had toen je de opdracht gaf werkt ermee.

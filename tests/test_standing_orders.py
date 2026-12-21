@@ -13,6 +13,8 @@ from fastapi.testclient import TestClient
 from mvd.app import build_core, create_app
 from mvd.core.context import Core
 from mvd.core.identity import Kind, Principal
+from mvd.core.roles import RoleError
+from mvd.core.sessions import COOKIE
 
 MVD = "https://mvd.example.test"
 ORIGIN = {"Origin": MVD}
@@ -40,10 +42,32 @@ def _person(core: Core, name: str = "person-a") -> tuple[Principal, str]:
     return who, core.identities.issue_token(who.id, "test")[1]
 
 
-def _browser(core: Core, token: str) -> TestClient:
+def _token_browser(core: Core, token: str) -> TestClient:
     browser = TestClient(create_app(core), base_url=MVD)
     assert browser.post(SESSION, json={"token": token}, headers=ORIGIN).status_code == 200
     return browser
+
+
+def _browser(core: Core, person_id: str) -> TestClient:
+    """A session a passkey started (synthetic passkey row on a token it owns)."""
+    token_id, _ = core.identities.issue_token(person_id, "passkey")
+    with core.store.transaction() as conn:
+        conn.execute(
+            "INSERT INTO passkey (id, principal, credential_id, public_key, user_handle, rp_id,"
+            " name, token, created_at) VALUES (?, ?, ?, x'00', x'00',"
+            " 'mvd.example.test', 'key a', ?, '2026-01-01T00:00:00+00:00')",
+            ("pk_" + token_id, person_id, "cred-" + token_id, token_id),
+        )
+    sid, _, _ = core.sessions.start(token_id)
+    browser = TestClient(create_app(core), base_url=MVD)
+    browser.cookies.set(COOKIE, sid)
+    return browser
+
+
+def _acting(core: Core, estate: Estate) -> Principal:
+    agent = core.identities.authenticate(estate.agent_token)
+    assert agent is not None
+    return core.standing.act_for(agent, "person-a")
 
 
 class Estate:
@@ -72,7 +96,7 @@ class Estate:
 
 
 def _order(core: Core, estate: Estate, actions: list[str] | None = None) -> dict[str, Any]:
-    browser = _browser(core, estate.person_token)
+    browser = _browser(core, estate.person.id)
     given = browser.post(
         f"{API}/standing-orders",
         json={
@@ -121,12 +145,19 @@ def test_an_order_is_given_only_in_a_fresh_browser_session(core: Core, client: T
         headers={"Authorization": f"Bearer {estate.person_token}"},
     )
     assert with_token.status_code == 403
-    refused = _browser(core, estate.person_token).post(
+    refused = _browser(core, estate.person.id).post(
         f"{API}/standing-orders",
         json={"role": estate.keeper.id, "actions": ["core.token.issue"]},
         headers=ORIGIN,
     )
     assert refused.status_code == 400
+    # A session from a pasted token is not a strong sign-in.
+    by_token = _token_browser(core, estate.person_token).post(
+        f"{API}/standing-orders",
+        json={"role": estate.keeper.id, "actions": ["core.role.manage"]},
+        headers=ORIGIN,
+    )
+    assert by_token.status_code == 403
 
 
 def test_an_order_never_widens_its_own_agent(core: Core, client: TestClient) -> None:
@@ -294,3 +325,74 @@ def test_an_order_reaches_only_role_and_grant_routes(core: Core, client: TestCli
         assert gone.status_code == 403
     assert client.get(f"{API}/standing-orders", headers=estate.stand_in()).status_code == 403
     assert client.get(f"{API}/estate/roles", headers=estate.stand_in()).status_code == 200
+
+
+def test_only_the_order_s_person_hands_out_its_role(core: Core, client: TestClient) -> None:
+    estate = Estate(core)
+    _order(core, estate)
+    # person-b holds every grant of the keeper role, but the order is person-a's.
+    with pytest.raises(RoleError, match="standing order"):
+        core.roles.connect(estate.keeper.id, "agent-c", by=estate.maker, days=30)
+    with pytest.raises(RoleError, match="standing order"):
+        core.roles.check_credential(estate.keeper.id, by=estate.maker)
+    with pytest.raises(RoleError, match="standing order"):
+        core.roles.assign(estate.keeper.id, by=estate.maker, principal=estate.other)
+
+
+def test_an_agent_connected_after_the_order_does_not_act_on_it(
+    core: Core, client: TestClient
+) -> None:
+    estate = Estate(core)
+    _order(core, estate)
+    _, _, later = core.roles.connect(estate.keeper.id, "agent-c", by=estate.person, days=30)
+    assert later is not None
+    refused = client.get(
+        f"{API}/estate/roles",
+        headers={"Authorization": f"Bearer {later}", "MVD-For": "person-a"},
+    )
+    assert refused.status_code == 403
+
+
+def test_an_order_never_strips_its_own_person(core: Core, client: TestClient) -> None:
+    estate = Estate(core)
+    _order(core, estate)
+    for grant in core.permissions.grants(estate.person):
+        gone = client.delete(f"{API}/grants/{grant.id}", headers=estate.stand_in())
+        assert gone.status_code in (400, 403), gone.text
+    assert len(core.permissions.grants(estate.person)) >= 4
+
+
+def test_an_order_never_widens_what_its_agent_made(core: Core, client: TestClient) -> None:
+    estate = Estate(core)
+    _order(core, estate)
+    made = core.identities.add("agent-made", Kind.AGENT, created_by=estate.agent.id)
+    granted = client.post(
+        f"{API}/principals/{made.id}/grants",
+        json={"pattern": "monitoring.status.read"},
+        headers=estate.stand_in(),
+    )
+    assert granted.status_code == 400, granted.text
+    with pytest.raises(RoleError, match="its agent made"):
+        core.roles.assign(
+            estate.helper.id,
+            by=_acting(core, estate),
+            principal=made,
+        )
+
+
+def test_what_the_person_may_only_do_after_approval_is_outside_the_order(core: Core) -> None:
+    estate = Estate(core)
+    _order(core, estate)
+    scope = f"role:{estate.helper.id}"
+    core.permissions.grant(
+        estate.person,
+        by=estate.person,
+        bootstrap=True,
+        pattern="core.role.manage",
+        scope=scope,
+        mode="approve",
+    )
+    assert core.permissions.mode(estate.person, "core.role.manage", scope) == "approve"
+    acting = _acting(core, estate)
+    assert core.permissions.mode(acting, "core.role.manage") == "report"
+    assert core.permissions.mode(acting, "core.role.manage", scope) is None

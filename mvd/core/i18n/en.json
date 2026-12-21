@@ -670,6 +670,7 @@
   "standing.pick": "Pick at least one.",
   "standing.refused": "That order cannot be given. You can only order what you may do yourself without approval.",
   "standing.role": "Role",
+  "standing.strong": "Giving a standing order needs a fresh sign-in with your passkey, or your password and second step. Sign out and in again that way.",
   "standing.title": "Standing orders",
   "standing.until": "Until {when}",
   "status.down": "Down",

@@ -152,6 +152,7 @@ async function showStanding(ctx) {
       await showStanding(ctx);
     } catch (error) {
       if (error.signin) return location.reload();
+      if (error?.detail?.code === "strong_sign_in") return say(t("standing.strong"));
       say(t(error.status === 403 ? "approvals.fresh" : "standing.refused"));
     }
   });

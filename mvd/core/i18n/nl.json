@@ -670,6 +670,7 @@
   "standing.pick": "Kies er minstens één.",
   "standing.refused": "Die opdracht kan niet. Je kunt alleen opdragen wat je zelf zonder goedkeuring mag.",
   "standing.role": "Rol",
+  "standing.strong": "Een staande opdracht geven vraagt een verse aanmelding met je passkey of met wachtwoord en tweede stap. Meld je af en zo weer aan.",
   "standing.title": "Vaste opdrachten",
   "standing.until": "Tot {when}",
   "status.down": "Uit de lucht",

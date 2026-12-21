@@ -1295,8 +1295,19 @@ def router(core: Core) -> APIRouter:
         return [_order_view(o) for o in found]
 
     @api.post("/standing-orders", status_code=201)
-    def give_standing_order(body: StandingOrderRequest, who: BrowserDep) -> dict[str, Any]:
-        """A person, in a fresh signed-in browser session, gives a role a standing order."""
+    def give_standing_order(
+        body: StandingOrderRequest, who: BrowserDep, request: Request
+    ) -> dict[str, Any]:
+        """A person, in a fresh browser session from a strong sign-in (a passkey, or a
+        password with a second step), gives a role a standing order."""
+        sid = request.cookies.get(COOKIE)
+        live = core.sessions.lookup(sid) if sid else None
+        if live is None or not live.by_passkey or live.principal.id != who.id:
+            core.audit.append(who.actor, "core.standing.give", f"role={body.role}", "denied")
+            raise HTTPException(
+                status_code=403,
+                detail={"code": "strong_sign_in", "message": "sign in with a passkey first"},
+            )
         try:
             with core.store.atomic():
                 order = core.standing.give(who, body.role, body.actions, body.days)
