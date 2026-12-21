@@ -15,6 +15,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from mvd.core.context import Core
+from mvd.core.identity import Kind
 
 ACTOR = "operator:cli"
 SILENT_AFTER = timedelta(minutes=15)
@@ -71,7 +72,14 @@ def watch(core: Core, now: datetime | None = None) -> dict[str, int]:
             elif after is not None:
                 core.events.publish("system.certificate.renewed", ACTOR, data)
     counts["tokens_ending"] = 0
-    for _, agent, ends in core.identities.agent_token_ends():
+    ends_of = core.identities.agent_token_ends()
+    watched = {agent for _, agent, _ in ends_of}
+    # An agent no longer watched (blocked, or its last token revoked) has nothing to
+    # renew: clear a case that may still be open for it.
+    for principal in core.identities.all():
+        if principal.kind is Kind.AGENT and principal.name not in watched:
+            core.events.publish("core.token.renewed", ACTOR, {"agent": principal.name})
+    for _, agent, ends in ends_of:
         if ends - now <= TOKEN_WITHIN:
             counts["tokens_ending"] += 1
             core.events.publish(
