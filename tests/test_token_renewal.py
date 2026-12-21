@@ -135,3 +135,12 @@ def test_a_failed_audit_entry_leaves_the_old_token_renewable(
         client.post("/api/core/token/rotate", headers=_bearer(token))
     monkeypatch.setattr(core.audit, "append", real)
     assert client.post("/api/core/token/rotate", headers=_bearer(token)).status_code == 201
+
+
+def test_agent_token_ends_follow_renewal(core: Core) -> None:
+    agent, _, token_id, _ = _agent(core, days=5)
+    (found,) = [e for e in core.identities.agent_token_ends() if e[0] == agent.id]
+    assert timedelta(days=4) < found[2] - datetime.now(UTC) <= timedelta(days=5)
+    core.identities.rotate_token(token_id, grace=timedelta(0), days=30)
+    (found,) = [e for e in core.identities.agent_token_ends() if e[0] == agent.id]
+    assert found[2] - datetime.now(UTC) > timedelta(days=29)
