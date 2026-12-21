@@ -53,6 +53,7 @@ from mvd.core.domain import Domain, NavItem
 from mvd.core.identity import (
     DEFAULT_TOKEN_DAYS,
     MAX_TOKEN_DAYS,
+    NAME,
     IdentityError,
     Kind,
     Principal,
@@ -277,9 +278,14 @@ def caller(request: Request) -> Principal:
         # An agent acting for a person under that person's standing order (plan step 0b).
         if header is None:
             raise HTTPException(status.HTTP_403_FORBIDDEN, "a standing order needs a token")
+        # Only a well-formed name goes into the audit, never raw header text.
+        named = stand_for.strip() if NAME.fullmatch(stand_for.strip()) else "?"
         if not route_allowed(request.method, request.url.path):
             core.audit.append(
-                principal.actor, "core.standing.use", request.url.path[:200], "denied"
+                principal.actor,
+                "core.standing.use",
+                f"for={named} path={request.url.path[:200]}",
+                "denied",
             )
             raise HTTPException(
                 status.HTTP_403_FORBIDDEN,
@@ -288,7 +294,7 @@ def caller(request: Request) -> Principal:
         try:
             principal = core.standing.act_for(principal, stand_for.strip())
         except StandingError as exc:
-            core.audit.append(principal.actor, "core.standing.use", stand_for[:200], "denied")
+            core.audit.append(principal.actor, "core.standing.use", f"for={named}", "denied")
             raise HTTPException(
                 status.HTTP_403_FORBIDDEN, {"code": "no_standing_order", "message": str(exc)}
             ) from None

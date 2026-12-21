@@ -16,7 +16,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Literal
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException, Request, status
 from pydantic import BaseModel, Field
 
 from mvd.core.context import Core
@@ -24,7 +24,7 @@ from mvd.core.identity import DEFAULT_TOKEN_DAYS, MAX_TOKEN_DAYS, Principal
 from mvd.core.mcp import URL_PATH
 from mvd.core.permissions import GrantError, Mode
 from mvd.core.roles import Role, RoleError
-from mvd.core.web import BrowserDep, CallerDep, bad_request, perform
+from mvd.core.web import BrowserDep, CallerDep, bad_request, browser_session, perform
 
 READ = "core.role.read"
 MANAGE = "core.role.manage"
@@ -157,7 +157,16 @@ def routes(api: APIRouter, core: Core) -> None:
         return {"id": grant.id, "role": role_id}
 
     @api.post("/estate/roles/{role_id}/assignments", status_code=201)
-    def assign(role_id: str, body: NewAssignment, who: CallerDep) -> dict[str, Any]:
+    def assign(
+        role_id: str, body: NewAssignment, who: CallerDep, request: Request
+    ) -> dict[str, Any]:
+        if who.standing is None and core.identities.created_by(body.principal) == who.id:
+            # Giving another role to a connection you made yourself (plan step 0c) widens a
+            # live credential, so it asks what connecting asks: a fresh browser session.
+            fresh = browser_session(request)
+            if fresh.id != who.id:
+                raise HTTPException(status.HTTP_403_FORBIDDEN, "sign in again")
+
         def run() -> Any:
             target = core.identities.get(body.principal)
             if target is None:

@@ -39,6 +39,7 @@ import hashlib
 import hmac
 import json
 import secrets
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -171,6 +172,10 @@ def exchange(
         kid, key = signing
         return sign_jwt(key, kid, claims, typ="at+jwt")
 
+    # The token names one role (``sub``, ``mvd_role``), so that role alone must allow the
+    # audience: a connection's other roles (plan step 0c) do not lend it their rights here.
+    if who.assignment is not None and who.role is not None:
+        who = replace(who, roles=(who.role,))
     try:
         token = core.perform(who, USE_ACTION, issue, scope=scope, detail="agent-token")
     except (Forbidden, ApprovalRequired, ProposalFiled):
@@ -239,6 +244,9 @@ def introspect(core: Core, service: Service, token: str, *, issuer: str) -> dict
     if row is None or row[0] != audience or row[2] != issuer or str(row[3]) <= utc_now():
         return INACTIVE
     who = _live_credential(core, str(row[1]), issuer)
+    if who is not None:
+        # As at the exchange: a signed agent token speaks for its own role only.
+        who = replace(who, roles=(who.role,) if who.role else ())
     if (
         who is None
         or not who.active

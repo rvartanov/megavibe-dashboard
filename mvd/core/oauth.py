@@ -35,7 +35,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlencode, urlsplit
 
-from mvd.core.identity import Identities, Kind, Principal, live_assignment
+from mvd.core.identity import Identities, Kind, Principal, acting_roles, live_assignment
 from mvd.core.storage import Migration, Schema, Store, utc_now
 
 ACCESS_PREFIX = "mvda_"
@@ -768,6 +768,19 @@ class OAuth:
             " (SELECT assignment FROM oauth_grant WHERE id = ?)",
             (utc_now(), grant_id),
         )
+        # More roles given to the same connection (plan step 0c) carry no credential of
+        # their own: once the entity holds no live credential at all, they end too, so no
+        # role stays behind for a later credential to pick up.
+        now = utc_now()
+        conn.execute(
+            "UPDATE assignment SET ended_at = ? WHERE ended_at IS NULL AND principal ="
+            " (SELECT principal FROM oauth_grant WHERE id = ?)"
+            " AND NOT EXISTS (SELECT 1 FROM token t WHERE t.principal = assignment.principal"
+            "  AND t.revoked_at IS NULL AND (t.expires_at IS NULL OR t.expires_at > ?))"
+            " AND NOT EXISTS (SELECT 1 FROM oauth_grant g WHERE g.principal = assignment.principal"
+            "  AND g.revoked_at IS NULL AND g.expires_at > ?)",
+            (now, grant_id, now, now),
+        )
 
     def _live_grant(
         self, conn: sqlite3.Connection, grant_id: str, resource: str
@@ -793,7 +806,12 @@ class OAuth:
         role = live_assignment(conn, str(row[1]), principal.id)
         if role is None:
             return None
-        return replace(principal, assignment=str(row[1]), role=role[1])
+        return replace(
+            principal,
+            assignment=str(row[1]),
+            role=role[1],
+            roles=acting_roles(conn, principal, role[1]),
+        )
 
     def revoke(self, token: str) -> None:
         """RFC 7009: a refresh token ends its grant, an access token only itself. An

@@ -46,6 +46,10 @@ geregeld wordt.
    groepen) heeft ze alleen de rechten van de rol, en niets van zichzelf. Een token voor een entiteit hoort bij één
    toewijzing, draagt dus precies één rol en kan verder worden ingeperkt (beperkte tokens uit
    ADR 0001), nooit verruimd; een verzoek dat een andere rol noemt wordt geweigerd en geaudit.
+   *Aangepast 21-12-2026 (planstap 0c, ADR 0011):* het token werkt ook als elke andere rol die
+   de entiteit direct vervult (niet via een groep), rechten opgeteld; elke zo'n rol eindigt met
+   zijn eigen toewijzing en het token met de zijne. Een ondertekend agenttoken noemt één rol
+   en gebruikt alleen de rechten van die rol.
    Een persoon handelt per sessie als zichzelf of als één gekozen rol, nooit allebei tegelijk.
    Rechten via een toewijzing worden gebruikt, nooit doorgegeven aan iemand anders; een rol deelt
    alleen iets uit via een delegatieregel (besluit 16) of een aanvraagbaar recht (besluit 17), en

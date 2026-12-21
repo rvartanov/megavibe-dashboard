@@ -190,6 +190,10 @@ class Principal:
     # assignment (ADR 0003 decision 2): the assignment id and the role's name.
     assignment: str | None = None
     role: str | None = None
+    # Acting as a role, the names of every role the principal fills directly right now
+    # (plan step 0c): the token's own role first, then the others. Their grants add up;
+    # each still ends with its own assignment.
+    roles: tuple[str, ...] = ()
     # Set when someone acts for this person on the person's own instruction (ADR 0003
     # decision 18, ADR 0004 decision 6): who acts and which instruction, as the audit names
     # it. Such a principal carries the person's rights, never acts as the person themselves
@@ -207,7 +211,12 @@ class Principal:
             return f"{self.standing.agent_actor} for {own} order={self.standing.order}"
         if self.via is not None:
             return f"{self.via} on behalf of {own}"
-        return f"role:{self.role} via {own}" if self.role is not None else own
+        if self.role is None:
+            return own
+        # Other roles the connection fills add their grants; the audit names them too.
+        others = [r for r in self.roles if r != self.role]
+        also = f" with role:{',role:'.join(others)}" if others else ""
+        return f"role:{self.role} via {own}{also}"
 
 
 class IdentityError(ValueError):
@@ -246,6 +255,25 @@ def _not_past(value: object) -> bool:
         return False
     # A time without a zone cannot be compared safely: treat it as past.
     return when.tzinfo is not None and when > datetime.now(UTC)
+
+
+def direct_roles(conn: sqlite3.Connection, principal_id: str) -> list[tuple[str, str, str]]:
+    """``(assignment_id, role_id, role_name)`` of every live assignment that gives the
+    principal a role directly (not through a group), oldest first."""
+    rows = conn.execute(
+        "SELECT a.id, r.id, r.name, a.ends_at FROM assignment a JOIN role r ON r.id = a.role"
+        " WHERE a.principal = ? AND a.ended_at IS NULL AND r.active = 1"
+        " ORDER BY a.created_at, a.id",
+        (principal_id,),
+    ).fetchall()
+    return [(str(r[0]), str(r[1]), str(r[2])) for r in rows if _not_past(r[3])]
+
+
+def acting_roles(conn: sqlite3.Connection, principal: Principal, role: str) -> tuple[str, ...]:
+    """The role names a principal acting as ``role`` carries: that one first, then the
+    other roles it fills directly."""
+    others = [name for _, _, name in direct_roles(conn, principal.id) if name != role]
+    return (role, *dict.fromkeys(others))
 
 
 def live_assignment(
@@ -631,5 +659,10 @@ def _live(
         role = live_assignment(conn, str(row[10]), principal.id)
         if role is None:
             return None
-        principal = replace(principal, assignment=str(row[10]), role=role[1])
+        principal = replace(
+            principal,
+            assignment=str(row[10]),
+            role=role[1],
+            roles=acting_roles(conn, principal, role[1]),
+        )
     return (token_id, principal)

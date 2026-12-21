@@ -32,6 +32,7 @@ from mvd.core.identity import (
     IdentityError,
     Kind,
     Principal,
+    direct_roles,
     live_assignment,
     principal_groups,
 )
@@ -313,7 +314,7 @@ class Roles:
         if ends_at is not None and (ends_at.tzinfo is None or ends_at <= datetime.now(UTC)):
             raise RoleError("an assignment ends at a future time with a time zone")
         if principal is not None:
-            self._check_giver(by, principal)
+            self._check_giver(by, principal, role=True)
         else:
             group = self._existing_group(group_id or "")
             self._check_authority(by)
@@ -492,18 +493,40 @@ class Roles:
             # Rights held through a role or a narrowed token are never handed on.
             raise RoleError("only a principal acting as itself hands out roles and groups")
 
-    def _check_giver(self, by: Principal, receiver: Principal) -> None:
+    def _check_giver(self, by: Principal, receiver: Principal, *, role: bool = False) -> None:
         self._check_authority(by)
         if by.id == receiver.id:
             raise RoleError("nobody gives themselves a role or a group")
         if by.standing is not None and by.standing.agent == receiver.id:
             raise RoleError("a standing order never gives its own agent a role or a group")
-        if self._identities.created_by(receiver.id) == by.id:
+        if self._identities.created_by(receiver.id) == by.id and not (
+            role and self._adds_to_connection(by, receiver)
+        ):
             raise RoleError("nobody gives a role or a group to a principal they created")
         if by.standing is not None and self._identities.created_by(receiver.id) == (
             by.standing.agent
         ):
             raise RoleError("a standing order never gives a role to a principal its agent made")
+
+    def _adds_to_connection(self, by: Principal, receiver: Principal) -> bool:
+        """Whether ``by`` adds a role to an AI connection it made itself (plan step 0c):
+        the same exception as connecting it (a person acting as themselves, giving an
+        agent that already fills a role), so one connection can carry several roles.
+        Under a standing order the person's connections count too (the order is for this);
+        the acting agent and what it made are refused before this. Groups stay out."""
+        return (
+            by.kind is Kind.PERSON
+            and by.assignment is None
+            and by.restriction is None
+            and by.via is None
+            and receiver.kind is Kind.AGENT
+            and bool(self.live_roles_direct(receiver))
+        )
+
+    def live_roles_direct(self, principal: Principal) -> list[tuple[str, str, str]]:
+        """The roles a principal fills directly right now (see :func:`direct_roles`)."""
+        with self._store.reading() as conn:
+            return direct_roles(conn, principal.id)
 
     def _check_order_owner(self, by: Principal, assignment_id: str) -> None:
         """An agent with a live standing order acts for the order's person, so only that

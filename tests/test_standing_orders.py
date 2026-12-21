@@ -432,3 +432,21 @@ def test_an_order_names_an_agent_that_fills_a_role_now(core: Core) -> None:
     core.roles.end_assignment(estate.assignment.id, by=estate.person)
     with pytest.raises(StandingError, match="agent"):
         core.standing.give(estate.person, estate.assignment.id, ["core.role.manage"], 30)
+
+
+def test_an_order_gives_a_role_to_another_connection_of_the_person(
+    core: Core, client: TestClient
+) -> None:
+    estate = Estate(core)
+    _order(core, estate)
+    watcher = core.roles.create_role("watcher", by=estate.person)
+    core.permissions.grant_holder(
+        watcher.holder, by=estate.person, pattern="monitoring.status.read"
+    )
+    other, _, _ = core.roles.connect(watcher.id, "agent-m", by=estate.person, days=30)
+    given = client.post(
+        f"{API}/estate/roles/{estate.helper.id}/assignments",
+        json={"principal": other.id},
+        headers=estate.stand_in(),
+    )
+    assert given.status_code == 201, given.text

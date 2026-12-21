@@ -44,7 +44,11 @@ of access to management and to information. The hub and MVD are where that is ma
    grants plus those of its groups; acting as a role (its own or one assigned to one of its
    groups), it has only the role's grants, and nothing of its own. A token issued to an entity is bound to one
    assignment, so it carries exactly one role and can be narrowed further (ADR 0001 restricted
-   tokens), never widened; a request that names another role is refused and audited. A person
+   tokens), never widened; a request that names another role is refused and audited.
+   *Amended 21-12-2026 (plan step 0c, ADR 0011):* the token also acts as every other role its
+   entity fills directly (not through a group), rights added up; each such role ends with its
+   own assignment and the token ends with its own. A signed agent token names one role and
+   uses that role's rights only. A person
    acts either as themselves or as one chosen role per session, never as both at once. Rights
    held through an assignment are used, never granted onward to anyone; the only ways a
    role hands anything out are a delegation rule (decision 16) and a requestable right
