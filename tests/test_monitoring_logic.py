@@ -679,3 +679,11 @@ def test_notices_are_claimed_once_and_given_back(ledger: Ledger) -> None:
     assert ledger.claim_notices([notice.id], T0, hour) == [notice.id]
     ledger.finish_notices([notice.id], T0, sent=True)
     assert ledger.pending_notices() == []
+
+
+def test_closed_incidents_come_by_when_they_ended(ledger: Ledger) -> None:
+    long = ledger.open_incident("a.http", "a", 2, Status.FAILED, T0)
+    ledger.open_incident("b.http", "b", 2, Status.FAILED, T0 + timedelta(hours=1))
+    ledger.close_incident("b.http", T0 + timedelta(hours=2), by="monitoring", reason="recovered")
+    ledger.close_incident("a.http", T0 + timedelta(days=3), by="monitoring", reason="recovered")
+    assert ledger.incidents("closed", 1)[0].id == long

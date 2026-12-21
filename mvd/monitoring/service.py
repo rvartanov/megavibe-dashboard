@@ -20,6 +20,8 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
+from zoneinfo import ZoneInfo
 
 from mvd.core.context import Core
 from mvd.core.domain import Health
@@ -57,6 +59,8 @@ LOCK_WAIT_SECONDS = 30.0
 MIN_PUSH_SPACING = 10
 # A notice claimed for sending but never finished (a crash) is free again after this long.
 CLAIM_STALE = timedelta(minutes=10)
+# The scheduled run comes every minute; past this the page says monitoring has stopped.
+RUNNER_STOPPED = timedelta(minutes=10)
 
 
 class NotConfigured(LookupError):
@@ -236,6 +240,10 @@ class Service:
             return {
                 "configured": False,
                 "generated_at": _iso(now),
+                "last_run_at": None,
+                "last_checked_at": None,
+                "runner_stopped": False,
+                "mail": self.mail_state(),
                 "status": Status.UNKNOWN.value,
                 "counts": {s.value: 0 for s in Status},
                 "incidents": [],
@@ -251,6 +259,8 @@ class Service:
             entry: dict[str, Any] = {
                 "id": check.id,
                 "type": check.type,
+                "target": target_of(check),
+                "interval_seconds": check.interval_seconds,
                 "severity": check.severity,
                 "status": status.value,
                 "summary": {"en": "", "nl": ""},
@@ -298,12 +308,20 @@ class Service:
         for top in tree:
             for s, n in top["counts"].items():
                 total[s] += n
+        beat = self.ledger.last_beat()
+        checked = self.ledger.last_generated()
         return {
             "configured": True,
             "generated_at": _iso(now),
+            "last_run_at": _iso(beat) if beat else None,
+            "last_checked_at": _iso(checked) if checked else None,
+            # No heartbeat at all, or an old one, while there is something to measure.
+            "runner_stopped": bool(registry.checks)
+            and (beat is None or now - beat > RUNNER_STOPPED),
+            "mail": self.mail_state(),
             "status": worst([Status(s) for s, n in total.items() for _ in range(n)]).value,
             "counts": total,
-            "incidents": self._incident_rows(open_incidents, registry),
+            "incidents": self._incident_rows(open_incidents, registry, now),
             "timeline": self.timeline(registry, now),
             "tree": tree,
         }
@@ -412,6 +430,7 @@ class Service:
             "kind": system.kind,
             "parent": system.parent,
             "checks": ids,
+            "first_measured_at": self.ledger.first_day(ids),
             "days": days,
             "uptime": None if total == 0 else round(100 * up / total, 2),
             "slow_ms": setting_int(main, "slow_ms", 3000) if main else None,
@@ -425,17 +444,102 @@ class Service:
             registry = self.registry()
         except RegistryError:
             registry = None
-        return self._incident_rows(self.ledger.incidents(which, limit), registry)
+        return self._incident_rows(self.ledger.incidents(which, limit), registry, self.now())
 
-    @staticmethod
+    def incident(self, incident_id: int) -> dict[str, Any]:
+        """One incident, open or closed, with its course: the first bad measurement, the
+        opening, each notice and the end."""
+        found = self.ledger.incident(incident_id)
+        if found is None:
+            raise UnknownIncident(incident_id)
+        try:
+            registry = self.registry()
+        except RegistryError:
+            registry = None
+        row = self._incident_rows([found], registry, self.now())[0]
+        course: list[dict[str, Any]] = []
+        first_bad = self.ledger.first_bad_before(found.check_id, found.opened_at)
+        if first_bad is not None and first_bad != found.opened_at:
+            course.append({"at": first_bad, "event": "first_bad"})
+        course.append({"at": found.opened_at, "event": "opened"})
+        for kind, created, sent, dropped in self.ledger.notices_of(found.id):
+            if sent is None:
+                course.append({"at": created, "event": "mail_waiting", "kind": kind})
+            else:
+                course.append(
+                    {"at": sent, "event": "not_mailed" if dropped else "mailed", "kind": kind}
+                )
+        if found.closed_at is not None:
+            course.append(
+                {
+                    "at": found.closed_at,
+                    "event": "recovered" if found.closed_by == RECOVERY_ACTOR else "closed",
+                }
+            )
+        course.sort(key=lambda e: _moment(e["at"]))
+        row["course"] = course
+        return row
+
+    def mail_state(self) -> str:
+        """``configured``, ``missing`` (no mail is set up) or ``broken`` (set up, unreadable)."""
+        try:
+            config = notify.config_from_environment(self.environ)
+        except Exception:  # noqa: BLE001 - any fault in the settings means mail will not go
+            return "broken"
+        return "missing" if config is None else "configured"
+
     def _incident_rows(
-        incidents: list[Incident], registry: Registry | None
+        self, incidents: list[Incident], registry: Registry | None, now: datetime
     ) -> list[dict[str, Any]]:
         rows = []
+        mail = self.mail_state()
+        try:
+            policy: Policy | None = self.policy()
+        except BadTimezone:
+            policy = None
         for incident in incidents:
             row = incident.to_json()
             system = registry.systems.get(incident.system_id) if registry else None
+            check = registry.checks.get(incident.check_id) if registry else None
             row["system_name"] = system.name if system else None
+            row["type"] = check.type if check else None
+            row["target"] = target_of(check) if check else None
+            # What was wrong: for an ended incident the last bad reading, not today's.
+            # What went wrong, kept on the incident: a first good reading while the incident
+            # is still open (or pruning after it ended) never replaces it.
+            kept = self.ledger.bad_text(incident.id)
+            latest = (
+                None
+                if kept
+                else self.ledger.latest(incident.check_id)
+                if incident.closed_at is None
+                else self.ledger.last_bad_until(incident.check_id, incident.closed_at)
+            )
+            if kept is not None:
+                row["summary"] = {"en": kept[0], "nl": kept[1]}
+            else:
+                row["summary"] = (
+                    {"en": latest.summary_en, "nl": latest.summary_nl}
+                    if latest is not None
+                    else {"en": "", "nl": ""}
+                )
+            row["first_bad_at"] = (
+                self.ledger.first_bad_before(incident.check_id, incident.opened_at)
+                or incident.opened_at
+            )
+            notices = self.ledger.notices_of(incident.id)
+            sent = [s for _, _, s, dropped in notices if s is not None and not dropped]
+            waiting = any(s is None for _, _, s, _ in notices)
+            row["mail"] = mail
+            row["notified_at"] = sent[-1] if sent else None
+            row["held_until"] = None
+            if (
+                waiting
+                and policy is not None
+                and incident.severity != 1
+                and in_quiet_hours(now, policy)
+            ):
+                row["held_until"] = _iso(quiet_end_after(now, policy))
             rows.append(row)
         return rows
 
@@ -594,7 +698,7 @@ class Service:
         sent = False
         try:
             if config is None:  # no mail is set up: nothing to send, nothing to keep
-                self.ledger.finish_notices(claimed_ids, now, sent=True)
+                self.ledger.finish_notices(claimed_ids, now, sent=True, dropped=True)
                 return Delivery()
             outcomes = [o for n in claimed if (o := _outcome(registry, n)) is not None]
             mail = notify.build(
@@ -626,6 +730,9 @@ class Service:
                 batch = self.measure(only)
                 with self.core.store.atomic():
                     outcomes = self.apply(batch)
+                    if only is None:
+                        # The scheduled pass went through, whether or not a check was due.
+                        self.ledger.beat(self.now())
                     if outcomes:
                         events = ",".join(e.value for o in outcomes for e in o.events)
                         self.core.audit.append(
@@ -638,6 +745,32 @@ class Service:
             self.core.audit.append("operator:cli", "monitoring.check.run", target, "failed")
             raise
         return outcomes, self.deliver(batch.registry, outcomes, "operator:cli")
+
+
+def target_of(check: Check) -> str | None:
+    """What a check looks at, as a person names it: the host of a web address, a host or a
+    domain name. Never the whole address (it may carry a path or a key)."""
+    url = check.settings.get("url")
+    if isinstance(url, str) and url:
+        try:
+            return urlsplit(url).hostname
+        except ValueError:
+            return None
+    for key in ("host", "name", "domain"):
+        value = check.settings.get(key)
+        if isinstance(value, str) and value:
+            return value
+    return None
+
+
+def quiet_end_after(now: datetime, policy: Policy) -> datetime:
+    """The next end of the quiet hours after ``now``, when held notices go out."""
+    zone = ZoneInfo(policy.timezone)
+    local = now.astimezone(zone)
+    end = datetime.combine(local.date(), policy.quiet_end, tzinfo=zone)
+    if end <= local:
+        end = datetime.combine(local.date() + timedelta(days=1), policy.quiet_end, tzinfo=zone)
+    return end
 
 
 def _outcome(registry: Registry, notice: Notice) -> Outcome | None:

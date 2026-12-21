@@ -100,7 +100,10 @@ def test_http_no_answer() -> None:
         port = s.getsockname()[1]
     obs = http.run(check("http", url=f"http://127.0.0.1:{port}/", timeout_seconds=2), T0)
     assert obs.status is Status.FAILED
-    assert obs.summary_nl.startswith("Geen antwoord")
+    # Said as a person reads it, never the raw exception text.
+    assert obs.summary_nl == "De verbinding werd geweigerd."
+    assert "Errno" not in obs.summary_en
+    assert obs.facts["error"] == "ConnectionRefusedError"
 
 
 @pytest.mark.parametrize("url", [None, "ftp://example.test", "example.test"])
@@ -423,7 +426,7 @@ def test_a_trickled_answer_stops_at_the_total_deadline() -> None:
         obs = http.run(check("http", url=url, contains="never", timeout_seconds=0.5), T0)
         assert time.monotonic() - started < 3
         assert obs.status is Status.FAILED
-        assert "time limit" in obs.summary_en
+        assert obs.summary_en == "No answer in time."
 
 
 class TrickleHeaders(BaseHTTPRequestHandler):
@@ -449,7 +452,7 @@ def test_trickled_headers_stop_at_the_total_deadline() -> None:
         obs = http.run(check("http", url=url, contains="never", timeout_seconds=1), T0)
         assert time.monotonic() - started < 2.5
         assert obs.status is Status.FAILED
-        assert "time limit" in obs.summary_en
+        assert obs.summary_en == "No answer in time."
 
 
 def test_a_trickled_tls_handshake_stops_at_the_total_deadline() -> None:
@@ -610,3 +613,15 @@ def test_domain_run_keeps_a_large_status_list_within_the_limits() -> None:
         obs = domain.run(check("domain", name="big.test", rdap_base=url), T0)
         assert obs.status is Status.HEALTHY
         assert len(str(obs.facts["rdap_status"])) <= 500
+
+
+def test_plain_error_tells_a_missing_name_from_a_lookup_hiccup() -> None:
+    from mvd.monitoring.monitors.common import plain_error
+
+    missing = socket.gaierror(socket.EAI_NONAME, "Name or service not known")
+    hiccup = socket.gaierror(socket.EAI_AGAIN, "Temporary failure in name resolution")
+    assert plain_error(missing)[0] == "This name does not exist."
+    assert plain_error(hiccup) == (
+        "The name could not be looked up right now.",
+        "De naam kon nu niet worden opgezocht.",
+    )

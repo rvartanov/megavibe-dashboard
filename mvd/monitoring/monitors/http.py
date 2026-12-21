@@ -12,7 +12,7 @@ from datetime import datetime
 
 from mvd.monitoring.model import Observation, Status
 from mvd.monitoring.monitors import net
-from mvd.monitoring.monitors.common import result, setting_int, timeout
+from mvd.monitoring.monitors.common import plain_error, result, setting_int, timeout
 from mvd.monitoring.registry import Check
 
 MAX_BODY = 1_000_000
@@ -43,13 +43,8 @@ def run(check: Check, now: datetime) -> Observation:
         code = response.status
         body = response.body
     except (OSError, ValueError) as exc:  # includes timeouts and the deadline
-        return result(
-            check,
-            now,
-            Status.FAILED,
-            f"No answer: {exc}",
-            f"Geen antwoord: {exc}",
-        )
+        en, nl = plain_error(exc)
+        return result(check, now, Status.FAILED, en, nl, facts={"error": type(exc).__name__})
     ms = round((time.monotonic() - started) * 1000, 1)
     metrics = {"response_ms": ms}
     facts: dict[str, str | int | float | bool] = {"status_code": code}

@@ -991,3 +991,160 @@ def test_the_timeline_keeps_the_status_an_incident_opened_with(
     assert incident["status"] == "failed"
     opened = [e for e in report["timeline"] if e["check"] == "web-app.http"]
     assert [(e["event"], e["status"]) for e in opened] == [("opened", "degraded")]
+
+
+# -- data for the page for people (plan step 1a) ------------------------------------------
+
+
+def test_the_status_says_when_the_scheduled_run_last_went_through(
+    world: tuple[World, Core, TestClient],
+) -> None:
+    w, core, client = world
+    watcher = person(core, "watcher", {"role": "monitoring-watcher"})
+    status = client.get("/api/monitoring/status", headers=watcher).json()
+    assert status["last_run_at"] is None
+    assert status["runner_stopped"] is True  # there are checks and no run ever went through
+    service = monitoring.Service(core, w.settings)
+    service.run()
+    status = client.get("/api/monitoring/status", headers=watcher).json()
+    assert status["last_run_at"] == "2026-12-11T12:00:00Z"
+    assert status["last_checked_at"] == "2026-12-11T12:00:00Z"
+    assert status["runner_stopped"] is False
+    # A pass with nothing due still beats; only a stopped runner goes quiet.
+    w.now += timedelta(seconds=30)
+    service.run()
+    w.now += timedelta(minutes=9)
+    assert client.get("/api/monitoring/status", headers=watcher).json()["runner_stopped"] is False
+    w.now += timedelta(minutes=2)
+    status = client.get("/api/monitoring/status", headers=watcher).json()
+    assert status["runner_stopped"] is True
+    assert status["last_run_at"] == "2026-12-11T12:00:30Z"
+    assert status["mail"] == "configured"
+
+
+def test_checks_name_their_target_and_interval_never_the_whole_address(
+    world: tuple[World, Core, TestClient],
+) -> None:
+    _, core, client = world
+    watcher = person(core, "watcher", {"role": "monitoring-watcher"})
+    tree = client.get("/api/monitoring/status", headers=watcher).json()["tree"]
+    service = tree[0]["children"][0]["children"][0]
+    by_id = {c["id"]: c for c in service["checks"]}
+    assert by_id["web-app.http"]["target"] == "app.example.test"
+    assert by_id["web-app.http"]["interval_seconds"] == 60
+    assert by_id["web-app.backup"]["target"] is None
+
+
+def test_an_incident_tells_what_is_wrong_and_whether_mail_went(
+    world: tuple[World, Core, TestClient],
+) -> None:
+    w, core, client = world
+    operator = person(core, "operator", {"role": "monitoring-operator"})
+    w.http = Status.FAILED
+    run_twice(w, client, operator)
+    rows = client.get("/api/monitoring/incidents", headers=operator).json()
+    row = next(r for r in rows if r["check"] == "web-app.http")
+    assert row["summary"] == {"en": "Answer is failed", "nl": "Antwoord is failed"}
+    assert row["type"] == "http"
+    assert row["target"] == "app.example.test"
+    assert row["mail"] == "configured"
+    assert row["notified_at"] is not None
+    assert row["held_until"] is None
+    one = client.get(f"/api/monitoring/incidents/{row['id']}", headers=operator).json()
+    events = [e["event"] for e in one["course"]]
+    assert events == ["first_bad", "opened", "mailed"]
+    assert client.get("/api/monitoring/incidents/999", headers=operator).status_code == 404
+    nobody = person(core, "nobody")
+    assert client.get(f"/api/monitoring/incidents/{row['id']}", headers=nobody).status_code == 403
+
+
+def test_a_held_notice_says_until_when(world: tuple[World, Core, TestClient]) -> None:
+    w, core, client = world
+    operator = person(core, "operator", {"role": "monitoring-operator"})
+    w.now = datetime(2026, 12, 11, 23, 30, tzinfo=UTC)  # 00:30 in Amsterdam
+    url = "/api/monitoring/checks/web-app.backup/observations"
+    reporter = person(core, "reporter", {"role": "admin"})
+    for _ in range(2):
+        sent = client.post(url, json=w.push(status=Status.FAILED), headers=reporter)
+        assert sent.status_code == 200, sent.text
+        w.now += timedelta(seconds=400)  # one report per 360 seconds
+    rows = client.get("/api/monitoring/incidents", headers=operator).json()
+    row = next(r for r in rows if r["check"] == "web-app.backup")
+    assert row["notified_at"] is None
+    assert row["held_until"] == "2026-12-12T07:00:00Z"  # 08:00 in Amsterdam
+
+
+def test_without_mail_nothing_claims_a_mail_went(tmp_path: Path) -> None:
+    w, core = build(tmp_path, mail=False)
+    client = TestClient(create_app(core))
+    operator = person(core, "operator", {"role": "monitoring-operator"})
+    w.http = Status.FAILED
+    run_twice(w, client, operator)
+    row = client.get("/api/monitoring/incidents", headers=operator).json()[0]
+    assert row["mail"] == "missing"
+    assert row["notified_at"] is None
+    course = client.get(f"/api/monitoring/incidents/{row['id']}", headers=operator).json()
+    events = [e["event"] for e in course["course"]]
+    assert "mailed" not in events
+    assert "not_mailed" in events
+    core.store.close()
+
+
+def test_a_mail_that_went_stays_told_when_mail_is_removed_later(
+    world: tuple[World, Core, TestClient],
+) -> None:
+    w, core, client = world
+    operator = person(core, "operator", {"role": "monitoring-operator"})
+    w.http = Status.FAILED
+    run_twice(w, client, operator)
+    assert w.settings is not None
+    environ = w.settings.environ
+    assert isinstance(environ, dict)
+    environ.clear()  # mail is taken away after the notice went out
+    row = next(
+        r
+        for r in client.get("/api/monitoring/incidents", headers=operator).json()
+        if r["check"] == "web-app.http"
+    )
+    assert row["mail"] == "missing"
+    assert row["notified_at"] is not None
+    one = client.get(f"/api/monitoring/incidents/{row['id']}", headers=operator).json()
+    assert "mailed" in [e["event"] for e in one["course"]]
+
+
+def test_an_ended_incident_keeps_what_was_wrong(world: tuple[World, Core, TestClient]) -> None:
+    w, core, client = world
+    operator = person(core, "operator", {"role": "monitoring-operator"})
+    w.http = Status.FAILED
+    run_twice(w, client, operator)
+    w.http = Status.HEALTHY
+    w.now += timedelta(seconds=60)
+    assert client.post("/api/monitoring/checks/run", headers=operator).status_code == 200
+    still = client.get("/api/monitoring/incidents", headers=operator).json()
+    for row in (r for r in still if r["check"] == "web-app.http"):
+        # One good reading does not close it yet, and does not hide what went wrong.
+        assert row["summary"]["en"] == "Answer is failed"
+    for _ in range(3):
+        w.now += timedelta(seconds=60)
+        assert client.post("/api/monitoring/checks/run", headers=operator).status_code == 200
+    closed = client.get("/api/monitoring/incidents?state=closed", headers=operator).json()
+    row = next(r for r in closed if r["check"] == "web-app.http")
+    assert row["summary"] == {"en": "Answer is failed", "nl": "Antwoord is failed"}
+    assert row["first_bad_at"] <= row["opened_at"]
+    # Observations are pruned after 30 days; what was wrong stays with the incident.
+    assert w.settings is not None
+    ledger = monitoring.Service(core, w.settings).ledger
+    ledger.prune(w.now + timedelta(days=60))
+    closed = client.get("/api/monitoring/incidents?state=closed", headers=operator).json()
+    row = next(r for r in closed if r["check"] == "web-app.http")
+    assert row["summary"] == {"en": "Answer is failed", "nl": "Antwoord is failed"}
+
+
+def test_history_says_since_when_it_measures(world: tuple[World, Core, TestClient]) -> None:
+    _, core, client = world
+    operator = person(core, "operator", {"role": "monitoring-operator"})
+    history = client.get("/api/monitoring/systems/web-app/history", headers=operator).json()
+    assert history["first_measured_at"] is None
+    client.post("/api/monitoring/checks/run", headers=operator)
+    history = client.get("/api/monitoring/systems/web-app/history", headers=operator).json()
+    assert history["first_measured_at"] == "2026-12-11"

@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 
 from mvd.monitoring.model import Observation, Status
 from mvd.monitoring.monitors import net
-from mvd.monitoring.monitors.common import result, setting_int, timeout
+from mvd.monitoring.monitors.common import plain_error, result, setting_int, timeout
 from mvd.monitoring.registry import Check
 
 
@@ -70,9 +70,8 @@ def run(check: Check, now: datetime) -> Observation:
             f"Certificaat niet vertrouwd: {reason}",
         )
     except (OSError, ssl.SSLError) as exc:
-        return result(
-            check, now, Status.FAILED, f"No TLS connection: {exc}", f"Geen TLS-verbinding: {exc}"
-        )
+        en, nl = plain_error(exc)
+        return result(check, now, Status.FAILED, en, nl, facts={"error": type(exc).__name__})
     if not cert or "notAfter" not in cert:
         return result(
             check, now, Status.UNKNOWN, "No certificate details", "Geen certificaatgegevens"
