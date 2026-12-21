@@ -31,7 +31,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
 
-from mvd.core import webpush
+from mvd.core import i18n, webpush
 from mvd.core.identity import Identities, Kind, Principal
 from mvd.core.storage import Migration, Schema, Store
 
@@ -130,6 +130,12 @@ def _iso(moment: datetime) -> str:
 
 def _parse(text: str) -> datetime:
     return datetime.fromisoformat(text)
+
+
+def both(key: str) -> str:
+    """A text MVD writes itself, Dutch then English: a push message has no language of its
+    own, like MVD's mails."""
+    return f"{i18n.translate(key, 'nl')} / {i18n.translate(key, 'en')}"
 
 
 def check_endpoint(endpoint: str) -> str:
@@ -323,7 +329,7 @@ class Push:
             ).fetchone()
         if row is None:
             raise PushError("no such device")
-        title, text = "MVD", "Push works on this device. / Push werkt op dit apparaat."
+        title, text = "MVD", both("push.message.test")
         return self._post(row, title, text, "#/push", urgent=True, poster=poster or self.poster)
 
     # Quiet hours ----------------------------------------------------------------------
@@ -404,7 +410,7 @@ class Push:
                     return {"id": "", "outcome": "dropped"}
                 kind, outcome = "more", "limited"
                 clean_title = sender.name[:MAX_TITLE]
-                clean_text = "More messages are waiting in MVD. / Er wachten meer berichten in MVD."
+                clean_text = both("push.message.more")
                 clean_link = "#/"
             due = moment
             if not urgent:
@@ -553,7 +559,10 @@ class Push:
                         (_iso(moment + pause), message_id),
                     )
                 continue
-            mailed = bool(mailer and mailer(principal, title, text, self._url(link)))
+            try:
+                mailed = bool(mailer and mailer(principal, title, text, self._url(link)))
+            except Exception:  # noqa: BLE001 (a mail failure must not stop the queue)
+                mailed = False
             self._finish(message_id, "mailed" if mailed else "dropped")
             done += int(mailed)
         return done

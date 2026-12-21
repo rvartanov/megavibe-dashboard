@@ -445,3 +445,38 @@ def test_the_app_is_installable_with_its_own_icon(core: Core) -> None:
     assert worker.status_code == 200
     assert worker.headers["content-type"].startswith("text/javascript")
     assert worker.headers["cache-control"] == "no-cache"
+
+
+def test_the_mail_fallback_really_sends(tmp_path: Path) -> None:
+    sent: list[tuple[str, str, str]] = []
+    built = build_core(
+        tmp_path / "mail",
+        origins=[MVD],
+        mail_sender=lambda to, subject, text: sent.append((to, subject, text)),
+    )
+    try:
+        who = person(built)
+        _, code = built.credentials.email_begin(who, "person-a@example.test")
+        built.credentials.email_confirm(who, code)
+        sent.clear()
+        built.push.send(sender(built), who, "ONE", "@person-a look", "#/cases", urgent=True)
+        assert core_web.deliver_push(built) == 1
+        assert len(sent) == 1
+        to, subject, text = sent[0]
+        assert to == "person-a@example.test"
+        assert subject.startswith("MVD: ")
+        assert "@person-a look" in text
+        assert MVD + "/#/cases" in text
+    finally:
+        built.store.close()
+
+
+def test_a_failing_mailer_does_not_stop_the_queue(core: Core) -> None:
+    who = person(core)
+    agent = sender(core)
+    core.push.send(agent, who, "t", "x", now=NOON)
+
+    def broken(*_: object) -> bool:
+        raise RuntimeError("mail server down")
+
+    assert core.push.deliver_due(mailer=broken, now=NOON) == 0
