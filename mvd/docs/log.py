@@ -61,7 +61,7 @@ class Line:
 
 def check_kind(kind: object) -> str:
     if kind not in KINDS:
-        raise LogError("kind is one of " + ", ".join(KINDS))
+        raise LogError("kind is one of " + ", ".join(KINDS), code="kind")
     return str(kind)
 
 
@@ -78,22 +78,23 @@ def check_line(
     text = clean(text, MAX_TEXT, "text").strip()
     source = clean(source, MAX_NOTE, "source").strip()
     if not text:
-        raise LogError("a log line needs text")
+        raise LogError("a log line needs text", code="empty")
     page = None if page in (None, "") else check_path(page)
     if day in (None, ""):
         day = utc_now()[:10]
     if not isinstance(day, str) or len(day) != 10:
-        raise LogError("date is a day like 2026-12-31")
+        raise LogError("date is a day like 2026-12-31", code="date")
     try:
         date.fromisoformat(day)
     except ValueError:
-        raise LogError("date is a day like 2026-12-31") from None
+        raise LogError("date is a day like 2026-12-31", code="date") from None
     found = findings(text) + findings(source)
     if found:
         raise LogError(
             "the text seems to hold "
             + ", ".join(sorted(set(found)))
-            + "; write a placeholder like {{name}} instead"
+            + "; write a placeholder like {{name}} instead",
+            code="private",
         )
     return kind, text, page, source, day
 

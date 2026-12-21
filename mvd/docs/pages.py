@@ -44,11 +44,13 @@ _HEADING = re.compile(r"^#\s+(.+?)\s*#*\s*$", re.MULTILINE)
 
 class PageError(ValueError):
     """A request about a page that cannot be done as asked. ``code`` names the reason for
-    the interface (``docs.invalid.<code>`` in the catalogues); the message is for agents."""
+    the interface (``docs.invalid.<code>`` in the catalogues); ``field`` names the field it
+    is about, if any; the message is for agents."""
 
-    def __init__(self, message: str, code: str = "invalid") -> None:
+    def __init__(self, message: str, code: str = "invalid", field: str | None = None) -> None:
         super().__init__(message)
         self.code = code
+        self.field = field
 
 
 class PageNotFound(LookupError):

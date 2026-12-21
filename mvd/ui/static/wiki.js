@@ -43,10 +43,16 @@ function errorKey(error) {
 
 // A short status line under a form; a refused text names its reason by code, from the
 // catalogues.
-const REASONS = ["path", "not_text", "too_long", "empty", "private", "no_words", "unchanged", "owner"];
+const REASONS = [
+  "path", "not_text", "too_long", "empty", "private", "no_words", "unchanged", "owner",
+  "register_name", "entry_key", "fields", "field", "required", "title", "principal", "kind", "date",
+];
 function say(ctx, box, error) {
-  const code = error?.status === 400 ? error?.detail?.code : null;
-  box.textContent = REASONS.includes(code) ? ctx.t(`docs.invalid.${code}`) : ctx.t(errorKey(error));
+  const detail = error?.status === 400 ? error?.detail : null;
+  const code = detail?.code;
+  box.textContent = REASONS.includes(code)
+    ? ctx.t(`docs.invalid.${code}`, { field: String(detail.field || "") })
+    : ctx.t(errorKey(error));
 }
 
 function editorHtml(ctx, { path = "", body = "", base = 0, isNew = false }) {

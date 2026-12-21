@@ -186,7 +186,8 @@ def router(core: Core) -> APIRouter:
             raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
         except PageError as exc:
             raise HTTPException(
-                status.HTTP_400_BAD_REQUEST, {"code": exc.code, "message": str(exc)}
+                status.HTTP_400_BAD_REQUEST,
+                {"code": exc.code, "field": exc.field, "message": str(exc)},
             ) from None
 
     # -- registers ---------------------------------------------------------------

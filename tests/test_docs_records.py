@@ -395,6 +395,23 @@ def test_bad_input_is_refused_before_the_action(core: Core, client: TestClient) 
     )
     assert bad.status_code == 400
     assert "IP address" in bad.json()["detail"]["message"]
+    # A refusal names its reason and field for the interface's catalogues.
+    wrong = client.put(
+        f"{API}/registers/components/entries/store",
+        json={"data": {"purpose": "x", "status": "gone"}, "base_version": 0},
+        headers=_auth(keeper),
+    )
+    assert wrong.status_code == 400
+    assert (wrong.json()["detail"]["code"], wrong.json()["detail"]["field"]) == ("field", "status")
+    missing = client.put(
+        f"{API}/registers/components/entries/store",
+        json={"data": {"status": "present"}, "base_version": 0},
+        headers=_auth(keeper),
+    )
+    assert (missing.json()["detail"]["code"], missing.json()["detail"]["field"]) == (
+        "required",
+        "purpose",
+    )
     assert (
         client.put(
             f"{API}/values", json={"key": "token", "value": "x"}, headers=_auth(keeper)

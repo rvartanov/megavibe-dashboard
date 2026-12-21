@@ -59,13 +59,17 @@ class EntryConflict(Exception):
 
 def check_name(name: object) -> str:
     if not isinstance(name, str) or not NAME.fullmatch(name) or name in RESERVED:
-        raise RegisterError("a register name is lower-case words with '-', like access")
+        raise RegisterError(
+            "a register name is lower-case words with '-', like access", code="register_name"
+        )
     return name
 
 
 def check_key(key: object) -> str:
     if not isinstance(key, str) or not KEY.fullmatch(key):
-        raise RegisterError("an entry key is lower-case words with '-', like backup-disk")
+        raise RegisterError(
+            "an entry key is lower-case words with '-', like backup-disk", code="entry_key"
+        )
     return key
 
 
@@ -77,17 +81,21 @@ def scope(name: str) -> str:
 def check_fields(fields: object) -> list[dict[str, Any]]:
     """Field definitions, cleaned: name, type, required, and per type its extras."""
     if not isinstance(fields, list) or not fields or len(fields) > MAX_FIELDS:
-        raise RegisterError(f"fields is a list of 1 to {MAX_FIELDS} field definitions")
+        raise RegisterError(
+            f"fields is a list of 1 to {MAX_FIELDS} field definitions", code="fields"
+        )
     seen: set[str] = set()
     out: list[dict[str, Any]] = []
     for f in fields:
         if not isinstance(f, dict):
-            raise RegisterError("each field is an object")
+            raise RegisterError("each field is an object", code="fields")
         name, typ = f.get("name"), f.get("type")
         if not isinstance(name, str) or not FIELD.fullmatch(name) or name in seen:
-            raise RegisterError(f"field name {name!r} must be unique lower-case words")
+            raise RegisterError(
+                f"field name {name!r} must be unique lower-case words", code="fields"
+            )
         if typ not in TYPES:
-            raise RegisterError(f"field type is one of {', '.join(TYPES)}")
+            raise RegisterError(f"field type is one of {', '.join(TYPES)}", code="fields")
         seen.add(name)
         field: dict[str, Any] = {"name": name, "type": typ, "required": f.get("required") is True}
         if typ == "enum":
@@ -98,12 +106,12 @@ def check_fields(fields: object) -> list[dict[str, Any]]:
                 and len(options) <= MAX_ITEMS
                 and all(isinstance(o, str) and o and len(o) <= 80 for o in options)
             ):
-                raise RegisterError(f"enum field {name} needs options")
+                raise RegisterError(f"enum field {name} needs options", code="fields")
             field["options"] = list(options)
         if typ == "list":
             of = f.get("of", "text")
             if of not in LIST_OF:
-                raise RegisterError(f"list field {name} holds {', '.join(LIST_OF)}")
+                raise RegisterError(f"list field {name} holds {', '.join(LIST_OF)}", code="fields")
             field["of"] = of
         if typ == "date":
             if f.get("due") is True:
@@ -121,7 +129,8 @@ def _refuse_private(text: str, what: str) -> None:
         raise RegisterError(
             f"the {what} seems to hold "
             + ", ".join(sorted(set(found)))
-            + "; point to where it is kept instead"
+            + "; point to where it is kept instead",
+            code="private",
         )
 
 
@@ -271,37 +280,43 @@ class Registers:
                 (ref, ref),
             ).fetchone()
         if row is None:
-            raise RegisterError(f"{ref!r} is not a known principal")
+            raise RegisterError(f"{ref!r} is not a known principal", code="principal")
         return str(row[0])
 
     def _value(self, field: dict[str, Any], raw: object, typ: str) -> object:
         name = field["name"]
         if typ == "list":
             if not isinstance(raw, list) or len(raw) > MAX_ITEMS:
-                raise RegisterError(f"{name} is a list of at most {MAX_ITEMS} items")
+                raise RegisterError(
+                    f"{name} is a list of at most {MAX_ITEMS} items", code="field", field=name
+                )
             return [self._value(field, item, field["of"]) for item in raw]
         if not isinstance(raw, str):
-            raise RegisterError(f"{name} must be text")
+            raise RegisterError(f"{name} must be text", code="field", field=name)
         text = clean(raw, MAX_VALUE, name).strip()
         if typ == "participant":
             return self._principal(text)
         if typ == "page":
             return check_path(text)
         if typ == "component" and not KEY.fullmatch(text):
-            raise RegisterError(f"{name} is a component key")
+            raise RegisterError(f"{name} is a component key", code="field", field=name)
         if typ == "url" and not text.startswith("https://"):
-            raise RegisterError(f"{name} must start with https://")
+            raise RegisterError(f"{name} must start with https://", code="field", field=name)
         if typ == "date":
             try:
                 date.fromisoformat(text)
             except ValueError:
-                raise RegisterError(f"{name} is a date like 2026-12-31") from None
+                raise RegisterError(
+                    f"{name} is a date like 2026-12-31", code="field", field=name
+                ) from None
             if len(text) != 10:
-                raise RegisterError(f"{name} is a date like 2026-12-31")
+                raise RegisterError(f"{name} is a date like 2026-12-31", code="field", field=name)
         if typ == "enum" and text not in field["options"]:
-            raise RegisterError(f"{name} is one of {', '.join(field['options'])}")
+            raise RegisterError(
+                f"{name} is one of {', '.join(field['options'])}", code="field", field=name
+            )
         if typ == "text" and "\n" in text:
-            raise RegisterError(f"{name} is one line")
+            raise RegisterError(f"{name} is one line", code="field", field=name)
         return text
 
     def clean_entry(
@@ -312,17 +327,23 @@ class Registers:
         register = self.register(name)
         check_key(key)
         if not isinstance(data, dict):
-            raise RegisterError("data is an object of field values")
+            raise RegisterError("data is an object of field values", code="field")
         known = {f["name"]: f for f in register.fields}
         unknown = set(data) - set(known)
         if unknown:
-            raise RegisterError("unknown fields: " + ", ".join(sorted(unknown)))
+            raise RegisterError(
+                "unknown fields: " + ", ".join(sorted(unknown)),
+                code="field",
+                field=", ".join(sorted(unknown)),
+            )
         out: dict[str, Any] = {}
         for field_name, field in known.items():
             raw = data.get(field_name)
             if raw is None or raw == "" or raw == []:
                 if field["required"]:
-                    raise RegisterError(f"{field_name} is required")
+                    raise RegisterError(
+                        f"{field_name} is required", code="required", field=field_name
+                    )
                 continue
             out[field_name] = self._value(field, raw, field["type"])
         reason = clean(reason, MAX_NOTE, "reason").strip()
@@ -337,7 +358,7 @@ class Registers:
         title = clean(title, MAX_TITLE, "title").strip()
         about = clean(about, MAX_ABOUT, "about").strip()
         if not title:
-            raise RegisterError("a register needs a title")
+            raise RegisterError("a register needs a title", code="title")
         checked = check_fields(fields)
         _refuse_private(title + "\n" + about + "\n" + json.dumps(checked), "definition")
         return title, checked, about
@@ -389,7 +410,7 @@ class Registers:
                     f"the entry is at version {current}, not {base_version}; read it again"
                 )
             if row is not None and str(row[1]) == body and bool(row[2]) == retired:
-                raise RegisterError("nothing changed")
+                raise RegisterError("nothing changed", code="unchanged")
             conn.execute(
                 "INSERT INTO docs_entry (register, key, version, data, retired, reason, author,"
                 " actor, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -427,7 +448,8 @@ class Registers:
                 return
             if state.get(key) == 1:
                 raise RegisterError(
-                    "components depend on each other in a circle: " + " > ".join([*trail, key])
+                    "components depend on each other in a circle: " + " > ".join([*trail, key]),
+                    code="fields",
                 )
             state[key] = 1
             for dep in comps[key]:
