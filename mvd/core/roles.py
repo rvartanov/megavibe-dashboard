@@ -318,6 +318,8 @@ class Roles:
                     self._check_giver(by, found)
         if self._permissions.part_of(by, role.holder):
             raise RoleError("nobody hands out a role they fill")
+        if self._permissions.touches_stand_in(by, role.holder):
+            raise RoleError("a standing order never hands out a role its agent fills")
         self._check_holder(by, role.holder)
         assignment = Assignment(
             "a_" + secrets.token_hex(8),
@@ -367,10 +369,13 @@ class Roles:
         if not role.active:
             raise RoleError("the role is disabled")
         self._check_authority(by)
-        if by.kind is not Kind.PERSON:
+        if by.kind is not Kind.PERSON or by.standing is not None:
+            # A standing order never makes new agents or credentials.
             raise RoleError("only a person connects a service to a role")
         if self._permissions.part_of(by, role.holder):
             raise RoleError("nobody hands out a role they fill")
+        if self._permissions.touches_stand_in(by, role.holder):
+            raise RoleError("a standing order never hands out a role its agent fills")
         self._check_holder(by, role.holder)
         with self._store.unit() as conn:
             try:
@@ -464,6 +469,8 @@ class Roles:
             raise RoleError("only a person gives out a role's credential")
         if self._permissions.part_of(by, role.holder):
             raise RoleError("nobody hands out a role they fill")
+        if self._permissions.touches_stand_in(by, role.holder):
+            raise RoleError("a standing order never hands out a role its agent fills")
         self._check_holder(by, role.holder)
 
     # -- checks -----------------------------------------------------------
@@ -477,6 +484,8 @@ class Roles:
         self._check_authority(by)
         if by.id == receiver.id:
             raise RoleError("nobody gives themselves a role or a group")
+        if by.standing is not None and by.standing.agent == receiver.id:
+            raise RoleError("a standing order never gives its own agent a role or a group")
         if self._identities.created_by(receiver.id) == by.id:
             raise RoleError("nobody gives a role or a group to a principal they created")
 
@@ -492,6 +501,8 @@ class Roles:
             for (role_id,) in roles:
                 if self._permissions.part_of(by, Holder("role", str(role_id))):
                     raise RoleError("nobody hands out a role they fill")
+                if self._permissions.touches_stand_in(by, Holder("role", str(role_id))):
+                    raise RoleError("a standing order never hands out a role its agent fills")
                 self._check_holder(by, Holder("role", str(role_id)))
 
     def _check_holder(self, by: Principal, holder: Holder) -> None:

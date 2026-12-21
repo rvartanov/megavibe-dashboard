@@ -1,0 +1,243 @@
+"""Standing orders (plan step 0b, issue #109): a person lets a role change roles and grants
+for them without an approval per change. Synthetic data only."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+from mvd.app import build_core, create_app
+from mvd.core.context import Core
+from mvd.core.identity import Kind, Principal
+
+MVD = "https://mvd.example.test"
+ORIGIN = {"Origin": MVD}
+SESSION = "/api/core/session"
+API = "/api/core"
+
+
+@pytest.fixture
+def core(tmp_path: Path) -> Iterator[Core]:
+    built = build_core(tmp_path / "data", origins=[MVD])
+    yield built
+    built.store.close()
+
+
+@pytest.fixture
+def client(core: Core) -> TestClient:
+    return TestClient(create_app(core), base_url=MVD)
+
+
+def _person(core: Core, name: str = "person-a") -> tuple[Principal, str]:
+    who = core.identities.add(name, Kind.PERSON)
+    core.permissions.grant(who, by=who, bootstrap=True, role="admin")
+    for action in ("core.token.issue", "core.grant.manage", "core.role.manage"):
+        core.permissions.grant(who, by=who, bootstrap=True, pattern=action)
+    return who, core.identities.issue_token(who.id, "test")[1]
+
+
+def _browser(core: Core, token: str) -> TestClient:
+    browser = TestClient(create_app(core), base_url=MVD)
+    assert browser.post(SESSION, json={"token": token}, headers=ORIGIN).status_code == 200
+    return browser
+
+
+class Estate:
+    """A person, a keeper role filled by an agent, and a helper role to hand out."""
+
+    def __init__(self, core: Core) -> None:
+        self.person, self.person_token = _person(core)
+        self.keeper = core.roles.create_role("keeper", by=self.person)
+        for pattern in ("core.role.read", "core.role.manage"):
+            core.permissions.grant_holder(self.keeper.holder, by=self.person, pattern=pattern)
+        entity, _, token = core.roles.connect(self.keeper.id, "agent-a", by=self.person, days=30)
+        assert token is not None
+        self.agent, self.agent_token = entity, token
+        self.helper = core.roles.create_role("helper", by=self.person)
+        core.permissions.grant_holder(
+            self.helper.holder, by=self.person, pattern="monitoring.status.read"
+        )
+        # Someone else to give the helper role (not made by the person).
+        maker, _ = _person(core, "person-b")
+        self.other = core.identities.add("agent-b", Kind.AGENT)
+        assert maker.id != self.person.id
+
+    def stand_in(self, name: str = "person-a") -> dict[str, str]:
+        return {"Authorization": f"Bearer {self.agent_token}", "MVD-For": name}
+
+
+def _order(core: Core, estate: Estate, actions: list[str] | None = None) -> dict[str, Any]:
+    browser = _browser(core, estate.person_token)
+    given = browser.post(
+        f"{API}/standing-orders",
+        json={
+            "role": estate.keeper.id,
+            "actions": actions or ["core.role.manage", "core.grant.manage"],
+            "days": 30,
+        },
+        headers=ORIGIN,
+    )
+    assert given.status_code == 201, given.text
+    return dict(given.json())
+
+
+def test_with_an_order_the_agent_assigns_a_role_at_once_and_it_is_reported(
+    core: Core, client: TestClient
+) -> None:
+    estate = Estate(core)
+    # Without an order: the person must approve.
+    asked = client.post(
+        f"{API}/estate/roles/{estate.helper.id}/assignments",
+        json={"principal": estate.other.id},
+        headers={"Authorization": f"Bearer {estate.agent_token}"},
+    )
+    assert asked.status_code == 202, asked.text
+    order = _order(core, estate)
+    assert order["role_name"] == "keeper"
+    done = client.post(
+        f"{API}/estate/roles/{estate.helper.id}/assignments",
+        json={"principal": estate.other.id},
+        headers=estate.stand_in(),
+    )
+    assert done.status_code == 201, done.text
+    assert [a.principal for a in core.roles.assignments(estate.helper.id)] == [estate.other.id]
+    reports = core.approvals.reports(10)
+    assert any(
+        r["action"] == "core.role.manage" and f"order={order['id']}" in str(r["actor"])
+        for r in reports
+    )
+
+
+def test_an_order_is_given_only_in_a_fresh_browser_session(core: Core, client: TestClient) -> None:
+    estate = Estate(core)
+    with_token = client.post(
+        f"{API}/standing-orders",
+        json={"role": estate.keeper.id, "actions": ["core.role.manage"]},
+        headers={"Authorization": f"Bearer {estate.person_token}"},
+    )
+    assert with_token.status_code == 403
+    refused = _browser(core, estate.person_token).post(
+        f"{API}/standing-orders",
+        json={"role": estate.keeper.id, "actions": ["core.token.issue"]},
+        headers=ORIGIN,
+    )
+    assert refused.status_code == 400
+
+
+def test_an_order_never_widens_its_own_agent(core: Core, client: TestClient) -> None:
+    estate = Estate(core)
+    _order(core, estate)
+    to_itself = client.post(
+        f"{API}/estate/roles/{estate.helper.id}/assignments",
+        json={"principal": estate.agent.id},
+        headers=estate.stand_in(),
+    )
+    assert to_itself.status_code == 400, to_itself.text
+    assert "standing order" in to_itself.json()["detail"]
+    own_role = client.post(
+        f"{API}/estate/roles/{estate.keeper.id}/grants",
+        json={"pattern": "monitoring.status.read"},
+        headers=estate.stand_in(),
+    )
+    assert own_role.status_code == 400, own_role.text
+    assert "standing order" in own_role.json()["detail"]
+    own_role_out = client.post(
+        f"{API}/estate/roles/{estate.keeper.id}/assignments",
+        json={"principal": estate.other.id},
+        headers=estate.stand_in(),
+    )
+    assert own_role_out.status_code == 400, own_role_out.text
+    assert "standing order" in own_role_out.json()["detail"]
+    patterns = [g.pattern for g in core.permissions.holder_grants(estate.keeper.holder)]
+    assert patterns == ["core.role.read", "core.role.manage"]
+
+
+def test_an_order_covers_its_actions_only(core: Core, client: TestClient) -> None:
+    estate = Estate(core)
+    _order(core, estate, ["core.role.manage"])
+    grant = client.post(
+        f"{API}/estate/roles/{estate.helper.id}/grants",
+        json={"pattern": "monitoring.status.read"},
+        headers=estate.stand_in(),
+    )
+    assert grant.status_code == 403, grant.text
+    people = client.post(
+        f"{API}/principals",
+        json={"name": "agent-x", "kind": "agent"},
+        headers=estate.stand_in(),
+    )
+    assert people.status_code == 403
+    token = client.post(
+        f"{API}/principals/{estate.other.id}/tokens",
+        json={"label": "x"},
+        headers=estate.stand_in(),
+    )
+    assert token.status_code == 403
+    assert core.identities.by_name("agent-x") is None
+
+
+def test_no_order_or_another_person_is_refused(core: Core, client: TestClient) -> None:
+    estate = Estate(core)
+    for name in ("person-a", "person-b", "nobody"):
+        refused = client.get(f"{API}/estate/roles", headers=estate.stand_in(name))
+        assert refused.status_code == 403
+        assert refused.json()["detail"]["code"] == "no_standing_order"
+    _order(core, estate)
+    assert client.get(f"{API}/estate/roles", headers=estate.stand_in()).status_code == 200
+    assert client.get(f"{API}/estate/roles", headers=estate.stand_in("person-b")).status_code == 403
+
+
+def test_ending_the_order_stops_it_and_only_its_person_ends_it(
+    core: Core, client: TestClient
+) -> None:
+    estate = Estate(core)
+    order = _order(core, estate)
+    other_token = _person(core, "person-c")[1]
+    refused = client.post(
+        f"{API}/standing-orders/{order['id']}/end",
+        headers={"Authorization": f"Bearer {other_token}"},
+    )
+    assert refused.status_code == 404
+    by_agent = client.post(f"{API}/standing-orders/{order['id']}/end", headers=estate.stand_in())
+    assert by_agent.status_code == 404
+    ended = client.post(
+        f"{API}/standing-orders/{order['id']}/end",
+        headers={"Authorization": f"Bearer {estate.person_token}"},
+    )
+    assert ended.status_code == 200
+    assert ended.json()["live"] is False
+    after = client.post(
+        f"{API}/estate/roles/{estate.helper.id}/assignments",
+        json={"principal": estate.other.id},
+        headers=estate.stand_in(),
+    )
+    assert after.status_code == 403
+
+
+def test_the_order_needs_the_person_to_still_hold_it_freely(core: Core, client: TestClient) -> None:
+    estate = Estate(core)
+    _order(core, estate)
+    grant = next(
+        g for g in core.permissions.grants(estate.person) if g.pattern == "core.role.manage"
+    )
+    with core.store.transaction() as conn:
+        conn.execute("DELETE FROM grant_entry WHERE id = ?", (grant.id,))
+    after = client.post(
+        f"{API}/estate/roles/{estate.helper.id}/assignments",
+        json={"principal": estate.other.id},
+        headers=estate.stand_in(),
+    )
+    assert after.status_code == 403
+
+
+def test_a_new_order_to_the_same_role_replaces_the_earlier_one(core: Core) -> None:
+    estate = Estate(core)
+    first = _order(core, estate)
+    second = _order(core, estate, ["core.role.manage"])
+    live = [o for o in core.standing.of_person(estate.person.id) if o.live]
+    assert [o.id for o in live] == [second["id"]]
+    assert first["id"] != second["id"]

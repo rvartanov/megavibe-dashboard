@@ -264,7 +264,7 @@ class Proposals:
     def _may_see(self, decider: Principal, proposal: Proposal) -> bool:
         # The concierge role, or a person acting as themselves; never the proposer, never
         # someone the proposal would change, never through a narrowed token.
-        if not decider.active or decider.restriction is not None:
+        if not decider.active or decider.restriction is not None or decider.standing:
             return False
         if not (is_concierge(decider) or (decider.kind is Kind.PERSON and not decider.role)):
             return False

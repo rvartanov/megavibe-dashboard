@@ -116,6 +116,7 @@ def _by_passkey(core: Core, request: Request, who: Principal) -> bool:
         or who.restriction is not None
         or who.assignment is not None
         or who.via is not None
+        or who.standing is not None
     ):
         return False
     sid = request.cookies.get(COOKIE)
