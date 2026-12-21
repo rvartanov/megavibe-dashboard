@@ -43,7 +43,7 @@ from dataclasses import dataclass, replace
 from enum import StrEnum
 
 from mvd.core.actions import ActionRegistry, Risk, UnknownActionError, pattern_matches
-from mvd.core.identity import Kind, Principal, live_assignment, principal_groups
+from mvd.core.identity import Kind, Principal, direct_roles, live_assignment, principal_groups
 from mvd.core.storage import Migration, Schema, Store, utc_now
 
 # Patterns beyond exact names and "prefix.*": every action, and every read action.
@@ -815,15 +815,23 @@ class Permissions:
     def effective_grants(self, principal: Principal) -> list[Grant | HolderGrant]:
         """The grants a principal acts with right now.
 
-        Acting as a role: only that role's grants, while the assignment is live.
+        Acting as a role: that role's grants while the assignment is live, together with
+        those of every other role the principal fills directly right now (plan step 0c),
+        never its own grants or its groups'.
         Acting as itself: its own grants and those of its groups.
         """
         if principal.assignment is not None:
             with self._store.reading() as conn:
                 live = live_assignment(conn, principal.assignment, principal.id)
-            if live is None:
-                return []
-            return list(self.holder_grants(Holder("role", live[0])))
+                if live is None:
+                    return []
+                role_ids = [live[0]] + [
+                    r for a, r, _ in direct_roles(conn, principal.id) if a != principal.assignment
+                ]
+            acting: list[Grant | HolderGrant] = []
+            for role_id in dict.fromkeys(role_ids):
+                acting.extend(self.holder_grants(Holder("role", role_id)))
+            return acting
         found: list[Grant | HolderGrant] = list(self.grants(principal))
         with self._store.reading() as conn:
             groups = principal_groups(conn, principal.id)

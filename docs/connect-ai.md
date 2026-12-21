@@ -9,7 +9,8 @@ This is the normal way. Add MVD's address (`https://<mvd address>/mcp`) as a con
 AI service. The service sends you to MVD, where you sign in with your passkey and choose what
 the connection gets:
 
-- **An existing role**: the service fills that role.
+- **One or more existing roles**: the service fills those roles and may do what they may
+  do together.
 - **Separate rights**: you tick the actions the service may do and how (freely, reported
   afterwards, or only after your approval each time). MVD makes a role for this connection
   alone, named after it, with exactly those rights, and the service fills it. You can change
@@ -17,6 +18,16 @@ the connection gets:
 
 The service then gets an access key for 15 minutes at a time and renews it itself for the
 number of days you chose. Ending the assignment under Roles ends the connection at once.
+
+## Several roles on one connection
+
+A connection can fill several roles at once, for example *web editor* and *personal
+assistant* side by side. Pick them on the consent page, or give the connection another role
+later under Roles: you may do that for a connection you made yourself (the same exception as
+connecting it), and anyone may who could give that role to any agent. The rights add up; each
+role ends with its own assignment. Ending the role the connection was made with ends the
+connection. A connection's roles never let it hand rights on, and roles through a group do
+not count for a connection: only roles given to it directly.
 
 ## A public entrance for agents, a private consent page
 

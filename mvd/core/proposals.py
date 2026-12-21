@@ -26,7 +26,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 from mvd.core.approvals import RequestContext, shown
-from mvd.core.identity import Kind, Principal, live_assignment
+from mvd.core.identity import Kind, Principal, acting_roles, live_assignment
 from mvd.core.permissions import Holder, Mode, Permissions
 from mvd.core.storage import Store, utc_now
 
@@ -331,7 +331,7 @@ class Proposals:
 
 
 def is_concierge(who: Principal) -> bool:
-    return who.role == CONCIERGE and who.assignment is not None
+    return who.assignment is not None and (who.role == CONCIERGE or CONCIERGE in who.roles)
 
 
 def _principal(
@@ -348,4 +348,13 @@ def _principal(
     live = live_assignment(conn, assignment, who.id)
     if live is None:
         return None
-    return Principal(who.id, who.name, who.kind, who.active, None, assignment, live[1])
+    return Principal(
+        who.id,
+        who.name,
+        who.kind,
+        who.active,
+        None,
+        assignment,
+        live[1],
+        acting_roles(conn, who, live[1]),
+    )

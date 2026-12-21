@@ -143,6 +143,9 @@ def test_nobody_assigns_to_themselves_or_their_own_creation(env: Env) -> None:
     made = env.ids.add("helper", Kind.AGENT, created_by=env.admin.id)
     with pytest.raises(RoleError):
         env.roles.assign(role.id, by=env.admin, principal=made)
+    group = env.roles.create_group("crew", by=env.admin)
+    with pytest.raises(RoleError):
+        env.roles.add_member(group.id, made, by=env.admin)
 
 
 def test_nobody_widens_a_role_they_fill(env: Env) -> None:

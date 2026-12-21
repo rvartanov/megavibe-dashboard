@@ -17,6 +17,8 @@ function requestId() {
 // A name suggestion from the client's own name: lower case, safe characters only.
 // The most separate rights one connection gets (``OAuthDecision.grants`` on the server).
 const MAX_RIGHTS = 30;
+// One connection can carry several roles (plan step 0c): the first and at most this many more.
+const MAX_ALSO = 4;
 
 function suggestName(text) {
   const slug = String(text).toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^[^a-z0-9]+/, "").slice(0, 40);
@@ -26,6 +28,7 @@ function suggestName(text) {
 function errorText(ctx, error) {
   if (error?.detail?.code === "approval_required") return ctx.t("oauth.error.approval_required");
   if (error?.detail?.code === "rights_need_approval") return ctx.t("oauth.error.rights_need_approval");
+  if (error?.detail?.code === "roles_need_approval") return ctx.t("oauth.error.roles_need_approval");
   if (error?.status === 404) return ctx.t("oauth.error.expired");
   if (error?.status === 403) return ctx.t("oauth.error.forbidden");
   if (error?.status === 400 && typeof error.detail === "string") return ctx.t("oauth.error.refused", { reason: error.detail });
@@ -80,7 +83,6 @@ export async function showOAuth(ctx) {
   }
   const client = request.client;
   const from = client.host ? t("oauth.from_host", { host: client.host }) : t("oauth.from_this_computer");
-  const roleOptions = roles.map((r) => `<option value="${esc(r.id)}">${esc(r.name)}</option>`).join("");
   main.innerHTML = `<h1>${esc(t("oauth.title"))}</h1>
     <section class="ds-card">
       <h2>${esc(t("oauth.asks", { name: client.name }))}</h2>
@@ -95,9 +97,9 @@ export async function showOAuth(ctx) {
       <label class="ds-check"><input type="radio" name="kind" value="role" ${roles.length ? "checked" : "disabled"}> ${esc(t("oauth.gets_role"))}</label>
       <label class="ds-check"><input type="radio" name="kind" value="rights" ${roles.length ? "" : "checked"}> ${esc(t("oauth.gets_rights"))}</label></fieldset>
       <div data-kind="role" ${roles.length ? "" : "hidden"}>
-      <label class="ds-field"><span class="ds-label">${esc(t("oauth.role"))}</span>
-      <select class="ds-select" name="role">${roleOptions}</select>
-      <span class="ds-hint">${esc(t("oauth.role_hint"))}</span></label></div>
+      <fieldset class="ds-field"><legend class="ds-label">${esc(t("oauth.roles"))}</legend>
+      ${roles.map((r, i) => `<label class="ds-check"><input type="checkbox" name="role" value="${esc(r.id)}" ${i === 0 ? "checked" : ""}> ${esc(r.name)}</label>`).join("")}
+      <span class="ds-hint">${esc(t("oauth.roles_hint"))}</span></fieldset></div>
       <div data-kind="rights" ${roles.length ? "hidden" : ""}>
       <p class="ds-hint">${esc(t("oauth.rights_hint"))}</p>
       ${rightsPicker(ctx, actions)}
@@ -141,7 +143,12 @@ export async function showOAuth(ctx) {
     event.preventDefault();
     const data = new FormData(form);
     const base = { approve: true, name: data.get("name").trim(), days: Number(data.get("days")) };
-    if (data.get("kind") === "role") return decide({ ...base, role: data.get("role") });
+    if (data.get("kind") === "role") {
+      const [role, ...also] = data.getAll("role");
+      if (!role) return say(t("oauth.roles_none"));
+      if (also.length > MAX_ALSO) return say(t("oauth.roles_too_many", { max: String(MAX_ALSO + 1) }));
+      return decide({ ...base, role, also });
+    }
     const picked = data.getAll("action");
     if (!picked.length) return say(t("oauth.rights_none"));
     if (picked.length > MAX_RIGHTS) return say(t("oauth.rights_too_many", { max: String(MAX_RIGHTS) }));

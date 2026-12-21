@@ -35,7 +35,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlencode, urlsplit
 
-from mvd.core.identity import Identities, Kind, Principal, live_assignment
+from mvd.core.identity import Identities, Kind, Principal, acting_roles, live_assignment
 from mvd.core.storage import Migration, Schema, Store, utc_now
 
 ACCESS_PREFIX = "mvda_"
@@ -793,7 +793,12 @@ class OAuth:
         role = live_assignment(conn, str(row[1]), principal.id)
         if role is None:
             return None
-        return replace(principal, assignment=str(row[1]), role=role[1])
+        return replace(
+            principal,
+            assignment=str(row[1]),
+            role=role[1],
+            roles=acting_roles(conn, principal, role[1]),
+        )
 
     def revoke(self, token: str) -> None:
         """RFC 7009: a refresh token ends its grant, an access token only itself. An

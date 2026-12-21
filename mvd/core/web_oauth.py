@@ -31,7 +31,7 @@ from mvd.core.oauth import (
     canonical_resource,
     with_query,
 )
-from mvd.core.permissions import GrantError, Mode
+from mvd.core.permissions import GrantError, Mode, strictest
 from mvd.core.roles import RoleError
 from mvd.core.web import (
     BrowserDep,
@@ -295,6 +295,9 @@ class SeparateGrant(BaseModel):
 class OAuthDecision(BaseModel):
     approve: bool
     role: str | None = None
+    # More roles for the same connection (plan step 0c): their rights add up, each ends
+    # with its own assignment.
+    also: list[str] = Field(default_factory=list, max_length=4)
     # Instead of a role: separate rights, which become a role of this connection alone
     # (ADR 0003: an assignment always carries a whole role).
     grants: list[SeparateGrant] | None = Field(default=None, min_length=1, max_length=30)
@@ -338,14 +341,36 @@ def api_routes(api: APIRouter, core: Core) -> None:
                 status.HTTP_400_BAD_REQUEST, "choose a name and either a role or separate rights"
             )
         if body.grants is not None:
+            if body.also:
+                raise HTTPException(
+                    status.HTTP_400_BAD_REQUEST, "more roles go with a role, not separate rights"
+                )
             return {"redirect": _connect_with_rights(core, who, request_id, body)}
         role_id, name = body.role, body.name
         assert role_id is not None  # noqa: S101 (checked above)
+        also = list(dict.fromkeys(r for r in body.also if r != role_id))
+        # Each further role is a change of its own: it is held like the first, and when
+        # any of them needs an approval the combined change is refused (one approval
+        # records one action), so the person connects with fewer roles.
+        modes = [core.permissions.mode(who, manage, f"role:{r}") for r in also]
+        if None in modes:
+            perform(core, who, manage, lambda: None, scope=f"role:{also[modes.index(None)]}")
+        if Mode.APPROVE in modes:
+            core.audit.append(who.actor, manage, f"connect name={name} via=oauth", "denied")
+            raise HTTPException(
+                status.HTTP_403_FORBIDDEN,
+                {
+                    "code": "roles_need_approval",
+                    "message": "one of these roles needs an approval here; connect with fewer",
+                },
+            )
 
         def run() -> tuple[Principal, str, str]:
             entity, assignment, _ = core.roles.connect(
                 role_id, name, by=who, days=body.days, via=None
             )
+            for extra in also:
+                core.roles.assign(extra, by=who, principal=entity)
             redirect = core.oauth.approve(
                 request_id, entity=entity, assignment=assignment.id, days=body.days, by=who
             )
@@ -358,8 +383,10 @@ def api_routes(api: APIRouter, core: Core) -> None:
                 manage,
                 run,
                 scope=f"role:{role_id}",
-                detail=f"connect name={name} via=oauth days={body.days}",
+                detail=f"connect name={name} via=oauth days={body.days}"
+                + (f" also={' '.join(also)}" if also else ""),
                 outcome_detail=lambda r: f"principal={r[0].id} assignment={r[1]}",
+                at_least=strictest([m for m in modes if m is not None] + [Mode.FREE]),
             )
         except (RoleError, GrantError) as exc:
             raise bad_request(exc) from None

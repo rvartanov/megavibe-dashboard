@@ -789,3 +789,61 @@ def test_the_consent_address_must_be_one_of_the_origins(tmp_path: Path) -> None:
 
     with pytest.raises(OriginError):
         build_core(tmp_path / "bad", origins=[MVD], consent_origin="https://elsewhere.example.test")
+
+
+def test_one_connection_can_get_several_roles(core: Core, client: TestClient) -> None:
+    admin = _admin(core)
+    _signed_in(client, admin)
+    watcher = _role(client)
+    who = core.identities.by_name("admin")
+    assert who is not None
+    reader = core.roles.create_role("reader", by=who)
+    granted = client.post(
+        f"/api/core/estate/roles/{reader.id}/grants",
+        json={"pattern": "core.role.read"},
+        headers=ORIGIN,
+    )
+    assert granted.status_code == 201, granted.text
+    client.cookies.clear()
+    request_id, verifier = _pending(client, admin)
+    decided = client.post(
+        f"/api/core/oauth/requests/{request_id}/decision",
+        json={"approve": True, "role": watcher, "also": [reader.id], "name": "both", "days": 30},
+        headers=ORIGIN,
+    )
+    assert decided.status_code == 200, decided.text
+    client.cookies.clear()
+    code = _query(decided.json()["redirect"])["code"]
+    got = _exchange(client, code, verifier).json()
+    acting = core.oauth.authenticate(got["access_token"], issuer=MVD)
+    assert acting is not None
+    assert acting.roles == ("watcher", "reader")
+
+
+def test_more_roles_are_refused_where_one_of_them_needs_an_approval(
+    core: Core, client: TestClient
+) -> None:
+    admin = _admin(core)
+    _signed_in(client, admin)
+    watcher = _role(client)
+    who = core.identities.by_name("admin")
+    assert who is not None
+    other = core.roles.create_role("guarded", by=who)
+    core.permissions.grant(
+        who,
+        by=who,
+        bootstrap=True,
+        pattern="core.role.manage",
+        scope=f"role:{other.id}",
+        mode=Mode.APPROVE,
+    )
+    client.cookies.clear()
+    request_id, _ = _pending(client, admin)
+    refused = client.post(
+        f"/api/core/oauth/requests/{request_id}/decision",
+        json={"approve": True, "role": watcher, "also": [other.id], "name": "z", "days": 30},
+        headers=ORIGIN,
+    )
+    assert refused.status_code == 403, refused.text
+    assert refused.json()["detail"]["code"] == "roles_need_approval"
+    assert core.identities.by_name("z") is None
