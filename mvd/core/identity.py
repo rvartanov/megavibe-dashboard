@@ -211,7 +211,12 @@ class Principal:
             return f"{self.standing.agent_actor} for {own} order={self.standing.order}"
         if self.via is not None:
             return f"{self.via} on behalf of {own}"
-        return f"role:{self.role} via {own}" if self.role is not None else own
+        if self.role is None:
+            return own
+        # Other roles the connection fills add their grants; the audit names them too.
+        others = [r for r in self.roles if r != self.role]
+        also = f" with role:{',role:'.join(others)}" if others else ""
+        return f"role:{self.role} via {own}{also}"
 
 
 class IdentityError(ValueError):

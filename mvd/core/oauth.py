@@ -768,6 +768,19 @@ class OAuth:
             " (SELECT assignment FROM oauth_grant WHERE id = ?)",
             (utc_now(), grant_id),
         )
+        # More roles given to the same connection (plan step 0c) carry no credential of
+        # their own: once the entity holds no live credential at all, they end too, so no
+        # role stays behind for a later credential to pick up.
+        now = utc_now()
+        conn.execute(
+            "UPDATE assignment SET ended_at = ? WHERE ended_at IS NULL AND principal ="
+            " (SELECT principal FROM oauth_grant WHERE id = ?)"
+            " AND NOT EXISTS (SELECT 1 FROM token t WHERE t.principal = assignment.principal"
+            "  AND t.revoked_at IS NULL AND (t.expires_at IS NULL OR t.expires_at > ?))"
+            " AND NOT EXISTS (SELECT 1 FROM oauth_grant g WHERE g.principal = assignment.principal"
+            "  AND g.revoked_at IS NULL AND g.expires_at > ?)",
+            (now, grant_id, now, now),
+        )
 
     def _live_grant(
         self, conn: sqlite3.Connection, grant_id: str, resource: str

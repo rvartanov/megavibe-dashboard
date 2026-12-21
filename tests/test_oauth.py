@@ -847,3 +847,51 @@ def test_more_roles_are_refused_where_one_of_them_needs_an_approval(
     assert refused.status_code == 403, refused.text
     assert refused.json()["detail"]["code"] == "roles_need_approval"
     assert core.identities.by_name("z") is None
+
+
+def test_more_roles_must_be_known_active_role_ids(core: Core, client: TestClient) -> None:
+    admin = _admin(core)
+    _signed_in(client, admin)
+    watcher = _role(client)
+    who = core.identities.by_name("admin")
+    assert who is not None
+    off = core.roles.create_role("off", by=who)
+    core.roles.set_role_active(off.id, False, by=who)
+    client.cookies.clear()
+    request_id, _ = _pending(client, admin)
+    path = f"/api/core/oauth/requests/{request_id}/decision"
+    base = {"approve": True, "role": watcher, "name": "z", "days": 30}
+    for also, code in (
+        (["role\nforged"], 422),
+        (["x" * 3000], 422),
+        (["r_0000000000000000"], 404),
+        ([off.id], 404),
+    ):
+        refused = client.post(path, json={**base, "also": also}, headers=ORIGIN)
+        assert refused.status_code == code, refused.text
+    assert core.identities.by_name("z") is None
+    assert all("\n" not in e.target for e in core.audit.entries())
+
+
+def test_revoking_ends_the_more_roles_of_the_connection_too(core: Core, client: TestClient) -> None:
+    admin = _admin(core)
+    _signed_in(client, admin)
+    watcher = _role(client)
+    who = core.identities.by_name("admin")
+    assert who is not None
+    reader = core.roles.create_role("reader", by=who)
+    client.cookies.clear()
+    request_id, verifier = _pending(client, admin)
+    decided = client.post(
+        f"/api/core/oauth/requests/{request_id}/decision",
+        json={"approve": True, "role": watcher, "also": [reader.id], "name": "both", "days": 30},
+        headers=ORIGIN,
+    )
+    assert decided.status_code == 200, decided.text
+    client.cookies.clear()
+    got = _exchange(client, _query(decided.json()["redirect"])["code"], verifier).json()
+    entity = core.identities.by_name("both")
+    assert entity is not None
+    assert len(core.roles.live_roles_direct(entity)) == 2
+    client.post("/oauth/revoke", data={"token": got["refresh_token"]}, headers=FORM)
+    assert core.roles.live_roles_direct(entity) == []

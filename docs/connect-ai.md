@@ -29,6 +29,12 @@ role ends with its own assignment. Ending the role the connection was made with 
 connection. A connection's roles never let it hand rights on, and roles through a group do
 not count for a connection: only roles given to it directly.
 
+Some things rest on one role alone. A decision as the Concierge uses only the concierge role's
+rights and is recorded as that role. A signed agent token (token exchange) and its
+introspection use only the token's own role. The audit names the token's role first and the
+other roles after it (`role:web-editor via agent:helper-a with role:assistant`). Revoking an
+OAuth connection, or ending its last credential, ends its other roles too.
+
 ## A public entrance for agents, a private consent page
 
 When MVD itself is private (for example only on a tailnet) but AI services on the internet

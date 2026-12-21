@@ -153,3 +153,68 @@ def test_adding_a_role_to_your_connection_needs_a_fresh_browser_session(core: Co
     )
     in_browser = client.post(path, json={"principal": agent.id}, headers=origin)
     assert in_browser.status_code == 201, in_browser.text
+
+
+# -- review of 77c2cd0 ------------------------------------------------------------------
+
+
+def test_a_concierge_decision_rests_on_the_concierge_role_alone(core: Core) -> None:
+    """Concierge (without the right) plus helper (with it) on one connection: the
+    connection may not approve another agent's proposal with the helper's right."""
+    person = _person(core)
+    concierge = _role(core, person, CONCIERGE, "core.role.read")
+    helper = _role(core, person, "helper", "core.principal.manage")
+    agent, _, token = core.roles.connect(helper, "agent-a", by=person, days=30)
+    assert token is not None
+    core.roles.assign(concierge, by=person, principal=agent)
+    proposer = core.identities.add("agent-p", Kind.AGENT)
+    proposer_token = core.identities.issue_token(proposer.id, "t")[1]
+    client = TestClient(create_app(core), base_url=MVD)
+    body = {"name": "agent-x", "kind": "agent"}
+    asked = client.post(
+        "/api/core/principals",
+        json=body,
+        headers={"Authorization": f"Bearer {proposer_token}", "MVD-Propose": "1"},
+    )
+    assert asked.status_code == 202, asked.text
+    proposal = asked.json()["detail"]["proposal"]
+    decided = client.post(
+        f"/api/core/proposals/{proposal}/concierge-decision",
+        json={"decision": "approve", "reason": ""},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert decided.status_code != 200
+    ran = client.post(
+        "/api/core/principals",
+        json=body,
+        headers={"Authorization": f"Bearer {proposer_token}", "MVD-Proposal": proposal},
+    )
+    assert ran.status_code == 403
+    assert core.identities.by_name("agent-x") is None
+    # Escalating is still the concierge's to do, recorded as the concierge role.
+    escalated = client.post(
+        f"/api/core/proposals/{proposal}/concierge-decision",
+        json={"decision": "escalate", "reason": ""},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert escalated.status_code == 200, escalated.text
+    found = core.proposals.get(proposal)
+    assert found is not None
+    assert found.decided_by is not None
+    assert found.decided_by.startswith(f"role:{CONCIERGE} via ")
+    assert "helper" not in found.decided_by
+
+
+def test_the_audit_names_every_role_a_connection_acts_with(core: Core) -> None:
+    person = _person(core)
+    watcher = _role(core, person, "watcher", "monitoring.status.read")
+    reader = _role(core, person, "reader", "core.role.read")
+    agent, _, token = core.roles.connect(watcher, "agent-a", by=person, days=30)
+    assert token is not None
+    acting = core.identities.authenticate(token)
+    assert acting is not None
+    assert acting.actor == "role:watcher via agent:agent-a"
+    core.roles.assign(reader, by=person, principal=agent)
+    acting = core.identities.authenticate(token)
+    assert acting is not None
+    assert acting.actor == "role:watcher via agent:agent-a with role:reader"

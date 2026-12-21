@@ -22,11 +22,11 @@ from __future__ import annotations
 
 import secrets
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 
 from mvd.core.approvals import RequestContext, shown
-from mvd.core.identity import Kind, Principal, acting_roles, live_assignment
+from mvd.core.identity import Kind, Principal, direct_roles, live_assignment
 from mvd.core.permissions import Holder, Mode, Permissions
 from mvd.core.storage import Store, utc_now
 
@@ -209,6 +209,11 @@ class Proposals:
         if decision not in DECISIONS:
             raise ProposalError("unknown decision")
         with self._store.unit() as conn:
+            if is_concierge(decider):
+                narrowed = as_concierge(conn, decider)
+                if narrowed is None:
+                    raise ProposalError("you may not decide on this proposal")
+                decider = narrowed
             found = self.get(proposal_id)
             if found is None or not _live(found.expires_at):
                 raise ProposalError("no open proposal with this id")
@@ -334,6 +339,18 @@ def is_concierge(who: Principal) -> bool:
     return who.assignment is not None and (who.role == CONCIERGE or CONCIERGE in who.roles)
 
 
+def as_concierge(conn: sqlite3.Connection, who: Principal) -> Principal | None:
+    """``who`` acting as the concierge role only: its concierge assignment and that role's
+    grants, never the other roles the connection fills. A concierge decision rests on the
+    concierge role alone, and the decision records that role (plan step 0c review)."""
+    if who.role == CONCIERGE:
+        return replace(who, roles=(CONCIERGE,))
+    for assignment, _, name in direct_roles(conn, who.id):
+        if name == CONCIERGE:
+            return replace(who, assignment=assignment, role=CONCIERGE, roles=(CONCIERGE,))
+    return None
+
+
 def _principal(
     conn: sqlite3.Connection, principal_id: str, assignment: str | None
 ) -> Principal | None:
@@ -356,5 +373,6 @@ def _principal(
         None,
         assignment,
         live[1],
-        acting_roles(conn, who, live[1]),
+        # Only concierge decisions carry an assignment; they rest on that role alone.
+        (live[1],),
     )

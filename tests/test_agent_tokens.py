@@ -323,3 +323,20 @@ def test_introspection_needs_a_confidential_service(core: Core, client: TestClie
     assert _introspect(client, wrong, "x").status_code == 401
     public = client.post("/oidc/introspect", data={"token": "x", "client_id": service["client_id"]})
     assert public.status_code == 401
+
+
+def test_introspection_counts_only_the_token_s_own_role(core: Core, client: TestClient) -> None:
+    """A signed token speaks for its own role: another role of the same entity that still
+    holds the right does not keep it active (plan step 0c review)."""
+    service = _service(core, client)
+    token = _role_token(core)
+    _allow(core, "director", "service:svc")
+    _role_token(core, "helper")  # the same agent also fills helper
+    _allow(core, "helper", "service:svc")
+    access = _ask(client, token, "service:svc").json()["access_token"]
+    assert _introspect(client, service, access).json()["active"] is True
+    role = core.roles.role_by_name("director")
+    assert role is not None
+    for grant in core.permissions.holder_grants(role.holder):
+        core.permissions.revoke(grant.id, by=_admin(core))
+    assert _introspect(client, service, access).json() == {"active": False}

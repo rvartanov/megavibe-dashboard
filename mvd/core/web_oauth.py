@@ -14,12 +14,12 @@ a service with a token (``core.role.manage``).
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Annotated, Any
 from urllib.parse import parse_qs, urlsplit
 
 from fastapi import APIRouter, HTTPException, Request, Response, status
 from fastapi.responses import JSONResponse, RedirectResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
 from mvd.core.context import Core
 from mvd.core.identity import DEFAULT_TOKEN_DAYS, MAX_TOKEN_DAYS, Principal
@@ -297,7 +297,9 @@ class OAuthDecision(BaseModel):
     role: str | None = None
     # More roles for the same connection (plan step 0c): their rights add up, each ends
     # with its own assignment.
-    also: list[str] = Field(default_factory=list, max_length=4)
+    also: list[Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_.-]{1,64}$")]] = Field(
+        default_factory=list, max_length=4
+    )
     # Instead of a role: separate rights, which become a role of this connection alone
     # (ADR 0003: an assignment always carries a whole role).
     grants: list[SeparateGrant] | None = Field(default=None, min_length=1, max_length=30)
@@ -349,6 +351,10 @@ def api_routes(api: APIRouter, core: Core) -> None:
         role_id, name = body.role, body.name
         assert role_id is not None  # noqa: S101 (checked above)
         also = list(dict.fromkeys(r for r in body.also if r != role_id))
+        for extra in also:
+            found = core.roles.role(extra)
+            if found is None or not found.active:
+                raise HTTPException(status.HTTP_404_NOT_FOUND, "one of these roles is unknown")
         # Each further role is a change of its own: it is held like the first, and when
         # any of them needs an approval the combined change is refused (one approval
         # records one action), so the person connects with fewer roles.

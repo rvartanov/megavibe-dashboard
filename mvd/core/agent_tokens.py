@@ -244,6 +244,9 @@ def introspect(core: Core, service: Service, token: str, *, issuer: str) -> dict
     if row is None or row[0] != audience or row[2] != issuer or str(row[3]) <= utc_now():
         return INACTIVE
     who = _live_credential(core, str(row[1]), issuer)
+    if who is not None:
+        # As at the exchange: a signed agent token speaks for its own role only.
+        who = replace(who, roles=(who.role,) if who.role else ())
     if (
         who is None
         or not who.active
