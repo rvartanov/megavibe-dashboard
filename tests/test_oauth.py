@@ -688,6 +688,8 @@ def test_separate_rights_are_refused_where_giving_rights_needs_an_approval(
         headers=ORIGIN,
     )
     assert refused.status_code == 403, refused.text
+    # A policy refusal, told apart from an expired sign-in by its code.
+    assert refused.json()["detail"]["code"] == "rights_need_approval"
     assert core.roles.role_by_name("y") is None
 
 

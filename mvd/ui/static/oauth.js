@@ -22,6 +22,7 @@ function suggestName(text) {
 
 function errorText(ctx, error) {
   if (error?.detail?.code === "approval_required") return ctx.t("oauth.error.approval_required");
+  if (error?.detail?.code === "rights_need_approval") return ctx.t("oauth.error.rights_need_approval");
   if (error?.status === 404) return ctx.t("oauth.error.expired");
   if (error?.status === 403) return ctx.t("oauth.error.forbidden");
   if (error?.status === 400 && typeof error.detail === "string") return ctx.t("oauth.error.refused", { reason: error.detail });

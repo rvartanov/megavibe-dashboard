@@ -387,7 +387,10 @@ def _connect_with_rights(core: Core, who: Principal, request_id: str, body: OAut
         )
         raise HTTPException(
             status.HTTP_403_FORBIDDEN,
-            "giving separate rights needs an approval here; connect with a role instead",
+            {
+                "code": "rights_need_approval",
+                "message": "giving separate rights needs an approval here; connect with a role",
+            },
         )
 
     def run() -> tuple[Principal, str, str, str]:

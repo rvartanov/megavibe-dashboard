@@ -472,6 +472,7 @@
   "oauth.error.forbidden": "Je mag geen diensten koppelen.",
   "oauth.error.generic": "Dat lukte niet. Probeer het later opnieuw.",
   "oauth.error.refused": "Niet gedaan: {reason}",
+  "oauth.error.rights_need_approval": "Losse rechten geven vraagt bij jou een goedkeuring. Koppel met een rol.",
   "oauth.from_host": "Het verzoek komt van {host}.",
   "oauth.from_this_computer": "Het verzoek komt van een programma op je eigen computer.",
   "oauth.gets": "Wat krijgt deze koppeling?",

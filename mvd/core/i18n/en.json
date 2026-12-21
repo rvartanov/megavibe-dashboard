@@ -472,6 +472,7 @@
   "oauth.error.forbidden": "You may not connect services.",
   "oauth.error.generic": "That did not work. Try again later.",
   "oauth.error.refused": "Not done: {reason}",
+  "oauth.error.rights_need_approval": "Giving separate rights needs an approval for you. Connect with a role instead.",
   "oauth.from_host": "The request comes from {host}.",
   "oauth.from_this_computer": "The request comes from a program on your own computer.",
   "oauth.gets": "What does this connection get?",
