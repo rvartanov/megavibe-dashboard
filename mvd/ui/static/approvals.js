@@ -67,7 +67,8 @@ export async function showApprovals(ctx) {
           item.remove();
           say(t(approve ? "approvals.approved" : "approvals.rejected"));
         } catch (error) {
-          if (error.signin) throw error;
+          // A listener is not awaited by the router: reload into the sign-in screen.
+          if (error.signin) return location.reload();
           for (const b of item.querySelectorAll("button")) b.disabled = false;
           say(t(error.status === 403 ? "approvals.fresh" : "approvals.failed"));
         }
@@ -81,7 +82,8 @@ export async function showApprovals(ctx) {
         item.remove();
         say(t("approvals.withdrawn"));
       } catch (error) {
-        if (error.signin) throw error;
+        // A listener is not awaited by the router: reload into the sign-in screen.
+        if (error.signin) return location.reload();
         say(t("approvals.failed"));
       }
     });
