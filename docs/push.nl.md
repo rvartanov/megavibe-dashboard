@@ -13,7 +13,7 @@ ADR: [0014](adr/0014-app-and-push.nl.md). English: [push.md](push.md).
    aanzette): een bericht wacht tot ze voorbij zijn, tenzij het dringend is.
 
 Zonder apparaat, of als na drie pogingen geen apparaat het bericht aannam, gaat het per mail
-naar je bevestigde adres.
+naar je bevestigde adres. Een mail die mislukt wordt later opnieuw geprobeerd, tot vijf keer.
 
 ## Voor een agent of persoon die stuurt
 

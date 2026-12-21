@@ -571,11 +571,11 @@ def deliver_push(core: Core) -> int:
     """Send the push messages that are due (ADR 0014); a message no device took goes by mail
     to the person's confirmed address. Returns how many arrived either way."""
 
-    def mailer(principal_id: str, title: str, text: str, link: str) -> bool:
+    def mailer(principal_id: str, title: str, text: str, link: str) -> bool | None:
         person = core.identities.get(principal_id)
         address = core.credentials.notice_address(person) if person else None
-        if not address:
-            return False
+        if not address or core.credentials.sender is None:
+            return None  # no way to mail them: trying again does not help
         return send_mail(core, address, "mail.push", title=title, text=text, link=link)
 
     return core.push.deliver_due(mailer=mailer)

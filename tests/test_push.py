@@ -23,6 +23,7 @@ from mvd.core.context import Core, Forbidden
 from mvd.core.identity import Kind, Principal
 from mvd.core.permissions import Mode
 from mvd.core.push import (
+    MAIL_TRIES,
     MAX_TRIES,
     PER_HOUR,
     PushError,
@@ -98,11 +99,11 @@ class Service:
 
 
 class Mail:
-    def __init__(self, ok: bool = True) -> None:
+    def __init__(self, ok: bool | None = True) -> None:
         self.ok = ok
         self.sent: list[tuple[str, str, str, str]] = []
 
-    def __call__(self, principal: str, title: str, text: str, link: str) -> bool:
+    def __call__(self, principal: str, title: str, text: str, link: str) -> bool | None:
         self.sent.append((principal, title, text, link))
         return self.ok
 
@@ -526,3 +527,35 @@ def test_a_failing_mailer_does_not_stop_the_queue(core: Core) -> None:
         raise RuntimeError("mail server down")
 
     assert core.push.deliver_due(mailer=broken, now=NOON) == 0
+
+
+def test_a_failed_mail_is_tried_again_until_it_goes(core: Core) -> None:
+    who = person(core)
+    agent = sender(core)
+    core.push.send(agent, who, "t", "x", now=NOON)
+    assert core.push.deliver_due(mailer=Mail(False), now=NOON) == 0
+    assert core.push.deliver_due(mailer=Mail(), now=NOON) == 0  # not due yet
+    up = Mail()
+    assert core.push.deliver_due(mailer=up, now=NOON + timedelta(hours=1)) == 1
+    assert len(up.sent) == 1
+
+
+def test_mail_is_tried_a_bounded_number_of_times(core: Core) -> None:
+    who = person(core)
+    agent = sender(core)
+    core.push.send(agent, who, "t", "x", now=NOON)
+    down = Mail(False)
+    moment = NOON
+    for _ in range(MAX_TRIES + MAIL_TRIES):
+        core.push.deliver_due(mailer=down, now=moment)
+        moment += timedelta(hours=1)
+    assert len(down.sent) == MAX_TRIES + MAIL_TRIES
+    assert core.push.deliver_due(mailer=Mail(), now=moment) == 0  # given up
+
+
+def test_without_a_way_to_mail_the_message_is_dropped_at_once(core: Core) -> None:
+    who = person(core)
+    agent = sender(core)
+    core.push.send(agent, who, "t", "x", now=NOON)
+    assert core.push.deliver_due(mailer=Mail(None), now=NOON) == 0
+    assert core.push.deliver_due(mailer=Mail(), now=NOON + timedelta(hours=2)) == 0

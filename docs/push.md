@@ -12,7 +12,7 @@ ADR: [0014](adr/0014-app-and-push.md). Nederlands: [push.nl.md](push.nl.md).
    a message waits until they end, unless it is urgent.
 
 With no device, or when no device took a message after three tries, it goes by mail to your
-confirmed address.
+confirmed address. A mail that fails is tried again later, up to five times.
 
 ## For an agent or a person sending
 

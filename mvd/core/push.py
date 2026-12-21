@@ -14,6 +14,7 @@ short ping from an agent or a person that arrives there.
   "more waiting" message per hour, the rest is dropped.
 - **Mail is the fallback**: with no device, or when every device failed
   :data:`MAX_TRIES` times, the message goes by mail when the person has a confirmed address.
+  A mail that fails is tried again, up to :data:`MAIL_TRIES` times.
 """
 
 from __future__ import annotations
@@ -41,6 +42,8 @@ URGENT = "core.push.urgent"
 PER_HOUR = 10
 MAX_DEVICES = 10
 MAX_TRIES = 3
+MAIL_TRIES = 5
+MAX_PAUSE = timedelta(hours=1)
 LEASE = timedelta(minutes=2)
 TIMEOUT = 10.0
 TTL_SECONDS = 24 * 3600
@@ -109,8 +112,10 @@ SCHEMA = Schema(
 
 # Posts one encrypted message: (url, headers, body) -> HTTP status code.
 Poster = Callable[[str, Mapping[str, str], bytes], int]
-# Mails a message to a person: (principal id, title, text, absolute link) -> sent.
-Mailer = Callable[[str, str, str, str], bool]
+# Mails a message to a person: (principal id, title, text, absolute link) -> True when
+# sent, None when there is no way to mail them (no address, no mail set up), False when
+# the attempt failed and a later one may work.
+Mailer = Callable[[str, str, str, str], bool | None]
 
 
 def http_post(url: str, headers: Mapping[str, str], body: bytes) -> int:
@@ -566,18 +571,27 @@ class Push:
                 done += 1
                 continue
             if devices and tries + 1 < MAX_TRIES:
-                pause = timedelta(minutes=2 ** (tries + 1))
-                with self._store.transaction() as conn:
-                    conn.execute(
-                        "UPDATE push_message SET tries = tries + 1, due_at = ?,"
-                        " claimed_until = NULL WHERE id = ?",
-                        (_iso(moment + pause), message_id),
-                    )
+                self._again(message_id, moment, tries)
                 continue
-            try:
-                mailed = bool(mailer and mailer(principal, title, text, self._url(link)))
-            except Exception:  # noqa: BLE001 (a mail failure must not stop the queue)
-                mailed = False
+            mailed: bool | None = None
+            if mailer is not None:
+                try:
+                    mailed = mailer(principal, title, text, self._url(link))
+                except Exception:  # noqa: BLE001 (a mail failure must not stop the queue)
+                    mailed = False
+            if mailed is False and tries + 1 < MAX_TRIES + MAIL_TRIES:
+                self._again(message_id, moment, tries)
+                continue
             self._finish(message_id, "mailed" if mailed else "dropped")
-            done += int(mailed)
+            done += int(bool(mailed))
         return done
+
+    def _again(self, message_id: str, moment: datetime, tries: int) -> None:
+        """Try this message again later, waiting longer each time (at most an hour)."""
+        pause = min(timedelta(minutes=2 ** (tries + 1)), MAX_PAUSE)
+        with self._store.transaction() as conn:
+            conn.execute(
+                "UPDATE push_message SET tries = tries + 1, due_at = ?,"
+                " claimed_until = NULL WHERE id = ?",
+                (_iso(moment + pause), message_id),
+            )
