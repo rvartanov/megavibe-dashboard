@@ -19,8 +19,9 @@ from fastapi.testclient import TestClient
 
 from mvd.app import build_core, create_app
 from mvd.core import web as core_web
-from mvd.core.context import Core
+from mvd.core.context import Core, Forbidden
 from mvd.core.identity import Kind, Principal
+from mvd.core.permissions import Mode
 from mvd.core.push import (
     MAX_TRIES,
     PER_HOUR,
@@ -29,6 +30,7 @@ from mvd.core.push import (
     check_link,
     quiet_end,
 )
+from mvd.core.web_push import send_message
 from mvd.core.webpush import b64url, encrypt, public_bytes, unb64url
 
 MVD = "https://mvd.example.test"
@@ -349,6 +351,35 @@ def test_urgent_is_a_right_of_its_own(core: Core) -> None:
         headers={"Authorization": f"Bearer {token}"},
     )
     assert answer.status_code == 403
+
+
+def test_one_approval_covers_an_urgent_message(core: Core) -> None:
+    who = person(core)
+    boss = person(core, "boss")
+    core.permissions.grant(boss, by=boss, bootstrap=True, pattern="core.push.*")
+    agent = core.identities.add("agent-a", Kind.AGENT)
+    core.permissions.grant(agent, by=boss, bootstrap=True, pattern="core.push.*", mode=Mode.APPROVE)
+    client = TestClient(create_app(core), base_url=MVD)
+    _, token = core.identities.issue_token(agent.id, "test")
+    message = {"to": who.name, "title": "t", "text": "x", "urgent": True}
+    auth = {"Authorization": f"Bearer {token}"}
+    asked = client.post("/api/core/push/send", json=message, headers=auth)
+    assert asked.status_code == 202
+    approval = asked.json()["detail"]["approval"]
+    assert asked.json()["detail"]["action"] == "core.push.urgent"
+    core.approvals.decide(approval, boss, approve=True)
+    sent = client.post(
+        "/api/core/push/send", json=message, headers={**auth, "MVD-Approval": approval}
+    )
+    assert sent.status_code == 202, sent.text
+    assert sent.json()["outcome"] == "queued"
+
+
+def test_urgent_without_the_send_right_is_refused(core: Core) -> None:
+    who = person(core)
+    agent = sender(core, "core.push.urgent")
+    with pytest.raises(Forbidden):
+        send_message(core, agent, who.name, "t", "x", "", urgent=True)
 
 
 def test_messages_go_to_people_only(core: Core) -> None:

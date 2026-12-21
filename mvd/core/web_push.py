@@ -13,8 +13,9 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
 
-from mvd.core.context import Core
+from mvd.core.context import Core, Forbidden
 from mvd.core.identity import Kind, Principal
+from mvd.core.permissions import Mode
 from mvd.core.push import SEND, URGENT, PushError
 from mvd.core.sessions import COOKIE
 from mvd.core.web import (
@@ -78,6 +79,21 @@ def _refused(exc: PushError) -> HTTPException:
     return HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc))
 
 
+def _plan(core: Core, who: Principal, scope: str, urgent: bool) -> tuple[str, Mode]:
+    """The one action a send is recorded under, and the mode it runs in.
+
+    An urgent message needs both rights; it is one operation, recorded under
+    ``core.push.urgent`` with the stricter mode of the two, so one approval covers it.
+    """
+    if not urgent:
+        return SEND, Mode.FREE
+    base = core.permissions.mode(who, SEND, scope)
+    if base is None:
+        core.audit.append(who.actor, SEND, f"{scope} urgent=1", "denied")
+        raise Forbidden(SEND, scope)
+    return URGENT, base
+
+
 def send_message(
     core: Core, who: Principal, to: str, title: str, text: str, link: str, urgent: bool
 ) -> dict[str, str]:
@@ -85,16 +101,15 @@ def send_message(
     message and :class:`~mvd.core.context.Forbidden` when refused."""
     person = core.push.recipient(to)
     scope = f"principal:{person.id}"
-    if urgent:
-        # The right to break through the quiet hours is its own grant.
-        core.perform(who, URGENT, lambda: None, scope=scope)
+    action, floor = _plan(core, who, scope, urgent)
     return core.perform(
         who,
-        SEND,
+        action,
         lambda: core.push.send(who, person, title, text, link, urgent),
         scope=scope,
         detail=f"urgent={int(urgent)}",
         outcome_detail=lambda r: f"message={r['id'] or '-'} outcome={r['outcome']}",
+        at_least=floor,
     )
 
 
@@ -159,17 +174,20 @@ def routes(api: APIRouter, core: Core) -> None:
         except PushError as exc:
             raise _refused(exc) from None
         scope = f"principal:{person.id}"
-        if body.urgent:
-            perform(core, who, URGENT, lambda: None, scope=scope)
+        try:
+            action, floor = _plan(core, who, scope, body.urgent)
+        except Forbidden:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, f"not allowed: {SEND}") from None
         try:
             return perform(
                 core,
                 who,
-                SEND,
+                action,
                 lambda: core.push.send(who, person, body.title, body.text, body.link, body.urgent),
                 scope=scope,
                 detail=f"urgent={int(body.urgent)}",
                 outcome_detail=lambda r: f"message={r['id'] or '-'} outcome={r['outcome']}",
+                at_least=floor,
             )
         except PushError as exc:
             raise _refused(exc) from None
