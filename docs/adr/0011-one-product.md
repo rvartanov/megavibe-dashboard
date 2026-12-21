@@ -8,6 +8,7 @@
 - Changes: ADR 0001 decision 7 ("the Concierge is a fixed chat panel"): the panel opens on
   request. The monitoring registry file of `docs/domains/monitoring.md` moves into the database.
 - Detail: [docs/design/product.md](../design/product.md) (every screen, every setting, build plan)
+- See also: [ADR 0012](0012-vault-by-role.md) (the vault arranged by role)
 - Nederlands: [0011-one-product.nl.md](0011-one-product.nl.md)
 
 ## Context

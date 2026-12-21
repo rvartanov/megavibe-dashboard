@@ -333,6 +333,7 @@ independent Codex review before merge.
 | # | PR | Where | S |
 |---|---|---|---|
 | 1 | ADR 0011 "One whole": this IA, panel on request (amends ADR 0001 d.7), settings in the database with environment override, registry into the database, secrets via the vault port | docs | |
+| 1b | MCP connected with the maintainer's own sign-in (OAuth, ADR 0003 d.9a) as the normal way, also through the public agent entrance: there `/oauth/register`, `/oauth/token`, `/oauth/revoke` and the metadata are open, `/oauth/authorize` sends the browser to the private address where the passkey works. The consent page offers *a role* or *separate rights*: separate rights make a small role for this connection with the picked actions (no partial assignments, ADR 0003), each within what the person may give, risky ones still by exact name. Replaces handing a role token to an AI platform | core, ui | S |
 | 2 | Nav contract: `NavItem.group` (estate / ai / access / none), domains without health give no nav; `/core/nav` returns groups | core | |
 | 3 | Shell: new nav and phone bar, account menu, Concierge panel closed by default and absent on phone, waiting badge; remove empty-domain pages and tiles | ui | |
 | 4 | Account page: retitle, `PUT /core/account/language`, `language` in `/core/me` | core, then ui | |
@@ -354,6 +355,8 @@ independent Codex review before merge.
 | 20 | Heartbeats for the timers; Background work card | core, monitoring, system | |
 | 21 | Setup checklist on Reception (section 5) | ui | |
 | 7a | MCP tools for what agents need and have no tool yet: vault (folders, read, write; same actions and fresh-approval rules as the page) and closing an incident; every page action an agent may do gets a tool | security, monitoring | S |
+| 23 | Vault by role (ADR 0012): item scope, `security.secret.move` with aliases for old addresses (also in the compatibility API), Vault card on the role detail, "who reaches this" on the Vault page | security, ui | S |
+| 24 | Vault move itself: private inventory and proposal table for the maintainer, rehearsal on a copy, move, grants onto roles, alias clean-up after 14 days unused | operations | S |
 | 22 | Sweep: docs per domain, README/INSTALL, i18n check, WCAG pass (focus order, target size, contrast in both themes) at 390 px and 1280 px | docs, ui | |
 
 After PR 13 the product is one whole for daily use; 14–21 bring every setting in.
