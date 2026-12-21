@@ -459,6 +459,7 @@ ACTIONS = (
     # A person's decision on an approval request is audited directly: the decider must
     # hold the requested action themselves, which is the check that matters.
     Action("core.approval.decide", Risk.WRITE, "action.core.approval.decide"),
+    Action("core.approval.withdraw", Risk.WRITE, "action.core.approval.withdraw"),
     # A decision on a proposal is audited directly for the same reason: approving
     # needs the proposed action itself (ADR 0003 decision 15).
     Action("core.proposal.decide", Risk.WRITE, "action.core.proposal.decide"),
@@ -509,13 +510,13 @@ class Recovery(BaseModel):
 
 def send_mail(
     core: Core, address: str, key: str, texts: dict[str, str] | None = None, **values: str
-) -> None:
+) -> bool:
     """Send one of MVD's own mails, Dutch then English; a failure is logged, never raised
-    (it runs after the answer went out). ``texts`` maps a placeholder to a catalogue key,
-    filled in per language."""
+    (it runs after the answer went out), and the answer says whether it went. ``texts``
+    maps a placeholder to a catalogue key, filled in per language."""
     sender = core.credentials.sender
     if sender is None:
-        return
+        return False
     subject = f"{i18n.translate(key + '.subject', 'nl')} / {i18n.translate(key + '.subject', 'en')}"
 
     def body(language: str) -> str:
@@ -527,35 +528,48 @@ def send_mail(
         sender(address, subject, text)
     except Exception as exc:  # noqa: BLE001 (logged; the person can ask again)
         log.warning("mail %s not sent: %s", key, type(exc).__name__)
+        return False
+    return True
 
 
 def notify_approvals(core: Core) -> int:
-    """Tell the people who may decide on each new open approval, by mail, once (plan step
-    0a). The mail names who asks, the action and where to decide; the request itself is
-    shown only on the page. Returns the number of mails handed to the sender."""
+    """Tell the people who may decide on each new open approval, by mail, once each (plan
+    step 0a). The mail names who asks, the action and where to decide; the request itself
+    is shown only on the page. A failed mail is tried again by a later round, without
+    mailing the others again. Returns the number of mails sent."""
     if core.credentials.sender is None:
         return 0
     base = core.origins.consent or next(iter(core.origins.all()), "")
     sent = 0
     for request in core.approvals.to_notify():
-        if not core.approvals.claim_notice(request.id):
-            continue  # another process told them
+        told = core.approvals.claim_notice(request.id)
+        if told is None:
+            continue  # another round has it
         link = f"{base}/#/approvals?id={request.id}" if base else ""
+        complete = True
         for person in core.identities.all():
-            if person.kind is not Kind.PERSON or not core.approvals.may_decide(person, request):
+            if (
+                person.id in told
+                or person.kind is not Kind.PERSON
+                or not core.approvals.may_decide(person, request)
+            ):
                 continue
             address = core.credentials.notice_address(person)
             if address is None:
                 continue
-            send_mail(
+            if send_mail(
                 core,
                 address,
                 "mail.approval",
                 {"what": "action." + request.action},
                 who=request.actor,
                 link=link,
-            )
-            sent += 1
+            ):
+                told.add(person.id)
+                sent += 1
+            else:
+                complete = False
+        core.approvals.notice_done(request.id, told, complete)
     return sent
 
 
@@ -1240,6 +1254,9 @@ def router(core: Core) -> APIRouter:
                     "ok",
                 )
         except ApprovalError as exc:
+            core.audit.append(
+                who.actor, "core.approval.withdraw", f"approval={approval_id}", "denied"
+            )
             raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from None
         return withdrawn.__dict__
 

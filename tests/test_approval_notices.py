@@ -4,6 +4,7 @@ person who may decide, withdrawing an own request, waking the requester. Synthet
 from __future__ import annotations
 
 from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -11,6 +12,7 @@ from fastapi.testclient import TestClient
 
 from mvd.app import build_core, create_app
 from mvd.core import web as core_web
+from mvd.core.approvals import NOTICE_LEASE
 from mvd.core.context import Core
 from mvd.core.identity import Kind, Principal
 from mvd.core.permissions import Mode
@@ -156,3 +158,32 @@ def test_a_decision_wakes_the_requester(core: Core) -> None:
     option = core.wakes.get(agent.id)
     assert option is not None
     assert option.pending_since is not None
+
+
+def test_a_failed_mail_is_tried_again_without_mailing_the_others_twice(
+    core: Core, outbox: Outbox
+) -> None:
+    admin, _ = _person(core, "person-a", "person-a@example.test")
+    _person(core, "person-b", "person-b@example.test")
+    _, token = _agent(core, admin)
+    outbox.sent.clear()
+    approval = _ask(TestClient(create_app(core), base_url=MVD), token)
+    failing = {"person-b@example.test"}
+
+    def flaky(recipient: str, subject: str, text: str) -> None:
+        if recipient in failing:
+            raise OSError("mail server away")
+        outbox(recipient, subject, text)
+
+    core.credentials.sender = flaky
+    assert core_web.notify_approvals(core) == 1
+    # Held by that round for a while, then taken over.
+    assert core_web.notify_approvals(core) == 0
+    later = datetime.now(UTC) + NOTICE_LEASE + timedelta(seconds=1)
+    assert [a.id for a in core.approvals.to_notify(later)] == [approval]
+    failing.clear()
+    with core.store.transaction() as conn:
+        conn.execute("UPDATE approval SET notice_claimed_at = NULL WHERE id = ?", (approval,))
+    assert core_web.notify_approvals(core) == 1
+    assert sorted(m[0] for m in outbox.sent) == ["person-a@example.test", "person-b@example.test"]
+    assert core.approvals.to_notify(later) == []

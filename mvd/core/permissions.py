@@ -189,9 +189,13 @@ SCHEMA = Schema(
             7,
             "approvals reach the people who decide",
             (
-                # When the people who may decide were told of an open request (by mail), or
-                # NULL while nobody was told yet.
+                # Telling the people who may decide of an open request (by mail): when a
+                # round claimed it (a lease, so a crashed round is taken over), when every
+                # notice went out, and to whom one went (a JSON list of principal ids), so
+                # a retry after a mail failure never mails someone twice.
+                "ALTER TABLE approval ADD COLUMN notice_claimed_at TEXT",
                 "ALTER TABLE approval ADD COLUMN notified_at TEXT",
+                "ALTER TABLE approval ADD COLUMN notified_to TEXT",
             ),
         ),
     ),
