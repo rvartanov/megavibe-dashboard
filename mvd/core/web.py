@@ -24,7 +24,7 @@ import time
 from collections import OrderedDict
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, NoReturn, TypeVar
 
 from fastapi import (
@@ -323,6 +323,11 @@ def relying_party(request: Request) -> RelyingParty:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "passkeys are not set up for this address")
     return rp
 
+
+# Token renewal (issue #101): from this many days before the end, and the old token keeps
+# working this long so an agent can switch without a gap.
+RENEW_WINDOW_DAYS = 30
+ROTATE_GRACE_MINUTES = 60
 
 CoreDep = Annotated[Core, Depends(core_of)]
 CallerDep = Annotated[Principal, Depends(caller)]
@@ -955,6 +960,73 @@ def router(core: Core) -> APIRouter:
             outcome_detail=lambda r: f"token={r[0]}",
         )
         return {"id": token_id, "token": token}
+
+    def presented_token(request: Request) -> tuple[str, Principal]:
+        """The bearer token of this request and its principal; 401 otherwise."""
+        scheme, _, token = (request.headers.get("authorization") or "").partition(" ")
+        found = (
+            core.identities.lookup(token.strip()) if scheme.lower() == "bearer" and token else None
+        )
+        if found is None:
+            refuse_if_throttled(request)
+            audit_failed_auth(request, "bearer")
+            guards_of(request).failures.add(client_key(request))
+            raise HTTPException(
+                status.HTTP_401_UNAUTHORIZED,
+                "a bearer token is required",
+                {"WWW-Authenticate": "Bearer"},
+            )
+        return found
+
+    @api.get("/token")
+    def own_token(request: Request) -> dict[str, Any]:
+        """The token this request carries: when it ends and from when it can be renewed."""
+        token_id, _ = presented_token(request)
+        info = core.identities.token_info(token_id) or {}
+        renewable_from = None
+        if info.get("expires_at"):
+            ends = datetime.fromisoformat(str(info["expires_at"]))
+            renewable_from = (ends - timedelta(days=RENEW_WINDOW_DAYS)).isoformat(
+                timespec="seconds"
+            )
+        return {**info, "renewable_from": renewable_from}
+
+    @api.post("/token/rotate", status_code=201)
+    def rotate_own_token(request: Request) -> dict[str, Any]:
+        """Renew the token this request carries (issue #101): a new token with the same
+        reach, shown once; the old one stops after ``ROTATE_GRACE_MINUTES``. Like revoking
+        your own token it needs no grant, because it gives nothing new; it works only in the
+        last ``RENEW_WINDOW_DAYS`` of the token's life, so a token cannot be kept alive
+        early or twice."""
+        token_id, who = presented_token(request)
+        info = core.identities.token_info(token_id) or {}
+        expires_at = info.get("expires_at")
+        if expires_at and datetime.fromisoformat(str(expires_at)) - datetime.now(UTC) > timedelta(
+            days=RENEW_WINDOW_DAYS
+        ):
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                f"a token can be renewed in its last {RENEW_WINDOW_DAYS} days",
+            )
+        try:
+            new_id, token, expires = core.identities.rotate_token(
+                token_id, grace=timedelta(minutes=ROTATE_GRACE_MINUTES)
+            )
+        except IdentityError as exc:
+            core.audit.append(who.actor, "core.token.rotate", f"token={token_id}", "failed")
+            raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
+        core.audit.append(
+            who.actor,
+            "core.token.rotate",
+            f"principal:{who.id} token={token_id} new={new_id}",
+            "ok",
+        )
+        return {
+            "id": new_id,
+            "token": token,
+            "expires_at": expires.isoformat(timespec="seconds"),
+            "old_token_ends_in_minutes": ROTATE_GRACE_MINUTES,
+        }
 
     @api.delete("/tokens/{token_id}")
     def revoke_token(token_id: str, who: CallerDep) -> dict[str, bool]:

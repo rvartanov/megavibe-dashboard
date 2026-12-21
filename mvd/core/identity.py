@@ -139,6 +139,14 @@ SCHEMA = Schema(
                 " CHECK (via IN ('bearer', 'url'))",
             ),
         ),
+        Migration(
+            4,
+            "token renewal",
+            (
+                # The token that replaced this one (issue #101): a token is renewed once.
+                "ALTER TABLE token ADD COLUMN replaced_by TEXT",
+            ),
+        ),
     ),
 )
 
@@ -412,6 +420,86 @@ class Identities:
             ).fetchall()
         keys = ("id", "label", "created_at", "expires_at", "revoked_at")
         return [dict(zip(keys, row, strict=True)) for row in rows]
+
+    def rotate_token(
+        self, token_id: str, *, grace: timedelta, days: int | None = None
+    ) -> tuple[str, str, datetime]:
+        """Renew a valid token: ``(new_id, new_token, new_expiry)``.
+
+        The new token keeps everything that decides what the old one could do: its
+        principal, restriction, assignment and how it is presented, and its label. It lasts
+        ``days`` (default: as long as the old one was issued for). The old token stops
+        after ``grace`` (zero stops it now), so an agent can switch over without a gap. A
+        revoked or expired token, a blocked principal or an ended assignment renews
+        nothing. One transaction: two renewals of the same token cannot both succeed.
+        """
+        if grace < timedelta(0):
+            raise IdentityError("the grace period cannot be negative")
+        now = datetime.now(UTC)
+        with self._store.transaction() as conn:
+            row = conn.execute(
+                "SELECT p.id, p.name, p.kind, p.active, t.hash, t.expires_at, t.revoked_at, t.id,"
+                " t.patterns, t.scope, t.assignment, t.label, t.via, t.created_at"
+                " FROM token t JOIN principal p ON p.id = t.principal WHERE t.id = ?",
+                (token_id,),
+            ).fetchone()
+            if row is None or _live(conn, row, token_id) is None:
+                raise IdentityError("only a valid token can be renewed")
+            old_expires = datetime.fromisoformat(str(row[5])) if row[5] is not None else None
+            if days is None:
+                lifetime = (
+                    old_expires - datetime.fromisoformat(str(row[13]))
+                    if old_expires is not None
+                    else timedelta(days=DEFAULT_TOKEN_DAYS)
+                )
+                days = max(1, min(MAX_TOKEN_DAYS, round(lifetime / timedelta(days=1))))
+            if not 1 <= days <= MAX_TOKEN_DAYS:
+                raise IdentityError(f"a token lasts between 1 and {MAX_TOKEN_DAYS} days")
+            # Mark the old token first: a second renewal of it is refused (the conditional
+            # update makes the check and the change one step).
+            stop = now + grace
+            if old_expires is not None and old_expires < stop:
+                stop = old_expires
+            new_id = "t_" + secrets.token_hex(8)
+            changed = conn.execute(
+                "UPDATE token SET expires_at = ?, replaced_by = ? WHERE id = ?"
+                " AND revoked_at IS NULL AND replaced_by IS NULL",
+                (stop.isoformat(timespec="seconds"), new_id, token_id),
+            ).rowcount
+            if not changed:
+                raise IdentityError("this token was already renewed or revoked")
+            token = new_token()
+            expires = now + timedelta(days=days)
+            conn.execute(
+                "INSERT INTO token (id, principal, hash, label, created_at, expires_at,"
+                " revoked_at, patterns, scope, assignment, via)"
+                " VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)",
+                (
+                    new_id,
+                    str(row[0]),
+                    token_hash(token),
+                    str(row[11]),
+                    utc_now(),
+                    expires.isoformat(timespec="seconds"),
+                    row[8],
+                    row[9],
+                    row[10],
+                    str(row[12]),
+                ),
+            )
+        return new_id, token, expires
+
+    def token_info(self, token_id: str) -> dict[str, str | None] | None:
+        """Label, creation and expiry of one token (never its digest)."""
+        with self._store.reading() as conn:
+            row = conn.execute(
+                "SELECT id, label, created_at, expires_at, revoked_at FROM token WHERE id = ?",
+                (token_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        keys = ("id", "label", "created_at", "expires_at", "revoked_at")
+        return dict(zip(keys, row, strict=True))
 
     def token_owner(self, token_id: str) -> str | None:
         with self._store.reading() as conn:

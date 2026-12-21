@@ -144,6 +144,23 @@ mvd operator connect --data DIR --admin NAME --role agent-role --agent agent-a \
 
 Move the files into the vault or a systemd credential and delete them.
 
+## Renewing an agent's token
+
+An agent token lasts 90 days by default. In its last 30 days the agent renews it itself:
+
+```bash
+curl -fsS -X POST -H "Authorization: Bearer $TOKEN" https://mvd.example.test/api/core/token/rotate
+```
+
+The answer holds the new token (shown once) and its expiry. The new token has the same reach
+as the old one (same agent, role assignment, restriction and label) and lasts as long as the
+old one was issued for. The old token keeps working for 60 more minutes, so the agent can
+switch without a gap, and cannot be renewed a second time. `GET /api/core/token` shows the
+presented token's expiry and from when it can be renewed. Renewal needs no grant, like
+revoking your own token: it gives nothing new. A revoked or expired token, a blocked agent or
+an ended assignment renews nothing. Every renewal is audited (`core.token.rotate`), never with
+the token itself.
+
 ## Revoking
 
 Ending the assignment, disabling the role, the entity, the service or the audience role, or
