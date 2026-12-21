@@ -494,6 +494,19 @@ class Identities:
             )
         return new_id, token, expires
 
+    def agent_token_ends(self) -> list[tuple[str, str, datetime]]:
+        """For every active agent with a token that was not revoked: ``(principal id, name,
+        end)``, where end is the latest expiry among those tokens (in the past when they all
+        ran out). A renewal moves it forward; a watcher warns when it comes close."""
+        with self._store.reading() as conn:
+            rows = conn.execute(
+                "SELECT p.id, p.name, MAX(t.expires_at) FROM principal p"
+                " JOIN token t ON t.principal = p.id"
+                " WHERE p.kind = 'agent' AND p.active = 1 AND t.revoked_at IS NULL"
+                " AND t.expires_at IS NOT NULL GROUP BY p.id, p.name ORDER BY p.name"
+            ).fetchall()
+        return [(str(r[0]), str(r[1]), datetime.fromisoformat(str(r[2]))) for r in rows]
+
     def renewable_token(self, assignment_id: str) -> str | None:
         """The newest token on an assignment that can still be renewed: valid and not yet
         renewed. A token in its grace period (renewed, its successor newer or revoked)
