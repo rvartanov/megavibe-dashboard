@@ -263,3 +263,70 @@ def test_a_failed_commit_after_the_write_removes_the_file(
     monkeypatch.undo()
     assert op(data, "connect", "--role", "one", "--agent", "one", "--token-file",
               str(token_file)) == 0  # fmt: skip
+
+
+def test_renew_writes_a_new_token_and_ends_the_old_one(
+    data: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from mvd.app import build_core
+
+    first, second = tmp_path / "one-token", tmp_path / "one-token-2"
+    assert op(data, "role", "--name", "one", "--grant", "core.service.use@service:hub") == 0
+    assert op(data, "connect", "--role", "one", "--agent", "one", "--token-file",
+              str(first)) == 0  # fmt: skip
+    assert op(data, "renew", "--role", "one", "--agent", "one", "--token-file",
+              str(second), "--grace-hours", "0") == 0  # fmt: skip
+    out = capsys.readouterr().out
+    old, new = private(first), private(second)
+    assert new not in out
+    core = build_core(data)
+    try:
+        assert core.identities.authenticate(old) is None
+        who = core.identities.authenticate(new)
+        assert who is not None
+        assert who.name == "one"
+        assert who.assignment is not None  # same assignment, so the role's grants
+        renewals = [e for e in core.audit.entries() if "renew principal=" in str(e)]
+        assert renewals
+        assert all(new not in str(e) for e in core.audit.entries())
+    finally:
+        core.store.close()
+
+
+def test_renew_refuses_an_agent_that_does_not_fill_the_role(
+    data: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert op(data, "role", "--name", "one") == 0
+    target = tmp_path / "token"
+    assert op(data, "renew", "--role", "one", "--agent", "nobody", "--token-file",
+              str(target)) == 1  # fmt: skip
+    assert "does not fill" in capsys.readouterr().err
+    assert not target.exists()
+
+
+def test_renew_issues_a_fresh_token_when_only_a_grace_period_token_is_left(
+    data: Path, tmp_path: Path
+) -> None:
+    from mvd.app import build_core
+
+    first, second, third = (tmp_path / n for n in ("t1", "t2", "t3"))
+    assert op(data, "role", "--name", "one", "--grant", "core.service.use@service:hub") == 0
+    assert op(data, "connect", "--role", "one", "--agent", "one", "--token-file",
+              str(first)) == 0  # fmt: skip
+    assert op(data, "renew", "--role", "one", "--agent", "one", "--token-file",
+              str(second)) == 0  # fmt: skip
+    core = build_core(data)
+    try:
+        who = core.identities.authenticate(private(second))
+        assert who is not None
+        tid = next(str(t["id"]) for t in reversed(core.identities.tokens(who.id)))
+        core.identities.revoke_token(tid)
+    finally:
+        core.store.close()
+    assert op(data, "renew", "--role", "one", "--agent", "one", "--token-file",
+              str(third)) == 0  # fmt: skip
+    core = build_core(data)
+    try:
+        assert core.identities.authenticate(private(third)) is not None
+    finally:
+        core.store.close()

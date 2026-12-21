@@ -17,6 +17,7 @@ A case closes by itself when its signal clears, or by hand with a note.
 | `system.apply` | `machine:<name>` | `system.routes.apply_failed` (the machine is paused) | `system.routes.applied`, `system.routes.resumed` |
 | `system.silent` | `machine:<name>` | `system.machine.silent` (no report for 15 minutes) | `system.machine.back` |
 | `system.certificate` | `host:<name>@<machine>` | `system.certificate.expiring` (expires within 14 days) | `system.certificate.renewed` |
+| `core.token` | `agent:<name>` | `core.token.ending` (the agent's last token runs out within 7 days) | `core.token.renewed` |
 | `concierge.overflow` | `estate:all` | a new case while 200 are open | by hand |
 
 A signal keeps the catalogue key of its text, our own text in both languages where the
@@ -25,8 +26,9 @@ Signals and notes are data: they grant nothing. The start page shows the open ca
 Concierge page lists them with a form to close one with a note.
 
 The handlers run in the process that publishes the event, also `mvd monitoring run` from a
-timer, so a case opens when the incident does. Silent machines and certificates come from
-`mvd system watch --data DIR`, which looks at every enrolled machine's last report; run it from
+timer, so a case opens when the incident does. Silent machines, certificates and agent tokens come
+from `mvd system watch --data DIR`, which looks at every enrolled machine's last report and at
+when each active agent's tokens end; run it from
 a timer (every five minutes is enough). The same state told again adds no entry to a case.
 
 ```ini
@@ -65,6 +67,21 @@ after the maintainer confirms the exact action with a passkey. On the Roles page
 A lower mode for one kind of action (for example `report` for resuming a machine) is the
 maintainer's choice later, through the same grants. Secrets stay out: the role gets no
 security grants.
+
+## Other roles that follow the cases
+
+A new case, news on one and a cleared case (an incident that recovered, a machine that is
+back) wake whoever fills the `concierge` role. Another role can follow the cases too, for
+example the role an operations agent fills: grant it `concierge.case.watch` by name (a
+wildcard such as `concierge.*` does not count) and its holders are woken the same way, through
+their own wake setting. To read and answer the cases it also needs `concierge.case.read` and
+`concierge.case.note`; over MCP that is `concierge_cases`, `concierge_case` and
+`concierge_case_note`.
+
+```bash
+mvd operator role --data DIR --admin NAME --name one \
+  --grant concierge.case.watch --grant concierge.case.read --grant concierge.case.note
+```
 
 ## Instructions: the Concierge acts for you
 

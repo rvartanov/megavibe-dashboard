@@ -2,8 +2,10 @@
 
 ``mvd system watch`` runs from a timer. For every enrolled machine it publishes whether the
 agent has gone silent or is back, and for every certificate in the agent's last report whether
-it expires soon or not. The Concierge's cases follow these events; publishing the same state
-again changes nothing there. No secrets and no report text beyond host names and dates.
+it expires soon or not. For every active agent it publishes whether its tokens run out within
+a week (issue #101), so nobody has to look at token expiry. The Concierge's cases follow
+these events; publishing the same state again changes nothing there. No secrets and no
+report text beyond host names and dates.
 """
 
 from __future__ import annotations
@@ -13,10 +15,12 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from mvd.core.context import Core
+from mvd.core.identity import Kind
 
 ACTOR = "operator:cli"
 SILENT_AFTER = timedelta(minutes=15)
 EXPIRES_WITHIN = timedelta(days=14)
+TOKEN_WITHIN = timedelta(days=7)
 
 
 def _when(value: object) -> datetime | None:
@@ -67,4 +71,26 @@ def watch(core: Core, now: datetime | None = None) -> dict[str, int]:
                 )
             elif after is not None:
                 core.events.publish("system.certificate.renewed", ACTOR, data)
+    counts["tokens_ending"] = 0
+    ends_of = core.identities.agent_token_ends()
+    watched = {agent for _, agent, _ in ends_of}
+    # An agent no longer watched (blocked, or its last token revoked) has nothing to
+    # renew: clear a case that may still be open for it.
+    for principal in core.identities.all():
+        if principal.kind is Kind.AGENT and principal.name not in watched:
+            core.events.publish("core.token.renewed", ACTOR, {"agent": principal.name})
+    for _, agent, ends in ends_of:
+        if ends - now <= TOKEN_WITHIN:
+            counts["tokens_ending"] += 1
+            core.events.publish(
+                "core.token.ending",
+                ACTOR,
+                {
+                    "agent": agent,
+                    "ends_at": ends.isoformat(timespec="seconds"),
+                    "days": max(0, (ends - now).days),
+                },
+            )
+        else:
+            core.events.publish("core.token.renewed", ACTOR, {"agent": agent})
     return counts

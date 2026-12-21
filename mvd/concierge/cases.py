@@ -26,6 +26,9 @@ from mvd.core.storage import Migration, Store, utc_now
 CASE_READ = "concierge.case.read"
 CASE_CLOSE = "concierge.case.close"
 CASE_NOTE = "concierge.case.note"
+# A role granted this (by name, not through a wildcard) is woken on every new or cleared
+# case, next to whoever fills the Concierge role (issue #100).
+CASE_WATCH = "concierge.case.watch"
 ACTOR = "concierge:cases"
 
 MAX_OPEN = 200
@@ -235,6 +238,9 @@ class Cases:
                 "UPDATE concierge_case SET closed_at = updated_at, closed_by = ? WHERE id = ?",
                 (ACTOR, case_id),
             )
+        # A cleared signal is news too: whoever watches learns the case is over.
+        if self._on_signal is not None:
+            self._on_signal()
         return case_id
 
     # -- people and the Concierge ---------------------------------------------------------
@@ -343,6 +349,7 @@ INCIDENT = "monitoring.incident"
 APPLY = "system.apply"
 SILENT = "system.silent"
 CERTIFICATE = "system.certificate"
+TOKEN = "core.token"  # noqa: S105 (a case kind, not a secret)
 
 
 def listen(cases: Cases, subscribe: Any) -> None:
@@ -428,6 +435,23 @@ def listen(cases: Cases, subscribe: Any) -> None:
                 CERTIFICATE, f"host:{host}@{machine}", key="case.signal.certificate_renewed"
             )
 
+    def token_ending(event: Event) -> None:
+        agent = event.data.get("agent")
+        if isinstance(agent, str):
+            cases.signal(
+                TOKEN,
+                f"agent:{agent}",
+                key="case.signal.token_ending",
+                data={k: event.data.get(k) for k in ("ends_at", "days")},
+            )
+
+    def token_renewed(event: Event) -> None:
+        agent = event.data.get("agent")
+        if isinstance(agent, str):
+            cases.clear(TOKEN, f"agent:{agent}", key="case.signal.token_renewed")
+
+    subscribe("core.token.ending", token_ending)
+    subscribe("core.token.renewed", token_renewed)
     subscribe("system.machine.silent", machine_silent)
     subscribe("system.machine.back", machine_back)
     subscribe("system.certificate.expiring", certificate_expiring)

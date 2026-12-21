@@ -140,9 +140,59 @@ mvd operator connect --data DIR --admin NAME --role agent-role --agent agent-a \
   register one without. An existing service with the same addresses is left as it is.
 - `role`: `--grant ACTION[@SCOPE]`, repeatable; only missing grants are added.
 - `connect`: a new agent that fills the role, with one token (`--days`, default 90). An
-  existing name is refused: a second token for an agent is a separate step.
+  existing name is refused: a second token for an agent is `renew`.
+- `renew --role ROLE --agent NAME --token-file PATH`: a new token for an agent that fills
+  the role. Its current token is renewed with the same reach and keeps working for
+  `--grace-hours` (default 24, 0 stops it now); when it has no valid token left, a fresh one
+  is made on the same assignment.
 
 Move the files into the vault or a systemd credential and delete them.
+
+## Renewing an agent's token
+
+An agent token lasts 90 days by default. In its last 30 days the agent renews it itself:
+
+```bash
+curl -fsS -X POST -H "Authorization: Bearer $TOKEN" https://mvd.example.test/api/core/token/rotate
+```
+
+The answer holds the new token (shown once) and its expiry. The new token has the same reach
+as the old one (same agent, role assignment, restriction and label) and lasts as long as the
+old one was issued for. The old token keeps working for 60 more minutes, so the agent can
+switch without a gap, and cannot be renewed a second time. `GET /api/core/token` shows the
+presented token's expiry and from when it can be renewed. Renewal needs no grant, like
+revoking your own token: it gives nothing new. A revoked or expired token, a blocked agent or
+an ended assignment renews nothing. Every renewal is audited (`core.token.rotate`), never with
+the token itself. Only the token of a role connection (bound to an assignment) is renewed;
+other tokens, such as ones carried over from an earlier service, are not.
+
+### Renewing from a timer
+
+On the machine that keeps the agent's token in a file, a daily timer can renew it; it does
+nothing until the last 30 days, and writes the new token atomically:
+
+```bash
+#!/bin/sh
+# renew-mvd-token FILE: renew the token in FILE when MVD allows it (last 30 days).
+set -eu
+file=$1
+command -v curl >/dev/null && command -v jq >/dev/null || { echo "needs curl and jq" >&2; exit 1; }
+new=$(curl -fsS -X POST -H "Authorization: Bearer $(cat "$file")" \
+  https://mvd.example.test/api/core/token/rotate 2>/dev/null) || exit 0  # 409: not yet
+token=$(printf '%s' "$new" | jq -er .token)  # fails on a missing or empty token
+[ -n "$token" ] || exit 1
+umask 077
+printf '%s\n' "$token" > "$file.new"
+mv "$file.new" "$file"
+```
+
+The old token keeps working for an hour after a renewal, so a failed write can be fixed in
+that hour with `mvd operator renew` on the MVD machine.
+
+If renewal stops working, `mvd system watch` opens a Concierge case `core.token` for the
+agent a week before its last token runs out (and closes it once a token valid for longer is
+seen), so nobody has to look at expiry dates. Block an agent you no longer use, or its old
+tokens keep that case open.
 
 ## Revoking
 
