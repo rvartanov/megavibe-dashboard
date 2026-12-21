@@ -163,7 +163,8 @@ switch without a gap, and cannot be renewed a second time. `GET /api/core/token`
 presented token's expiry and from when it can be renewed. Renewal needs no grant, like
 revoking your own token: it gives nothing new. A revoked or expired token, a blocked agent or
 an ended assignment renews nothing. Every renewal is audited (`core.token.rotate`), never with
-the token itself.
+the token itself. Only the token of a role connection (bound to an assignment) is renewed;
+other tokens, such as ones carried over from an earlier service, are not.
 
 ## Revoking
 

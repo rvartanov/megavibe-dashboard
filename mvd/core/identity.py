@@ -445,6 +445,11 @@ class Identities:
             ).fetchone()
             if row is None or _live(conn, row, token_id) is None:
                 raise IdentityError("only a valid token can be renewed")
+            if row[10] is None:
+                # Only a role connection's token (bound to an assignment). Others, such as
+                # tokens carried over from an earlier service, are tracked elsewhere by id
+                # (revocation, rollback) and must not get a successor those records miss.
+                raise IdentityError("only the token of a role connection can be renewed")
             old_expires = datetime.fromisoformat(str(row[5])) if row[5] is not None else None
             if days is None:
                 lifetime = (
