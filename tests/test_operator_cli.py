@@ -302,3 +302,31 @@ def test_renew_refuses_an_agent_that_does_not_fill_the_role(
               str(target)) == 1  # fmt: skip
     assert "does not fill" in capsys.readouterr().err
     assert not target.exists()
+
+
+def test_renew_issues_a_fresh_token_when_only_a_grace_period_token_is_left(
+    data: Path, tmp_path: Path
+) -> None:
+    from mvd.app import build_core
+
+    first, second, third = (tmp_path / n for n in ("t1", "t2", "t3"))
+    assert op(data, "role", "--name", "one", "--grant", "core.service.use@service:hub") == 0
+    assert op(data, "connect", "--role", "one", "--agent", "one", "--token-file",
+              str(first)) == 0  # fmt: skip
+    assert op(data, "renew", "--role", "one", "--agent", "one", "--token-file",
+              str(second)) == 0  # fmt: skip
+    core = build_core(data)
+    try:
+        who = core.identities.authenticate(private(second))
+        assert who is not None
+        tid = next(str(t["id"]) for t in reversed(core.identities.tokens(who.id)))
+        core.identities.revoke_token(tid)
+    finally:
+        core.store.close()
+    assert op(data, "renew", "--role", "one", "--agent", "one", "--token-file",
+              str(third)) == 0  # fmt: skip
+    core = build_core(data)
+    try:
+        assert core.identities.authenticate(private(third)) is not None
+    finally:
+        core.store.close()

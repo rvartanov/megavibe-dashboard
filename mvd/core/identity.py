@@ -494,6 +494,24 @@ class Identities:
             )
         return new_id, token, expires
 
+    def renewable_token(self, assignment_id: str) -> str | None:
+        """The newest token on an assignment that can still be renewed: valid and not yet
+        renewed. A token in its grace period (renewed, its successor newer or revoked)
+        is still valid but not renewable, so it is skipped."""
+        with self._store.reading() as conn:
+            rows = conn.execute(
+                "SELECT p.id, p.name, p.kind, p.active, t.hash, t.expires_at, t.revoked_at, t.id,"
+                " t.patterns, t.scope, t.assignment"
+                " FROM token t JOIN principal p ON p.id = t.principal"
+                " WHERE t.assignment = ? AND t.replaced_by IS NULL AND t.revoked_at IS NULL"
+                " ORDER BY t.created_at DESC, t.rowid DESC",
+                (assignment_id,),
+            ).fetchall()
+            for row in rows:
+                if _live(conn, row, str(row[7])) is not None:
+                    return str(row[7])
+        return None
+
     def token_info(self, token_id: str) -> dict[str, str | None] | None:
         """Label, creation and expiry of one token (never its digest)."""
         with self._store.reading() as conn:

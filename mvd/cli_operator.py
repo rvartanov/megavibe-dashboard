@@ -260,6 +260,7 @@ def _renew(args: argparse.Namespace, lang: str) -> int:
         from datetime import timedelta
 
         from mvd.core.identity import MAX_TOKEN_DAYS, IdentityError, Kind
+        from mvd.core.roles import RoleError
 
         if not 1 <= args.days <= MAX_TOKEN_DAYS:
             raise Refused(i18n.translate("cli.operator.bad_days", lang, most=MAX_TOKEN_DAYS))
@@ -271,30 +272,24 @@ def _renew(args: argparse.Namespace, lang: str) -> int:
         agent = core.identities.by_name(args.agent)
         assignment = None
         if agent is not None and agent.kind is Kind.AGENT:
-            assignment = next(
-                (
-                    a
-                    for a in core.roles.assignments(role.id)
-                    if a.principal == agent.id and a.ended_at is None
-                ),
-                None,
-            )
+            # Only an assignment that gives the role now: an earlier one past its end
+            # (``ends_at``) or ended does not count.
+            assignment = core.roles.live_assignment_of(role.id, agent)
         if agent is None or assignment is None:
             raise Refused(
                 i18n.translate("cli.operator.not_filling", lang, agent=args.agent, role=role.name)
             )
-        # The newest valid token on this assignment; a token already renewed is in its
-        # grace period and its replacement is newer, so the newest is the one to renew.
-        current = None
-        for info in reversed(core.identities.tokens(agent.id)):
-            live = core.identities.token_principal(str(info["id"]))
-            if live is not None and live[0].assignment == assignment.id:
-                current = str(info["id"])
-                break
+        # The newest token on this assignment that is valid and not yet renewed. When only
+        # tokens in their grace period are left (their successor revoked, say), a fresh
+        # token is issued instead.
+        current = core.identities.renewable_token(assignment.id)
         with _new_private_file(args.token_file, lang) as write:
 
             def renew() -> Any:
                 try:
+                    # The same rule as connecting the role: the person holds all of the
+                    # role's grants and does not fill it.
+                    core.roles.check_credential(role.id, by=admin)
                     if current is not None:
                         new_id, token, _ = core.identities.rotate_token(
                             current, grace=timedelta(hours=args.grace_hours), days=args.days
@@ -306,7 +301,7 @@ def _renew(args: argparse.Namespace, lang: str) -> int:
                             args.days,
                             assignment=assignment.id,
                         )
-                except IdentityError as exc:
+                except (IdentityError, RoleError) as exc:
                     raise ValueError(str(exc)) from None
                 # Inside the transaction: if the file cannot be written, nothing is kept.
                 write(token)

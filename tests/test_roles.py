@@ -336,3 +336,51 @@ def test_the_store_refuses_nesting_also_outside_the_code(env: Env) -> None:
         conn.execute(
             "INSERT INTO group_member VALUES (?, ?, 'x', 'x')", (umbrella.id, env.admin.id)
         )
+
+
+def test_giving_out_a_roles_credential_needs_what_connecting_needs(env: Env) -> None:
+    role = env.roles.create_role("root-role", by=env.admin)
+    env.perms.grant_holder(role.holder, by=env.admin, pattern="system.machine.root")
+    env.roles.check_credential(role.id, by=env.admin)
+    manager = env.ids.add("manager", Kind.PERSON)
+    env.perms.grant(manager, by=env.admin, pattern="monitoring.*")
+    with pytest.raises(RoleError):
+        env.roles.check_credential(role.id, by=manager)
+    agent = env.ids.add("service-a", Kind.AGENT)
+    with pytest.raises(RoleError):
+        env.roles.check_credential(role.id, by=agent)
+    env.roles.assign(role.id, by=env.admin, principal=manager)
+    with pytest.raises(RoleError):
+        env.roles.check_credential(role.id, by=manager)
+
+
+def test_the_live_assignment_skips_one_past_its_end(env: Env) -> None:
+    role = env.roles.create_role("director", by=env.admin)
+    agent = env.ids.add("service-a", Kind.AGENT)
+    first = env.roles.assign(
+        role.id, by=env.admin, principal=agent, ends_at=datetime.now(UTC) + timedelta(hours=1)
+    )
+    with env.ids._store.transaction() as conn:
+        conn.execute(
+            "UPDATE assignment SET ends_at = ? WHERE id = ?",
+            ((datetime.now(UTC) - timedelta(seconds=1)).isoformat(), first.id),
+        )
+    assert env.roles.live_assignment_of(role.id, agent) is None
+    second = env.roles.assign(role.id, by=env.admin, principal=agent)
+    found = env.roles.live_assignment_of(role.id, agent)
+    assert found is not None
+    assert found.id == second.id
+
+
+def test_a_token_in_its_grace_period_is_not_renewable(env: Env) -> None:
+    role = env.roles.create_role("director", by=env.admin)
+    agent = env.ids.add("service-a", Kind.AGENT)
+    assignment = env.roles.assign(role.id, by=env.admin, principal=agent)
+    old, _ = env.ids.issue_token(agent.id, "t", assignment=assignment.id)
+    assert env.ids.renewable_token(assignment.id) == old
+    new, _, _ = env.ids.rotate_token(old, grace=timedelta(hours=1))
+    assert env.ids.renewable_token(assignment.id) == new
+    env.ids.revoke_token(new)
+    # The old token still works for its grace period, but cannot be renewed again.
+    assert env.ids.token_principal(old) is not None
+    assert env.ids.renewable_token(assignment.id) is None
