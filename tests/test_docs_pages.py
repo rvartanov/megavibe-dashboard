@@ -133,9 +133,12 @@ def test_private_data_is_refused() -> None:
         "node box.tail0000" + ".ts" + ".net",
         "token mvd_" + "a" * 30,
         "-----BEGIN OPENSSH " + "PRIVATE KEY-----",
+        "connect to https://[" + ":".join(["2001", "db8", "", "7"]) + "]/",
+        "host at " + ":".join(["fd00", "1", "2", "", "9"]),
     ):
         assert findings(text), text
     assert findings("listen on 127.0.0.1, mail ops@example.test, version 1.10.7.1") == []
+    assert findings("loopback ::1, at 12:30:45, std::vector, mac 00:1a:2b:3c:4d:5e") == []
     # An allowed example domain counts at a label boundary only.
     assert findings("mail ops" + "@" + "notexample.com")
     assert findings("mail ops" + "@" + "mail.example.com") == []

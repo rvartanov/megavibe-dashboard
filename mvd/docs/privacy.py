@@ -7,6 +7,7 @@ be cleaned up later. Values that must stay private are written as placeholders s
 
 from __future__ import annotations
 
+import ipaddress
 import re
 
 _EXAMPLE_DOMAINS = (
@@ -27,6 +28,11 @@ _PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("a tailnet name", re.compile(r"\b[a-z0-9-]+\.ts\.net\b", re.IGNORECASE)),
     ("an IP address", re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])")),
 )
+# Candidates for an IPv6 address, bare or as a bracketed URL host; ``ipaddress`` decides.
+_IPV6 = re.compile(
+    r"(?<![0-9A-Za-z:.])(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f.]{0,15}(?![0-9A-Za-z:])"
+)
+_SAFE_IPV6 = frozenset({"::1", "::"})
 _EMAIL = re.compile(r"\b[A-Za-z0-9._%+-]+@([A-Za-z0-9.-]+\.[A-Za-z]{2,})\b")
 # Loopback, the any-address and well-known public resolvers are not private.
 _SAFE_IPS = frozenset(
@@ -40,6 +46,14 @@ def _version_like(text: str, match: re.Match[str]) -> bool:
     return before.endswith(("v", "version ", "versie "))
 
 
+def _is_ipv6(candidate: str) -> bool:
+    try:
+        address = ipaddress.IPv6Address(candidate)
+    except ValueError:
+        return False
+    return address.compressed not in _SAFE_IPV6
+
+
 def findings(text: str) -> list[str]:
     """What in ``text`` looks like a secret or a private identifier (labels, no text)."""
     found: list[str] = []
@@ -51,6 +65,10 @@ def findings(text: str) -> list[str]:
                 continue
             found.append(label)
             break
+    if "an IP address" not in found and any(
+        _is_ipv6(match.group(0)) for match in _IPV6.finditer(text)
+    ):
+        found.append("an IP address")
     for match in _EMAIL.finditer(text):
         domain = match.group(1).lower()
         if not any(domain == d or domain.endswith("." + d) for d in _EXAMPLE_DOMAINS):

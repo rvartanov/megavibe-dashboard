@@ -83,7 +83,9 @@ function bindSave(ctx, root) {
       if (location.hash === target) window.dispatchEvent(new HashChangeEvent("hashchange"));
       else location.hash = target;
     } catch (error) {
-      if (error.signin) throw error;
+      // A rejection here never reaches the router (this is an event listener): show the
+      // sign-in screen directly, as the history buttons do.
+      if (error.signin) return ctx.signin?.();
       say(ctx, box, error);
     } finally {
       delete form.dataset.busy;
