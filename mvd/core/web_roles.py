@@ -57,6 +57,11 @@ class NewConnection(BaseModel):
     days: int = Field(default=DEFAULT_TOKEN_DAYS, ge=1, le=MAX_TOKEN_DAYS)
 
 
+def _name(core: Core, principal_id: str | None) -> str | None:
+    found = core.identities.get(principal_id) if principal_id else None
+    return found.name if found else None
+
+
 def _role_json(core: Core, role: Role) -> dict[str, Any]:
     return {
         "id": role.id,
@@ -66,7 +71,10 @@ def _role_json(core: Core, role: Role) -> dict[str, Any]:
         "grants": [
             g.__dict__ | {"holder": None} for g in core.permissions.holder_grants(role.holder)
         ],
-        "assignments": [a.__dict__ for a in core.roles.assignments(role.id)],
+        "assignments": [
+            a.__dict__ | {"principal_name": _name(core, a.principal)}
+            for a in core.roles.assignments(role.id)
+        ],
     }
 
 

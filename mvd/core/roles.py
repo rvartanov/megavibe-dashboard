@@ -231,6 +231,10 @@ class Roles:
 
     def remove_member(self, group_id: str, member_id: str, *, by: Principal) -> bool:
         self._check_authority(by)
+        if by.standing is not None:
+            # Taking someone out of a group can loosen what they may do (an approve-mode
+            # grant of the group): never under a standing order.
+            raise RoleError("a standing order never takes members out of a group")
         with self._store.transaction() as conn:
             return (
                 conn.execute(
@@ -267,6 +271,8 @@ class Roles:
 
     def remove_from_umbrella(self, umbrella_id: str, group_id: str, *, by: Principal) -> bool:
         self._check_authority(by)
+        if by.standing is not None:
+            raise RoleError("a standing order never takes groups out of an umbrella")
         with self._store.transaction() as conn:
             return (
                 conn.execute(
@@ -424,13 +430,6 @@ class Roles:
                 (assignment_id,),
             ).fetchone()
         return _assignment(row) if row else None
-
-    def assignment_created_at(self, assignment_id: str) -> str:
-        with self._store.reading() as conn:
-            row = conn.execute(
-                "SELECT created_at FROM assignment WHERE id = ?", (assignment_id,)
-            ).fetchone()
-        return str(row[0]) if row else "9999"
 
     def assignments(self, role_id: str) -> list[Assignment]:
         with self._store.reading() as conn:

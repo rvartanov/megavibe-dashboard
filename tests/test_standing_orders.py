@@ -15,6 +15,7 @@ from mvd.core.context import Core
 from mvd.core.identity import Kind, Principal
 from mvd.core.roles import RoleError
 from mvd.core.sessions import COOKIE
+from mvd.core.standing import StandingError
 
 MVD = "https://mvd.example.test"
 ORIGIN = {"Origin": MVD}
@@ -78,9 +79,11 @@ class Estate:
         self.keeper = core.roles.create_role("keeper", by=self.person)
         for pattern in ("core.role.read", "core.role.manage"):
             core.permissions.grant_holder(self.keeper.holder, by=self.person, pattern=pattern)
-        entity, _, token = core.roles.connect(self.keeper.id, "agent-a", by=self.person, days=30)
+        entity, assignment, token = core.roles.connect(
+            self.keeper.id, "agent-a", by=self.person, days=30
+        )
         assert token is not None
-        self.agent, self.agent_token = entity, token
+        self.agent, self.agent_token, self.assignment = entity, token, assignment
         self.helper = core.roles.create_role("helper", by=self.person)
         core.permissions.grant_holder(
             self.helper.holder, by=self.person, pattern="monitoring.status.read"
@@ -100,7 +103,7 @@ def _order(core: Core, estate: Estate, actions: list[str] | None = None) -> dict
     given = browser.post(
         f"{API}/standing-orders",
         json={
-            "role": estate.keeper.id,
+            "assignment": estate.assignment.id,
             "actions": actions or ["core.role.manage", "core.grant.manage"],
             "days": 30,
         },
@@ -141,20 +144,20 @@ def test_an_order_is_given_only_in_a_fresh_browser_session(core: Core, client: T
     estate = Estate(core)
     with_token = client.post(
         f"{API}/standing-orders",
-        json={"role": estate.keeper.id, "actions": ["core.role.manage"]},
+        json={"assignment": estate.assignment.id, "actions": ["core.role.manage"]},
         headers={"Authorization": f"Bearer {estate.person_token}"},
     )
     assert with_token.status_code == 403
     refused = _browser(core, estate.person.id).post(
         f"{API}/standing-orders",
-        json={"role": estate.keeper.id, "actions": ["core.token.issue"]},
+        json={"assignment": estate.assignment.id, "actions": ["core.token.issue"]},
         headers=ORIGIN,
     )
     assert refused.status_code == 400
     # A session from a pasted token is not a strong sign-in.
     by_token = _token_browser(core, estate.person_token).post(
         f"{API}/standing-orders",
-        json={"role": estate.keeper.id, "actions": ["core.role.manage"]},
+        json={"assignment": estate.assignment.id, "actions": ["core.role.manage"]},
         headers=ORIGIN,
     )
     assert by_token.status_code == 403
@@ -278,8 +281,9 @@ def test_a_new_order_to_the_same_role_replaces_the_earlier_one(core: Core) -> No
 def test_a_live_order_stays_listed_past_the_history_limit(core: Core) -> None:
     estate = Estate(core)
     kept = _order(core, estate)
+    _, helping, _ = core.roles.connect(estate.helper.id, "agent-h", by=estate.person, days=30)
     for _ in range(55):
-        core.standing.give(estate.person, estate.helper.id, ["core.role.manage"], 30)
+        core.standing.give(estate.person, helping.id, ["core.role.manage"], 30)
     listed = core.standing.of_person(estate.person.id)
     live = {o.id for o in listed if o.live}
     assert kept["id"] in live
@@ -339,18 +343,21 @@ def test_only_the_order_s_person_hands_out_its_role(core: Core, client: TestClie
         core.roles.assign(estate.keeper.id, by=estate.maker, principal=estate.other)
 
 
-def test_an_agent_connected_after_the_order_does_not_act_on_it(
+def test_another_agent_in_the_role_does_not_act_on_the_order(
     core: Core, client: TestClient
 ) -> None:
     estate = Estate(core)
+    _, _, earlier = core.roles.connect(estate.keeper.id, "agent-c", by=estate.maker, days=30)
     _order(core, estate)
-    _, _, later = core.roles.connect(estate.keeper.id, "agent-c", by=estate.person, days=30)
+    _, _, later = core.roles.connect(estate.keeper.id, "agent-d", by=estate.person, days=30)
+    assert earlier is not None
     assert later is not None
-    refused = client.get(
-        f"{API}/estate/roles",
-        headers={"Authorization": f"Bearer {later}", "MVD-For": "person-a"},
-    )
-    assert refused.status_code == 403
+    for token in (earlier, later):
+        refused = client.get(
+            f"{API}/estate/roles",
+            headers={"Authorization": f"Bearer {token}", "MVD-For": "person-a"},
+        )
+        assert refused.status_code == 403
 
 
 def test_an_order_never_strips_its_own_person(core: Core, client: TestClient) -> None:
@@ -396,3 +403,22 @@ def test_what_the_person_may_only_do_after_approval_is_outside_the_order(core: C
     acting = _acting(core, estate)
     assert core.permissions.mode(acting, "core.role.manage") == "report"
     assert core.permissions.mode(acting, "core.role.manage", scope) is None
+
+
+def test_an_order_never_takes_members_out_of_groups(core: Core) -> None:
+    estate = Estate(core)
+    _order(core, estate)
+    group = core.roles.create_group("crew", by=estate.maker)
+    with pytest.raises(RoleError, match="standing order"):
+        core.roles.remove_member(group.id, estate.person.id, by=_acting(core, estate))
+    with pytest.raises(RoleError, match="standing order"):
+        core.roles.remove_from_umbrella(group.id, group.id, by=_acting(core, estate))
+
+
+def test_an_order_names_an_agent_that_fills_a_role_now(core: Core) -> None:
+    estate = Estate(core)
+    with pytest.raises(StandingError, match="agent"):
+        core.standing.give(estate.person, "a_missing", ["core.role.manage"], 30)
+    core.roles.end_assignment(estate.assignment.id, by=estate.person)
+    with pytest.raises(StandingError, match="agent"):
+        core.standing.give(estate.person, estate.assignment.id, ["core.role.manage"], 30)

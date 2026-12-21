@@ -109,16 +109,22 @@ async function showStanding(ctx) {
   }
   const live = orders.filter((o) => o.live);
   const row = (o) => `<li class="ds-card" data-order="${esc(o.id)}">
-    <p><strong>${esc(o.role_name)}</strong>: ${esc(o.actions.map((a) => t(`action.${a}`)).join(", "))}</p>
+    <p><strong>${esc(t("standing.agent_in_role", { agent: o.agent_name, role: o.role_name }))}</strong>: ${esc(o.actions.map((a) => t(`action.${a}`)).join(", "))}</p>
     <p class="ds-muted">${esc(t("standing.until", { when: when(ctx, o.ends_at) }))}</p>
     <button type="button" class="ds-btn" data-end>${esc(t("standing.end"))}</button></li>`;
-  const options = roles.filter((r) => r.active).map((r) => `<option value="${esc(r.id)}">${esc(r.name)}</option>`).join("");
+  // An order is pinned to one agent in one role: list each agent that fills a role now.
+  const options = roles
+    .filter((r) => r.active)
+    .flatMap((r) => r.assignments
+      .filter((a) => a.principal && !a.ended_at && a.principal_name)
+      .map((a) => `<option value="${esc(a.id)}">${esc(t("standing.agent_in_role", { agent: a.principal_name, role: r.name }))}</option>`))
+    .join("");
   box.innerHTML = `<h2 id="standing-title">${esc(t("standing.title"))}</h2>
     <p>${esc(t("standing.intro"))}</p>
     ${live.length ? `<ul class="mvd-approvals">${live.map(row).join("")}</ul>` : `<p>${esc(t("standing.none"))}</p>`}
     <details><summary>${esc(t("standing.new"))}</summary>
     <form class="ds-stack" data-standing>
-      <label class="ds-field"><span class="ds-label">${esc(t("standing.role"))}</span><select class="ds-input" name="role" required>${options}</select></label>
+      <label class="ds-field"><span class="ds-label">${esc(t("standing.role"))}</span><select class="ds-input" name="assignment" required>${options}</select></label>
       <fieldset><legend>${esc(t("standing.actions"))}</legend>
       ${ORDERABLE.map((a) => `<label class="ds-check"><input type="checkbox" name="action" value="${esc(a)}" checked> <span>${esc(t(`action.${a}`))}</span></label>`).join("")}
       </fieldset>
@@ -146,7 +152,7 @@ async function showStanding(ctx) {
     try {
       await json("/api/core/standing-orders", {
         method: "POST",
-        body: JSON.stringify({ role: data.get("role"), actions, days: Number(data.get("days")) }),
+        body: JSON.stringify({ assignment: data.get("assignment"), actions, days: Number(data.get("days")) }),
       });
       say(t("standing.given"));
       await showStanding(ctx);

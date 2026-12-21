@@ -596,7 +596,7 @@ def notify_approvals(core: Core) -> int:
 
 
 class StandingOrderRequest(BaseModel):
-    role: str = Field(min_length=1, max_length=100)
+    assignment: str = Field(min_length=1, max_length=100)
     actions: list[str] = Field(min_length=1, max_length=len(ORDERABLE))
     days: int = Field(default=30, ge=1, le=MAX_DAYS)
 
@@ -1303,23 +1303,27 @@ def router(core: Core) -> APIRouter:
         sid = request.cookies.get(COOKIE)
         live = core.sessions.lookup(sid) if sid else None
         if live is None or not live.by_passkey or live.principal.id != who.id:
-            core.audit.append(who.actor, "core.standing.give", f"role={body.role}", "denied")
+            core.audit.append(
+                who.actor, "core.standing.give", f"assignment={body.assignment}", "denied"
+            )
             raise HTTPException(
                 status_code=403,
                 detail={"code": "strong_sign_in", "message": "sign in with a passkey first"},
             )
         try:
             with core.store.atomic():
-                order = core.standing.give(who, body.role, body.actions, body.days)
+                order = core.standing.give(who, body.assignment, body.actions, body.days)
                 core.audit.append(
                     who.actor,
                     "core.standing.give",
-                    f"order={order.id} role={order.role} actions={' '.join(order.actions)}"
-                    f" ends={order.ends_at}",
+                    f"order={order.id} role={order.role} assignment={order.assignment}"
+                    f" actions={' '.join(order.actions)} ends={order.ends_at}",
                     "ok",
                 )
         except StandingError as exc:
-            core.audit.append(who.actor, "core.standing.give", f"role={body.role}", "denied")
+            core.audit.append(
+                who.actor, "core.standing.give", f"assignment={body.assignment}", "denied"
+            )
             raise bad_request(exc) from None
         return _order_view(order)
 
@@ -1336,7 +1340,14 @@ def router(core: Core) -> APIRouter:
 
     def _order_view(order: StandingOrder) -> dict[str, Any]:
         role = core.roles.role(order.role)
-        return {**order.__dict__, "role_name": role.name if role else "", "live": order.live}
+        found = core.roles.assignment(order.assignment)
+        agent = core.identities.get(found.principal) if found and found.principal else None
+        return {
+            **order.__dict__,
+            "role_name": role.name if role else "",
+            "agent_name": agent.name if agent else "",
+            "live": order.live,
+        }
 
     @api.get("/proposals")
     def proposals(who: CallerDep) -> dict[str, list[dict[str, Any]]]:

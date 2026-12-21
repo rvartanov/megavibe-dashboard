@@ -63,6 +63,7 @@ class StandingOrder:
     id: str
     person: str
     role: str
+    assignment: str
     actions: tuple[str, ...]
     created_at: str
     ends_at: str
@@ -74,7 +75,7 @@ class StandingOrder:
         return self.ended_at is None and datetime.fromisoformat(self.ends_at) > datetime.now(UTC)
 
 
-_COLUMNS = "id, person, role, actions, created_at, ends_at, ended_at, ended_by"
+_COLUMNS = "id, person, role, assignment, actions, created_at, ends_at, ended_at, ended_by"
 
 
 def _order(row: tuple[object, ...]) -> StandingOrder:
@@ -82,11 +83,12 @@ def _order(row: tuple[object, ...]) -> StandingOrder:
         str(row[0]),
         str(row[1]),
         str(row[2]),
-        tuple(str(row[3]).split()),
-        str(row[4]),
+        str(row[3]),
+        tuple(str(row[4]).split()),
         str(row[5]),
-        None if row[6] is None else str(row[6]),
+        str(row[6]),
         None if row[7] is None else str(row[7]),
+        None if row[8] is None else str(row[8]),
     )
 
 
@@ -102,8 +104,12 @@ class StandingOrders:
     def _holds_free(self, person: Principal, actions: tuple[str, ...]) -> bool:
         return all(self._permissions.mode(person, a, None) is Mode.FREE for a in actions)
 
-    def give(self, person: Principal, role_id: str, actions: list[str], days: int) -> StandingOrder:
-        """``person`` (acting as themselves) gives ``role_id`` a standing order."""
+    def give(
+        self, person: Principal, assignment_id: str, actions: list[str], days: int
+    ) -> StandingOrder:
+        """``person`` (acting as themselves) gives the agent of one assignment a standing
+        order. The order is pinned to that assignment: another agent connected to the same
+        role, before or after, never acts on it."""
         wanted = tuple(sorted(set(actions)))
         if not wanted or any(a not in ORDERABLE for a in wanted):
             raise StandingError("choose from: " + ", ".join(ORDERABLE))
@@ -117,7 +123,25 @@ class StandingOrders:
             or person.standing is not None
         ):
             raise StandingError("only a person acting as themselves gives a standing order")
-        role = self._roles.role(role_id)
+        assignment = self._roles.assignment(assignment_id)
+        filler = (
+            self._identities.get(assignment.principal)
+            if assignment is not None and assignment.principal is not None
+            else None
+        )
+        if (
+            assignment is None
+            or assignment.ended_at is not None
+            or (
+                assignment.ends_at is not None
+                and datetime.fromisoformat(assignment.ends_at) <= datetime.now(UTC)
+            )
+            or filler is None
+            or filler.kind is not Kind.AGENT
+            or not filler.active
+        ):
+            raise StandingError("choose an agent that fills a role now")
+        role = self._roles.role(assignment.role)
         if role is None or not role.active:
             raise StandingError("unknown or disabled role")
         if self._permissions.part_of(person, role.holder):
@@ -129,6 +153,7 @@ class StandingOrders:
             "so_" + secrets.token_hex(8),
             person.id,
             role.id,
+            assignment.id,
             wanted,
             utc_now(),
             (now + timedelta(days=days)).isoformat(timespec="seconds"),
@@ -136,19 +161,20 @@ class StandingOrders:
             None,
         )
         with self._store.transaction() as conn:
-            # A new order to the same role replaces the person's earlier one.
+            # A new order to the same agent replaces the person's earlier one.
             conn.execute(
                 "UPDATE standing_order SET ended_at = ?, ended_by = ?"
-                " WHERE person = ? AND role = ? AND ended_at IS NULL",
-                (order.created_at, person.actor, person.id, role.id),
+                " WHERE person = ? AND assignment = ? AND ended_at IS NULL",
+                (order.created_at, person.actor, person.id, assignment.id),
             )
             conn.execute(
                 f"INSERT INTO standing_order ({_COLUMNS})"  # noqa: S608 (constant)
-                " VALUES (?, ?, ?, ?, ?, ?, NULL, NULL)",
+                " VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL)",
                 (
                     order.id,
                     order.person,
                     order.role,
+                    order.assignment,
                     " ".join(wanted),
                     order.created_at,
                     order.ends_at,
@@ -219,19 +245,14 @@ class StandingOrders:
         role = self._roles.role_by_name(agent.role or "")
         if person is None or not person.active or person.kind is not Kind.PERSON or role is None:
             raise StandingError("no standing order for this role from this person")
-        orders = [o for o in self.to_role(role.id) if o.person == person.id]
+        orders = [
+            o
+            for o in self.to_role(role.id)
+            if o.person == person.id and o.assignment == agent.assignment
+        ]
         if not orders:
             raise StandingError("no standing order for this role from this person")
         order = orders[-1]
-        assignment = self._roles.assignment(agent.assignment)
-        if (
-            assignment is None
-            or assignment.principal != agent.id
-            or self._roles.assignment_created_at(assignment.id) > order.created_at
-        ):
-            # Only an agent that already filled the role (directly) when the person gave
-            # the order acts on it; a later connection is not what the person saw.
-            raise StandingError("no standing order for this role from this person")
         if not self._holds_free(person, order.actions):
             # The person no longer may do it without approval: the order cannot either.
             raise StandingError("the person no longer holds what the order covers")

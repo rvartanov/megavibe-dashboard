@@ -209,6 +209,7 @@ SCHEMA = Schema(
                 " id TEXT PRIMARY KEY,"
                 " person TEXT NOT NULL REFERENCES principal(id),"
                 " role TEXT NOT NULL REFERENCES role(id),"
+                " assignment TEXT NOT NULL REFERENCES assignment(id),"
                 " actions TEXT NOT NULL,"
                 " created_at TEXT NOT NULL,"
                 " ends_at TEXT NOT NULL,"

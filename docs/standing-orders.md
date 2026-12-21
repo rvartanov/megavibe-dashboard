@@ -7,12 +7,12 @@ lets that role make such changes at once, for you, and lists each change for you
 ## Give one
 
 Approvals page (`#/approvals`), section *Standing orders*, in a fresh session from a passkey (or password with a second step) sign-in: pick the
-role, what it may do for you (change roles and assignments, change grants) and for how many
-days (at most 90). A new order to the same role replaces the earlier one. End it at any time.
+agent (in its role), what it may do for you (change roles and assignments, change grants) and for how many
+days (at most 90). A new order to the same agent replaces the earlier one. End it at any time.
 
 You can only order what you may do yourself without approval, and never to a role you fill.
 While your order is live, only you hand out that role, give out its credential or enable it.
-Only an agent that already filled the role when you gave the order acts on it.
+The order is pinned to the agent you pick: another agent in the same role, connected before or after, never acts on it.
 
 ## How the agent uses it
 
@@ -35,7 +35,7 @@ agent only acts as itself.
 
 Een **vaste opdracht** laat een rol die voor je werkt wijzigingen in rollen en rechten meteen
 voor je doen, zonder elke keer goedkeuring; je ziet achteraf elke wijziging. Je geeft hem op
-de pagina Goedkeuringen in een verse sessie na aanmelden met passkey (of wachtwoord met tweede stap) (rol, wat, hoeveel dagen, hoogstens 90) en
+de pagina Goedkeuringen in een verse sessie na aanmelden met passkey (of wachtwoord met tweede stap) (agent in zijn rol, wat, hoeveel dagen, hoogstens 90) en
 stopt hem wanneer je wilt. De agent stuurt `MVD-For: <jouw naam>` met het eigen roltoken. Hij
 werkt dan met jouw huidige rechten, alleen voor de opgedragen acties, elke wijziging gemeld, en
-nooit aan zichzelf, aan een rol die hij vervult, een groep waarin hij zit of iets dat hij zelf maakte, en nooit aan jouw eigen rechten. Zolang de opdracht loopt deel jij alleen die rol uit, en alleen een agent die de rol al had toen je de opdracht gaf werkt ermee.
+nooit aan zichzelf, aan een rol die hij vervult, een groep waarin hij zit of iets dat hij zelf maakte, en nooit aan jouw eigen rechten. Zolang de opdracht loopt deel jij alleen die rol uit, en alleen de agent die je kiest werkt ermee, nooit een andere in dezelfde rol.
