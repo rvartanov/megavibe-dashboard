@@ -244,6 +244,18 @@ def test_a_new_order_to_the_same_role_replaces_the_earlier_one(core: Core) -> No
     assert first["id"] != second["id"]
 
 
+def test_a_live_order_stays_listed_past_the_history_limit(core: Core) -> None:
+    estate = Estate(core)
+    kept = _order(core, estate)
+    for _ in range(55):
+        core.standing.give(estate.person, estate.helper.id, ["core.role.manage"], 30)
+    listed = core.standing.of_person(estate.person.id)
+    live = {o.id for o in listed if o.live}
+    assert kept["id"] in live
+    assert len(live) == 2
+    assert len(listed) == 52
+
+
 def test_an_order_never_loosens_or_revives_its_agent(core: Core, client: TestClient) -> None:
     estate = Estate(core)
     strict = core.permissions.grant_holder(

@@ -168,7 +168,15 @@ class StandingOrders:
         with self._store.reading() as conn:
             rows = conn.execute(
                 f"SELECT {_COLUMNS} FROM standing_order"  # noqa: S608 (constant)
-                " WHERE person = ? ORDER BY created_at DESC LIMIT 50",
+                " WHERE person = ? AND ended_at IS NULL ORDER BY created_at DESC",
+                (person_id,),
+            ).fetchall()
+            # Every order not yet ended is listed, so it can always be seen and ended;
+            # only the history of ended orders is limited.
+            rows += conn.execute(
+                f"SELECT {_COLUMNS} FROM standing_order"  # noqa: S608 (constant)
+                " WHERE person = ? AND ended_at IS NOT NULL"
+                " ORDER BY created_at DESC LIMIT 50",
                 (person_id,),
             ).fetchall()
         return [_order(r) for r in rows]
