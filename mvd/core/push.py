@@ -406,6 +406,16 @@ class Push:
         same limits, as sender ``system:mvd``."""
         return self.send(SYSTEM_SENDER, to, title, text, link, urgent)
 
+    def sent_by_system(self, principal_id: str, link: str) -> bool:
+        """Whether MVD itself already queued a message with this link for this person."""
+        with self._store.reading() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM push_message WHERE principal = ? AND sender = ? AND link = ?"
+                " LIMIT 1",
+                (principal_id, SYSTEM_SENDER.id, link),
+            ).fetchone()
+        return row is not None
+
     def send(
         self,
         sender: Principal,

@@ -220,3 +220,36 @@ def test_a_decider_with_a_device_also_gets_one_push(core: Core, outbox: Outbox) 
     with core.store.reading() as conn:
         links = {r[0] for r in conn.execute("SELECT link FROM push_message")}
     assert links == {f"#/approvals?id={approval}"}
+
+
+def _pushes(core: Core) -> int:
+    with core.store.reading() as conn:
+        return int(conn.execute("SELECT COUNT(*) FROM push_message").fetchone()[0])
+
+
+def test_the_push_does_not_wait_for_a_failing_mail(core: Core) -> None:
+    admin, _ = _person(core, "person-a", "person-a@example.test")
+    _phone(core, admin)
+    _, token = _agent(core, admin)
+    approval = _ask(TestClient(create_app(core), base_url=MVD), token)
+
+    def down(recipient: str, subject: str, text: str) -> None:
+        raise OSError("mail server away")
+
+    core.credentials.sender = down
+    assert core_web.notify_approvals(core) == 0
+    assert _pushes(core) == 1
+    with core.store.transaction() as conn:
+        conn.execute("UPDATE approval SET notice_claimed_at = NULL WHERE id = ?", (approval,))
+    assert core_web.notify_approvals(core) == 0  # the mail is tried again, the push is not
+    assert _pushes(core) == 1
+
+
+def test_without_mail_set_up_a_decider_with_a_device_still_gets_a_push(core: Core) -> None:
+    admin, _ = _person(core, "person-a", None)
+    _phone(core, admin)
+    _, token = _agent(core, admin)
+    _ask(TestClient(create_app(core), base_url=MVD), token)
+    core.credentials.sender = None
+    assert core_web.notify_approvals(core) == 0
+    assert _pushes(core) == 1

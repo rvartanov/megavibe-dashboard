@@ -583,45 +583,53 @@ def deliver_push(core: Core) -> int:
 
 
 def push_approval(core: Core, person: Principal, request: Any) -> None:
-    """One push to a decider about an open approval: who asks and which action."""
+    """One push to a decider with a device about an open approval: who asks and which
+    action. Once per person and approval, whatever happens to the mail."""
+    link = f"#/approvals?id={request.id}"
+    if not core.push.has_devices(person.id) or core.push.sent_by_system(person.id, link):
+        return
     core.push.from_system(
         person,
         both("push.message.approval"),
         f"{request.actor}: {both('action.' + request.action)}",
-        f"#/approvals?id={request.id}",
+        link,
     )
+
+
+def _deciders(core: Core, request: Any) -> list[Principal]:
+    return [
+        p
+        for p in core.identities.all()
+        if p.kind is Kind.PERSON and core.approvals.may_decide(p, request)
+    ]
 
 
 def notify_approvals(core: Core) -> int:
     """Tell the people who may decide on each new open approval, by mail, once each (plan
-    step 0a). The mail names who asks, the action and where to decide; the request itself
-    is shown only on the page. A failed mail is tried again by a later round, without
-    mailing the others again. Returns the number of mails sent."""
-    if core.credentials.sender is None:
-        return 0
+    step 0a), and with one push to those with a device (ADR 0014). The mail names who
+    asks, the action and where to decide; the request itself is shown only on the page. A
+    failed mail is tried again by a later round, without mailing the others again; the
+    push does not depend on mail. Returns the number of mails sent."""
+    mail = core.credentials.sender is not None
     base = core.origins.consent or next(iter(core.origins.all()), "")
     sent = 0
     for request in core.approvals.to_notify():
+        if not mail:
+            # Push only; the request stays open for a mail once mail is set up.
+            for person in _deciders(core, request):
+                push_approval(core, person, request)
+            continue
         told = core.approvals.claim_notice(request.id)
         if told is None:
             continue  # another round has it
         link = f"{base}/#/approvals?id={request.id}" if base else ""
         complete = True
-        for person in core.identities.all():
-            if (
-                person.id in told
-                or person.kind is not Kind.PERSON
-                or not core.approvals.may_decide(person, request)
-            ):
+        for person in _deciders(core, request):
+            if person.id in told:
                 continue
+            push_approval(core, person, request)
             address = core.credentials.notice_address(person)
-            # A push next to the mail, once (ADR 0014): only to people with a device, so it
-            # never turns into a second mail.
-            pushed = core.push.has_devices(person.id)
             if address is None:
-                if pushed:
-                    push_approval(core, person, request)
-                    told.add(person.id)
                 continue
             if send_mail(
                 core,
@@ -633,8 +641,6 @@ def notify_approvals(core: Core) -> int:
             ):
                 told.add(person.id)
                 sent += 1
-                if pushed:
-                    push_approval(core, person, request)
             else:
                 complete = False
         core.approvals.notice_done(request.id, told, complete)
