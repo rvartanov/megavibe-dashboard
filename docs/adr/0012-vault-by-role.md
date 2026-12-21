@@ -25,7 +25,10 @@ its subfolders), not per item.
    A secret lives in one place. Subfolders are free inside these.
 2. **Access belongs to roles.** Vault rights are grants on a role, not on a token or an
    agent; an entity reaches a secret only by filling a role. Ending an assignment ends the
-   access. The imported per-token grants are moved onto roles and then removed.
+   access. The imported per-token grants are moved onto roles in one transaction per
+   credential: the assignment is made and the existing credential is bound to it (same
+   digest, expiry and revocation, so the client changes nothing) before its direct grants
+   are removed.
 3. **Two levels, three reaches.** *Read* is `security.folder.read` plus `security.secret.read`;
    *write* adds `security.secret.write` and `security.folder.create`. Each can be given on:
    a folder (covers its subfolders, which is also how a group of folders is given: a common
@@ -36,19 +39,29 @@ its subfolders), not per item.
 4. **On the Roles page.** A role's detail has a Vault card: rows of place (picker over folders
    and items), level (read or write) and mode (free, report, approve), saved with the normal
    grant routes. The Vault page shows per folder and item which roles reach it.
-5. **Moving without breaking anything.** Values are encrypted bound to their place, so a move
-   decrypts and re-encrypts inside one transaction (`security.secret.move`, risky, audited
-   with old and new place, never the value). Each moved item keeps its old address as an
-   alias: the API and the Secrets Service compatibility API resolve the old folder and name to
-   the new place and check access on the new place. At the move every grant that reached the
-   old place gets the same reach on the new place, so no client breaks on the day. The audit
-   log counts alias use per caller; an alias is removed when nobody used it for 14 days, or on
-   the maintainer's go.
+5. **Moving without breaking anything, and without reaching further.** Values are encrypted
+   bound to their place, so a move decrypts and re-encrypts inside one transaction
+   (`security.secret.move`, risky, audited with old and new place, never the value). The move
+   keeps the *effective* access of the item exactly:
+   - Before the move MVD computes who reaches the item now (per principal and per credential,
+     read and write, exceptions and token restrictions included) and who would reach it at
+     the new place. Anyone the new place would add (a wider grant, a lost exception) is shown
+     in the proposal and the move is refused until the maintainer accepts that, or an
+     exception keeps them out.
+   - Anyone who reaches it now keeps reaching it: their grant gets the same reach on the new
+     place (an item scope, never the whole destination folder), and a credential restricted
+     to the old folder gets the new item scope added to its restriction, nothing wider.
+   - Each moved item keeps its old address as an alias: the API and the Secrets Service
+     compatibility API resolve the old folder and name to the new place and check access
+     there.
+   - The audit log counts alias use per caller. An alias is removed only when the maintainer
+     confirms it, from a report with the last use per caller; never on a timer, because
+     a client that reads once a month looks idle without having moved.
 6. **Order.** (a) An inventory of folder and item names (never values) and of which callers
    read what in the last 30 days, kept outside the repository; (b) a proposal table "item →
    new place → roles" for the maintainer; (c) the build (item scope, move with alias, Vault
    card); (d) a rehearsal on a copy of the vault; (e) the move, then grants onto roles, then
-   alias clean-up.
+   alias clean-up on the maintainer's word.
 
 ## Consequences
 

@@ -356,7 +356,7 @@ independent Codex review before merge.
 | 21 | Setup checklist on Reception (section 5) | ui | |
 | 7a | MCP tools for what agents need and have no tool yet: vault (folders, read, write; same actions and fresh-approval rules as the page) and closing an incident; every page action an agent may do gets a tool | security, monitoring | S |
 | 23 | Vault by role (ADR 0012): item scope, `security.secret.move` with aliases for old addresses (also in the compatibility API), Vault card on the role detail, "who reaches this" on the Vault page | security, ui | S |
-| 24 | Vault move itself: private inventory and proposal table for the maintainer, rehearsal on a copy, move, grants onto roles, alias clean-up after 14 days unused | operations | S |
+| 24 | Vault move itself: private inventory and proposal table for the maintainer, rehearsal on a copy, move, grants onto roles, alias clean-up on the maintainer's word, from a last-use report | operations | S |
 | 22 | Sweep: docs per domain, README/INSTALL, i18n check, WCAG pass (focus order, target size, contrast in both themes) at 390 px and 1280 px | docs, ui | |
 
 After PR 13 the product is one whole for daily use; 14–21 bring every setting in.
