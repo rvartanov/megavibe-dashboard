@@ -169,6 +169,16 @@ class Restriction:
 
 
 @dataclass(frozen=True)
+class Standing:
+    """A role acting for a person under that person's standing order (plan step 0b)."""
+
+    order: str
+    agent: str  # the id of the agent entity that acts
+    agent_actor: str  # how that agent is named in the audit log
+    actions: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class Principal:
     id: str
     name: str
@@ -185,11 +195,16 @@ class Principal:
     # it. Such a principal carries the person's rights, never acts as the person themselves
     # (it has a restriction), and sees risky actions in mode ``approve``.
     via: str | None = None
+    # Set when a role acts for this person under the person's standing order (plan step 0b):
+    # only the order's actions, each in mode ``report`` at least, never touching the agent.
+    standing: Standing | None = None
 
     @property
     def actor(self) -> str:
         """How the principal is named in the audit log."""
         own = f"{self.kind.value}:{self.name}"
+        if self.standing is not None:
+            return f"{self.standing.agent_actor} for {own} order={self.standing.order}"
         if self.via is not None:
             return f"{self.via} on behalf of {own}"
         return f"role:{self.role} via {own}" if self.role is not None else own

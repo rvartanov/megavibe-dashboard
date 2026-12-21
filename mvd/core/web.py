@@ -71,6 +71,8 @@ from mvd.core.passkeys import (
 from mvd.core.permissions import Grant, GrantError, Mode, strictest, valid_scope
 from mvd.core.proposals import DECISIONS, ProposalError, ProposalFiled, is_concierge
 from mvd.core.sessions import COOKIE, FRESH_MINUTES, SessionError
+from mvd.core.standing import HEADER as STANDING_HEADER
+from mvd.core.standing import MAX_DAYS, ORDERABLE, StandingError, StandingOrder, route_allowed
 from mvd.core.tools import Tool, ToolError
 from mvd.core.wake import MANAGE as WAKE_MANAGE
 from mvd.core.wake import READ as WAKE_READ
@@ -270,6 +272,26 @@ def caller(request: Request) -> Principal:
         principal = core.sessions.principal(sid) if sid else None
         if principal is not None and request.method in UNSAFE_METHODS:
             require_same_origin(request)
+    stand_for = request.headers.get(STANDING_HEADER)
+    if stand_for is not None and principal is not None:
+        # An agent acting for a person under that person's standing order (plan step 0b).
+        if header is None:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "a standing order needs a token")
+        if not route_allowed(request.method, request.url.path):
+            core.audit.append(
+                principal.actor, "core.standing.use", request.url.path[:200], "denied"
+            )
+            raise HTTPException(
+                status.HTTP_403_FORBIDDEN,
+                {"code": "no_standing_order", "message": "not covered by a standing order"},
+            )
+        try:
+            principal = core.standing.act_for(principal, stand_for.strip())
+        except StandingError as exc:
+            core.audit.append(principal.actor, "core.standing.use", stand_for[:200], "denied")
+            raise HTTPException(
+                status.HTTP_403_FORBIDDEN, {"code": "no_standing_order", "message": str(exc)}
+            ) from None
     if principal is None:
         audit_failed_auth(request, "bearer" if header else "none")
         # An expired session cookie is not an attack; only bad tokens count.
@@ -571,6 +593,12 @@ def notify_approvals(core: Core) -> int:
                 complete = False
         core.approvals.notice_done(request.id, told, complete)
     return sent
+
+
+class StandingOrderRequest(BaseModel):
+    assignment: str = Field(min_length=1, max_length=100)
+    actions: list[str] = Field(min_length=1, max_length=len(ORDERABLE))
+    days: int = Field(default=30, ge=1, le=MAX_DAYS)
 
 
 class PasskeyAnswer(BaseModel):
@@ -964,7 +992,7 @@ def router(core: Core) -> APIRouter:
     def issue_token(principal_id: str, body: NewToken, who: CallerDep) -> dict[str, str]:
         def run() -> tuple[str, str]:
             target = target_of(principal_id)
-            if who.assignment is not None or who.restriction is not None:
+            if who.assignment is not None or who.restriction is not None or who.standing:
                 # A role token or a narrowed token would mint a token that acts
                 # as the plain principal, with more than the caller has.
                 raise HTTPException(
@@ -1259,6 +1287,67 @@ def router(core: Core) -> APIRouter:
             )
             raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from None
         return withdrawn.__dict__
+
+    @api.get("/standing-orders")
+    def standing_orders(who: CallerDep) -> list[dict[str, Any]]:
+        """The caller's own standing orders, newest first, each with its role's name."""
+        found = core.standing.of_person(who.id) if who.standing is None else []
+        return [_order_view(o) for o in found]
+
+    @api.post("/standing-orders", status_code=201)
+    def give_standing_order(
+        body: StandingOrderRequest, who: BrowserDep, request: Request
+    ) -> dict[str, Any]:
+        """A person, in a fresh browser session from a strong sign-in (a passkey, or a
+        password with a second step), gives a role a standing order."""
+        sid = request.cookies.get(COOKIE)
+        live = core.sessions.lookup(sid) if sid else None
+        if live is None or not live.by_passkey or live.principal.id != who.id:
+            core.audit.append(
+                who.actor, "core.standing.give", f"assignment={body.assignment}", "denied"
+            )
+            raise HTTPException(
+                status_code=403,
+                detail={"code": "strong_sign_in", "message": "sign in with a passkey first"},
+            )
+        try:
+            with core.store.atomic():
+                order = core.standing.give(who, body.assignment, body.actions, body.days)
+                core.audit.append(
+                    who.actor,
+                    "core.standing.give",
+                    f"order={order.id} role={order.role} assignment={order.assignment}"
+                    f" actions={' '.join(order.actions)} ends={order.ends_at}",
+                    "ok",
+                )
+        except StandingError as exc:
+            core.audit.append(
+                who.actor, "core.standing.give", f"assignment={body.assignment}", "denied"
+            )
+            raise bad_request(exc) from None
+        return _order_view(order)
+
+    @api.post("/standing-orders/{order_id}/end")
+    def end_standing_order(order_id: str, who: CallerDep) -> dict[str, Any]:
+        """The person who gave an order ends it (also with their own token)."""
+        try:
+            with core.store.atomic():
+                order = core.standing.end(order_id, who)
+                core.audit.append(who.actor, "core.standing.end", f"order={order_id}", "ok")
+        except StandingError as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from None
+        return _order_view(order)
+
+    def _order_view(order: StandingOrder) -> dict[str, Any]:
+        role = core.roles.role(order.role)
+        found = core.roles.assignment(order.assignment)
+        agent = core.identities.get(found.principal) if found and found.principal else None
+        return {
+            **order.__dict__,
+            "role_name": role.name if role else "",
+            "agent_name": agent.name if agent else "",
+            "live": order.live,
+        }
 
     @api.get("/proposals")
     def proposals(who: CallerDep) -> dict[str, list[dict[str, Any]]]:

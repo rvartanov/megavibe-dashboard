@@ -390,6 +390,7 @@ class Approvals:
             and decider.kind is Kind.PERSON
             and decider.assignment is None
             and decider.restriction is None
+            and decider.standing is None
             and (decider.id != request.principal or request.via is not None)
             and not self._is_object(decider, request.scope)
             and own is not None

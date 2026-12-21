@@ -37,6 +37,7 @@ from __future__ import annotations
 import json
 import re
 import secrets
+import sqlite3
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from enum import StrEnum
@@ -196,6 +197,26 @@ SCHEMA = Schema(
                 "ALTER TABLE approval ADD COLUMN notice_claimed_at TEXT",
                 "ALTER TABLE approval ADD COLUMN notified_at TEXT",
                 "ALTER TABLE approval ADD COLUMN notified_to TEXT",
+            ),
+        ),
+        Migration(
+            8,
+            "standing orders: a person lets a role change roles and grants for them",
+            (
+                # One order of a person to a role (plan step 0b): the actions (space
+                # separated), until ``ends_at`` or until ended by hand.
+                "CREATE TABLE standing_order ("
+                " id TEXT PRIMARY KEY,"
+                " person TEXT NOT NULL REFERENCES principal(id),"
+                " role TEXT NOT NULL REFERENCES role(id),"
+                " assignment TEXT NOT NULL REFERENCES assignment(id),"
+                " actions TEXT NOT NULL,"
+                " created_at TEXT NOT NULL,"
+                " ends_at TEXT NOT NULL,"
+                " ended_at TEXT,"
+                " ended_by TEXT"
+                ") STRICT",
+                "CREATE INDEX standing_order_role ON standing_order (role, ended_at)",
             ),
         ),
     ),
@@ -402,6 +423,13 @@ class Permissions:
             if not bootstrap:
                 if by.id == principal.id:
                     raise GrantError("nobody grants rights to themselves")
+                if by.standing is not None and by.standing.agent == principal.id:
+                    raise GrantError("a standing order never widens its own agent")
+                if by.standing is not None and _created_by(conn, principal.id) in (
+                    by.standing.agent,
+                    by.id,
+                ):
+                    raise GrantError("a standing order never widens a principal its agent made")
                 self._check_holds(by, patterns, scope, chosen, cut)
             grant = Grant(
                 "g_" + secrets.token_hex(8), principal.id, role, pattern, scope, chosen, cut
@@ -485,6 +513,8 @@ class Permissions:
                 holder = Holder("role", str(row[0])) if row[0] else Holder("group", str(row[1]))
                 if self.part_of(by, holder):
                     raise GrantError(f"nobody changes a {holder.kind} they are part of")
+                if self.touches_stand_in(by, holder):
+                    raise GrantError(f"a standing order never changes a {holder.kind} of its agent")
                 return HolderGrant(
                     grant_id,
                     holder,
@@ -503,6 +533,10 @@ class Permissions:
             return None
         if str(row[0]) == by.id and Mode(str(row[4])) is not Mode.FREE:
             raise GrantError("nobody loosens their own grant")
+        if by.standing is not None and str(row[0]) == by.standing.agent:
+            raise GrantError("a standing order never changes its own agent's grants")
+        if by.standing is not None and str(row[0]) == by.id:
+            raise GrantError("a standing order never changes the grants of its own person")
         return Grant(
             grant_id,
             str(row[0]),
@@ -641,6 +675,8 @@ class Permissions:
                 raise GrantError(f"unknown {holder.kind}")
             if self.part_of(by, holder):
                 raise GrantError(f"nobody grants rights to a {holder.kind} they are part of")
+            if self.touches_stand_in(by, holder):
+                raise GrantError(f"a standing order never widens a {holder.kind} of its agent")
             chosen = Mode(mode)
             self._check_holds(by, patterns, scope, chosen, cut)
             grant = HolderGrant(
@@ -682,6 +718,14 @@ class Permissions:
             )
             for r in rows
         ]
+
+    def touches_stand_in(self, by: Principal, holder: Holder) -> bool:
+        """Whether ``by`` acts under a standing order and ``holder`` is a role the acting
+        agent fills or a group it is in: an agent never widens its own rights."""
+        if by.standing is None:
+            return False
+        agent = Principal(by.standing.agent, "", Kind.AGENT, True)
+        return self.part_of(agent, holder)
 
     def part_of(self, principal: Principal, holder: Holder) -> bool:
         """Whether ``principal`` fills the role or is in the group (or an umbrella over it).
@@ -828,6 +872,19 @@ class Permissions:
         ]
         if not modes:
             return None
+        if principal.standing is not None:
+            # A standing order: only its actions (and the reads it needs), each change
+            # reported afterwards; the order is the person's decision, so it never waits
+            # for an approval.
+            if registered.name not in principal.standing.actions:
+                return None
+            if registered.risk is Risk.READ:
+                return Mode.FREE
+            held = strictest(modes)
+            if held is Mode.APPROVE:
+                # What the person may only do after an approval is outside any order.
+                return None
+            return strictest([held, Mode.REPORT])
         if registered.risk is Risk.READ:
             return Mode.FREE
         found = strictest(modes)
@@ -860,3 +917,8 @@ class Permissions:
             if any(_covers(p, a.name, a.risk) for p in patterns)
             and (limit is None or any(_covers(p, a.name, a.risk) for p in limit.patterns))
         ]
+
+
+def _created_by(conn: sqlite3.Connection, principal_id: str) -> str | None:
+    row = conn.execute("SELECT created_by FROM principal WHERE id = ?", (principal_id,)).fetchone()
+    return str(row[0]) if row and row[0] is not None else None

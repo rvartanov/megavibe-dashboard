@@ -50,7 +50,8 @@ export async function showApprovals(ctx) {
     <section aria-labelledby="approvals-decide"><h2 id="approvals-decide">${esc(t("approvals.to_decide"))}</h2>
     ${toDecide.length ? `<ul class="mvd-approvals">${toDecide.map((a) => card(ctx, a, focus)).join("")}</ul>` : `<p>${esc(t("approvals.none"))}</p>`}</section>
     ${mine.length ? `<section aria-labelledby="approvals-mine"><h2 id="approvals-mine">${esc(t("approvals.mine"))}</h2>
-    <ul class="mvd-approvals">${mine.map((a) => mineRow(ctx, a)).join("")}</ul></section>` : ""}`;
+    <ul class="mvd-approvals">${mine.map((a) => mineRow(ctx, a)).join("")}</ul></section>` : ""}
+    <section aria-labelledby="standing-title" id="standing"></section>`;
   const say = (text) => { document.getElementById("approvals-status").textContent = text; };
   if (focus) document.getElementById(focus)?.scrollIntoView({ block: "start" });
 
@@ -67,7 +68,6 @@ export async function showApprovals(ctx) {
           item.remove();
           say(t(approve ? "approvals.approved" : "approvals.rejected"));
         } catch (error) {
-          // A listener is not awaited by the router: reload into the sign-in screen.
           if (error.signin) return location.reload();
           for (const b of item.querySelectorAll("button")) b.disabled = false;
           say(t(error.status === 403 ? "approvals.fresh" : "approvals.failed"));
@@ -82,12 +82,89 @@ export async function showApprovals(ctx) {
         item.remove();
         say(t("approvals.withdrawn"));
       } catch (error) {
-        // A listener is not awaited by the router: reload into the sign-in screen.
         if (error.signin) return location.reload();
         say(t("approvals.failed"));
       }
     });
   }
+  await showStanding(ctx);
+}
+
+// Standing orders (plan step 0b): a role may change roles and grants for you, reported
+// afterwards. Given only in a fresh browser session; ended at any time.
+const ORDERABLE = ["core.role.manage", "core.grant.manage"];
+
+async function showStanding(ctx) {
+  const { t, json } = ctx;
+  const box = document.getElementById("standing");
+  if (!box) return;
+  let orders = [];
+  let roles = [];
+  let me = {};
+  try {
+    [orders, roles, me] = await Promise.all([json("/api/core/standing-orders"), json("/api/core/estate/roles"), json("/api/core/me")]);
+  } catch (error) {
+    if (error.signin) throw error;
+    box.remove();
+    return;
+  }
+  const live = orders.filter((o) => o.live);
+  const row = (o) => `<li class="ds-card" data-order="${esc(o.id)}">
+    <p><strong>${esc(t("standing.agent_in_role", { agent: o.agent_name, role: o.role_name }))}</strong>: ${esc(o.actions.map((a) => t(`action.${a}`)).join(", "))}</p>
+    <p class="ds-muted">${esc(t("standing.until", { when: when(ctx, o.ends_at) }))}</p>
+    <button type="button" class="ds-btn" data-end>${esc(t("standing.end"))}</button></li>`;
+  // An order is pinned to one agent in one role: list each agent you connected that fills
+  // a role now.
+  const options = roles
+    .filter((r) => r.active)
+    .flatMap((r) => r.assignments
+      .filter((a) => a.principal_kind === "agent" && a.connected_by === me.id && !a.ended_at
+        && (!a.ends_at || new Date(a.ends_at) > new Date()))
+      .map((a) => `<option value="${esc(a.id)}">${esc(t("standing.agent_in_role", { agent: a.principal_name, role: r.name }))}</option>`))
+    .join("");
+  box.innerHTML = `<h2 id="standing-title">${esc(t("standing.title"))}</h2>
+    <p>${esc(t("standing.intro"))}</p>
+    ${live.length ? `<ul class="mvd-approvals">${live.map(row).join("")}</ul>` : `<p>${esc(t("standing.none"))}</p>`}
+    <details><summary>${esc(t("standing.new"))}</summary>
+    <form class="ds-stack" data-standing>
+      <label class="ds-field"><span class="ds-label">${esc(t("standing.role"))}</span><select class="ds-input" name="assignment" required>${options}</select></label>
+      <fieldset><legend>${esc(t("standing.actions"))}</legend>
+      ${ORDERABLE.map((a) => `<label class="ds-check"><input type="checkbox" name="action" value="${esc(a)}" checked> <span>${esc(t(`action.${a}`))}</span></label>`).join("")}
+      </fieldset>
+      <label class="ds-field"><span class="ds-label">${esc(t("standing.days"))}</span><input class="ds-input" name="days" type="number" min="1" max="90" value="30" required></label>
+      <button class="ds-btn ds-btn--primary">${esc(t("standing.give"))}</button>
+    </form></details>`;
+  const say = (text) => { document.getElementById("approvals-status").textContent = text; };
+  for (const item of box.querySelectorAll("[data-order]")) {
+    item.querySelector("[data-end]").addEventListener("click", async () => {
+      try {
+        await json(`/api/core/standing-orders/${encodeURIComponent(item.dataset.order)}/end`, { method: "POST" });
+        say(t("standing.ended"));
+        await showStanding(ctx);
+      } catch (error) {
+        if (error.signin) return location.reload();
+        say(t("approvals.failed"));
+      }
+    });
+  }
+  box.querySelector("[data-standing]").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const data = new FormData(event.target);
+    const actions = data.getAll("action");
+    if (!actions.length) return say(t("standing.pick"));
+    try {
+      await json("/api/core/standing-orders", {
+        method: "POST",
+        body: JSON.stringify({ assignment: data.get("assignment"), actions, days: Number(data.get("days")) }),
+      });
+      say(t("standing.given"));
+      await showStanding(ctx);
+    } catch (error) {
+      if (error.signin) return location.reload();
+      if (error?.detail?.code === "strong_sign_in") return say(t("standing.strong"));
+      say(t(error.status === 403 ? "approvals.fresh" : "standing.refused"));
+    }
+  });
 }
 
 // For the Reception: the open approvals for this person, as a short block with a link.

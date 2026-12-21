@@ -35,6 +35,7 @@ from mvd.core.permissions import Mode, Permissions, strictest
 from mvd.core.proposals import CONCIERGE, ProposalFiled, Proposals
 from mvd.core.roles import Roles
 from mvd.core.sessions import Sessions
+from mvd.core.standing import StandingOrders
 from mvd.core.storage import Store, utc_now
 from mvd.core.wake import Wakes
 
@@ -67,6 +68,7 @@ class Core:
     oauth: OAuth
     oidc: OIDC
     wakes: Wakes
+    standing: StandingOrders
     domains: Sequence[Domain] = field(default_factory=tuple)
     origins: Origins = field(default_factory=Origins)
 
@@ -120,6 +122,8 @@ class Core:
             and registered.proposable
             # A narrowed token stays narrowed (ADR 0003 decision 2): it never proposes.
             and principal.restriction is None
+            # Acting under a standing order covers that order only: it never proposes.
+            and principal.standing is None
             # A proposal never runs in mode ``approve``, so do not file one that would.
             and at_least is not Mode.APPROVE
             and context is not None

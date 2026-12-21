@@ -55,6 +55,7 @@ from mvd.core.permissions import Permissions
 from mvd.core.proposals import Proposals
 from mvd.core.roles import Roles
 from mvd.core.sessions import Sessions
+from mvd.core.standing import StandingOrders
 from mvd.core.storage import Store
 from mvd.monitoring import importer as monitoring_importer
 from mvd.monitoring import model as monitoring_model
@@ -152,6 +153,7 @@ def build_core(
     identities = Identities(store)
     web_sessions = Sessions(store, identities)
     provider = OIDC(store, identities, web_sessions, perms)
+    roles = Roles(store, identities, perms)
     core = Core(
         store=store,
         actions=actions,
@@ -164,12 +166,13 @@ def build_core(
         credentials=credentials.Credentials(
             store, identities, web_sessions, provider.keys.derived, sender=mail_sender
         ),
-        roles=Roles(store, identities, perms),
+        roles=roles,
         approvals=Approvals(store, perms),
         proposals=Proposals(store, perms),
         oauth=OAuth(store, identities, oauth_fetch),
         oidc=provider,
         wakes=wake.Wakes(store, provider.keys.derived),
+        standing=StandingOrders(store, identities, perms, roles),
         domains=tuple(domains),
         origins=allowed,
     )

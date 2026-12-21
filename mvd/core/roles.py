@@ -159,6 +159,8 @@ class Roles:
             if active and not role.active:
                 if self._permissions.part_of(by, role.holder):
                     raise RoleError("nobody hands out a role they fill")
+                if self._permissions.touches_stand_in(by, role.holder):
+                    raise RoleError("a standing order never enables a role its agent fills")
                 self._check_holder(by, role.holder)
             conn.execute("UPDATE role SET active = ? WHERE id = ?", (int(active), role_id))
 
@@ -228,6 +230,10 @@ class Roles:
 
     def remove_member(self, group_id: str, member_id: str, *, by: Principal) -> bool:
         self._check_authority(by)
+        if by.standing is not None:
+            # Taking someone out of a group can loosen what they may do (an approve-mode
+            # grant of the group): never under a standing order.
+            raise RoleError("a standing order never takes members out of a group")
         with self._store.transaction() as conn:
             return (
                 conn.execute(
@@ -264,6 +270,8 @@ class Roles:
 
     def remove_from_umbrella(self, umbrella_id: str, group_id: str, *, by: Principal) -> bool:
         self._check_authority(by)
+        if by.standing is not None:
+            raise RoleError("a standing order never takes groups out of an umbrella")
         with self._store.transaction() as conn:
             return (
                 conn.execute(
@@ -318,6 +326,8 @@ class Roles:
                     self._check_giver(by, found)
         if self._permissions.part_of(by, role.holder):
             raise RoleError("nobody hands out a role they fill")
+        if self._permissions.touches_stand_in(by, role.holder):
+            raise RoleError("a standing order never hands out a role its agent fills")
         self._check_holder(by, role.holder)
         assignment = Assignment(
             "a_" + secrets.token_hex(8),
@@ -367,10 +377,13 @@ class Roles:
         if not role.active:
             raise RoleError("the role is disabled")
         self._check_authority(by)
-        if by.kind is not Kind.PERSON:
+        if by.kind is not Kind.PERSON or by.standing is not None:
+            # A standing order never makes new agents or credentials.
             raise RoleError("only a person connects a service to a role")
         if self._permissions.part_of(by, role.holder):
             raise RoleError("nobody hands out a role they fill")
+        if self._permissions.touches_stand_in(by, role.holder):
+            raise RoleError("a standing order never hands out a role its agent fills")
         self._check_holder(by, role.holder)
         with self._store.unit() as conn:
             try:
@@ -449,7 +462,9 @@ class Roles:
             None,
         )
 
-    def check_credential(self, role_id: str, *, by: Principal) -> None:
+    def check_credential(
+        self, role_id: str, *, by: Principal, assignment_id: str | None = None
+    ) -> None:
         """Raise unless ``by`` may give out a credential for the role: the same rule as
         :meth:`connect` (an active role; a person acting as themselves who holds every
         grant of the role and does not fill it). Renewing a connection's token gives out
@@ -460,10 +475,14 @@ class Roles:
         if not role.active:
             raise RoleError("the role is disabled")
         self._check_authority(by)
-        if by.kind is not Kind.PERSON:
+        if by.kind is not Kind.PERSON or by.standing is not None:
             raise RoleError("only a person gives out a role's credential")
         if self._permissions.part_of(by, role.holder):
             raise RoleError("nobody hands out a role they fill")
+        if self._permissions.touches_stand_in(by, role.holder):
+            raise RoleError("a standing order never hands out a role its agent fills")
+        if assignment_id is not None:
+            self._check_order_owner(by, assignment_id)
         self._check_holder(by, role.holder)
 
     # -- checks -----------------------------------------------------------
@@ -477,8 +496,26 @@ class Roles:
         self._check_authority(by)
         if by.id == receiver.id:
             raise RoleError("nobody gives themselves a role or a group")
+        if by.standing is not None and by.standing.agent == receiver.id:
+            raise RoleError("a standing order never gives its own agent a role or a group")
         if self._identities.created_by(receiver.id) == by.id:
             raise RoleError("nobody gives a role or a group to a principal they created")
+        if by.standing is not None and self._identities.created_by(receiver.id) == (
+            by.standing.agent
+        ):
+            raise RoleError("a standing order never gives a role to a principal its agent made")
+
+    def _check_order_owner(self, by: Principal, assignment_id: str) -> None:
+        """An agent with a live standing order acts for the order's person, so only that
+        person gives out a new credential for its assignment."""
+        with self._store.reading() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM standing_order WHERE assignment = ? AND ended_at IS NULL"
+                " AND ends_at > ? AND person <> ? LIMIT 1",
+                (assignment_id, utc_now(), by.id),
+            ).fetchone()
+        if row is not None:
+            raise RoleError("only the person who gave this agent a standing order renews it")
 
     def _check_covers(self, by: Principal, group_ids: list[str]) -> None:
         """``by`` holds every grant of these groups and of the roles assigned to them."""
@@ -492,6 +529,8 @@ class Roles:
             for (role_id,) in roles:
                 if self._permissions.part_of(by, Holder("role", str(role_id))):
                     raise RoleError("nobody hands out a role they fill")
+                if self._permissions.touches_stand_in(by, Holder("role", str(role_id))):
+                    raise RoleError("a standing order never hands out a role its agent fills")
                 self._check_holder(by, Holder("role", str(role_id)))
 
     def _check_holder(self, by: Principal, holder: Holder) -> None:
