@@ -72,7 +72,7 @@ from mvd.core.permissions import Grant, GrantError, Mode, strictest, valid_scope
 from mvd.core.proposals import DECISIONS, ProposalError, ProposalFiled, is_concierge
 from mvd.core.sessions import COOKIE, FRESH_MINUTES, SessionError
 from mvd.core.standing import HEADER as STANDING_HEADER
-from mvd.core.standing import MAX_DAYS, ORDERABLE, StandingError, StandingOrder
+from mvd.core.standing import MAX_DAYS, ORDERABLE, StandingError, StandingOrder, route_allowed
 from mvd.core.tools import Tool, ToolError
 from mvd.core.wake import MANAGE as WAKE_MANAGE
 from mvd.core.wake import READ as WAKE_READ
@@ -277,6 +277,14 @@ def caller(request: Request) -> Principal:
         # An agent acting for a person under that person's standing order (plan step 0b).
         if header is None:
             raise HTTPException(status.HTTP_403_FORBIDDEN, "a standing order needs a token")
+        if not route_allowed(request.method, request.url.path):
+            core.audit.append(
+                principal.actor, "core.standing.use", request.url.path[:200], "denied"
+            )
+            raise HTTPException(
+                status.HTTP_403_FORBIDDEN,
+                {"code": "no_standing_order", "message": "not covered by a standing order"},
+            )
         try:
             principal = core.standing.act_for(principal, stand_for.strip())
         except StandingError as exc:

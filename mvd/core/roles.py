@@ -159,6 +159,8 @@ class Roles:
             if active and not role.active:
                 if self._permissions.part_of(by, role.holder):
                     raise RoleError("nobody hands out a role they fill")
+                if self._permissions.touches_stand_in(by, role.holder):
+                    raise RoleError("a standing order never enables a role its agent fills")
                 self._check_holder(by, role.holder)
             conn.execute("UPDATE role SET active = ? WHERE id = ?", (int(active), role_id))
 

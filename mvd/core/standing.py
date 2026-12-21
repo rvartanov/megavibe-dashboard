@@ -18,6 +18,7 @@ The person ends an order at any time; ending or disabling the person ends its us
 
 from __future__ import annotations
 
+import re
 import secrets
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
@@ -33,6 +34,24 @@ ORDERABLE = ("core.role.manage", "core.grant.manage")
 READS = ("core.role.read", "core.principal.read")
 MAX_DAYS = 90
 HEADER = "MVD-For"
+# The only routes a standing order reaches: roles, assignments and grants, and the reads
+# needed to find them. Everything else (tokens, sessions, MCP, the person's own shortcuts)
+# is refused before any route runs.
+ROUTES: tuple[tuple[frozenset[str], re.Pattern[str]], ...] = (
+    (frozenset({"GET"}), re.compile(r"/api/core/(principals|roles|actions)")),
+    (frozenset({"GET", "POST"}), re.compile(r"/api/core/principals/[^/]+/grants")),
+    (frozenset({"PUT"}), re.compile(r"/api/core/grants/[^/]+/mode")),
+    (frozenset({"DELETE"}), re.compile(r"/api/core/grants/[^/]+")),
+    (
+        frozenset({"GET", "POST", "PUT", "DELETE"}),
+        re.compile(r"/api/core/estate/(roles|groups|assignments|umbrellas)(/[^/]+)*"),
+    ),
+)
+
+
+def route_allowed(method: str, path: str) -> bool:
+    """Whether a request may be made under a standing order."""
+    return any(method in methods and rx.fullmatch(path) for methods, rx in ROUTES)
 
 
 class StandingError(ValueError):

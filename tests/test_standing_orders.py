@@ -63,6 +63,7 @@ class Estate:
         )
         # Someone else to give the helper role (not made by the person).
         maker, _ = _person(core, "person-b")
+        self.maker = maker
         self.other = core.identities.add("agent-b", Kind.AGENT)
         assert maker.id != self.person.id
 
@@ -203,7 +204,7 @@ def test_ending_the_order_stops_it_and_only_its_person_ends_it(
     )
     assert refused.status_code == 404
     by_agent = client.post(f"{API}/standing-orders/{order['id']}/end", headers=estate.stand_in())
-    assert by_agent.status_code == 404
+    assert by_agent.status_code == 403
     ended = client.post(
         f"{API}/standing-orders/{order['id']}/end",
         headers={"Authorization": f"Bearer {estate.person_token}"},
@@ -241,3 +242,43 @@ def test_a_new_order_to_the_same_role_replaces_the_earlier_one(core: Core) -> No
     live = [o for o in core.standing.of_person(estate.person.id) if o.live]
     assert [o.id for o in live] == [second["id"]]
     assert first["id"] != second["id"]
+
+
+def test_an_order_never_loosens_or_revives_its_agent(core: Core, client: TestClient) -> None:
+    estate = Estate(core)
+    strict = core.permissions.grant_holder(
+        estate.keeper.holder, by=estate.person, pattern="monitoring.status.read", mode="approve"
+    )
+    _order(core, estate)
+    loosen = client.put(
+        f"{API}/grants/{strict.id}/mode", json={"mode": "free"}, headers=estate.stand_in()
+    )
+    assert loosen.status_code == 400, loosen.text
+    assert "standing order" in loosen.json()["detail"]
+    spare = core.roles.create_role("spare", by=estate.person)
+    core.permissions.grant_holder(spare.holder, by=estate.person, pattern="core.role.read")
+    core.roles.assign(spare.id, by=estate.maker, principal=estate.agent)
+    core.roles.set_role_active(spare.id, False, by=estate.person)
+    revive = client.put(
+        f"{API}/estate/roles/{spare.id}/active",
+        json={"active": True},
+        headers=estate.stand_in(),
+    )
+    assert revive.status_code == 400, revive.text
+    assert "standing order" in revive.json()["detail"]
+    role = core.roles.role(spare.id)
+    assert role is not None
+    assert not role.active
+
+
+def test_an_order_reaches_only_role_and_grant_routes(core: Core, client: TestClient) -> None:
+    estate = Estate(core)
+    _order(core, estate)
+    tokens = client.get(f"{API}/principals/{estate.person.id}/tokens", headers=estate.stand_in())
+    assert tokens.status_code == 403
+    assert tokens.json()["detail"]["code"] == "no_standing_order"
+    for token in core.identities.tokens(estate.person.id):
+        gone = client.delete(f"{API}/tokens/{token['id']}", headers=estate.stand_in())
+        assert gone.status_code == 403
+    assert client.get(f"{API}/standing-orders", headers=estate.stand_in()).status_code == 403
+    assert client.get(f"{API}/estate/roles", headers=estate.stand_in()).status_code == 200

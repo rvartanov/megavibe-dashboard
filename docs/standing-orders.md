@@ -20,7 +20,8 @@ It then acts as you, for the ordered actions only:
 - with your rights as they are now; if you lose one, the order stops working;
 - each change in mode `report`: it runs at once and is listed under reports;
 - never on itself: no role or grant for the acting agent, no role it fills, no group it is in;
-- no new agents, tokens, proposals or decisions.
+- no new agents, tokens, proposals or decisions;
+- only the role, assignment and grant routes (and the reads to find them): any other route with the header is refused, so none of your own shortcuts (your tokens, sessions, standing orders) are reachable.
 
 Without an order, or for anything else, the header is refused with `403`
 (`detail.code = no_standing_order`).

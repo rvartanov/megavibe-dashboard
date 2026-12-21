@@ -505,6 +505,8 @@ class Permissions:
                 holder = Holder("role", str(row[0])) if row[0] else Holder("group", str(row[1]))
                 if self.part_of(by, holder):
                     raise GrantError(f"nobody changes a {holder.kind} they are part of")
+                if self.touches_stand_in(by, holder):
+                    raise GrantError(f"a standing order never changes a {holder.kind} of its agent")
                 return HolderGrant(
                     grant_id,
                     holder,
@@ -523,6 +525,8 @@ class Permissions:
             return None
         if str(row[0]) == by.id and Mode(str(row[4])) is not Mode.FREE:
             raise GrantError("nobody loosens their own grant")
+        if by.standing is not None and str(row[0]) == by.standing.agent:
+            raise GrantError("a standing order never changes its own agent's grants")
         return Grant(
             grant_id,
             str(row[0]),
