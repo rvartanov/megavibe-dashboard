@@ -20,6 +20,7 @@ from mvd.core import oauth
 from mvd.core.context import Core
 from mvd.core.identity import Kind
 from mvd.core.oauth import OAuthError, redirect_matches, valid_redirect_uri
+from mvd.core.permissions import Mode
 
 MVD = "https://mvd.example.test"
 ORIGIN = {"Origin": MVD}
@@ -668,6 +669,46 @@ def test_separate_rights_need_the_right_to_give_rights(core: Core, client: TestC
     )
     assert refused.status_code == 403
     assert core.roles.role_by_name("x") is None
+
+
+def test_separate_rights_are_refused_where_giving_rights_needs_an_approval(
+    core: Core, client: TestClient
+) -> None:
+    who = core.identities.add("careful", Kind.PERSON)
+    core.permissions.grant(who, by=who, bootstrap=True, role="admin")
+    core.permissions.grant(who, by=who, bootstrap=True, pattern="core.role.manage")
+    core.permissions.grant(
+        who, by=who, bootstrap=True, pattern="core.grant.manage", mode=Mode.APPROVE
+    )
+    token = core.identities.issue_token(who.id, "test")[1]
+    request_id, _ = _pending(client, token)
+    refused = client.post(
+        f"/api/core/oauth/requests/{request_id}/decision",
+        json={"approve": True, "name": "y", "grants": [{"pattern": "monitoring.status.read"}]},
+        headers=ORIGIN,
+    )
+    assert refused.status_code == 403, refused.text
+    assert core.roles.role_by_name("y") is None
+
+
+def test_the_action_list_offers_only_what_the_caller_may_hand_on(
+    core: Core, client: TestClient
+) -> None:
+    admin_id = core.identities.add("giver", Kind.PERSON)
+    core.permissions.grant(admin_id, by=admin_id, bootstrap=True, role="admin")
+    for action in ("core.grant.manage", "core.role.manage", "monitoring.status.read"):
+        core.permissions.grant(admin_id, by=admin_id, bootstrap=True, pattern=action)
+    group = core.roles.create_group("watchers", by=admin_id)
+    core.permissions.grant_holder(group.holder, by=admin_id, pattern="monitoring.status.read")
+    who = core.identities.add("member", Kind.PERSON)
+    core.permissions.grant(who, by=who, bootstrap=True, pattern="core.role.read")
+    core.roles.add_member(group.id, who, by=admin_id)
+    token = core.identities.issue_token(who.id, "test")[1]
+    _signed_in(client, token)
+    by_name = {a["name"]: a for a in client.get("/api/core/actions").json()}
+    # Used through the group, never handed on by its members.
+    assert by_name["monitoring.status.read"]["held"] is False
+    assert by_name["core.role.read"]["held"] is True
 
 
 def test_the_action_list_says_what_the_caller_holds(core: Core, client: TestClient) -> None:

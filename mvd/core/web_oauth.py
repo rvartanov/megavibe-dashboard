@@ -374,11 +374,21 @@ def _connect_with_rights(core: Core, who: Principal, request_id: str, body: OAut
     hold), connects the client to it and approves the request."""
     name, grants = body.name, body.grants or []
     assert name is not None  # noqa: S101 (checked by the caller)
-    # Making a role and giving it rights is two actions in one change; the stricter mode of
-    # the two decides, so an approval set on giving rights is not stepped over.
+    # Making a role and giving it rights is two actions in one change. An approval records
+    # one action and who may decide it, so a combined change cannot be approved safely: when
+    # either action needs an approval, separate rights are refused and a role is the way.
     grant_mode = core.permissions.mode(who, "core.grant.manage", None)
     if grant_mode is None:
         perform(core, who, "core.grant.manage", lambda: None)  # records the refusal, 403
+    role_mode = core.permissions.mode(who, "core.role.manage", None)
+    if Mode.APPROVE in (grant_mode, role_mode):
+        core.audit.append(
+            who.actor, "core.grant.manage", f"connect name={name} via=oauth", "denied"
+        )
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            "giving separate rights needs an approval here; connect with a role instead",
+        )
 
     def run() -> tuple[Principal, str, str, str]:
         role = core.roles.create_role(

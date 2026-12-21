@@ -1270,17 +1270,17 @@ def router(core: Core) -> APIRouter:
     @api.get("/actions")
     def actions(who: CallerDep) -> list[dict[str, Any]]:
         """Every registered action with its risk and label, for picking separate rights;
-        ``held`` says whether the caller may give it on some object."""
+        ``held`` says whether the caller may hand it on unscoped, the way the picker gives it
+        (own grants only: rights through a group, a role or a scope are not handed on)."""
 
         def run() -> list[dict[str, Any]]:
-            held = set(core.permissions.allowed_actions(who))
             return [
                 {
                     "name": a.name,
                     "domain": a.domain,
                     "risk": a.risk.value,
                     "label": a.label,
-                    "held": a.name in held,
+                    "held": core.permissions.holds(who, a.name, None),
                 }
                 for a in sorted(core.actions, key=lambda a: a.name)
             ]
