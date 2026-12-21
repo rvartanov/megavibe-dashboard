@@ -26,6 +26,9 @@ from mvd.core.storage import Migration, Store, utc_now
 CASE_READ = "concierge.case.read"
 CASE_CLOSE = "concierge.case.close"
 CASE_NOTE = "concierge.case.note"
+# A role granted this (by name, not through a wildcard) is woken on every new or cleared
+# case, next to whoever fills the Concierge role (issue #100).
+CASE_WATCH = "concierge.case.watch"
 ACTOR = "concierge:cases"
 
 MAX_OPEN = 200
@@ -235,6 +238,9 @@ class Cases:
                 "UPDATE concierge_case SET closed_at = updated_at, closed_by = ? WHERE id = ?",
                 (ACTOR, case_id),
             )
+        # A cleared signal is news too: whoever watches learns the case is over.
+        if self._on_signal is not None:
+            self._on_signal()
         return case_id
 
     # -- people and the Concierge ---------------------------------------------------------

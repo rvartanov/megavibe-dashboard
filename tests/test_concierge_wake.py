@@ -74,3 +74,54 @@ def test_a_message_wakes_the_concierge_and_a_reply_the_asker(core: Core) -> None
     threads.reply(concierge, thread.id, "hi")
     core.wakes.deliver_due(inbox, now=T0 + timedelta(minutes=2))
     assert inbox.entities == [concierge.id, asker.id]
+
+
+def _watcher(core: Core, person: Principal, *, watch: bool) -> Principal:
+    """An agent in role "one"; with ``watch`` the role is granted concierge.case.watch."""
+    from mvd.concierge.cases import CASE_READ, CASE_WATCH
+
+    role = core.roles.create_role("one" if watch else "other", by=person)
+    core.permissions.grant_holder(role.holder, by=person, pattern=CASE_READ)
+    if watch:
+        core.permissions.grant_holder(role.holder, by=person, pattern=CASE_WATCH)
+    agent = core.identities.add("one-ai" if watch else "other-ai", Kind.AGENT)
+    core.roles.assign(role.id, by=person, principal=agent)
+    core.wakes.set_webhook(agent.id, HOOK, person)
+    return agent
+
+
+def test_a_watching_role_is_woken_on_opened_and_resolved_incidents(core: Core) -> None:
+    person, concierge, _ = _setup(core)
+    watcher = _watcher(core, person, watch=True)
+    bystander = _watcher(core, person, watch=False)
+    opened = {"check": "c1", "incident": 1, "severity": "high", "status": "down", "system": "s"}
+    core.events.publish("monitoring.incident.opened", "monitoring", opened)
+    inbox = Inbox()
+    core.wakes.deliver_due(inbox, now=T0)
+    assert sorted(inbox.entities) == sorted([concierge.id, watcher.id])
+    assert bystander.id not in inbox.entities
+    inbox.entities.clear()
+    closed = {"check": "c1", "incident": 1, "how": "recovered"}
+    core.events.publish("monitoring.incident.closed", "monitoring", closed)
+    core.wakes.deliver_due(inbox, now=T0 + timedelta(minutes=2))
+    assert sorted(inbox.entities) == sorted([concierge.id, watcher.id])
+
+
+def test_a_wildcard_grant_does_not_make_a_role_watch(core: Core) -> None:
+    from mvd.concierge import watching_roles
+
+    person, _, _ = _setup(core)
+    role = core.roles.create_role("broad", by=person)
+    core.permissions.grant_holder(role.holder, by=person, pattern="concierge.*")
+    assert "broad" not in watching_roles(core)
+
+
+def test_a_scoped_watch_grant_does_not_make_a_role_watch(core: Core) -> None:
+    from mvd.concierge import watching_roles
+
+    person, _, _ = _setup(core)
+    role = core.roles.create_role("narrow", by=person)
+    core.permissions.grant_holder(
+        role.holder, by=person, pattern="concierge.case.watch", scope="service:app-a"
+    )
+    assert "narrow" not in watching_roles(core)
