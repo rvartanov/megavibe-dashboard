@@ -141,6 +141,10 @@ class StandingOrders:
             or not filler.active
         ):
             raise StandingError("choose an agent that fills a role now")
+        if self._identities.created_by(filler.id) != person.id:
+            # Whoever connected the agent saw its token: only an agent you connected
+            # yourself carries your order.
+            raise StandingError("choose an agent you connected yourself")
         role = self._roles.role(assignment.role)
         if role is None or not role.active:
             raise StandingError("unknown or disabled role")

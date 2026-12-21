@@ -161,7 +161,6 @@ class Roles:
                     raise RoleError("nobody hands out a role they fill")
                 if self._permissions.touches_stand_in(by, role.holder):
                     raise RoleError("a standing order never enables a role its agent fills")
-                self._check_order_owner(by, role.id)
                 self._check_holder(by, role.holder)
             conn.execute("UPDATE role SET active = ? WHERE id = ?", (int(active), role_id))
 
@@ -329,7 +328,6 @@ class Roles:
             raise RoleError("nobody hands out a role they fill")
         if self._permissions.touches_stand_in(by, role.holder):
             raise RoleError("a standing order never hands out a role its agent fills")
-        self._check_order_owner(by, role.id)
         self._check_holder(by, role.holder)
         assignment = Assignment(
             "a_" + secrets.token_hex(8),
@@ -386,7 +384,6 @@ class Roles:
             raise RoleError("nobody hands out a role they fill")
         if self._permissions.touches_stand_in(by, role.holder):
             raise RoleError("a standing order never hands out a role its agent fills")
-        self._check_order_owner(by, role.id)
         self._check_holder(by, role.holder)
         with self._store.unit() as conn:
             try:
@@ -465,7 +462,9 @@ class Roles:
             None,
         )
 
-    def check_credential(self, role_id: str, *, by: Principal) -> None:
+    def check_credential(
+        self, role_id: str, *, by: Principal, assignment_id: str | None = None
+    ) -> None:
         """Raise unless ``by`` may give out a credential for the role: the same rule as
         :meth:`connect` (an active role; a person acting as themselves who holds every
         grant of the role and does not fill it). Renewing a connection's token gives out
@@ -482,7 +481,8 @@ class Roles:
             raise RoleError("nobody hands out a role they fill")
         if self._permissions.touches_stand_in(by, role.holder):
             raise RoleError("a standing order never hands out a role its agent fills")
-        self._check_order_owner(by, role.id)
+        if assignment_id is not None:
+            self._check_order_owner(by, assignment_id)
         self._check_holder(by, role.holder)
 
     # -- checks -----------------------------------------------------------
@@ -505,17 +505,17 @@ class Roles:
         ):
             raise RoleError("a standing order never gives a role to a principal its agent made")
 
-    def _check_order_owner(self, by: Principal, role_id: str) -> None:
-        """A role with a live standing order lets its agent act for the order's person, so
-        only that person hands it out, gives out its credential or enables it."""
+    def _check_order_owner(self, by: Principal, assignment_id: str) -> None:
+        """An agent with a live standing order acts for the order's person, so only that
+        person gives out a new credential for its assignment."""
         with self._store.reading() as conn:
             row = conn.execute(
-                "SELECT 1 FROM standing_order WHERE role = ? AND ended_at IS NULL"
+                "SELECT 1 FROM standing_order WHERE assignment = ? AND ended_at IS NULL"
                 " AND ends_at > ? AND person <> ? LIMIT 1",
-                (role_id, utc_now(), by.id),
+                (assignment_id, utc_now(), by.id),
             ).fetchone()
         if row is not None:
-            raise RoleError("only the person who gave this role a standing order hands it out")
+            raise RoleError("only the person who gave this agent a standing order renews it")
 
     def _check_covers(self, by: Principal, group_ids: list[str]) -> None:
         """``by`` holds every grant of these groups and of the roles assigned to them."""
@@ -531,7 +531,6 @@ class Roles:
                     raise RoleError("nobody hands out a role they fill")
                 if self._permissions.touches_stand_in(by, Holder("role", str(role_id))):
                     raise RoleError("a standing order never hands out a role its agent fills")
-                self._check_order_owner(by, str(role_id))
                 self._check_holder(by, Holder("role", str(role_id)))
 
     def _check_holder(self, by: Principal, holder: Holder) -> None:

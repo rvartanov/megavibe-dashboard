@@ -289,7 +289,7 @@ def _renew(args: argparse.Namespace, lang: str) -> int:
                 try:
                     # The same rule as connecting the role: the person holds all of the
                     # role's grants and does not fill it.
-                    core.roles.check_credential(role.id, by=admin)
+                    core.roles.check_credential(role.id, by=admin, assignment_id=assignment.id)
                     if current is not None:
                         new_id, token, _ = core.identities.rotate_token(
                             current, grace=timedelta(hours=args.grace_hours), days=args.days

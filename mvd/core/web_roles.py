@@ -62,6 +62,11 @@ def _name(core: Core, principal_id: str | None) -> str | None:
     return found.name if found else None
 
 
+def _kind(core: Core, principal_id: str | None) -> str | None:
+    found = core.identities.get(principal_id) if principal_id else None
+    return found.kind.value if found else None
+
+
 def _role_json(core: Core, role: Role) -> dict[str, Any]:
     return {
         "id": role.id,
@@ -72,7 +77,12 @@ def _role_json(core: Core, role: Role) -> dict[str, Any]:
             g.__dict__ | {"holder": None} for g in core.permissions.holder_grants(role.holder)
         ],
         "assignments": [
-            a.__dict__ | {"principal_name": _name(core, a.principal)}
+            a.__dict__
+            | {
+                "principal_name": _name(core, a.principal),
+                "principal_kind": _kind(core, a.principal),
+                "connected_by": core.identities.created_by(a.principal) if a.principal else None,
+            }
             for a in core.roles.assignments(role.id)
         ],
     }

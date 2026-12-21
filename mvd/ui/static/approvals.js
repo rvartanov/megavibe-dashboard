@@ -100,8 +100,9 @@ async function showStanding(ctx) {
   if (!box) return;
   let orders = [];
   let roles = [];
+  let me = {};
   try {
-    [orders, roles] = await Promise.all([json("/api/core/standing-orders"), json("/api/core/estate/roles")]);
+    [orders, roles, me] = await Promise.all([json("/api/core/standing-orders"), json("/api/core/estate/roles"), json("/api/core/me")]);
   } catch (error) {
     if (error.signin) throw error;
     box.remove();
@@ -112,11 +113,13 @@ async function showStanding(ctx) {
     <p><strong>${esc(t("standing.agent_in_role", { agent: o.agent_name, role: o.role_name }))}</strong>: ${esc(o.actions.map((a) => t(`action.${a}`)).join(", "))}</p>
     <p class="ds-muted">${esc(t("standing.until", { when: when(ctx, o.ends_at) }))}</p>
     <button type="button" class="ds-btn" data-end>${esc(t("standing.end"))}</button></li>`;
-  // An order is pinned to one agent in one role: list each agent that fills a role now.
+  // An order is pinned to one agent in one role: list each agent you connected that fills
+  // a role now.
   const options = roles
     .filter((r) => r.active)
     .flatMap((r) => r.assignments
-      .filter((a) => a.principal && !a.ended_at && a.principal_name)
+      .filter((a) => a.principal_kind === "agent" && a.connected_by === me.id && !a.ended_at
+        && (!a.ends_at || new Date(a.ends_at) > new Date()))
       .map((a) => `<option value="${esc(a.id)}">${esc(t("standing.agent_in_role", { agent: a.principal_name, role: r.name }))}</option>`))
     .join("");
   box.innerHTML = `<h2 id="standing-title">${esc(t("standing.title"))}</h2>

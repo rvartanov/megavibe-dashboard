@@ -11,7 +11,7 @@ agent (in its role), what it may do for you (change roles and assignments, chang
 days (at most 90). A new order to the same agent replaces the earlier one. End it at any time.
 
 You can only order what you may do yourself without approval, and never to a role you fill.
-While your order is live, only you hand out that role, give out its credential or enable it.
+You can only order an agent you connected yourself, and while your order is live only you renew its credential.
 The order is pinned to the agent you pick: another agent in the same role, connected before or after, never acts on it.
 
 ## How the agent uses it
@@ -38,4 +38,4 @@ voor je doen, zonder elke keer goedkeuring; je ziet achteraf elke wijziging. Je 
 de pagina Goedkeuringen in een verse sessie na aanmelden met passkey (of wachtwoord met tweede stap) (agent in zijn rol, wat, hoeveel dagen, hoogstens 90) en
 stopt hem wanneer je wilt. De agent stuurt `MVD-For: <jouw naam>` met het eigen roltoken. Hij
 werkt dan met jouw huidige rechten, alleen voor de opgedragen acties, elke wijziging gemeld, en
-nooit aan zichzelf, aan een rol die hij vervult, een groep waarin hij zit of iets dat hij zelf maakte, en nooit aan jouw eigen rechten. Zolang de opdracht loopt deel jij alleen die rol uit, en alleen de agent die je kiest werkt ermee, nooit een andere in dezelfde rol.
+nooit aan zichzelf, aan een rol die hij vervult, een groep waarin hij zit of iets dat hij zelf maakte, en nooit aan jouw eigen rechten. Alleen een agent die je zelf koppelde kan een opdracht krijgen, zolang die loopt vernieuw alleen jij zijn sleutel, en alleen de agent die je kiest werkt ermee, nooit een andere in dezelfde rol.

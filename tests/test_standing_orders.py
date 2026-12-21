@@ -331,23 +331,33 @@ def test_an_order_reaches_only_role_and_grant_routes(core: Core, client: TestCli
     assert client.get(f"{API}/estate/roles", headers=estate.stand_in()).status_code == 200
 
 
-def test_only_the_order_s_person_hands_out_its_role(core: Core, client: TestClient) -> None:
+def test_only_the_order_s_person_renews_its_agent(core: Core, client: TestClient) -> None:
     estate = Estate(core)
     _order(core, estate)
-    # person-b holds every grant of the keeper role, but the order is person-a's.
     with pytest.raises(RoleError, match="standing order"):
-        core.roles.connect(estate.keeper.id, "agent-c", by=estate.maker, days=30)
-    with pytest.raises(RoleError, match="standing order"):
-        core.roles.check_credential(estate.keeper.id, by=estate.maker)
-    with pytest.raises(RoleError, match="standing order"):
-        core.roles.assign(estate.keeper.id, by=estate.maker, principal=estate.other)
+        core.roles.check_credential(
+            estate.keeper.id, by=estate.maker, assignment_id=estate.assignment.id
+        )
+    core.roles.check_credential(
+        estate.keeper.id, by=estate.person, assignment_id=estate.assignment.id
+    )
+    # Other agents in the role stay the business of whoever may hand it out.
+    _, other, _ = core.roles.connect(estate.keeper.id, "agent-c", by=estate.maker, days=30)
+    core.roles.check_credential(estate.keeper.id, by=estate.maker, assignment_id=other.id)
+
+
+def test_an_order_goes_only_to_an_agent_you_connected(core: Core) -> None:
+    estate = Estate(core)
+    _, theirs, _ = core.roles.connect(estate.keeper.id, "agent-c", by=estate.maker, days=30)
+    with pytest.raises(StandingError, match="connected yourself"):
+        core.standing.give(estate.person, theirs.id, ["core.role.manage"], 30)
 
 
 def test_another_agent_in_the_role_does_not_act_on_the_order(
     core: Core, client: TestClient
 ) -> None:
     estate = Estate(core)
-    _, _, earlier = core.roles.connect(estate.keeper.id, "agent-c", by=estate.maker, days=30)
+    _, _, earlier = core.roles.connect(estate.keeper.id, "agent-c", by=estate.person, days=30)
     _order(core, estate)
     _, _, later = core.roles.connect(estate.keeper.id, "agent-d", by=estate.person, days=30)
     assert earlier is not None
