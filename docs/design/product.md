@@ -74,6 +74,8 @@ Settings                           server settings and setup status
 ### 2.1 Reception (`#/reception`) — see section 4 and 5.
 
 ### 2.2 Monitoring (`#/monitoring`, tabs Status · Incidents · Checks)
+
+Superseded in wording and layout by [monitoring.md](monitoring.md); the routes below stay.
 - Purpose: is everything that is watched healthy, and what is watched.
 - Status (default): the system tree, problems open, healthy branches collapsed to one line
   with a count; "Run checks now". Tap a system: its checks, last observation, 7-day history.
@@ -326,13 +328,17 @@ Step 8 says "Everything works without it."
 
 ## 6. Build plan
 
-Small PRs, one theme each, from fresh `origin/main`; core changes separate; NL+EN, changelog
+Small PRs, one theme each, from fresh `origin/main`. Every screen is first looked at as the maintainer sees it, with made-up data, by a second model, and the design reviewed before it is built (as for Monitoring); core changes separate; NL+EN, changelog
 line and phone-width check in every UI PR. **S** = sensitive (access, secrets or migration):
 independent Codex review before merge.
 
 | # | PR | Where | S |
 |---|---|---|---|
 | 1 | ADR 0011 "One whole": this IA, panel on request (amends ADR 0001 d.7), settings in the database with environment override, registry into the database, secrets via the vault port | docs | |
+| 0a | Approvals reach the maintainer where he is (#109): a mail per new approval with a link that opens it (mail works today), then Web Push to the MVD app on the phone (home-screen app, VAPID keys in the vault); one tap opens the approval, the passkey confirms. An agent can withdraw its own pending request | core, ui | S |
+| 0b | Role changes on the maintainer's word (#109): a person may let a role do `core.role.manage` and grant changes in mode `report` instead of a person's approval, set by that person in a fresh passkey session, audited and reported afterwards. Never on a role the agent itself fills, never wider than the person holds | core | S |
+| 0c | Several roles per agent: one token or OAuth connection can act as several of its entity's roles at once (the union of their grants, each still ended by its own assignment); the consent page and the Agents page pick one or more roles | core, ui | S |
+| 1a | Monitoring page redesigned for a person ([monitoring.md](monitoring.md)): plain words, things not checks, what is broken first, what is being done | monitoring, ui | |
 | 1b | MCP connected with the maintainer's own sign-in (OAuth, ADR 0003 d.9a) as the normal way, also through the public agent entrance: there `/oauth/register`, `/oauth/token`, `/oauth/revoke` and the metadata are open, `/oauth/authorize` sends the browser to the private address where the passkey works. The consent page offers *a role* or *separate rights*: separate rights make a small role for this connection with the picked actions (no partial assignments, ADR 0003), each within what the person may give, risky ones still by exact name. Replaces handing a role token to an AI platform | core, ui | S |
 | 2 | Nav contract: `NavItem.group` (estate / ai / access / none), domains without health give no nav; `/core/nav` returns groups | core | |
 | 3 | Shell: new nav and phone bar, account menu, Concierge panel closed by default and absent on phone, waiting badge; remove empty-domain pages and tiles | ui | |
