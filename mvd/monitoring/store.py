@@ -118,6 +118,9 @@ SCHEMA = Schema(
                     id      INTEGER PRIMARY KEY CHECK (id = 1),
                     beat_at TEXT NOT NULL
                 ) STRICT""",
+                # A notice finished while no mail was set up: nobody was told. The page must
+                # not say "mailed" for it.
+                "ALTER TABLE monitoring_notice ADD COLUMN dropped INTEGER NOT NULL DEFAULT 0",
             ),
         ),
     ),
@@ -503,15 +506,19 @@ class Ledger:
                     taken.append(notice_id)
         return taken
 
-    def finish_notices(self, ids: list[int], at: datetime, *, sent: bool) -> None:
-        """Mark claimed notices as sent, or give the claim back so the next run retries.
-        This touches the notice rows only, never the state of a check or an incident."""
+    def finish_notices(
+        self, ids: list[int], at: datetime, *, sent: bool, dropped: bool = False
+    ) -> None:
+        """Mark claimed notices as sent (or, with ``dropped``, as done without any mail), or
+        give the claim back so the next run retries. This touches the notice rows only,
+        never the state of a check or an incident."""
         with self._store.transaction() as conn:
             for notice_id in ids:
                 if sent:
                     conn.execute(
-                        "UPDATE monitoring_notice SET sent_at = ? WHERE id = ? AND sent_at IS NULL",
-                        (ts(at), notice_id),
+                        "UPDATE monitoring_notice SET sent_at = ?, dropped = ?"
+                        " WHERE id = ? AND sent_at IS NULL",
+                        (ts(at), int(dropped), notice_id),
                     )
                 else:
                     conn.execute(
@@ -554,15 +561,32 @@ class Ledger:
             ).fetchone()
         return str(row[0]) if row and row[0] else None
 
-    def notices_of(self, incident_id: int) -> list[tuple[str, str, str | None]]:
-        """``(kind, created_at, sent_at)`` of an incident's notices, oldest first."""
+    def notices_of(self, incident_id: int) -> list[tuple[str, str, str | None, bool]]:
+        """``(kind, created_at, sent_at, dropped)`` of an incident's notices, oldest first.
+        ``dropped`` notices were finished while no mail was set up: nobody was told."""
         with self._store.reading() as conn:
             rows = conn.execute(
-                "SELECT kind, created_at, sent_at FROM monitoring_notice"
+                "SELECT kind, created_at, sent_at, dropped FROM monitoring_notice"
                 " WHERE incident_id = ? ORDER BY id",
                 (incident_id,),
             ).fetchall()
-        return [(str(r[0]), str(r[1]), None if r[2] is None else str(r[2])) for r in rows]
+        return [
+            (str(r[0]), str(r[1]), None if r[2] is None else str(r[2]), bool(r[3])) for r in rows
+        ]
+
+    def last_bad_until(self, check_id: str, until: str) -> Observation | None:
+        """The last measurement of a check that was not healthy, at or before ``until``:
+        what was wrong during an incident that has since ended."""
+        with self._store.reading() as conn:
+            row = conn.execute(
+                "SELECT body, generated FROM monitoring_observation WHERE check_id = ?"
+                " AND observed_at <= ? AND status <> 'healthy'"
+                " ORDER BY observed_at DESC, id DESC LIMIT 1",
+                (check_id, until),
+            ).fetchone()
+        if row is None:
+            return None
+        return replace(Observation.from_dict(json.loads(row[0])), generated=bool(row[1]))
 
     def first_bad_before(self, check_id: str, opened_at: str) -> str | None:
         """When the run of bad measurements that opened an incident began: the first

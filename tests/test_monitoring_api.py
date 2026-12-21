@@ -1084,8 +1084,47 @@ def test_without_mail_nothing_claims_a_mail_went(tmp_path: Path) -> None:
     assert row["mail"] == "missing"
     assert row["notified_at"] is None
     course = client.get(f"/api/monitoring/incidents/{row['id']}", headers=operator).json()
-    assert "mailed" not in [e["event"] for e in course["course"]]
+    events = [e["event"] for e in course["course"]]
+    assert "mailed" not in events
+    assert "not_mailed" in events
     core.store.close()
+
+
+def test_a_mail_that_went_stays_told_when_mail_is_removed_later(
+    world: tuple[World, Core, TestClient],
+) -> None:
+    w, core, client = world
+    operator = person(core, "operator", {"role": "monitoring-operator"})
+    w.http = Status.FAILED
+    run_twice(w, client, operator)
+    assert w.settings is not None
+    environ = w.settings.environ
+    assert isinstance(environ, dict)
+    environ.clear()  # mail is taken away after the notice went out
+    row = next(
+        r
+        for r in client.get("/api/monitoring/incidents", headers=operator).json()
+        if r["check"] == "web-app.http"
+    )
+    assert row["mail"] == "missing"
+    assert row["notified_at"] is not None
+    one = client.get(f"/api/monitoring/incidents/{row['id']}", headers=operator).json()
+    assert "mailed" in [e["event"] for e in one["course"]]
+
+
+def test_an_ended_incident_keeps_what_was_wrong(world: tuple[World, Core, TestClient]) -> None:
+    w, core, client = world
+    operator = person(core, "operator", {"role": "monitoring-operator"})
+    w.http = Status.FAILED
+    run_twice(w, client, operator)
+    w.http = Status.HEALTHY
+    for _ in range(3):
+        w.now += timedelta(seconds=60)
+        assert client.post("/api/monitoring/checks/run", headers=operator).status_code == 200
+    closed = client.get("/api/monitoring/incidents?state=closed", headers=operator).json()
+    row = next(r for r in closed if r["check"] == "web-app.http")
+    assert row["summary"] == {"en": "Answer is failed", "nl": "Antwoord is failed"}
+    assert row["first_bad_at"] <= row["opened_at"]
 
 
 def test_history_says_since_when_it_measures(world: tuple[World, Core, TestClient]) -> None:

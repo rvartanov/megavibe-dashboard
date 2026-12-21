@@ -462,12 +462,13 @@ class Service:
         if first_bad is not None and first_bad != found.opened_at:
             course.append({"at": first_bad, "event": "first_bad"})
         course.append({"at": found.opened_at, "event": "opened"})
-        mail = row["mail"]
-        for kind, created, sent in self.ledger.notices_of(found.id):
-            if sent is not None and mail == "configured":
-                course.append({"at": sent, "event": "mailed", "kind": kind})
-            elif sent is None:
+        for kind, created, sent, dropped in self.ledger.notices_of(found.id):
+            if sent is None:
                 course.append({"at": created, "event": "mail_waiting", "kind": kind})
+            else:
+                course.append(
+                    {"at": sent, "event": "not_mailed" if dropped else "mailed", "kind": kind}
+                )
         if found.closed_at is not None:
             course.append(
                 {
@@ -503,17 +504,26 @@ class Service:
             row["system_name"] = system.name if system else None
             row["type"] = check.type if check else None
             row["target"] = target_of(check) if check else None
-            latest = self.ledger.latest(incident.check_id)
+            # What was wrong: for an ended incident the last bad reading, not today's.
+            latest = (
+                self.ledger.latest(incident.check_id)
+                if incident.closed_at is None
+                else self.ledger.last_bad_until(incident.check_id, incident.closed_at)
+            )
             row["summary"] = (
                 {"en": latest.summary_en, "nl": latest.summary_nl}
                 if latest is not None
                 else {"en": "", "nl": ""}
             )
+            row["first_bad_at"] = (
+                self.ledger.first_bad_before(incident.check_id, incident.opened_at)
+                or incident.opened_at
+            )
             notices = self.ledger.notices_of(incident.id)
-            sent = [s for _, _, s in notices if s is not None]
-            waiting = any(s is None for _, _, s in notices)
+            sent = [s for _, _, s, dropped in notices if s is not None and not dropped]
+            waiting = any(s is None for _, _, s, _ in notices)
             row["mail"] = mail
-            row["notified_at"] = sent[-1] if sent and mail == "configured" else None
+            row["notified_at"] = sent[-1] if sent else None
             row["held_until"] = None
             if (
                 waiting
@@ -680,7 +690,7 @@ class Service:
         sent = False
         try:
             if config is None:  # no mail is set up: nothing to send, nothing to keep
-                self.ledger.finish_notices(claimed_ids, now, sent=True)
+                self.ledger.finish_notices(claimed_ids, now, sent=True, dropped=True)
                 return Delivery()
             outcomes = [o for n in claimed if (o := _outcome(registry, n)) is not None]
             mail = notify.build(
@@ -734,7 +744,10 @@ def target_of(check: Check) -> str | None:
     domain name. Never the whole address (it may carry a path or a key)."""
     url = check.settings.get("url")
     if isinstance(url, str) and url:
-        return urlsplit(url).hostname
+        try:
+            return urlsplit(url).hostname
+        except ValueError:
+            return None
     for key in ("host", "name", "domain"):
         value = check.settings.get(key)
         if isinstance(value, str) and value:

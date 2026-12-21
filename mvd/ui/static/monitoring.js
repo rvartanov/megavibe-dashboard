@@ -44,10 +44,11 @@ function stateWord(ctx, state, pushOnly = false) {
   return ctx.t(`monitoring.state.${state}`);
 }
 
-function stateIcon(ctx, state, label) {
+function stateIcon(ctx, state, label, hidden = false) {
   const name = label || stateWord(ctx, state);
   const tone = state === "never" ? "unknown" : state;
-  return `<span class="mvd-state mvd-state--${esc(tone)}" role="img" aria-label="${esc(name)}" title="${esc(name)}">${ctx.icons.get(ICON[state]) || ""}</span>`;
+  const named = hidden ? 'aria-hidden="true"' : `role="img" aria-label="${esc(name)}" title="${esc(name)}"`;
+  return `<span class="mvd-state mvd-state--${esc(tone)}" ${named}>${ctx.icons.get(ICON[state]) || ""}</span>`;
 }
 
 function stateBadge(ctx, state, word) {
@@ -70,7 +71,7 @@ function everyText(ctx, seconds) {
   if (!seconds) return "";
   if (seconds < 3600) return ctx.t("monitoring.every.minutes", { n: Math.round(seconds / 60) });
   if (seconds < 86400) return ctx.t("monitoring.every.hours", { n: Math.round(seconds / 3600) });
-  return ctx.t("monitoring.every.days", { n: Math.round(seconds / 86400) });
+  return ctx.t(Math.round(seconds / 86400) === 1 ? "monitoring.every.day" : "monitoring.every.days", { n: Math.round(seconds / 86400) });
 }
 
 // "Website bereikbaar · app.example.test · elke minuut"
@@ -144,10 +145,16 @@ function headline(ctx, report, things) {
   const broken = things.filter((x) => x.state === "failed").length;
   const unknown = things.filter((x) => x.state === "unknown").length;
   const attention = things.filter((x) => x.state === "degraded").length;
-  if (broken) return { state: "failed", text: broken === 1 ? t("monitoring.head.broken_one") : t("monitoring.head.broken", { n: broken }) };
-  if (unknown) return { state: "unknown", text: unknown === 1 ? t("monitoring.head.unknown_one") : t("monitoring.head.unknown", { n: unknown }) };
-  if (attention) return { state: "degraded", text: attention === 1 ? t("monitoring.head.attention_one") : t("monitoring.head.attention", { n: attention }) };
-  if (things.length && things.every((x) => x.state === "never")) return { state: "never", text: t("monitoring.head.not_yet") };
+  const never = things.filter((x) => x.state === "never").length;
+  const parts = [];
+  if (broken) parts.push(broken === 1 ? t("monitoring.head.broken_one") : t("monitoring.head.broken", { n: broken }));
+  if (unknown) parts.push(unknown === 1 ? t("monitoring.head.unknown_one") : t("monitoring.head.unknown", { n: unknown }));
+  if (attention) parts.push(attention === 1 ? t("monitoring.head.attention_one") : t("monitoring.head.attention", { n: attention }));
+  const state = broken ? "failed" : unknown ? "unknown" : attention ? "degraded" : null;
+  if (state) return { state, text: parts.join(" ") };
+  if (never === things.length) return { state: "never", text: t("monitoring.head.not_yet") };
+  if (never) return { state: "never", text: t("monitoring.head.some_not_yet", { n: never }) };
+  if (report.runner_stopped) return { state: "unknown", text: t("monitoring.head.stopped") };
   return { state: "healthy", text: t("monitoring.head.ok") };
 }
 
@@ -164,6 +171,11 @@ function stoppedCallout(ctx, report) {
   const t = ctx.t;
   const text = report.last_run_at ? t("monitoring.stopped", { at: formatDateTime(report.last_run_at) }) : t("monitoring.stopped_never");
   return `<p class="ds-callout ds-callout--danger" role="alert">${esc(text)}</p>`;
+}
+
+function mailCallout(ctx, report) {
+  if (!report.mail || report.mail === "configured") return "";
+  return `<p class="ds-callout ds-callout--warning">${esc(ctx.t(`monitoring.mail_page.${report.mail}`))}</p>`;
 }
 
 function caseFor(cases, incident) {
@@ -186,14 +198,14 @@ function problemRow(ctx, incident, folded, cases) {
   const urgent = incident.severity === 1 ? `<span class="ds-status ds-status--danger">${esc(t("monitoring.urgent"))}</span>` : "";
   const reason = textOf(ctx, incident.summary);
   const doing = doingText(ctx, caseFor(cases, incident));
-  const since = t("monitoring.since", { when: when(ctx, incident.opened_at) });
+  const since = t("monitoring.since", { when: when(ctx, incident.first_bad_at || incident.opened_at) });
   const more = folded.length
     ? `<span class="ds-muted">${esc(t("monitoring.problem.also", { n: folded.length }))}</span>`
     : "";
-  return `<li><a class="mvd-mon-row" href="${PAGE}/problem/${incident.id}">${stateIcon(ctx, incident.status)}
+  return `<li><a class="mvd-mon-row" href="${PAGE}/problem/${incident.id}">${stateIcon(ctx, incident.status, "", true)}
     <span class="mvd-mon-row__body"><span class="mvd-mon-row__title"><strong>${esc(title)}</strong>${urgent}</span>
     ${reason ? `<span>${esc(reason)}</span>` : ""}
-    <span class="ds-muted">${esc([since, doing].filter(Boolean).join(" · "))}</span>${more}</span></a></li>`;
+    <span class="ds-muted">${esc([since, incident.notified_at || incident.mail === "configured" ? mailText(ctx, incident) : "", doing].filter(Boolean).join(" · "))}</span>${more}</span></a></li>`;
 }
 
 // One row per cause: problems of services on a machine that itself has a problem fold under it.
@@ -219,7 +231,7 @@ function thingRow(ctx, thing) {
   const where = thing.machine ? t("monitoring.on", { machine: thing.machine.name }) : "";
   const reason = thing.state === "degraded" ? textOf(ctx, thing.checks[0].summary) : "";
   const line = [stateWord(ctx, thing.state, thing.pushOnly), reason, where].filter(Boolean).join(" · ");
-  return `<li><a class="mvd-mon-row" href="${PAGE}/thing/${esc(thing.id)}">${stateIcon(ctx, thing.state, stateWord(ctx, thing.state, thing.pushOnly))}
+  return `<li><a class="mvd-mon-row" href="${PAGE}/thing/${esc(thing.id)}">${stateIcon(ctx, thing.state, "", true)}
     <span class="mvd-mon-row__body"><strong>${esc(thing.name)}</strong><span class="ds-muted">${esc(line)}</span></span></a></li>`;
 }
 
@@ -236,7 +248,7 @@ function section(ctx, key, things, collapseHealthy) {
   const healthy = !working.length
     ? ""
     : collapseHealthy
-      ? `<details class="mvd-mon-more"><summary>${esc(rest.length ? t("monitoring.section.more", { n: working.length }) : t("monitoring.section.working", { n: working.length }))}</summary><ul class="mvd-mon-list">${healthyRows}</ul></details>`
+      ? `<details class="mvd-mon-more"><summary>${esc(t("monitoring.section.working", { n: working.length }))}</summary><ul class="mvd-mon-list">${healthyRows}</ul></details>`
       : `<ul class="mvd-mon-list">${healthyRows}</ul>`;
   return `<section class="mvd-mon-section" aria-labelledby="mon-${key}"><h2 id="mon-${key}" class="mvd-mon-section__head">
     <span>${esc(t(`monitoring.section.${key}`))}</span><span class="ds-muted">${esc(count)}</span></h2>
@@ -273,8 +285,8 @@ function overview(ctx, report, page) {
     : "";
   const sections = SECTIONS.map((key) => section(ctx, key, things.filter((x) => x.section === key), true)).join("");
   const muted = head.state === "healthy" ? `<p class="ds-muted">${esc(t("monitoring.head.ok_more", { checks: things.reduce((n, x) => n + x.checks.length, 0), things: things.length }))}</p>` : "";
-  return `<p class="mvd-mon-head" role="status">${stateIcon(ctx, head.state)}<span>${esc(head.text)}</span></p>${muted}
-    ${stoppedCallout(ctx, report)}${runLine(ctx, report, page.canRun)}${problems}${sections}${recent(ctx, report.timeline || [])}`;
+  return `<p class="mvd-mon-head" role="status">${stateIcon(ctx, head.state, "", true)}<span>${esc(head.text)}</span></p>${muted}
+    ${stoppedCallout(ctx, report)}${mailCallout(ctx, report)}${runLine(ctx, report, page.canRun)}${problems}${sections}${recent(ctx, report.timeline || [])}`;
 }
 
 // -- the problems tab ---------------------------------------------------------------------------
@@ -286,7 +298,7 @@ async function problemsTab(ctx, report, page) {
   const solved = closed.filter((i) => i.closed_at && new Date(i.closed_at).getTime() >= cutoff);
   const open = report.incidents.length
     ? problemList(ctx, report.incidents, report.tree, page.cases)
-    : `<p>${esc(closed.length ? t("monitoring.problems.none_since", { day: formatDateTime(closed[0].closed_at || closed[0].opened_at).slice(0, 10) }) : t("monitoring.problems.never"))}</p>`;
+    : `<p>${esc(closed.length ? t("monitoring.problems.none_since", { day: formatDateTime(lastClosed(closed)).slice(0, 10) }) : t("monitoring.problems.never"))}</p>`;
   const solvedRows = solved.map((i) => `<li><a class="mvd-mon-row" href="${PAGE}/problem/${i.id}">${stateIcon(ctx, "healthy", t("monitoring.state.solved"))}
     <span class="mvd-mon-row__body"><strong>${esc(i.system_name || i.system)}</strong>
     <span class="ds-muted">${esc(endText(ctx, i))}</span></span></a></li>`).join("");
@@ -294,10 +306,19 @@ async function problemsTab(ctx, report, page) {
     ${solved.length ? `<section class="mvd-mon-section" aria-labelledby="mon-solved"><h2 id="mon-solved">${esc(t("monitoring.problems.solved"))}</h2><ul class="mvd-mon-list">${solvedRows}</ul></section>` : ""}`;
 }
 
+function lastClosed(closed) {
+  return closed.map((i) => i.closed_at || i.opened_at).sort().pop();
+}
+
+function closer(who) {
+  const plain = /^(?:person|agent|group):(\S+)$/.exec(who || "");
+  return plain ? plain[1] : who || "?";
+}
+
 function endText(ctx, incident) {
   const after = duration(ctx, incident.opened_at, new Date(incident.closed_at).getTime());
   if (incident.closed_by === "monitoring") return ctx.t("monitoring.problem.solved", { at: formatDateTime(incident.closed_at), after });
-  const text = ctx.t("monitoring.problem.closed_by", { at: formatDateTime(incident.closed_at), who: incident.closed_by || "?" });
+  const text = ctx.t("monitoring.problem.closed_by", { at: formatDateTime(incident.closed_at), who: closer(incident.closed_by) });
   return incident.close_reason ? `${text} ${incident.close_reason}` : text;
 }
 
@@ -326,7 +347,7 @@ function checkLine(ctx, check) {
   const t = ctx.t;
   const reading = !check.measured
     ? t("monitoring.check.never")
-    : `${textOf(ctx, check.summary)} ${check.observed_at ? formatDateTime(check.observed_at) : ""}`.trim();
+    : [textOf(ctx, check.summary), check.observed_at ? formatDateTime(check.observed_at) : ""].filter(Boolean).join(" · ");
   return `<li class="mvd-mon-check">${stateIcon(ctx, check.state)}<span class="mvd-mon-row__body"><strong>${esc(checkName(ctx, check))}</strong>
     <span class="ds-muted">${esc(reading)}</span></span></li>`;
 }
@@ -343,7 +364,7 @@ function daysBlock(ctx, history) {
   const bad = history.days.filter((d) => d.status === "failed");
   const bars = history.days.map((d) => `<span class="mvd-day mvd-day--${esc(d.status)}" title="${esc(dayLabel(d))}"></span>`).join("");
   const list = bad.length
-    ? `<details class="mvd-mon-more"><summary>${esc(t("monitoring.history.bad_days", { n: bad.length }))}</summary><ul>${[...bad].reverse().map((d) => `<li>${esc(dayLabel(d))}</li>`).join("")}</ul></details>`
+    ? `<details class="mvd-mon-more"><summary>${esc(t(bad.length === 1 ? "monitoring.history.bad_day" : "monitoring.history.bad_days", { n: bad.length }))}</summary><ul>${[...bad].reverse().map((d) => `<li>${esc(dayLabel(d))}</li>`).join("")}</ul></details>`
     : "";
   return `<p>${esc(bad.length ? t("monitoring.history.days", { n: bad.length }) : t("monitoring.history.no_days"))}</p>
     <div class="mvd-days" role="img" aria-label="${esc(t("monitoring.history.days", { n: bad.length }))}">${bars}</div>${list}`;
@@ -351,7 +372,7 @@ function daysBlock(ctx, history) {
 
 function spark(ctx, history) {
   const points = history.response;
-  if (!points.length) return "";
+  if (points.length < 2) return "";
   const step = Math.max(1, Math.floor(points.length / 96));
   const buckets = [];
   for (let i = 0; i < points.length; i += step) buckets.push(Math.max(...points.slice(i, i + step).map((p) => p.ms)));
@@ -391,10 +412,10 @@ async function thingView(ctx, report, id) {
 
 function mailText(ctx, incident) {
   const t = ctx.t;
+  if (incident.notified_at) return t("monitoring.mail.sent", { at: formatDateTime(incident.notified_at) });
   if (incident.mail === "missing") return t("monitoring.mail.missing");
   if (incident.mail === "broken") return t("monitoring.mail.broken");
   if (incident.held_until) return t("monitoring.mail.held", { at: formatDateTime(incident.held_until) });
-  if (incident.notified_at) return t("monitoring.mail.sent", { at: formatDateTime(incident.notified_at) });
   return t("monitoring.mail.waiting");
 }
 
@@ -411,20 +432,20 @@ async function problemView(ctx, page, id) {
     ? t("monitoring.problem.title", { thing, state: stateWord(ctx, incident.status).toLowerCase() })
     : t("monitoring.problem.title_closed", { thing });
   const urgent = incident.severity === 1 ? `<span class="ds-status ds-status--danger">${esc(t("monitoring.urgent"))}</span>` : "";
-  const urgency = `<p class="ds-muted">${esc(t(`monitoring.urgency.${incident.severity === 1 ? "urgent" : "normal"}`))}</p>`;
+  const mailWorks = incident.mail === "configured";
+  const urgency = mailWorks ? `<p class="ds-muted">${esc(t(`monitoring.urgency.${incident.severity === 1 ? "urgent" : "normal"}`))}</p>` : "";
   const doing = doingText(ctx, caseFor(page.cases, incident));
   const rows = [
     [t("monitoring.problem.what"), textOf(ctx, incident.summary)],
-    [t("monitoring.problem.since"), open ? when(ctx, incident.opened_at) : formatDateTime(incident.opened_at)],
+    [t("monitoring.problem.since"), open ? when(ctx, incident.first_bad_at || incident.opened_at) : formatDateTime(incident.first_bad_at || incident.opened_at)],
     [t("monitoring.problem.reported"), mailText(ctx, incident)],
   ];
   if (doing) rows.push([t("monitoring.problem.doing"), doing]);
   if (!open) rows.push([t("monitoring.problem.end"), endText(ctx, incident)]);
   const course = `<ol class="mvd-mon-recent">${incident.course.map((e) => `<li>${esc(courseText(ctx, e))}</li>`).join("")}</ol>`;
-  const caseLink = doing ? ` <a href="#/concierge">${esc(t("monitoring.open_case"))}</a>` : "";
   const buttons = [
     page.canRun && open ? `<button class="ds-btn" type="button" data-check="${esc(incident.check)}" id="monitoring-run-one">${esc(t("monitoring.run"))}</button>` : "",
-    page.canClose && open ? `<button class="ds-btn" type="button" id="monitoring-close-open">${esc(t("monitoring.close.open"))}</button>` : "",
+    page.canClose && open ? `<button class="ds-btn" type="button" id="monitoring-close-open" aria-expanded="false" aria-controls="monitoring-close">${esc(t("monitoring.close.open"))}</button>` : "",
   ].join(" ");
   const closeForm = page.canClose && open
     ? `<form class="ds-stack" id="monitoring-close" hidden><label class="ds-field"><span class="ds-label">${esc(t("monitoring.close.why"))}</span>
@@ -433,7 +454,7 @@ async function problemView(ctx, page, id) {
     : "";
   return `<p><a href="${PAGE}?tab=problems">${esc(t("monitoring.back"))}</a></p>
     <h1>${esc(title)}</h1>${urgent}${urgency}
-    <dl class="mvd-mon-facts">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl>${caseLink ? `<p>${caseLink}</p>` : ""}
+    <dl class="mvd-mon-facts">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl>
     <h2>${esc(t("monitoring.problem.course"))}</h2>${course}
     <p class="mvd-run">${buttons}</p><p id="monitoring-status" role="status"></p>${closeForm}`;
 }
@@ -452,7 +473,7 @@ async function runChecks(ctx, page, button, check) {
   try {
     const result = await ctx.json("/api/monitoring/checks/run", { method: "POST", body: JSON.stringify(check ? { check } : {}) });
     const broken = result.outcomes.filter((o) => o.status === "failed").length;
-    message = ctx.t("monitoring.run.done", { count: result.outcomes.length, broken });
+    message = ctx.t(broken ? "monitoring.run.done" : "monitoring.run.done_ok", { count: result.outcomes.length, broken });
   } catch (error) {
     if (error.signin) return location.reload();
     message = ctx.t(error.status === 409 ? "monitoring.run.running" : error.status === 429 ? "monitoring.run.soon" : "monitoring.run.failed");
@@ -467,8 +488,9 @@ function bind(ctx, page) {
   main.querySelector("#monitoring-run")?.addEventListener("click", (e) => runChecks(ctx, page, e.currentTarget, null));
   main.querySelector("#monitoring-run-one")?.addEventListener("click", (e) => runChecks(ctx, page, e.currentTarget, e.currentTarget.dataset.check));
   const form = main.querySelector("#monitoring-close");
-  main.querySelector("#monitoring-close-open")?.addEventListener("click", () => {
+  main.querySelector("#monitoring-close-open")?.addEventListener("click", (e) => {
     form.hidden = false;
+    e.currentTarget.setAttribute("aria-expanded", "true");
     form.querySelector("textarea").focus();
   });
   form?.addEventListener("submit", async (event) => {
@@ -504,7 +526,12 @@ async function draw(ctx, page, first) {
   if (!report.configured || !report.tree.length) {
     body = `<h1>${esc(t("domain.monitoring"))}</h1><p>${esc(t("monitoring.empty"))}</p>`;
   } else if (view === "thing") {
-    body = await thingView(ctx, report, page.route.id);
+    try {
+      body = await thingView(ctx, report, page.route.id);
+    } catch (error) {
+      if (error.signin) throw error;
+      body = `<p><a href="${PAGE}">${esc(t("monitoring.back"))}</a></p><p class="ds-callout ds-callout--danger" role="alert">${esc(t("error.load"))}</p>`;
+    }
   } else if (view === "problem") {
     try {
       body = await problemView(ctx, page, page.route.id);
@@ -513,17 +540,36 @@ async function draw(ctx, page, first) {
       body = `<p><a href="${PAGE}">${esc(t("monitoring.back"))}</a></p><p class="ds-callout ds-callout--warning" role="alert">${esc(t(error.status === 404 ? "monitoring.unknown_problem" : "error.load"))}</p>`;
     }
   } else {
-    const inner = view === "problems" ? await problemsTab(ctx, report, page) : view === "checks" ? checksTab(ctx, report) : overview(ctx, report, page);
+    let inner;
+    try {
+      inner = view === "problems" ? await problemsTab(ctx, report, page) : view === "checks" ? checksTab(ctx, report) : overview(ctx, report, page);
+    } catch (error) {
+      if (error.signin) throw error;
+      inner = `<p class="ds-callout ds-callout--danger" role="alert">${esc(t("error.load"))}</p>`;
+    }
     body = `<h1>${esc(t("domain.monitoring"))}</h1>${tabs(ctx, view)}${inner}`;
   }
   if (!onPage(page.shown)) return;
   // The status sentence is announced only when it changed, not on every refresh.
   const before = ctx.main.querySelector(".mvd-mon-head")?.textContent;
+  const opened = openDetails(ctx.main);
   ctx.main.innerHTML = body;
+  reopenDetails(ctx.main, opened);
   const head = ctx.main.querySelector(".mvd-mon-head");
   if (head && !first && head.textContent === before) head.removeAttribute("role");
   bind(ctx, page);
   restoreFocus(ctx.main, focus);
+}
+
+// A refresh redraws the page; folded lists a person opened stay open (by their summary text).
+function openDetails(main) {
+  return new Set([...main.querySelectorAll("details[open] > summary")].map((x) => x.textContent));
+}
+
+function reopenDetails(main, opened) {
+  for (const summary of main.querySelectorAll("details > summary")) {
+    if (opened.has(summary.textContent)) summary.parentElement.open = true;
+  }
 }
 
 // A refresh redraws the page; keep a keyboard user on the control they were on.
