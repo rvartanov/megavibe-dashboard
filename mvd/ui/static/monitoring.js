@@ -365,7 +365,8 @@ function daysBlock(ctx, history) {
   if (Date.now() - since.getTime() < RECENT_DAYS * 86400000) {
     return `<p class="ds-muted">${esc(t("monitoring.history.short", { day: dayLabel({ day: history.first_measured_at }) }))}</p>`;
   }
-  const bad = history.days.filter((d) => d.status === "failed");
+  // Days with any problem: down, or needing attention (a warning, a missing report).
+  const bad = history.days.filter((d) => d.status === "failed" || d.status === "degraded");
   const bars = history.days.map((d) => `<span class="mvd-day mvd-day--${esc(d.status)}" title="${esc(dayLabel(d))}"></span>`).join("");
   const list = bad.length
     ? `<details class="mvd-mon-more"><summary>${esc(t(bad.length === 1 ? "monitoring.history.bad_day" : "monitoring.history.bad_days", { n: bad.length }))}</summary><ul>${[...bad].reverse().map((d) => `<li>${esc(dayLabel(d))}</li>`).join("")}</ul></details>`
@@ -519,7 +520,8 @@ async function draw(ctx, page, first) {
   const t = ctx.t;
   let report;
   try {
-    report = await ctx.json("/api/monitoring/status");
+    // Cases come fresh with every draw, so "who is on it" follows the Concierge.
+    [report, page.cases] = await Promise.all([ctx.json("/api/monitoring/status"), loadCases(ctx, page.canCases)]);
   } catch (error) {
     if (error.signin) throw error;
     const key = error.status === 503 ? "monitoring.registry_invalid" : "error.load";
@@ -618,7 +620,8 @@ export async function showMonitoring(ctx) {
     shown: location.hash,
     canRun: me.actions.includes(RUN),
     canClose: me.actions.includes(CLOSE),
-    cases: await loadCases(ctx, me.actions.includes(CASES)),
+    canCases: me.actions.includes(CASES),
+    cases: undefined,
   };
   await draw(ctx, page, true);
   // Fresh every minute while the page is open and in view; not while closing a problem.
