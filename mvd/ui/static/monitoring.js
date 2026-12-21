@@ -1,281 +1,529 @@
-// The Monitoring page, in the Argos page design: a summary row, tiles per network > machine >
-// service, open incidents and a 7-day timeline, and the history of the chosen system (uptime
-// per day over 90 days, a day of response times, the latest measurements). A tile is a link
-// (#/monitoring?sel=<id>); without a choice the worst system opens. Plain ES module.
+// The Monitoring page for a person (plan step 1a, docs/design/monitoring.md): one sentence
+// that says whether everything works, what does not work now and what is being done, then
+// the things grouped as people know them (websites and services, machines, domain names).
+// Tabs: Overview, Problems, Checks. Behind a tap: a thing (#/monitoring/thing/<id>) and a
+// problem (#/monitoring/problem/<id>). Words for states, never colour alone. Plain ES module.
 import { esc } from "/static/ds/js/nav.js";
 import { formatDateTime } from "/static/ds/js/i18n.js";
 
 const RUN = "monitoring.check.run";
+const CLOSE = "monitoring.incident.close";
+const CASES = "concierge.case.read";
 const PAGE = "#/monitoring";
 const REFRESH_MS = 60000;
+const RECENT_DAYS = 7;
+const ID = /^[a-z0-9][a-z0-9._-]{0,62}$/;
 const ORDER = ["failed", "unknown", "degraded", "healthy"];
-const SEL = /^[a-z0-9][a-z0-9._-]{0,62}$/;
 // One shape per state, so the state never rests on colour alone.
-const ICON = { healthy: "circle-check", degraded: "triangle-alert", failed: "octagon-alert", unknown: "circle-help", stale: "clock" };
+const ICON = { healthy: "circle-check", degraded: "triangle-alert", failed: "octagon-alert", unknown: "circle-help", never: "clock" };
+// The three groups a person recognises; networks are no level of their own.
+const SECTION = { service: "services", external: "services", machine: "machines", network: "machines", domain: "domains" };
+const SECTIONS = ["services", "machines", "domains"];
 
-const stateOf = (check) => (check.stale ? "stale" : check.status);
-const checksText = (ctx, n) => (n === 1 ? ctx.t("monitoring.tile.check_one") : ctx.t("monitoring.tile.checks", { n }));
-const total = (counts) => Object.values(counts).reduce((a, b) => a + b, 0);
-const notOk = (counts) => total(counts) - (counts.healthy || 0);
-const summaryOf = (ctx, item) => item.summary[ctx.i18n.locale] || item.summary.en || item.summary.nl || "";
+// -- small helpers ---------------------------------------------------------------------------
 
-function selected() {
-  const sel = new URLSearchParams(location.hash.split("?")[1] || "").get("sel") || "";
-  return SEL.test(sel) ? sel : "";
+const lang = (ctx) => ctx.i18n.locale;
+const textOf = (ctx, pair) => (pair ? pair[lang(ctx)] || pair.en || pair.nl || "" : "");
+const rank = (state) => ORDER.indexOf(state === "never" ? "unknown" : state);
+
+// A check's state as a person reads it: a stale reading is no reading.
+function checkState(check) {
+  if (!check.measured) return "never";
+  if (check.stale) return "unknown";
+  return check.status;
 }
 
-const onPage = () => location.hash === PAGE || location.hash.startsWith(`${PAGE}?`);
-
-// A quiet icon with an accessible name; the name is also the tooltip.
-function stateIcon(ctx, state) {
-  const name = ctx.t(`monitoring.state.${state}`);
-  return `<span class="mvd-state mvd-state--${esc(state)}" role="img" aria-label="${esc(name)}" title="${esc(name)}">${ctx.icons.get(ICON[state]) || ""}</span>`;
+function worstOf(states) {
+  if (!states.length) return "never";
+  return [...states].sort((a, b) => rank(a) - rank(b))[0];
 }
 
-// Icon and word together, for a heading or a tile.
-function stateBadge(ctx, state) {
-  return `<span class="mvd-badge mvd-badge--${esc(state)}">${ctx.icons.get(ICON[state]) || ""}${esc(ctx.t(`monitoring.state.${state}`))}</span>`;
+// The word for a state; a thing that reports by itself "does not report" instead of "no reading".
+function stateWord(ctx, state, pushOnly = false) {
+  if (state === "unknown" && pushOnly) return ctx.t("monitoring.state.not_reporting");
+  return ctx.t(`monitoring.state.${state}`);
 }
 
-const countText = (ctx, counts) => {
-  const bad = notOk(counts);
-  return bad === 0 ? ctx.t("monitoring.count.ok", { total: total(counts) }) : ctx.t("monitoring.node.counts", { bad, total: total(counts) });
-};
-
-function walk(tree, visit) {
-  const go = (node) => { visit(node); node.children.forEach(go); };
-  tree.forEach(go);
+function stateIcon(ctx, state, label) {
+  const name = label || stateWord(ctx, state);
+  const tone = state === "never" ? "unknown" : state;
+  return `<span class="mvd-state mvd-state--${esc(tone)}" role="img" aria-label="${esc(name)}" title="${esc(name)}">${ctx.icons.get(ICON[state]) || ""}</span>`;
 }
 
-// The system whose own checks are worst, to open when nothing is chosen.
-function firstProblem(tree) {
-  let best = null;
-  walk(tree, (node) => {
-    if (!node.checks.some((c) => c.status !== "healthy")) return;
-    const key = [ORDER.indexOf(node.status), node.id];
-    if (!best || key[0] < best[0] || (key[0] === best[0] && key[1] < best[1])) best = key;
-  });
-  return best ? best[1] : "";
+function stateBadge(ctx, state, word) {
+  const tone = state === "never" ? "unknown" : state;
+  return `<span class="mvd-badge mvd-badge--${esc(tone)}">${ctx.icons.get(ICON[state]) || ""}${esc(word || stateWord(ctx, state))}</span>`;
 }
 
-function findNode(tree, id) {
-  let found = null;
-  walk(tree, (node) => { if (node.id === id) found = node; });
-  return found;
+// "2 min", "3 uur", "4 dagen": how long, for the brackets after an absolute time.
+function duration(ctx, from, to = Date.now()) {
+  const minutes = Math.max(0, Math.round((to - new Date(from).getTime()) / 60000));
+  if (minutes < 60) return ctx.t("monitoring.dur.minutes", { n: minutes });
+  const hours = Math.round(minutes / 60);
+  if (hours < 48) return ctx.t("monitoring.dur.hours", { n: hours });
+  return ctx.t("monitoring.dur.days", { n: Math.round(hours / 24) });
 }
 
-function tile(ctx, node, sel, label) {
-  const current = node.id === sel ? ' aria-current="true"' : "";
-  return `<a class="mvd-tile mvd-tile--${esc(node.status)}" href="${PAGE}?sel=${esc(node.id)}"${current}>
-    <span class="mvd-tile__name">${esc(label || node.name)}</span>
-    <span class="mvd-tile__state">${stateBadge(ctx, node.status)}<span class="ds-muted">${esc(checksText(ctx, total(node.counts)))}</span></span></a>`;
+const when = (ctx, at) => ctx.t("monitoring.when", { at: formatDateTime(at), ago: duration(ctx, at) });
+
+function everyText(ctx, seconds) {
+  if (!seconds) return "";
+  if (seconds < 3600) return ctx.t("monitoring.every.minutes", { n: Math.round(seconds / 60) });
+  if (seconds < 86400) return ctx.t("monitoring.every.hours", { n: Math.round(seconds / 3600) });
+  return ctx.t("monitoring.every.days", { n: Math.round(seconds / 86400) });
 }
 
-function group(ctx, title, counts, status, tiles) {
-  return `<div class="mvd-group"><h4 class="mvd-group__head">${stateIcon(ctx, status)}<span class="mvd-group__name">${esc(title)}</span>
-    <span class="ds-muted">${esc(countText(ctx, counts))}</span></h4><div class="mvd-tiles">${tiles.join("")}</div></div>`;
+// "Website bereikbaar · app.example.test · elke minuut"
+function checkName(ctx, check, withEvery = true) {
+  const parts = [ctx.t(`monitoring.type.${check.type}`)];
+  if (check.target) parts.push(check.target);
+  if (withEvery && check.interval_seconds) parts.push(everyText(ctx, check.interval_seconds));
+  return parts.join(" · ");
 }
 
-function network(ctx, net, sel) {
-  const groups = [];
-  const loose = new Map();
-  if (net.checks.length) loose.set("network", [net]);
-  for (const child of net.children) {
-    if (child.children.length) {
-      const tiles = child.checks.length ? [tile(ctx, child, sel, ctx.t("monitoring.group.all_on", { name: child.name }))] : [];
-      // Every system below the machine gets a tile, however deep it sits.
-      const below = [];
-      walk(child.children, (k) => below.push(k));
-      tiles.push(...below.map((k) => tile(ctx, k, sel)));
-      groups.push(group(ctx, child.name, child.counts, child.status, tiles));
-    } else {
-      if (!loose.has(child.kind)) loose.set(child.kind, []);
-      loose.get(child.kind).push(child);
+// -- the tree as things ------------------------------------------------------------------------
+
+// Every node with checks of its own is a thing; where it runs is its nearest machine above it.
+function thingsOf(tree) {
+  const things = [];
+  const go = (node, machine) => {
+    const own = node.checks.map((c) => ({ ...c, state: checkState(c) }));
+    if (own.length) {
+      things.push({
+        id: node.id,
+        name: node.name,
+        kind: node.kind,
+        section: SECTION[node.kind] || "services",
+        machine: node.kind === "machine" ? null : machine,
+        checks: own.sort((a, b) => rank(a.state) - rank(b.state) || a.id.localeCompare(b.id)),
+        state: worstOf(own.map((c) => c.state)),
+        pushOnly: own.every((c) => c.type === "push"),
+      });
     }
+    const here = node.kind === "machine" ? node : machine;
+    node.children.forEach((kid) => go(kid, here));
+  };
+  tree.forEach((n) => go(n, null));
+  return things;
+}
+
+const byWorst = (a, b) => rank(a.state) - rank(b.state) || a.name.localeCompare(b.name);
+
+// The machine of each system id, to fold the problems of services under a silent machine.
+function machineOf(tree) {
+  const map = new Map();
+  const go = (node, machine) => {
+    const here = node.kind === "machine" ? node.id : machine;
+    map.set(node.id, here);
+    node.children.forEach((kid) => go(kid, here));
+  };
+  tree.forEach((n) => go(n, null));
+  return map;
+}
+
+// -- route -------------------------------------------------------------------------------------
+
+function parseRoute() {
+  const [path, query = ""] = location.hash.split("?");
+  const params = new URLSearchParams(query);
+  const parts = path.split("/").slice(2);
+  const sel = params.get("sel") || "";
+  if (sel && ID.test(sel)) return { view: "thing", id: sel, redirect: true };
+  if (parts[0] === "thing" && ID.test(parts[1] || "")) return { view: "thing", id: parts[1] };
+  if (parts[0] === "problem" && /^[1-9][0-9]{0,9}$/.test(parts[1] || "")) return { view: "problem", id: Number(parts[1]) };
+  const tab = params.get("tab");
+  return { view: tab === "problems" || tab === "checks" ? tab : "overview" };
+}
+
+const onPage = (shown) => location.hash === shown;
+
+// -- the overview -------------------------------------------------------------------------------
+
+function headline(ctx, report, things) {
+  const t = ctx.t;
+  const broken = things.filter((x) => x.state === "failed").length;
+  const unknown = things.filter((x) => x.state === "unknown").length;
+  const attention = things.filter((x) => x.state === "degraded").length;
+  if (broken) return { state: "failed", text: broken === 1 ? t("monitoring.head.broken_one") : t("monitoring.head.broken", { n: broken }) };
+  if (unknown) return { state: "unknown", text: unknown === 1 ? t("monitoring.head.unknown_one") : t("monitoring.head.unknown", { n: unknown }) };
+  if (attention) return { state: "degraded", text: attention === 1 ? t("monitoring.head.attention_one") : t("monitoring.head.attention", { n: attention }) };
+  if (things.length && things.every((x) => x.state === "never")) return { state: "never", text: t("monitoring.head.not_yet") };
+  return { state: "healthy", text: t("monitoring.head.ok") };
+}
+
+function runLine(ctx, report, canRun) {
+  const t = ctx.t;
+  const last = report.last_checked_at || report.last_run_at;
+  const said = last ? t("monitoring.last_checked", { when: when(ctx, last) }) : t("monitoring.never_checked");
+  const button = canRun ? `<button class="ds-btn" type="button" id="monitoring-run">${esc(t("monitoring.run"))}</button>` : "";
+  return `<p class="mvd-run"><span class="ds-muted">${esc(said)}</span> ${button}</p><p id="monitoring-status" role="status"></p>`;
+}
+
+function stoppedCallout(ctx, report) {
+  if (!report.runner_stopped) return "";
+  const t = ctx.t;
+  const text = report.last_run_at ? t("monitoring.stopped", { at: formatDateTime(report.last_run_at) }) : t("monitoring.stopped_never");
+  return `<p class="ds-callout ds-callout--danger" role="alert">${esc(text)}</p>`;
+}
+
+function caseFor(cases, incident) {
+  if (!cases) return undefined;
+  return cases.find((c) => c.kind === "monitoring.incident" && c.subject === `check:${incident.check}` && !c.closed) || null;
+}
+
+// What is being done about a problem: the Concierge's last note, or nobody yet. Absent
+// without the right to read cases.
+function doingText(ctx, found) {
+  if (found === undefined) return "";
+  if (found && found.last && found.last.source === "note" && found.last.note) return ctx.t("monitoring.doing.note", { note: found.last.note });
+  if (found) return ctx.t("monitoring.doing.case");
+  return ctx.t("monitoring.doing.nobody");
+}
+
+function problemRow(ctx, incident, folded, cases) {
+  const t = ctx.t;
+  const title = t("monitoring.problem.title", { thing: incident.system_name || incident.system, state: stateWord(ctx, incident.status).toLowerCase() });
+  const urgent = incident.severity === 1 ? `<span class="ds-status ds-status--danger">${esc(t("monitoring.urgent"))}</span>` : "";
+  const reason = textOf(ctx, incident.summary);
+  const doing = doingText(ctx, caseFor(cases, incident));
+  const since = t("monitoring.since", { when: when(ctx, incident.opened_at) });
+  const more = folded.length
+    ? `<span class="ds-muted">${esc(t("monitoring.problem.also", { n: folded.length }))}</span>`
+    : "";
+  return `<li><a class="mvd-mon-row" href="${PAGE}/problem/${incident.id}">${stateIcon(ctx, incident.status)}
+    <span class="mvd-mon-row__body"><span class="mvd-mon-row__title"><strong>${esc(title)}</strong>${urgent}</span>
+    ${reason ? `<span>${esc(reason)}</span>` : ""}
+    <span class="ds-muted">${esc([since, doing].filter(Boolean).join(" · "))}</span>${more}</span></a></li>`;
+}
+
+// One row per cause: problems of services on a machine that itself has a problem fold under it.
+function problemList(ctx, incidents, tree, cases) {
+  const machines = machineOf(tree);
+  const open = [...incidents].sort((a, b) => a.severity - b.severity || a.opened_at.localeCompare(b.opened_at));
+  const machineProblems = new Map(open.filter((i) => machines.get(i.system) === i.system).map((i) => [i.system, i]));
+  const folded = new Map();
+  const rows = [];
+  for (const incident of open) {
+    const machine = machines.get(incident.system);
+    const host = machine && machine !== incident.system ? machineProblems.get(machine) : undefined;
+    if (host) {
+      if (!folded.has(host.id)) folded.set(host.id, []);
+      folded.get(host.id).push(incident);
+    } else rows.push(incident);
   }
-  for (const [kind, nodes] of loose) {
-    const counts = {};
-    for (const n of nodes) for (const [s, c] of Object.entries(n.counts)) counts[s] = (counts[s] || 0) + c;
-    const worst = nodes.map((n) => n.status).sort((a, b) => ORDER.indexOf(a) - ORDER.indexOf(b))[0];
-    groups.push(group(ctx, ctx.t(`monitoring.group.${kind}`), counts, worst, nodes.map((n) => tile(ctx, n, sel))));
+  return `<ul class="mvd-mon-list">${rows.map((i) => problemRow(ctx, i, folded.get(i.id) || [], cases)).join("")}</ul>`;
+}
+
+function thingRow(ctx, thing) {
+  const t = ctx.t;
+  const where = thing.machine ? t("monitoring.on", { machine: thing.machine.name }) : "";
+  const reason = thing.state === "degraded" ? textOf(ctx, thing.checks[0].summary) : "";
+  const line = [stateWord(ctx, thing.state, thing.pushOnly), reason, where].filter(Boolean).join(" · ");
+  return `<li><a class="mvd-mon-row" href="${PAGE}/thing/${esc(thing.id)}">${stateIcon(ctx, thing.state, stateWord(ctx, thing.state, thing.pushOnly))}
+    <span class="mvd-mon-row__body"><strong>${esc(thing.name)}</strong><span class="ds-muted">${esc(line)}</span></span></a></li>`;
+}
+
+function section(ctx, key, things, collapseHealthy) {
+  const t = ctx.t;
+  if (!things.length) return "";
+  const working = things.filter((x) => x.state === "healthy");
+  const rest = things.filter((x) => x.state !== "healthy").sort(byWorst);
+  const count = working.length === things.length
+    ? t("monitoring.section.all", { n: things.length })
+    : t("monitoring.section.some", { ok: working.length, n: things.length });
+  const rows = rest.map((x) => thingRow(ctx, x)).join("");
+  const healthyRows = working.sort(byWorst).map((x) => thingRow(ctx, x)).join("");
+  const healthy = !working.length
+    ? ""
+    : collapseHealthy
+      ? `<details class="mvd-mon-more"><summary>${esc(rest.length ? t("monitoring.section.more", { n: working.length }) : t("monitoring.section.working", { n: working.length }))}</summary><ul class="mvd-mon-list">${healthyRows}</ul></details>`
+      : `<ul class="mvd-mon-list">${healthyRows}</ul>`;
+  return `<section class="mvd-mon-section" aria-labelledby="mon-${key}"><h2 id="mon-${key}" class="mvd-mon-section__head">
+    <span>${esc(t(`monitoring.section.${key}`))}</span><span class="ds-muted">${esc(count)}</span></h2>
+    ${rows ? `<ul class="mvd-mon-list">${rows}</ul>` : ""}${healthy}</section>`;
+}
+
+function recentText(ctx, e) {
+  const thing = e.system_name || e.system;
+  if (e.event === "opened") return ctx.t("monitoring.recent.opened", { thing, state: stateWord(ctx, e.status).toLowerCase() });
+  if (e.event === "recovered") return ctx.t("monitoring.recent.recovered", { thing });
+  return ctx.t("monitoring.recent.closed", { thing });
+}
+
+function recent(ctx, events) {
+  const t = ctx.t;
+  const body = events.length
+    ? `<ol class="mvd-mon-recent">${events.map((e) => `<li><span class="ds-muted">${esc(formatDateTime(e.at))}</span> ${esc(recentText(ctx, e))}</li>`).join("")}</ol>`
+    : `<p class="ds-muted">${esc(t("monitoring.recent.none"))}</p>`;
+  return `<details class="mvd-mon-more"><summary>${esc(t("monitoring.recent.title"))}</summary>${body}</details>`;
+}
+
+function tabs(ctx, view) {
+  const t = ctx.t;
+  const tab = (key, href) => `<a class="mvd-tab" href="${href}"${view === key ? ' aria-current="page"' : ""}>${esc(t(`monitoring.tab.${key}`))}</a>`;
+  return `<nav class="mvd-tabs" aria-label="${esc(t("monitoring.tabs"))}">${tab("overview", PAGE)}${tab("problems", `${PAGE}?tab=problems`)}${tab("checks", `${PAGE}?tab=checks`)}</nav>`;
+}
+
+function overview(ctx, report, page) {
+  const t = ctx.t;
+  const things = thingsOf(report.tree);
+  const head = headline(ctx, report, things);
+  const problems = report.incidents.length
+    ? `<section class="mvd-mon-section" aria-labelledby="mon-now"><h2 id="mon-now">${esc(t("monitoring.now"))}</h2>${problemList(ctx, report.incidents, report.tree, page.cases)}</section>`
+    : "";
+  const sections = SECTIONS.map((key) => section(ctx, key, things.filter((x) => x.section === key), true)).join("");
+  const muted = head.state === "healthy" ? `<p class="ds-muted">${esc(t("monitoring.head.ok_more", { checks: things.reduce((n, x) => n + x.checks.length, 0), things: things.length }))}</p>` : "";
+  return `<p class="mvd-mon-head" role="status">${stateIcon(ctx, head.state)}<span>${esc(head.text)}</span></p>${muted}
+    ${stoppedCallout(ctx, report)}${runLine(ctx, report, page.canRun)}${problems}${sections}${recent(ctx, report.timeline || [])}`;
+}
+
+// -- the problems tab ---------------------------------------------------------------------------
+
+async function problemsTab(ctx, report, page) {
+  const t = ctx.t;
+  const closed = await ctx.json("/api/monitoring/incidents?state=closed&limit=100");
+  const cutoff = Date.now() - RECENT_DAYS * 86400000;
+  const solved = closed.filter((i) => i.closed_at && new Date(i.closed_at).getTime() >= cutoff);
+  const open = report.incidents.length
+    ? problemList(ctx, report.incidents, report.tree, page.cases)
+    : `<p>${esc(closed.length ? t("monitoring.problems.none_since", { day: formatDateTime(closed[0].closed_at || closed[0].opened_at).slice(0, 10) }) : t("monitoring.problems.never"))}</p>`;
+  const solvedRows = solved.map((i) => `<li><a class="mvd-mon-row" href="${PAGE}/problem/${i.id}">${stateIcon(ctx, "healthy", t("monitoring.state.solved"))}
+    <span class="mvd-mon-row__body"><strong>${esc(i.system_name || i.system)}</strong>
+    <span class="ds-muted">${esc(endText(ctx, i))}</span></span></a></li>`).join("");
+  return `<section class="mvd-mon-section" aria-labelledby="mon-open"><h2 id="mon-open">${esc(t("monitoring.now"))}</h2>${open}</section>
+    ${solved.length ? `<section class="mvd-mon-section" aria-labelledby="mon-solved"><h2 id="mon-solved">${esc(t("monitoring.problems.solved"))}</h2><ul class="mvd-mon-list">${solvedRows}</ul></section>` : ""}`;
+}
+
+function endText(ctx, incident) {
+  const after = duration(ctx, incident.opened_at, new Date(incident.closed_at).getTime());
+  if (incident.closed_by === "monitoring") return ctx.t("monitoring.problem.solved", { at: formatDateTime(incident.closed_at), after });
+  const text = ctx.t("monitoring.problem.closed_by", { at: formatDateTime(incident.closed_at), who: incident.closed_by || "?" });
+  return incident.close_reason ? `${text} ${incident.close_reason}` : text;
+}
+
+// -- the checks tab -----------------------------------------------------------------------------
+
+function checksTab(ctx, report) {
+  const t = ctx.t;
+  const things = thingsOf(report.tree);
+  if (!things.length) return `<p>${esc(t("monitoring.empty"))}</p>`;
+  return SECTIONS.map((key) => {
+    const list = things.filter((x) => x.section === key).sort((a, b) => a.name.localeCompare(b.name));
+    if (!list.length) return "";
+    return `<section class="mvd-mon-section" aria-labelledby="mon-c-${key}"><h2 id="mon-c-${key}">${esc(t(`monitoring.section.${key}`))}</h2>
+      <ul class="mvd-mon-list">${list.map((x) => `<li class="mvd-mon-thing"><a href="${PAGE}/thing/${esc(x.id)}"><strong>${esc(x.name)}</strong></a>
+      <ul class="mvd-mon-checks">${x.checks.map((c) => `<li>${stateIcon(ctx, c.state)} <span>${esc(checkName(ctx, c))}${c.severity === 1 ? ` · ${esc(t("monitoring.urgent"))}` : ""}</span></li>`).join("")}</ul></li>`).join("")}</ul></section>`;
+  }).join("");
+}
+
+// -- a thing ------------------------------------------------------------------------------------
+
+function findThing(report, id) {
+  return thingsOf(report.tree).find((x) => x.id === id) || null;
+}
+
+function checkLine(ctx, check) {
+  const t = ctx.t;
+  const reading = !check.measured
+    ? t("monitoring.check.never")
+    : `${textOf(ctx, check.summary)} ${check.observed_at ? formatDateTime(check.observed_at) : ""}`.trim();
+  return `<li class="mvd-mon-check">${stateIcon(ctx, check.state)}<span class="mvd-mon-row__body"><strong>${esc(checkName(ctx, check))}</strong>
+    <span class="ds-muted">${esc(reading)}</span></span></li>`;
+}
+
+const dayLabel = (d) => `${d.day.slice(8, 10)}-${d.day.slice(5, 7)}-${d.day.slice(0, 4)}`;
+
+function daysBlock(ctx, history) {
+  const t = ctx.t;
+  if (!history.first_measured_at) return `<p class="ds-muted">${esc(t("monitoring.history.none"))}</p>`;
+  const since = new Date(`${history.first_measured_at}T00:00:00Z`);
+  if (Date.now() - since.getTime() < RECENT_DAYS * 86400000) {
+    return `<p class="ds-muted">${esc(t("monitoring.history.short", { day: dayLabel({ day: history.first_measured_at }) }))}</p>`;
   }
-  return `<section class="mvd-net ds-card"><h3 class="mvd-net__head">${stateBadge(ctx, net.status)}<span class="mvd-group__name">${esc(net.name)}</span>
-    <span class="ds-muted">${esc(countText(ctx, net.counts))}</span></h3>${groups.join("")}</section>`;
-}
-
-function incidentRow(ctx, incident) {
-  const where = [incident.system_name, incident.check].filter(Boolean).join(" · ");
-  return `<li class="mvd-incident">${stateIcon(ctx, incident.status)}
-    <span><strong>${esc(ctx.t("monitoring.incident.number", { id: incident.id }))}</strong> ${esc(where)}<br>
-    <span class="ds-muted">${esc(ctx.t("monitoring.incident.severity", { level: incident.severity }))} · ${esc(ctx.t("monitoring.incident.since", { when: formatDateTime(incident.opened_at) }))}</span></span></li>`;
-}
-
-function timelineText(ctx, e) {
-  if (e.event === "opened") return ctx.t("monitoring.timeline.opened", { check: e.check, state: ctx.t(`monitoring.state.${e.status}`).toLowerCase() });
-  return ctx.t(e.event === "recovered" ? "monitoring.timeline.recovered" : "monitoring.timeline.closed", { check: e.check });
-}
-
-function timeline(ctx, events) {
-  if (!events.length) return `<p class="ds-muted">${esc(ctx.t("monitoring.timeline.none"))}</p>`;
-  return `<ol class="mvd-timeline">${events.map((e) => {
-    // A closing by hand is no recovery and carries no state.
-    const icon = e.status ? stateIcon(ctx, e.status) : "";
-    return `<li><span class="ds-muted">${esc(formatDateTime(e.at))}</span><span>${icon} ${esc(timelineText(ctx, e))}</span></li>`;
-  }).join("")}</ol>`;
-}
-
-function checkRow(ctx, check) {
-  const state = stateOf(check);
-  const when = check.observed_at ? formatDateTime(check.observed_at) : "";
-  const meta = !check.measured ? ctx.t("monitoring.check.never") : check.stale ? ctx.t("monitoring.check.stale", { when }) : ctx.t("monitoring.check.observed", { when });
-  return `<li class="mvd-check">${stateIcon(ctx, state)}
-    <span class="mvd-check__body"><strong>${esc(check.id)}</strong> <span class="ds-muted">${esc(ctx.t(`monitoring.type.${check.type}`))}</span>
-    <span class="mvd-check__summary">${esc(summaryOf(ctx, check))}</span>
-    <span class="ds-muted">${esc(meta)}</span></span></li>`;
-}
-
-const dayText = (ctx, d) => {
-  const day = `${d.day.slice(8, 10)}-${d.day.slice(5, 7)}-${d.day.slice(0, 4)}`;
-  return d.status === "none" ? ctx.t("monitoring.detail.day_none", { day }) : ctx.t("monitoring.detail.day", { day, failed: d.failed, measured: d.measured });
-};
-
-// The bars are a picture; the days with a problem are also a list, for keyboard and screen reader.
-function problemDays(ctx, days) {
-  const bad = days.filter((d) => d.status === "failed" || d.status === "degraded").reverse();
-  if (!bad.length) return `<p class="ds-muted mvd-hint">${esc(ctx.t("monitoring.detail.problem_days_none"))}</p>`;
-  return `<details class="mvd-hint"><summary>${esc(ctx.t("monitoring.detail.problem_days", { n: bad.length }))}</summary>
-    <ul class="mvd-problem-days">${bad.map((d) => `<li>${stateIcon(ctx, d.status)} ${esc(dayText(ctx, d))}</li>`).join("")}</ul></details>`;
+  const bad = history.days.filter((d) => d.status === "failed");
+  const bars = history.days.map((d) => `<span class="mvd-day mvd-day--${esc(d.status)}" title="${esc(dayLabel(d))}"></span>`).join("");
+  const list = bad.length
+    ? `<details class="mvd-mon-more"><summary>${esc(t("monitoring.history.bad_days", { n: bad.length }))}</summary><ul>${[...bad].reverse().map((d) => `<li>${esc(dayLabel(d))}</li>`).join("")}</ul></details>`
+    : "";
+  return `<p>${esc(bad.length ? t("monitoring.history.days", { n: bad.length }) : t("monitoring.history.no_days"))}</p>
+    <div class="mvd-days" role="img" aria-label="${esc(t("monitoring.history.days", { n: bad.length }))}">${bars}</div>${list}`;
 }
 
 function spark(ctx, history) {
   const points = history.response;
-  if (!points.length) return `<p class="ds-muted">${esc(ctx.t("monitoring.detail.response_none"))}</p>`;
+  if (!points.length) return "";
   const step = Math.max(1, Math.floor(points.length / 96));
   const buckets = [];
   for (let i = 0; i < points.length; i += step) buckets.push(Math.max(...points.slice(i, i + step).map((p) => p.ms)));
-  const highest = Math.max(...buckets);
-  const top = highest * 1.25 || 1;
-  const slow = history.slow_ms;
+  const top = Math.max(...buckets) * 1.25 || 1;
   const w = 300;
   const h = 60;
   const y = (v) => (h - 2 - ((h - 4) * v) / top).toFixed(1);
   const line = buckets.map((v, i) => `${((w * i) / Math.max(1, buckets.length - 1)).toFixed(1)},${y(v)}`).join(" ");
-  const showSlow = slow !== null && slow <= top;
-  const label = ctx.t("monitoring.detail.response_label", { ms: Math.round(highest) });
-  return `<div class="mvd-metric__head"><span>${esc(ctx.t("monitoring.detail.response", { check: history.response_check }))}</span>
-    <strong>${esc(ctx.t("monitoring.detail.response_now", { ms: Math.round(points[points.length - 1].ms) }))}</strong></div>
-    <svg class="mvd-spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="${esc(label)}">
-    ${showSlow ? `<line class="mvd-spark__slow" x1="0" x2="${w}" y1="${y(slow)}" y2="${y(slow)}"></line>` : ""}
-    <polyline class="mvd-spark__line" points="${line}"></polyline></svg>
-    <p class="ds-muted mvd-hint">${esc(ctx.t(showSlow ? "monitoring.detail.slow_line" : "monitoring.detail.slow_far", { ms: slow }))}</p>`;
+  const label = ctx.t("monitoring.history.response", { ms: Math.round(points[points.length - 1].ms) });
+  return `<h3>${esc(ctx.t("monitoring.history.response_title"))}</h3><p class="ds-muted">${esc(label)}</p>
+    <svg class="mvd-spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="${esc(label)}"><polyline class="mvd-spark__line" points="${line}"></polyline></svg>`;
 }
 
-function detail(ctx, history, node, names) {
+function allReadings(ctx, history) {
+  if (!history.latest.length) return "";
+  const rows = history.latest.map((r) => `<li>${stateIcon(ctx, r.status)} <span>${esc(formatDateTime(r.at))} · ${esc(textOf(ctx, r.summary))}</span></li>`).join("");
+  return `<details class="mvd-mon-more"><summary>${esc(ctx.t("monitoring.history.all"))}</summary><ul class="mvd-mon-checks">${rows}</ul></details>`;
+}
+
+async function thingView(ctx, report, id) {
   const t = ctx.t;
-  const uptime = history.uptime === null ? t("monitoring.detail.no_uptime") : `${new Intl.NumberFormat(ctx.i18n.locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(history.uptime)}%`;
-  const failedDays = history.days.filter((d) => d.status === "failed").length;
-  const bars = history.days.map((d) => `<span class="mvd-day mvd-day--${esc(d.status)}" title="${esc(dayText(ctx, d))}"></span>`).join("");
-  const rows = history.latest.map((r) => `<tr><td>${esc(formatDateTime(r.at))}</td><td>${esc(r.check)}</td><td>${stateIcon(ctx, r.status)} ${esc(t(`monitoring.state.${r.status}`))}</td><td>${esc(summaryOf(ctx, r))}</td></tr>`).join("");
-  const table = rows
-    ? `<div class="mvd-scroll"><table class="mvd-latest"><caption>${esc(t("monitoring.detail.latest"))}</caption>
-      <thead><tr><th>${esc(t("monitoring.detail.col.time"))}</th><th>${esc(t("monitoring.detail.col.check"))}</th><th>${esc(t("monitoring.detail.col.status"))}</th><th>${esc(t("monitoring.detail.col.outcome"))}</th></tr></thead>
-      <tbody>${rows}</tbody></table></div>`
-    : `<p class="ds-muted">${esc(t("monitoring.detail.latest_none"))}</p>`;
-  const where = names.get(history.parent || "") || "";
-  const checks = node && node.checks.length ? `<h3>${esc(t("monitoring.detail.checks"))}</h3><ul class="mvd-checks">${node.checks.map((c) => checkRow(ctx, c)).join("")}</ul>` : "";
-  return `<div class="mvd-detail__head"><h2 id="monitoring-detail-h">${esc(history.name)}</h2>${node ? stateBadge(ctx, node.status) : ""}
-    <span class="ds-muted">${esc(checksText(ctx, history.checks.length))}${where ? ` · ${esc(where)}` : ""}</span></div>
-    <div class="mvd-metrics"><div class="mvd-metric mvd-metric--wide">
-    <div class="mvd-metric__head"><span>${esc(t("monitoring.detail.uptime"))}</span><strong>${esc(uptime)}</strong></div>
-    <div class="mvd-days" role="img" aria-label="${esc(t("monitoring.detail.days_label", { failed: failedDays }))}">${bars}</div>
-    <div class="mvd-days__axis ds-muted"><span>${esc(t("monitoring.detail.days_back"))}</span><span>${esc(t("monitoring.detail.today"))}</span></div>
-    ${problemDays(ctx, history.days)}
-    <p class="ds-muted mvd-hint">${esc(t("monitoring.detail.legend"))}</p></div>
-    <div class="mvd-metric">${spark(ctx, history)}</div></div>${table}${checks}`;
+  const thing = findThing(report, id);
+  if (!thing) return `<p class="ds-callout ds-callout--warning" role="alert">${esc(t("monitoring.unknown_thing"))}</p>`;
+  const history = await ctx.json(`/api/monitoring/systems/${encodeURIComponent(id)}/history`);
+  const open = report.incidents.find((i) => i.system === id);
+  const callout = open
+    ? `<div class="ds-callout ds-callout--danger"><div><p>${esc(textOf(ctx, open.summary))}</p><p>${esc(t("monitoring.since", { when: when(ctx, open.opened_at) }))} · <a href="${PAGE}/problem/${open.id}">${esc(t("monitoring.see_problem"))}</a></p></div></div>`
+    : "";
+  const where = thing.machine ? `<p class="ds-muted">${esc(t("monitoring.on", { machine: thing.machine.name }))}</p>` : "";
+  return `<p><a href="${PAGE}">${esc(t("monitoring.back"))}</a></p>
+    <h1>${esc(thing.name)}</h1><p>${stateBadge(ctx, thing.state, stateWord(ctx, thing.state, thing.pushOnly))}</p>${where}${callout}
+    <h2>${esc(t("monitoring.thing.checks"))}</h2><ul class="mvd-mon-list">${thing.checks.map((c) => checkLine(ctx, c)).join("")}</ul>
+    <h2>${esc(t("monitoring.history.title"))}</h2>${daysBlock(ctx, history)}${spark(ctx, history)}${allReadings(ctx, history)}`;
 }
 
-function render(ctx, report, canRun, sel) {
-  const { main, t } = ctx;
-  if (!report.configured) {
-    main.innerHTML = `<h1>${esc(t("domain.monitoring"))}</h1><p>${esc(t("monitoring.intro"))}</p>
-      <p class="ds-callout ds-callout--info">${esc(t("monitoring.not_configured"))}</p>`;
-    return;
-  }
-  const c = report.counts;
-  const kpis = [["healthy", c.healthy], ["degraded", c.degraded], ["failed", c.failed], ["unknown", c.unknown], ["open", report.incidents.length]]
-    .map(([k, n]) => `<div class="mvd-kpi${n ? ` mvd-kpi--${k}` : ""}"><span class="mvd-kpi__label">${esc(t(`monitoring.kpi.${k}`))}</span><span class="mvd-kpi__value">${n}</span></div>`).join("");
-  const bad = notOk(c);
-  const head = bad === 0 ? t("monitoring.summary.ok", { total: total(c) }) : t("monitoring.summary.problems", { bad, total: total(c) });
-  const incidents = report.incidents.length
-    ? `<ul class="mvd-incidents">${report.incidents.map((i) => incidentRow(ctx, i)).join("")}</ul>`
-    : `<p class="ds-muted">${esc(t("monitoring.incidents.none"))}</p>`;
-  main.innerHTML = `<h1>${esc(t("domain.monitoring"))}</h1>
-    <p class="mvd-monitoring__status" role="status">${stateBadge(ctx, report.status)} ${esc(head)}</p>
-    <p class="mvd-run"><span class="ds-muted">${esc(t("monitoring.updated", { when: formatDateTime(report.generated_at) }))}</span>
-    ${canRun ? `<button class="ds-btn" type="button" id="monitoring-run">${esc(t("monitoring.run"))}</button>` : ""}</p>
-    <p id="monitoring-status" role="status"></p>
-    <section class="mvd-kpis" aria-label="${esc(t("monitoring.kpi.label"))}">${kpis}</section>
-    <div class="mvd-cols"><section class="mvd-treecol" aria-labelledby="monitoring-tree-h">
-    <h2 id="monitoring-tree-h">${esc(t("monitoring.tree.title"))}</h2>${report.tree.map((n) => network(ctx, n, sel)).join("")}</section>
-    <aside class="mvd-side" aria-labelledby="monitoring-incidents-h"><h2 id="monitoring-incidents-h">${esc(t("monitoring.incidents.title"))}</h2>${incidents}
-    <div class="ds-card"><h3>${esc(t("monitoring.timeline.title"))}</h3>${timeline(ctx, report.timeline || [])}</div></aside></div>
-    <section id="monitoring-detail" class="mvd-detail ds-card" aria-labelledby="monitoring-detail-h"><h2 id="monitoring-detail-h">${esc(t("monitoring.detail.title"))}</h2>
-    <p class="ds-muted">${esc(t(sel ? "monitoring.detail.loading" : "monitoring.detail.choose"))}</p></section>`;
-  main.querySelector("#monitoring-run")?.addEventListener("click", (event) => runNow(ctx, event.currentTarget, canRun));
+// -- a problem ----------------------------------------------------------------------------------
+
+function mailText(ctx, incident) {
+  const t = ctx.t;
+  if (incident.mail === "missing") return t("monitoring.mail.missing");
+  if (incident.mail === "broken") return t("monitoring.mail.broken");
+  if (incident.held_until) return t("monitoring.mail.held", { at: formatDateTime(incident.held_until) });
+  if (incident.notified_at) return t("monitoring.mail.sent", { at: formatDateTime(incident.notified_at) });
+  return t("monitoring.mail.waiting");
 }
 
-async function showDetail(ctx, report, sel, chosen) {
-  const box = ctx.main.querySelector("#monitoring-detail");
-  if (!box || !sel) return;
-  try {
-    const history = await ctx.json(`/api/monitoring/systems/${encodeURIComponent(sel)}/history`);
-    if (!onPage() || !box.isConnected) return;
-    const names = new Map();
-    walk(report.tree, (n) => names.set(n.id, n.name));
-    box.innerHTML = detail(ctx, history, findNode(report.tree, sel), names);
-    if (chosen) box.scrollIntoView({ block: "start" });
-  } catch (error) {
-    if (error.signin) return location.reload();
-    if (!box.isConnected) return;
-    box.innerHTML = `<h2 id="monitoring-detail-h">${esc(ctx.t("monitoring.detail.title"))}</h2><p class="ds-callout ds-callout--danger" role="alert">${esc(ctx.t(error.status === 404 ? "monitoring.detail.unknown" : "error.load"))}</p>`;
-  }
+function courseText(ctx, e) {
+  return `${formatDateTime(e.at)} ${ctx.t(`monitoring.course.${e.event}`)}`;
 }
 
-async function runNow(ctx, button, canRun) {
-  const status = ctx.main.querySelector("#monitoring-status");
+async function problemView(ctx, page, id) {
+  const t = ctx.t;
+  const incident = await ctx.json(`/api/monitoring/incidents/${id}`);
+  const open = !incident.closed_at;
+  const thing = incident.system_name || incident.system;
+  const title = open
+    ? t("monitoring.problem.title", { thing, state: stateWord(ctx, incident.status).toLowerCase() })
+    : t("monitoring.problem.title_closed", { thing });
+  const urgent = incident.severity === 1 ? `<span class="ds-status ds-status--danger">${esc(t("monitoring.urgent"))}</span>` : "";
+  const urgency = `<p class="ds-muted">${esc(t(`monitoring.urgency.${incident.severity === 1 ? "urgent" : "normal"}`))}</p>`;
+  const doing = doingText(ctx, caseFor(page.cases, incident));
+  const rows = [
+    [t("monitoring.problem.what"), textOf(ctx, incident.summary)],
+    [t("monitoring.problem.since"), open ? when(ctx, incident.opened_at) : formatDateTime(incident.opened_at)],
+    [t("monitoring.problem.reported"), mailText(ctx, incident)],
+  ];
+  if (doing) rows.push([t("monitoring.problem.doing"), doing]);
+  if (!open) rows.push([t("monitoring.problem.end"), endText(ctx, incident)]);
+  const course = `<ol class="mvd-mon-recent">${incident.course.map((e) => `<li>${esc(courseText(ctx, e))}</li>`).join("")}</ol>`;
+  const caseLink = doing ? ` <a href="#/concierge">${esc(t("monitoring.open_case"))}</a>` : "";
+  const buttons = [
+    page.canRun && open ? `<button class="ds-btn" type="button" data-check="${esc(incident.check)}" id="monitoring-run-one">${esc(t("monitoring.run"))}</button>` : "",
+    page.canClose && open ? `<button class="ds-btn" type="button" id="monitoring-close-open">${esc(t("monitoring.close.open"))}</button>` : "",
+  ].join(" ");
+  const closeForm = page.canClose && open
+    ? `<form class="ds-stack" id="monitoring-close" hidden><label class="ds-field"><span class="ds-label">${esc(t("monitoring.close.why"))}</span>
+      <textarea class="ds-input" name="reason" required maxlength="500"></textarea></label>
+      <p class="ds-muted">${esc(t("monitoring.close.note"))}</p><button class="ds-btn ds-btn--primary">${esc(t("monitoring.close.do"))}</button></form>`
+    : "";
+  return `<p><a href="${PAGE}?tab=problems">${esc(t("monitoring.back"))}</a></p>
+    <h1>${esc(title)}</h1>${urgent}${urgency}
+    <dl class="mvd-mon-facts">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl>${caseLink ? `<p>${caseLink}</p>` : ""}
+    <h2>${esc(t("monitoring.problem.course"))}</h2>${course}
+    <p class="mvd-run">${buttons}</p><p id="monitoring-status" role="status"></p>${closeForm}`;
+}
+
+// -- drawing and actions ------------------------------------------------------------------------
+
+function say(ctx, text) {
+  const box = ctx.main.querySelector("#monitoring-status");
+  if (box) box.textContent = text;
+}
+
+async function runChecks(ctx, page, button, check) {
   button.disabled = true;
-  status.textContent = ctx.t("monitoring.run.busy");
+  say(ctx, ctx.t("monitoring.run.busy"));
   let message;
   try {
-    const result = await ctx.json("/api/monitoring/checks/run", { method: "POST", body: "{}" });
-    message = ctx.t("monitoring.run.done", { count: result.outcomes.length });
+    const result = await ctx.json("/api/monitoring/checks/run", { method: "POST", body: JSON.stringify(check ? { check } : {}) });
+    const broken = result.outcomes.filter((o) => o.status === "failed").length;
+    message = ctx.t("monitoring.run.done", { count: result.outcomes.length, broken });
   } catch (error) {
     if (error.signin) return location.reload();
-    message = ctx.t(error.status === 409 ? "monitoring.run.running" : "monitoring.run.failed");
+    message = ctx.t(error.status === 409 ? "monitoring.run.running" : error.status === 429 ? "monitoring.run.soon" : "monitoring.run.failed");
   }
-  if (!onPage()) return;
-  await load(ctx, canRun, false);
-  const now = ctx.main.querySelector("#monitoring-status");
-  if (now) now.textContent = message;
+  if (!onPage(page.shown)) return;
+  await draw(ctx, page, false);
+  say(ctx, message);
 }
 
-async function load(ctx, canRun, scroll) {
+function bind(ctx, page) {
+  const main = ctx.main;
+  main.querySelector("#monitoring-run")?.addEventListener("click", (e) => runChecks(ctx, page, e.currentTarget, null));
+  main.querySelector("#monitoring-run-one")?.addEventListener("click", (e) => runChecks(ctx, page, e.currentTarget, e.currentTarget.dataset.check));
+  const form = main.querySelector("#monitoring-close");
+  main.querySelector("#monitoring-close-open")?.addEventListener("click", () => {
+    form.hidden = false;
+    form.querySelector("textarea").focus();
+  });
+  form?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const reason = new FormData(form).get("reason").trim();
+    if (!reason) return;
+    try {
+      await ctx.json(`/api/monitoring/incidents/${page.route.id}/close`, { method: "POST", body: JSON.stringify({ reason }) });
+      await draw(ctx, page, false);
+      say(ctx, ctx.t("monitoring.close.done"));
+    } catch (error) {
+      if (error.signin) return location.reload();
+      say(ctx, ctx.t(error.status === 409 ? "monitoring.close.already" : "monitoring.close.failed"));
+    }
+  });
+}
+
+async function draw(ctx, page, first) {
+  const t = ctx.t;
   let report;
   try {
     report = await ctx.json("/api/monitoring/status");
   } catch (error) {
     if (error.signin) throw error;
     const key = error.status === 503 ? "monitoring.registry_invalid" : "error.load";
-    ctx.main.innerHTML = `<h1>${esc(ctx.t("domain.monitoring"))}</h1><p class="ds-callout ds-callout--danger" role="alert">${esc(ctx.t(key))}</p>`;
+    ctx.main.innerHTML = `<h1>${esc(t("domain.monitoring"))}</h1><p class="ds-callout ds-callout--danger" role="alert">${esc(t(key))}</p>`;
     return;
   }
-  if (!onPage()) return;
-  const chosen = selected();
-  const sel = chosen || (report.configured ? firstProblem(report.tree) : "");
+  if (!onPage(page.shown)) return;
   const focus = focusKey(ctx.main);
-  render(ctx, report, canRun, sel);
+  const { view } = page.route;
+  let body;
+  if (!report.configured || !report.tree.length) {
+    body = `<h1>${esc(t("domain.monitoring"))}</h1><p>${esc(t("monitoring.empty"))}</p>`;
+  } else if (view === "thing") {
+    body = await thingView(ctx, report, page.route.id);
+  } else if (view === "problem") {
+    try {
+      body = await problemView(ctx, page, page.route.id);
+    } catch (error) {
+      if (error.signin) throw error;
+      body = `<p><a href="${PAGE}">${esc(t("monitoring.back"))}</a></p><p class="ds-callout ds-callout--warning" role="alert">${esc(t(error.status === 404 ? "monitoring.unknown_problem" : "error.load"))}</p>`;
+    }
+  } else {
+    const inner = view === "problems" ? await problemsTab(ctx, report, page) : view === "checks" ? checksTab(ctx, report) : overview(ctx, report, page);
+    body = `<h1>${esc(t("domain.monitoring"))}</h1>${tabs(ctx, view)}${inner}`;
+  }
+  if (!onPage(page.shown)) return;
+  // The status sentence is announced only when it changed, not on every refresh.
+  const before = ctx.main.querySelector(".mvd-mon-head")?.textContent;
+  ctx.main.innerHTML = body;
+  const head = ctx.main.querySelector(".mvd-mon-head");
+  if (head && !first && head.textContent === before) head.removeAttribute("role");
+  bind(ctx, page);
   restoreFocus(ctx.main, focus);
-  if (report.configured) await showDetail(ctx, report, sel, scroll && Boolean(chosen));
 }
 
 // A refresh redraws the page; keep a keyboard user on the control they were on.
@@ -291,20 +539,42 @@ function restoreFocus(main, key) {
   if (key) main.querySelector(key)?.focus({ preventScroll: true });
 }
 
+async function loadCases(ctx, allowed) {
+  if (!allowed) return undefined;
+  try {
+    return (await ctx.json("/api/concierge/cases")).cases;
+  } catch (error) {
+    if (error.signin) throw error;
+    return undefined;
+  }
+}
+
 let timer = null;
 
 // ctx: { main, t, i18n, json, icons (Map name -> svg), loadIcon }
 export async function showMonitoring(ctx) {
+  const route = parseRoute();
+  if (route.redirect) {
+    location.replace(`${PAGE}/thing/${route.id}`);
+    return;
+  }
   await Promise.all(Object.values(ICON).map(ctx.loadIcon));
   const me = await ctx.json("/api/core/me");
-  const canRun = me.actions.includes(RUN);
-  await load(ctx, canRun, true);
-  // Like the Argos page: fresh every minute while the page is open and in view.
+  const page = {
+    route,
+    shown: location.hash,
+    canRun: me.actions.includes(RUN),
+    canClose: me.actions.includes(CLOSE),
+    cases: await loadCases(ctx, me.actions.includes(CASES)),
+  };
+  await draw(ctx, page, true);
+  // Fresh every minute while the page is open and in view; not while closing a problem.
   clearInterval(timer);
-  const shown = location.hash;
   timer = setInterval(() => {
-    if (location.hash !== shown) return clearInterval(timer);
+    if (location.hash !== page.shown) return clearInterval(timer);
     if (document.visibilityState !== "visible") return;
-    load(ctx, canRun, false).catch(() => {});
+    const form = ctx.main.querySelector("#monitoring-close");
+    if (form && !form.hidden) return;
+    draw(ctx, page, false).catch(() => {});
   }, REFRESH_MS);
 }
