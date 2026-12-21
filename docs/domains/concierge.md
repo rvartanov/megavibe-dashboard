@@ -66,6 +66,21 @@ A lower mode for one kind of action (for example `report` for resuming a machine
 maintainer's choice later, through the same grants. Secrets stay out: the role gets no
 security grants.
 
+## Other roles that follow the cases
+
+A new case, news on one and a cleared case (an incident that recovered, a machine that is
+back) wake whoever fills the `concierge` role. Another role can follow the cases too, for
+example the role an operations agent fills: grant it `concierge.case.watch` by name (a
+wildcard such as `concierge.*` does not count) and its holders are woken the same way, through
+their own wake setting. To read and answer the cases it also needs `concierge.case.read` and
+`concierge.case.note`; over MCP that is `concierge_cases`, `concierge_case` and
+`concierge_case_note`.
+
+```bash
+mvd operator role --data DIR --admin NAME --name one \
+  --grant concierge.case.watch --grant concierge.case.read --grant concierge.case.note
+```
+
 ## Instructions: the Concierge acts for you
 
 When a person writes to the Concierge in MVD itself, signed in with a passkey, in their own
