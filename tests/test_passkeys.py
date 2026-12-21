@@ -1083,3 +1083,95 @@ def test_a_valid_token_is_never_throttled_and_ipv6_counts_per_64() -> None:
     assert client_key(req("2001:db8:1:2::5")) == client_key(req("2001:db8:1:2:ffff::9"))
     assert client_key(req("2001:db8:1:3::5")) != client_key(req("2001:db8:1:2::5"))
     assert client_key(req("192.0.2.7")) == "192.0.2.7"
+
+
+# -- a public origin (``--public-origin``) with a parent-domain RP ID -------------------
+
+CONNECT = "https://connect.mvd.example.test"
+
+
+def test_an_origin_may_name_a_parent_domain_as_its_rp_id() -> None:
+    origins = Origins([MVD, f"{CONNECT}=mvd.example.test"])
+    found = origins.match(CONNECT)
+    assert found is not None
+    assert found.rp_id == "mvd.example.test"
+    for bad in (
+        f"{CONNECT}=other.example.test",  # not a parent of the host
+        f"{CONNECT}=test",  # one label: a public suffix
+        f"{CONNECT}=nect.mvd.example.test",  # not on a label boundary
+        f"{CONNECT}=mvd..example.test",
+    ):
+        with pytest.raises(OriginError):
+            Origins([bad])
+
+
+def test_a_public_origin_must_be_configured_and_not_the_only_one() -> None:
+    with pytest.raises(OriginError):
+        Origins([MVD], public=[CONNECT])
+    with pytest.raises(OriginError):
+        Origins([CONNECT], public=[CONNECT])
+    origins = Origins([MVD, CONNECT], public=[CONNECT])
+    assert origins.public_host("connect.mvd.example.test")
+    assert not origins.public_host("mvd.example.test")
+
+
+@pytest.fixture
+def public_core(tmp_path: Path) -> Iterator[Core]:
+    built = build_core(
+        tmp_path / "data",
+        origins=[MVD, f"{CONNECT}=mvd.example.test"],
+        consent_origin=CONNECT,
+        public_origins=[CONNECT],
+    )
+    yield built
+    built.store.close()
+
+
+def test_a_public_origin_answers_only_the_consent_page_and_mcp(public_core: Core) -> None:
+    outside = browser(public_core, CONNECT)
+    assert outside.get("/").status_code == 200
+    assert outside.get("/static/app.js").status_code == 200
+    assert outside.get("/api/ui/i18n/nl").status_code == 200
+    assert outside.get("/.well-known/oauth-authorization-server").status_code == 200
+    assert outside.get("/api/core/session/methods").json() == {
+        "passkey": True,
+        "password": False,
+        "token": False,
+        "link": False,
+    }
+    _who, token = person(public_core)
+    # Nothing to guess from the internet: no token, password, recovery or link sign-in.
+    assert sign_in_token(outside, token, CONNECT).status_code == 404
+    for path in ("password", "recover", "link", "second-step", "second-step/mail"):
+        refused = outside.post(f"{SESSION}/{path}", json={}, headers={"Origin": CONNECT})
+        assert refused.status_code == 404, path
+    for method, path in (
+        ("GET", "/api/security/folders"),
+        ("GET", "/api/monitoring/status"),
+        ("POST", "/api/core/passkeys/options"),
+        ("GET", "/oidc/authorize"),
+        ("GET", "/mcp/u/secret-in-path"),
+    ):
+        assert outside.request(method, path).status_code == 404, path
+    # The private origin keeps everything.
+    inside = browser(public_core, MVD)
+    assert inside.get("/api/core/session/methods").json()["password"] is True
+    assert sign_in_token(inside, token).status_code == 200
+    assert inside.get("/api/security/folders").status_code != 404
+
+
+def test_a_passkey_made_on_the_private_origin_signs_in_on_the_public_one(
+    public_core: Core,
+) -> None:
+    who, token = person(public_core)
+    inside = browser(public_core, MVD)
+    assert sign_in_token(inside, token).status_code == 200
+    device = Device()
+    add_passkey(inside, device)
+    outside = browser(public_core, CONNECT)
+    device.origin = CONNECT  # the browser now signs in on the public address
+    done = passkey_sign_in(outside, device)
+    assert done.status_code == 200, done.text
+    assert outside.get("/api/core/me").json()["id"] == who.id
+    # The public origin shows no menu: only the consent page lives there.
+    assert outside.get("/api/core/nav").json() == []

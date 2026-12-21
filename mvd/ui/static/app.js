@@ -132,6 +132,10 @@ async function catalogs() {
 }
 
 const i18n = createI18n({ catalogs: await catalogs() });
+// The ways to sign in at this address: a public address offers a passkey only.
+const methods = await fetch("/api/core/session/methods")
+  .then((r) => (r.ok ? r.json() : null))
+  .catch(() => null) || { passkey: true, password: true, token: true, link: true };
 const t = i18n.t;
 const main = document.getElementById("main");
 const header = document.querySelector(".ds-top");
@@ -152,7 +156,7 @@ function showSignin(problem = "") {
     <p>${esc(t("signin.intro"))}</p>
     ${message ? `<p class="ds-callout ds-callout--danger" role="alert">${esc(t(message))}</p>` : ""}
     ${passkeysSupported() ? `<button class="ds-btn ds-btn--primary mvd-passkey-signin" type="button">${esc(t("signin.passkey"))}</button>` : ""}
-    <form class="mvd-password-signin"><h2>${esc(t("signin.password_title"))}</h2>
+    ${methods.password ? `<form class="mvd-password-signin"><h2>${esc(t("signin.password_title"))}</h2>
     <label class="ds-field"><span class="ds-label">${esc(t("signin.name"))}</span>
     <input class="ds-input" name="name" autocomplete="username" autocapitalize="none" spellcheck="false" required maxlength="200"></label>
     <label class="ds-field"><span class="ds-label">${esc(t("signin.password"))}</span>
@@ -161,16 +165,16 @@ function showSignin(problem = "") {
     <details class="mvd-recover"><summary>${esc(t("signin.recover_title"))}</summary>
     <form><p>${esc(t("signin.recover_intro"))}</p><label class="ds-field"><span class="ds-label">${esc(t("signin.name"))}</span>
     <input class="ds-input" name="name" autocomplete="username" autocapitalize="none" spellcheck="false" required maxlength="200"></label>
-    <button class="ds-btn" type="submit">${esc(t("signin.recover_send"))}</button><p role="status"></p></form></details>
-    <details><summary>${esc(t("signin.or_token"))}</summary>
+    <button class="ds-btn" type="submit">${esc(t("signin.recover_send"))}</button><p role="status"></p></form></details>` : ""}
+    ${methods.token ? `<details><summary>${esc(t("signin.or_token"))}</summary>
     <form class="mvd-token-signin"><label class="ds-field"><span class="ds-label">${esc(t("signin.token"))}</span>
     <input class="ds-input" name="token" type="password" autocomplete="off" required></label>
-    <button class="ds-btn" type="submit">${esc(t("signin.submit"))}</button></form></details></section>`;
+    <button class="ds-btn" type="submit">${esc(t("signin.submit"))}</button></form></details>` : ""}</section>`;
   const failed = (error, problem) => showSignin(error.status === 429 ? "throttled" : problem);
   main.querySelector(".mvd-passkey-signin")?.addEventListener("click", () => {
     signInWithPasskey().then(start).catch((error) => failed(error, "passkey"));
   });
-  main.querySelector(".mvd-password-signin").addEventListener("submit", (event) => {
+  main.querySelector(".mvd-password-signin")?.addEventListener("submit", (event) => {
     event.preventDefault();
     const data = new FormData(event.target);
     const body = JSON.stringify({ name: data.get("name").trim(), password: data.get("password") });
@@ -178,7 +182,7 @@ function showSignin(problem = "") {
       .then((answer) => showSecondStep(answer))
       .catch((error) => failed(error, "password"));
   });
-  main.querySelector(".mvd-recover form").addEventListener("submit", (event) => {
+  main.querySelector(".mvd-recover form")?.addEventListener("submit", (event) => {
     event.preventDefault();
     const form = event.target;
     const body = JSON.stringify({ name: new FormData(form).get("name").trim() });
@@ -187,7 +191,7 @@ function showSignin(problem = "") {
       .then(() => said("signin.recover_sent"))
       .catch((error) => said(error.status === 429 ? "signin.too_many" : "error.load"));
   });
-  main.querySelector(".mvd-token-signin").addEventListener("submit", (event) => {
+  main.querySelector(".mvd-token-signin")?.addEventListener("submit", (event) => {
     event.preventDefault();
     const token = new FormData(event.target).get("token").trim();
     json("/api/core/session", { method: "POST", keepOn401: true, body: JSON.stringify({ token }) })
@@ -531,7 +535,7 @@ async function start() {
 // A one-time sign-in link carries its secret in the fragment (never sent to a server).
 async function redeemLink() {
   const secret = new URLSearchParams(location.hash.slice(1)).get("link");
-  if (!secret) return true;
+  if (!secret || !methods.link) return true;
   history.replaceState(null, "", location.pathname + location.search);
   try {
     await json("/api/core/session/link", { method: "POST", keepOn401: true, body: JSON.stringify({ secret }) });

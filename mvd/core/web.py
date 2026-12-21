@@ -666,7 +666,9 @@ def router(core: Core) -> APIRouter:
         return _me(who)
 
     @api.get("/nav")
-    def nav(who: CallerDep) -> list[dict[str, Any]]:
+    def nav(who: CallerDep, request: Request) -> list[dict[str, Any]]:
+        if core.origins.public_host(request.headers.get("host")):
+            return []  # a public origin offers no pages besides the consent page
         allowed = set(core.permissions.allowed_actions(who))
         menu = []
         for domain in core.domains:
@@ -723,6 +725,12 @@ def router(core: Core) -> APIRouter:
         refuse_if_throttled(request)
         if "origin" in request.headers:
             require_same_origin(request)
+
+    @api.get("/session/methods")
+    def session_methods(request: Request) -> dict[str, bool]:
+        """The ways to sign in at this address: a public origin offers a passkey only."""
+        everything = not core.origins.public_host(request.headers.get("host"))
+        return {"passkey": True, "password": everything, "token": everything, "link": everything}
 
     @api.post("/session")
     def start_session(body: SignIn, request: Request, response: Response) -> dict[str, Any]:

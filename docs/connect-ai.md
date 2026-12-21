@@ -56,6 +56,34 @@ On the public address the proxy opens only what a client needs:
 address, where your passkey works; the request keeps the public address as its issuer, so
 the codes and tokens are valid there and only there.
 
+## One public address, consent included
+
+To connect from anywhere, without the tailnet, the consent page has to be public too. Give
+MVD a public address under the private one and mark it public:
+
+```
+mvd serve --origin https://mvd.example.test \
+  --origin https://connect.mvd.example.test=mvd.example.test \
+  --public-origin https://connect.mvd.example.test \
+  --consent-origin https://connect.mvd.example.test
+```
+
+- `URL=DOMAIN` sets the passkey domain (RP ID) of that address to a parent domain of its
+  host, so the passkeys made on `mvd.example.test` work on `connect.mvd.example.test` too.
+  MVD refuses a domain that is not a parent of the host or has a single label.
+- A `--public-origin` answers only the consent page and MCP/OAuth, whatever the proxy passes
+  on: the page (`/`, `/static/…`, `/api/ui/i18n/…`), passkey sign-in
+  (`POST /api/core/session/passkey/options`, `POST /api/core/session/passkey`), sign-out
+  (`DELETE /api/core/session`), `GET /api/core/session/methods`, `GET /api/core/me`,
+  `GET /api/core/nav` (empty there), `GET /api/core/estate/roles`, `GET /api/core/actions`,
+  `GET /api/core/oauth/requests/{id}` and `POST …/decision`, `/mcp`, the OAuth and OpenID
+  metadata, `/oauth/*`, `POST /oidc/token`, `GET /oidc/jwks` and `/health`. Everything else
+  answers 404. The full list is `mvd/core/public.py`.
+- On a public address only a passkey signs in: no password, second step, mail recovery,
+  token or one-time link. Failed sign-ins count against MVD's own budget per client.
+- At least one address stays private: that is where passkeys are added and everything else
+  is done.
+
 ## Without OAuth
 
 A service that cannot do OAuth gets a role token or a secret MCP address, made on the Roles

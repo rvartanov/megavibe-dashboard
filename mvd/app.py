@@ -19,6 +19,7 @@ from urllib.parse import unquote
 import anyio
 import anyio.to_thread
 from fastapi import FastAPI, Request, Response
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.routing import Route
 
@@ -32,6 +33,7 @@ from mvd.core import (
     oidc,
     passkeys,
     permissions,
+    public,
     sessions,
     wake,
 )
@@ -109,6 +111,7 @@ def build_core(
     domains: Sequence[Domain] = DOMAINS,
     origins: Sequence[str] = (),
     consent_origin: str | None = None,
+    public_origins: Sequence[str] = (),
     monitoring_registry: Path | None = None,
     system_settings: system.Settings | None = None,
     oauth_fetch: oauth.Fetcher = oauth.fetch_metadata,
@@ -116,7 +119,8 @@ def build_core(
 ) -> Core:
     """Open the store and wire the core. ``origins`` are the public https origins that
     passkeys work on; none means passkeys are off and tokens still work. ``consent_origin``,
-    one of them, is where a person decides on an OAuth request that came in on another.
+    one of them, is where a person decides on an OAuth request that came in on another;
+    ``public_origins``, also among them, answer only the consent page and MCP/OAuth.
     ``monitoring_registry`` is the monitoring registry file (default: the environment);
     ``system_settings`` say where Caddy and Tailscale are (default: the environment);
     ``mail_sender`` sends MVD's own mail (default: ``MVD_MAIL_*`` in the environment, none
@@ -126,7 +130,7 @@ def build_core(
         domains = [monitoring.domain(settings) if d.name == "monitoring" else d for d in domains]
     if system_settings is not None:
         domains = [system.domain(system_settings) if d.name == "system" else d for d in domains]
-    allowed = Origins(origins, consent_origin)
+    allowed = Origins(origins, consent_origin, public_origins)
     if mail_sender == "environment":
         mail_settings = mail.MailSettings.from_environment()
         mail_sender = mail.smtp_sender(mail_settings) if mail_settings else None
@@ -374,6 +378,18 @@ def create_app(core: Core) -> FastAPI:
                 )
         with serving(context):
             return await call_next(request)
+
+    @app.middleware("http")
+    async def public_origin(
+        request: Request, call_next: Callable[[Request], Awaitable[Response]]
+    ) -> Response:
+        # A public origin answers only the consent page and MCP/OAuth (``mvd.core.public``),
+        # whatever the proxy in front of it passes on.
+        if core.origins.public_host(request.headers.get("host")) and not public.allowed(
+            request.method, request.url.path
+        ):
+            return JSONResponse({"detail": "Not Found"}, status_code=404)
+        return await call_next(request)
 
     @app.middleware("http")
     async def security_headers(
