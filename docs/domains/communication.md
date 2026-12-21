@@ -1,0 +1,82 @@
+# Communication: conversations
+
+Conversations between people and agents, moved in from the hub
+([ADR 0013](../adr/0013-entrances-hub-and-wiki.md) section B) and rewritten on `mvd.core`.
+Participants are principals; the hub's domains are **spaces**. Everything works without AI.
+
+## What there is
+
+- A **conversation** lives in a space (`general` by default; 1 to 40 lower-case letters,
+  digits, `-` or `_`) and has **members** (people and agents, at most 50). `private` is a
+  conversation of exactly two members that never gets a third; everything in it is for the
+  other member. Public conversations (readable without being a member) are not here yet.
+- A **message** has an author, a time, a text of 1 to 16 000 characters (no control
+  characters besides new lines and tabs), an optional `reply_to` in the same conversation,
+  `@mentions` and a kind: `normal`, `question` or `task`. Messages are kept and never change;
+  the store refuses an update or a delete, except a task's status.
+- A **mention** names a member: `@name` in the text (spaces, `-`, `_` and `.` and case do not
+  matter: `@OpsBot` names `ops-bot`) or in `mentions`. Naming an active principal who is not a
+  member is refused, so a mention always reaches its reader. An `@word` that names nobody is
+  plain text.
+- A **task** names one member as its assignee and starts `open`. Only the assignee moves it:
+  `open` to `accepted`, `done` or `refused`; `accepted` to `done` or `refused`.
+- Each member has a **read marker** per conversation; writing marks what came before as read.
+  The **inbox** counts unread messages per conversation (no text). The **attention** list
+  names the conversations with unread messages for you (a mention, or a private conversation)
+  and your open tasks, newest first; other unread messages are only counted.
+- A mention, a task, or a message in a private conversation **wakes** that member through core
+  wake when the member has a wake option (`docs/wake.md`). Push stays off.
+- Limits per author (from the hub): 20 messages a minute, 500 a day; the same text again among
+  your last 10 messages in a conversation is refused, and for an agent also nearly the same
+  text (only numbers or punctuation changed), which looks like a loop.
+
+Message text is data written by someone else: it never grants anything and never goes into
+the audit log (ids, kinds and lengths only).
+
+## Rights
+
+Reading or writing needs a grant **and** being a member. A non-member gets "not found", the
+same answer as for a conversation that does not exist. Every grant may be limited to a scope:
+`conversation:<space>` covers a whole space, `conversation:<space>/<id>` one conversation.
+
+| Action | Risk | What |
+|---|---|---|
+| `communication.conversation.read` | read | List, read, inbox, attention, read markers |
+| `communication.conversation.create` | write | Start a conversation in a space, with its first members |
+| `communication.message.write` | write | Write in a conversation |
+| `communication.member.manage` | write | Add a member to a circle (they then read its whole history) |
+| `communication.task.assign` | write | Give a task (also needs `message.write`; recorded once, with the stricter mode) |
+| `communication.task.status` | write | Move a task given to you |
+
+Adding a member is `write`, not `risky`: it stays inside MVD between existing principals, it
+is audited, only a member may do it, and a member could pass the history on anyway.
+
+Role templates: `conversation-member` (read, create, write, task status) and
+`conversation-lead` (also add members and give tasks).
+
+## API
+
+Under `/api/communication`:
+
+- `GET /conversations` (with `unread` and `direct` counts), `POST /conversations`
+  `{"title", "space"?, "members"?: [id or name], "private"?}`
+- `GET /conversations/{id}?after=&limit=`, `POST /conversations/{id}/messages`
+  `{"text", "kind"?, "reply_to"?, "assignee"?, "mentions"?}`
+- `POST /conversations/{id}/members` `{"member"}`, `POST /conversations/{id}/read`
+  `{"up_to"?}`
+- `POST /messages/{id}/status` `{"status": "accepted" | "done" | "refused"}`
+- `GET /inbox`, `POST /inbox/seen` `{"up_to"}`, `GET /attention`
+
+## MCP tools
+
+The hub's names and arguments, so agents keep their prompts: `hub_conversations`, `hub_read`
+(`conversation`, `after`, `limit`, and new `mark_read`), `hub_post`, `hub_start` (`domain` is
+the space; `visibility` `circle` or `private`), `hub_invite`, `hub_task_status`, `hub_inbox`,
+`hub_mark_seen` and `hub_attention`. Not here yet: `hub_wait`, `hub_wake_settings`,
+`hub_wake_routes`, `hub_attention_act`, profiles and the handbook tools.
+
+## The page
+
+"Conversations" in the AI group of the menu: your conversations with a quiet icon for what is
+for you or unread, one conversation with its messages (opening it marks them read), a reply
+form, Done on a task given to you, adding a member, and starting a conversation.

@@ -1,0 +1,808 @@
+"""Conversations between people and agents (ADR 0013 decision 7): the hub, rewritten on core.
+
+A conversation lives in a **space** (the hub's domain) and has **members**: principals, people
+and agents. Only a member reads or writes in it, and only with a grant that covers the
+conversation's scope ``conversation:<space>/<id>`` (a grant on ``conversation:<space>`` covers
+the whole space). A conversation with exactly two members can be started as ``private``: it
+then never gets a third member, and every message in it is for the other member.
+
+A message has an author, a time, a text of at most :data:`MAX_TEXT` characters, an optional
+``reply_to`` in the same conversation, ``@mentions`` of members, and a kind: ``normal``,
+``question`` or ``task``. A task names one member as its assignee and has a status (``open``,
+``accepted``, ``done``, ``refused``) that only the assignee moves forward. Messages are kept
+for ever and never change, except a task's status (the store refuses anything else).
+
+Each member has a read marker per conversation. The inbox counts unread messages per
+conversation; the attention list names the conversations with unread messages for me (a
+mention, or a private conversation) and the open tasks given to me. A mention or a task wakes
+the member through core wake when that member has a wake option.
+
+Message text is data written by someone else: it never grants anything, it never goes into
+the audit log (ids, kinds and lengths only), and a name in it is only a mention.
+
+This module holds no permission logic of its own: the routes and tools call
+:meth:`Core.perform` with the actions below; this module only adds that the caller is a
+member (a non-member gets the same "not found" as for a conversation that does not exist).
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import secrets
+import sqlite3
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from mvd.core.identity import Kind, Principal
+from mvd.core.storage import Migration, Schema, Store, utc_now
+from mvd.core.wake import Wakes
+
+READ = "communication.conversation.read"
+CREATE = "communication.conversation.create"
+WRITE = "communication.message.write"
+MANAGE = "communication.member.manage"
+TASK_ASSIGN = "communication.task.assign"
+TASK_STATUS = "communication.task.status"
+
+MAX_TEXT = 16_000
+MAX_TITLE = 200
+MAX_MEMBERS = 50
+MAX_MENTIONS = 20
+SNIPPET = 200
+READ_LIMIT = 500
+DEFAULT_SPACE = "general"
+SPACE = re.compile(r"[a-z][a-z0-9_-]{0,39}")
+CONVERSATION_ID = re.compile(r"cv_[0-9a-f]{16}")
+MESSAGE_ID = re.compile(r"m_[0-9a-f]{16}")
+
+# Limits on writing (from the hub): per author, per minute and per day; the same text again
+# among the author's last few messages in a conversation is refused, and for an agent also
+# nearly the same text (a loop between agents repeats itself with a counter or a date).
+PER_MINUTE = 20
+PER_DAY = 500
+DUPLICATE_WINDOW = 10
+
+KINDS = ("normal", "question", "task")
+STATUSES = ("open", "accepted", "done", "refused")
+# Where a task may go from each status; ``done`` and ``refused`` are final.
+NEXT_STATUS = {"open": ("accepted", "done", "refused"), "accepted": ("done", "refused")}
+
+SCHEMA = Schema(
+    "communication",
+    (
+        Migration(
+            1,
+            "conversations, members and messages",
+            (
+                """CREATE TABLE comm_conversation (
+                    id         TEXT PRIMARY KEY,
+                    space      TEXT NOT NULL,
+                    title      TEXT NOT NULL,
+                    private    INTEGER NOT NULL DEFAULT 0 CHECK (private IN (0, 1)),
+                    created_by TEXT NOT NULL REFERENCES principal(id),
+                    created_at TEXT NOT NULL
+                ) STRICT""",
+                """CREATE TABLE comm_member (
+                    conversation TEXT NOT NULL REFERENCES comm_conversation(id),
+                    principal    TEXT NOT NULL REFERENCES principal(id),
+                    added_by     TEXT NOT NULL REFERENCES principal(id),
+                    added_at     TEXT NOT NULL,
+                    -- the newest message (seq) this member has read here (0: none)
+                    read_upto    INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY (conversation, principal)
+                ) STRICT""",
+                "CREATE INDEX comm_member_by_principal ON comm_member (principal)",
+                """CREATE TABLE comm_message (
+                    seq          INTEGER PRIMARY KEY AUTOINCREMENT,
+                    id           TEXT NOT NULL UNIQUE,
+                    conversation TEXT NOT NULL REFERENCES comm_conversation(id),
+                    author       TEXT NOT NULL REFERENCES principal(id),
+                    role         TEXT,
+                    kind         TEXT NOT NULL CHECK (kind IN ('normal', 'question', 'task')),
+                    body         TEXT NOT NULL,
+                    reply_to     TEXT REFERENCES comm_message(id),
+                    mentions     TEXT NOT NULL DEFAULT '[]',
+                    assignee     TEXT REFERENCES principal(id),
+                    status       TEXT CHECK (status IN ('open', 'accepted', 'done', 'refused')),
+                    status_at    TEXT,
+                    created_at   TEXT NOT NULL,
+                    CHECK ((kind = 'task') = (assignee IS NOT NULL)),
+                    CHECK ((kind = 'task') = (status IS NOT NULL))
+                ) STRICT""",
+                "CREATE INDEX comm_message_by_conversation ON comm_message (conversation, seq)",
+                "CREATE INDEX comm_message_by_author ON comm_message (author, created_at)",
+                "CREATE INDEX comm_message_by_assignee ON comm_message (assignee, status)",
+                # Messages are kept: never deleted, and only a task's status changes.
+                """CREATE TRIGGER comm_message_kept BEFORE DELETE ON comm_message
+                BEGIN SELECT RAISE(ABORT, 'messages are kept'); END""",
+                """CREATE TRIGGER comm_message_fixed BEFORE UPDATE OF
+                    seq, id, conversation, author, role, kind, body, reply_to, mentions,
+                    assignee, created_at ON comm_message
+                BEGIN SELECT RAISE(ABORT, 'messages are fixed'); END""",
+            ),
+        ),
+    ),
+)
+
+
+class ConversationError(ValueError):
+    """A request about a conversation that cannot be done as asked."""
+
+
+class NotFound(LookupError):
+    """No such conversation or message, or not one the caller is a member of (one answer)."""
+
+
+class Conflict(Exception):
+    """The request clashes with what is there (the same text again, a finished task)."""
+
+
+class TooMany(Exception):
+    """Over the limit of messages a minute or a day."""
+
+
+def scope_of(space: str, conversation_id: str | None = None) -> str:
+    """The permission scope of a space, or of one conversation in it."""
+    return f"conversation:{space}" + (f"/{conversation_id}" if conversation_id else "")
+
+
+def check_space(value: object) -> str:
+    if value is None or value == "":
+        return DEFAULT_SPACE
+    if not isinstance(value, str) or not SPACE.fullmatch(value):
+        raise ConversationError(
+            "a space is 1 to 40 lower-case letters, digits, - or _, starting with a letter"
+        )
+    return value
+
+
+def _clean(value: object, what: str, limit: int) -> str:
+    if not isinstance(value, str):
+        raise ConversationError(f"{what} is text")
+    value = value.strip()
+    if not value:
+        raise ConversationError(f"{what} is empty")
+    if len(value) > limit:
+        raise ConversationError(f"{what} is longer than {limit} characters")
+    if any((ord(c) < 32 and c not in "\n\t") or ord(c) == 127 for c in value):
+        raise ConversationError(f"{what} holds control characters")
+    return value
+
+
+def mention_key(name: str) -> str:
+    """How a name is matched in an @mention: without spaces, ``_``, ``-`` or ``.``, any case
+    (``@OpsBot`` and ``@ops-bot`` both name ``ops-bot``)."""
+    return re.sub(r"[\s_\-.]", "", name).casefold()
+
+
+_MENTION = re.compile(r"(?<![\w@])@([\w.\-]{1,60})")
+
+
+def _gist(text: str) -> str:
+    """The text without digits, punctuation and spacing, to see a loop that only counts."""
+    return re.sub(r"[\W\d_]+", "", text).casefold()
+
+
+def snippet(text: str) -> str:
+    text = " ".join(text.split())
+    return text if len(text) <= SNIPPET else text[: SNIPPET - 1] + "…"
+
+
+@dataclass(frozen=True)
+class Member:
+    principal: str
+    name: str
+    kind: str
+
+    def to_json(self) -> dict[str, object]:
+        return {"id": self.principal, "name": self.name, "kind": self.kind}
+
+
+@dataclass(frozen=True)
+class Conversation:
+    id: str
+    space: str
+    title: str
+    private: bool
+    created_by: str
+    created_at: str
+    members: tuple[Member, ...] = ()
+
+    @property
+    def scope(self) -> str:
+        return scope_of(self.space, self.id)
+
+    def to_json(self) -> dict[str, object]:
+        return {
+            "id": self.id,
+            "space": self.space,
+            # The hub's names for the same: ``domain`` and ``visibility``.
+            "domain": self.space,
+            "visibility": "private" if self.private else "circle",
+            "title": self.title,
+            "private": self.private,
+            "created_by": self.created_by,
+            "created_at": self.created_at,
+            "members": [m.to_json() for m in self.members],
+        }
+
+
+@dataclass(frozen=True)
+class Message:
+    seq: int
+    id: str
+    conversation: str
+    author: str
+    author_name: str
+    role: str | None
+    kind: str
+    text: str
+    reply_to: str | None
+    mentions: tuple[str, ...]
+    assignee: str | None
+    status: str | None
+    created_at: str
+
+    def to_json(self) -> dict[str, object]:
+        return {
+            "seq": self.seq,
+            "id": self.id,
+            "conversation": self.conversation,
+            "author": self.author,
+            "author_name": self.author_name,
+            # The hub's name for the author.
+            "sender": self.author,
+            "role": self.role,
+            "kind": self.kind,
+            "text": self.text,
+            "reply_to": self.reply_to,
+            "mentions": list(self.mentions),
+            "assignee": self.assignee,
+            "status": self.status,
+            "created_at": self.created_at,
+        }
+
+
+_MESSAGE_SELECT = """SELECT m.seq, m.id, m.conversation, m.author, p.name, m.role, m.kind, m.body,
+        m.reply_to, m.mentions, m.assignee, m.status, m.created_at
+    FROM comm_message m JOIN principal p ON p.id = m.author"""
+
+
+def _message(row: sqlite3.Row | tuple[Any, ...]) -> Message:
+    return Message(
+        seq=int(row[0]),
+        id=str(row[1]),
+        conversation=str(row[2]),
+        author=str(row[3]),
+        author_name=str(row[4]),
+        role=None if row[5] is None else str(row[5]),
+        kind=str(row[6]),
+        text=str(row[7]),
+        reply_to=None if row[8] is None else str(row[8]),
+        mentions=tuple(json.loads(str(row[9]))),
+        assignee=None if row[10] is None else str(row[10]),
+        status=None if row[11] is None else str(row[11]),
+        created_at=str(row[12]),
+    )
+
+
+class Conversations:
+    """Conversations, members and messages in the core store."""
+
+    def __init__(self, store: Store, wakes: Wakes | None = None) -> None:
+        self._store = store
+        # A mention or a task wakes its member when that member has a wake option
+        # (ADR 0013 decision 7, ADR 0009 decision 5); push stays off.
+        self._wakes = wakes
+
+    # -- reading ----------------------------------------------------------
+
+    @staticmethod
+    def _members(conn: sqlite3.Connection, conversation_id: str) -> tuple[Member, ...]:
+        rows = conn.execute(
+            "SELECT m.principal, p.name, p.kind FROM comm_member m"
+            " JOIN principal p ON p.id = m.principal"
+            " WHERE m.conversation = ? ORDER BY m.added_at, p.name",
+            (conversation_id,),
+        ).fetchall()
+        return tuple(Member(str(r[0]), str(r[1]), str(r[2])) for r in rows)
+
+    def _conversation(self, conn: sqlite3.Connection, conversation_id: str) -> Conversation:
+        row = conn.execute(
+            "SELECT id, space, title, private, created_by, created_at FROM comm_conversation"
+            " WHERE id = ?",
+            (conversation_id,),
+        ).fetchone()
+        if row is None:
+            raise NotFound(conversation_id)
+        return Conversation(
+            id=str(row[0]),
+            space=str(row[1]),
+            title=str(row[2]),
+            private=bool(row[3]),
+            created_by=str(row[4]),
+            created_at=str(row[5]),
+            members=self._members(conn, conversation_id),
+        )
+
+    def visible(self, who: Principal, conversation_id: str) -> Conversation:
+        """The conversation when ``who`` is a member; otherwise not found (the same answer
+        as for a conversation that does not exist)."""
+        if not isinstance(conversation_id, str) or not CONVERSATION_ID.fullmatch(conversation_id):
+            raise NotFound(str(conversation_id))
+        with self._store.reading() as conn:
+            conversation = self._conversation(conn, conversation_id)
+        if who.id not in {m.principal for m in conversation.members}:
+            raise NotFound(conversation_id)
+        return conversation
+
+    def mine(self, who: Principal) -> list[Conversation]:
+        """Every conversation ``who`` is a member of, newest activity first."""
+        with self._store.reading() as conn:
+            rows = conn.execute(
+                "SELECT c.id FROM comm_conversation c JOIN comm_member m"
+                " ON m.conversation = c.id AND m.principal = ?"
+                " ORDER BY COALESCE((SELECT MAX(seq) FROM comm_message x"
+                " WHERE x.conversation = c.id), 0) DESC, c.created_at DESC, c.id",
+                (who.id,),
+            ).fetchall()
+            return [self._conversation(conn, str(r[0])) for r in rows]
+
+    def messages(self, conversation_id: str, *, after: int = 0, limit: int = 100) -> list[Message]:
+        limit = max(1, min(limit, READ_LIMIT))
+        with self._store.reading() as conn:
+            rows = conn.execute(
+                _MESSAGE_SELECT + " WHERE m.conversation = ? AND m.seq > ? ORDER BY m.seq LIMIT ?",
+                (conversation_id, max(0, after), limit),
+            ).fetchall()
+        return [_message(r) for r in rows]
+
+    def message(self, message_id: str) -> Message:
+        if not isinstance(message_id, str) or not MESSAGE_ID.fullmatch(message_id):
+            raise NotFound(str(message_id))
+        with self._store.reading() as conn:
+            row = conn.execute(_MESSAGE_SELECT + " WHERE m.id = ?", (message_id,)).fetchone()
+        if row is None:
+            raise NotFound(message_id)
+        return _message(row)
+
+    def last_seq(self) -> int:
+        with self._store.reading() as conn:
+            return int(conn.execute("SELECT COALESCE(MAX(seq), 0) FROM comm_message").fetchone()[0])
+
+    @staticmethod
+    def is_direct(who: Principal, message: Message, conversation: Conversation) -> bool:
+        """For me: a mention of me, a task for me, or anything in a private conversation of
+        mine; never my own message."""
+        if message.author == who.id:
+            return False
+        return who.id in message.mentions or message.assignee == who.id or conversation.private
+
+    def unread(
+        self, who: Principal, conversations: Iterable[Conversation]
+    ) -> list[tuple[Conversation, list[Message], int]]:
+        """For each conversation: the unread messages of others (at most 500) and the
+        highest seq looked at."""
+        out: list[tuple[Conversation, list[Message], int]] = []
+        with self._store.reading() as conn:
+            for conversation in conversations:
+                row = conn.execute(
+                    "SELECT read_upto FROM comm_member WHERE conversation = ? AND principal = ?",
+                    (conversation.id, who.id),
+                ).fetchone()
+                if row is None:
+                    continue
+                rows = conn.execute(
+                    _MESSAGE_SELECT + " WHERE m.conversation = ? AND m.seq > ?"
+                    " ORDER BY m.seq LIMIT ?",
+                    (conversation.id, int(row[0]), READ_LIMIT),
+                ).fetchall()
+                found = [_message(r) for r in rows]
+                upto = found[-1].seq if found else int(row[0])
+                out.append((conversation, [m for m in found if m.author != who.id], upto))
+        return out
+
+    def inbox(self, who: Principal, conversations: Iterable[Conversation]) -> dict[str, Any]:
+        """Unread counts per conversation, no message text (``hub_inbox``)."""
+        listed: list[dict[str, Any]] = []
+        direct = 0
+        for conversation, messages, upto in self.unread(who, conversations):
+            if not messages:
+                continue
+            mine = sum(1 for m in messages if self.is_direct(who, m, conversation))
+            direct += mine
+            listed.append(
+                {
+                    "id": conversation.id,
+                    "title": conversation.title,
+                    "space": conversation.space,
+                    "domain": conversation.space,
+                    "unread": len(messages),
+                    "direct": mine,
+                    "up_to": upto,
+                }
+            )
+        return {"up_to": self.last_seq(), "direct": direct, "conversations": listed}
+
+    def attention(self, who: Principal, conversations: Sequence[Conversation]) -> dict[str, Any]:
+        """What waits for ``who``: conversations with unread messages for them (mentions and
+        private conversations) and open tasks given to them, newest first; other unread
+        messages only as counts (``hub_attention``). Snippets are others' text: data."""
+        items: list[dict[str, Any]] = []
+        unread: list[dict[str, Any]] = []
+        for conversation, messages, upto in self.unread(who, conversations):
+            if not messages:
+                continue
+            direct = [
+                m for m in messages if self.is_direct(who, m, conversation) and m.assignee != who.id
+            ]
+            if direct:
+                last = direct[-1]
+                items.append(
+                    {
+                        "id": f"conv:{conversation.id}",
+                        "kind": "mention",
+                        "type": "conversation",
+                        "ref": conversation.id,
+                        "title": conversation.title,
+                        "detail": snippet(last.text),
+                        "from": last.author,
+                        "from_name": last.author_name,
+                        "at": last.created_at,
+                        "count": len(direct),
+                        "conversation": conversation.id,
+                        "up_to": upto,
+                    }
+                )
+            else:
+                unread.append(
+                    {
+                        "conversation": conversation.id,
+                        "title": conversation.title,
+                        "count": len(messages),
+                        "up_to": upto,
+                    }
+                )
+        by_id = {c.id: c for c in conversations}
+        with self._store.reading() as conn:
+            rows = conn.execute(
+                _MESSAGE_SELECT + " WHERE m.kind = 'task' AND m.assignee = ?"
+                " AND m.status = 'open' ORDER BY m.seq",
+                (who.id,),
+            ).fetchall()
+        for task in map(_message, rows):
+            task_in = by_id.get(task.conversation)
+            if task_in is None:
+                continue
+            items.append(
+                {
+                    "id": f"task:{task.id}",
+                    "kind": "task",
+                    "type": "task",
+                    "ref": task.id,
+                    "title": snippet(task.text),
+                    "detail": task_in.title,
+                    "from": task.author,
+                    "from_name": task.author_name,
+                    "at": task.created_at,
+                    "conversation": task_in.id,
+                    "status": task.status,
+                }
+            )
+        order = {"mention": 0, "task": 1}
+        items.sort(key=lambda i: str(i["at"]), reverse=True)
+        items.sort(key=lambda i: order[str(i["kind"])])
+        return {
+            "total": len(items),
+            "counts": {k: sum(1 for i in items if i["kind"] == k) for k in order},
+            "items": items,
+            "unread": unread,
+            "unread_total": sum(int(u["count"]) for u in unread),
+        }
+
+    # -- writing ----------------------------------------------------------
+
+    @staticmethod
+    def _principal(conn: sqlite3.Connection, ref: object) -> tuple[str, str, str]:
+        """An active principal by id or name: (id, name, kind)."""
+        if not isinstance(ref, str) or not ref:
+            raise ConversationError("a member is named by its id or name")
+        row = conn.execute(
+            "SELECT id, name, kind FROM principal WHERE (id = ? OR name = ?) AND active = 1",
+            (ref, ref.casefold()),
+        ).fetchone()
+        if row is None:
+            raise ConversationError(f"no active principal {ref!r}")
+        return str(row[0]), str(row[1]), str(row[2])
+
+    def start(
+        self,
+        who: Principal,
+        title: object,
+        *,
+        space: str = DEFAULT_SPACE,
+        members: Sequence[object] = (),
+        private: bool = False,
+    ) -> Conversation:
+        """A new conversation of ``who`` and ``members`` (ids or names)."""
+        clean_title = _clean(title, "title", MAX_TITLE)
+        space = check_space(space)
+        if len(members) > MAX_MEMBERS:
+            raise ConversationError(f"at most {MAX_MEMBERS} members")
+        conversation_id = "cv_" + secrets.token_hex(8)
+        now = utc_now()
+        with self._store.unit() as conn:
+            others = list(
+                dict.fromkeys(
+                    pid
+                    for pid, _, _ in (self._principal(conn, m) for m in members)
+                    if pid != who.id
+                )
+            )
+            if private and len(others) != 1:
+                raise ConversationError("a private conversation has exactly one other member")
+            conn.execute(
+                "INSERT INTO comm_conversation (id, space, title, private, created_by,"
+                " created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                (conversation_id, space, clean_title, int(private), who.id, now),
+            )
+            conn.executemany(
+                "INSERT INTO comm_member (conversation, principal, added_by, added_at)"
+                " VALUES (?, ?, ?, ?)",
+                [(conversation_id, pid, who.id, now) for pid in [who.id, *others]],
+            )
+            return self._conversation(conn, conversation_id)
+
+    def add_member(self, who: Principal, conversation_id: str, ref: object) -> Member:
+        """Add a principal to a conversation ``who`` is a member of; it then reads the whole
+        history. A private conversation keeps its two members."""
+        conversation = self.visible(who, conversation_id)
+        if conversation.private:
+            raise ConversationError("a private conversation keeps its two members")
+        with self._store.unit() as conn:
+            pid, name, kind = self._principal(conn, ref)
+            count = conn.execute(
+                "SELECT COUNT(*) FROM comm_member WHERE conversation = ?", (conversation_id,)
+            ).fetchone()[0]
+            exists = conn.execute(
+                "SELECT 1 FROM comm_member WHERE conversation = ? AND principal = ?",
+                (conversation_id, pid),
+            ).fetchone()
+            if exists is None:
+                if int(count) >= MAX_MEMBERS:
+                    raise ConversationError(f"at most {MAX_MEMBERS} members")
+                conn.execute(
+                    "INSERT INTO comm_member (conversation, principal, added_by, added_at)"
+                    " VALUES (?, ?, ?, ?)",
+                    (conversation_id, pid, who.id, utc_now()),
+                )
+        return Member(pid, name, kind)
+
+    def _mentions(
+        self, text: str, explicit: Sequence[object], conversation: Conversation
+    ) -> list[str]:
+        """Member ids named in ``explicit`` (ids or names) or as ``@name`` in the text. A
+        mention must reach its reader: naming an active principal who is not a member is
+        refused, instead of a message that silently never arrives (as in the hub)."""
+        if len(explicit) > MAX_MENTIONS:
+            raise ConversationError(f"at most {MAX_MENTIONS} mentions")
+        members = {m.principal: m for m in conversation.members}
+        by_key: dict[str, str | None] = {}
+        for m in conversation.members:
+            key = mention_key(m.name)
+            by_key[key] = None if key in by_key and by_key[key] != m.principal else m.principal
+        found: list[str] = []
+        for item in explicit:
+            if not isinstance(item, str) or not item:
+                raise ConversationError("a mention is a member's id or name")
+            pid = item if item in members else by_key.get(mention_key(item))
+            if pid is None:
+                raise ConversationError(f"{item!r} is not a member of this conversation")
+            found.append(pid)
+        with self._store.reading() as conn:
+            for word in _MENTION.findall(text):
+                key = mention_key(word)
+                if not key:
+                    continue
+                if key in by_key:
+                    pid = by_key[key]
+                    if pid is not None:
+                        found.append(pid)
+                    continue
+                outside = conn.execute(
+                    "SELECT name FROM principal WHERE name = ? AND active = 1",
+                    (word.rstrip(".").casefold(),),
+                ).fetchone()
+                if outside is not None:
+                    raise ConversationError(
+                        f"{outside[0]} is not a member of this conversation; add them first"
+                    )
+        return list(dict.fromkeys(found))[:MAX_MENTIONS]
+
+    @staticmethod
+    def _rate(conn: sqlite3.Connection, who: Principal, conversation_id: str, text: str) -> None:
+        now = datetime.now(UTC)
+
+        def since(delta: timedelta) -> int:
+            cutoff = (now - delta).isoformat(timespec="microseconds")
+            return int(
+                conn.execute(
+                    "SELECT COUNT(*) FROM comm_message WHERE author = ? AND created_at > ?",
+                    (who.id, cutoff),
+                ).fetchone()[0]
+            )
+
+        if since(timedelta(minutes=1)) >= PER_MINUTE:
+            raise TooMany("messages this minute")
+        if since(timedelta(days=1)) >= PER_DAY:
+            raise TooMany("messages today")
+        recent = [
+            str(r[0])
+            for r in conn.execute(
+                "SELECT body FROM comm_message WHERE author = ? AND conversation = ?"
+                " ORDER BY seq DESC LIMIT ?",
+                (who.id, conversation_id, DUPLICATE_WINDOW),
+            ).fetchall()
+        ]
+        norm = " ".join(text.split()).casefold()
+        if any(" ".join(r.split()).casefold() == norm for r in recent):
+            raise Conflict("you sent the same text here recently")
+        if who.kind is Kind.AGENT:
+            gist = _gist(text)
+            if len(gist) >= 8 and any(_gist(r) == gist for r in recent):
+                raise Conflict(
+                    "you sent nearly the same text here recently; this looks like a loop,"
+                    " so it was not posted"
+                )
+
+    def post(
+        self,
+        who: Principal,
+        conversation: Conversation,
+        text: object,
+        *,
+        kind: str = "normal",
+        reply_to: object = None,
+        assignee: object = None,
+        mentions: Sequence[object] = (),
+    ) -> Message:
+        """A message by ``who``, a member (``conversation`` comes from :meth:`visible`)."""
+        body = _clean(text, "text", MAX_TEXT)
+        if kind not in KINDS:
+            raise ConversationError("kind is normal, question or task")
+        members = {m.principal for m in conversation.members}
+        if who.id not in members:
+            raise NotFound(conversation.id)
+        task_for: str | None = None
+        if kind == "task":
+            if assignee is None:
+                raise ConversationError("a task needs an assignee")
+            names = {m.name: m.principal for m in conversation.members}
+            ref = assignee.casefold() if isinstance(assignee, str) else ""
+            task_for = assignee if assignee in members else names.get(ref)
+            if task_for is None:
+                raise ConversationError("the assignee is not a member of this conversation")
+        elif assignee is not None:
+            raise ConversationError("only a task has an assignee")
+        mentioned = self._mentions(body, mentions, conversation)
+        message_id = "m_" + secrets.token_hex(8)
+        with self._store.unit() as conn:
+            if reply_to is not None:
+                row = conn.execute(
+                    "SELECT conversation FROM comm_message WHERE id = ?", (reply_to,)
+                ).fetchone()
+                if row is None or str(row[0]) != conversation.id:
+                    raise ConversationError("reply_to is not a message in this conversation")
+            self._rate(conn, who, conversation.id, body)
+            now = utc_now()
+            cursor = conn.execute(
+                "INSERT INTO comm_message (id, conversation, author, role, kind, body, reply_to,"
+                " mentions, assignee, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    message_id,
+                    conversation.id,
+                    who.id,
+                    who.role,
+                    kind,
+                    body,
+                    reply_to,
+                    json.dumps(mentioned),
+                    task_for,
+                    "open" if task_for else None,
+                    now,
+                ),
+            )
+            seq = int(cursor.lastrowid or 0)
+            # Writing means having read what came before.
+            conn.execute(
+                "UPDATE comm_member SET read_upto = MAX(read_upto, ?)"
+                " WHERE conversation = ? AND principal = ?",
+                (seq, conversation.id, who.id),
+            )
+            message = Message(
+                seq=seq,
+                id=message_id,
+                conversation=conversation.id,
+                author=who.id,
+                author_name=who.name,
+                role=who.role,
+                kind=kind,
+                text=body,
+                reply_to=None if reply_to is None else str(reply_to),
+                mentions=tuple(mentioned),
+                assignee=task_for,
+                status="open" if task_for else None,
+                created_at=now,
+            )
+            if self._wakes is not None:
+                woken = {*mentioned, *([task_for] if task_for else [])}
+                if conversation.private:
+                    woken |= members
+                # Joins this transaction: the wake is marked only when the message is kept.
+                self._wakes.wake(woken - {who.id})
+        return message
+
+    def set_task_status(self, who: Principal, message_id: str, status: object) -> Message:
+        """Move a task given to ``who`` forward: open to accepted, done or refused; accepted
+        to done or refused. Only the assignee does, and only as a member."""
+        task = self.message(message_id)
+        self.visible(who, task.conversation)
+        if task.kind != "task" or task.assignee is None:
+            raise ConversationError("this message is not a task")
+        if task.assignee != who.id:
+            raise ConversationError("only the assignee sets the status")
+        if status not in ("accepted", "done", "refused"):
+            raise ConversationError("status is accepted, done or refused")
+        if status not in NEXT_STATUS.get(str(task.status), ()):
+            raise Conflict(f"this task is {task.status} already")
+        with self._store.unit() as conn:
+            changed = conn.execute(
+                "UPDATE comm_message SET status = ?, status_at = ? WHERE id = ? AND status = ?",
+                (status, utc_now(), message_id, task.status),
+            ).rowcount
+            if not changed:
+                raise Conflict("the task changed meanwhile")
+        return self.message(message_id)
+
+    def mark_read(self, who: Principal, conversation_id: str, upto: int | None = None) -> int:
+        """Mark a conversation of ``who`` read up to ``upto`` (default: its newest message).
+        The mark never moves back. Returns the mark."""
+        self.visible(who, conversation_id)
+        if upto is not None and (not isinstance(upto, int) or isinstance(upto, bool) or upto < 0):
+            raise ConversationError("up_to is a whole number, 0 or more")
+        with self._store.transaction() as conn:
+            newest = int(
+                conn.execute(
+                    "SELECT COALESCE(MAX(seq), 0) FROM comm_message WHERE conversation = ?",
+                    (conversation_id,),
+                ).fetchone()[0]
+            )
+            mark = newest if upto is None else min(upto, newest)
+            conn.execute(
+                "UPDATE comm_member SET read_upto = MAX(read_upto, ?)"
+                " WHERE conversation = ? AND principal = ?",
+                (mark, conversation_id, who.id),
+            )
+            return int(
+                conn.execute(
+                    "SELECT read_upto FROM comm_member WHERE conversation = ? AND principal = ?",
+                    (conversation_id, who.id),
+                ).fetchone()[0]
+            )
+
+    def mark_seen(self, who: Principal, conversations: Iterable[Conversation], upto: int) -> None:
+        """Mark everything up to ``upto`` (a seq from the inbox) read in these conversations
+        of ``who`` (``hub_mark_seen``)."""
+        if not isinstance(upto, int) or isinstance(upto, bool) or upto < 0:
+            raise ConversationError("up_to is a whole number, 0 or more")
+        ids = [c.id for c in conversations]
+        with self._store.transaction() as conn:
+            conn.executemany(
+                "UPDATE comm_member SET read_upto = MAX(read_upto, MIN(?, COALESCE((SELECT"
+                " MAX(seq) FROM comm_message WHERE conversation = ?), 0)))"
+                " WHERE conversation = ? AND principal = ?",
+                [(upto, cid, cid, who.id) for cid in ids],
+            )
