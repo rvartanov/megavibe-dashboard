@@ -26,6 +26,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, NoReturn, TypeVar
+from zoneinfo import ZoneInfo
 
 from fastapi import (
     APIRouter,
@@ -38,7 +39,7 @@ from fastapi import (
 )
 from pydantic import BaseModel, Field
 
-from mvd.core import i18n
+from mvd.core import i18n, public
 from mvd.core.actions import Action, Risk
 from mvd.core.approvals import ApprovalError, ApprovalRequired
 from mvd.core.context import Core, Forbidden
@@ -755,13 +756,55 @@ def router(core: Core) -> APIRouter:
         if old:
             core.sessions.end(old)
 
-    def signed_in(who: Principal, how: str, detail: str = "") -> None:
-        core.audit.append(who.actor, "core.session.start", f"method={how}{detail}", "ok")
+    def entrance(request: Request) -> str:
+        """Which kind of entrance the request came in on, for the audit (ADR 0013 A.4)."""
+        public_one = core.origins.public_request(request.headers.get("host"))
+        return " entrance=public" if public_one else ""
 
-    def sign_in_failed(request: Request, how: str, who: Principal | None = None) -> HTTPException:
+    def notice(
+        background: BackgroundTasks | None, request: Request, who: Principal, key: str
+    ) -> None:
+        """A sign-in notice by mail (ADR 0013 A.4), with when and through which address."""
+        address = core.credentials.notice_address(who)
+        if address is None:
+            return
+        zone = core.push.quiet(who)["time_zone"]
+        when = datetime.now(UTC).astimezone(ZoneInfo(zone)).strftime("%d-%m-%Y %H:%M")
+        host = (request.headers.get("host") or "").strip()[:200]
+
+        def send() -> None:
+            send_mail(core, address, key, when=f"{when} ({zone})", entrance=f"https://{host}")
+
+        if background is not None:
+            background.add_task(send)
+        else:
+            # A refused request runs no background tasks: send it beside the answer.
+            threading.Thread(target=send, daemon=True).start()
+
+    def signed_in(
+        request: Request,
+        who: Principal,
+        how: str,
+        detail: str = "",
+        background: BackgroundTasks | None = None,
+    ) -> None:
+        where = entrance(request)
+        core.audit.append(who.actor, "core.session.start", f"method={how}{detail}{where}", "ok")
+        if where:
+            notice(background, request, who, "mail.signin")
+
+    def sign_in_failed(
+        request: Request,
+        how: str,
+        who: Principal | None = None,
+        *,
+        locked: bool = False,
+    ) -> HTTPException:
         # Same audit budget as every failed sign-in, and counted against the client.
         guards_of(request).failures.add(client_key(request))
-        audit_failed_auth(request, f"method={how}", who, "failed")
+        audit_failed_auth(request, f"method={how}{entrance(request)}", who, "failed")
+        if locked and who is not None:
+            notice(None, request, who, "mail.locked")
         return HTTPException(status.HTTP_401_UNAUTHORIZED, "sign-in failed")
 
     def own_origin_if_given(request: Request) -> None:
@@ -769,6 +812,11 @@ def router(core: Core) -> APIRouter:
         refuse_if_throttled(request)
         if "origin" in request.headers:
             require_same_origin(request)
+
+    @api.get("/session/methods")
+    def session_methods(request: Request) -> dict[str, bool]:
+        """The ways to sign in at this address (ADR 0013 A.3)."""
+        return public.methods(core.origins.public_request(request.headers.get("host")))
 
     @api.post("/session")
     def start_session(body: SignIn, request: Request, response: Response) -> dict[str, Any]:
@@ -784,7 +832,7 @@ def router(core: Core) -> APIRouter:
             raise sign_in_failed(request, "token", owner) from None
         end_old_session(request)
         start_cookie(response, sid, expires)
-        signed_in(who, "token", f" token={token_id}")
+        signed_in(request, who, "token", f" token={token_id}")
         return _me(who)
 
     @api.delete("/session")
@@ -812,7 +860,7 @@ def router(core: Core) -> APIRouter:
             raise sign_in_failed(request, "link") from None
         end_old_session(request)
         start_cookie(response, sid, expires)
-        signed_in(who, "link")
+        signed_in(request, who, "link")
         return _me(who)
 
     @api.post("/session/password")
@@ -825,7 +873,7 @@ def router(core: Core) -> APIRouter:
         try:
             ticket, _, methods = core.credentials.check_password(body.name, body.password)
         except SignInFailed as exc:
-            raise sign_in_failed(request, "password", exc.principal) from None
+            raise sign_in_failed(request, "password", exc.principal, locked=exc.locked) from None
         response.set_cookie(
             TICKET_COOKIE,
             ticket,
@@ -881,20 +929,27 @@ def router(core: Core) -> APIRouter:
         return {"accepted": True}
 
     @api.post("/session/second-step")
-    def second_step(body: SecondStep, request: Request, response: Response) -> dict[str, Any]:
+    def second_step(
+        body: SecondStep, request: Request, response: Response, background: BackgroundTasks
+    ) -> dict[str, Any]:
         own_origin_if_given(request)
         try:
             sid, who, expires = core.credentials.second_step(
                 request.cookies.get(TICKET_COOKIE), body.code, body.method
             )
         except SignInFailed as exc:
-            raise sign_in_failed(request, f"password+{body.method}", exc.principal) from None
+            raise sign_in_failed(
+                request,
+                f"password+{body.method}",
+                exc.principal,
+                locked=exc.locked,
+            ) from None
         end_old_session(request)
         start_cookie(response, sid, expires)
         response.delete_cookie(
             TICKET_COOKIE, path=TICKET_PATH, secure=True, httponly=True, samesite="strict"
         )
-        signed_in(who, f"password+{body.method}")
+        signed_in(request, who, f"password+{body.method}", background=background)
         return _me(who)
 
     def passkey_http(exc: PasskeyError) -> HTTPException:
@@ -931,7 +986,11 @@ def router(core: Core) -> APIRouter:
 
     @api.post("/session/passkey")
     def passkey_sign_in(
-        body: PasskeyAnswer, rp: RpDep, request: Request, response: Response
+        body: PasskeyAnswer,
+        rp: RpDep,
+        request: Request,
+        response: Response,
+        background: BackgroundTasks,
     ) -> dict[str, Any]:
         own_origin_if_given(request)
         try:
@@ -947,7 +1006,7 @@ def router(core: Core) -> APIRouter:
         response.delete_cookie(
             BINDING_COOKIE, path=BINDING_PATH, secure=True, httponly=True, samesite="strict"
         )
-        signed_in(who, "passkey")
+        signed_in(request, who, "passkey", background=background)
         return _me(who)
 
     @api.get("/passkeys")

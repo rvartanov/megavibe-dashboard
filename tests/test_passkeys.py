@@ -1083,3 +1083,39 @@ def test_a_valid_token_is_never_throttled_and_ipv6_counts_per_64() -> None:
     assert client_key(req("2001:db8:1:2::5")) == client_key(req("2001:db8:1:2:ffff::9"))
     assert client_key(req("2001:db8:1:3::5")) != client_key(req("2001:db8:1:2::5"))
     assert client_key(req("192.0.2.7")) == "192.0.2.7"
+
+
+# -- a public entrance (``--public-origin``) with a parent-domain RP ID -----------------
+
+CONNECT = "https://connect.mvd.example.test"
+
+
+def test_an_origin_may_name_a_parent_domain_as_its_rp_id() -> None:
+    origins = Origins([MVD, f"{CONNECT}=mvd.example.test"])
+    found = origins.match(CONNECT)
+    assert found is not None
+    assert found.rp_id == "mvd.example.test"
+    for bad in (
+        f"{CONNECT}=other.example.test",  # not a parent of the host
+        f"{CONNECT}=test",  # one label: a public suffix
+        f"{CONNECT}=nect.mvd.example.test",  # not on a label boundary
+        f"{CONNECT}=mvd..example.test",
+    ):
+        with pytest.raises(OriginError):
+            Origins([bad])
+
+
+def test_a_public_origin_must_be_configured_and_not_the_only_one() -> None:
+    with pytest.raises(OriginError):
+        Origins([MVD], public=[CONNECT])
+    with pytest.raises(OriginError):
+        Origins([CONNECT], public=[CONNECT])
+    origins = Origins([MVD, CONNECT], public=[CONNECT])
+    assert origins.public_request("connect.mvd.example.test")
+    assert not origins.public_request("mvd.example.test")
+    # Fail closed: an unknown host follows the public rules; the server itself does not.
+    assert origins.public_request("elsewhere.example.test")
+    assert origins.public_request(None)
+    for local in ("127.0.0.1:8790", "localhost", "[::1]:8790"):
+        assert not origins.public_request(local), local
+    assert not Origins([MVD]).public_request("elsewhere.example.test")

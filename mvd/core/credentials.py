@@ -144,9 +144,11 @@ class CredentialError(Exception):
 class SignInFailed(Exception):
     """A password or second step that did not work. ``principal`` is for the audit only."""
 
-    def __init__(self, principal: Principal | None = None) -> None:
+    def __init__(self, principal: Principal | None = None, locked: bool = False) -> None:
         super().__init__("sign-in failed")
         self.principal = principal
+        # This failure locked the person out (for the lockout notice, ADR 0013 A.4).
+        self.locked = locked
 
 
 @dataclass(frozen=True)
@@ -382,8 +384,7 @@ class Credentials:
         if self._locked(person.id):
             raise SignInFailed(person)
         if not ok:
-            self._failed(person.id)
-            raise SignInFailed(person)
+            raise SignInFailed(person, self._failed(person.id))
         ticket = secrets.token_urlsafe(32)
         now = datetime.now(UTC)
         with self._store.transaction() as conn:
@@ -419,8 +420,7 @@ class Credentials:
         clean = _clean_code(code)
         if method == MAIL:
             if not self._mail_code_matches(key, principal_id, clean):
-                self._failed(principal_id)
-                raise SignInFailed(person)
+                raise SignInFailed(person, self._failed(principal_id))
             if not self._drop_ticket(key):
                 raise SignInFailed(person)  # another request used this ticket first
             return self._start(person)
@@ -442,8 +442,7 @@ class Credentials:
                 if not moved:
                     step = None
         if step is None:
-            self._failed(principal_id)
-            raise SignInFailed(person)
+            raise SignInFailed(person, self._failed(principal_id))
         if not self._drop_ticket(key):
             raise SignInFailed(person)  # another request used this ticket first
         return self._start(person)
@@ -662,7 +661,8 @@ class Credentials:
             ).fetchone()
         return int(count) >= LOCK_FAILURES
 
-    def _failed(self, principal_id: str) -> None:
+    def _failed(self, principal_id: str) -> bool:
+        """Count a failure; True when this one locks the person out."""
         now = datetime.now(UTC)
         with self._store.transaction() as conn:
             conn.execute(
@@ -673,6 +673,10 @@ class Credentials:
                 "INSERT INTO signin_failure (principal, at) VALUES (?, ?)",
                 (principal_id, iso(now)),
             )
+            (count,) = conn.execute(
+                "SELECT COUNT(*) FROM signin_failure WHERE principal = ?", (principal_id,)
+            ).fetchone()
+        return int(count) == LOCK_FAILURES
 
     def _end_password_sessions(
         self, conn: sqlite3.Connection, principal_id: str, keep_sid: str | None
