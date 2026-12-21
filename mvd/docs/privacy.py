@@ -52,7 +52,8 @@ def findings(text: str) -> list[str]:
             found.append(label)
             break
     for match in _EMAIL.finditer(text):
-        if not match.group(1).lower().endswith(_EXAMPLE_DOMAINS):
+        domain = match.group(1).lower()
+        if not any(domain == d or domain.endswith("." + d) for d in _EXAMPLE_DOMAINS):
             found.append("an e-mail address")
             break
     return found

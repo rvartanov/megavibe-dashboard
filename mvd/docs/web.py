@@ -67,7 +67,7 @@ def _owner(core: Core, ref: str | None) -> Principal | None:
         return None
     found = core.identities.get(ref) or core.identities.by_name(ref)
     if found is None or not found.active:
-        raise PageError("the owner is not a known, active principal")
+        raise PageError("the owner is not a known, active principal", "owner")
     return found
 
 
@@ -98,7 +98,9 @@ def router(core: Core) -> APIRouter:
         except Conflict as exc:
             raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
         except PageError as exc:
-            raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from None
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST, {"code": exc.code, "message": str(exc)}
+            ) from None
 
     def read(who: Principal, run: Callable[[], T], detail: str = "") -> T:
         with errors():

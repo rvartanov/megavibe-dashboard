@@ -136,6 +136,9 @@ def test_private_data_is_refused() -> None:
     ):
         assert findings(text), text
     assert findings("listen on 127.0.0.1, mail ops@example.test, version 1.10.7.1") == []
+    # An allowed example domain counts at a label boundary only.
+    assert findings("mail ops" + "@" + "notexample.com")
+    assert findings("mail ops" + "@" + "mail.example.com") == []
 
 
 def test_the_text_is_checked_before_it_is_kept(core: Core) -> None:
@@ -240,6 +243,7 @@ def test_history_diff_and_restore_over_the_api(core: Core, client: TestClient) -
     assert missing.status_code == 404
     bad = _save(client, editor, "Bad Path", PAGE, 0)
     assert bad.status_code == 400
+    assert bad.json()["detail"]["code"] == "path"
 
 
 def test_bad_text_is_refused_before_the_action(core: Core, client: TestClient) -> None:
@@ -247,7 +251,8 @@ def test_bad_text_is_refused_before_the_action(core: Core, client: TestClient) -
     before = len(core.audit.entries())
     leak = _save(client, editor, "p", "# P\nmail x" + "@" + "private-mail.test", 0)
     assert leak.status_code == 400
-    assert "e-mail" in leak.json()["detail"]
+    assert leak.json()["detail"]["code"] == "private"
+    assert "e-mail" in leak.json()["detail"]["message"]
     assert len(core.audit.entries()) == before
 
 

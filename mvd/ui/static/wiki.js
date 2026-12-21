@@ -25,11 +25,12 @@ function errorKey(error) {
   return "docs.error.generic";
 }
 
-// A short status line under a form; the server's own reason for a refused text is shown
-// as text, after ours.
+// A short status line under a form; a refused text names its reason by code, from the
+// catalogues.
+const REASONS = ["path", "not_text", "too_long", "empty", "private", "no_words", "unchanged", "owner"];
 function say(ctx, box, error) {
-  const why = typeof error?.detail === "string" && error.status === 400 ? ` ${error.detail}` : "";
-  box.textContent = ctx.t(errorKey(error)) + why;
+  const code = error?.status === 400 ? error?.detail?.code : null;
+  box.textContent = REASONS.includes(code) ? ctx.t(`docs.invalid.${code}`) : ctx.t(errorKey(error));
 }
 
 function editorHtml(ctx, { path = "", body = "", base = 0, isNew = false }) {
@@ -76,7 +77,11 @@ function bindSave(ctx, root) {
           source: String(data.get("source") || "").trim(),
         }),
       });
-      location.hash = pageHref(path);
+      const target = pageHref(path);
+      // Saving at the page's own address changes no hash: draw it again by hand, so the
+      // editor builds on the version just saved.
+      if (location.hash === target) window.dispatchEvent(new HashChangeEvent("hashchange"));
+      else location.hash = target;
     } catch (error) {
       if (error.signin) throw error;
       say(ctx, box, error);

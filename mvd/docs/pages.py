@@ -82,7 +82,12 @@ SCHEMA = Schema(
 
 
 class PageError(ValueError):
-    """A request about a page that cannot be done as asked."""
+    """A request about a page that cannot be done as asked. ``code`` names the reason for
+    the interface (``docs.invalid.<code>`` in the catalogues); the message is for agents."""
+
+    def __init__(self, message: str, code: str = "invalid") -> None:
+        super().__init__(message)
+        self.code = code
 
 
 class PageNotFound(LookupError):
@@ -154,7 +159,9 @@ class Page:
 def check_path(path: object) -> str:
     """Lower-case words joined by ``-``, folders joined by ``/``, at most 6 deep."""
     if not isinstance(path, str) or len(path) > MAX_PATH or not PATH.fullmatch(path):
-        raise PageError("a page path is lower-case words with '-' and '/', like services/hub")
+        raise PageError(
+            "a page path is lower-case words with '-' and '/', like services/hub", "path"
+        )
     return path
 
 
@@ -166,11 +173,11 @@ def scope(path: str) -> str:
 def clean(text: object, limit: int, field: str) -> str:
     """Text without control characters (newlines and tabs stay), at most ``limit`` long."""
     if not isinstance(text, str):
-        raise PageError(f"{field} must be text")
+        raise PageError(f"{field} must be text", "not_text")
     text = text.replace("\r\n", "\n")
     text = "".join(ch for ch in text if ch in "\n\t" or unicodedata.category(ch)[0] != "C")
     if len(text) > limit:
-        raise PageError(f"{field} is at most {limit} characters")
+        raise PageError(f"{field} is at most {limit} characters", "too_long")
     return text
 
 
@@ -186,13 +193,14 @@ def check_text(body: object, reason: object = "", source: object = "") -> tuple[
     reason = clean(reason, MAX_NOTE, "reason").strip()
     source = clean(source, MAX_NOTE, "source").strip()
     if not body.strip():
-        raise PageError("a page needs text")
+        raise PageError("a page needs text", "empty")
     found = findings(body) + findings(reason) + findings(source)
     if found:
         raise PageError(
             "the text seems to hold "
             + ", ".join(sorted(set(found)))
-            + "; write a placeholder like {{name}} instead"
+            + "; write a placeholder like {{name}} instead",
+            "private",
         )
     return body, reason, source
 
@@ -323,7 +331,7 @@ class Pages:
         """Pages whose current title, path or text holds every word; title hits first."""
         words = re.findall(r"\w+", text or "")[:8]
         if not words:
-            raise PageError("give one or more words")
+            raise PageError("give one or more words", "no_words")
         where = " AND ".join(
             "(v.title LIKE ? ESCAPE '\\' OR v.body LIKE ? ESCAPE '\\' OR d.path LIKE ? ESCAPE '\\')"
             for _ in words
@@ -380,7 +388,7 @@ class Pages:
                     (path, current),
                 ).fetchone()
                 if str(last[0]) == body:
-                    raise PageError("nothing changed")
+                    raise PageError("nothing changed", "unchanged")
                 conn.execute(
                     "UPDATE docs_page SET version = ?, updated_at = ? WHERE path = ?",
                     (current + 1, now, path),
