@@ -55,6 +55,17 @@ from a token or a sign-in link does not count. They see at
 most 12 values a minute. Reads and writes of values are audited with the folder, never the
 value.
 
+## MCP tools
+
+An agent reaches the vault over the MCP server (`/mcp`) with the same actions, scopes, modes
+and audit as the API: `vault_folders`, `vault_items {folder}`, `vault_search {query}`,
+`vault_read {folder,name}` and `vault_write {folder,name,secret,create_only?}`. A tool is listed
+only when the caller may do its action somewhere; reading or writing a value needs a grant
+that names the action exactly and covers the folder, so a role gets values per folder only.
+A grant in mode `approve` returns `approval_required`; the agent sends the same call again with
+`mvd_approval` once a person approved. There is no passkey step: the MCP caller holds its own
+credential (an agent token or an OAuth connection made with a passkey).
+
 ## The Vault page
 
 `#/security` in the dashboard shows the folders a person may see and, when a folder opens, its

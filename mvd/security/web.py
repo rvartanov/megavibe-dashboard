@@ -1,4 +1,5 @@
-"""The API under ``/api/security``: folders, item names, values and search.
+"""The API under ``/api/security`` and the vault tools on the MCP server: folders, item
+names, values and search.
 
 Every route goes through ``perform`` with a ``vault:<folder>`` scope, so who may do what is
 decided by core grants only. A value is read or changed by a program with a bearer token
@@ -12,7 +13,7 @@ from __future__ import annotations
 import sqlite3
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -24,6 +25,7 @@ from mvd.core.context import Core
 from mvd.core.identity import Principal
 from mvd.core.paths import InsecurePathError
 from mvd.core.sessions import COOKIE
+from mvd.core.tools import Tool, ToolError
 from mvd.core.web import CallerDep, bad_request, perform
 from mvd.security import actions
 from mvd.security.actions import folder_scope
@@ -210,3 +212,160 @@ def router(core: Core, settings: Settings | None = None) -> APIRouter:
             }
 
     return api
+
+
+# -- MCP tools ---------------------------------------------------------------------------------
+
+
+def _text(args: Mapping[str, Any], key: str, limit: int = 128) -> str:
+    value = args.get(key)
+    if not isinstance(value, str) or not 1 <= len(value) <= limit:
+        raise ToolError(f"{key} is a text of 1 to {limit} characters")
+    return value
+
+
+def _tool_scope(folder: str) -> str:
+    try:
+        return folder_scope(check_folder(folder))
+    except ValueError:
+        raise ToolError("invalid folder name") from None
+
+
+def tools(core: Core, settings: Settings | None = None) -> list[Tool]:
+    """The vault over MCP, for an agent with a role (step 7a). The same actions and
+    ``vault:<folder>`` scopes as the API, through ``perform``: reading or writing a value
+    needs a grant that names the action and covers the folder, in the grant's mode. There is
+    no passkey step here: the MCP caller holds its own credential (an agent token or an OAuth
+    connection made with a passkey), like a program with a bearer token on the API."""
+
+    def service() -> Service:
+        return Service(settings)
+
+    def may_list(who: Principal, folder: str) -> bool:
+        return core.permissions.allowed(who, actions.FOLDER_READ, folder_scope(folder))
+
+    def folders(who: Principal, args: Mapping[str, Any]) -> dict[str, Any]:
+        with _errors():
+            return {"folders": service().visible_folders(lambda f: may_list(who, f))}
+
+    def items(who: Principal, args: Mapping[str, Any]) -> dict[str, Any]:
+        folder = _text(args, "folder")
+        scope = _tool_scope(folder)
+        with _errors():
+            names = perform(
+                core, who, actions.FOLDER_READ, lambda: service().vault().names(folder), scope
+            )
+        return {"folder": folder, "items": names}
+
+    def read(who: Principal, args: Mapping[str, Any]) -> dict[str, str]:
+        folder, name = _text(args, "folder"), _text(args, "name")
+        scope = _tool_scope(folder)
+        with _errors():
+            value = perform(
+                core,
+                who,
+                actions.SECRET_READ,
+                lambda: service().vault().get(folder, name),
+                scope,
+                detail="read",
+            )
+        return {"folder": folder, "name": name, "value": value}
+
+    def write(who: Principal, args: Mapping[str, Any]) -> dict[str, bool]:
+        folder, name = _text(args, "folder"), _text(args, "name")
+        secret = args.get("secret")
+        if not isinstance(secret, str) or len(secret) > MAX_VALUE:
+            raise ToolError(f"secret is a text of at most {MAX_VALUE} characters")
+        create_only = args.get("create_only", False)
+        if not isinstance(create_only, bool):
+            raise ToolError("create_only is true or false")
+        scope = _tool_scope(folder)
+        with _errors():
+            perform(
+                core,
+                who,
+                actions.SECRET_WRITE,
+                lambda: service().vault().put(folder, name, secret, create_only=create_only),
+                scope,
+                detail="create" if create_only else "write",
+            )
+        return {"saved": True}
+
+    def search(who: Principal, args: Mapping[str, Any]) -> dict[str, Any]:
+        query = _text(args, "query", 200)
+        with _errors():
+            found, names, more = (
+                service().vault().search(query, readable=lambda f: may_list(who, f))
+            )
+        return {
+            "folders": found,
+            "items": [{"folder": f, "name": n} for f, n in names],
+            "truncated": more,
+        }
+
+    ref = {
+        "folder": {"type": "string", "minLength": 1, "maxLength": 128},
+        "name": {"type": "string", "minLength": 1, "maxLength": 128},
+    }
+    return [
+        Tool(
+            "vault_folders",
+            "The vault folders you may see. Item names and values need their own rights.",
+            folders,
+            action=actions.FOLDER_READ,
+        ),
+        Tool(
+            "vault_items",
+            "The item names in one vault folder. Never values.",
+            items,
+            action=actions.FOLDER_READ,
+            schema={
+                "type": "object",
+                "properties": {"folder": ref["folder"]},
+                "required": ["folder"],
+                "additionalProperties": False,
+            },
+        ),
+        Tool(
+            "vault_search",
+            "Folder and item names that contain a text, in folders you may see. Values are"
+            " never searched.",
+            search,
+            action=actions.FOLDER_READ,
+            schema={
+                "type": "object",
+                "properties": {"query": {"type": "string", "minLength": 1, "maxLength": 200}},
+                "required": ["query"],
+                "additionalProperties": False,
+            },
+        ),
+        Tool(
+            "vault_read",
+            "The value of one vault item. Every read is in the audit log.",
+            read,
+            action=actions.SECRET_READ,
+            schema={
+                "type": "object",
+                "properties": ref,
+                "required": ["folder", "name"],
+                "additionalProperties": False,
+            },
+        ),
+        Tool(
+            "vault_write",
+            "Set the value of one vault item; with create_only, only make a new one.",
+            write,
+            action=actions.SECRET_WRITE,
+            read_only=False,
+            schema={
+                "type": "object",
+                "properties": {
+                    **ref,
+                    "secret": {"type": "string", "maxLength": MAX_VALUE},
+                    "create_only": {"type": "boolean"},
+                },
+                "required": ["folder", "name", "secret"],
+                "additionalProperties": False,
+            },
+        ),
+    ]

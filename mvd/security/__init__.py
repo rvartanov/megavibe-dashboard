@@ -14,6 +14,7 @@ from fastapi import APIRouter
 
 from mvd.core.context import Core
 from mvd.core.domain import Domain, Health, NavItem, Status
+from mvd.core.tools import Tool
 from mvd.security import web
 from mvd.security.actions import ACTIONS, OVERVIEW_READ, ROLES
 from mvd.security.importer import SCHEMA
@@ -28,6 +29,9 @@ def domain(settings: Settings | None = None) -> Domain:
 
     def router(core: Core) -> APIRouter:
         return web.router(core, settings)
+
+    def tools(core: Core) -> list[Tool]:
+        return web.tools(core, settings)
 
     def health(core: Core) -> Health:
         try:
@@ -46,6 +50,7 @@ def domain(settings: Settings | None = None) -> Domain:
         roles=ROLES,
         nav=(NavItem("/security", "domain.security", "shield", OVERVIEW_READ),),
         router=router,
+        tools=tools,
         health=health,
         schemas=(SCHEMA,),
         order=40,
