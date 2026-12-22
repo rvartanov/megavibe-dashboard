@@ -58,8 +58,10 @@ een eigen openbaar adres met eigen tokens, OAuth-clients, passkeys en `/v0`-API,
    gaan naar het domein `communication`, herschreven op `mvd.core`: deelnemers worden
    principals (mensen en agents), hubtokens worden MVD-tokens aan hun principal, hubdomeinen
    worden scopes, elke actie staat in het register met een risiconiveau. De wekroutes en
-   beacons van de hub gaan naar core wake (ADR 0009 stap 4); push blijft uit tot er een reden
-   is.
+   beacons van de hub gaan naar core wake (ADR 0009 stap 4). Een persoon krijgt
+   een push bij een vermelding of een privébericht (gewijzigd 22-12-2026; eerst bleef die uit):
+   de soort en de naam van de afzender, nooit berichttekst, vastgehouden in de stille uren, en
+   iedereen kan het voor zichzelf uitzetten (#153).
 8. **Menu:** "Gesprekken" in de groep AI; ongelezen vermeldingen en taken komen bij "Wacht op
    jou".
 9. **MCP-hulpmiddelen houden hun namen** (`hub_*`), zodat agents hun prompts niet hoeven aan te

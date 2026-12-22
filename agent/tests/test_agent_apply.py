@@ -195,6 +195,24 @@ def test_a_changed_route_that_does_not_answer_is_rolled_back(
     assert revision_of(applier.managed.read_text()) == 1
 
 
+def test_the_probe_waits_for_a_local_certificate_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    from mvd_agent import apply
+
+    answers: list[bool | None] = [None, None, False]
+    monkeypatch.setattr(apply, "_probe_once", lambda route: answers.pop(0))
+    # The certificate comes a moment after the reload; then the dead service shows.
+    assert apply.probe_route({"domain": "app.example.test", "access": "local_https"}) is False
+    assert answers == []
+    # An ACME certificate may take long: no waiting, and not counted as broken.
+    answers[:] = [None, False]
+    assert apply.probe_route({"domain": "app.example.test", "access": "public"}) is True
+    assert answers == [False]
+    # One that never comes is no proof that the service is down.
+    monkeypatch.setattr(apply, "LOCAL_CERT_WAIT", 0.0)
+    answers[:] = [None]
+    assert apply.probe_route({"domain": "app.example.test", "access": "local_https"}) is True
+
+
 def test_the_probe_treats_only_a_down_service_as_broken(monkeypatch: pytest.MonkeyPatch) -> None:
     import threading
     from http.server import BaseHTTPRequestHandler, HTTPServer

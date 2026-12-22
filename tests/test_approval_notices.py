@@ -3,12 +3,15 @@ person who may decide, withdrawing an own request, waking the requester. Synthet
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
+from strong import make_strong
 
 from mvd.app import build_core, create_app
 from mvd.core import web as core_web
@@ -151,6 +154,7 @@ def test_a_decision_wakes_the_requester(core: Core) -> None:
     approval = _ask(client, token)
     browser = TestClient(create_app(core), base_url=MVD)
     assert browser.post(SESSION, json={"token": admin_token}, headers=ORIGIN).status_code == 200
+    make_strong(core, browser)
     decided = browser.post(
         f"/api/core/approvals/{approval}/decision", json={"approve": True}, headers=ORIGIN
     )
@@ -216,7 +220,8 @@ def test_a_decider_with_a_device_also_gets_one_push(core: Core, outbox: Outbox) 
     assert core_web.notify_approvals(core) == 1
     assert core_web.notify_approvals(core) == 0  # once
     core.push.poster = lambda url, headers, body: 201
-    assert core.push.deliver_due() == 2  # one per person, also without a mail address
+    later = datetime.now(UTC) + timedelta(minutes=1)
+    assert core.push.deliver_due(now=later) == 2  # one per person, also without a mail address
     with core.store.reading() as conn:
         links = {r[0] for r in conn.execute("SELECT link FROM push_message")}
     assert links == {f"#/approvals?id={approval}"}
@@ -225,6 +230,36 @@ def test_a_decider_with_a_device_also_gets_one_push(core: Core, outbox: Outbox) 
 def _pushes(core: Core) -> int:
     with core.store.reading() as conn:
         return int(conn.execute("SELECT COUNT(*) FROM push_message").fetchone()[0])
+
+
+@pytest.mark.parametrize(
+    ("way", "pushed", "mailed"), [("push", 1, 0), ("mail", 0, 1), ("both", 1, 1), ("none", 0, 0)]
+)
+def test_a_decider_chooses_push_mail_both_or_nothing(
+    core: Core, outbox: Outbox, way: str, pushed: int, mailed: int
+) -> None:
+    admin, _ = _person(core, "person-a", "person-a@example.test")
+    _phone(core, admin)
+    core.push.set_choice(admin, "approval", way)
+    _, token = _agent(core, admin)
+    outbox.sent.clear()
+    _ask(TestClient(create_app(core), base_url=MVD), token)
+    assert core_web.notify_approvals(core) == mailed
+    assert (_pushes(core), len(outbox.sent)) == (pushed, mailed)
+    assert core.approvals.to_notify() == []
+
+
+def test_many_approvals_in_an_hour_are_all_told(core: Core) -> None:
+    admin, _ = _person(core, "person-a", None)
+    _phone(core, admin)
+    core.push.set_choice(admin, "approval", "push")
+    request = SimpleNamespace(actor="agent-a", action="core.principal.manage")
+    for number in range(13):
+        request.id = f"ap_{number}"
+        core_web.push_approval(core, admin, request)
+    with core.store.reading() as conn:
+        found = conn.execute("SELECT bundle FROM push_message").fetchall()
+    assert sum(json.loads(r[0])["counts"]["approval"] for r in found) == 13
 
 
 def test_the_push_does_not_wait_for_a_failing_mail(core: Core) -> None:

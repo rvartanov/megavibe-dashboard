@@ -20,7 +20,7 @@ from mvd.app import build_core, create_app
 from mvd.core import oauth
 from mvd.core.context import Core
 from mvd.core.identity import Kind
-from mvd.core.oauth import OAuthError, redirect_matches, valid_redirect_uri
+from mvd.core.oauth import OAuthError, redirect_matches, resource_matches, valid_redirect_uri
 from mvd.core.permissions import Mode
 
 MVD = "https://mvd.example.test"
@@ -206,6 +206,43 @@ def test_oauth_is_off_on_an_address_that_is_not_configured(core: Core) -> None:
         assert other.get("/oauth/authorize").status_code == 404
         refused = other.post("/mcp", json={}, headers=MCP_HEADERS)
         assert refused.headers["www-authenticate"] == "Bearer"
+
+
+def test_the_default_https_port_is_the_same_address(core: Core, client: TestClient) -> None:
+    server = "/.well-known/oauth-authorization-server"
+    plain = client.get(server)
+    named = client.get(server, headers={"Host": "MVD.example.test:443"})
+    assert named.status_code == 200
+    assert named.json() == plain.json()
+    assert named.json()["issuer"] == MVD
+    refused = client.post("/mcp", json={}, headers={**MCP_HEADERS, "Host": "mvd.example.test:443"})
+    assert f'resource_metadata="{MVD}/' in refused.headers["www-authenticate"]
+    # An access token keeps its audience: the same server, named with its default port.
+    token = _connected(core, client)["access_token"]
+    auth = {**MCP_HEADERS, "Authorization": f"Bearer {token}"}
+    ask = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+    for host, status in (("mvd.example.test:443", 200), ("mvd.example.test:8443", 401)):
+        answer = client.post("/mcp", json=ask, headers={**auth, "Host": host})
+        assert answer.status_code == status, host
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
+        "mvd.example.test:80",
+        "mvd.example.test:8443",
+        "mvd.example.test:0443",
+        "mvd.example.test:443:443",
+        "mvd.example.test:",
+        "mvd.example.test.:443",
+        "other.example.test:443",
+        "x@mvd.example.test:443",
+        ":443",
+    ],
+)
+def test_any_other_port_or_host_is_another_address(client: TestClient, host: str) -> None:
+    server = "/.well-known/oauth-authorization-server"
+    assert client.get(server, headers={"Host": host}).status_code == 404
 
 
 # -- the whole flow -------------------------------------------------------------------
@@ -902,3 +939,17 @@ def test_revoking_ends_the_more_roles_of_the_connection_too(core: Core, client: 
     assert len(core.roles.live_roles_direct(entity)) == 2
     client.post("/oauth/revoke", data={"token": got["refresh_token"]}, headers=FORM)
     assert core.roles.live_roles_direct(entity) == []
+
+
+@pytest.mark.parametrize(
+    ("resource", "same"),
+    [
+        (f"{MVD}/mcp", True),
+        (f"{MVD}:443/mcp", True),
+        (f"{MVD}:8443/mcp", False),
+        (f"{MVD}:443:443/mcp", False),
+        (f"{MVD}/other", False),
+    ],
+)
+def test_the_resource_may_name_the_default_port(resource: str, same: bool) -> None:
+    assert resource_matches(MVD, resource) is same

@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field
 
 from mvd.core.context import Core
 from mvd.core.identity import Principal
+from mvd.core.taskport import WAITING, TaskPortError
 from mvd.core.tools import Tool, ToolError
 from mvd.core.web import CallerDep, perform
 from mvd.docs import dates
@@ -135,10 +136,17 @@ class _Ops:
         retired: bool,
     ) -> regs.Entry:
         checked, why = self.registers.clean_entry(name, key, data, reason)
+
+        def run() -> regs.Entry:
+            entry = self.registers.put(who, name, key, checked, base, reason=why, retired=retired)
+            if name == WAITING:
+                self._to_task(who, entry)
+            return entry
+
         result: regs.Entry = self.act(
             who,
             regs.REGISTER_WRITE,
-            lambda: self.registers.put(who, name, key, checked, base, reason=why, retired=retired),
+            run,
             scope=regs.scope(name),
             detail=_entry_detail(name, key, checked, why) + (" retired" if retired else ""),
             outcome_detail=lambda e: f"v{e.version}",
@@ -147,6 +155,26 @@ class _Ops:
         if any(dates.warn_days(f) for f in self.registers.register(name).fields):
             dates.tell(self.core, who.actor)
         return result
+
+    def _to_task(self, who: Principal, entry: regs.Entry) -> None:
+        """An entry of ``waiting`` is a task as well (ADR 0015 decision 13): saved in the
+        same transaction, or neither."""
+        port = self.core.tasks.port
+        state, what = entry.data.get("status"), entry.data.get("what")
+        if port is None or not isinstance(state, str) or not isinstance(what, str):
+            return  # a register of this name with other fields has no tasks
+        before = next(iter(self.registers.history(entry.register, entry.key)[1:2]), None)
+        try:
+            port.entry_written(
+                who,
+                entry.key,
+                "retired" if entry.retired else "open" if state == "open" else "done",
+                what=what,
+                new_text=before is None or before.data.get("what") != what,
+                page=regs.page_of(entry),
+            )
+        except TaskPortError as exc:
+            raise regs.RegisterError(str(exc), code="task") from None
 
     def set_value(self, who: Principal, key: object, value: object, reason: object) -> vals.Value:
         name, text, why = vals.check_value(key, value, reason)

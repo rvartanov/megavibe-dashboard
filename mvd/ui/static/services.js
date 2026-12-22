@@ -16,6 +16,7 @@ const unseen = new Map();
 
 function errorText(ctx, error) {
   if (error?.detail?.code === "approval_required") return ctx.t("services.error.approval_required");
+  if (error?.detail?.code === "strong_sign_in") return ctx.t("error.strong_sign_in");
   if (error?.status === 403) return ctx.t("services.error.forbidden");
   if (error?.status === 404) return ctx.t("services.error.gone");
   if (error?.status === 422) return ctx.t("services.error.fields");

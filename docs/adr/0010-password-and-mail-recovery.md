@@ -41,7 +41,11 @@ password, a second factor; rule 47 describes how the second step works.
 6. **Managing sign-in methods.** Only the person, in a fresh browser session (signed in within
    15 minutes), sets or removes the password, the authenticator and the mail address. An
    authenticator setup in progress is kept on the server until its first code is confirmed (it
-   survives a reload) and expires after 15 minutes. Every change sends a security mail to the
+   survives a reload) and expires after 15 minutes. This also holds for replacing an
+   authenticator: the current one keeps working until the first code of the new one is
+   confirmed. A passkey is the exception to resuming: it is made in one step in the browser's
+   own dialog, which cannot be picked up again after a reload, so nothing is kept to resume;
+   its challenge expires after 5 minutes and the person adds it again. Every change sends a security mail to the
    confirmed address (when there is one) and ends the person's other password sessions.
 7. **Limits.** Failed passwords and codes count against the client (as every failed sign-in
    today) and against the person: after 5 failures in 15 minutes that person's password sign-in

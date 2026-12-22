@@ -34,8 +34,18 @@ People sign in to MVD in one of these ways (ADR 0001, ADR 0010):
   link by mail or with `mvd link` on the server.
 
 A passkey, and a password with its second step, count as a **strong** sign-in: only those show
-vault values, mark Concierge messages as instructions and sign in to other services through
-MVD. A link (by mail or from `mvd link`) and a token do not.
+vault values, mark Concierge messages as instructions, sign in to other services through MVD,
+decide approvals and proposals, and give standing orders. A link (by mail or from `mvd link`)
+and a token do not.
+
+Making access that lasts asks a strong sign-in of at most 15 minutes old too: issuing a token,
+giving a right or changing its mode, giving a role a right or a person or agent a role,
+turning a role or an account back on, connecting an AI service, registering a service or
+renewing its secret, setting how an agent is woken, and adding a machine or handing out its
+code. Anything else gets 403 `strong_sign_in`, also a person's own bearer token: sign
+in again in the browser, or use `mvd operator` on the server for services, roles and
+connecting an agent. Taking access away (revoke, end, block, disable)
+does not ask this. Agents and standing orders are held by their grants, as before.
 
 ## The last way to sign in
 
@@ -54,15 +64,24 @@ An authenticator setup and a mail address waiting for its code are kept on the s
 reload or a switch to another app resumes them ("Continue setting up"); they expire after 15
 minutes (authenticator) or 10 minutes (mail code). A passkey is made in one step in the
 browser's own dialog, so there is nothing to resume: its challenge expires after 5 minutes and
-the person simply adds it again.
+the person simply adds it again (ADR 0010 decision 6).
+
+## Replacing the authenticator
+
+"Replace the authenticator app" on the account page sets up a new one, also when the
+authenticator is the password's only second step. The current one keeps working until the
+first code of the new one is confirmed; from then on only the new one works and the person's
+other password sessions end. A replacement that is not finished within 15 minutes lapses and
+changes nothing.
 
 ## Notices
 
-Every sign-in method added or removed (passkey, password, authenticator, mail address) is
+Every sign-in method added, replaced or removed (passkey, password, authenticator, mail address) is
 written to the audit log (never with a secret, code, address or passkey name) and sends a
 security notice: a mail to the confirmed address (and to the old address when it changes),
 and a push message to the person's devices when they turned push on (see `docs/push.md`;
-quiet hours apply, the mail goes at once). A refused change sends nothing.
+quiet hours apply, the mail goes at once). A refused change sends nothing; refusing to remove
+the last way to sign in, or the password's last second step, is in the audit log as `denied`.
 
 ## Who signs in how
 

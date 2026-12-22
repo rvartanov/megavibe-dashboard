@@ -36,7 +36,7 @@ from mvd.system import actions, discovery, model
 from mvd.system.edge import Edge, EdgePort
 from mvd.system.errors import RouteError, RuntimeFailure, StateError, SystemProblem
 from mvd.system.model import Change, Route, State
-from mvd.system.runtime import EXPIRY_WARNING_DAYS, CaddyRuntime, Certificate, Runtime
+from mvd.system.runtime import CaddyRuntime, Certificate, Runtime
 from mvd.system.store import Intent, Ledger
 
 log = logging.getLogger(__name__)
@@ -1143,7 +1143,7 @@ class Service:
             return Health(Status.DOWN, "changes are paused: " + last.frozen_reason)
         soon = self._expiring_count(runtime)
         if soon:
-            return Health(Status.WARNING, f"{soon} certificate(s) expire within 14 days")
+            return Health(Status.WARNING, f"{soon} certificate(s) expire soon or have expired")
         if last.last_ok is False:
             return Health(Status.WARNING, "the last change was not applied")
         return Health(Status.OK)
@@ -1161,9 +1161,7 @@ class Service:
                 return cached[2]
             now = self._now()
             count = sum(
-                1
-                for c in runtime.certificates(routes, now)
-                if c.expires is not None and (c.days_left(now) or 0) <= EXPIRY_WARNING_DAYS
+                1 for c in runtime.certificates(routes, now) if c.state in ("expiring", "expired")
             )
             self._expiring = (clock, routes, count)
             return count

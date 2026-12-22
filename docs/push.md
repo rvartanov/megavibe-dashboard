@@ -11,8 +11,13 @@ ADR: [0014](adr/0014-app-and-push.md). Nederlands: [push.nl.md](push.nl.md).
 4. **Quiet hours** (default 23:00 to 08:00, the time zone of the device you turned on first):
    a message waits until they end, unless it is urgent.
 
-With no device, or when no device took a message after three tries, it goes by mail to your
-confirmed address. A mail that fails is tried again later, up to five times.
+5. **What you get, and how**: per kind (approvals, mentions and private messages, tasks, cases,
+   monitoring, messages from agents) choose push, mail, both or nothing. Approvals and
+   monitoring start on both, the rest on push. A change to how you sign in always reaches
+   you, and so does a monitoring problem of severity 1.
+
+With push chosen and no device, or when no device took a message after three tries, it goes by
+mail to your confirmed address. A mail that fails is tried again later, up to five times.
 
 ## For an agent or a person sending
 
@@ -23,6 +28,34 @@ confirmed address. A mail that fails is tried again later, up to five times.
   `core.push.urgent`. The Concierge role template has `core.push.send`.
 - At most 10 messages per sender per person per hour; then one "more waiting" message, the
   rest is dropped. Messages go to people only.
+
+The person may have chosen mail or nothing for messages from agents; the outcome is then
+`queued` or `off`.
+
+## Notices MVD sends itself
+
+- A domain calls `core.push.event(person, kind, title key, link, subject)` in the transaction
+  of what happened. The notice has a fixed title in NL and EN, a name (who or what) and a link;
+  it never holds text someone wrote.
+- Events wait 30 seconds for others and then go out as one message; events in the quiet hours
+  go out together when those end. Several kinds in one message give the number per kind.
+- At most 10 such messages per person per hour. What comes after that waits for the next one,
+  so nothing is lost. An urgent event goes at once and on its own, and does not count.
+- With a `ref`, a person hears about the same event once, also after a retry.
+
+Who gets what:
+
+- **Mentions, private messages, tasks in a conversation**: the person it is for, also when it was
+  posted through the hub's `/v0` API; never the writer. A task that also names its assignee is
+  one notice.
+- **Cases**: when a case opens, the people in the Concierge role or in a role with
+  `concierge.case.watch`; when no person fills one, the maintainer. A monitoring incident is no
+  second notice through its case.
+- **Monitoring**: the people on Settings › Notices (default the maintainer): a problem, that it
+  is still there, and its recovery. The mail with the details goes to those who chose mail or
+  both, or have no device. Severity 1 goes at once, by push and by mail, also in quiet hours and to
+  who chose push only or nothing.
+  An address set on the server (`MVD_MONITORING_*`) keeps getting every mail.
 
 ## How it works
 

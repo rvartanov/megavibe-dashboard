@@ -80,11 +80,10 @@ from mvd.core.mcp import credential_still_valid
 from mvd.core.permissions import Mode, RoleTemplate
 from mvd.core.push import PushError, both
 from mvd.core.sessions import COOKIE
+from mvd.core.taskport import MESSAGE
 from mvd.core.tools import Tool, ToolError
 from mvd.core.web import CallerDep
 from mvd.core.web import perform as web_perform
-
-log = logging.getLogger(__name__)
 
 # Adding a member is ``write``, not ``risky``: it stays inside MVD between principals that
 # exist, it is audited, only a member may do it, and a member could pass the history on
@@ -115,6 +114,7 @@ ROLES = (
 )
 
 Perform = Callable[..., Any]
+log = logging.getLogger(__name__)
 
 
 class Service:
@@ -124,8 +124,26 @@ class Service:
     def __init__(self, core: Core, perform: Perform) -> None:
         self._core = core
         self._perform = perform
-        self.store = Conversations(core.store, core.wakes)
+        self.store = Conversations(core.store, core.wakes, self._tell, core.tasks)
         self.requests = Requests(core.store, self.store)
+
+    def _tell(self, principal_id: str, message: Message, private: bool) -> None:
+        """Push to a person what is for them in ``message``: who wrote and a link, never the
+        text. An agent is woken instead. A task is told by the tasks domain (ADR 0015
+        decision 17). A push that fails never holds the message back."""
+        title = "push.event.private" if private else "push.event.mention"
+        try:
+            person = self._core.identities.get(principal_id)
+            if person is not None:
+                self._core.push.event(
+                    person,
+                    "mention",
+                    title,
+                    f"#/conversations?c={message.conversation}",
+                    message.author_name,
+                )
+        except Exception as exc:  # noqa: BLE001 (the message matters more than its push)
+            log.warning("message not pushed: %s", type(exc).__name__)
 
     def _require_some(self, who: Principal, action: str) -> None:
         """Refuse (and record it) when ``who`` may not do ``action`` on any conversation."""
@@ -1088,5 +1106,6 @@ DOMAIN = Domain(
     router=router,
     tools=tools,
     links=links,
+    task_mirrors=lambda core: {MESSAGE: Conversations(core.store).mirror_status},
     order=20,
 )

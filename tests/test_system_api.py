@@ -15,6 +15,7 @@ from typing import Any
 import pytest
 from fake_tailscale import TailscaleStub, entry
 from fastapi.testclient import TestClient
+from strong import make_strong
 
 from mvd.app import build_core, create_app
 from mvd.core.audit import Entry
@@ -658,7 +659,7 @@ def test_health_warns_for_an_expiring_certificate_and_is_down_without_an_answer(
     w.runtime.certs = [Certificate("app.example.test", "acme", "expiring", NOW + timedelta(days=9))]
     status, reason = health(w)
     assert status is Status.WARNING
-    assert "14 days" in reason
+    assert "expire soon" in reason
     assert w.client.get("/health").json()["status"] == "warning"
     w.runtime.certs = [Certificate("app.example.test", "acme", "valid", NOW + timedelta(days=30))]
     assert health(w)[0] is Status.OK
@@ -674,6 +675,19 @@ def test_health_warns_for_an_expiring_certificate_and_is_down_without_an_answer(
     w.runtime.up = False
     assert health(w)[0] is Status.DOWN
     assert w.client.get("/api/system/status", headers=ops).json()["runtime"] == "down"
+
+
+def test_health_stays_ok_for_short_certificates_that_still_get_renewed(world: World) -> None:
+    # The runtime judges each certificate by its own lifetime; health follows that verdict.
+    w = world
+    soon = NOW + timedelta(hours=11)
+    w.runtime.certs = [Certificate("app.example.test", "local_ca", "valid", soon)]
+    assert health(w)[0] is Status.OK
+    late = NOW + timedelta(hours=1)
+    w.runtime.certs = [Certificate("app.example.test", "local_ca", "expiring", late)]
+    assert health(w)[0] is Status.WARNING
+    w.runtime.certs = [Certificate("app.example.test", "local_ca", "expired", NOW)]
+    assert health(w)[0] is Status.WARNING
 
 
 # -- without a runtime ----------------------------------------------------------------------
@@ -941,6 +955,7 @@ def _approve(w: World, admin: dict[str, str], approval: str) -> None:
     browser = TestClient(w.client.app, base_url="https://testserver")
     origin = {"Origin": "https://testserver"}
     assert browser.post("/api/core/session", json=admin, headers=origin).status_code == 200
+    make_strong(w.core, browser)
     decided = browser.post(
         f"/api/core/approvals/{approval}/decision", json={"approve": True}, headers=origin
     )

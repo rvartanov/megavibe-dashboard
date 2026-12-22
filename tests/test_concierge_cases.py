@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from strong import strong_headers
 
 from mvd.app import build_core, create_app
 from mvd.concierge.cases import ACTOR, MAX_OPEN, Cases
@@ -29,7 +30,7 @@ def person(core: Core, *grants: dict[str, str]) -> dict[str, str]:
     who = core.identities.add(f"p-{len(core.identities.all())}", Kind.PERSON)
     for grant in grants:
         core.permissions.grant(who, by=who, bootstrap=True, **grant)
-    return {"Authorization": f"Bearer {core.identities.issue_token(who.id, 't')[1]}"}
+    return strong_headers(core, core.identities.issue_token(who.id, "t")[1])
 
 
 def watcher(core: Core) -> dict[str, str]:

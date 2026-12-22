@@ -43,7 +43,12 @@ passkeys en, bij een wachtwoord, een tweede factor; regel 47 beschrijft de tweed
 6. **Inlogmethoden beheren.** Alleen de persoon zelf, in een verse browsersessie (minder dan
    15 minuten geleden ingelogd), stelt het wachtwoord, de authenticator en het mailadres in of
    haalt ze weg. Een authenticator die wordt ingesteld blijft op de server bewaard tot de eerste
-   code is bevestigd (dus ook na herladen) en vervalt na 15 minuten. Elke wijziging stuurt een
+   code is bevestigd (dus ook na herladen) en vervalt na 15 minuten. Dat geldt ook bij het
+   vervangen van een authenticator: de huidige blijft werken tot de eerste code van de nieuwe
+   is bevestigd. Een passkey is de uitzondering op het hervatten: die wordt in één stap gemaakt
+   in het eigen venster van de browser, dat na herladen niet verder kan, dus er wordt niets
+   bewaard om te hervatten; de challenge vervalt na 5 minuten en de persoon voegt de passkey
+   opnieuw toe. Elke wijziging stuurt een
    beveiligingsmail naar het bevestigde adres (als dat er is) en beëindigt de andere
    wachtwoordsessies van de persoon.
 7. **Grenzen.** Mislukte wachtwoorden en codes tellen mee voor de client (zoals elke mislukte

@@ -2,16 +2,22 @@
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import socket
+import ssl
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Any
 
 import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
 
 from mvd.monitoring.model import Status
 from mvd.monitoring.monitors import dns, domain, http, net, tcp, tls
@@ -140,6 +146,126 @@ def test_tls_judge(days: float, expected: Status) -> None:
 def test_tls_invalid_settings(settings: dict[str, object]) -> None:
     with pytest.raises(ValueError, match=r"host|fail_days"):
         tls.validate(check("tls", **settings))
+
+
+@pytest.mark.parametrize("lifetime", [None, 398.0, 90.0, 89.9999, 0.0, -1.0])
+def test_the_day_limits_stay_for_a_normal_or_unknown_lifetime(lifetime: float | None) -> None:
+    assert tls.limits(lifetime, warn_days=30, fail_days=7) == (30, 7)
+
+
+@pytest.mark.parametrize(
+    ("hours", "expected"),
+    [
+        (12.0, Status.HEALTHY),  # new
+        (4.0, Status.HEALTHY),  # Caddy renews with a third left
+        (2.1, Status.HEALTHY),
+        (2.0, Status.DEGRADED),  # the last sixth
+        (0.5, Status.DEGRADED),
+        (0.4, Status.FAILED),  # 7/30 of that sixth, as fail_days is of warn_days
+        (-1.0, Status.FAILED),
+    ],
+)
+def test_a_short_lived_certificate_is_judged_by_its_own_lifetime(
+    hours: float, expected: Status
+) -> None:
+    warn, fail = tls.limits(0.5, warn_days=30, fail_days=7)
+    assert tls.judge(hours / 24, warn, fail) is expected
+
+
+@pytest.mark.parametrize("lifetime", [6.0, 30.0, 30.1, 45.0, 47.0, 64.0])
+def test_a_certificate_that_is_renewed_in_time_never_warns(lifetime: float) -> None:
+    warn, fail = tls.limits(lifetime, warn_days=30, fail_days=7)
+    assert tls.judge(lifetime / 3, warn, fail) is Status.HEALTHY
+    assert tls.judge(lifetime / 6, warn, fail) is Status.DEGRADED
+
+
+def test_the_limits_of_a_short_lifetime_keep_their_proportion() -> None:
+    warn, fail = tls.limits(30.0, warn_days=30, fail_days=7)
+    assert (warn, round(fail, 3)) == (5.0, 1.167)
+    assert tls.limits(6.0, warn_days=2, fail_days=0) == (2, 0)
+    assert tls.limits(6.0, warn_days=30, fail_days=0) == (1.0, 0.0)
+
+
+@pytest.fixture
+def tls_server(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[Callable[[timedelta, timedelta], int]]:
+    """Starts a server on 127.0.0.1 whose trusted certificate started and ends at these
+    distances from now; returns its port."""
+    servers: list[socket.socket] = []
+
+    def start(since: timedelta, left: timedelta) -> int:
+        now = datetime.now(UTC)
+        key = ec.generate_private_key(ec.SECP256R1())
+        name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "Example CA")])
+        address = x509.IPAddress(ipaddress.ip_address("127.0.0.1"))
+        cert = (
+            x509.CertificateBuilder()
+            .subject_name(name)
+            .issuer_name(name)
+            .public_key(key.public_key())
+            .serial_number(1)
+            .not_valid_before(now - since)
+            .not_valid_after(now + left)
+            .add_extension(x509.SubjectAlternativeName([address]), critical=False)
+            .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+            .sign(key, hashes.SHA256())
+        )
+        chain, private = tmp_path / "cert.pem", tmp_path / "key.pem"
+        chain.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+        private.write_bytes(
+            key.private_bytes(
+                serialization.Encoding.PEM,
+                serialization.PrivateFormat.PKCS8,
+                serialization.NoEncryption(),
+            )
+        )
+        monkeypatch.setenv("SSL_CERT_FILE", str(chain))
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(chain, private)
+        server = socket.create_server(("127.0.0.1", 0))
+        servers.append(server)
+
+        def serve() -> None:
+            try:
+                conn, _ = server.accept()
+                with context.wrap_socket(conn, server_side=True) as peer:
+                    peer.recv(1)
+            except OSError:
+                pass
+
+        threading.Thread(target=serve, daemon=True).start()
+        return int(server.getsockname()[1])
+
+    yield start
+    for server in servers:
+        server.close()
+
+
+@pytest.mark.parametrize(
+    ("since", "left", "status", "text"),
+    [
+        # A 12-hour certificate of an internal CA: healthy, then in its last sixth.
+        (timedelta(hours=3), timedelta(hours=9), Status.HEALTHY, "(9 hours)"),
+        (timedelta(hours=11), timedelta(hours=1), Status.DEGRADED, "(1 hour)"),
+        (timedelta(days=30), timedelta(days=15), Status.HEALTHY, "(15 days)"),
+        # A 90-day certificate keeps the day limits.
+        (timedelta(days=50), timedelta(days=40), Status.HEALTHY, "(40 days)"),
+        (timedelta(days=70), timedelta(days=20), Status.DEGRADED, "(20 days)"),
+        (timedelta(days=85), timedelta(days=5), Status.FAILED, "(5 days)"),
+    ],
+)
+def test_tls_reads_the_lifetime_from_the_certificate(
+    tls_server: Callable[[timedelta, timedelta], int],
+    since: timedelta,
+    left: timedelta,
+    status: Status,
+    text: str,
+) -> None:
+    port = tls_server(since, left)
+    obs = tls.run(check("tls", host="127.0.0.1", port=port), datetime.now(UTC))
+    assert (obs.status, obs.facts.get("issuer")) == (status, "Example CA"), obs.summary_en
+    assert text in obs.summary_en
 
 
 def test_a_server_without_tls_is_failed() -> None:

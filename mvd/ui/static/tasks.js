@@ -5,11 +5,13 @@
 // through ctx.t. Plain ES module, no build step.
 import { esc } from "/static/ds/js/nav.js";
 import { formatDateTime, formatDay } from "/static/ds/js/i18n.js";
+import { CASE_ICONS, caseTitle, casesSection, loadCases } from "/static/cases.js";
 
 const API = "/api/tasks";
 const PAGE = "#/tasks";
 const TASK_ID = /^T-[1-9][0-9]{0,11}$/;
 const BOARD_NAME = /^[a-z0-9][a-z0-9_-]{0,39}$/;
+const CASE_ID = /^cs_[0-9a-f]{16}$/;
 const STATUSES = ["todo", "doing", "waiting", "done"];
 // The most tasks one answer holds.
 const LIST_LIMIT = 500;
@@ -30,7 +32,7 @@ function parseRoute() {
   if (query.get("view") === "all") {
     return { view: "all", board, status, query: (query.get("q") || "").slice(0, 200), old: query.get("old") === "1" };
   }
-  return { view: "mine" };
+  return { view: "mine", case: pick("case", (v) => CASE_ID.test(v)) };
 }
 
 // Whether the page still shows this address; a late answer must not draw over another page.
@@ -116,6 +118,8 @@ async function oneAtATime(el, work) {
   }
 }
 
+// A task without a title of its own (from a conversation the reader is not in) names itself.
+const named = ({ t }, task) => (task.title_label ? { ...task, title: t(task.title_label) } : task);
 const post = (ctx, path, body, method = "POST") => ctx.json(`${API}${path}`, { method, body: JSON.stringify(body) });
 const taskPath = (id) => `/tasks/${encodeURIComponent(id)}`;
 
@@ -254,6 +258,14 @@ function bindAdd(ctx) {
       board: String(data.get("board")),
       priority: data.get("high") ? "high" : "normal",
     };
+    if (form.dataset.case) {
+      // Made of a case: show the new task, which holds the link to it.
+      body.links = [{ kind: "case", ref: form.dataset.case }];
+      return change(ctx, form, async () => {
+        const { task } = await post(ctx, "/tasks", body);
+        if (task) location.hash = `${PAGE}?id=${task.id}`;
+      }, ctx.t("tasks.added"));
+    }
     change(ctx, form, () => post(ctx, "/tasks", body), ctx.t("tasks.added"));
   });
 }
@@ -264,12 +276,57 @@ function frame(ctx, view, boards, board, body) {
   bindAdd(ctx);
 }
 
-async function showMine(ctx, boards) {
+// What waits on this person but is not a task (ADR 0015 decision 10): open cases, and the
+// approvals and proposals to decide, each from its own list. Folded; empty text without any.
+async function elsewhere(ctx, taskable) {
+  const { t, json } = ctx;
+  const toDecide = async (path) => {
+    try {
+      return (await json(path)).to_decide;
+    } catch (error) {
+      if (error.signin) throw error;
+      return [];
+    }
+  };
+  const [cases, approvals, proposals] = await Promise.all([
+    loadCases(json), toDecide("/api/core/approvals"), toDecide("/api/core/proposals"), ...CASE_ICONS.map(ctx.loadIcon),
+  ]);
+  const count = (cases?.length || 0) + approvals.length + proposals.length;
+  if (!count) return "";
+  const line = (a, href) => `<li><a href="${esc(href)}">${esc(t("approvals.line", { who: a.actor, what: t(`action.${a.action}`) }))}</a></li>`;
+  const list = (title, items) => (items.length ? `<h2>${esc(title)}</h2><ul>${items.join("")}</ul>` : "");
+  return `<details class="mvd-mon-more" id="task-elsewhere"><summary>${esc(t("tasks.elsewhere", { count }))}</summary>
+    ${list(t("tasks.elsewhere.approvals"), approvals.map((a) => line(a, `#/approvals?id=${a.id}`)))}
+    ${list(t("concierge.page.proposals"), proposals.map((p) => line(p, "#/concierge")))}
+    ${cases?.length ? casesSection(ctx, cases, { taskable, id: "task-cases" }) : ""}</details>`;
+}
+
+// Opens the add form for a case, with its name as a title to change before it is saved.
+async function fromCase(ctx, id) {
+  const form = ctx.main.querySelector("#task-add");
+  if (!form) return say(ctx, ctx.t("tasks.error.forbidden"));
   const shown = location.hash;
-  const { tasks } = await ctx.json(`${API}/tasks?owner=me`);
+  try {
+    const found = await ctx.json(`/api/concierge/cases/${id}`);
+    if (!still(shown)) return;
+    form.dataset.case = id;
+    form.elements.title.value = caseTitle(ctx, found.case).slice(0, 200);
+    if (form.hidden) ctx.main.querySelector("[data-add]").click();
+    say(ctx, ctx.t("tasks.from_case"));
+  } catch (error) {
+    if (error.signin) return ctx.signin();
+    say(ctx, ctx.t("tasks.case_missing"));
+  }
+}
+
+async function showMine(ctx, boards, route) {
+  const shown = location.hash;
+  const taskable = boards.some((b) => !b.archived && b.may.includes("create"));
+  const [answer, other] = await Promise.all([ctx.json(`${API}/tasks?owner=me`), elsewhere(ctx, taskable)]);
   if (!still(shown)) return;
-  const mine = sortMine(tasks);
-  frame(ctx, "mine", boards, "", mine.length ? rows(ctx, mine) : `<p class="ds-muted">${esc(ctx.t("tasks.none_mine"))}</p>`);
+  const mine = sortMine(answer.tasks.map((x) => named(ctx, x)));
+  frame(ctx, "mine", boards, "", (mine.length ? rows(ctx, mine) : `<p class="ds-muted">${esc(ctx.t("tasks.none_mine"))}</p>`) + other);
+  if (route.case) await fromCase(ctx, route.case);
 }
 
 async function showBoard(ctx, boards, route) {
@@ -280,7 +337,7 @@ async function showBoard(ctx, boards, route) {
   // Per column, so a long one never pushes another off the board.
   const answers = await Promise.all(STATUSES.map((s) => ctx.json(`${API}/tasks?board=${encodeURIComponent(board.name)}&status=${s}`)));
   if (!still(shown)) return;
-  const tasks = answers.flatMap((answer) => answer.tasks);
+  const tasks = answers.flatMap((answer) => answer.tasks.map((x) => named(ctx, x)));
   const count = (s) => (of(s).length < LIST_LIMIT ? of(s).length : `${LIST_LIMIT}+`);
   const here = `${PAGE}?view=board&amp;board=${esc(board.name)}`;
   const current = route.status || "todo";
@@ -346,7 +403,7 @@ async function showAll(ctx, boards, route) {
   if (route.status) query.set("status", route.status);
   if (route.query) query.set("query", route.query);
   if (route.old) query.set("old", "true");
-  const { tasks } = await ctx.json(`${API}/tasks?${query}`);
+  const tasks = (await ctx.json(`${API}/tasks?${query}`)).tasks.map((x) => named(ctx, x));
   if (!still(shown)) return;
   const filters = `<form class="mvd-route-form" data-filter role="search">
     ${field(t("tasks.search"), `<input class="ds-input" name="q" type="search" maxlength="200" value="${esc(route.query)}">`)}
@@ -450,7 +507,8 @@ async function showTask(ctx, boards, id) {
     return;
   }
   if (!still(shown)) return;
-  const { task, links, comments, versions } = read;
+  const { links, comments, versions } = read;
+  const task = named(ctx, read.task);
   const may = new Set(read.may);
   const board = boards.find((b) => b.name === task.board);
   const fact = (label, value) => (value ? `<dt>${esc(label)}</dt><dd>${esc(value)}</dd>` : "");
@@ -546,7 +604,7 @@ export async function showTasks(ctx) {
   if (route.view === "task") return showTask(ctx, boards, route.id);
   if (route.view === "board") return showBoard(ctx, boards, route);
   if (route.view === "all") return showAll(ctx, boards, route);
-  return showMine(ctx, boards);
+  return showMine(ctx, boards, route);
 }
 
 // For the Reception: what waits on this person, new, due today or overdue, as a short block.
@@ -559,7 +617,7 @@ export async function tasksBlock(ctx) {
     if (error.signin) throw error;
     return "";
   }
-  const waiting = sortMine(tasks).filter((task) => task.status === "todo" || isDue(task));
+  const waiting = sortMine(tasks.map((x) => named(ctx, x))).filter((task) => task.status === "todo" || isDue(task));
   if (!waiting.length) return "";
   return `<section class="ds-card mvd-waits" aria-labelledby="reception-tasks"><h2 id="reception-tasks">${esc(t("tasks.waits", { count: waiting.length }))}</h2>
     ${rows(ctx, waiting.slice(0, 5))}<p><a href="${PAGE}">${esc(t("tasks.all_mine"))}</a></p></section>`;

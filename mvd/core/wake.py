@@ -314,14 +314,18 @@ class Wakes:
                 [(now, i) for i in ids],
             )
 
-    def wake_role(self, role_name: str) -> None:
-        """Wake every principal that fills ``role_name`` through a live assignment."""
+    def role_holders(self, role_name: str) -> list[str]:
+        """Every principal that fills ``role_name`` through a live assignment."""
         now = utc_now()
         with self._store.reading() as conn:
             # The assignee, the members of an assigned group, and the members of the groups
             # in an assigned umbrella group (as ``identity.live_assignment`` counts them).
             rows = conn.execute(_ROLE_HOLDERS, (role_name, now) * 3).fetchall()
-        self.wake(str(r[0]) for r in rows)
+        return [str(r[0]) for r in rows]
+
+    def wake_role(self, role_name: str) -> None:
+        """Wake every principal that fills ``role_name`` through a live assignment."""
+        self.wake(self.role_holders(role_name))
 
     def seen(self, principal_id: str) -> None:
         """The entity made an authenticated call: no reminder for what it was woken for.

@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 from cryptography.hazmat.primitives.asymmetric import ec
 from fastapi.testclient import TestClient
+from test_credentials import Phone
 from test_credentials_mail import ADDRESS, ORIGIN, PASSWORD, Outbox
 from test_passkeys import Device, add_passkey
 
@@ -153,3 +154,43 @@ def test_a_failed_registration_sends_no_notice(core: Core, outbox: Outbox) -> No
     assert bad.status_code == 403
     assert notices(outbox) == []
     assert ("core.passkey.add", "failed") in [(e.action, e.outcome) for e in core.audit.entries()]
+
+
+def test_replacing_the_authenticator_is_noticed_and_starting_is_not(
+    core: Core, outbox: Outbox
+) -> None:
+    client, who = signed_in(core)
+    old = Phone(core, core.credentials.totp_begin(who)[0])
+    core.credentials.totp_confirm(who, old.code())
+    phone(core, who)
+    outbox.sent.clear()
+    setup = client.post("/api/core/account/totp", headers=ORIGIN).json()
+    assert notices(outbox) == []
+    new = Phone(core, setup["secret"])
+    confirmed = client.post(
+        "/api/core/account/totp/confirm", json={"code": new.code()}, headers=ORIGIN
+    )
+    assert confirmed.is_success
+    (sent,) = notices(outbox)
+    assert sent[0] == ADDRESS
+    assert "Replace an authenticator" in sent[2]
+    assert "Een authenticator vervangen" in sent[2]
+    assert setup["secret"] not in sent[2]
+    (pushed,) = pushes(core)
+    assert "Replace an authenticator" in pushed[1]
+
+
+def test_a_refused_removal_of_the_last_mail_address_is_audited_without_a_notice(
+    core: Core, outbox: Outbox
+) -> None:
+    client, who = signed_in(core)
+    core.credentials.set_password(who, PASSWORD)
+    outbox.sent.clear()
+    assert client.delete("/api/core/account/email", headers=ORIGIN).status_code == 409
+    assert core.credentials.status(who).email == ADDRESS
+    tried = [e for e in core.audit.entries() if e.action == "core.email.remove"]
+    assert [(e.target, e.outcome) for e in tried] == [
+        (f"principal:{who.id} last-second-step", "denied")
+    ]
+    assert ADDRESS not in str(tried)
+    assert outbox.sent == []

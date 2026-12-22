@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from strong import strong_headers
 
 from mvd import monitoring
 from mvd.app import DOMAINS, build_core, create_app
@@ -72,7 +73,7 @@ def result(check: str = "a.disk", status: str = "healthy", **more: Any) -> dict[
 def enrol(core: Core, client: TestClient, machine: str) -> dict[str, str]:
     who = core.identities.add(f"admin-{machine}", Kind.PERSON)
     core.permissions.grant(who, by=who, bootstrap=True, pattern="system.machine.manage")
-    auth = {"Authorization": f"Bearer {core.identities.issue_token(who.id, 't')[1]}"}
+    auth = strong_headers(core, core.identities.issue_token(who.id, "t")[1])
     code = client.post("/api/system/machines", json={"name": machine}, headers=auth).json()["code"]
     body = {"machine": machine, "code": code, "version": "0.1"}
     token = client.post("/api/system/agent/enrol", json=body).json()["token"]

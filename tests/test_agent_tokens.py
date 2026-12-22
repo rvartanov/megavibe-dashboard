@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from fastapi.testclient import TestClient
+from strong import strong_headers
 
 from mvd.app import build_core, create_app
 from mvd.core.agent_tokens import ACCESS_TOKEN_TYPE, GRANT, TOKEN_SECONDS
@@ -55,7 +56,7 @@ def _service(core: Core, client: TestClient, name: str = "svc") -> dict[str, Any
     made = client.post(
         "/api/core/services",
         json={"name": name, "redirect_uris": [CALLBACK]},
-        headers={"Authorization": f"Bearer {token}"},
+        headers=strong_headers(core, token),
     )
     assert made.status_code == 201, made.text
     return dict(made.json())

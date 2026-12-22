@@ -1,6 +1,6 @@
 // Notifications on this device (ADR 0014): turn push on per device, send a test, see and
-// remove your devices, and set your quiet hours. Plain ES module, no build step. Every text
-// goes through ctx.t, every interpolation through esc().
+// remove your devices, choose push, mail or nothing per kind, and set your quiet hours.
+// Plain ES module, no build step. Every text goes through ctx.t, every interpolation through esc().
 import { esc } from "/static/ds/js/nav.js";
 import { formatDateTime } from "/static/ds/js/i18n.js";
 
@@ -47,9 +47,15 @@ function deviceRow(ctx, d) {
     </div></li>`;
 }
 
+const WAYS = ["push", "mail", "both", "none"];
+function choiceRow({ t }, c) {
+  return `<label class="ds-field"><span class="ds-label">${esc(t(`push.kind.${c.event}`))}</span>
+    <select class="ds-select" data-choice="${esc(c.event)}">${WAYS.map((w) => `<option value="${w}"${w === c.way ? " selected" : ""}>${esc(t(`push.way.${w}`))}</option>`).join("")}</select></label>`;
+}
+
 export async function showPush(ctx) {
   const { main, t, json } = ctx;
-  const [state, devices, quiet] = await Promise.all([json(API), json(`${API}/devices`), json(`${API}/quiet`)]);
+  const [state, devices, quiet, choices] = await Promise.all([json(API), json(`${API}/devices`), json(`${API}/quiet`), json(`${API}/choices`)]);
   let here = "";
   if (!state.enabled) {
     here = `<p class="ds-callout ds-callout--info">${esc(t("push.off_here"))}</p>`;
@@ -63,6 +69,10 @@ export async function showPush(ctx) {
       <p id="push-status" role="status" class="ds-muted"></p></section>
     <section aria-labelledby="push-devices"><h2 id="push-devices">${esc(t("push.devices"))}</h2>
       ${devices.length ? `<ul class="mvd-approvals">${devices.map((d) => deviceRow(ctx, d)).join("")}</ul>` : `<p class="ds-muted">${esc(t("push.none"))}</p>`}</section>
+    <section aria-labelledby="push-choice"><h2 id="push-choice">${esc(t("push.choice"))}</h2>
+      <p class="ds-muted" id="push-choice-about">${esc(t("push.choice_about"))}</p>
+      <div class="mvd-route-form" role="group" aria-labelledby="push-choice" aria-describedby="push-choice-about">${choices.map((c) => choiceRow(ctx, c)).join("")}</div>
+      <p id="push-choice-status" role="status" class="ds-muted"></p></section>
     <section aria-labelledby="push-quiet"><h2 id="push-quiet">${esc(t("push.quiet"))}</h2>
       <p class="ds-muted">${esc(t("push.quiet_about"))}</p>
       <form id="push-quiet-form" class="mvd-route-form">
@@ -117,6 +127,27 @@ export async function showPush(ctx) {
         await showPush(ctx);
       } catch {
         say("error.load");
+      }
+    });
+  });
+
+  // A choice is saved at once; when that fails the list goes back to what is saved.
+  main.querySelectorAll("[data-choice]").forEach((select) => {
+    let saved = select.value;
+    select.addEventListener("change", async () => {
+      const tell = (key) => { main.querySelector("#push-choice-status").textContent = t(key); };
+      const way = select.value;
+      select.disabled = true;
+      try {
+        await json(`${API}/choices`, { method: "PUT", body: JSON.stringify({ event: select.dataset.choice, way }) });
+        saved = way;
+        tell("push.saved");
+      } catch {
+        select.value = saved;
+        tell("push.choice_failed");
+      } finally {
+        select.disabled = false;
+        select.focus();
       }
     });
   });
