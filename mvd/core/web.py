@@ -44,7 +44,7 @@ from pydantic import BaseModel, Field, ValidationError
 from mvd.core import files, i18n, mail, public, search
 from mvd.core.actions import Action, Risk
 from mvd.core.approvals import ApprovalError, ApprovalRequired
-from mvd.core.context import Core, Forbidden
+from mvd.core.context import Core, Forbidden, SignInAgain
 from mvd.core.credentials import (
     MAIL_CODE_MINUTES,
     PASSWORD_MAX,
@@ -394,6 +394,13 @@ def audit_refusal(core: Core, who: Principal, action: str, target: str) -> None:
     core.audit.append(who.actor, action, named, "denied")
 
 
+def strong_sign_in() -> HTTPException:
+    return HTTPException(
+        status.HTTP_403_FORBIDDEN,
+        {"code": "strong_sign_in", "message": "sign in with a passkey first"},
+    )
+
+
 def require_strong(request: Request, who: Principal, action: str, target: str) -> None:
     """403 ``strong_sign_in`` unless the browser session came from a strong sign-in: a passkey,
     or a password with a second step. For what only the person themselves may decide."""
@@ -402,10 +409,7 @@ def require_strong(request: Request, who: Principal, action: str, target: str) -
     live = core.sessions.lookup(sid) if sid else None
     if live is None or not live.strong or live.principal.id != who.id:
         audit_refusal(core, who, action, target)
-        raise HTTPException(
-            status.HTTP_403_FORBIDDEN,
-            {"code": "strong_sign_in", "message": "sign in with a passkey first"},
-        )
+        raise strong_sign_in()
 
 
 def wake_needs_vault() -> HTTPException:
@@ -490,6 +494,8 @@ def perform(
             outcome_detail=outcome_detail,
             at_least=at_least,
         )
+    except SignInAgain:
+        raise strong_sign_in() from None
     except Forbidden:
         raise HTTPException(status.HTTP_403_FORBIDDEN, f"not allowed: {action}") from None
     except ApprovalRequired as exc:
@@ -528,6 +534,11 @@ def require(
     ``at_least`` (file or use the approval, queue the report) as one audited step.
     Nothing is recorded in mode ``free``."""
     mode = core.permissions.mode(who, action, scope)
+    if mode is not None:
+        try:
+            core.refuse_lapsed(who, action, scope)
+        except SignInAgain:
+            raise strong_sign_in() from None
     if mode is None or strictest([mode, at_least]) is not Mode.FREE:
         perform(core, who, action, lambda: None, scope=scope, detail=detail, at_least=at_least)
 
@@ -590,6 +601,7 @@ ACTIONS = (
     # the authentication itself or a person's own credentials, so no grant stands in front.
     Action("core.session.start", Risk.WRITE, "action.core.session.start"),
     Action("core.session.link", Risk.WRITE, "action.core.session.link"),
+    Action("core.session.end", Risk.WRITE, "action.core.session.end"),
     Action("core.passkey.add", Risk.WRITE, "action.core.passkey.add"),
     Action("core.passkey.remove", Risk.WRITE, "action.core.passkey.remove"),
     Action("core.password.set", Risk.WRITE, "action.core.password.set"),
@@ -660,6 +672,7 @@ class PasswordSignIn(BaseModel):
 class SecondStep(BaseModel):
     code: str = Field(min_length=1, max_length=20)
     method: str = Field(default="totp", pattern="^(totp|mail)$")
+    remember: bool = False  # stay signed in on this device
 
 
 class Recovery(BaseModel):
@@ -810,6 +823,7 @@ class StandingOrderRequest(BaseModel):
 
 class PasskeyAnswer(BaseModel):
     credential: dict[str, Any]
+    remember: bool = False  # stay signed in on this device
 
 
 class NewPasskey(BaseModel):
@@ -851,6 +865,37 @@ def _principal_json(p: Principal) -> dict[str, Any]:
     return {"id": p.id, "name": p.name, "kind": p.kind.value, "active": p.active}
 
 
+_BROWSERS = (
+    ("Edg", "Edge"),
+    ("OPR/", "Opera"),
+    ("SamsungBrowser", "Samsung Internet"),
+    ("Firefox", "Firefox"),
+    ("FxiOS", "Firefox"),
+    ("CriOS", "Chrome"),
+    ("Chrome", "Chrome"),
+    ("Safari", "Safari"),
+)
+_SYSTEMS = (
+    ("iPhone", "iPhone"),
+    ("iPad", "iPad"),
+    ("Android", "Android"),
+    ("Windows", "Windows"),
+    ("CrOS", "ChromeOS"),
+    ("Macintosh", "Mac"),
+    ("Linux", "Linux"),
+)
+
+
+def device_name(user_agent: str | None) -> str:
+    """What a person recognises their browser by, such as ``Safari / iPhone``. Only names from
+    these lists; what the browser sent is not kept. Empty when nothing is recognised."""
+    text = (user_agent or "")[:1000]
+    found = (
+        next((name for mark, name in names if mark in text), "") for names in (_BROWSERS, _SYSTEMS)
+    )
+    return " / ".join(name for name in found if name)
+
+
 def router(core: Core) -> APIRouter:
     api = APIRouter()
 
@@ -875,7 +920,12 @@ def router(core: Core) -> APIRouter:
             # None: follow the browser.
             "language": language_of(core.store, who),
             # The browser session this came in on; None for a token.
-            "session": {"started_at": live.started_at.isoformat(), "strong": live.strong}
+            "session": {
+                "started_at": live.started_at.isoformat(),
+                "strong": live.strong,
+                "remembered": live.remembered,
+                "lapsed": live.lapsed,
+            }
             if live
             else None,
         }
@@ -917,6 +967,10 @@ def router(core: Core) -> APIRouter:
 
     def clear_cookie(response: Response) -> None:
         response.delete_cookie(COOKIE, path="/", secure=True, httponly=True, samesite="strict")
+
+    def remembers(request: Request, asked: bool) -> bool:
+        """Whether this sign-in is remembered: when asked, and not on a public entrance."""
+        return asked and not public.on_public(request.scope)
 
     def end_old_session(request: Request) -> None:
         """One live session per browser: a new sign-in ends the one the cookie names."""
@@ -1100,9 +1154,15 @@ def router(core: Core) -> APIRouter:
         body: SecondStep, request: Request, response: Response, background: BackgroundTasks
     ) -> dict[str, Any]:
         own_origin_if_given(request)
+        remember = remembers(request, body.remember)
         try:
             sid, who, expires = core.credentials.second_step(
-                request.cookies.get(TICKET_COOKIE), body.code, body.method
+                request.cookies.get(TICKET_COOKIE),
+                body.code,
+                body.method,
+                remember=remember,
+                device=device_name(request.headers.get("user-agent")),
+                replaces=request.cookies.get(COOKIE),
             )
         except SignInFailed as exc:
             raise sign_in_failed(
@@ -1116,7 +1176,8 @@ def router(core: Core) -> APIRouter:
         response.delete_cookie(
             TICKET_COOKIE, path=TICKET_PATH, secure=True, httponly=True, samesite="strict"
         )
-        signed_in(request, who, f"password+{body.method}", background=background)
+        kept = " remembered" if remember else ""
+        signed_in(request, who, f"password+{body.method}", kept, background=background)
         return _me(who)
 
     def passkey_http(exc: PasskeyError) -> HTTPException:
@@ -1162,9 +1223,15 @@ def router(core: Core) -> APIRouter:
         background: BackgroundTasks,
     ) -> dict[str, Any]:
         own_origin_if_given(request)
+        remember = remembers(request, body.remember)
         try:
             sid, who, expires = core.passkeys.login(
-                rp, body.credential, request.cookies.get(BINDING_COOKIE)
+                rp,
+                body.credential,
+                request.cookies.get(BINDING_COOKIE),
+                remember=remember,
+                device=device_name(request.headers.get("user-agent")),
+                replaces=request.cookies.get(COOKIE),
             )
         except PasskeyFailed as exc:
             raise sign_in_failed(request, "passkey", exc.principal) from None
@@ -1175,7 +1242,8 @@ def router(core: Core) -> APIRouter:
         response.delete_cookie(
             BINDING_COOKIE, path=BINDING_PATH, secure=True, httponly=True, samesite="strict"
         )
-        signed_in(request, who, "passkey", background=background)
+        kept = " remembered" if remember else ""
+        signed_in(request, who, "passkey", kept, background=background)
         return _me(who)
 
     @api.get("/passkeys")
@@ -1818,9 +1886,10 @@ def router(core: Core) -> APIRouter:
     from mvd.core import web_credentials  # imports this module; only at router time
 
     web_credentials.routes(api, core)
-    from mvd.core import web_push  # imports this module; only at router time
+    from mvd.core import web_devices, web_push  # import this module; only at router time
 
     web_push.routes(api, core)
+    web_devices.routes(api, core)
     from mvd.core import web_mail  # imports this module; only at router time
 
     web_mail.routes(api, core)

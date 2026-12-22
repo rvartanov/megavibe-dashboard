@@ -485,7 +485,10 @@ export async function editView(ctx, route, shown) {
   }
   // Say so before someone fills in a form, not after.
   if (list.sign_in_again) {
-    page(ctx, ctx.t("domain.monitoring"), `<p class="ds-callout ds-callout--warning" role="alert">${esc(ctx.t("monitoring.edit.sign_in_again"))}</p>`);
+    page(ctx, ctx.t("domain.monitoring"), `<p class="ds-callout ds-callout--warning" role="alert">${esc(ctx.t("monitoring.edit.sign_in_again"))}</p>
+      <button class="ds-btn ds-btn--primary" type="button" data-confirm-you>${esc(ctx.t("confirm_you.title"))}</button>`);
+    ctx.main.querySelector("[data-confirm-you]").addEventListener("click", () =>
+      ctx.confirmYou().then((yes) => (yes ? editView(ctx, route, shown) : null)).catch(() => location.reload()));
     return;
   }
   const check = list.checks.find((c) => c.id === route.id);

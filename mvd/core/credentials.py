@@ -43,7 +43,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from mvd.core.identity import Identities, Kind, Principal
 from mvd.core.last_method import WorkingMethods
 from mvd.core.mail import Sender
-from mvd.core.sessions import SessionError, Sessions, digest, iso
+from mvd.core.sessions import REMEMBER_DAYS, SessionError, Sessions, digest, iso
 from mvd.core.storage import Migration, Schema, Store, utc_now
 
 PASSWORD_MIN = 10
@@ -498,7 +498,14 @@ class Credentials:
         return ticket, person, methods
 
     def second_step(
-        self, ticket: str | None, code: str, method: str = TOTP
+        self,
+        ticket: str | None,
+        code: str,
+        method: str = TOTP,
+        *,
+        remember: bool = False,
+        device: str = "",
+        replaces: str | None = None,
     ) -> tuple[str, Principal, datetime]:
         """Finish a password sign-in with an authenticator or mail code: a strong session."""
         if not ticket or len(ticket) > 200:
@@ -525,7 +532,7 @@ class Credentials:
                 raise SignInFailed(person, self._failed(principal_id))
             if not self._drop_ticket(key):
                 raise SignInFailed(person)  # another request used this ticket first
-            return self._start(person, MAIL)
+            return self._start(person, MAIL, remember, device, replaces)
         with self._store.transaction() as conn:
             totp = conn.execute(
                 "SELECT secret, last_step FROM person_totp WHERE principal = ?", (principal_id,)
@@ -547,11 +554,14 @@ class Credentials:
             raise SignInFailed(person, self._failed(principal_id))
         if not self._drop_ticket(key):
             raise SignInFailed(person)  # another request used this ticket first
-        return self._start(person, TOTP)
+        return self._start(person, TOTP, remember, device, replaces)
 
-    def _start(self, person: Principal, second_step: str) -> tuple[str, Principal, datetime]:
+    def _start(
+        self, person: Principal, second_step: str, remember: bool, device: str, replaces: str | None
+    ) -> tuple[str, Principal, datetime]:
+        days = REMEMBER_DAYS if remember else TOKEN_DAYS
         try:
-            token_id, _ = self._identities.issue_token(person.id, "password sign-in", TOKEN_DAYS)
+            token_id, _ = self._identities.issue_token(person.id, "password sign-in", days)
         except ValueError:
             raise SignInFailed(person) from None
         with self._store.transaction() as conn:
@@ -560,7 +570,9 @@ class Credentials:
                 (token_id, person.id, second_step),
             )
         try:
-            return self._sessions.start(token_id)
+            return self._sessions.start(
+                token_id, remember=remember, device=device, replaces=replaces
+            )
         except SessionError:
             raise SignInFailed(person) from None
 

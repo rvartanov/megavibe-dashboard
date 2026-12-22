@@ -84,7 +84,7 @@ from mvd.core.passkeys import Origins, Passkeys
 from mvd.core.permissions import Permissions
 from mvd.core.proposals import Proposals
 from mvd.core.roles import Roles
-from mvd.core.sessions import Sessions
+from mvd.core.sessions import COOKIE, Sessions
 from mvd.core.signout import SignOuts
 from mvd.core.standing import StandingOrders
 from mvd.core.storage import Schema, Store, open_read_only
@@ -768,6 +768,11 @@ def create_app(core: Core, public_listener: bool = False) -> FastAPI:
         public.mark(request.scope, is_public)
         if is_public and public.refused(request.method, request.url.path, request.headers):
             return JSONResponse({"detail": "not on this address"}, status_code=403)
+        sid = request.cookies.get(COOKIE) if is_public else None
+        if sid:
+            remembered = await run_in_threadpool(core.sessions.is_remembered, sid)
+            if remembered:
+                public.drop_cookie(request.scope, COOKIE)
         return await call_next(request)
 
     def microphone() -> bool:

@@ -52,6 +52,12 @@ password, a second factor; rule 47 describes how the second step works.
    waits 15 minutes. At most 3 mail codes or recovery mails per person per hour. A TOTP code
    works once. Everything is audited without secrets or codes.
 
+8. **Remembered devices** (added 22-12-2026). A person may stay signed in on a device of their
+   own: 30 days without use, 90 days at most, only after a strong sign-in and not on a public
+   entrance. Such a session stops being strong when an ordinary one would have ended, so
+   everything that asks for a strong sign-in asks for it again. The person sees and ends their
+   devices under Account ([sign-in.md](../sign-in.md#staying-signed-in-on-a-device)).
+
 ## Consequences
 
 - The operator sets the mail settings for the server once (host, port, `starttls` or `tls`,
