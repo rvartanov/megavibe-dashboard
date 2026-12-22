@@ -1,6 +1,6 @@
 # ADR 0018: Small apps, podcasts and message channels: what MVD does and does not take in
 
-- Status: proposed, 22-12-2026 (design only; issues #11, #12 and #15)
+- Status: accepted, 22-12-2026 (the maintainer's choice; design only; issues #11, #12 and #15)
 - Builds on: [ADR 0002](0002-connections.md), [ADR 0004](0004-concierge.md) (decision 6),
   [ADR 0005](0005-single-sign-on.md), [ADR 0007](0007-agent-identity.md),
   [ADR 0008](0008-focus.md) (the test in decision 4),
@@ -80,11 +80,11 @@ Checked on 22-12-2026. It adds a second message on the same phone that can alrea
 
 - Nothing new is built from this ADR. The Services page (product.md, step 10) still has to be
   built; until then an app or the podcast server shows only in Monitoring.
-- #11, #12 and #15 close with a link here. "Spaces" leaves the parked list in
+- #11, #12 and #15 close with a link here. "Spaces" is off the parked list in
   [product.md](../design/product.md).
 - The word "space" keeps one meaning in MVD: the space of a conversation.
 
-## For the maintainer to decide
+## The maintainer's choice
 
-Agree with these borders, or name the part that should come into MVD after all. The other
-choice for spaces is a separate product next to MVD, with its own repository and design.
+All three stay outside MVD (chosen 22-12-2026). Not chosen: a separate product for spaces next
+to MVD, or taking a part into MVD after all.

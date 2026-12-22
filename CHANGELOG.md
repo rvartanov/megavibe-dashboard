@@ -2,8 +2,8 @@
 
 ## Unreleased / Niet uitgebracht
 
-- ADR 0018 (proposed): podcasts and small private apps stay outside MVD and join as services; push and mail stay the only message channels, with rules for a later one. Design only.
-- ADR 0018 (voorgesteld): podcasts en kleine privé-apps blijven buiten MVD en sluiten aan als dienst; push en mail blijven de enige meldkanalen, met regels voor een later kanaal. Alleen ontwerp.
+- ADR 0018 (accepted): podcasts and small private apps stay outside MVD and join as services; push and mail stay the only message channels, with rules for a later one. Design only.
+- ADR 0018 (aanvaard): podcasts en kleine privé-apps blijven buiten MVD en sluiten aan als dienst; push en mail blijven de enige meldkanalen, met regels voor een later kanaal. Alleen ontwerp.
 - Core: links between domains (ADR 0015 step 3): a domain names the kinds of reference it owns (`Domain.links`), and `core.links` answers their title, state and page with the viewer's own rights; a reference the viewer may not read answers the same as one that does not exist. Core itself knows `url` and `approval`. Nothing uses it yet.
 - Core: koppelingen tussen domeinen (ADR 0015 stap 3): een domein noemt de soorten verwijzing die het bezit (`Domain.links`), en `core.links` geeft titel, stand en pagina met de rechten van de kijker zelf; een verwijzing die de kijker niet mag lezen geeft hetzelfde antwoord als een die niet bestaat. Core kent zelf `url` en `approval`. Nog niets gebruikt het.
 - Account page (plan step 4): `#/account` holds passkeys, password, authenticator, mail address, your language and how you are signed in (`#/passkeys` keeps working). The language (Dutch, English or the browser's) is kept on your account and follows you to every browser: `PUT /api/core/account/language` (action `core.account.language`, new schema `core_language`), with `language` and `session` in `GET /api/core/me`.

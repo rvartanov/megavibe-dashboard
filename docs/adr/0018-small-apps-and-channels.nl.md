@@ -1,6 +1,6 @@
 # ADR 0018: Kleine apps, podcasts en meldkanalen: wat MVD wel en niet opneemt
 
-- Status: voorgesteld, 22-12-2026 (alleen ontwerp; issues #11, #12 en #15)
+- Status: aanvaard, 22-12-2026 (de keuze van de beheerder; alleen ontwerp; issues #11, #12 en #15)
 - Bouwt op: [ADR 0002](0002-connections.nl.md), [ADR 0004](0004-concierge.nl.md) (besluit 6),
   [ADR 0005](0005-single-sign-on.nl.md), [ADR 0007](0007-agent-identity.nl.md),
   [ADR 0008](0008-focus.nl.md) (de toets in besluit 4),
@@ -83,11 +83,11 @@ Nagekeken op 22-12-2026. Het geeft een tweede bericht op dezelfde telefoon die a
 
 - Uit deze ADR wordt niets nieuws gebouwd. De pagina Diensten (product.md, stap 10) moet nog
   komen; tot dan staat een app of de podcastserver alleen in Bewaking.
-- #11, #12 en #15 gaan dicht met een link hierheen. "Spaces" gaat van de lijst "Parked" in
-  [product.md](../design/product.md) af.
+- #11, #12 en #15 gaan dicht met een link hierheen. "Spaces" staat niet meer op de lijst "Parked" in
+  [product.md](../design/product.md).
 - Het woord "ruimte" houdt één betekenis in MVD: de ruimte van een gesprek.
 
-## Aan de beheerder
+## De keuze van de beheerder
 
-Akkoord met deze grenzen, of noem het deel dat toch in MVD moet komen. De andere keuze voor
-ruimtes is een apart product naast MVD, met een eigen repository en ontwerp.
+Alle drie blijven buiten MVD (gekozen 22-12-2026). Niet gekozen: een apart product voor ruimtes
+naast MVD, of toch een deel in MVD opnemen.
