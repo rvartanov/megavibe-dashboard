@@ -193,7 +193,11 @@ def build_core(
     web_sessions = Sessions(store, identities)
     provider = OIDC(store, identities, web_sessions, perms)
     roles = Roles(store, identities, perms)
-    working = WorkingMethods(allowed.rp_ids(), mail_sender is not None)
+    fixed_sender = mail_sender
+    working = WorkingMethods(
+        allowed.rp_ids(),
+        lambda: (mail_source() if mail_source else fixed_sender) is not None,
+    )
     core = Core(
         store=store,
         actions=actions,
