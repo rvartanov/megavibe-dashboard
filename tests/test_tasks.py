@@ -13,12 +13,15 @@ from fastapi.testclient import TestClient
 
 from mvd import tasks
 from mvd.app import build_core, create_app
+from mvd.communication.conversations import Conversations
+from mvd.concierge.cases import Cases
 from mvd.core.approvals import ApprovalError
 from mvd.core.context import Core
 from mvd.core.identity import Kind, Principal
 from mvd.core.mcp import run_tool, tools_of, visible
 from mvd.core.proposals import ProposalError
 from mvd.core.tools import ToolError
+from mvd.docs.pages import Pages
 from mvd.tasks import BOARD_MANAGE, CLOSE, COMMENT, CREATE, MOVE, READ, UPDATE
 from mvd.tasks import store as task_store
 
@@ -652,3 +655,61 @@ def test_a_proposal_does_not_go_around_a_held_right_that_asks(
     with core.store.reading() as conn:
         for table in ("proposal", "approval"):
             assert conn.execute(f"SELECT count(*) FROM {table}").fetchone()[0] == 0
+
+
+def test_a_task_shows_its_links_with_the_rights_of_the_viewer(
+    core: Core, client: TestClient, admin: Principal, a: User
+) -> None:
+    conversations = Conversations(core.store)
+    talk = conversations.start(a.who, "Backups", space="estate")
+    note = conversations.post(a.who, talk, "The backup of server-a failed")
+    case = Cases(core.store).signal("monitoring.incident", "check:wiki", key="cases.open")
+    Pages(core.store).write(a.who, "services/wiki", "# The wiki\n", base_version=0)
+    links = [
+        {"kind": "conversation", "ref": talk.id},
+        {"kind": "message", "ref": note.id},
+        {"kind": "case", "ref": case},
+        {"kind": "page", "ref": "services/wiki"},
+        {"kind": "resource", "ref": "server-a"},
+        {"kind": "url", "ref": "https://example.test/pull/1"},
+    ]
+    a.add(links=links)
+    b = _user(core, client, admin, "agent-b", (READ,))
+    # Nothing but the web address: no member, no wiki, no cases.
+    seen = b("GET", "/tasks/T-1")["links"]
+    assert [link["available"] for link in seen] == [False] * 5 + [True]
+    assert all(set(link) == {"kind", "ref", "available"} for link in seen[:5])
+    for action in ("communication.conversation.read", "concierge.case.read", "docs.page.read"):
+        core.permissions.grant(a.who, by=admin, pattern=action)
+        core.permissions.grant(b.who, by=admin, pattern=action)
+    shown = a("GET", "/tasks/T-1")["links"]
+    assert [link.get("title") for link in shown] == [
+        "Backups",
+        "The backup of server-a failed",
+        "check:wiki",
+        "The wiki",
+        None,
+        "https://example.test/pull/1",
+    ]
+    assert shown[2]["state"] == "open"
+    # The right to read conversations is not enough: membership decides.
+    seen = b("GET", "/tasks/T-1")["links"]
+    assert [link["available"] for link in seen] == [False, False, True, True, False, True]
+    assert _tool(core, b, "task_get", {"id": "T-1"})["links"] == seen
+
+
+def test_boards_and_tasks_say_what_the_caller_may_change(
+    core: Core, client: TestClient, admin: Principal, a: User
+) -> None:
+    a.add()
+    b = _user(core, client, admin, "agent-b", (READ, COMMENT), scope="board:estate")
+    assert b("GET", "/tasks/T-1")["may"] == ["comment"]
+    assert b("GET", "/boards")["boards"][0]["may"] == ["comment"]
+    assert a("GET", "/tasks/T-1")["may"] == ["create", "update", "move", "close", "comment"]
+    # Who can own a task is told only to who may set an owner, and only who reads the board.
+    core.identities.add("stranger", Kind.PERSON)
+    b("GET", "/boards/estate/owners", 403)
+    a("GET", "/boards/nowhere/owners", 404)
+    owners = {o["owner"] for o in a("GET", "/boards/estate/owners")["owners"]}
+    assert {"agent-a", "agent-b"} <= owners
+    assert "stranger" not in owners

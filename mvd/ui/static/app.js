@@ -16,6 +16,7 @@ import { showSettings } from "/static/settings.js";
 import { showConcierge } from "/static/concierge.js";
 import { showWiki } from "/static/wiki.js";
 import { showConversations } from "/static/conversations.js";
+import { showTasks, tasksBlock } from "/static/tasks.js";
 import { approvalsBlock, showApprovals } from "/static/approvals.js";
 
 // Signed-in browsers hold an HttpOnly session cookie; script never sees a secret.
@@ -497,12 +498,12 @@ async function countWaiting() {
 }
 
 async function showReception() {
-  const [rows, cases, waiting] = await Promise.all([json("/api/ui/reception"), loadCases(json), approvalsBlock({ t, json })]);
+  const [rows, cases, waiting, tasks] = await Promise.all([json("/api/ui/reception"), loadCases(json), approvalsBlock({ t, json }), tasksBlock({ t, json, icons, loadIcon })]);
   await Promise.all(CASE_ICONS.map(loadIcon));
   const state = { ok: "success", warning: "warning", down: "danger" };
   // What needs attention comes first (ADR 0009 decision 6); closing is on the Concierge page.
   const open = casesSection({ t, i18n, icons }, cases, { id: "reception-cases" });
-  main.innerHTML = `<h1>${esc(t("reception.title"))}</h1><p>${esc(t("reception.intro"))}</p>${waiting}${open}
+  main.innerHTML = `<h1>${esc(t("reception.title"))}</h1><p>${esc(t("reception.intro"))}</p>${waiting}${tasks}${open}
     <ul class="mvd-health">${rows.map((r) => `<li class="ds-card">${icons.get(r.icon) || ""}
       <span>${esc(t(r.label))}</span>
       <span class="ds-status ds-status--${Object.hasOwn(state, r.status) ? state[r.status] : "info"}">${esc(t(`status.${r.status}`))}</span></li>`).join("")}</ul>`;
@@ -527,6 +528,7 @@ async function route() {
     else if (page === "oidc") await showOidc({ main, t, json, passkey: passkeysSupported() ? signInWithPasskey : null });
     else if (page === "docs") await showWiki({ main, t, json, signin: () => showSignin() });
     else if (page === "conversations") await showConversations({ main, t, json, icons, loadIcon, signin: () => showSignin() });
+    else if (page === "tasks") await showTasks({ main, t, json, icons, loadIcon, signin: () => showSignin() });
     else if (page === "concierge") await showConcierge({ main, t, i18n, json, icons, loadIcon, signin: () => showSignin() });
     else if (page === "settings") await showSettings({ main, t, json, signin: () => showSignin() });
     else if (page === "security") await showSecurity({ main, t, i18n, json, icons, loadIcon, passkey: passkeysSupported() ? signInWithPasskey : null });
