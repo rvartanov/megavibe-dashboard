@@ -351,6 +351,17 @@ class Vault:
             if not result.rowcount:
                 raise DuplicateEntry("the item exists")
 
+    def remove(self, folder: str, name: str) -> bool:
+        """Delete one item; False when it was not there."""
+        scope = self._folder_index(folder)
+        index = self._entry_index(scope, name)
+        with self._connection(write=True) as conn:
+            self._existing(conn, scope)
+            gone = conn.execute(
+                "DELETE FROM entries WHERE folder_idx = ? AND idx = ?", (scope, index)
+            ).rowcount
+        return bool(gone)
+
     def get(self, folder: str, name: str) -> str:
         scope = self._folder_index(folder)
         index = self._entry_index(scope, name)

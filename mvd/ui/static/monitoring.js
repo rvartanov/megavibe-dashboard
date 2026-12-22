@@ -175,7 +175,7 @@ function stoppedCallout(ctx, report) {
 
 function mailCallout(ctx, report) {
   if (!report.mail || report.mail === "configured") return "";
-  return `<p class="ds-callout ds-callout--warning">${esc(ctx.t(`monitoring.mail_page.${report.mail}`))}</p>`;
+  return `<p class="ds-callout ds-callout--warning">${esc(ctx.t(`monitoring.mail_page.${report.mail}`))} <a href="#/settings">${esc(ctx.t("settings.set_up_link"))}</a></p>`;
 }
 
 function caseFor(cases, incident) {

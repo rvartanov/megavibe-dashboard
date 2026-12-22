@@ -10,6 +10,7 @@ import { showRoles } from "/static/roles.js";
 import { showOAuth } from "/static/oauth.js";
 import { showOidc } from "/static/oidc.js";
 import { showSecurity } from "/static/security.js";
+import { showSettings } from "/static/settings.js";
 import { showConcierge } from "/static/concierge.js";
 import { showWiki } from "/static/wiki.js";
 import { showConversations } from "/static/conversations.js";
@@ -410,7 +411,12 @@ async function renderNav(menu) {
     reception: reception ? asDomain(reception) : { id: "reception", label: "domain.reception", icon: "house", href: "#/reception" },
     groups: [{ id: "estate", label: "domain.group.estate", domains: rest.filter((d) => d.domain !== "core").map(asDomain) }],
     pinned: ["monitoring", "docs", "ai"],
-    manage: { id: "manage", label: "domain.group.manage", domains: rest.filter((d) => d.domain === "core").map(asDomain) },
+    // Core's entries (Roles, Settings) each get their own place in the manage group.
+    manage: {
+      id: "manage",
+      label: "domain.group.manage",
+      domains: rest.filter((d) => d.domain === "core").flatMap((d) => d.items.map((i) => ({ id: i.path.slice(1), label: i.label, icon: i.icon, href: `#${i.path}` }))),
+    },
     more: { label: "shell.more", title: "shell.more.title", icon: "ellipsis" },
   };
   // A fresh, empty nav element: the design system binds each nav element once, so a second
@@ -453,6 +459,7 @@ async function route() {
     else if (page === "docs") await showWiki({ main, t, json, signin: () => showSignin() });
     else if (page === "conversations") await showConversations({ main, t, json, icons, loadIcon, signin: () => showSignin() });
     else if (page === "concierge") await showConcierge({ main, t, i18n, json, icons, loadIcon, signin: () => showSignin() });
+    else if (page === "settings") await showSettings({ main, t, json, signin: () => showSignin() });
     else if (page === "security") await showSecurity({ main, t, i18n, json, icons, loadIcon, passkey: passkeysSupported() ? signInWithPasskey : null });
     else showDomain(page);
   } catch (error) {

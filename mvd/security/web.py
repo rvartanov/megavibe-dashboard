@@ -26,10 +26,12 @@ from mvd.core.identity import Principal
 from mvd.core.mcp import RESERVED
 from mvd.core.paths import InsecurePathError
 from mvd.core.sessions import COOKIE
+from mvd.core.settings import SECRET_FOLDER
 from mvd.core.tools import Tool, ToolError
 from mvd.core.web import CallerDep, bad_request, perform
 from mvd.security import actions
 from mvd.security.actions import folder_scope
+from mvd.security.secrets import RESERVED_MESSAGE, reserved
 from mvd.security.service import NotConfigured, Service, Settings
 from mvd.security.vault import MAX_VALUE, DuplicateEntry, VaultError, VaultNotFound, check_folder
 
@@ -39,6 +41,22 @@ CONFIRM_AGAIN = (
     f"seeing or changing a value needs a passkey sign-in from the last {CONFIRM_MINUTES} minutes:"
     " confirm with your passkey again"
 )
+
+
+# The vault folder MVD keeps its own secrets in (Settings: the SMTP password, the DNS key;
+# ADR 0011 decision 8). Its items are changed on the Settings page only and never shown
+# back: the Vault page, the vault tools and the compatibility API list the folder and its
+# item names with a lock, and refuse to read, write or make a folder in it.
+
+
+def _refuse_reserved(core: Core, who: Principal, action: str, folder: str) -> None:
+    """A change or read in the reserved folder: refused (409) and audited, before any
+    right is looked at, whoever asks."""
+    if reserved(folder):
+        core.audit.append(who.actor, action, f"{folder_scope(SECRET_FOLDER)} reserved", "denied")
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, {"code": "reserved_folder", "message": RESERVED_MESSAGE}
+        )
 
 
 class ItemRef(BaseModel):
@@ -138,7 +156,8 @@ def router(core: Core, settings: Settings | None = None) -> APIRouter:
     def list_folders(who: CallerDep) -> dict[str, Any]:
         """The folders the caller may see the names of; others stay invisible."""
         with _errors():
-            return {"folders": service().visible_folders(lambda f: may_list(who, f))}
+            found = service().visible_folders(lambda f: may_list(who, f))
+            return {"folders": found, "reserved": [f for f in found if reserved(f)]}
 
     @api.get("/folders/{folder:path}/items")
     def list_items(folder: str, who: CallerDep) -> dict[str, Any]:
@@ -147,13 +166,14 @@ def router(core: Core, settings: Settings | None = None) -> APIRouter:
             names = perform(
                 core, who, actions.FOLDER_READ, lambda: service().vault().names(folder), scope
             )
-            return {"folder": folder, "items": names}
+            return {"folder": folder, "items": names, "reserved": reserved(folder)}
 
     @api.post("/folders", status_code=201)
     def create_folder(body: NewFolder, who: CallerDep) -> dict[str, Any]:
         # As in the Secrets Service, a folder is made inside one you hold: the check is on
         # the parent folder, and a top-level folder needs the right on every folder.
         _scope(body.name)
+        _refuse_reserved(core, who, actions.FOLDER_CREATE, body.name)
         parent, _, _ = body.name.rpartition("/")
         scope = _scope(parent) if parent else None
         with _errors():
@@ -169,6 +189,7 @@ def router(core: Core, settings: Settings | None = None) -> APIRouter:
     @api.post("/secrets/read")
     def read_value(body: ItemRef, who: CallerDep, request: Request) -> dict[str, str]:
         scope = _scope(body.folder)
+        _refuse_reserved(core, who, actions.SECRET_READ, body.folder)
         _person_check(core, request, who, reveals)
         with _errors():
             value = perform(
@@ -184,6 +205,7 @@ def router(core: Core, settings: Settings | None = None) -> APIRouter:
     @api.put("/secrets")
     def write_value(body: NewValue, who: CallerDep, request: Request) -> dict[str, bool]:
         scope = _scope(body.folder)
+        _refuse_reserved(core, who, actions.SECRET_WRITE, body.folder)
         _person_check(core, request, who, None)
         with _errors():
             perform(
@@ -232,6 +254,12 @@ def _tool_scope(folder: str) -> str:
         raise ToolError("invalid folder name") from None
 
 
+def _tool_refuse_reserved(core: Core, who: Principal, action: str, folder: str) -> None:
+    if reserved(folder):
+        core.audit.append(who.actor, action, f"{folder_scope(SECRET_FOLDER)} reserved", "denied")
+        raise ToolError(RESERVED_MESSAGE)
+
+
 def tools(core: Core, settings: Settings | None = None) -> list[Tool]:
     """The vault over MCP, for an agent with a role (step 7a). The same actions and
     ``vault:<folder>`` scopes as the API, through ``perform``: reading or writing a value
@@ -261,6 +289,7 @@ def tools(core: Core, settings: Settings | None = None) -> list[Tool]:
     def read(who: Principal, args: Mapping[str, Any]) -> dict[str, str]:
         folder, name = _text(args, "folder"), _text(args, "name")
         scope = _tool_scope(folder)
+        _tool_refuse_reserved(core, who, actions.SECRET_READ, folder)
         with _errors():
             value = perform(
                 core,
@@ -281,6 +310,7 @@ def tools(core: Core, settings: Settings | None = None) -> list[Tool]:
         if not isinstance(create_only, bool):
             raise ToolError("create_only is true or false")
         scope = _tool_scope(folder)
+        _tool_refuse_reserved(core, who, actions.SECRET_WRITE, folder)
         with _errors():
             perform(
                 core,

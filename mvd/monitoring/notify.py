@@ -1,11 +1,15 @@
 """Notices: one mail per run, plain text and HTML.
 
-The mail settings come from the environment, or from a TOML file outside the repository
-named by ``MVD_MONITORING_MAIL_FILE``; the environment wins. No secret is ever read from
-the registry or kept in code: the password comes from a file (a systemd credential called
+Notices go through core mail (Settings > Mail) to the people on Settings > Notices (ADR 0011,
+design section 3.3); the service builds one :class:`MailConfig` per recipient from those.
+
+The older settings of monitoring's own still work and win when set (an existing install keeps
+running unchanged): the environment, or a TOML file outside the repository named by
+``MVD_MONITORING_MAIL_FILE``; the environment wins. No secret is ever read from the registry
+or kept in code: the password comes from a file (a systemd credential called
 ``smtp-password`` when no file is named).
 
-Settings (file key, or environment variable ``MVD_MONITORING_<NAME>``):
+Older settings (file key, or environment variable ``MVD_MONITORING_<NAME>``):
 
 - ``smtp_host`` (``SMTP_HOST``), ``smtp_port`` (``SMTP_PORT``), ``smtp_user``
   (``SMTP_USER``), ``sender`` (``MAIL_SENDER``), ``recipient`` (``MAIL_RECIPIENT``)
@@ -25,19 +29,16 @@ from __future__ import annotations
 
 import html
 import os
-import smtplib
-import ssl
 import tomllib
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from email.message import EmailMessage
-from email.utils import make_msgid
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from mvd.core import i18n
+from mvd.core import i18n, mail
 from mvd.monitoring.registry import Registry
 from mvd.monitoring.rules import Event, Policy
 from mvd.monitoring.runner import Outcome
@@ -70,10 +71,12 @@ class MailConfig:
     user: str
     sender: str
     recipient: str
-    password_file: Path
+    password_file: Path | None
     status_page: str | None = None
     language: str = DEFAULT_LANGUAGE
     security: str = "tls"
+    # Reads the password at send time (core mail, a vault secret); wins over the file.
+    password_reader: Callable[[], str | None] | None = None
 
 
 def config_from_environment(environ: Mapping[str, str] | None = None) -> MailConfig | None:
@@ -297,25 +300,24 @@ def render_html(mail: Mail) -> str:
     )
 
 
-def send(mail: Mail, cfg: MailConfig) -> None:
+def send(notice: Mail, cfg: MailConfig) -> None:
+    """Send one notice mail to ``cfg.recipient`` through core mail's transport."""
     msg = EmailMessage()
-    msg["Subject"] = mail.subject
+    msg["Subject"] = notice.subject
     msg["From"] = cfg.sender
     msg["To"] = cfg.recipient
-    msg["Message-ID"] = make_msgid(domain=cfg.sender.rsplit("@", 1)[-1])
-    msg.set_content(render_text(mail))
-    msg.add_alternative(render_html(mail), subtype="html")
+    msg.set_content(render_text(notice))
+    msg.add_alternative(render_html(notice), subtype="html")
+    transport = mail.MailSettings(
+        cfg.host,
+        cfg.port,
+        cfg.user,
+        cfg.sender,
+        cfg.password_file,
+        cfg.security,
+        password_reader=cfg.password_reader,
+    )
     try:
-        password = cfg.password_file.read_text().strip()
-        context = ssl.create_default_context()
-        if cfg.security == "starttls":
-            with smtplib.SMTP(cfg.host, cfg.port, timeout=30) as smtp:
-                smtp.starttls(context=context)
-                smtp.login(cfg.user, password)
-                smtp.send_message(msg)
-        else:
-            with smtplib.SMTP_SSL(cfg.host, cfg.port, context=context, timeout=30) as smtp:
-                smtp.login(cfg.user, password)
-                smtp.send_message(msg)
-    except (OSError, smtplib.SMTPException) as exc:
-        raise NotifyError(f"sending failed: {type(exc).__name__}") from exc
+        mail.deliver(transport, msg)
+    except mail.MailError as exc:
+        raise NotifyError(str(exc)) from exc

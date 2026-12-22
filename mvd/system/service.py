@@ -302,6 +302,10 @@ class Service:
     # -- wiring ---------------------------------------------------------------------------
 
     @property
+    def settings(self) -> Settings:
+        return self._settings
+
+    @property
     def directory(self) -> Path:
         return self._settings.directory or self.core.store.path.parent / DIRECTORY
 

@@ -17,7 +17,8 @@ without AI. It replaces Argos (see [How Argos maps to MVD](#how-argos-maps-to-mv
   minutes in the future is refused.
 - **Calm incidents.** An incident opens after two bad runs in a row and closes after two good
   runs in a row. An open incident is announced again at most once an hour. Between 23:00 and
-  08:00 (local time, `MVD_MONITORING_TIMEZONE`, default `Europe/Amsterdam`; an unknown zone is refused
+  08:00 (the quiet hours and time zone of Settings > General, default `Europe/Amsterdam`;
+  `MVD_MONITORING_TIMEZONE` still wins when set; an unknown zone is refused
 at start by `mvd serve` and the monitoring commands) only severity 1
   goes out; the rest waits in the notice outbox until the morning (an opening, a worsening and
   a recovery alike, also when the incident is closed by then). A push check that stops reporting turns
@@ -82,8 +83,22 @@ Mail settings are not part of the registry; a `[notify]` table is refused with a
 
 ## Notices
 
-Mail is optional and read from the environment, or from a TOML file outside the repository
-named by `MVD_MONITORING_MAIL_FILE` (the environment wins). Without `smtp_host` no mail is sent.
+Notices go through MVD's own mail (Settings › Mail, see [settings.md](../settings.md)) to the
+people on Settings › Notices, **Who gets notices**: people with a confirmed mail address, each
+a mail of their own; nobody picked means the maintainer (the first administrator). The mail is
+in the server language and links to the Monitoring page at the address of this MVD. Without
+mail set up no notice is sent; with mail but nobody reachable the notices wait and the card
+says so. When a mail reaches at least one person the notices count as sent; only when every
+send fails do they wait for the next run.
+
+The older settings of monitoring's own still work and win, so an existing install keeps running
+unchanged: when `MVD_MONITORING_SMTP_HOST` or `MVD_MONITORING_MAIL_FILE` is set, monitoring
+sends exactly as before with the settings below, and Settings › Notices says so. Remove them on
+the server to use Mail and the list. `MVD_MONITORING_MAIL_RECIPIENT` alone is honoured as the
+recipient (it locks the list, shown "set on the server, older setting").
+
+Older settings: the environment, or a TOML file outside the repository named by
+`MVD_MONITORING_MAIL_FILE` (the environment wins).
 
 | File key | Environment variable (`MVD_MONITORING_...`) |
 |---|---|
