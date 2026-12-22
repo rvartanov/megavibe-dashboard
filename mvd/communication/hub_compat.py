@@ -348,13 +348,16 @@ _KEY = r"([A-Za-z0-9_\-]{1,80})"
 
 
 def compat_app(
-    core: Core, fields_of: Callable[[str], list[dict[str, Any]]] | None = None
+    core: Core,
+    fields_of: Callable[[str], list[dict[str, Any]]] | None = None,
+    also_waiting: Callable[[Principal], list[dict[str, Any]]] | None = None,
 ) -> FastAPI:
     """The ``/v0`` app. Built once per listener; the tools of every domain are looked up by
     their MCP name on ``core.domains``, so this domain imports no other. ``fields_of``
     gives a register's field definitions without a permission check (``mvd.app`` wires it
     to the docs domain): an entry write needs them to translate participants, and the
-    write itself is checked, so it must not also demand the read right."""
+    write itself is checked, so it must not also demand the read right. ``also_waiting``
+    gives what another domain adds to someone's attention list, already checked for them."""
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     service = Service(core, core.perform)
     throttle = _Throttle()
@@ -414,7 +417,13 @@ def compat_app(
 
     @route("GET", "/attention")
     def attention(who: Principal, body: Any, q: Any, a: tuple[str, ...], ids: Ids) -> Any:
-        return service.attention(who)
+        found = service.attention(who)
+        more = also_waiting(who) if also_waiting is not None else []
+        if more:
+            found["items"] = [*found["items"], *more]
+            found["total"] += len(more)
+            found["counts"]["waiting"] += len(more)
+        return found
 
     @route("POST", "/attention/act")
     def attention_act(

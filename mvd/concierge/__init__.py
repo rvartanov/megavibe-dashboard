@@ -42,6 +42,7 @@ from mvd.concierge.threads import (
 from mvd.core.actions import Action, Risk
 from mvd.core.context import Core
 from mvd.core.domain import Domain, NavItem
+from mvd.core.i18n import DEFAULT_LANGUAGE, catalogue, placeholders, translate
 from mvd.core.identity import Kind, Principal
 from mvd.core.links import LinkResolver, Target
 from mvd.core.permissions import RoleTemplate
@@ -620,6 +621,8 @@ def tools(core: Core) -> list[Tool]:
 
 log = logging.getLogger(__name__)
 
+MAX_ATTENTION = 50  # cases in the attention list, the newest first
+
 
 def watching_roles(core: Core) -> list[str]:
     """Names of the active roles granted ``concierge.case.watch`` by name and without a
@@ -658,6 +661,49 @@ def links(core: Core) -> dict[str, LinkResolver]:
         return Target(found.subject, "#/concierge", f"case.kind.{found.kind}", state)
 
     return {"case": case}
+
+
+def attention_items(core: Core, who: Principal) -> list[dict[str, Any]]:
+    """The open cases as items of the hub's attention list (kind ``waiting``), for who may
+    read cases; nothing for anyone else. A case is never settled from that list."""
+    if not core.permissions.allowed(who, CASE_READ):
+        return []
+    cases = Cases(core.store)
+
+    def load() -> list[dict[str, Any]]:
+        items = []
+        for case in cases.all(open_only=True)[:MAX_ATTENTION]:
+            signals = [e for e in cases.entries(case.id) if e.source == "signal"]
+            body = signals[-1].body if signals else {}
+            text = body.get("text")
+            items.append(
+                {
+                    "id": f"case:{case.id}",
+                    "kind": "waiting",
+                    "type": "case",
+                    "ref": case.id,
+                    "title": f"{translate(f'case.kind.{case.kind}')}: {case.subject}",
+                    "detail": text.get("en") if isinstance(text, dict) else _signal_text(body),
+                    # 1 is urgent; only a monitoring incident has one.
+                    "severity": (body.get("data") or {}).get("severity"),
+                    "at": case.updated_at,
+                    "links": [],
+                    "actions": ["open"],
+                }
+            )
+        return items
+
+    found: list[dict[str, Any]] = core.perform(who, CASE_READ, load)
+    return found
+
+
+def _signal_text(body: Mapping[str, Any]) -> str | None:
+    """A signal in words, or nothing when its data does not fill the text."""
+    key, data = str(body.get("key")), body.get("data") or {}
+    text = catalogue(DEFAULT_LANGUAGE).get(key)
+    if text is None or not placeholders(text) <= set(data):
+        return None
+    return translate(key, **{name: data[name] for name in placeholders(text)})
 
 
 def push_case_watchers(core: Core, kind: str) -> None:

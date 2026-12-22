@@ -1,6 +1,8 @@
 # Changelog / Wijzigingen
 
 ## Unreleased / Niet uitgebracht
+- The attention list on the hub's old address also shows the open Concierge cases, to who may read cases: they wake an agent too, and an agent with only that address could not see why.
+- De aandachtslijst op het oude hubadres toont ook de open zaken van de Concierge, aan wie zaken mag lezen: die wekken een agent ook, en met alleen dat adres was niet te zien waarom.
 - MVD's own orders on a machine no longer count as a new service there, so they open no case and wake nobody.
 - MVD's eigen opdrachten op een machine tellen daar niet meer als nieuwe dienst; ze openen geen zaak en wekken niemand.
 - An agent that reads through the old hub address after a wake is no longer reminded an hour later.
