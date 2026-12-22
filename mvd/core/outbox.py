@@ -29,6 +29,7 @@ from time import monotonic
 from urllib.parse import urlsplit
 
 from mvd.core import i18n
+from mvd.core.audit import AuditChain
 from mvd.core.credentials import Credentials
 from mvd.core.identity import Identities, Kind, Principal, Restriction
 from mvd.core.permissions import Permissions
@@ -126,8 +127,10 @@ def clean(subject: str, text: str, link: str) -> tuple[str, str, str]:
     return subject, text, link
 
 
-def _authority(sender: Principal) -> str:
-    """What the sender acts with, to check it again at delivery (never a credential)."""
+def _authority(sender: Principal, held: list[str]) -> str:
+    """What the sender acts with, to check it again at delivery (never a credential).
+    ``held``: the rights it has itself; one it lacks came from an approved proposal, a
+    decision on this one mail that stays."""
     limit, standing = sender.restriction, sender.standing
     acting = _ACTOR.search(sender.via) if sender.via is not None else None
     return json.dumps(
@@ -140,6 +143,7 @@ def _authority(sender: Principal) -> str:
             "order": standing.order if standing else None,
             # Who acts for the sender: on an instruction, or under a standing order.
             "agent": standing.agent if standing else acting[1] if acting else None,
+            "held": held,
             "acts_for": standing is not None or sender.via is not None,
         }
     )
@@ -157,7 +161,6 @@ class _Claim:
     until: str
     sender: str
     authority: str
-    urgent: bool
 
     def mail(self) -> tuple[str, str]:
         """The subject and text of the mail. The first word of an actor is who acts."""
@@ -178,12 +181,14 @@ class Outbox:
         permissions: Permissions,
         standing: StandingOrders,
         credentials: Credentials,
+        audit: AuditChain,
     ) -> None:
         self._store = store
         self._identities = identities
         self._permissions = permissions
         self._standing = standing
         self._credentials = credentials
+        self._audit = audit
 
     def check(self, to: Principal, mail_works: bool) -> None:
         """Raise when this person cannot get mail. ``mail_works`` is ``credentials.mail``,
@@ -208,6 +213,9 @@ class Outbox:
         """Put a mail in the queue (the caller checked the rights and :meth:`check`)."""
         subject, text, link = clean(subject, text, link)
         moment = now or datetime.now(UTC)
+        needed = (SEND, URGENT) if urgent else (SEND,)
+        scope = f"principal:{to.id}"
+        held = [a for a in needed if self._permissions.allowed(sender, a, scope)]
         message_id = "mm_" + secrets.token_hex(10)
         with self._store.transaction() as conn:
             (count,) = conn.execute(
@@ -227,7 +235,7 @@ class Outbox:
                     to.id,
                     sender.id,
                     sender.actor,
-                    _authority(sender),
+                    _authority(sender, held),
                     subject,
                     text,
                     link,
@@ -276,11 +284,10 @@ class Outbox:
             row[3],
             row[4],
             row[5],
-            row[6] + 1,
-            until,
-            row[8],
-            row[9],
-            bool(row[7]),
+            tries=row[6] + 1,
+            until=until,
+            sender=row[8],
+            authority=row[9],
         )
 
     def _close(self, conn: sqlite3.Connection, message_id: str, state: str) -> None:
@@ -294,8 +301,12 @@ class Outbox:
             log.warning("mail %s dropped", message_id)
 
     def _finish(self, claim: _Claim, state: str) -> None:
-        with self._store.transaction() as conn:
+        with self._store.unit() as conn:
             self._close(conn, claim.id, state)
+            if state == "dropped":
+                # The sender heard "queued"; the audit says that it did not go out.
+                target = f"principal:{claim.principal} message={claim.id} not sent"
+                self._audit.append(claim.sender_name, SEND, target, "failed")
 
     def _again(self, claim: _Claim, moment: datetime) -> None:
         pause = min(timedelta(minutes=2**claim.tries), MAX_PAUSE)
@@ -332,8 +343,7 @@ class Outbox:
             roles=tuple(had["roles"]),
         )
         scope = f"principal:{claim.principal}"
-        needed = (SEND, URGENT) if claim.urgent else (SEND,)
-        return all(self._permissions.allowed(sender, action, scope) for action in needed)
+        return all(self._permissions.allowed(sender, action, scope) for action in had["held"])
 
     def _forget(self, moment: datetime) -> None:
         with self._store.transaction() as conn:

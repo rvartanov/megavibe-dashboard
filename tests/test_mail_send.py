@@ -574,3 +574,47 @@ def test_closed_mails_are_forgotten(core: Core) -> None:
     core.outbox.deliver_due(now=NOON)
     core.outbox.deliver_due(now=datetime.now(UTC) + KEEP + timedelta(days=1))
     assert rows(core) == []
+
+
+@pytest.mark.parametrize("blocked", [False, True])
+def test_mail_under_an_approved_proposal_goes_out(core: Core, smtp: Smtp, blocked: bool) -> None:
+    person(core)
+    admin = boss(core)
+    core.permissions.grant(admin, by=admin, bootstrap=True, role="admin")
+    core.permissions.grant(admin, by=admin, bootstrap=True, pattern="core.role.manage")
+    role = core.roles.create_role("concierge", by=admin)
+    core.permissions.grant_holder(role.holder, by=admin, pattern="core.mail.send")
+    keeper = core.identities.add("concierge-ai", Kind.AGENT)
+    given = core.roles.assign(role.id, principal=keeper, by=admin)
+    decider = core.identities.issue_token(keeper.id, "t", assignment=given.id)[1]
+    sender = core.identities.add("agent-p", Kind.AGENT)
+    token = core.identities.issue_token(sender.id, "t")[1]
+    client = TestClient(create_app(core), base_url=MVD)
+    body = {"to": "person-a", "subject": "Report", "text": "It is ready.", "urgent": False}
+
+    def ask(**more: str) -> Any:
+        return client.post(URL, json=body, headers={"Authorization": f"Bearer {token}", **more})
+
+    proposal = ask(**{"MVD-Propose": "1"}).json()["detail"]["proposal"]
+    decided = client.post(
+        f"/api/core/proposals/{proposal}/concierge-decision",
+        json={"decision": "approve", "reason": ""},
+        headers={"Authorization": f"Bearer {decider}"},
+    )
+    assert decided.status_code == 200
+    assert ask(**{"MVD-Proposal": proposal}).status_code == 202
+    if blocked:
+        core.identities.set_active(sender.id, False)
+    smtp.sent.clear()
+    noon = datetime.now(UTC).replace(hour=12) + timedelta(days=1)
+    assert core.outbox.deliver_due(now=noon) == (0 if blocked else 1)
+
+
+def test_a_dropped_mail_is_in_the_audit(core: Core) -> None:
+    _, sender = _queue(core)
+    core.identities.set_active(sender.id, False)
+    core.outbox.deliver_due(now=NOON)
+    last = core.audit.entries()[-1]
+    assert (last.actor, last.action, last.outcome) == ("agent:agent-a", "core.mail.send", "failed")
+    assert rows(core)[0]["id"] in last.target
+    assert "Report" not in last.target

@@ -229,7 +229,7 @@ def build_core(
             provider.keys.derived(b"web push server key"),
             allowed.consent or next(iter(allowed.all()), None),
         ),
-        outbox=outbox.Outbox(store, identities, perms, standing, sign_in),
+        outbox=outbox.Outbox(store, identities, perms, standing, sign_in, AuditChain(store)),
         settings=server_settings,
         domains=tuple(domains),
         origins=allowed,
