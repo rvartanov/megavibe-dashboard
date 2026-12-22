@@ -466,6 +466,8 @@ def test_the_api_tries_a_webhook_for_who_may_set_it(
     assert post(person).json() == {"sent": True, "error": None}
     assert post(person).status_code == 429  # not a way to flood somebody
     assert len(inbox.calls) == 1
+    asked = [e for e in core.audit.entries() if e.target.endswith("test") and e.outcome == "ok"]
+    assert len(asked) == 1  # what was not sent is not told as done
     said = [e for e in core.audit.entries() if e.action == "core.wake.manage"][-1]
     assert said.target.endswith("test")
     core.wakes.clear(agent.id)

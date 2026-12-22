@@ -32,7 +32,7 @@ import sqlite3
 import threading
 import time
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlsplit
 
@@ -138,7 +138,7 @@ class Hook:
 
     principal: str
     url: str
-    salt: str
+    salt: str = field(repr=False)
 
 
 @dataclass(frozen=True)
@@ -461,7 +461,8 @@ class Wakes:
         return headers, body
 
     def hook(self, principal_id: str) -> Hook:
-        """The webhook of an entity, for :meth:`attempt`."""
+        """The webhook of an entity, for one :meth:`attempt`: at most one per
+        ``TEST_SPACING`` seconds."""
         with self._store.reading() as conn:
             row = conn.execute(
                 "SELECT url, salt FROM wake_option WHERE principal = ? AND kind = 'webhook'",
@@ -469,18 +470,18 @@ class Wakes:
             ).fetchone()
         if row is None:
             raise WakeError("this agent has no webhook to try")
+        now = time.monotonic()
+        with self._lock:
+            last = self._tried.get(principal_id)
+            if last is not None and now - last < TEST_SPACING:
+                raise WakeTooSoon("this webhook was tried a moment ago")
+            self._tried[principal_id] = now
         return Hook(principal_id, str(row[0]), str(row[1]))
 
     def attempt(self, hook: Hook, send: Sender | None = None) -> str | None:
         """Send one wake marked as a test, now; returns why it failed, or None. It changes
         nothing about what waits, the reminder or the failures. Never call it inside a
         transaction: the other side may take seconds to answer."""
-        now = time.monotonic()
-        with self._lock:
-            last = self._tried.get(hook.principal)
-            if last is not None and now - last < TEST_SPACING:
-                raise WakeTooSoon("this webhook was tried a moment ago")
-            self._tried[hook.principal] = now
         headers, body = self._message(
             hook.principal, hook.salt, datetime.now(UTC), reminder=False, test=True
         )
