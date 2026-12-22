@@ -77,7 +77,7 @@ mvd serve --origin https://mvd.example.test \
   `/mcp` (OAuth, or a role token in the `Authorization` header) and the token exchange.
 - Closed there, whatever the proxy passes on (`mvd/core/public.py`): pasting a token on the
   sign-in page, one-time sign-in links and recovery by mail, MCP with the secret in the URL
-  (`/mcp/u/…`), and bearer tokens on `/api/*`. These answer 403.
+  (`/mcp/u/…`), and bearer tokens on `/api/*` and `/openapi.json`. These answer 403.
 - Every successful sign-in through a public entrance mails the person (time and address), and
   so does every lockout after five wrong tries. The audit marks public sign-ins with
   `entrance=public`.
@@ -87,6 +87,20 @@ mvd serve --origin https://mvd.example.test \
   same rules to the public host, in case a proxy sends it there.
 - At least one address stays private: that is where recovery, links and tokens work.
 - Opening a public entrance (DNS, proxy, flag) is an operator step with the maintainer's yes.
+
+## The HTTP API
+
+An agent with a token can also use MVD's HTTP API on a private address. `GET /openapi.json`
+describes every `/api` route (OpenAPI), so no hand-written list is needed. It answers only
+signed-in callers; an agent sends the same token as for the API itself:
+
+```
+curl -H "Authorization: Bearer $MVD_TOKEN" https://mvd.example.test/openapi.json
+```
+
+The description lists what exists, not what you may do: every call is still checked against
+your own rights. On a public entrance a token reaches `/mcp` only, so there an agent uses the
+MCP tools; a person who is signed in can open the description there.
 
 ## Without OAuth
 

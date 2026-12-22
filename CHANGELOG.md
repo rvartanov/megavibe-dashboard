@@ -2,6 +2,8 @@
 
 ## Unreleased / Niet uitgebracht
 
+- `/openapi.json`, the description of the API, answers signed-in callers only: agents with their token on a private address, people with their session on every address. Before, anyone who could reach MVD could read it.
+- `/openapi.json`, de beschrijving van de API, antwoordt alleen wie is aangemeld: agents met hun token op een privéadres, mensen met hun sessie op elk adres. Eerst kon iedereen die MVD kon bereiken hem lezen.
 - CI scans the full history for secrets with gitleaks (pinned version, checked against its SHA-256) on every pull request and on main, and Dependabot proposes grouped weekly updates for the Python packages and the GitHub actions.
 - CI doorzoekt de hele geschiedenis op geheimen met gitleaks (vaste versie, gecontroleerd met de SHA-256) bij elke pull request en op main, en Dependabot stelt wekelijks gebundelde updates voor van de Python-pakketten en de GitHub-actions.
 - `mvd hub import` accepts handbook rows written with the hub's own command line (its `local-operator`, which is not in the hub's participant table): the first administrator stands in, and the import says how many.

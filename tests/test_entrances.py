@@ -121,6 +121,30 @@ def test_bearer_tokens_reach_mcp_only(core: Core, outbox: Outbox) -> None:
     assert misrouted.get("/api/core/me", headers=auth).status_code == 403
 
 
+def test_the_api_description_is_for_signed_in_callers(core: Core, outbox: Outbox) -> None:
+    agent = core.identities.add("agent-a", Kind.AGENT)
+    _, token = core.identities.issue_token(agent.id, "test")
+    auth = {"Authorization": f"Bearer {token}"}
+    inside, outside = browser(core, MVD), browser(core, CONNECT)
+    for client in (inside, outside):
+        refused = client.get("/openapi.json")
+        assert refused.status_code == 401
+        assert "paths" not in refused.json()
+        for page in ("/docs", "/redoc"):  # no documentation pages at all
+            assert client.get(page).status_code == 404
+    wrong = {"Authorization": "Bearer mvd_wrong"}
+    assert inside.get("/openapi.json", headers=wrong).status_code == 401
+    # An agent reads it where its token reaches the API, so not on a public entrance.
+    described = inside.get("/openapi.json", headers=auth)
+    assert described.status_code == 200
+    assert described.headers["cache-control"] == "no-store"
+    assert outside.get("/openapi.json", headers=auth).status_code == 403
+    # A person signed in through the public entrance reads the same description.
+    _, phone, _ = ready(core, outbox)
+    assert password_sign_in(outside, CONNECT, phone) == 200
+    assert outside.get("/openapi.json").json() == described.json()
+
+
 def test_a_caller_cannot_pick_a_private_host_on_the_public_listener(core: Core) -> None:
     agent = core.identities.add("agent-a", Kind.AGENT)
     _, token = core.identities.issue_token(agent.id, "test")

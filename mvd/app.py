@@ -20,7 +20,7 @@ from urllib.parse import unquote
 
 import anyio
 import anyio.to_thread
-from fastapi import FastAPI, Request, Response
+from fastapi import Depends, FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.routing import Route
@@ -521,6 +521,7 @@ def create_app(core: Core, public_listener: bool = False) -> FastAPI:
     app = FastAPI(
         title="MegaVibe Dashboard",
         version=__version__,
+        openapi_url=None,  # served below, for signed-in callers only
         docs_url=None,
         redoc_url=None,
         lifespan=lifespan,
@@ -579,7 +580,7 @@ def create_app(core: Core, public_listener: bool = False) -> FastAPI:
         response = await call_next(request)
         for name, value in SECURITY_HEADERS.items():
             response.headers.setdefault(name, value)
-        if request.url.path.startswith("/api/"):
+        if request.url.path.startswith("/api/") or request.url.path == public.API_DESCRIPTION:
             response.headers.setdefault("Cache-Control", "no-store")
         return response
 
@@ -591,6 +592,13 @@ def create_app(core: Core, public_listener: bool = False) -> FastAPI:
                 overall = Health(Status.WARNING, "a domain reports a problem")
                 break
         return {**overall.to_json(), "version": __version__}
+
+    # The description of the API, for whoever may call it: any signed-in caller (issue #158).
+    @app.get(
+        public.API_DESCRIPTION, include_in_schema=False, dependencies=[Depends(core_web.caller)]
+    )
+    def api_description() -> JSONResponse:
+        return JSONResponse(app.openapi())
 
     for domain in core.domains:
         if domain.router is not None:
