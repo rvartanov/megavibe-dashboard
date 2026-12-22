@@ -1,21 +1,37 @@
-"""AI: Agents, models and providers, budget and MCP servers.
-
-Not moved into MVD yet; this domain only holds its name and actions. Its
-code arrives, rewritten onto ``mvd.core``, in its own change.
-"""
+"""AI: for now only voice at the Concierge (ADR 0022): speech to text. Agents, models and
+providers, budget and MCP servers are not moved into MVD yet."""
 
 from __future__ import annotations
 
+from mvd.ai import web
+from mvd.ai.voice import ACTION as VOICE
+from mvd.ai.voice import SCHEMA, SETTINGS, Voice
 from mvd.core.actions import Action, Risk
+from mvd.core.context import Core
 from mvd.core.domain import Domain
+from mvd.core.settings import TopicStatus
 
-ACTIONS = (Action("ai.overview.read", Risk.READ, "action.ai.overview.read"),)
+ACTIONS = (Action("ai.overview.read", Risk.READ, "action.ai.overview.read"), VOICE)
+
+
+def setup(core: Core) -> list[TopicStatus]:
+    return [Voice(core).status()]
+
+
+def microphone(core: Core) -> bool:
+    return Voice(core).source() is not None
+
 
 DOMAIN = Domain(
     name="ai",
     label="domain.ai",
     icon="bot",
     actions=ACTIONS,
+    schemas=(SCHEMA,),
+    router=web.router,
+    settings=SETTINGS,
+    setup=setup,
+    microphone=microphone,
     # No menu entry until the domain is built (ADR 0011).
     order=70,
 )
