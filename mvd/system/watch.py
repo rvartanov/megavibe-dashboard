@@ -3,9 +3,9 @@
 ``mvd system watch`` runs from a timer. For every enrolled machine it publishes whether the
 agent has gone silent or is back, and for every certificate in the agent's last report whether
 it expires soon or not. For every active agent it publishes whether its tokens run out within
-a week (issue #101), so nobody has to look at token expiry. The Concierge's cases follow
-these events; publishing the same state again changes nothing there. No secrets and no
-report text beyond host names and dates.
+a week (issue #101), so nobody has to look at token expiry, and for every order to a machine
+that it never came back (ADR 0016). The Concierge's cases follow these events; publishing the same
+state again changes nothing there. No secrets and no report text beyond host names and dates.
 """
 
 from __future__ import annotations
@@ -16,6 +16,7 @@ from typing import Any
 
 from mvd.core.context import Core
 from mvd.core.identity import Kind
+from mvd.system.orders import Orders
 
 ACTOR = "operator:cli"
 SILENT_AFTER = timedelta(minutes=15)
@@ -71,6 +72,11 @@ def watch(core: Core, now: datetime | None = None) -> dict[str, int]:
                 )
             elif after is not None:
                 core.events.publish("system.certificate.renewed", ACTOR, data)
+    # Orders for machines (ADR 0016): end what nobody fetched, tell what never came back.
+    lost = Orders(core, now=lambda: now).tidy()
+    counts["orders_lost"] = len(lost)
+    for order in lost:
+        core.events.publish("system.order.lost", ACTOR, order)
     counts["tokens_ending"] = 0
     ends_of = core.identities.agent_token_ends()
     watched = {agent for _, agent, _ in ends_of}

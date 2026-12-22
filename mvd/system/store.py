@@ -161,6 +161,59 @@ SCHEMA = Schema(
                 ) STRICT""",
             ),
         ),
+        Migration(
+            8,
+            "orders for machines (ADR 0016 step 2): what each machine allows, the orders with "
+            "their outcome, and the stop on all of them",
+            (
+                """CREATE TABLE system_machine_access (
+                    machine     TEXT PRIMARY KEY REFERENCES system_machine(name) ON DELETE CASCADE,
+                    body        TEXT NOT NULL,
+                    reported_at TEXT NOT NULL
+                ) STRICT""",
+                # No reference to the machine: the log outlives it.
+                """CREATE TABLE system_order (
+                    id            TEXT PRIMARY KEY,
+                    machine       TEXT NOT NULL,
+                    number        INTEGER,
+                    status        TEXT NOT NULL,
+                    code          TEXT,
+                    principal     TEXT NOT NULL,
+                    assignment    TEXT NOT NULL,
+                    token         TEXT,
+                    roles         TEXT NOT NULL,
+                    restriction   TEXT,
+                    actor         TEXT NOT NULL,
+                    role          TEXT NOT NULL,
+                    right         TEXT NOT NULL,
+                    mode          TEXT NOT NULL,
+                    reason        TEXT NOT NULL,
+                    action        TEXT NOT NULL,
+                    action_digest TEXT NOT NULL,
+                    policy_digest TEXT NOT NULL,
+                    parameters    TEXT NOT NULL,
+                    seconds       INTEGER NOT NULL,
+                    created_at    TEXT NOT NULL,
+                    claimed_at    TEXT,
+                    offered_at    TEXT,
+                    taken_at      TEXT,
+                    finished_at   TEXT,
+                    stop_asked_at TEXT,
+                    stop_sent_at  TEXT,
+                    exit_code     INTEGER,
+                    output_size   INTEGER,
+                    output_digest TEXT,
+                    UNIQUE (machine, number)
+                ) STRICT""",
+                "CREATE INDEX system_order_open ON system_order (machine, status)",
+                "CREATE INDEX system_order_when ON system_order (created_at)",
+                """CREATE TABLE system_stop (
+                    id         INTEGER PRIMARY KEY CHECK (id = 1),
+                    stopped_at TEXT NOT NULL,
+                    stopped_by TEXT NOT NULL
+                ) STRICT""",
+            ),
+        ),
     ),
 )
 

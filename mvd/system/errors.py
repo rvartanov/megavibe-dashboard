@@ -73,6 +73,21 @@ MESSAGES = {
         " not to the built-in runtime."
     ),
     "applied_invalid": "The agent reported an unknown revision or result.",
+    # Orders for machines (ADR 0016)
+    "order_role_only": "Only a role with this right on this machine by name can give an order.",
+    "order_not_allowed_there": "The machine itself does not allow this role to do this.",
+    "order_action_unknown": "This machine has no action with this name.",
+    "order_parameters_invalid": "Give exactly the parameters this action asks for.",
+    "order_queue_full": "Too many orders wait for this machine. Try again later.",
+    "order_hidden_parameter": (
+        "A person cannot approve this order: the approval would hide one of its values."
+    ),
+    "stop_by_person": "Only a person, or a role with this right by name, stops everything.",
+    "order_unknown": "This order does not exist, or it is not yours.",
+    "order_result_invalid": "The agent reported a result for an unknown order.",
+    "order_key_unusable": "The key that signs orders is not a private file of the server.",
+    "machine_no_runner": "This machine takes no orders: no runner is installed on it.",
+    "machines_stopped": "All orders for machines are stopped. A person has to start them again.",
     # DNS (ADR 0006 decision 6)
     "dns_unavailable": "The DNS provider could not be read. Try again later.",
     "dns_settings_invalid": "The DNS provider settings are not valid (account name or key).",

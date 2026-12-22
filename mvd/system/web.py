@@ -15,7 +15,7 @@ from mvd.core.paths import InsecurePathError
 from mvd.core.permissions import Mode, strictest
 from mvd.core.tools import Tool
 from mvd.core.web import CallerDep, perform, require
-from mvd.system import actions, web_dns, web_machines
+from mvd.system import actions, web_dns, web_machines, web_orders
 from mvd.system.dns import SharedDns
 from mvd.system.errors import RouteError, RuntimeFailure, StateError, SystemProblem
 from mvd.system.model import Change
@@ -31,6 +31,14 @@ STATUS = {
     "domain_unknown": 404,
     "route_unknown": 404,
     "machine_unknown": 404,
+    "order_key_unusable": 503,
+    "order_role_only": 403,
+    "order_not_allowed_there": 403,
+    "order_hidden_parameter": 400,
+    "stop_by_person": 403,
+    "order_unknown": 404,
+    "order_action_unknown": 404,
+    "order_parameters_invalid": 400,
     "dns_unavailable": 502,
     "dns_settings_invalid": 503,
     "dns_unknown_zone": 404,
@@ -313,6 +321,7 @@ def router(
 
     web_dns.routes(api, core, _errors, dns or SharedDns())
     web_machines.routes(api, core, _errors)
+    web_orders.routes(api, core, _errors)
     return api
 
 

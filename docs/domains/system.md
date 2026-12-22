@@ -235,11 +235,16 @@ audited. A change that makes a route public needs `--confirm-public` and is audi
 | `system.inventory.expect` | write | Say that something new on a machine (a service, timer, container or open port) belongs there, or that a kind of error is known. |
 | `system.agent.poll` | read | The agent of one machine asks for its changes. Granted only scoped to `machine:<name>`. |
 | `system.agent.report` | write | The agent of one machine reports what it serves. Granted only scoped to `machine:<name>`. |
+| `system.machine.actions` | **risky** | Run an action from a machine's list that asks for `actions`. Works only for a role, with a grant on that one machine (`machine:<name>`). |
+| `system.machine.sudo` | **risky** | The same for the heavy actions that ask for `sudo`. |
+| `system.machine.stop` | write | Stop all orders on all machines. In both role templates, for every person who sees the machines; an assistant needs it by its exact name. |
+| `system.machine.resume` | **risky** | Let machines take orders again. A person decides. |
+| `system.session.read` | read | The log of what roles did on the machines. |
 | `system.dns.read` | read | Every DNS record of the zones at the provider, each marked public or private. |
 | `system.dns.manage` | write | Change records MVD manages (add, remove, replace, take over), private ones on its own. |
 | `system.dns.publish` | risky | Any DNS change that touches a record the public can reach (with `system.dns.manage`). |
 
-Role templates: `system-viewer` (the read actions that show state) and `system-operator`
+Role templates: `system-viewer` (the read actions that show state, and `system.machine.stop`) and `system-operator`
 (viewer, preview, apply, rollback, recheck, domain management and marking something new on a machine as expected). Neither holds `system.route.publish` or `system.intent.abandon`.
 Core grants a risky action only by its exact name, never through `*`, `system.*` or a role
 template, so publishing needs its own grant: the pattern `system.route.publish` on the person.
@@ -272,6 +277,13 @@ A problem is `{"detail": {"code", "message", "reason"}}`; the interface translat
 | `POST /agent/enrol` `{machine, code, version}` | none: the one-time code is the credential |
 | `GET /agent/desired`, `POST /agent/report`, `POST /agent/applied` `{revision, ok, code}`, `POST /agent/checks` `{results}` (results of [monitoring checks](monitoring.md#checks-measured-on-the-machine)) | `system.agent.poll`, `system.agent.report` (the agent's own machine) |
 | `POST /agent/checks/late` `{results: [... age_seconds]}` | `system.agent.report` (the agent's own machine); what it measured while MVD was away |
+| `GET /machines/{name}/access`, `GET /order-key`, `GET /stop-all` | `system.machine.read` |
+| `POST /machines/{name}/orders` `{action, parameters, reason}` | `system.machine.read`, and `system.machine.actions` or `system.machine.sudo` as the machine's action file says |
+| `GET /orders/{id}` (`?wait=` up to 50 seconds) | `system.machine.read`; an entity's own orders only |
+| `POST /orders/{id}/stop` | none: whoever gave an order may stop it (audited) |
+| `GET /machines/{name}/orders` (`?before=`, `?limit=`) | `system.session.read` |
+| `POST /stop-all`, `DELETE /stop-all` | `system.machine.stop`, `system.machine.resume` |
+| `POST /agent/orders/claim`, `POST /agent/orders/{number}/taken`, `POST /agent/access`, `POST /agent/orders/{number}/result` | `system.agent.poll`, `system.agent.report` (the agent's own machine) |
 | `GET /machines/{name}/routes` | `system.route.read` |
 | `POST /machines/{name}/routes/preview` `{action, route, route_id, revision}` | `system.route.preview` |
 | `POST /machines/{name}/routes/apply` (+ `plan_id`, `acknowledge_public`) | `system.route.apply`, or `system.route.rollback`; plus `system.route.publish` for a public change |
@@ -486,8 +498,36 @@ loopback, LAN and Tailscale interfaces in the firewall.
 ### Orders for a machine (not in use yet)
 
 [ADR 0016](../adr/0016-machine-access.md) lets a role run something on a machine through MVD. Built so
-far: the part that decides on the machine (`mvd_agent.runner`, extra `mvd-agent[runner]`). It
-starts nothing yet, MVD gives no orders yet, and no machine has it. Its files, all owned by root and
+far: MVD's side, and the part that decides on the machine (`mvd_agent.runner`, extra
+`mvd-agent[runner]`). That part starts nothing yet, `mvd-agent` does not fetch orders yet, and no
+machine has it, so an order for a machine is refused with `machine_no_runner`.
+
+**In MVD.** A role with the right on that one machine asks for an action from the machine's list. The
+order waits at most five minutes for the machine's agent. When the agent claims it, MVD checks in one
+transaction that the entity, its assignment, the grant and its mode still stand and that orders are not
+stopped, writes the audit entry and then signs the order. A grant without a scope gives no order, nor
+does a person acting as themselves. When a right ends, or someone presses stop, a running order is
+stopped at the agent's next contact.
+
+- The agent confirms an order it received (`POST /agent/orders/{number}/taken`). Without that MVD offers
+  it again after ten seconds, under the same number, for at most five minutes; the runner takes a
+  number once, so it never runs twice.
+- Revoking the token an order was asked with, ending the assignment or the grant, blocking the entity
+  and "stop all" all cancel what waits and stop what runs. A token that only expires or is renewed
+  does not.
+- A machine has at most 20 waiting orders, 10 of one entity.
+- The signing key is `machine-order.key` next to the database (mode 0600, made on first use). It is
+  not in the database or its backups. After a restore without it MVD makes a new one, and its public
+  half (`GET /order-key`) has to be put on every machine by hand.
+- The audit chain holds who, which machine, the right, the number and a digest of the action with its
+  parameters. The log (`GET /machines/{name}/orders`) keeps the reason, the parameters (what looks like
+  a secret masked once the machine has the order; do not put secrets in an order at all, ADR decision 14), the exit code and the size and digest of the output for one year.
+- The output itself stays in MVD's memory for ten minutes, for the entity that asked.
+- `mvd system watch` ends orders nobody fetched, publishes `system.order.lost` for an order without a
+  result two minutes after its time limit, and removes log entries older than a year. The Concierge
+  case for a lost order comes with the machine page (build step 3).
+
+**On the machine.** The files of the runner, all owned by root and
 writable by nobody else, as are the folders above them (only a sticky folder such as `/tmp` may be
 open to others: they cannot replace a file of root there):
 

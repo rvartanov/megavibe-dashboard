@@ -1,0 +1,385 @@
+"""Orders for machines under ``/api/system`` (ADR 0016 step 2).
+
+A role: ``GET /machines/{name}/access`` (what the machine allows), ``POST /machines/{name}/orders``
+(``system.machine.actions`` or ``system.machine.sudo``, as the machine's action file says),
+``GET /orders/{id}`` and ``POST /orders/{id}/stop`` for its own orders. The log:
+``GET /machines/{name}/orders`` (``system.session.read``). Everyone who sees the machines:
+``POST /stop-all``; starting again (``DELETE /stop-all``) is a person's decision.
+
+The agent, with its own token and for its own machine: ``POST /agent/access``,
+``POST /agent/orders/claim`` (waits up to 25 seconds), ``POST /agent/orders/{number}/taken`` and
+``POST /agent/orders/{number}/result``.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import binascii
+import time
+from typing import Annotated, Any, Literal
+
+from fastapi import APIRouter, HTTPException, Query, Request, status
+from fastapi import Path as PathParam
+from fastapi.concurrency import run_in_threadpool
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr, ValidationError
+
+from mvd.core.approvals import SECRET_KEY
+from mvd.core.context import Core
+from mvd.core.identity import Kind, Principal
+from mvd.core.permissions import Mode
+from mvd.core.web import CallerDep, caller, perform
+from mvd.system import actions
+from mvd.system.errors import RouteError, StateError
+from mvd.system.machines import Machines, machine_name, scope
+from mvd.system.orders import LOST, MAX_REASON, RUNNING, WAITING, Orders, Result
+
+DIGEST = "^[0-9a-f]{64}$"
+SMALL_NAME = "^[a-z][a-z0-9_-]{0,62}$"
+MAX_OUTPUT = 256 * 1024
+MAX_RESULT_BYTES = 400 * 1024
+AGENT_WAIT = 25
+RESULT_WAIT = 50
+LOOK_EVERY = 1.0
+
+
+class Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class NewOrder(Strict):
+    action: str = Field(pattern=SMALL_NAME)
+    parameters: dict[str, StrictStr] = Field(default_factory=dict, max_length=64)
+    reason: str = Field(min_length=1, max_length=MAX_REASON)
+
+
+class RoleThere(Strict):
+    allow: list[Literal["actions", "ssh", "sudo", "root"]] = Field(max_length=4)
+    max_minutes: StrictInt = Field(ge=1, le=60)
+
+
+class ParameterThere(Strict):
+    values: list[Annotated[str, Field(max_length=200)]] | None = Field(default=None, max_length=200)
+    characters: str | None = Field(default=None, max_length=200)
+    max_length: StrictInt | None = Field(default=None, ge=1, le=200)
+
+
+class ActionThere(Strict):
+    name: str = Field(pattern=SMALL_NAME)
+    digest: str = Field(pattern=DIGEST)
+    right: Literal["actions", "sudo"]
+    seconds: StrictInt = Field(ge=1, le=3600)
+    parameters: dict[Annotated[str, Field(pattern=SMALL_NAME)], ParameterThere] = Field(
+        max_length=64
+    )
+
+
+class Access(Strict):
+    policy: str = Field(pattern=DIGEST)
+    roles: dict[Annotated[str, Field(pattern="^[a-z0-9][a-z0-9-]{0,62}$")], RoleThere] = Field(
+        max_length=50
+    )
+    actions: list[ActionThere] = Field(max_length=200)
+
+
+class AccessReport(Strict):
+    access: Access | None  # None: this machine has no runner (any more)
+
+
+class ResultReport(Strict):
+    status: Literal["done", "refused", "failed", "timeout", "stopped"]
+    code: str | None = Field(default=None, pattern="^[a-z_]{1,40}$")
+    exit_code: StrictInt | None = Field(default=None, ge=-255, le=255)
+    output: str = Field(default="", max_length=(MAX_OUTPUT * 4) // 3 + 4)  # base64
+    truncated: StrictBool = False
+    output_size: StrictInt = Field(default=0, ge=0, le=2**53)
+    output_digest: str | None = Field(default=None, pattern=DIGEST)
+
+
+def _invalid() -> HTTPException:
+    return HTTPException(
+        status.HTTP_400_BAD_REQUEST,
+        {"code": "report_invalid", "message": "report has an unknown shape", "reason": ""},
+    )
+
+
+async def _body(request: Request) -> bytes:
+    """The body, read no further than the limit."""
+    raw = bytearray()
+    async for chunk in request.stream():
+        raw += chunk
+        if len(raw) > MAX_RESULT_BYTES:
+            raise _invalid()
+    return bytes(raw)
+
+
+def routes(api: APIRouter, core: Core, errors: Any, orders: Orders | None = None) -> None:
+    """Add the order routes to the system router."""
+    held = orders or Orders(core)
+    machines = Machines(core)
+
+    def own_machine(who: Principal) -> str:
+        name = machines.by_principal(who.id)
+        if name is None:
+            raise HTTPException(
+                status.HTTP_403_FORBIDDEN,
+                {"code": "not_a_machine", "message": "not a machine agent", "reason": ""},
+            )
+        return name
+
+    # -- a role ---------------------------------------------------------------------------
+
+    @api.get("/machines/{name}/access")
+    def access(name: str, who: CallerDep) -> dict[str, Any]:
+        def run() -> dict[str, Any]:
+            machines.get(name)
+            return {"access": held.access(name), "stopped": held.stopped() is not None}
+
+        with errors():
+            return perform(core, who, actions.MACHINE_READ, run, scope=scope(machine_name(name)))
+
+    @api.post("/machines/{name}/orders", status_code=status.HTTP_201_CREATED)
+    def order(name: str, body: NewOrder, who: CallerDep) -> dict[str, Any]:
+        with errors():
+            on = scope(machine_name(name))
+            # Which right it takes is the machine's to say; only who sees the machine learns it.
+            right = perform(
+                core, who, actions.MACHINE_READ, lambda: held.right_of(name, body.action), scope=on
+            )
+            if core.permissions.mode(who, right, on) is Mode.APPROVE:
+                # Nobody is asked to approve what could not be ordered anyway.
+                held.check(who, name, body.action, body.parameters, right)
+                if any(SECRET_KEY.search(p) for p in body.parameters):
+                    raise RouteError("order_hidden_parameter")  # masked for the approver
+            made = perform(
+                core,
+                who,
+                right,
+                lambda: held.ask(who, name, body.action, body.parameters, body.reason, right),
+                scope=on,
+                detail=f"asked action={body.action}",
+                outcome_detail=lambda row: f"order={row['id']}",
+            )
+        return held.shown(made)
+
+    @api.get("/orders/{order_id}")
+    async def follow(
+        order_id: str,
+        who: CallerDep,
+        request: Request,
+        wait: Annotated[int, Query(ge=0, le=RESULT_WAIT)] = 0,
+    ) -> dict[str, Any]:
+        """The caller's own order; ``wait`` holds the answer until it has ended."""
+
+        def look() -> dict[str, Any]:
+            with errors():
+                return held.own(who, order_id)
+
+        until = time.monotonic() + wait
+        row = await run_in_threadpool(look)
+        while row["status"] in (WAITING, RUNNING) and time.monotonic() < until:
+            await asyncio.sleep(LOOK_EVERY)
+            row = await run_in_threadpool(look)
+        # The right to look is checked at the end: it may have ended during the wait.
+        live = await run_in_threadpool(caller, request)
+
+        def answer() -> dict[str, Any]:
+            with errors():
+                return perform(
+                    core,
+                    live,
+                    actions.MACHINE_READ,
+                    lambda: held.shown(held.own(live, order_id), output=True),
+                    scope=scope(row["machine"]),
+                )
+
+        return await run_in_threadpool(answer)
+
+    @api.post("/orders/{order_id}/stop")
+    def stop_one(order_id: str, who: CallerDep) -> dict[str, Any]:
+        """Whoever gave an order may always stop it, also when the right has ended since."""
+        with errors():
+            row = held.own(who, order_id)
+            with core.store.atomic():
+                held.stop(row)
+                core.audit.append(
+                    who.actor,
+                    actions.MACHINE_STOP,
+                    f"{scope(row['machine'])} order={row['id']}",
+                    "ok",
+                )
+            return held.shown(held.own(who, order_id))
+
+    @api.get("/machines/{name}/orders")
+    def log(
+        name: str,
+        who: CallerDep,
+        before: Annotated[str | None, Query(max_length=40)] = None,
+        limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    ) -> list[dict[str, Any]]:
+        with errors():
+            return perform(
+                core,
+                who,
+                actions.SESSION_READ,
+                lambda: held.log(name, before, limit),
+                scope=scope(machine_name(name)),
+            )
+
+    # -- everyone -------------------------------------------------------------------------
+
+    @api.get("/stop-all")
+    def stopped(who: CallerDep) -> dict[str, Any]:
+        return perform(core, who, actions.MACHINE_READ, lambda: {"stopped": held.stopped()})
+
+    @api.post("/stop-all")
+    def stop_all(who: CallerDep) -> dict[str, int]:
+        def run() -> dict[str, int]:
+            # The role templates give this to every person who sees the machines. An assistant
+            # needs it by name: only a person can start everything again (ADR 0016 decision 11).
+            if who.kind is not Kind.PERSON and not any(
+                g.pattern == actions.MACHINE_STOP for g in core.permissions.effective_grants(who)
+            ):
+                raise StateError("stop_by_person")
+            return held.stop_all(who)
+
+        with errors():
+            done: dict[str, int] = perform(
+                core,
+                who,
+                actions.MACHINE_STOP,
+                run,
+                detail="all",
+                outcome_detail=lambda n: f"waiting={n['waiting']} running={n['running']}",
+            )
+        core.events.publish("system.machines.stopped", who.actor, dict(done))
+        return done
+
+    @api.delete("/stop-all")
+    def start_again(who: CallerDep) -> dict[str, bool]:
+        done = perform(
+            core, who, actions.MACHINE_RESUME, lambda: {"resumed": held.resume()}, detail="all"
+        )
+        core.events.publish("system.machines.resumed", who.actor, {})
+        return done
+
+    @api.get("/order-key")
+    def order_key(who: CallerDep) -> dict[str, str]:
+        """The public half, for ``/etc/mvd-agent/order-key.pub`` on a machine."""
+        with errors():
+            return perform(core, who, actions.MACHINE_READ, lambda: {"key": held.key.public()})
+
+    # -- the agent ------------------------------------------------------------------------
+
+    @api.post("/agent/access")
+    def report_access(body: AccessReport, who: CallerDep) -> dict[str, bool]:
+        name = own_machine(who)
+        found = None if body.access is None else body.access.model_dump(exclude_none=True)
+        with errors():
+            if held.same_access(name, found):
+                return perform(
+                    core, who, actions.AGENT_POLL, lambda: {"changed": False}, scope=scope(name)
+                )
+
+            def run() -> dict[str, bool]:
+                held.save_access(name, found)
+                return {"changed": True}
+
+            count = 0 if found is None else len(found["actions"])
+            return perform(
+                core,
+                who,
+                actions.AGENT_REPORT,
+                run,
+                scope=scope(name),
+                detail=f"access runner={found is not None} actions={count}",
+            )
+
+    @api.post("/agent/orders/claim")
+    async def claim(
+        request: Request,
+        who: CallerDep,
+        wait: Annotated[int, Query(ge=0, le=AGENT_WAIT)] = AGENT_WAIT,
+    ) -> dict[str, Any]:
+        """The next order, signed, and the numbers of orders to stop."""
+        name = await run_in_threadpool(own_machine, who)
+        until = time.monotonic() + wait
+        while not await run_in_threadpool(held.pending, name):
+            if time.monotonic() >= until:
+                break
+            await asyncio.sleep(LOOK_EVERY)
+        # Whether anybody still listens cannot be seen here (the app's middleware hides it), so
+        # an order counts as delivered only after ``taken``.
+
+        def run() -> dict[str, Any]:
+            # The token again: it may have been taken back during the wait.
+            live = caller(request)
+            with errors():
+                key = held.key.load()  # no key, no claim
+                payload, stop = perform(
+                    core, live, actions.AGENT_POLL, lambda: held.claim(name), scope=scope(name)
+                )
+                # Recorded and committed; only now is there something a machine would obey.
+                signed = None if payload is None else held.key.sign(key, payload)
+            return {"order": signed, "stop": stop}
+
+        return await run_in_threadpool(run)
+
+    @api.post("/agent/orders/{number}/taken")
+    def taken(number: Annotated[int, PathParam(ge=1, le=2**53)], who: CallerDep) -> dict[str, bool]:
+        """The agent has the order; without this it is offered again."""
+        name = own_machine(who)
+        with errors():
+            return perform(
+                core,
+                who,
+                actions.AGENT_POLL,
+                lambda: {"taken": held.taken(name, number)},
+                scope=scope(name),
+            )
+
+    @api.post("/agent/orders/{number}/result")
+    async def result(
+        number: Annotated[int, PathParam(ge=1, le=2**53)], request: Request, who: CallerDep
+    ) -> dict[str, bool]:
+        raw = await _body(request)
+        try:
+            body = ResultReport.model_validate_json(raw)
+            output = base64.b64decode(body.output, validate=True)
+        except (ValidationError, binascii.Error, ValueError):
+            raise _invalid() from None
+        if len(output) > MAX_OUTPUT:
+            raise _invalid()
+        found = Result(
+            status=body.status,
+            code=body.code,
+            exit_code=body.exit_code,
+            output=output,
+            truncated=body.truncated,
+            output_size=body.output_size,
+            output_digest=body.output_digest,
+        )
+
+        def run() -> dict[str, bool]:
+            name = own_machine(who)
+            with errors():
+                order = held.numbered(name, number)
+                repeated = body.status == "refused" and body.code == "order_repeated"
+                if repeated or order["status"] not in (RUNNING, LOST):
+                    # The runner saw this number before (an offer that did arrive), or the
+                    # result is known: nothing to record.
+                    def known() -> dict[str, bool]:
+                        held.taken(name, number)
+                        return {"stored": False}
+
+                    return perform(core, who, actions.AGENT_POLL, known, scope=scope(name))
+                return perform(
+                    core,
+                    who,
+                    actions.AGENT_REPORT,
+                    lambda: {"stored": held.finish(name, number, found)},
+                    scope=scope(name),
+                    detail=f"order={order['id']} {body.status} exit={body.exit_code}",
+                )
+
+        return await run_in_threadpool(run)
