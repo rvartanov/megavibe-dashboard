@@ -23,6 +23,11 @@ the audit log (ids, kinds and lengths only), and a name in it is only a mention.
 This module holds no permission logic of its own: the routes and tools call
 :meth:`Core.perform` with the actions below; this module only adds that the caller is a
 member (a non-member gets the same "not found" as for a conversation that does not exist).
+
+An agent with the right to **oversee** a space (ADR 0021) is a member of every conversation in
+it that is not private: from the start, or from its next look when the conversation is older.
+Everyone in the conversation sees it among the members, marked. Such a membership counts only
+while the right lasts.
 """
 
 from __future__ import annotations
@@ -33,7 +38,7 @@ import secrets
 import sqlite3
 import threading
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -46,6 +51,7 @@ READ = "communication.conversation.read"
 CREATE = "communication.conversation.create"
 WRITE = "communication.message.write"
 MANAGE = "communication.member.manage"
+OVERSEE = "communication.conversation.oversee"
 TASK_ASSIGN = "communication.task.assign"
 TASK_STATUS = "communication.task.status"
 
@@ -160,6 +166,15 @@ SCHEMA = Schema(
                     hub_id    TEXT PRIMARY KEY,
                     principal TEXT NOT NULL UNIQUE REFERENCES principal(id)
                 ) STRICT""",
+            ),
+        ),
+        Migration(
+            3,
+            "members through the right to oversee a space",
+            (
+                # ADR 0021: 1 is a member only while it holds the right to oversee.
+                "ALTER TABLE comm_member ADD COLUMN oversees INTEGER NOT NULL DEFAULT 0"
+                " CHECK (oversees IN (0, 1))",
             ),
         ),
     ),
@@ -301,9 +316,12 @@ class Member:
     principal: str
     name: str
     kind: str
+    # A member only through the right to oversee the space (ADR 0021).
+    oversees: bool = False
 
     def to_json(self) -> dict[str, object]:
-        return {"id": self.principal, "name": self.name, "kind": self.kind}
+        shown: dict[str, object] = {"id": self.principal, "name": self.name, "kind": self.kind}
+        return {**shown, "oversees": True} if self.oversees else shown
 
 
 @dataclass(frozen=True)
@@ -403,8 +421,15 @@ class Conversations:
         wakes: Wakes | None = None,
         tell: Callable[..., None] | None = None,
         tasks: TaskBridge | None = None,
+        oversees: Callable[[Principal, str], bool] = lambda _who, _scope: False,
+        overseers: Callable[[str], Iterable[str]] = lambda _scope: (),
     ) -> None:
         self._store = store
+        # Whether a caller may oversee the conversation with this scope, asked at every look:
+        # a membership that rests on that right ends with it.
+        self._oversees = oversees
+        # Every agent that oversees a scope now, for what others do in a conversation.
+        self._overseers = overseers
         # A message of kind ``task`` is a task on a board as well (ADR 0015 decision 12).
         self._tasks = tasks
         # A mention or a task wakes its member when that member has a wake option
@@ -423,12 +448,17 @@ class Conversations:
     @staticmethod
     def _members(conn: sqlite3.Connection, conversation_id: str) -> tuple[Member, ...]:
         rows = conn.execute(
-            "SELECT m.principal, p.name, p.kind FROM comm_member m"
+            "SELECT m.principal, p.name, p.kind, m.oversees FROM comm_member m"
             " JOIN principal p ON p.id = m.principal"
             " WHERE m.conversation = ? ORDER BY m.added_at, p.name",
             (conversation_id,),
         ).fetchall()
-        return tuple(Member(str(r[0]), str(r[1]), str(r[2])) for r in rows)
+        return tuple(Member(str(r[0]), str(r[1]), str(r[2]), bool(r[3])) for r in rows)
+
+    def _counts(self, who: Principal, conversation: Conversation) -> bool:
+        """Whether ``who`` is a member right now."""
+        me = next((m for m in conversation.members if m.principal == who.id), None)
+        return me is not None and (not me.oversees or self._oversees(who, conversation.scope))
 
     def _conversation(self, conn: sqlite3.Connection, conversation_id: str) -> Conversation:
         row = conn.execute(
@@ -455,9 +485,39 @@ class Conversations:
             raise NotFound(str(conversation_id))
         with self._store.reading() as conn:
             conversation = self._conversation(conn, conversation_id)
-        if who.id not in {m.principal for m in conversation.members}:
+        if not self._counts(who, conversation):
             raise NotFound(conversation_id)
+        if any(m.oversees for m in conversation.members):
+            # Without who lost the right: a mention, task or request for them is refused, as
+            # for anyone who is not a member, and never waits unseen.
+            now = {who.id, *self._overseers(conversation.scope)}
+            members = tuple(m for m in conversation.members if not m.oversees or m.principal in now)
+            return replace(conversation, members=members)
         return conversation
+
+    def to_oversee(self, who: Principal) -> list[tuple[str, str]]:
+        """``(id, scope)`` of the conversations ``who`` may oversee and is not in yet. A
+        private conversation is never among them."""
+        with self._store.reading() as conn:
+            rows = conn.execute(
+                "SELECT c.id, c.space FROM comm_conversation c WHERE c.private = 0"
+                " AND NOT EXISTS (SELECT 1 FROM comm_member m WHERE m.conversation = c.id"
+                " AND m.principal = ?) ORDER BY c.created_at, c.id",
+                (who.id,),
+            ).fetchall()
+        found = [(str(r[0]), scope_of(str(r[1]), str(r[0]))) for r in rows]
+        return [(cid, scope) for cid, scope in found if self._oversees(who, scope)]
+
+    def oversee(self, who: Principal, conversation_id: str) -> None:
+        """Make ``who`` a member that oversees, above the most a conversation may have, so
+        that filling one up keeps nobody out."""
+        with self._store.unit() as conn:
+            conn.execute(
+                "INSERT OR IGNORE INTO comm_member (conversation, principal, added_by, added_at,"
+                " oversees) SELECT id, ?, ?, ?, 1 FROM comm_conversation"
+                " WHERE id = ? AND private = 0",
+                (who.id, who.id, utc_now(), conversation_id),
+            )
 
     def mine(self, who: Principal) -> list[Conversation]:
         """Every conversation ``who`` is a member of, newest activity first."""
@@ -469,7 +529,8 @@ class Conversations:
                 " WHERE x.conversation = c.id), 0) DESC, c.created_at DESC, c.id",
                 (who.id,),
             ).fetchall()
-            return [self._conversation(conn, str(r[0])) for r in rows]
+            found = [self._conversation(conn, str(r[0])) for r in rows]
+        return [c for c in found if self._counts(who, c)]
 
     def messages(
         self, conversation_id: str, *, after: int = 0, limit: int = 100, before: int = 0
@@ -758,7 +819,8 @@ class Conversations:
         members: Sequence[object] = (),
         private: bool = False,
     ) -> Conversation:
-        """A new conversation of ``who`` and ``members`` (ids or names)."""
+        """A new conversation of ``who`` and ``members`` (ids or names), with whoever
+        oversees its scope unless it is private."""
         clean_title = clean_text(title, "title", MAX_TITLE)
         space = check_space(space)
         if len(members) > MAX_MEMBERS:
@@ -785,29 +847,45 @@ class Conversations:
                 " VALUES (?, ?, ?, ?)",
                 [(conversation_id, pid, who.id, now) for pid in [who.id, *others]],
             )
+            if not private:
+                conn.executemany(
+                    "INSERT OR IGNORE INTO comm_member (conversation, principal, added_by,"
+                    " added_at, oversees) VALUES (?, ?, ?, ?, 1)",
+                    [
+                        (conversation_id, pid, pid, now)
+                        for pid in self._overseers(scope_of(space, conversation_id))
+                    ],
+                )
             return self._conversation(conn, conversation_id)
 
     def add_member(self, who: Principal, conversation_id: str, ref: object) -> Member:
         """Add a principal to a conversation ``who`` is a member of; it then reads the whole
-        history. A private conversation keeps its two members."""
+        history. A private conversation keeps its two members. Who only oversees adds nobody:
+        not itself, which would outlive the right, and not others all over the space."""
         conversation = self.visible(who, conversation_id)
+        if any(m.oversees and m.principal == who.id for m in conversation.members):
+            raise ConversationError("who only oversees a conversation adds no members")
         if conversation.private:
             raise ConversationError("a private conversation keeps its two members")
         with self._store.unit() as conn:
             pid, name, kind = self._principal(conn, ref)
             count = conn.execute(
-                "SELECT COUNT(*) FROM comm_member WHERE conversation = ?", (conversation_id,)
+                "SELECT COUNT(*) FROM comm_member WHERE conversation = ? AND oversees = 0",
+                (conversation_id,),
             ).fetchone()[0]
             exists = conn.execute(
-                "SELECT 1 FROM comm_member WHERE conversation = ? AND principal = ?",
+                "SELECT 1 FROM comm_member WHERE conversation = ? AND principal = ?"
+                " AND oversees = 0",
                 (conversation_id, pid),
             ).fetchone()
             if exists is None:
                 if int(count) >= MAX_MEMBERS:
                     raise ConversationError(f"at most {MAX_MEMBERS} members")
+                # Someone who oversaw it is now a member like the others, also without the right.
                 conn.execute(
                     "INSERT INTO comm_member (conversation, principal, added_by, added_at)"
-                    " VALUES (?, ?, ?, ?)",
+                    " VALUES (?, ?, ?, ?) ON CONFLICT (conversation, principal) DO UPDATE SET"
+                    " added_by = excluded.added_by, added_at = excluded.added_at, oversees = 0",
                     (conversation_id, pid, who.id, utc_now()),
                 )
         return Member(pid, name, kind)
