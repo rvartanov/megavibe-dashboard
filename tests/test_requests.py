@@ -235,6 +235,13 @@ def test_deciding_needs_the_grant(core: Core, estate: Estate) -> None:
         ({"action": "live\U000e0101"}, "invisible"),
         ({"action": "live\x9b"}, "invisible"),
         ({"action": "li\u00adve"}, "invisible"),
+        ({"action": "li\u200dve"}, "invisible"),
+        ({"action": "live\ufe0f\ufe0f"}, "invisible"),
+        ({"action": "\U0001f469\u200d\u200d\U0001f4bb"}, "invisible"),
+        ({"action": "10 \u05d0\u05d1 20"}, "invisible"),
+        ({"action": "10 \u0627 20"}, "invisible"),
+        ({"action": "live\u2800"}, "invisible"),
+        ({"action": "live\u3000nu"}, "invisible"),
         ({"action": "x" * 4001}, "longer"),
     ],
 )
@@ -488,3 +495,18 @@ def test_ordinary_text_with_accents_and_emoji_can_be_asked(estate: Estate) -> No
         summary="Zet één café-pagina live \u2764\ufe0f", action="Eén\n\t\U0001f469\u200d\U0001f4bb"
     )
     assert asked["status"] == "pending"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Klaar \u2764\ufe0e \u2122\ufe0f \u2194\ufe0f",
+        "Stap 1\ufe0f\u20e3 en \u203c\ufe0f",
+        "Vlag \U0001f1f3\U0001f1f1 en \U0001f3f3\ufe0f\u200d\U0001f308",
+        "Hand \U0001f44d\U0001f3fd, vrouw \U0001f469\U0001f3fd\u200d\U0001f4bb",
+        "Nieuw \U0001fae9",
+        "Prijs \u20ac\u00a010, \u201eja\u201d \u2013 \u00b1 5 \u00b0C, e\u0301\u00e9n",
+    ],
+)
+def test_ordinary_emoji_and_signs_can_be_asked(estate: Estate, text: str) -> None:
+    assert estate.ask(summary=text, action=text)["status"] == "pending"

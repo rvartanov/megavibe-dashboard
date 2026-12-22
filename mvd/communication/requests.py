@@ -132,18 +132,44 @@ _SELECT = """SELECT r.id, r.message, r.conversation, r.asker, a.name, r.asker_ro
         JOIN principal w ON w.id = r.worker JOIN principal p ON p.id = r.person"""
 
 
-def _hidden(char: str) -> bool:
-    """Whether ``char`` does not show, or makes the text read differently from what is
-    stored: the person must see all that the one who does the work will read. The joiner and
-    the variation selector of emoji are allowed."""
-    if char in "\n\t\u200d\ufe0f":
+# Characters that show nothing (or a blank) though their category does not say so.
+_BLANK = (
+    "\u034f\u115f\u1160\u17b4\u17b5\u180b\u180c\u180d\u180f\u2800\u3164\uffa0\ufffc"
+    "\U00016fe4\U0001d159"
+)
+
+
+def _hidden(char: str, before: str = "") -> bool:
+    """Whether ``char`` (after ``before``) does not show, or makes the text read differently
+    from what is stored: the person must see all that the one who does the work will read.
+    The joiner and the style selectors of emoji count only right after a symbol, and letters
+    written from right to left are refused because they move the numbers next to them."""
+    if char in "\n\t \u00a0\u202f":
+        return False
+    if char in "\u200d\ufe0e\ufe0f":
+        symbol = before != "" and (
+            unicodedata.category(before) in ("So", "Sk", "Sm") or _new_emoji(before)
+        )
+        keycap = char == "\ufe0f" and before != "" and before in "0123456789#*\u203c\u2049"
+        return not (symbol or keycap or (char == "\u200d" and before == "\ufe0f"))
+    if _new_emoji(char):
         return False
     return (
-        unicodedata.category(char) in ("Cc", "Cf", "Cn", "Co", "Cs", "Zl", "Zp")
-        or "\ufe00" <= char <= "\ufe0e"
+        unicodedata.category(char) in ("Cc", "Cf", "Cn", "Co", "Cs", "Zl", "Zp", "Zs")
+        or unicodedata.bidirectional(char) in ("R", "AL", "AN")
+        or "\ufe00" <= char <= "\ufe0d"
         or "\U000e0100" <= char <= "\U000e01ef"
-        or char in "\u034f\u115f\u1160\u17b4\u17b5\u3164\uffa0"
+        or char in _BLANK
     )
+
+
+def _new_emoji(char: str) -> bool:
+    """An emoji newer than this Python's Unicode table: it shows as a picture or a box."""
+    return "\U0001f300" <= char <= "\U0001faff" and unicodedata.category(char) == "Cn"
+
+
+def _misleading(text: str) -> bool:
+    return any(_hidden(c, text[i - 1] if i else "") for i, c in enumerate(text))
 
 
 def _iso(moment: datetime) -> str:
@@ -233,7 +259,7 @@ class Requests:
         if any(unicodedata.category(c) in ("Cc", "Zl", "Zp") for c in line):
             raise ConversationError("summary is one line")
         what = clean_text(action, "action", MAX_ACTION)
-        if any(_hidden(c) for c in line + what):
+        if _misleading(line) or _misleading(what):
             raise ConversationError("no invisible characters or characters that change the order")
         by = {m.principal: m.principal for m in conversation.members}
         by |= {m.name: m.principal for m in conversation.members if m.name not in by}
