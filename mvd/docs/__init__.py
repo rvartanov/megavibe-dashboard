@@ -41,7 +41,7 @@ from mvd.core.heartbeat import Job
 from mvd.core.identity import Principal
 from mvd.core.links import LinkResolver, Target
 from mvd.core.permissions import RoleTemplate
-from mvd.core.taskport import WAITING, TaskMirror
+from mvd.core.taskport import WAITING, TaskMirror, TaskPortError
 from mvd.core.tools import Tool
 from mvd.docs import records, web
 from mvd.docs.log import LOG_DECIDE, LOG_READ, LOG_WRITE
@@ -120,7 +120,10 @@ def _waiting_status(core: Core) -> TaskMirror:
     book = Registers(core.store)
 
     def write(who: Principal, key: str, status: str, task: str) -> None:
-        book.set_status(who, WAITING, key, status, task)
+        try:
+            book.set_status(who, WAITING, key, status, task)
+        except PageError as exc:
+            raise TaskPortError(str(exc)) from None
 
     return write
 

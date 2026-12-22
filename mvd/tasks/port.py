@@ -16,7 +16,7 @@ from mvd.core.context import Core
 from mvd.core.identity import Principal
 from mvd.core.taskport import MESSAGE, WAITING, TaskPortError
 from mvd.tasks import pings
-from mvd.tasks.store import ESTATE, MAX_TITLE, Task, TaskError, Tasks
+from mvd.tasks.store import ESTATE, MAX_TITLE, Conflict, Task, TaskError, Tasks
 
 CLOSED = {"done": "done", "refused": "refused", "retired": "dropped"}
 
@@ -65,7 +65,10 @@ def changed(core: Core, who: Principal, before: Task | None, after: Task) -> Non
         return
     kind, ref = source
     if word(kind, before) != word(kind, after):
-        core.tasks.mirror(who, kind, ref, word(kind, after), after.id)
+        try:
+            core.tasks.mirror(who, kind, ref, word(kind, after), after.id)
+        except TaskPortError as exc:
+            raise Conflict(str(exc)) from None
 
 
 @contextmanager

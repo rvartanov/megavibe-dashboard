@@ -26,7 +26,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from mvd.core.actions import Action, Risk
 from mvd.core.context import Core
 from mvd.core.domain import Domain, Health, NavItem, Status
-from mvd.core.i18n import translate
+from mvd.core.i18n import LANGUAGES, translate
 from mvd.core.identity import Principal
 from mvd.core.permissions import Holder, Mode, RoleTemplate, strictest
 from mvd.core.tools import Tool
@@ -468,7 +468,8 @@ class Service:
         for name, value in given.items():
             if name != "owner":
                 fields[name] = checks[name](value)
-        if not task.title and fields.get("title") == self._title(who, task)[0]:
+        shown = {self._title(who, task)[0], *(translate(FROM_CONVERSATION, x) for x in LANGUAGES)}
+        if not task.title and fields.get("title") in shown:
             # Sent back as it was shown: a message's words must not end up on the board.
             del fields["title"]
         needs = [(UPDATE, task.scope)]
@@ -502,8 +503,9 @@ class Service:
             fields["waiting_on"] = reason
 
         def run() -> Task:
+            now = self.store.get(task.number)
             moved = self.store.change(who, task, fields, "moved", version=version)
-            changed(self._core, who, task, moved)
+            changed(self._core, who, now, moved)
             if above is not None:
                 self.store.place(moved.number, above)
             return self.store.get(moved.number)
