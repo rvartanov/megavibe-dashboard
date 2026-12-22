@@ -173,6 +173,12 @@ worker with the same limit). A pass of the checks measures for at most 120 secon
 does not reach are recorded as `unknown` with the reason, and a check that raises is `unknown`
 while the rest of the pass goes on.
 
+The types that ask several questions (`site`, `github`, `usage`) come after the quick ones, the one
+that waits longest first. After 30 seconds of these no further one starts in that pass. The rest stay
+due for the next pass and are not recorded as `unknown`; a last result that gets too old shows as
+such. So many of them due at once, for example after the server was off, spread out by
+themselves and never keep an urgent check waiting for long.
+
 ### The health answer of our own apps
 
 Our own apps answer `GET /health` without a sign-in in one shape, based on

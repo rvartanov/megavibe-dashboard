@@ -33,6 +33,9 @@ KEEP_DAYS = 30
 KEEP_DAILY_DAYS = 400
 # One pass measures for at most this long; checks it does not reach are noted as unknown.
 BATCH_SECONDS = 120.0
+# After this many seconds of slow checks no further one starts in the same pass. The rest stay
+# due, so they spread out over the next passes and the quick checks soon get their turn again.
+SLOW_SECONDS = 30.0
 
 
 @dataclass(frozen=True)
@@ -83,6 +86,23 @@ def is_due(last: Observation | None, check: Check, now: datetime) -> bool:
     return now - last.observed_at >= timedelta(seconds=check.interval_seconds)
 
 
+def _in_order(
+    due: list[tuple[Check, Observation | None]], pull: Mapping[str, PullType]
+) -> list[tuple[Check, Observation | None]]:
+    """The quick checks as they stand in the registry, then the slow ones: first those never
+    measured, then the one that waits longest, so none is passed over again and again."""
+
+    def is_slow(check: Check) -> bool:
+        return check.type in pull and pull[check.type].slow
+
+    def waiting_since(item: tuple[Check, Observation | None]) -> float:
+        last = item[1]
+        return 0.0 if last is None or last.source == CHANGED else last.observed_at.timestamp()
+
+    quick = [item for item in due if not is_slow(item[0])]
+    return quick + sorted((item for item in due if is_slow(item[0])), key=waiting_since)
+
+
 def _silence(check: Check, last: Observation | None, now: datetime, timezone: str) -> Observation:
     since = "never" if last is None else local_text(last.observed_at, timezone)
     since_nl = "nooit" if last is None else since
@@ -106,15 +126,20 @@ def measure(
     only: str | None = None,
     timezone: str = "Europe/Amsterdam",
     budget: float = BATCH_SECONDS,
+    slow_budget: float = SLOW_SECONDS,
     clock: Callable[[], float] = time.monotonic,
 ) -> list[Measured]:
     """Run the pull checks that are due and note the silent push checks.
 
     A check that raises becomes an ``unknown`` observation and the pass goes on. After
     ``budget`` seconds the checks not yet reached are recorded as ``unknown`` with a reason,
-    never dropped."""
+    never dropped. Slow checks come last and get ``slow_budget`` seconds of it; one that is not
+    reached is not noted, also not when its last result is stale (after a standstill all are):
+    a note would put it off for an interval, now it is among the first of the next pass."""
     measured: list[Measured] = []
     end = clock() + budget
+    slow_end: float | None = None
+    due: list[tuple[Check, Observation | None]] = []
     for check in registry.checks.values():
         if only is not None and check.id != only:
             continue
@@ -123,10 +148,15 @@ def measure(
         last = ledger.latest(check.id)
         if only is None and not is_due(last, check, now):
             continue
+        due.append((check, last))
+    for check, last in _in_order(due, pull):
         monitor = pull.get(check.type)
         if monitor is not None:
-            if clock() >= end:
-                if last is not None and last.source == CHANGED:
+            moment = clock()
+            if monitor.slow and slow_end is None:
+                slow_end = min(end, moment + slow_budget)
+            if moment >= (slow_end if monitor.slow and slow_end is not None else end):
+                if monitor.slow or (last is not None and last.source == CHANGED):
                     continue  # still due at the next pass
                 obs = _unknown(
                     check,

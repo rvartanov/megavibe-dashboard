@@ -152,6 +152,11 @@ def look(core: Core, tmp_path: Path) -> Observation:
     return batch.measured[0].observation
 
 
+def test_the_types_stay_slow_with_the_connections_of_the_app(core: Core, tmp_path: Path) -> None:
+    pull = monitoring_service(core, tmp_path / "monitoring.toml")._pull()
+    assert {name for name, kind in pull.items() if kind.slow} == {"site", "github", "usage"}
+
+
 def test_a_quiet_repository_is_healthy_and_the_token_reads_no_code_and_ends(
     core: Core, hub: FakeGithub, tmp_path: Path
 ) -> None:
