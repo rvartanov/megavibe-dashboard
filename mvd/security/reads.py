@@ -10,10 +10,12 @@ the compatibility API; a person in the browser has the stricter limit of the pag
 - **A signal** when a principal reaches the limit, or in the last 24 hours read many more
   different items, or read far more often, than in any 24 hours before: an event for the
   Concierge's cases and an urgent push to the people who can revoke its token. Its own
-  history raises the bar only up to :data:`CEILING` times the floor, so reading a little
-  more every day does not stay unseen. Told again only when it has grown by half, so a
-  caller that steadily reads a lot is told once, not every day.
-- **A signal** when an admin vault token makes many tokens in a day: each of those is a
+  history raises the bar only after :data:`SETTLED_DAYS` days, so a leak cannot pass for
+  normal use the day after, and only up to :data:`CEILING` times the floor. Told
+  again only when it has grown by half, so a caller that steadily reads a lot is told
+  once, not every day.
+- **A signal** about an admin vault token when the tokens it made in the last 24 hours
+  together read many different items, or when it made many of them: each of those is a
   principal with a count of its own.
 
 Items are counted by their keyed mark (:meth:`Vault.item_mark`), as in the audit log: the
@@ -47,16 +49,22 @@ DEFAULT_ITEMS_PER_DAY = 40
 
 HOUR = 3600
 HISTORY_DAYS = 30
-ITEMS_FACTOR = 3  # times the most different items in an earlier 24 hours
+SETTLED_DAYS = 7  # how old reads must be before they count as usual
+ITEMS_FACTOR = 3  # times the most different items in 24 hours that are usual
 READS_FACTOR = 5  # the same for all reads
 READS_FLOOR = 500
 CEILING = 5  # times the floor: more than this is always told, whatever came before
 TOKENS_PER_DAY = 5
-CLOCK_SLACK = 60  # seconds; a last read further ahead than this means the clock was set back
 MISS = ""  # what misses are counted under, instead of an item's mark
 
 # How long a signal stands before the same amount is told again, in hours.
-_TOLD_HOURS = {"limit": 24, "tokens": 24, "items": HISTORY_DAYS * 24, "reads": HISTORY_DAYS * 24}
+_TOLD_HOURS = {
+    "limit": 24,
+    "tokens": 24,
+    "made": 24,
+    "items": HISTORY_DAYS * 24,
+    "reads": HISTORY_DAYS * 24,
+}
 
 EVENT = "security.vault.reads_unusual"
 WHO_CAN_STOP_IT = "core.token.revoke"
@@ -70,7 +78,7 @@ MIGRATION = Migration(
             principal TEXT PRIMARY KEY REFERENCES principal(id),
             room      REAL NOT NULL,
             at        REAL NOT NULL,
-            -- The busiest earlier 24 hours, worked out once an hour.
+            -- The busiest usual 24 hours, worked out once an hour.
             usual_hour  INTEGER,
             usual_items INTEGER NOT NULL DEFAULT 0,
             usual_reads INTEGER NOT NULL DEFAULT 0
@@ -86,7 +94,7 @@ MIGRATION = Migration(
         # The last signal per reason, and how much it was about.
         """CREATE TABLE vault_read_told (
             principal TEXT NOT NULL REFERENCES principal(id),
-            why       TEXT NOT NULL CHECK (why IN ('limit', 'items', 'reads', 'tokens')),
+            why       TEXT NOT NULL CHECK (why IN ('limit', 'items', 'reads', 'tokens', 'made')),
             hour      INTEGER NOT NULL,
             amount    INTEGER NOT NULL,
             PRIMARY KEY (principal, why)
@@ -148,7 +156,7 @@ class Reads:
                 "SELECT room, at FROM vault_read_rate WHERE principal = ?", (who.id,)
             ).fetchone()
             room = float(limit)
-            if row is not None and float(row[1]) <= now + CLOCK_SLACK:
+            if row is not None:
                 passed = max(0.0, now - float(row[1]))
                 room = min(float(limit), float(row[0]) + passed * limit / 60)
             if room < 1:
@@ -159,6 +167,16 @@ class Reads:
                 (who.id, room - 1, now),
             )
 
+    def _clock_set_back(self, who: Principal) -> None:
+        """A last read in the future means the clock was set back. Fill up from now on: not
+        at once, and not only when the clock gets there again."""
+        now = self._clock()
+        with self._core.store.unit() as conn:
+            conn.execute(
+                "UPDATE vault_read_rate SET at = ? WHERE principal = ? AND at > ?",
+                (now, who.id, now),
+            )
+
     @contextmanager
     def watched(self, who: Principal) -> Iterator[None]:
         """Around one ``perform`` of a read: afterwards, outside its transaction, say when
@@ -167,6 +185,7 @@ class Reads:
             yield
         except TooManyReads as exc:
             limit = exc.limit
+            self._quietly(lambda: self._clock_set_back(who))
             self._quietly(lambda: self._tell(who, "limit", limit, {"limit": limit}))
             raise
         except VaultNotFound:
@@ -188,6 +207,7 @@ class Reads:
     def _compare(self, who: Principal) -> None:
         now = self._hour()
         items_floor = self._setting(ITEMS_PER_DAY, DEFAULT_ITEMS_PER_DAY)
+        self._compare_new_tokens(who, now, items_floor)
         with self._core.store.reading() as conn:
             items, reads = conn.execute(
                 "SELECT COUNT(DISTINCT NULLIF(item, '')), COALESCE(SUM(reads), 0)"
@@ -202,9 +222,33 @@ class Reads:
         if reads > _bar(READS_FLOOR, READS_FACTOR * usual_reads):
             self._tell(who, "reads", reads, {"reads": reads, "usual": usual_reads})
 
+    def _compare_new_tokens(self, who: Principal, now: int, floor: int) -> None:
+        """When an admin vault token made the token of ``who`` in the last 24 hours: what all
+        its new tokens read together. New tokens have no history, so the floor is the bar."""
+        since = int(self._clock()) - 24 * HOUR
+        with self._core.store.reading() as conn:
+            maker = conn.execute(
+                "SELECT m.principal, m.ss_id FROM vault_token t"
+                " JOIN vault_token m ON m.ss_id = t.issuer"
+                " WHERE t.principal = ? AND t.created_at > ?",
+                (who.id, since),
+            ).fetchone()
+            if maker is None:
+                return
+            items = conn.execute(
+                "SELECT COUNT(DISTINCT NULLIF(r.item, '')) FROM vault_token t"
+                " JOIN vault_read_hour r ON r.principal = t.principal"
+                " WHERE t.issuer = ? AND t.created_at > ? AND r.hour > ? AND r.hour <= ?",
+                (maker[1], since, now - 24, now),
+            ).fetchone()[0]
+        issuer = self._core.identities.get(str(maker[0]))
+        if items > floor and issuer is not None:
+            self._tell(issuer, "made", items, {"items": items})
+
     def _usual(self, who: Principal, now: int) -> tuple[int, int]:
-        """The most different items and the most reads in an earlier 24 hours. It only
-        changes with the hour, so it is kept until the next one."""
+        """The most different items and the most reads in 24 hours, at least
+        :data:`SETTLED_DAYS` days ago. It only changes with the hour, so it is kept until
+        the next one."""
         with self._core.store.unit() as conn:
             kept = conn.execute(
                 "SELECT usual_items, usual_reads FROM vault_read_rate"
@@ -216,7 +260,7 @@ class Reads:
             before = conn.execute(
                 "SELECT COUNT(DISTINCT NULLIF(item, '')), SUM(reads) FROM vault_read_hour"
                 " WHERE principal = ? AND hour <= ? GROUP BY (? - hour) / 24",
-                (who.id, now - 24, now),
+                (who.id, now - SETTLED_DAYS * 24, now),
             ).fetchall()
             items = max((int(d[0]) for d in before), default=0)
             reads = max((int(d[1]) for d in before), default=0)
@@ -257,7 +301,7 @@ class Reads:
             ).fetchone()
             if (
                 told is not None
-                and 0 <= hour - told[0] < _TOLD_HOURS[why]
+                and abs(hour - told[0]) < _TOLD_HOURS[why]
                 and 2 * amount < 3 * told[1]
             ):
                 return

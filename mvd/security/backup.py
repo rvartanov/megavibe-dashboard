@@ -10,14 +10,14 @@ from __future__ import annotations
 import hmac
 import sqlite3
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 
 from mvd.core.backup import CopyError, open_copy
 from mvd.security.service import read_key
-from mvd.security.vault import MARKER, VERSION, Vault, VaultError
+from mvd.security.vault import DDL, MARKER, VERSION, Vault, VaultError
 
 
 @dataclass(frozen=True)
@@ -47,6 +47,8 @@ class _Copy(Vault):
         conn = self._conn
         if conn.execute("PRAGMA user_version").fetchone()[0] != VERSION:
             raise CopyError("not_vault")
+        if _expected() - _columns(conn):
+            raise CopyError("schema")
         proof = conn.execute("SELECT proof FROM settings WHERE id = 1").fetchone()
         try:
             opened = proof is not None and self._open(b"key-proof", b"", proof[0]) == MARKER
@@ -88,6 +90,25 @@ class _Copy(Vault):
             return False
         self._token_row(row, table)
         return True
+
+
+def _columns(conn: sqlite3.Connection) -> set[tuple[str, str]]:
+    return {
+        (str(table), str(column))
+        for table, column in conn.execute(
+            "SELECT t.name, c.name FROM sqlite_schema t, pragma_table_info(t.name) c"
+            " WHERE t.type = 'table'"
+        )
+    }
+
+
+def _expected() -> set[tuple[str, str]]:
+    """The tables and columns of a new vault. Column types and indexes are left out: a vault
+    that the Secrets Service upgraded over the years may differ there and still be good."""
+    with closing(sqlite3.connect(":memory:")) as conn:
+        for statement in DDL:
+            conn.execute(statement)
+        return _columns(conn)
 
 
 def _passes(check: Callable[[], bool]) -> bool:

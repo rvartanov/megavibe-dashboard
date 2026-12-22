@@ -71,7 +71,7 @@ _KEY_TABLE_DDL = (
     "       created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,"
     " revoked_at INTEGER, auth BLOB NOT NULL)"
 )
-_SCHEMA = (
+DDL = (
     "CREATE TABLE settings (id INTEGER PRIMARY KEY CHECK(id=1), proof BLOB NOT NULL)",
     "CREATE TABLE folders (idx BLOB PRIMARY KEY NOT NULL, name BLOB NOT NULL)",
     """CREATE TABLE entries (
@@ -220,7 +220,7 @@ class Vault:
                 ).fetchone()[0]
                 if tables or not create:
                     raise VaultError("not a vault file; refusing to touch it")
-                for ddl in _SCHEMA:
+                for ddl in DDL:
                     conn.execute(ddl)
                 conn.execute(
                     "INSERT INTO settings (id, proof) VALUES (1, ?)",

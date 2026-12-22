@@ -169,8 +169,6 @@ def test_a_new_core_on_the_same_data_keeps_the_count(
     with pytest.raises(TooManyReads) as refused:
         Reads(core, clock).get(agent, vault, **ITEM)
     assert refused.value.wait == 60
-    clock.now -= 3600  # a clock that was set back does not lock the caller out
-    Reads(core, clock).get(agent, vault, **ITEM)
 
 
 def test_reaching_the_limit_opens_a_case_and_pushes_once(
@@ -224,7 +222,7 @@ def test_many_more_different_items_than_before_is_told(
     _read_items(core, agent, vault, clock, 4)
     _read_items(core, agent, vault, clock, 4)  # the same items again
     assert events == []
-    clock.now += 2 * DAY
+    clock.now += 9 * DAY
     _read_items(core, agent, vault, clock, 12)  # three times the busiest day: still usual
     assert events == []
     _read_items(core, agent, vault, clock, 19)
@@ -257,10 +255,10 @@ def test_a_day_boundary_or_a_slow_climb_does_not_hide_it(
     slow = core.identities.add("agent-b", Kind.AGENT)
     core.permissions.grant(slow, by=boss, bootstrap=True, pattern="security.secret.read")
     for count in (4, 12, 20):
-        clock.now += 2 * DAY
+        clock.now += 9 * DAY
         _read_items(core, slow, vault, clock, count)
     assert len(events) == 1
-    clock.now += 2 * DAY
+    clock.now += 9 * DAY
     _read_items(core, slow, vault, clock, 21)  # five times the floor: always told
     assert events[-1].data == {
         "principal": "agent:agent-b",
@@ -268,6 +266,47 @@ def test_a_day_boundary_or_a_slow_climb_does_not_hide_it(
         "items": 21,
         "usual": 20,
     }
+
+
+def test_what_a_leak_read_yesterday_is_not_usual_today(
+    core: Core, boss: Principal, agent: Principal, vault: Vault, events: list[Event]
+) -> None:
+    _many(vault, 30)
+    _limit(core, boss, ITEMS_PER_DAY, 4)
+    clock = Clock()
+    _read_items(core, agent, vault, clock, 4)
+    clock.now += 2 * DAY
+    _read_items(core, agent, vault, clock, 5)
+    assert [(e.data["items"], e.data["usual"]) for e in events] == [(5, 0)]
+
+
+def test_a_clock_set_back_gives_no_fresh_reads(
+    core: Core, boss: Principal, agent: Principal, vault: Vault, events: list[Event]
+) -> None:
+    _limit(core, boss, PER_MINUTE, 2)
+    clock = Clock()
+    reads = Reads(core, clock)
+
+    def read() -> bool:
+        try:
+            with reads.watched(agent):
+                core.perform(
+                    agent,
+                    "security.secret.read",
+                    lambda: reads.get(agent, vault, **ITEM),
+                    scope=f"vault:{ITEM['folder']}",
+                )
+        except TooManyReads:
+            return False
+        return True
+
+    assert [read() for _ in range(3)] == [True, True, False]
+    for _ in range(3):
+        clock.now -= 2 * 3600
+        assert not read()
+    assert len(events) == 1
+    clock.now += 31  # and it fills up from there, not only when the old time comes back
+    assert read()
 
 
 def test_far_more_reads_than_before_is_told(
@@ -286,7 +325,7 @@ def test_far_more_reads_than_before_is_told(
             _read_items(core, agent, vault, clock, 1)
 
     read(4)
-    clock.now += 2 * DAY
+    clock.now += 9 * DAY
     read(20)
     assert events == []
     read(1)
@@ -386,6 +425,49 @@ def test_an_admin_token_that_makes_many_tokens_is_told(
     for _ in range(2):
         assert old.post("/api/v1/tokens/create", json=body, headers=headers).status_code == 201
     assert [(e.data["why"], e.data["tokens"]) for e in events] == [("tokens", 6)]
+
+
+def test_new_tokens_of_one_admin_token_count_together(
+    core: Core, boss: Principal, vault: Vault, events: list[Event]
+) -> None:
+    run_import(core, vault, apply=True)
+    _many(vault, 9)
+    _limit(core, boss, ITEMS_PER_DAY, 4)
+    clock = Clock()
+    with core.store.reading() as conn:
+        ss_id, admin = conn.execute(
+            "SELECT ss_id, principal FROM vault_token WHERE kind = 'admin'"
+        ).fetchone()
+    maker = core.identities.get(admin)
+    assert maker is not None
+    with core.store.transaction() as conn:
+        conn.execute("UPDATE vault_token SET created_at = 1")
+    made = []
+    for n in range(3):
+        who = core.identities.add(f"vault-made-{n}", Kind.AGENT)
+        token = core.identities.issue_token(who.id, "synthetic")[0]
+        made.append(who)
+        with core.store.transaction() as conn:
+            conn.execute(
+                "INSERT INTO vault_token (ss_id, principal, token, kind, issuer, created_at,"
+                " imported_at) VALUES (?, ?, ?, 'agent', ?, ?, '')",
+                (f"{n}" * 32, who.id, token, ss_id, int(clock.now) - (n == 2) * 2 * DAY),
+            )
+    reads = Reads(core, clock)
+
+    def read(who: Principal, first: int, count: int) -> None:
+        for n in range(first, first + count):
+            with reads.watched(who):
+                reads.get(who, vault, "many", f"item-{n}")
+
+    read(made[2], 5, 4)  # an older token stands on its own
+    read(made[0], 0, 3)
+    read(made[1], 0, 4)  # three of the same items, and one more
+    assert events == []
+    read(made[1], 4, 1)
+    assert [e.data for e in events][:1] == [
+        {"principal": f"agent:{maker.name}", "why": "made", "items": 5}
+    ]
 
 
 def test_old_days_are_forgotten(core: Core, agent: Principal, vault: Vault) -> None:

@@ -523,7 +523,7 @@ def listen(cases: Cases, subscribe: Any) -> None:
     # No clear: whether the reads were right is for a person or the Concierge to say.
     def vault_reads(event: Event) -> None:
         principal, why = event.data.get("principal"), event.data.get("why")
-        if isinstance(principal, str) and why in ("limit", "items", "reads", "tokens"):
+        if isinstance(principal, str) and why in ("limit", "items", "reads", "tokens", "made"):
             cases.signal(
                 VAULT_READS,
                 principal,

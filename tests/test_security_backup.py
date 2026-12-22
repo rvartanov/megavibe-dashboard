@@ -98,6 +98,17 @@ def test_one_damaged_row_fails_the_copy(
     assert said.out == ""
 
 
+def test_a_missing_column_fails_the_copy(
+    copy: Path, key_file: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    conn = sqlite3.connect(copy)
+    conn.execute("DROP INDEX tokens_issuer")
+    conn.execute("ALTER TABLE tokens DROP COLUMN issuer")
+    conn.close()
+    assert _verify(copy, key_file) == 1
+    assert "tables do not match" in capsys.readouterr().err
+
+
 def test_a_copy_taken_during_writes_is_good(tmp_path: Path, key_file: Path) -> None:
     vault = Vault(tmp_path / "live", KEY, create=True)
     vault.create_folder("demo")

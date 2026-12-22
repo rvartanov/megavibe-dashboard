@@ -89,14 +89,16 @@ the same on `/api/security`, MCP and the compatibility API:
   revoke tokens, when a caller
   - reaches the limit;
   - reads more different items in 24 hours than `security.vault.items_per_day` (40 by default)
-    and than three times its busiest earlier 24 hours of the last 30 days;
-  - reads values more than 500 times in 24 hours and more than five times its busiest earlier
-    24 hours;
-  - is an admin vault token and makes more than 5 tokens in 24 hours. Each token it makes is a
-    principal of its own, with its own count.
+    and than three times its busiest 24 hours between 30 and 7 days ago;
+  - reads values more than 500 times in 24 hours and more than five times its busiest
+    24 hours between 30 and 7 days ago;
+  - is an admin vault token and makes more than 5 tokens in 24 hours, or its new tokens read
+    more than `security.vault.items_per_day` different items together. Each token it makes is
+    a principal of its own, with its own count and limit.
 
-  Its history raises the bar to at most five times the floor (200 different items, 2500
-  reads), so reading a little more every day does not stay unseen. The limit and the tokens are
+  What a caller reads counts as usual only after 7 days, so a leak does not pass for normal
+  use the next day, and it raises the bar to at most five times the floor (200 different
+  items, 2500 reads). The limit and the tokens are
   told again after 24 hours; the other two only when the number has grown by half, or after 30
   days, so a caller that steadily reads a lot is told once and not every day. The case closes by hand: someone has to
   say whether it was right.
@@ -111,6 +113,7 @@ The counts came with security migration 2. An older MVD refuses a database that 
 back, restore the copy made before the upgrade.
 
 **When a token leaked:** revoke it, run `mvd security reads`, and replace the secrets it lists.
+An admin token may have made others: revoke those too, and run it for each (`vault-<id>`).
 
 A credential is not tied to a device. Agents run on machines and in clouds whose address
 changes, and an address proves little; short-lived tokens, the limit and the alert do more.
@@ -245,7 +248,9 @@ the rollback.
 the address it had, so programs with a Secrets Service token keep working unchanged after the
 import. It answers only a loopback client whose `Host` is that address, with no forwarding
 headers and no `Origin`, and reads bodies as strictly as before. `get`, `put`, `search`,
-`folders/list` and `folders/create` give the same answers and errors as the Secrets Service;
+`folders/list` and `folders/create` give the same answers and errors as the Secrets Service,
+with one addition: 429 `too_many_requests` with `Retry-After` above the
+[read limit](#limit-and-alert-on-reading-values), so a program that reads much must wait and try again;
 each request runs as the principal the token became, through core permissions, and value
 reads and writes are audited. An agent token makes a subfolder where it may write the parent;
 an admin token makes any folder; any other MVD token needs `security.folder.create` on the
