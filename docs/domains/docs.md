@@ -220,7 +220,9 @@ never a name, a text or a value. Rehearse it on a copy first.
   and the owner. The hub kept a request's source inside the reason, so `source` stays empty.
 - **Registers** come with their fields and every version of every entry, retired ones too; a
   `participant` field holds the MVD principal id. The time of a register's first entry is its
-  creation time (the hub did not keep one).
+  creation time (the hub did not keep one). The hub's default registers, made by the hub
+  itself, name nobody who changed them: MVD's first administrator stands in (counted), so
+  run `mvd init` before the import.
 - **Values**: the hub kept only the current value, so each becomes version 1.
 - **The decision log** keeps its `seq`, kind, text, page and author; the day is the UTC day of
   the line's time.

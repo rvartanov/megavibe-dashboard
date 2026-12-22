@@ -43,6 +43,7 @@ from mvd.communication.conversations import (
     Conflict,
     ConversationError,
     Ended,
+    NotAssignee,
     NotFound,
     TooMany,
 )
@@ -653,6 +654,8 @@ def compat_app(
             raise Failure(401, "unauthorized", "unknown, expired or revoked hub token") from None
         except Conflict as exc:
             raise Failure(409, "conflict", str(exc)) from None
+        except NotAssignee as exc:
+            raise Failure(403, "forbidden", str(exc)) from None
         except ConversationError as exc:
             raise Failure(400, "invalid", str(exc)) from None
 

@@ -360,11 +360,11 @@ def _docs_export(args: argparse.Namespace, lang: str) -> int:
 
 
 def _wake_send(args: argparse.Namespace, lang: str) -> int:
-    from mvd.app import build_core
+    from mvd.app import build_core, wake_send
 
     core = build_core(args.data)
     try:
-        sent = core.wakes.deliver_due()
+        sent = wake_send(core)
     finally:
         core.store.close()
     print(i18n.translate("cli.wake.sent", lang, count=sent))
@@ -772,8 +772,11 @@ def _init(args: argparse.Namespace, lang: str) -> int:
     """Create the first administrator and print its token once; with ``--top-up``, give
     the existing first administrator the risky actions added since."""
     from mvd.app import build_core
-    from mvd.core.identity import Kind
+    from mvd.core.identity import NAME, Kind
 
+    if not NAME.fullmatch(args.admin):
+        print(i18n.translate("cli.init.bad_name", lang, name=repr(args.admin)), file=sys.stderr)
+        return EXIT_PROBLEMS
     core = build_core(args.data)
     try:
         if args.top_up:
@@ -1228,6 +1231,16 @@ def _hub_import(args: argparse.Namespace, lang: str) -> int:
         )
     )
     print(tokens)
+    if cv.public_to_circle:
+        print(
+            t(
+                "cli.hub.import_public",
+                count=cv.public_to_circle,
+                unread=cv.public_unread,
+            )
+        )
+    if hb.unnamed:
+        print(t("cli.hub.import_unnamed", count=hb.unnamed))
     if hb.flagged:
         print(t("cli.hub.import_flagged", count=hb.flagged))
     left = (hb.proposals, cv.archived, cv.moves, cv.markers_of_non_members, cv.private_to_circle)

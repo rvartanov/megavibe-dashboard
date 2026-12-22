@@ -1,6 +1,6 @@
 # ADR 0015: Taken, één lijst en bord voor mensen, diensten en agents
 
-- Status: voorgesteld, 22-12-2026 (de beheerder beslist; issue #20)
+- Status: aanvaard, 22-12-2026 (de keuze van de beheerder; issue #20)
 - Bouwt op: [ADR 0001](0001-mvd-monorepo.nl.md) (besluit 8: tekst geeft geen rechten),
   [ADR 0003](0003-roles-and-entities.nl.md) (principals, rollen, groepen, modi),
   [ADR 0008](0008-focus.nl.md) (een takenlijst hoort bij MVD),
@@ -206,7 +206,7 @@ takenlijst in MVD. Het risico is een vijfde plek die de andere vier naspeelt.
 
 ## Bouwvolgorde
 
-1. Deze ADR, na het ja van de beheerder op de keuze hieronder.
+1. Deze ADR (aanvaard 22-12-2026).
 2. Takendomein: opslag, borden, taken, versies, opmerkingen, de acties, REST, audit, het bord
    `estate`; tests voor elke actie zonder het recht en voor een oude `version`.
 3. Koppelingzoeker in de kern, MCP-tools en het sjabloon `concierge`.
@@ -217,11 +217,11 @@ takenlijst in MVD. Het risico is een vijfde plek die de andere vier naspeelt.
    geoefend op een kopie. Gevoelig (migratie): onafhankelijke review voor de merge.
 7. "Maak hier een taak van" bij zaken en het blok "Van elders".
 
-## De keuze voor de beheerder
+## De keuze van de beheerder
 
-- **Eén lijst, of twee ernaast.** Voorgesteld: gesprekstaken en de open punten die op de
+- **Eén lijst** (gekozen 22-12-2026): gesprekstaken en de open punten die op de
   beheerder wachten gaan over naar Taken, en het bericht of register verwijst er alleen nog naar
-  (besluiten 12, 13 en 20). Andersom: beide blijven waar ze zijn en de pagina Taken toont ze
+  (besluiten 12, 13 en 20). Niet gekozen: beide blijven waar ze zijn en de pagina Taken toont ze
   alleen. Dit is het enige deel dat lastig terug te draaien is als mensen en agents er
   eenmaal mee werken.
 

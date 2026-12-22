@@ -41,6 +41,7 @@ from argon2.exceptions import InvalidHashError, VerificationError
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from mvd.core.identity import Identities, Kind, Principal
+from mvd.core.last_method import WorkingMethods
 from mvd.core.mail import Sender
 from mvd.core.sessions import SessionError, Sessions, digest, iso
 from mvd.core.storage import Migration, Schema, Store, utc_now
@@ -141,6 +142,10 @@ class CredentialError(Exception):
     """A request about one's own sign-in methods that cannot be done; the text says why."""
 
 
+class LastMethodError(CredentialError):
+    """Removing this would leave the person without a way to sign in."""
+
+
 class SignInFailed(Exception):
     """A password or second step that did not work. ``principal`` is for the audit only."""
 
@@ -158,6 +163,7 @@ class Status:
     totp_setup: bool
     email: str | None = None
     email_pending: str | None = None
+    password_last: bool = False  # no working passkey: the password may not be removed
 
 
 def _b32(raw: bytes) -> str:
@@ -192,8 +198,10 @@ class Credentials:
         identities: Identities,
         sessions: Sessions,
         derive: Callable[[bytes], bytes],
+        working: WorkingMethods,
         clock: Callable[[], float] = time.time,
         sender: Sender | None = None,
+        mail_source: Callable[[], Sender | None] | None = None,
     ) -> None:
         if SCHEMA.name not in {s.name for s in store.schemas}:
             raise ValueError("the store was opened without the credentials schema")
@@ -203,11 +211,30 @@ class Credentials:
         self._derive = derive
         self._clock = clock
         # How MVD sends mail (codes, recovery, notices); None when the server sends none.
-        self.sender = sender
-        self.mail = sender is not None
+        # ``mail_source`` gives the sender of the settings in force at each use (Settings >
+        # Mail can change them while the server runs); a fixed ``sender`` wins (tests).
+        self._sender = sender
+        self._mail_source = mail_source
+        self._working = working
         self._hasher = PasswordHasher()
         # Checked when the name is unknown, so both cases take as long.
         self._dummy = self._hasher.hash(secrets.token_urlsafe(16))
+
+    @property
+    def sender(self) -> Sender | None:
+        if self._sender is not None or self._mail_source is None:
+            return self._sender
+        return self._mail_source()
+
+    @sender.setter
+    def sender(self, value: Sender | None) -> None:
+        self._sender = value
+        self._mail_source = None
+
+    @property
+    def mail(self) -> bool:
+        """Whether this server sends mail now."""
+        return self.sender is not None
 
     # -- secrets at rest --------------------------------------------------
 
@@ -244,9 +271,17 @@ class Credentials:
                 " WHERE principal = ?",
                 (who.id,),
             ).fetchone()
+            password_last = password is not None and not self._working.passkeys(conn, who.id)
         confirmed = str(email[0]) if email and email[1] else None
         pending = str(email[2]) if email and email[2] and str(email[3]) > now else None
-        return Status(password is not None, totp is not None, setup is not None, confirmed, pending)
+        return Status(
+            password is not None,
+            totp is not None,
+            setup is not None,
+            confirmed,
+            pending,
+            password_last,
+        )
 
     # -- the authenticator ------------------------------------------------
 
@@ -308,10 +343,11 @@ class Credentials:
 
     def totp_remove(self, who: Principal, keep_sid: str | None = None) -> None:
         _person(who)
+        mail = self.mail  # read before the transaction: it reads the settings
         with self._store.transaction() as conn:
             if conn.execute(
                 "SELECT 1 FROM person_password WHERE principal = ?", (who.id,)
-            ).fetchone() and MAIL not in self._usable(conn, who.id):
+            ).fetchone() and MAIL not in self._usable(conn, who.id, mail):
                 raise CredentialError("remove the password first: it needs a second step")
             removed = conn.execute(
                 "DELETE FROM person_totp WHERE principal = ?", (who.id,)
@@ -337,8 +373,9 @@ class Credentials:
         if not PASSWORD_MIN <= len(password) <= PASSWORD_MAX:
             raise CredentialError(f"a password has {PASSWORD_MIN} to {PASSWORD_MAX} characters")
         hashed = self._hasher.hash(password)
+        mail = self.mail  # read before the transaction: it reads the settings
         with self._store.transaction() as conn:
-            if not self._usable(conn, who.id):
+            if not self._usable(conn, who.id, mail):
                 raise CredentialError(
                     "set up an authenticator or a mail address first: a password needs one"
                 )
@@ -351,8 +388,17 @@ class Credentials:
             self._end_password_sessions(conn, who.id, keep_sid)
 
     def remove_password(self, who: Principal, keep_sid: str | None = None) -> None:
+        """Remove the password; refused while it is the person's last way to sign in (no
+        working passkey), so nobody locks themselves out (issue 5, interface rule 47)."""
         _person(who)
         with self._store.transaction() as conn:
+            has_password = conn.execute(
+                "SELECT 1 FROM person_password WHERE principal = ?", (who.id,)
+            ).fetchone()
+            if has_password and not self._working.passkeys(conn, who.id):
+                raise LastMethodError(
+                    "this is your last way to sign in: add a passkey before removing the password"
+                )
             removed = conn.execute(
                 "DELETE FROM person_password WHERE principal = ?", (who.id,)
             ).rowcount
@@ -372,11 +418,12 @@ class Credentials:
         stored = None
         methods: list[str] = []
         if person is not None and person.kind is Kind.PERSON and person.active:
+            mail = self.mail  # read before the transaction: it reads the settings
             with self._store.reading() as conn:
                 row = conn.execute(
                     "SELECT hash FROM person_password WHERE principal = ?", (person.id,)
                 ).fetchone()
-                methods = self._usable(conn, person.id)
+                methods = self._usable(conn, person.id, mail)
             stored = str(row[0]) if row and methods else None
         ok = self._verify(stored or self._dummy, password[:PASSWORD_MAX])
         if person is None or stored is None:
@@ -470,9 +517,12 @@ class Credentials:
             conn.execute("DELETE FROM mail_code WHERE ticket = ?", (key,))
         return bool(dropped)
 
-    def _usable(self, conn: sqlite3.Connection, principal_id: str) -> list[str]:
-        """The person's second steps that work now (mail only when the server sends mail)."""
-        return [m for m in _methods(conn, principal_id) if m != MAIL or self.mail]
+    @staticmethod
+    def _usable(conn: sqlite3.Connection, principal_id: str, mail: bool) -> list[str]:
+        """The person's second steps that work now (mail only when the server sends mail).
+        ``mail`` is :attr:`mail`, read by the caller before its transaction: the mail
+        settings are read from the store, and transactions do not nest."""
+        return [m for m in _methods(conn, principal_id) if m != MAIL or mail]
 
     # -- mail -------------------------------------------------------------
 
@@ -628,6 +678,20 @@ class Credentials:
             return None
         with self._store.reading() as conn:
             return _confirmed_address(conn, who.id)
+
+    def confirmed_address(self, principal_id: str) -> str | None:
+        """The person's confirmed mail address, for mail MVD sends them (notices)."""
+        with self._store.reading() as conn:
+            return _confirmed_address(conn, principal_id)
+
+    def with_confirmed_address(self) -> set[str]:
+        """The ids of the people with a confirmed mail address (never the addresses)."""
+        with self._store.reading() as conn:
+            rows = conn.execute(
+                "SELECT principal FROM person_email WHERE confirmed_at IS NOT NULL"
+                " AND address IS NOT NULL AND address <> ''"
+            ).fetchall()
+        return {str(r[0]) for r in rows}
 
     def recovery(self, name: str) -> tuple[str, str] | None:
         """Recovery by mail: ``(address, sign-in link secret)`` for an active person with a

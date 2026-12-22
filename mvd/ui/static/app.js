@@ -241,10 +241,14 @@ async function signOut() {
   showSignin();
 }
 
+// Several passkeys per person, each added or removed on its own. The last way to sign in
+// (the only working passkey, without a password that works) cannot be removed: its button is
+// greyed with the reason.
 async function showPasskeys() {
   let rows;
+  let state;
   try {
-    rows = await json("/api/core/passkeys");
+    [rows, state] = await Promise.all([json("/api/core/passkeys"), json("/api/core/account/sign-in")]);
   } catch (error) {
     if (error.status !== 403) throw error;
     // Only a fresh, full browser session manages passkeys: say so and offer a new sign-in.
@@ -253,12 +257,15 @@ async function showPasskeys() {
     main.querySelector("button").addEventListener("click", signOut);
     return;
   }
+  const last = rows.some((p) => p.last_method);
   const list = rows.length
     ? `<ul class="mvd-passkeys" aria-label="${esc(t("passkeys.list"))}">${rows.map((p) => `<li class="ds-card">
         <span><strong>${esc(p.name)}</strong><br><span class="ds-muted">${esc(p.last_used_at ? t("passkeys.last_used", { date: formatDay(p.last_used_at) }) : t("passkeys.never_used"))}</span></span>
-        <button class="ds-btn" type="button" data-id="${esc(p.id)}" aria-label="${esc(t("passkeys.remove_named", { name: p.name }))}">${esc(t("passkeys.remove"))}</button></li>`).join("")}</ul>`
+        <button class="ds-btn" type="button" data-id="${esc(p.id)}" aria-label="${esc(t("passkeys.remove_named", { name: p.name }))}"${p.last_method ? ` disabled aria-describedby="passkeys-last"` : ""}>${esc(t("passkeys.remove"))}</button></li>`).join("")}</ul>
+      ${last ? `<p id="passkeys-last" class="ds-hint">${esc(t("passkeys.last_method"))}</p>` : ""}`
     : `<p>${esc(t("passkeys.empty"))}</p>`;
   main.innerHTML = `<h1>${esc(t("passkeys.title"))}</h1><p>${esc(t("passkeys.intro"))}</p>
+    <p class="ds-muted">${esc(t("passkeys.no_platform"))}</p>
     <p id="passkeys-status" role="status"></p>${list}
     <form class="mvd-passkey-add"><label class="ds-field"><span class="ds-label">${esc(t("passkeys.name"))}</span>
     <input class="ds-input" name="name" maxlength="60" autocomplete="off"><span class="ds-hint">${esc(t("passkeys.name_hint"))}</span></label>
@@ -266,7 +273,7 @@ async function showPasskeys() {
     <p class="ds-muted">${esc(t("passkeys.recovery"))}</p>
     <section class="mvd-password-methods" aria-labelledby="password-methods-title"></section>`;
   const status = (key) => { document.getElementById("passkeys-status").textContent = t(key); };
-  await showPasswordMethods(main.querySelector(".mvd-password-methods"));
+  showPasswordMethods(main.querySelector(".mvd-password-methods"), state);
   main.querySelector("form").addEventListener("submit", async (event) => {
     event.preventDefault();
     const name = new FormData(event.target).get("name").trim();
@@ -287,7 +294,7 @@ async function showPasskeys() {
         status("passkeys.removed");
       } catch (error) {
         if (error.signin) return showSignin();
-        status(error.status === 403 ? "passkeys.sign_in_again" : "error.load");
+        status({ 403: "passkeys.sign_in_again", 409: "passkeys.last_method" }[error.status] || "error.load");
       }
     });
   }
@@ -295,8 +302,9 @@ async function showPasskeys() {
 
 // Mail address, authenticator and password on the account page (ADR 0010). A password
 // needs a second step (authenticator or confirmed mail address), so those come first.
-async function showPasswordMethods(box) {
-  const state = await json("/api/core/account/sign-in");
+// state: GET /api/core/account/sign-in (password_last: there is no working passkey, so the
+// password stays until one is added).
+function showPasswordMethods(box, state) {
   const say = (key) => { box.querySelector("[role=status]").textContent = key ? t(key) : ""; };
   const seconds = (state.totp ? 1 : 0) + (state.mail && state.email ? 1 : 0);
   // While a password is set, its last second step stays (the server refuses it too).
@@ -320,7 +328,10 @@ async function showPasswordMethods(box) {
        <input class="ds-input" name="password" type="password" autocomplete="new-password" minlength="10" maxlength="200" required>
        <span class="ds-hint">${esc(t("account.password.hint"))}</span></label>
        <button class="ds-btn ds-btn--primary" type="submit">${esc(t("account.password.save"))}</button></form>
-       ${state.password ? `<button class="ds-btn" type="button" data-act="password-remove">${esc(t("account.password.remove"))}</button>` : ""}`
+       ${!state.password ? "" : !state.password_last
+    ? `<button class="ds-btn" type="button" data-act="password-remove">${esc(t("account.password.remove"))}</button>`
+    : `<button class="ds-btn" type="button" disabled aria-describedby="password-last">${esc(t("account.password.remove"))}</button>
+       <p id="password-last" class="ds-hint">${esc(t("account.password.last_method"))}</p>`}`
     : `<p class="ds-muted">${esc(t("account.password.needs_second"))}</p>`;
   box.innerHTML = `<h2 id="password-methods-title">${esc(t("account.title"))}</h2>
     <p>${esc(t("account.intro"))}</p><p role="status"></p>
@@ -330,8 +341,9 @@ async function showPasswordMethods(box) {
   const run = async (call, key) => {
     try {
       await call();
-      await showPasswordMethods(box);
-      say(key);
+      // The whole page again: a password change decides whether the last passkey may go.
+      await showPasskeys();
+      main.querySelector(".mvd-password-methods [role=status]").textContent = t(key);
     } catch (error) {
       if (error.signin) return showSignin();
       say(error.status === 403 ? "passkeys.sign_in_again" : error.status === 409 ? "account.refused" : "error.load");
@@ -379,8 +391,8 @@ function showTotpSetup(box, setup) {
     const code = new FormData(event.target).get("code").trim();
     try {
       await json("/api/core/account/totp/confirm", { method: "POST", body: JSON.stringify({ code }) });
-      await showPasswordMethods(box);
-      box.querySelector("[role=status]").textContent = t("account.totp.added");
+      await showPasskeys();
+      main.querySelector(".mvd-password-methods [role=status]").textContent = t("account.totp.added");
     } catch (error) {
       if (error.signin) return showSignin();
       box.querySelector("[role=status]").textContent = t(error.status === 403 ? "passkeys.sign_in_again" : "account.totp.wrong_code");

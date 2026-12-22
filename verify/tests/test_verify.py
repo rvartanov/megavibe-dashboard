@@ -7,6 +7,7 @@ import base64
 import json
 import time
 import urllib.request
+from collections.abc import Callable
 from typing import Any
 
 import pytest
@@ -122,25 +123,29 @@ def test_an_agent_acting_as_itself_has_no_actor(keys: Keys) -> None:
     assert agent.role is None
 
 
+# The claims are made when the test runs, not when pytest collects it: a long run would
+# otherwise let the five-minute tokens expire first and refuse them for the wrong reason.
 @pytest.mark.parametrize(
-    ("body", "why"),
+    ("changes", "why"),
     [
-        (claims(iss="https://other.example.test"), "wrong issuer"),
-        (claims(aud="service:other"), "wrong audience"),
-        (claims(aud=["service:svc", "service:other"]), "wrong audience"),
-        (claims(exp=int(time.time()) - 120), "expired"),
-        (claims(iat=int(time.time()) + 600), "issued in the future"),
-        (claims(nbf=int(time.time()) + 600), "not valid yet"),
-        (claims(exp="soon"), "no exp"),
-        (claims(exp=True), "no exp"),
-        (claims(sub=""), "no sub"),
-        (claims(jti=None), "no jti"),
-        (claims(act={"name": "agent-a"}), "no sub"),
+        (lambda: {"iss": "https://other.example.test"}, "wrong issuer"),
+        (lambda: {"aud": "service:other"}, "wrong audience"),
+        (lambda: {"aud": ["service:svc", "service:other"]}, "wrong audience"),
+        (lambda: {"exp": int(time.time()) - 120}, "expired"),
+        (lambda: {"iat": int(time.time()) + 600}, "issued in the future"),
+        (lambda: {"nbf": int(time.time()) + 600}, "not valid yet"),
+        (lambda: {"exp": "soon"}, "no exp"),
+        (lambda: {"exp": True}, "no exp"),
+        (lambda: {"sub": ""}, "no sub"),
+        (lambda: {"jti": None}, "no jti"),
+        (lambda: {"act": {"name": "agent-a"}}, "no sub"),
     ],
 )
-def test_claims_that_do_not_fit_are_refused(keys: Keys, body: dict[str, Any], why: str) -> None:
+def test_claims_that_do_not_fit_are_refused(
+    keys: Keys, changes: Callable[[], dict[str, Any]], why: str
+) -> None:
     with pytest.raises(InvalidToken, match=why):
-        verifier(keys).verify(sign(keys.private["k1"], body))
+        verifier(keys).verify(sign(keys.private["k1"], claims(**changes())))
 
 
 def test_an_audience_list_of_just_this_service_is_accepted(keys: Keys) -> None:

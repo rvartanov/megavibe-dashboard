@@ -12,7 +12,7 @@ import logging
 import os
 import re
 import sqlite3
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -31,6 +31,7 @@ from mvd.communication import hub_import as communication_hub
 from mvd.core import (
     audit,
     credentials,
+    heartbeat,
     identity,
     mail,
     oauth,
@@ -42,6 +43,7 @@ from mvd.core import (
     sessions,
     wake,
 )
+from mvd.core import settings as core_settings
 from mvd.core import web as core_web
 from mvd.core import web_oauth as core_web_oauth
 from mvd.core import web_oidc as core_web_oidc
@@ -52,6 +54,7 @@ from mvd.core.context import Core
 from mvd.core.domain import Domain, Health, Status
 from mvd.core.events import EventBus
 from mvd.core.identity import Identities
+from mvd.core.last_method import WorkingMethods
 from mvd.core.mcp import PATH as MCP_PATH
 from mvd.core.mcp import URL_PATH as MCP_URL_PATH
 from mvd.core.mcp import McpServer
@@ -125,6 +128,7 @@ def build_core(
     system_settings: system.Settings | None = None,
     oauth_fetch: oauth.Fetcher = oauth.fetch_metadata,
     mail_sender: mail.Sender | Literal["environment"] | None = "environment",
+    environ: Mapping[str, str] | None = None,
 ) -> Core:
     """Open the store and wire the core. ``origins`` are the public https origins that
     passkeys work on; none means passkeys are off and tokens still work. ``consent_origin``,
@@ -132,17 +136,15 @@ def build_core(
     ``public_origins``, also among them, are public entrances (ADR 0013 A).
     ``monitoring_registry`` is the monitoring registry file (default: the environment);
     ``system_settings`` say where Caddy and Tailscale are (default: the environment);
-    ``mail_sender`` sends MVD's own mail (default: ``MVD_MAIL_*`` in the environment, none
-    when unset)."""
+    ``mail_sender`` sends MVD's own mail (default: the mail settings in force, from the
+    environment or Settings > Mail, read at each send; none while they are incomplete).
+    ``environ`` replaces the process environment for the server settings (tests)."""
     if monitoring_registry is not None:
         settings = monitoring.Settings(registry=monitoring_registry)
         domains = [monitoring.domain(settings) if d.name == "monitoring" else d for d in domains]
     if system_settings is not None:
         domains = [system.domain(system_settings) if d.name == "system" else d for d in domains]
     allowed = Origins(origins, consent_origin, public_origins)
-    if mail_sender == "environment":
-        mail_settings = mail.MailSettings.from_environment()
-        mail_sender = mail.smtp_sender(mail_settings) if mail_settings else None
     schemas = [
         audit.SCHEMA,
         identity.SCHEMA,
@@ -154,6 +156,8 @@ def build_core(
         oidc.SCHEMA,
         wake.SCHEMA,
         push.SCHEMA,
+        core_settings.SCHEMA,
+        heartbeat.SCHEMA,
     ]
     for domain in domains:
         schemas.extend(domain.schemas)
@@ -164,10 +168,19 @@ def build_core(
     perms = Permissions(store, actions)
     for domain in domains:
         perms.add_roles(domain.roles)
+    server_settings = core_settings.Settings(store, (), environ)
+    for domain in domains:
+        server_settings.register(domain.settings, domain=domain.name)
+    mail_source: Callable[[], mail.Sender | None] | None = None
+    if mail_sender == "environment":
+        mail_sender = None
+        mail_source = lambda: mail.sender_from(server_settings)  # noqa: E731
+
     identities = Identities(store)
     web_sessions = Sessions(store, identities)
     provider = OIDC(store, identities, web_sessions, perms)
     roles = Roles(store, identities, perms)
+    working = WorkingMethods(allowed.rp_ids(), mail_sender is not None)
     core = Core(
         store=store,
         actions=actions,
@@ -176,9 +189,15 @@ def build_core(
         audit=AuditChain(store),
         events=EventBus(),
         sessions=web_sessions,
-        passkeys=Passkeys(store, identities, web_sessions),
+        passkeys=Passkeys(store, identities, web_sessions, working),
         credentials=credentials.Credentials(
-            store, identities, web_sessions, provider.keys.derived, sender=mail_sender
+            store,
+            identities,
+            web_sessions,
+            provider.keys.derived,
+            working,
+            sender=mail_sender,
+            mail_source=mail_source,
         ),
         roles=roles,
         approvals=Approvals(store, perms),
@@ -193,9 +212,14 @@ def build_core(
             provider.keys.derived(b"web push server key"),
             allowed.consent or next(iter(allowed.all()), None),
         ),
+        settings=server_settings,
         domains=tuple(domains),
         origins=allowed,
     )
+    for domain in domains:
+        if domain.secret_store is not None:
+            # The vault keeps the secrets set on the Settings page (ADR 0011 decision 8).
+            server_settings.secrets = domain.secret_store(core)
     for domain in domains:
         if domain.listen is not None:
             domain.listen(core)
@@ -260,6 +284,13 @@ def docs_export(core: Core, out: Path, *, with_values: bool, lang: str) -> dict[
 def system_watch(core: Core) -> dict[str, int]:
     """Publish machine and certificate events for the Concierge (``mvd system watch``)."""
     return system_watch_module.watch(core)
+
+
+def wake_send(core: Core) -> int:
+    """Send the wakes that are due once (``mvd wake send``, and the server's loop)."""
+    sent = core.wakes.deliver_due()
+    heartbeat.beat(core.store, heartbeat.WAKE.name)
+    return sent
 
 
 def system_settings_from(
@@ -334,6 +365,18 @@ class HubImportReport:
     handbook: docs_hub.Report
 
 
+def _first_administrator(core: Core) -> str | None:
+    """The id of the person ``mvd init`` made administrator: the oldest active one with the
+    ``admin`` role on everything that it gave itself, which only ``mvd init`` can do."""
+    with core.store.reading() as db:
+        row = db.execute(
+            "SELECT p.id FROM grant_entry g JOIN principal p ON p.id = g.principal"
+            " WHERE g.role = 'admin' AND g.scope IS NULL AND p.active = 1 AND p.kind = 'person'"
+            " AND g.granted_by = p.kind || ':' || p.name ORDER BY g.granted_at, p.id LIMIT 1"
+        ).fetchone()
+    return None if row is None else str(row[0])
+
+
 def hub_import(core: Core, source: Path, *, apply: bool) -> HubImportReport:
     """Import a copy of the hub database (``mvd hub import``, ADR 0013 decision 13): its
     participants as principals, its handbook into the wiki and its conversations, once, into
@@ -362,13 +405,24 @@ def hub_import(core: Core, source: Path, *, apply: bool) -> HubImportReport:
             "these tables already hold data (" + ", ".join(filled) + ");"
             " the import runs once, into empty tables"
         )
+    stand_in = _first_administrator(core)
+    if handbook.unnamed and stand_in is None:
+        raise communication_hub.HubImportError(
+            f"{handbook.unnamed} registers name nobody who changed them and MVD has no active"
+            " first administrator (made by mvd init) to stand in"
+        )
+    if conversations.public_unread and stand_in is None:
+        raise communication_hub.HubImportError(
+            f"{conversations.public_unread} public conversations have no reader left and MVD"
+            " has no active first administrator (made by mvd init) to stand in"
+        )
     report = HubImportReport(apply, people, conversations, handbook)
     if not apply:
         return report
     with core.store.atomic() as db:
         ids = people.create(core.identities)
-        docs_hub.write(db, handbook_rows, ids, people.actors())
-        communication_hub.write(db, conversation_rows, ids)
+        docs_hub.write(db, handbook_rows, ids, people.actors(), stand_in)
+        communication_hub.write(db, conversation_rows, ids, stand_in)
         core.audit.append(
             "operator:cli",
             "hub.import",
@@ -420,7 +474,7 @@ async def _send_wakes(core: Core) -> None:
     same once from a timer. Claims are atomic, so both may run."""
     while True:
         try:
-            await anyio.to_thread.run_sync(core.wakes.deliver_due)
+            await anyio.to_thread.run_sync(wake_send, core)
         except Exception:  # a store hiccup must not stop the loop
             log.exception("sending wakes failed")
         try:

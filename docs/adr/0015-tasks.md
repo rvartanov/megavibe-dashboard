@@ -1,6 +1,6 @@
 # ADR 0015: Tasks, one list and board for people, services and agents
 
-- Status: proposed, 22-12-2026 (the maintainer decides; issue #20)
+- Status: accepted, 22-12-2026 (the maintainer's choice; issue #20)
 - Builds on: [ADR 0001](0001-mvd-monorepo.md) (decision 8: text grants nothing),
   [ADR 0003](0003-roles-and-entities.md) (principals, roles, groups, modes),
   [ADR 0008](0008-focus.md) (a task list is part of MVD), [ADR 0009](0009-concierge-watches.md)
@@ -193,7 +193,7 @@ list in MVD. The risk is a fifth place that copies the other four.
 
 ## Build order
 
-1. This ADR, after the maintainer's yes to the choice below.
+1. This ADR (accepted 22-12-2026).
 2. Tasks domain: storage, boards, tasks, versions, comments, the actions, REST, audit, the
    `estate` board; tests for every action without its grant and for an old `version`.
 3. Link resolver in core, MCP tools and the `concierge` template.
@@ -203,11 +203,11 @@ list in MVD. The risk is a fifth place that copies the other four.
    rehearsed on a copy. Sensitive (migration): independent review before merge.
 7. "Make a task of this" on cases and the "From elsewhere" block.
 
-## The choice for the maintainer
+## The maintainer's choice
 
-- **One list, or two next to it.** Proposed: conversation tasks and the open points that wait
+- **One list** (chosen 22-12-2026): conversation tasks and the open points that wait
   for the maintainer move into Tasks, and the message or register only points there (decisions
-  12, 13 and 20). The other way: both stay where they are and the Tasks page only shows them.
+  12, 13 and 20). Not chosen: both stay where they are and the Tasks page only shows them.
   This is the one part that is hard to turn back once people and agents work with it.
 
 ## Choices made in this design

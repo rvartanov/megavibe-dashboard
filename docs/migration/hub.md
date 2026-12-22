@@ -17,7 +17,7 @@ made-up names only.
 - `mvd serve --hub-compat HOST:PORT` opens the **`/v0` compatibility listener**: its own small
   app in a thread next to the main server. It answers the routes marked "kept" below with the
   hub's request shapes, and only to an `Authorization: Bearer <hub token>`.
-- `mvd hub token revoke --id ID` ends one imported hub token in MVD.
+- `mvd hub token revoke --data DIR --id ID` ends one imported hub token in MVD.
 
 ## Token plan
 
@@ -108,6 +108,10 @@ grant is not carried over.
   with `view`, `advise` or `manage`, worked out from the caller's MVD grants.
 - **Messages** have no `sender_layer` or `sender_role`; they carry MVD's `role` instead.
 - **Inbox** has no `seen`: MVD keeps a read marker per conversation.
+- **Attention** lists only mentions, private messages and tasks: `counts.decide`,
+  `counts.waiting` and `later` are there but always empty. Unread messages older than 14 days,
+  which the hub left out, are listed too. The hub's `up_to` of a mention is the newest unread
+  message of others in that conversation, not the mention itself; MVD answers the same.
 - **Waiting** (`GET /v0/wait`, `hub_wait`) takes the hub's `after` (default: the newest
   message now), `scope` (`direct`, the default: private conversations, mentions and tasks for
   the caller; `all`: everything in the conversations it may read) and `timeout` (1 to 55
@@ -122,6 +126,8 @@ grant is not carried over.
   members of the conversations it may read, not everyone: the directory stays behind
   `core.principal.read`.
 - **Public conversations** do not exist in MVD: `visibility: public` is refused (400).
+  The import makes an existing one a circle of the participants who could read it in the hub;
+  who joins the space later has to be added.
 - **Approvals.** Where a grant asks for an approval or a proposal, the listener answers
   `403` with error `approval_required`: the old API cannot carry one. Use MVD's `/mcp`.
 - **Errors** keep the hub's shape and codes (`unauthorized`, `forbidden`, `not_found`,
@@ -129,7 +135,21 @@ grant is not carried over.
 - **Revoking.** A token revoked in the old hub after the import is not revoked in MVD: revoke
   it in both (`mvd hub token revoke` and the hub), because `/v0/aria/check` still reads the
   hub's own table.
-- Response bodies of the wiki routes are those of MVD's `hb_*` and `reg_*` tools.
+- **Wiki answers have another shape: this breaks an agent that reads the hub's fields.** The
+  bodies are those of MVD's `hb_*` and `reg_*` tools. Lists come inside an object (the page
+  list as `{"pages": [...]}`, an entry's history as `{"register", "key", "versions"}`, the page
+  history as `{"path", "versions": [...]}`, the log as `{"lines": [...]}`, the values as
+  `{"values": [...]}`) where the hub gave a bare list, and a page has no `class`, `domain` or
+  `may_edit`. An agent that takes these apart is changed before the cutover; one that only
+  reads the text of the answer keeps working.
+- **Trusted participants** read every conversation in the hub. In MVD everyone, also an
+  administrator, reads only the conversations they are a member of.
+- **Smaller differences.** `/me` lists only spaces that hold a conversation. Times end in
+  `+00:00` instead of `Z`. Conversations have no `archived_at`. In a conversation's `members`
+  a person's `kind` is `person`, elsewhere `human`. Lists can come in another order. A
+  conversation you are not in answers `404` where the hub answered `403`; a domain that does
+  not exist answers `403` where the hub answered `404`. Paths outside `/v0` answer in another
+  error shape.
 
 ## Not moved now, and who serves it
 
@@ -140,27 +160,178 @@ The old hub keeps running for these until a later step, on its own routes behind
   same tokens keep passing. The proxy must keep sending this path to the old hub. A rehearsal
   checks it before and after the switch.
 - OAuth clients and the hub's `/mcp`, web sessions and passkeys, beacons and wake routes.
+- Agents that call the hub's `/v0` with an MVD proof instead of a hub token (only where the hub
+  has MVD sign-in set up): the listener takes hub tokens only, so they move to MVD's `/mcp`.
 
 Because the old hub keeps its own copy of conversations and the handbook, **after cutover it
-must no longer serve them** (no split between two copies). That means before cutover: MCP
-clients move to MVD's `/mcp`, people use MVD's pages, and wake is set up in core wake. Until
-then, cutover waits.
+must no longer serve them** (no split between two copies). So before cutover
+everything is ready for MCP clients to move to MVD's `/mcp` and people to MVD's pages, and
+wake is set up in core wake; they move at the switch itself (step 4 below), because the import
+refuses once anyone has written conversations or pages in MVD. Until then, cutover waits.
+
+## Granting rights after the import
+
+The import gives nobody rights: until a principal has grants, the kept routes refuse it
+(`403`; only `/v0/me` and `/v0/health` answer). This step cannot be skipped, and a check with a
+token only means something after it.
+
+There is no command or page for it. An administrator calls
+`POST /api/core/principals/{id}/grants` (ids from `GET /api/core/principals`) with
+`{"role": ...}` or `{"pattern": ...}` and optionally `scope` and `mode`. This table follows
+what a participant had in the hub; where MVD cannot match it exactly is below the table:
+
+| In the hub | Grants in MVD |
+| --- | --- |
+| layer "view" in domain `ops` | patterns `communication.conversation.read` and `communication.task.status`, scope `conversation:ops` |
+| layer "advise" in `ops` | role `conversation-member`, scope `conversation:ops` |
+| layer "manage" in `ops` | role `conversation-lead`, scope `conversation:ops` |
+| member of a circle or private conversation in `ops`, with no layer there or only "view" | patterns `communication.conversation.read`, `communication.message.write` and `communication.task.status`, scope `conversation:ops/<cv id>`, for each such conversation |
+| creator of a circle in `ops` without "manage" there, while still a member | also pattern `communication.member.manage`, scope `conversation:ops/<cv id>` |
+| every active participant (handbook) | patterns `docs.page.read`, `docs.register.read`, `docs.log.read`, `docs.log.write` |
+| owner of an "own" page, or "manage" in the domain of a "domain" page | pattern `docs.page.write`, scope `page:<path>` (a register: `docs.register.write`, `register:<name>`) |
+| role `admin` | role `docs-keeper` with all house rules rows; conversations as above |
+| role `trusted` | role `docs-keeper` with all house rules rows, and role `conversation-lead` without a scope |
+| house rules, pages: `rules`, `standards`, `roles`, and every other page of class "rules" | for each: pattern `docs.page.write`, scope `page:<path>`, mode `approve` |
+| house rules, registers: every register of class "rules", such as `roles` | for each: patterns `docs.register.write` and `docs.register.define`, scope `register:<name>`, mode `approve` |
+
+- **Do not use `docs-reader` for members**: it includes `docs.value.read`, and the hub showed
+  the values to `admin` and `trusted` only.
+- **Give the house rules rows first, then `docs-keeper`**, and never the role without them: if
+  the step stops half-way, nobody is left with free hands on the house rules. MVD has no page
+  class, and `docs-keeper` writes every page and register. The strictest mode wins, so these
+  rows make a change of a house rule wait for a person's approval, as in the hub. The listener
+  cannot carry an approval and refuses such a change (`403 approval_required`); it goes through
+  MVD's `/mcp`. The hub's shortcut (the platform admin writes a house rule with a source) is
+  gone. Mode `report` instead of `approve` would allow it at once, for every such principal,
+  and tell the maintainer afterwards: wider than the hub, so only on the maintainer's word.
+- **Rule registers.** In the hub a trusted person changed these directly, and an `admin` or a
+  trusted agent not at all. In MVD all three can only ask, and a person approves.
+- **Who approves.** The MVD administrator, not every trusted person of the hub.
+- **A page grant also covers every page under it**: `page:team` covers `page:team/x`, also a
+  page that does not exist yet. In the hub it did not. Where another page exists under the
+  path, decide per case before giving the grant; where a house rule does, do not give it.
+- Pages of another class under `rules`, `standards` or `roles` wait for approval too.
+- A trusted participant no longer sets the status of someone else's task.
+- A participant switched off in the hub gets no grants.
 
 ## Cutover and rollback
 
-1. **Rehearse on a copy.** Copy the hub database with SQLite's backup API, run
-   `mvd hub import --hub-db COPY` (dry run, counts only), then `--apply` into a test MVD, and
-   start `mvd serve --hub-compat 127.0.0.1:PORT`. Check with a synthetic token that `/v0/me`,
-   a read, a post and a handbook write answer, and that `/v0/aria/check` still answers on the
-   old hub.
-2. **Short stop.** Stop the hub, take a fresh consistent copy, `mvd hub import --apply`.
-3. **Switch.** Start MVD with `--hub-compat` on the address the proxy sends the hub's `/v0`
-   paths to; the proxy sends `/v0/aria/check` (and the routes still on the hub) to the old
-   hub, started again for those only.
-4. **Rollback window: 14 days.** The old hub's database is kept untouched next to the copy.
-   Rollback: stop MVD's listener, point the proxy back at the old hub for every path. What was
-   written in MVD after cutover is not written back to the hub (an open question).
-5. After 14 days without rollback, and once every agent has moved, the listener is switched
+`DIR` is MVD's data directory. MVD and the hub both listen on port 8470 by default, and the
+old hub keeps running for `/v0/aria/check`, so on one machine one of them needs another port
+(`--port`), as does the `/v0` listener.
+
+1. **Rehearse on a copy**, with a test MVD.
+   1. Copy the hub database with SQLite's backup API, and issue two check tokens on the copy
+      (`hub --db COPY token NAME --label check --days 1`): one for a participant who gets
+      rights, one for an active participant you give none in this rehearsal.
+   2. Create the administrator first: `mvd init --data DIR --admin NAME`, with a name in MVD's
+      spelling (`admin-a`, not `Admin A`) **that no hub participant has**, also not once the
+      import has put the hub's names in that spelling (`Admin A` becomes `admin-a`). The import
+      matches by name: a participant with that name becomes the administrator, so its old hub
+      tokens get the administrator's rights, and nobody can give it the grants above (nobody
+      grants rights to themselves).
+   3. `mvd hub import --data DIR --hub-db COPY` (dry run, counts only). Read "matched to an
+      existing principal by name": in a fresh MVD it must be 0; for an MVD that already runs,
+      see step 2. Then again with `--apply`.
+   4. Start `mvd serve --data DIR --hub-compat 127.0.0.1:PORT`.
+   5. Give the rights (the section above).
+   6. Check with the first token that `/v0/me`, a read, a post and a handbook write answer, and
+      with the second that a read gets `403`. The old hub does not know these tokens: check
+      `/v0/aria/check` there with an existing token that has tunnel access.
+2. **Before the stop.** Set up the production MVD (`mvd init`, with the same care for the name;
+   for an MVD that already runs, see below) and write down the grants per participant, so that
+   giving them takes minutes. Decide or withdraw the open handbook proposals in the hub: the
+   import leaves them out. Put every watcher (beacon, webhook, push) on core wake: after the
+   switch the old hub gets no new messages, so it wakes nobody any more, without an error. List
+   the agents that use an MVD proof (made with `hub mvd-link`; the hub has no command that
+   lists them: read table `mvd_link` in a copy, with `token` for the participant and for
+   whether it is revoked; a blocked participant's link does not work). Find every client that
+   calls the hub's own port on the machine instead of the proxy, and move it to the proxy's
+   address: nothing else can keep it off the old copy. List every timer or script that runs the
+   hub's own command line (`handbook-import`, `handbook-export`, `conv-*`): it works on the
+   database directly, past the proxy. Move the old hub to a new port and change the proxy with
+   it; check `/v0/aria/check` through the proxy. The hub's old port is for MVD's `/v0`
+   listener.
+   **An MVD that already runs** keeps its administrator (`mvd init` refuses it), so rehearse
+   with a copy of its data directory too. The import refuses, also in the dry run, when its
+   docs or conversation tables hold data. The dry run only counts the matches by name, so find
+   out who they are: put the names in the hub's `participant` table in MVD's spelling and
+   compare them with `GET /api/core/principals`. That spelling is: lower case, each run of
+   spaces or tabs a `-`, `ß` as `ss`, every sign other than `a-z`, `0-9`, `.`, `_` and `-` left
+   out, then any `.`, `_` or `-` at the start dropped, cut at 48 characters. The number you
+   find must be the number the dry run prints; if it differs, do not import. Each match must be
+   the same person or agent. Its old hub tokens get every right that principal already has in
+   MVD. Is that more than the table above gives (always so for the administrator), then its hub
+   tokens must not work in MVD: revoke them **on the copy, before the import** (`hub --db COPY
+   revoke ID`, one per token; the ids: `SELECT t.id, t.label FROM token t JOIN participant p ON
+   p.id = t.participant WHERE p.name = 'NAME' AND t.revoked_at IS NULL`, with NAME as the hub
+   spells it; no rows for a participant who has tokens means the name is wrong). They stay
+   valid in the old hub, for the shell tunnel and a rollback; keep them on a list, "revoked in
+   MVD only". That participant uses MVD's own sign-in from then on.
+3. **Short stop.** Make the proxy refuse the hub's paths except `/v0/aria/check`, switch off
+   the timers and scripts from step 2 and stop the hub, so that open connections end too. Issue
+   one check token per kind of participant (`hub --db FILE token NAME --label check --days 1`,
+   with the hub's own database file), because MVD keeps hashes only. Take a fresh consistent
+   copy and start the hub again on its new port, for `/v0/aria/check`; this check is down for
+   those seconds, so do it when nobody opens a tunnel. Then, for an MVD that already runs,
+   revoke on this fresh copy as in step 2, and look the ids up again in it and bring the list
+   up to date: a token issued since the rehearsal is a new row (a check token of such a
+   participant is revoked too, and gets `401` in MVD). Then the dry run, with its matches by
+   name, `mvd hub import --data DIR --hub-db COPY --apply`, start MVD with `--hub-compat` and
+   give the rights. Check with the check tokens, then revoke those in both (`hub --db FILE
+   revoke ID` and `mvd hub token revoke --data DIR --id ID`; for one already revoked on the
+   copy MVD says there is no live token, which is right), and check that the old hub's newest
+   message (`max(seq)`) and number of page versions are still those of the copy, before the
+   switch.
+4. **Switch.** The proxy sends the hub's `/v0` paths to MVD's listener, and to the old hub
+   exactly `/v0/aria/check`, plus the beacon paths while something still asks them (they
+   answer, but never signal again). Never its `/mcp`, `/oauth/*`, `/v0/session*` or web pages:
+   those write conversations and the handbook. MCP clients, agents with an MVD proof and people
+   move to MVD now. The hub has no setting to serve only some routes: **only the proxy** keeps
+   its clients off the old copy, and its command line is from now on used only to revoke, block
+   and lower rights. So the old hub listens on the local machine only, and the proxy sends it a
+   list of named paths, never "everything else". Check that a post to the hub's address through
+   the proxy arrives in MVD. Then, and again after a day, compare the old hub with the copy
+   again as in step 3.
+5. **Rollback window: 14 days.** The old hub's database is kept next to the copy; only tokens,
+   switched-off participants and the audit log may still change, and at a rollback layers and
+   page ownership.
+   - **Revoke in both, always**, except the list "revoked in MVD only" from step 2; a token on
+     that list that must end everywhere is revoked in the hub too and leaves the list. The hub
+     does not know what was revoked in MVD. A token revoked only with `mvd hub token revoke`
+     works again after a rollback, and until then still passes `/v0/aria/check`. Revoke it in
+     the hub too, at the same moment, and keep a list of what was revoked. The same goes for a
+     principal switched off in MVD: switch the participant off in the hub, and the other way
+     round. Read the warning about blocking below first.
+   - **Rollback:** first compare the revoked tokens and switched-off principals in MVD with the
+     hub and revoke or block there what is missing (not what is on the list "revoked in MVD
+     only"). Do the same for anyone whose rights were narrowed in MVD, because the hub's own
+     rights count again: a layer with `hub grant DOMAIN NAME LAYER`; page ownership with `PUT
+     /v0/handbook/meta` on the hub's own port and a trusted person's token. For the role
+     `admin` or `trusted` the hub has no command: block the participant (`hub block NAME`)
+     until the maintainer has the role changed in the database. A blocked participant can open
+     no new shell tunnel (the hub does not close an open one). The command line cannot unblock:
+     only another trusted participant can, for an `admin` or `trusted` one (`POST
+     /v0/participants/{id}/unblock` on the hub's own port). So never block the last trusted
+     participant, nor the one whose tunnel you work through. Then **stop writing in MVD**:
+     restart `mvd serve` without `--hub-compat` (all of MVD is away for a moment), and take
+     away every right that covers `docs.*` or `communication.*` from every principal except the
+     administrator, also the ones given later, through a role or group, or with the role
+     `admin` or the pattern `*`. Keep the list. Own rights: `GET
+     /api/core/principals/{id}/grants`; those of a role: `GET /api/core/estate/roles` (the
+     Roles page shows them without ids); remove both with `DELETE /api/core/grants/{id}`. **The
+     `approve` rows of the house rules go last**, after every role and every other right: the
+     other way round a principal has free hands on the house rules in between. This is needed
+     because MCP clients and people write through MVD's `/mcp` and pages, not through the
+     listener. Then point the proxy back at the old hub for every path, and move MCP clients,
+     agents with an MVD proof and people back. Switch the timers from step 2 on again.
+   - **What is lost:** everything written in MVD after the switch (messages, task status,
+     pages, registers, log lines) is not written back to the hub.
+   - **A second cutover** after a rollback starts again at step 2 with a fresh MVD data
+     directory (`mvd init` included): the import runs only into empty tables. Whatever else MVD
+     kept in the old directory does not come along, so on an MVD that is already used for other
+     domains a second cutover needs its own plan first.
+6. After 14 days without rollback, and once every agent has moved, the listener is switched
    off on the maintainer's word and the hub repository is archived with a pointer.
 
 ## Build order

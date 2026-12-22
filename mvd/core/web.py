@@ -39,7 +39,7 @@ from fastapi import (
 )
 from pydantic import BaseModel, Field
 
-from mvd.core import i18n, public
+from mvd.core import i18n, mail, public
 from mvd.core.actions import Action, Risk
 from mvd.core.approvals import ApprovalError, ApprovalRequired
 from mvd.core.context import Core, Forbidden
@@ -65,6 +65,7 @@ from mvd.core.passkeys import (
     PasskeyError,
     PasskeyFailed,
     PasskeyInvalid,
+    PasskeyLast,
     PasskeyNotAllowed,
     PasskeyNotFound,
     RelyingParty,
@@ -74,8 +75,11 @@ from mvd.core.permissions import Grant, GrantError, Mode, strictest, valid_scope
 from mvd.core.proposals import DECISIONS, ProposalError, ProposalFiled, is_concierge
 from mvd.core.push import SEND as PUSH_SEND
 from mvd.core.push import URGENT as PUSH_URGENT
-from mvd.core.push import both
+from mvd.core.push import PushError, both
 from mvd.core.sessions import COOKIE, FRESH_MINUTES, SessionError
+from mvd.core.settings import GENERAL
+from mvd.core.settings import MANAGE as SETTINGS_MANAGE
+from mvd.core.settings import READ as SETTINGS_READ
 from mvd.core.standing import HEADER as STANDING_HEADER
 from mvd.core.standing import MAX_DAYS, ORDERABLE, StandingError, StandingOrder, route_allowed
 from mvd.core.tools import Tool, ToolError
@@ -500,6 +504,11 @@ ACTIONS = (
     Action(PUSH_SEND, Risk.WRITE, "action.core.push.send"),
     Action(PUSH_URGENT, Risk.WRITE, "action.core.push.urgent"),
     Action("core.push.device", Risk.WRITE, "action.core.push.device"),
+    # Server settings (ADR 0011 decision 7): changing one changes how the whole server
+    # behaves (mail, addresses), so it is risky, asked for by name and never proposed; the
+    # route also wants a fresh strong sign-in. The audit names the key, never the value.
+    Action(SETTINGS_READ, Risk.READ, "action.core.settings.read"),
+    Action(SETTINGS_MANAGE, Risk.RISKY, "action.core.settings.manage", proposable=False),
 )
 # The risky actions are never covered by a wildcard; the first administrator
 # gets them by name (``mvd init``).
@@ -567,6 +576,28 @@ def send_mail(
         log.warning("mail %s not sent: %s", key, type(exc).__name__)
         return False
     return True
+
+
+METHODS_LINK = "#/passkeys"
+
+
+def method_notice(
+    core: Core, who: Principal, action: str, background: BackgroundTasks, also: str = ""
+) -> None:
+    """The security notice for a sign-in method added or removed (issue 5): a mail to the
+    confirmed address (and ``also``, an old address), and a push when the person has a
+    device for it. It names the change only, never a secret, code or address."""
+    texts = {"what": "action." + action}
+    for address in {core.credentials.notice_address(who), also or None} - {None}:
+        background.add_task(send_mail, core, str(address), "mail.notice", texts)
+    if not core.push.has_devices(who.id):
+        return
+    try:
+        core.push.from_system(
+            who, both("push.message.signin_change"), both("action." + action), METHODS_LINK
+        )
+    except PushError as exc:  # the mail still goes; a push is extra
+        log.warning("sign-in notice not pushed: %s", type(exc).__name__)
 
 
 def deliver_push(core: Core) -> int:
@@ -956,6 +987,8 @@ def router(core: Core) -> APIRouter:
             return HTTPException(status.HTTP_403_FORBIDDEN, str(exc))
         if isinstance(exc, PasskeyNotFound):
             return HTTPException(status.HTTP_404_NOT_FOUND, str(exc))
+        if isinstance(exc, PasskeyLast):
+            return HTTPException(status.HTTP_409_CONFLICT, str(exc))
         if isinstance(exc, PasskeyInvalid):
             return HTTPException(status.HTTP_400_BAD_REQUEST, str(exc))
         return HTTPException(status.HTTP_403_FORBIDDEN, "the passkey could not be checked")
@@ -1025,7 +1058,11 @@ def router(core: Core) -> APIRouter:
 
     @api.post("/passkeys", status_code=201)
     def passkey_register(
-        body: NewPasskey, who: BrowserDep, rp: RpDep, request: Request
+        body: NewPasskey,
+        who: BrowserDep,
+        rp: RpDep,
+        request: Request,
+        background: BackgroundTasks,
     ) -> dict[str, Any]:
         require_same_origin(request)
         try:
@@ -1037,17 +1074,29 @@ def router(core: Core) -> APIRouter:
         core.audit.append(
             who.actor, "core.passkey.add", f"principal:{who.id} passkey={added['id']}", "ok"
         )
+        method_notice(core, who, "core.passkey.add", background)
         return added
 
     @api.delete("/passkeys/{passkey_id}")
-    def passkey_remove(passkey_id: str, who: BrowserDep) -> dict[str, bool]:
+    def passkey_remove(
+        passkey_id: str, who: BrowserDep, background: BackgroundTasks
+    ) -> dict[str, bool]:
         try:
             core.passkeys.remove(who, passkey_id)
+        except PasskeyLast as exc:
+            core.audit.append(
+                who.actor,
+                "core.passkey.remove",
+                f"principal:{who.id} passkey={passkey_id} last-method",
+                "denied",
+            )
+            raise passkey_http(exc) from None
         except PasskeyError as exc:
             raise passkey_http(exc) from None
         core.audit.append(
             who.actor, "core.passkey.remove", f"principal:{who.id} passkey={passkey_id}", "ok"
         )
+        method_notice(core, who, "core.passkey.remove", background)
         return {"removed": True}
 
     @api.get("/principals")
@@ -1219,6 +1268,14 @@ def router(core: Core) -> APIRouter:
         # Revoking your own token needs no grant: anyone may switch their own key off.
         action_scope = f"principal:{owner}"
         if owner == who.id:
+            if core.passkeys.owns_token(token_id):
+                core.audit.append(
+                    who.actor, "core.token.revoke", f"{action_scope} token={token_id}", "denied"
+                )
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT,
+                    "this token belongs to a passkey: remove the passkey instead",
+                )
             revoked = core.identities.revoke_token(token_id)
             core.audit.append(
                 who.actor, "core.token.revoke", f"{action_scope} token={token_id}", "ok"
@@ -1563,6 +1620,9 @@ def router(core: Core) -> APIRouter:
 
     web_push.routes(api, core)
 
+    from mvd.core import web_settings  # imports this module; only at router time
+
+    web_settings.routes(api, core)
     from mvd.core import web_roles  # imports this module; only at router time
 
     web_roles.routes(api, core)
@@ -1684,6 +1744,11 @@ DOMAIN = Domain(
     actions=ACTIONS,
     router=router,
     tools=tools,
-    nav=(NavItem("/roles", "domain.roles", "key-round", "core.role.read", group="access"),),
+    nav=(
+        NavItem("/roles", "domain.roles", "key-round", "core.role.read", group="access"),
+        # Server settings and setup status; a person's own things live on Account.
+        NavItem("/settings", "domain.settings", "settings", SETTINGS_READ),
+    ),
+    settings=(*GENERAL, *mail.SETTINGS),
     order=1000,
 )
