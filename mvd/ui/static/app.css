@@ -79,6 +79,8 @@
 .mvd-dns__records{list-style:none;padding:0}
 .mvd-dns__record{display:flex;align-items:flex-start;gap:var(--space-2);padding:var(--space-2) 0;border-top:1px solid var(--subtle)}
 .mvd-dns__type{font-family:var(--font-mono);font-weight:600}
+.mvd-machine__health{list-style:none;padding-inline-start:0}
+.mvd-machine__health .mvd-state{vertical-align:middle}
 .mvd-machine__report h4{margin:var(--space-2) 0 var(--space-1);font-size:var(--type-small)}
 .mvd-code{font-family:var(--font-mono);overflow-wrap:anywhere;user-select:all}
 .mvd-route-form{display:grid;gap:var(--space-2);max-width:var(--entry-width);margin-bottom:var(--space-4)}

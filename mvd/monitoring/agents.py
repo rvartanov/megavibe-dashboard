@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping, Sequence
+from datetime import datetime, timedelta
 from typing import Any
 
 from mvd.core.machine_checks import Recorded
@@ -78,17 +79,7 @@ class AgentChecks:
                 continue
             try:
                 service.space(check)
-                obs = Observation(
-                    resource_id=check.system,
-                    source=f"agent.{check.type}",
-                    observed_at=service.now(),
-                    fresh_for_seconds=fresh_for(check),
-                    status=Status(result["status"]),
-                    summary_en=str(result["summary_en"]),
-                    summary_nl=str(result["summary_nl"]),
-                    metrics=dict(result.get("metrics") or {}),
-                    facts=dict(result.get("facts") or {}),
-                )
+                obs = _observation(check, result, service.now())
                 applied = engine.apply(service.ledger, check, obs, service.now(), service.policy())
             except TooSoon:
                 answers[cid] = "too_soon"
@@ -106,3 +97,44 @@ class AgentChecks:
 
         events = tuple(e.value for o in outcomes for e in o.events)
         return Recorded(answers, events, after)
+
+    def record_late(self, machine: str, results: Sequence[Mapping[str, Any]]) -> int:
+        """History only: no incident opens or closes afterwards, and the state of now stays.
+
+        So a result must be older than the last one MVD received. It also keeps the usual
+        distance to its neighbours: a report whose answer got lost comes twice, and history
+        cannot be filled up."""
+        checks = self._of(self._registry(), machine)
+        ledger = self._service.ledger
+        stored = 0
+        for result in results:
+            check = checks.get(str(result.get("check")))
+            if check is None:
+                continue
+            now = self._service.now()
+            at = now - timedelta(seconds=int(result["age_seconds"]))
+            last = ledger.last_received(check.id)
+            distance = timedelta(seconds=self._service.spacing(check))
+            if last is None or at > last - distance or ledger.received_near(check.id, at, distance):
+                continue
+            try:
+                obs = _observation(check, result, at)
+            except ObservationError:
+                continue
+            ledger.add_observation(check.id, obs, received_at=now)
+            stored += 1
+        return stored
+
+
+def _observation(check: Check, result: Mapping[str, Any], at: datetime) -> Observation:
+    return Observation(
+        resource_id=check.system,
+        source=f"agent.{check.type}",
+        observed_at=at,
+        fresh_for_seconds=fresh_for(check),
+        status=Status(result["status"]),
+        summary_en=str(result["summary_en"]),
+        summary_nl=str(result["summary_nl"]),
+        metrics=dict(result.get("metrics") or {}),
+        facts=dict(result.get("facts") or {}),
+    )

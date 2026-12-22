@@ -27,6 +27,8 @@ TEXTS: dict[str, dict[str, str]] = {
         "cli.tailscale.help": "the tailscale program",
         "cli.interval.help": "seconds between reports",
         "cli.facts.help": "the file mvd-agent-facts writes",
+        "cli.backup_marker.help": "a file that a backup touches after a success (repeatable)",
+        "error.backup_marker": "a backup marker is NAME=/absolute/path, each name once",
         "cli.version_file.help": "a file whose first line is the version of an app (repeatable)",
         "error.version_file": "--version-file takes NAME=/absolute/path, each name once",
         "cli.once.help": "report once and stop",
@@ -70,6 +72,8 @@ TEXTS: dict[str, dict[str, str]] = {
         "cli.tailscale.help": "het tailscale-programma",
         "cli.interval.help": "seconden tussen meldingen",
         "cli.facts.help": "het bestand dat mvd-agent-facts schrijft",
+        "cli.backup_marker.help": "een bestand dat een back-up na succes aanraakt (herhaalbaar)",
+        "error.backup_marker": "een back-upmarkering is NAAM=/absoluut/pad, elke naam een keer",
         "cli.version_file.help": (
             "een bestand met op de eerste regel de versie van een app (herhaalbaar)"
         ),

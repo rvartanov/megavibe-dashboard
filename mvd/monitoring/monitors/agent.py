@@ -1,5 +1,5 @@
 """Checks that the machine's own agent measures (issue #54): ``disk``, ``memory``,
-``units`` and ``reboot``.
+``units`` and ``reboot``, and those of :mod:`mvd.monitoring.monitors.agent_health`.
 
 MVD cannot see these from outside, so the registry names the machine with ``via`` and
 ``mvd-agent`` there measures them (``mvd_agent.checks``, the same type names). Here only their
@@ -14,6 +14,7 @@ from collections.abc import Callable
 from typing import Any
 
 from mvd.monitoring.model import has_control
+from mvd.monitoring.monitors.agent_health import HEALTH
 from mvd.monitoring.registry import Check
 
 UNIT = re.compile(r"[A-Za-z0-9_][A-Za-z0-9:_.@\\-]{0,200}\.(service|timer|mount|socket|path)")
@@ -90,4 +91,5 @@ AGENT: dict[str, Callable[[Check], None]] = {
     "memory": memory,
     "units": units,
     "reboot": reboot,
+    **HEALTH,
 }

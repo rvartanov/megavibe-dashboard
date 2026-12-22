@@ -32,6 +32,50 @@ def ok(settings: Mapping[str, Any], now: datetime, previous: Previous | None) ->
     return Result("healthy", "Fine", "Goed")
 
 
+# -- MVD away for a while -------------------------------------------------------------------
+
+
+def test_results_are_kept_while_mvd_is_away_one_per_interval() -> None:
+    clock = Clock()
+    rounds = Rounds({"x": ok}, clock)
+    rounds.run([check(interval=300)])
+    rounds.delivered()
+    for _ in range(15):
+        clock.now += 60
+        rounds.again()
+        rounds.undelivered()
+    # Back: MVD gets a new result first, then the three it missed, oldest first.
+    clock.now += 60
+    assert len(rounds.run([check(interval=300)])) == 1
+    rounds.delivered({"a.x": "ok"})
+    late = rounds.late()
+    assert [r["age_seconds"] for r in late] == [660, 360, 60]
+    assert {r["check"] for r in late} == {"a.x"}
+    rounds.late_delivered(2)
+    assert [r["age_seconds"] for r in rounds.late()] == [60]
+    rounds.late_delivered(1)
+    assert rounds.late() == []
+
+
+def test_what_is_too_old_or_no_longer_asked_is_not_sent() -> None:
+    clock = Clock()
+    rounds = Rounds({"x": ok}, clock)
+    rounds.run([check(), check("a.y")])
+    rounds.undelivered()
+    rounds.run([check()])
+    assert [r["check"] for r in rounds.late()] == ["a.x"]
+    clock.now += 8 * 86400
+    assert rounds.late() == []
+
+
+def test_never_more_entries_than_mvd_takes() -> None:
+    def many(settings: Mapping[str, Any], now: datetime, previous: Previous | None) -> Result:
+        return Result("healthy", "Fine", "Goed", {f"m{i}": 1.0 for i in range(80)}, {"n" * 200: 1})
+
+    (result,) = Rounds({"x": many}, Clock()).run([check()])
+    assert (len(result["metrics"]), result["facts"]) == (50, {})
+
+
 # -- rounds ---------------------------------------------------------------------------------
 
 
@@ -187,9 +231,23 @@ def test_reboot(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr(host, "REBOOT_REQUIRED", flag)
     assert host.reboot({}, NOW, None).status == "healthy"
     flag.touch()
-    assert host.reboot({}, NOW, None).status == "degraded"
+    asked = NOW.timestamp() - 3 * 86400
+    os.utime(flag, (asked, asked))
+    first = host.reboot({}, NOW, None)
+    assert (first.status, first.metrics) == ("degraded", {"waiting_days": 3.0})
+    assert "(3 days)" in first.summary_en
+    # The next update touches the marker: it still waits since the first one.
+    os.utime(flag, (NOW.timestamp(), NOW.timestamp()))
+    again = host.reboot({}, NOW + timedelta(days=1), Previous(NOW, first.metrics))
+    assert again.metrics == {"waiting_days": 4.0}
 
 
 def test_every_type_measures_here_without_raising() -> None:
-    for measure in TYPES.values():
-        assert measure({}, NOW, None).status in {"healthy", "degraded", "failed", "unknown"}
+    needed: dict[str, dict[str, Any]] = {
+        "timers": {"timers": {"nightly.timer": 26}},
+        "backup": {"marker": "nightly"},
+        "fail2ban": {"jails": ["sshd"]},
+    }
+    for kind, measure in TYPES.items():
+        found = measure(needed.get(kind, {}), NOW, None)
+        assert found.status in {"healthy", "degraded", "failed", "unknown"}

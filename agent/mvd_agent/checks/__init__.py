@@ -16,25 +16,54 @@ from __future__ import annotations
 
 import threading
 import time
+from collections import deque
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from mvd_agent.checks import host
+from mvd_agent.checks.backup import BackupCheck
+from mvd_agent.checks.disk_health import DiskHealthCheck
+from mvd_agent.checks.load import LoadCheck
 from mvd_agent.checks.result import Previous, Result
+from mvd_agent.checks.security import JUDGES, SecurityCheck
+from mvd_agent.checks.temperature import TemperatureCheck
+from mvd_agent.checks.timers import TimersCheck
+from mvd_agent.facts import DEFAULT_OUT
 
 TIME_LIMIT = 20.0
 MAX_CHECKS = 100
 MAX_TEXT = 500
+MAX_ENTRIES = 50  # metrics, and facts, of one result
+MAX_NAME = 128
+# Kept while MVD cannot be reached: a week, like the oldest MVD takes.
+MAX_LATE = 5000
+MAX_LATE_SECONDS = 7 * 86400 - 3600
+LATE_AT_ONCE = 50
 
 Measure = Callable[[Mapping[str, Any], datetime, Previous | None], Result]
 
-TYPES: dict[str, Measure] = {
-    "disk": host.disk,
-    "memory": host.memory,
-    "units": host.units,
-    "reboot": host.reboot,
-}
+
+def types(
+    facts: Path = DEFAULT_OUT, markers: Mapping[str, Path] | None = None
+) -> dict[str, Measure]:
+    """The types, for the file of ``mvd-agent-facts`` and the backup markers of this machine."""
+    return {
+        "disk": host.disk,
+        "memory": host.memory,
+        "units": host.units,
+        "reboot": host.reboot,
+        "timers": TimersCheck().measure,
+        "load": LoadCheck().measure,
+        "temperature": TemperatureCheck().measure,
+        "backup": BackupCheck(markers or {}).measure,
+        "disk_health": DiskHealthCheck(facts).measure,
+        **{kind: SecurityCheck(kind, facts).measure for kind in JUDGES},
+    }
+
+
+TYPES = types()
 
 
 def _now() -> datetime:
@@ -64,14 +93,26 @@ class Rounds:
         self._last: dict[str, tuple[str, Previous]] = {}
         self._hanging: dict[str, threading.Thread] = {}
         self._started: dict[str, float] = {}
+        self._wanted: list[dict[str, Any]] = []
+        self._results: list[dict[str, Any]] = []
+        self._late: deque[tuple[float, dict[str, Any]]] = deque(maxlen=MAX_LATE)
+        self._kept_at: dict[str, float] = {}
 
     def run(self, wanted: object) -> list[dict[str, Any]]:
         """Measure the checks that are due; the results in the shape MVD takes. A check stays
         due until :meth:`delivered` says MVD has the result."""
         checks = [c for c in wanted if _usable(c)] if isinstance(wanted, list) else []
-        checks = checks[:MAX_CHECKS]
+        self._wanted = checks[:MAX_CHECKS]
+        return self._round()
+
+    def again(self) -> list[dict[str, Any]]:
+        """The same as :meth:`run` with the checks MVD asked for last, while it is away."""
+        return self._round()
+
+    def _round(self) -> list[dict[str, Any]]:
+        checks = self._wanted
         ids = {c["id"] for c in checks}
-        for kept in (self._done, self._last):
+        for kept in (self._done, self._last, self._kept_at):
             for gone in set(kept) - ids:
                 del kept[gone]
         self._started = {}
@@ -89,10 +130,11 @@ class Rounds:
                     "status": found.status,
                     "summary_en": _clean(found.summary_en),
                     "summary_nl": _clean(found.summary_nl),
-                    "metrics": found.metrics,
-                    "facts": found.facts,
+                    "metrics": _entries(found.metrics),
+                    "facts": _entries(found.facts),
                 }
             )
+        self._results = results
         return results
 
     def delivered(self, answers: object = None) -> None:
@@ -101,7 +143,38 @@ class Rounds:
         for cid, at in self._started.items():
             if codes.get(cid) != "too_soon":
                 self._done[cid] = at
-        self._started = {}
+        self._started, self._results = {}, []
+
+    def undelivered(self) -> None:
+        """MVD could not be reached: keep the results of this round for later, one per interval.
+        The checks stay due, so MVD first gets a new result when it is back."""
+        intervals = {c["id"]: c["interval_seconds"] for c in self._wanted}
+        for result in self._results:
+            cid = result["check"]
+            at = self._started[cid]
+            last = self._kept_at.get(cid, self._done.get(cid))
+            if last is None or at - last >= intervals[cid]:
+                self._late.append((at, result))
+                self._kept_at[cid] = at
+        self._started, self._results = {}, []
+
+    def late(self) -> list[dict[str, Any]]:
+        """The oldest results that MVD missed, each with its age, for :meth:`late_delivered`.
+        An age and no time, so a wrong clock on this machine does not matter."""
+        now = self._clock()
+        ids = {c["id"] for c in self._wanted}
+        while self._late and now - self._late[0][0] > MAX_LATE_SECONDS:
+            self._late.popleft()
+        if any(result["check"] not in ids for _, result in self._late):
+            self._late = deque((k for k in self._late if k[1]["check"] in ids), maxlen=MAX_LATE)
+        first = list(self._late)[:LATE_AT_ONCE]
+        return [{**result, "age_seconds": int(now - at)} for at, result in first]
+
+    def late_delivered(self, number: int) -> None:
+        for _ in range(min(number, len(self._late))):
+            self._late.popleft()
+        if not self._late:
+            self._kept_at = {}
 
     def _measure(self, check: dict[str, Any]) -> Result:
         cid, kind = check["id"], check["type"]
@@ -142,6 +215,11 @@ class Rounds:
             return _timed_out()
         self._last[cid] = (kind, Previous(now, box[0].metrics))
         return box[0]
+
+
+def _entries(found: Mapping[str, Any]) -> dict[str, Any]:
+    """As many as MVD takes; one too many would make it refuse the whole report."""
+    return {k: v for k, v in list(found.items())[:MAX_ENTRIES] if len(k) <= MAX_NAME}
 
 
 def _timed_out() -> Result:

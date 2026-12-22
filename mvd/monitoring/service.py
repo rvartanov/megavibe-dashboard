@@ -458,6 +458,7 @@ class Service:
             entry: dict[str, Any] = {
                 "id": check.id,
                 "type": check.type,
+                "via": check.via,
                 "target": target_of(check),
                 "interval_seconds": check.interval_seconds,
                 "severity": check.severity,
@@ -798,11 +799,15 @@ class Service:
         applied = engine.apply(self.ledger, check, obs, self.now(), self.policy())
         return registry, Outcome(check, obs, applied.events, applied.notify, applied.incident)
 
+    def spacing(self, check: Check) -> int:
+        """The least number of seconds between two pushed observations of a check."""
+        return max(MIN_PUSH_SPACING, check.interval_seconds // 10)
+
     def space(self, check: Check) -> None:
         """Pushed observations of one check keep a minimum distance between the moments the
         domain received them, so a source cannot flood the store or speed up the incident
         rules by choosing its own dates."""
-        spacing = max(MIN_PUSH_SPACING, check.interval_seconds // 10)
+        spacing = self.spacing(check)
         last = self.ledger.last_received(check.id)
         if last is None:
             return

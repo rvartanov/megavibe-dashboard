@@ -96,11 +96,11 @@ Settings per type (`site` refuses a setting it does not know):
 | `disk` | `path` (`/`), `warn_percent` (80), `fail_percent` (90), `mount` (false; true: failed when nothing is mounted there). Counts space and inodes. |
 | `memory` | `warn_percent` (90), `fail_percent` (97) of the memory in use. |
 | `units` | `require` (systemd units that must run, else failed), `ignore`. Any other failed unit is degraded. |
-| `reboot` | none. Degraded when an update asked for a restart. Reads `/run/reboot-required`, which Debian and Ubuntu write only with `unattended-upgrades` or `update-notifier-common` installed; without them it is always healthy. |
+| `reboot` | none. Degraded when an update asked for a restart. Reads `/run/reboot-required`, which Debian and Ubuntu write only with `unattended-upgrades` or `update-notifier-common` installed; without them it is always healthy. It says how many days the restart waits. |
 
 ### Checks measured on the machine
 
-The last four types need `via = "server-a"`: the name of a machine with an enrolled `mvd-agent` (see
+The last four types and those under [Health of a machine](#health-of-a-machine) need `via = "server-a"`: the name of a machine with an enrolled `mvd-agent` (see
 [system.md](system.md#machines-and-their-agents)); the other types take no `via`. The agent gets
 the type and the settings of its own machine's checks with `GET /api/system/agent/desired`,
 measures the ones that are due and reports to `POST /api/system/agent/checks`, with the token it
@@ -113,6 +113,14 @@ checks ignores them, so they stay silent until it is updated. Notices go out wit
 scheduled `mvd monitoring run`. Results that change nothing are not
 audited; a changed status, and results that may open or close an incident, are. "Check now" does not
 reach these checks.
+
+**While MVD cannot be reached** the agent goes on measuring the checks it last got, one result per
+interval, and keeps them in memory: at most 5000 results and a week, and not over a restart of the
+agent. When MVD is back it first sends new results and then the ones MVD missed, to
+`POST /api/system/agent/checks/late`, each with its age (so a wrong clock on the machine does not
+matter). Those are history only: they fill the timeline, but open or close no incident and send no
+notice afterwards. MVD's own `unknown` notes about the silence stay next to them. A late result that
+is not older than the last one MVD received, or that lies too close to another one, is left out.
 
 `timeout_seconds` is the total time of one check: resolving, connecting and the whole answer
 (a server that answers one byte at a time is cut off at the limit; name resolution runs in a
@@ -257,10 +265,10 @@ vault item first, then the device; the check is `unknown` until both match.
 
 ## Health of a machine
 
-`mvd-agent` measures these on its own machine, read only (`agent/mvd_agent/checks/`). The
-measuring is in; the registry types follow with the agent's own checks
-([#54](https://github.com/rvartanov/megavibe-dashboard/issues/54)), so they cannot be used from
-the registry yet. Each is a fixed measurement with limits; there is never a free-form command.
+`mvd-agent` measures these on its own machine, read only (`agent/mvd_agent/checks/`), like the
+[other checks measured there](#checks-measured-on-the-machine): with `via`, and never a free-form
+command. The page of the machine under System shows them in one list, with per jail of fail2ban how
+many addresses are blocked now and in 7 days (`monitoring.status.read`).
 
 | Type | Settings (default) | Wrong when |
 |---|---|---|
@@ -279,7 +287,8 @@ the registry yet. Each is a fixed measurement with limits; there is never a free
   read is `unknown`.
 - **Backup markers.** The backup script touches a file after a success, the restore test another
   one. The time of the file counts; the agent never reads its content. The registry holds only the
-  name of a marker; the path that belongs to it is in the agent's configuration on the machine, so
+  name of a marker; the path that belongs to it is in the agent's configuration on the machine
+  (`mvd-agent report --backup-marker nightly=/var/lib/backup/last-success`, repeat per marker), so
   MVD cannot point the agent at another file.
 
 ### What only root can read

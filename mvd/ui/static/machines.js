@@ -7,6 +7,7 @@ import { formatDateTime } from "/static/ds/js/i18n.js";
 import { MACHINE_ROUTE_ICONS, READ_ROUTES, renderMachineRoutes } from "/static/machine_routes.js";
 
 const MANAGE = "system.machine.manage";
+const CHECKS = "monitoring.status.read";
 const EXPECT = "system.inventory.expect";
 const STALE_MS = 5 * 60 * 1000;
 const STATE_ICON = { online: "circle-check", stale: "triangle-alert", waiting: "clock" };
@@ -107,6 +108,42 @@ function errorsHtml(ctx, errors) {
   return `<h4>${esc(t("system.errors.title"))}</h4>${busy.length ? `<ul class="mvd-machine__list">${busy.map(row).join("")}</ul>` : `<p class="ds-muted">${esc(t("system.errors.none"))}</p>`}`;
 }
 
+// The checks its own agent measures: one line per topic, with per jail the blocked addresses.
+// Only numbers; which addresses never leaves the machine.
+const HEALTH_ICON = { healthy: "circle-check", degraded: "triangle-alert", failed: "octagon-alert", unknown: "circle-help" };
+const HEALTH_ORDER = ["failed", "unknown", "degraded", "healthy"];
+
+function healthHtml(ctx, checks) {
+  if (!checks.length) return "";
+  const t = ctx.t;
+  const state = (c) => (c.measured && !c.stale ? c.status : "unknown");
+  const jails = (c) => Object.keys(c.metrics)
+    .filter((key) => key.endsWith(".bans_7d"))
+    .map((key) => key.slice(0, -".bans_7d".length))
+    .map((name) => `<li>${esc(t("system.machine.jail", { name, now: c.metrics[`${name}.banned`] ?? 0, week: c.metrics[`${name}.bans_7d`] }))}</li>`)
+    .join("");
+  const row = (c) => {
+    const word = t(`monitoring.state.${state(c)}`);
+    const lines = c.type === "fail2ban" ? jails(c) : "";
+    return `<li><span class="mvd-state mvd-state--${esc(state(c))}" role="img" aria-label="${esc(word)}" title="${esc(word)}">${ctx.icons.get(HEALTH_ICON[state(c)])}</span>
+      <strong>${esc(t(`monitoring.type.${c.type}`))}</strong> <span class="ds-muted">· ${esc(c.summary[ctx.i18n.locale] || c.summary.en || word)}</span>${lines ? `<ul class="mvd-machine__list">${lines}</ul>` : ""}</li>`;
+  };
+  const sorted = [...checks].sort((a, b) => HEALTH_ORDER.indexOf(state(a)) - HEALTH_ORDER.indexOf(state(b)));
+  return `<h4>${esc(t("system.machine.health"))}</h4><ul class="mvd-machine__list mvd-machine__health">${sorted.map(row).join("")}</ul>`;
+}
+
+// Extra on this page, so a refusal or a fault leaves the rest of the machine as it is.
+async function ownChecks(ctx, name) {
+  try {
+    const { tree } = await ctx.json("/api/monitoring/status");
+    const all = (nodes) => nodes.flatMap((n) => [...n.checks, ...all(n.children)]);
+    return all(tree).filter((c) => c.via === name);
+  } catch (error) {
+    if (error.signin) throw error;
+    return [];
+  }
+}
+
 function reportHtml(ctx, report) {
   const t = ctx.t;
   const sites = report.caddy?.sites || [];
@@ -181,8 +218,8 @@ export async function renderMachines(ctx, box, has, shown = null) {
       const target = details.querySelector(".mvd-machine__report");
       if (!details.open || target.dataset.loaded) return;
       try {
-        const machine = await ctx.json(url);
-        target.innerHTML = machine.report ? newHtml(ctx, machine.new, has(EXPECT)) + reportHtml(ctx, machine.report) : `<p>${esc(t("system.machine.no_report"))}</p>`;
+        const [machine, checks] = await Promise.all([ctx.json(url), has(CHECKS) ? ownChecks(ctx, details.dataset.machine) : []]);
+        target.innerHTML = machine.report ? healthHtml(ctx, checks) + newHtml(ctx, machine.new, has(EXPECT)) + reportHtml(ctx, machine.report) : `<p>${esc(t("system.machine.no_report"))}</p>`;
         target.dataset.loaded = "1";
       } catch (error) {
         if (error.signin) return location.reload();

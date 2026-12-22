@@ -271,6 +271,7 @@ A problem is `{"detail": {"code", "message", "reason"}}`; the interface translat
 | `POST /machines/{name}/expected` `{items: [{kind, name}]}` | `system.inventory.expect` |
 | `POST /agent/enrol` `{machine, code, version}` | none: the one-time code is the credential |
 | `GET /agent/desired`, `POST /agent/report`, `POST /agent/applied` `{revision, ok, code}`, `POST /agent/checks` `{results}` (results of [monitoring checks](monitoring.md#checks-measured-on-the-machine)) | `system.agent.poll`, `system.agent.report` (the agent's own machine) |
+| `POST /agent/checks/late` `{results: [... age_seconds]}` | `system.agent.report` (the agent's own machine); what it measured while MVD was away |
 | `GET /machines/{name}/routes` | `system.route.read` |
 | `POST /machines/{name}/routes/preview` `{action, route, route_id, revision}` | `system.route.preview` |
 | `POST /machines/{name}/routes/apply` (+ `plan_id`, `acknowledge_public`) | `system.route.apply`, or `system.route.rollback`; plus `system.route.publish` for a public change |
@@ -450,7 +451,7 @@ mvd-agent enrol --url https://mvd.example.test --machine server-a --token-file /
 # every minute (a systemd service), or --once to try it
 mvd-agent report --url https://mvd.example.test --token-file /var/lib/mvd-agent/token \
     [--caddy-admin http://127.0.0.1:2019] [--caddy /usr/bin/caddy] [--tailscale /usr/bin/tailscale] \
-    [--version-file app-a=/opt/app-a/VERSION] [--facts /var/lib/mvd-agent-facts/facts.json] \
+    [--backup-marker nightly=/var/lib/backup/last-success] [--version-file app-a=/opt/app-a/VERSION] [--facts /var/lib/mvd-agent-facts/facts.json] \
     [--managed-file /etc/caddy/mvd.d/mvd.caddy --caddyfile /etc/caddy/Caddyfile]
 ```
 

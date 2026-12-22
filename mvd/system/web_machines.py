@@ -29,6 +29,7 @@ from mvd.system.machines import Machines, counts, machine_name, principal_name, 
 
 MAX_REPORT_BYTES = 256 * 1024
 MAX_ITEMS = 500
+MAX_LATE_SECONDS = 7 * 24 * 3600
 MAX_TIME = 253_402_300_799  # the last second of the year 9999
 Text = Field(max_length=253)
 
@@ -176,6 +177,14 @@ class CheckResult(Strict):
 
 class CheckResults(Strict):
     results: list[CheckResult] = Field(min_length=1, max_length=100)
+
+
+class LateResult(CheckResult):
+    age_seconds: StrictInt = Field(ge=0, le=MAX_LATE_SECONDS)
+
+
+class LateResults(Strict):
+    results: list[LateResult] = Field(min_length=1, max_length=100)
 
 
 def _change(body: MachineChange) -> model.Change:
@@ -427,6 +436,37 @@ def routes(api: APIRouter, core: Core, errors: Any) -> None:
             raise _invalid() from None
         # In a worker thread: event handlers may take a moment.
         return await run_in_threadpool(store_checks, who, name, body)
+
+    @api.post("/agent/checks/late")
+    async def late_checks(request: Request, who: CallerDep) -> dict[str, int]:
+        """What the agent measured while MVD could not be reached: history, no incidents."""
+        name = own_machine(who)
+        try:
+            body = LateResults.model_validate_json(await _limited(request))
+        except ValueError:
+            raise _invalid() from None
+
+        def run() -> int:
+            port = core.machine_checks
+            if port is None:
+                return 0
+            with core.store.unit():
+                return port.record_late(name, [r.model_dump() for r in body.results])
+
+        def store_late() -> int:
+            with errors():
+                stored: int = perform(
+                    core,
+                    who,
+                    actions.AGENT_REPORT,
+                    run,
+                    scope=scope(name),
+                    detail=f"late_checks={len(body.results)}",
+                    outcome_detail=lambda stored: f"stored={stored}",
+                )
+                return stored
+
+        return {"stored": await run_in_threadpool(store_late)}
 
     @api.post("/agent/report")
     async def report(request: Request, who: CallerDep) -> dict[str, Any]:

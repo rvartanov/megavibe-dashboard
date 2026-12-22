@@ -1031,6 +1031,7 @@ def test_checks_name_their_target_and_interval_never_the_whole_address(
     service = tree[0]["children"][0]["children"][0]
     by_id = {c["id"]: c for c in service["checks"]}
     assert by_id["web-app.http"]["target"] == "app.example.test"
+    assert by_id["web-app.http"]["via"] is None
     assert by_id["web-app.http"]["interval_seconds"] == 60
     assert by_id["web-app.backup"]["target"] is None
 

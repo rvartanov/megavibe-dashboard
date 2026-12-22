@@ -314,6 +314,16 @@ class Ledger:
             ).fetchone()
         return None if row is None else datetime.fromisoformat(row[0])
 
+    def received_near(self, check_id: str, at: datetime, distance: timedelta) -> bool:
+        """Whether a pushed observation of this check exists around that moment."""
+        with self._store.reading() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM monitoring_observation WHERE check_id = ? AND generated = 0"
+                " AND observed_at > ? AND observed_at < ? LIMIT 1",
+                (check_id, ts(at - distance), ts(at + distance)),
+            ).fetchone()
+        return row is not None
+
     def state(self, check_id: str) -> CheckState:
         with self._store.reading() as conn:
             row = conn.execute(

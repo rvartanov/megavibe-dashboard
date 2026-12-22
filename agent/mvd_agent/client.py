@@ -32,6 +32,12 @@ class AgentError(Exception):
         self.key = key
         self.params = params
 
+    @property
+    def away(self) -> bool:
+        """MVD did not answer or is not working now; it did not refuse anything."""
+        status = self.params.get("status")
+        return self.key == "error.unreachable" or (isinstance(status, int) and status >= 500)
+
     def __str__(self) -> str:
         return text(self.key, **self.params)
 

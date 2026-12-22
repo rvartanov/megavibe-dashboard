@@ -4,7 +4,7 @@
     mvd-agent report --url URL --token-file PATH [--caddy-admin URL] [--caddy PATH]
                      [--tailscale PATH] [--interval SECONDS] [--once]
                      [--managed-file PATH --caddyfile PATH] [--facts PATH]
-                     [--version-file NAME=PATH ...]
+                     [--version-file NAME=PATH ...] [--backup-marker NAME=PATH ...]
 
 ``enrol`` trades a one-time code from MVD for the machine's token and stores it in a private
 file. ``report`` reads what the local Caddy serves and what runs (read only) and reports it to
@@ -27,7 +27,8 @@ from typing import Any
 
 from mvd_agent import __version__, collect, inventory
 from mvd_agent.apply import Applier
-from mvd_agent.checks import Rounds
+from mvd_agent.checks import Rounds, types
+from mvd_agent.checks.backup import markers
 from mvd_agent.client import AgentError, call, check_url, read_token, write_token
 from mvd_agent.facts import DEFAULT_OUT
 from mvd_agent.logs import DEFAULT_OUT as ERRORS_FILE
@@ -59,6 +60,7 @@ def build_report(
     )
 
 
+LATE_ROUNDS = 10  # of 50 results per report, so catching up does not take over
 REPORT_BUDGET = 240 * 1024  # below the server's 256 KiB limit on a report
 
 
@@ -125,15 +127,36 @@ def applier(args: argparse.Namespace) -> Applier | None:
     )
 
 
+def send_late(base: str, token: str, rounds: Rounds) -> None:
+    """What was measured while MVD could not be reached, after the results of now."""
+    for _ in range(LATE_ROUNDS):
+        late = rounds.late()
+        if not late:
+            return
+        try:
+            call(base, "POST", "/api/system/agent/checks/late", {"results": late}, token=token)
+        except AgentError as exc:
+            if exc.away:
+                raise
+            # An MVD that does not take them never will; the next ones may be fine.
+            print(f"mvd-agent: {exc}", file=sys.stderr, flush=True)
+        rounds.late_delivered(len(late))
+
+
 def report(args: argparse.Namespace) -> int:
     base = check_url(args.url)
     applying = applier(args)
-    rounds = Rounds()
     try:
         versions = inventory.version_files(args.version_file)
     except ValueError:
         raise AgentError("error.version_file") from None
+    try:
+        marks = markers(args.backup_marker)
+    except ValueError:
+        raise AgentError("error.backup_marker") from None
+    rounds = Rounds(types(args.facts, marks))
     while True:
+        measured = False
         try:
             token = read_token(args.token_file)
             desired = call(
@@ -164,10 +187,13 @@ def report(args: argparse.Namespace) -> int:
             answer = call(base, "POST", "/api/system/agent/report", body, token=token)
             # Last, so a slow check never holds up the routes or the report.
             results = rounds.run(desired.get("checks") if isinstance(desired, dict) else None)
+            measured = True
             if results:
-                measured = {"results": results}
-                stored = call(base, "POST", "/api/system/agent/checks", measured, token=token)
+                stored = call(
+                    base, "POST", "/api/system/agent/checks", {"results": results}, token=token
+                )
                 rounds.delivered(stored.get("answers") if isinstance(stored, dict) else None)
+            send_late(base, token, rounds)
             if args.once:
                 print(text("cli.report.changed" if answer.get("changed") else "cli.report.done"))
                 return 0
@@ -175,6 +201,10 @@ def report(args: argparse.Namespace) -> int:
             if args.once:
                 raise
             print(f"mvd-agent: {exc}", file=sys.stderr, flush=True)
+            if exc.away:
+                if not measured:
+                    rounds.again()
+                rounds.undelivered()
         time.sleep(args.interval)
 
 
@@ -213,6 +243,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         default=[],
         metavar="NAME=PATH",
         help=text("cli.version_file.help"),
+    )
+    p_report.add_argument(
+        "--backup-marker",
+        action="append",
+        default=[],
+        metavar="NAME=PATH",
+        help=text("cli.backup_marker.help"),
     )
     p_report.add_argument("--once", action="store_true", help=text("cli.once.help"))
     p_report.add_argument("--managed-file", type=Path, help=text("cli.managed_file.help"))

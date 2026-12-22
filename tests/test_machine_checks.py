@@ -294,3 +294,39 @@ def test_wrong_settings_are_refused_when_the_registry_loads(
     file.write_text(CHECK + lines + "\n")
     with pytest.raises(RegistryError, match=problem):
         monitoring.load_registry(file)
+
+
+# -- measured while MVD was away (issue 159) ------------------------------------------------
+
+
+def late(world: World, *results: dict[str, Any]) -> Any:
+    return world.client.post(
+        "/api/system/agent/checks/late", json={"results": list(results)}, headers=world.agent
+    )
+
+
+def test_late_results_are_history_and_open_no_incident(world: World) -> None:
+    old = [result("a.disk", "failed") | {"age_seconds": age} for age in (900, 600, 300)]
+    assert late(world, *old).json() == {"stored": 0}  # nothing newer is known yet
+    world.send(result("a.disk", "healthy"))
+    before = len(world.events)
+    # A result of another machine's check, and one that comes twice, are not stored.
+    other = result("b.disk", "failed") | {"age_seconds": 600}
+    assert late(world, *old, other).json() == {"stored": 3}
+    assert late(world, *old).json() == {"stored": 0}
+    assert len(world.events) == before
+    with world.core.store.reading() as conn:
+        (incidents,) = conn.execute("SELECT count(*) FROM monitoring_incident").fetchone()
+        (newest,) = conn.execute(
+            "SELECT status FROM monitoring_observation ORDER BY observed_at DESC"
+        ).fetchone()
+    assert (incidents, newest) == (0, "healthy")
+    # The next result of now is judged as usual.
+    world.now += timedelta(seconds=60)
+    assert world.send(result("a.disk", "healthy")).json()["answers"] == {"a.disk": "ok"}
+
+
+@pytest.mark.parametrize("age", [-1, 8 * 86400, "1", None])
+def test_a_late_result_needs_a_fitting_age(world: World, age: object) -> None:
+    assert late(world, result("a.disk", "healthy") | {"age_seconds": age}).status_code == 400
+    assert world.client.post("/api/system/agent/checks/late", json={}).status_code == 401
