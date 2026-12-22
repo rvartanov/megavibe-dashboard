@@ -101,9 +101,9 @@ class AgentChecks:
     def record_late(self, machine: str, results: Sequence[Mapping[str, Any]]) -> int:
         """History only: no incident opens or closes afterwards, and the state of now stays.
 
-        So a result must be older than the last one MVD received. It also keeps the usual
-        distance to its neighbours: a report whose answer got lost comes twice, and history
-        cannot be filled up."""
+        So a result only fits in a gap: about one interval away from every result MVD has and
+        before the last one. A report whose answer got lost comes twice, and an agent cannot
+        fill up the history of a time when it did report."""
         checks = self._of(self._registry(), machine)
         ledger = self._service.ledger
         stored = 0
@@ -114,14 +114,15 @@ class AgentChecks:
             now = self._service.now()
             at = now - timedelta(seconds=int(result["age_seconds"]))
             last = ledger.last_received(check.id)
-            distance = timedelta(seconds=self._service.spacing(check))
+            distance = timedelta(seconds=0.9 * check.interval_seconds)
             if last is None or at > last - distance or ledger.received_near(check.id, at, distance):
                 continue
             try:
                 obs = _observation(check, result, at)
             except ObservationError:
                 continue
-            ledger.add_observation(check.id, obs, received_at=now)
+            # Without a time of receipt, so it never counts as the last one received.
+            ledger.add_observation(check.id, obs)
             stored += 1
         return stored
 

@@ -321,6 +321,9 @@ def test_late_results_are_history_and_open_no_incident(world: World) -> None:
             "SELECT status FROM monitoring_observation ORDER BY observed_at DESC"
         ).fetchone()
     assert (incidents, newest) == (0, "healthy")
+    # Nor between two results MVD has, or as the newest: no gap, no history.
+    close = [result("a.disk", "failed") | {"age_seconds": age} for age in (1800, 590, 11, 0)]
+    assert late(world, *close).json() == {"stored": 1}
     # The next result of now is judged as usual.
     world.now += timedelta(seconds=60)
     assert world.send(result("a.disk", "healthy")).json()["answers"] == {"a.disk": "ok"}

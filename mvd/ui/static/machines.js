@@ -126,7 +126,7 @@ function healthHtml(ctx, checks) {
     const word = t(`monitoring.state.${state(c)}`);
     const lines = c.type === "fail2ban" ? jails(c) : "";
     return `<li><span class="mvd-state mvd-state--${esc(state(c))}" role="img" aria-label="${esc(word)}" title="${esc(word)}">${ctx.icons.get(HEALTH_ICON[state(c)])}</span>
-      <strong>${esc(t(`monitoring.type.${c.type}`))}</strong> <span class="ds-muted">· ${esc(c.summary[ctx.i18n.locale] || c.summary.en || word)}</span>${lines ? `<ul class="mvd-machine__list">${lines}</ul>` : ""}</li>`;
+      <strong>${esc(t(`monitoring.type.${c.type}`))}</strong> <span class="ds-muted">· ${esc((state(c) === c.status && c.measured && !c.stale && (c.summary[ctx.i18n.locale] || c.summary.en)) || word)}</span>${lines ? `<ul class="mvd-machine__list">${lines}</ul>` : ""}</li>`;
   };
   const sorted = [...checks].sort((a, b) => HEALTH_ORDER.indexOf(state(a)) - HEALTH_ORDER.indexOf(state(b)));
   return `<h4>${esc(t("system.machine.health"))}</h4><ul class="mvd-machine__list mvd-machine__health">${sorted.map(row).join("")}</ul>`;

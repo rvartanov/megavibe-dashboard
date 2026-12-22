@@ -14,6 +14,7 @@ not started again.
 
 from __future__ import annotations
 
+import math
 import threading
 import time
 from collections import deque
@@ -41,6 +42,7 @@ MAX_NAME = 128
 MAX_LATE = 5000
 MAX_LATE_SECONDS = 7 * 86400 - 3600
 LATE_AT_ONCE = 50
+BOOTTIME = hasattr(time, "CLOCK_BOOTTIME")
 
 Measure = Callable[[Mapping[str, Any], datetime, Previous | None], Result]
 
@@ -66,6 +68,11 @@ def types(
 TYPES = types()
 
 
+def _seconds() -> float:
+    """A clock that only goes forward, also while the machine sleeps."""
+    return time.clock_gettime(time.CLOCK_BOOTTIME) if BOOTTIME else time.monotonic()
+
+
 def _now() -> datetime:
     return datetime.now(UTC)
 
@@ -81,7 +88,7 @@ class Rounds:
     def __init__(
         self,
         types: Mapping[str, Measure] | None = None,
-        clock: Callable[[], float] = time.monotonic,
+        clock: Callable[[], float] = _seconds,
         limit: float = TIME_LIMIT,
         now: Callable[[], datetime] = _now,
     ) -> None:
@@ -95,7 +102,7 @@ class Rounds:
         self._started: dict[str, float] = {}
         self._wanted: list[dict[str, Any]] = []
         self._results: list[dict[str, Any]] = []
-        self._late: deque[tuple[float, dict[str, Any]]] = deque(maxlen=MAX_LATE)
+        self._late: deque[tuple[float, dict[str, Any], dict[str, Any]]] = deque(maxlen=MAX_LATE)
         self._kept_at: dict[str, float] = {}
 
     def run(self, wanted: object) -> list[dict[str, Any]]:
@@ -103,13 +110,18 @@ class Rounds:
         due until :meth:`delivered` says MVD has the result."""
         checks = [c for c in wanted if _usable(c)] if isinstance(wanted, list) else []
         self._wanted = checks[:MAX_CHECKS]
-        return self._round()
+        return self._round(self._done.get)
 
     def again(self) -> list[dict[str, Any]]:
-        """The same as :meth:`run` with the checks MVD asked for last, while it is away."""
-        return self._round()
+        """The same as :meth:`run` with the checks MVD asked for last, while it is away. What
+        was kept a moment ago is not measured again."""
+        return self._round(self._latest)
 
-    def _round(self) -> list[dict[str, Any]]:
+    def _latest(self, cid: str) -> float | None:
+        times = [kept[cid] for kept in (self._done, self._kept_at) if cid in kept]
+        return max(times, default=None)
+
+    def _round(self, latest: Callable[[str], float | None]) -> list[dict[str, Any]]:
         checks = self._wanted
         ids = {c["id"] for c in checks}
         for kept in (self._done, self._last, self._kept_at):
@@ -119,7 +131,7 @@ class Rounds:
         results = []
         for check in checks:
             now = self._clock()
-            last = self._done.get(check["id"])
+            last = latest(check["id"])
             if last is not None and now - last < check["interval_seconds"]:
                 continue
             self._started[check["id"]] = now
@@ -148,13 +160,13 @@ class Rounds:
     def undelivered(self) -> None:
         """MVD could not be reached: keep the results of this round for later, one per interval.
         The checks stay due, so MVD first gets a new result when it is back."""
-        intervals = {c["id"]: c["interval_seconds"] for c in self._wanted}
+        checks = {c["id"]: c for c in self._wanted}
         for result in self._results:
             cid = result["check"]
             at = self._started[cid]
-            last = self._kept_at.get(cid, self._done.get(cid))
-            if last is None or at - last >= intervals[cid]:
-                self._late.append((at, result))
+            last = self._latest(cid)
+            if last is None or at - last >= checks[cid]["interval_seconds"]:
+                self._late.append((at, checks[cid], result))
                 self._kept_at[cid] = at
         self._started, self._results = {}, []
 
@@ -162,19 +174,19 @@ class Rounds:
         """The oldest results that MVD missed, each with its age, for :meth:`late_delivered`.
         An age and no time, so a wrong clock on this machine does not matter."""
         now = self._clock()
-        ids = {c["id"] for c in self._wanted}
+        checks = {c["id"]: c for c in self._wanted}
         while self._late and now - self._late[0][0] > MAX_LATE_SECONDS:
             self._late.popleft()
-        if any(result["check"] not in ids for _, result in self._late):
-            self._late = deque((k for k in self._late if k[1]["check"] in ids), maxlen=MAX_LATE)
+        if checks:  # none at all is more likely a fault at MVD than its wish
+            # A check that is gone, or measures something else now.
+            same = [k for k in self._late if _same(k[1], checks.get(k[1]["id"]))]
+            self._late = deque(same, maxlen=MAX_LATE)
         first = list(self._late)[:LATE_AT_ONCE]
-        return [{**result, "age_seconds": int(now - at)} for at, result in first]
+        return [{**result, "age_seconds": int(now - at)} for at, _, result in first]
 
     def late_delivered(self, number: int) -> None:
         for _ in range(min(number, len(self._late))):
             self._late.popleft()
-        if not self._late:
-            self._kept_at = {}
 
     def _measure(self, check: dict[str, Any]) -> Result:
         cid, kind = check["id"], check["type"]
@@ -217,9 +229,19 @@ class Rounds:
         return box[0]
 
 
+def _same(old: Mapping[str, Any], new: Mapping[str, Any] | None) -> bool:
+    return new is not None and all(old[key] == new[key] for key in ("type", "settings"))
+
+
 def _entries(found: Mapping[str, Any]) -> dict[str, Any]:
-    """As many as MVD takes; one too many would make it refuse the whole report."""
-    return {k: v for k, v in list(found.items())[:MAX_ENTRIES] if len(k) <= MAX_NAME}
+    """Only what MVD takes; one entry too many or too long and it refuses the whole report."""
+
+    def fits(name: str, value: object) -> bool:
+        if isinstance(value, float) and not math.isfinite(value):
+            return False
+        return len(name) <= MAX_NAME and not (isinstance(value, str) and len(value) > MAX_TEXT)
+
+    return dict([(k, v) for k, v in found.items() if fits(k, v)][:MAX_ENTRIES])
 
 
 def _timed_out() -> Result:

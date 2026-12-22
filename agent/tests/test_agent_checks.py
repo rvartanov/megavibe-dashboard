@@ -57,6 +57,35 @@ def test_results_are_kept_while_mvd_is_away_one_per_interval() -> None:
     assert rounds.late() == []
 
 
+def test_while_mvd_is_away_a_check_runs_once_per_interval() -> None:
+    clock, runs = Clock(), [0]
+
+    def count(settings: Mapping[str, Any], now: datetime, previous: Previous | None) -> Result:
+        runs[0] += 1
+        return ok(settings, now, previous)
+
+    rounds = Rounds({"x": count}, clock)
+    rounds.run([check(interval=3600)])
+    rounds.undelivered()
+    for _ in range(119):
+        clock.now += 60
+        rounds.again()
+        rounds.undelivered()
+    assert runs[0] == 2
+    # Back again: MVD gets a new result at once.
+    assert len(rounds.run([check(interval=3600)])) == 1
+
+
+def test_an_empty_list_loses_nothing_but_another_type_does() -> None:
+    rounds = Rounds({"x": ok}, Clock())
+    rounds.run([check(), check("a.y")])
+    rounds.undelivered()
+    rounds.run([])
+    assert len(rounds.late()) == 2
+    rounds.run([check(kind="z"), check("a.y")])
+    assert [r["check"] for r in rounds.late()] == ["a.y"]
+
+
 def test_what_is_too_old_or_no_longer_asked_is_not_sent() -> None:
     clock = Clock()
     rounds = Rounds({"x": ok}, clock)
@@ -70,7 +99,13 @@ def test_what_is_too_old_or_no_longer_asked_is_not_sent() -> None:
 
 def test_never_more_entries_than_mvd_takes() -> None:
     def many(settings: Mapping[str, Any], now: datetime, previous: Previous | None) -> Result:
-        return Result("healthy", "Fine", "Goed", {f"m{i}": 1.0 for i in range(80)}, {"n" * 200: 1})
+        return Result(
+            "healthy",
+            "Fine",
+            "Goed",
+            {"n": float("nan")} | {f"m{i}": 1.0 for i in range(80)},
+            {"n" * 200: 1},
+        )
 
     (result,) = Rounds({"x": many}, Clock()).run([check()])
     assert (len(result["metrics"]), result["facts"]) == (50, {})
