@@ -674,3 +674,115 @@ def test_a_malformed_result_is_refused(world: World, body: dict[str, Any]) -> No
         f"{BASE}/agent/orders/{number}/result", json=body, headers=world.agent
     )
     assert answer.status_code == 400
+
+
+def differ(unknown: int = 0, missing: int = 0, unchecked: int = 0) -> dict[str, int]:
+    return {"unknown": unknown, "missing": missing, "unchecked": unchecked}
+
+
+def compared(world: World, numbers: list[int], *, minutes: int = 60, clock: int = 0) -> Any:
+    until = int(datetime.now(UTC).timestamp())
+    until += clock
+    body = {"since": until - minutes * 60, "until": until, "now": until, "numbers": numbers}
+    return world.client.post(f"{BASE}/agent/journal", json=body, headers=world.agent)
+
+
+def ran_before(world: World, **ago: float) -> int:
+    """An order that was done some time ago."""
+    world.ask()
+    number = int(world.claimed()["number"])
+    world.finish(number)
+    then = (datetime.now(UTC) - timedelta(**ago)).isoformat()
+    with world.core.store.transaction() as conn:
+        conn.execute("UPDATE system_order SET claimed_at = ? WHERE number = ?", (then, number))
+    return number
+
+
+def kinds(world: World) -> set[str]:
+    cases = world.client.get("/api/concierge/cases?status=open", headers=world.admin).json()
+    return {c["kind"] for c in cases["cases"]}
+
+
+def test_the_journal_of_the_machine_is_compared_with_the_log(world: World) -> None:
+    one = ran_before(world, minutes=30)
+    good = differ(0, 0)
+    assert compared(world, [one]).json() == good
+    assert "system.orders_differ" not in kinds(world)
+    # Ran without MVD knowing it: a stolen signing key. Told once.
+    assert compared(world, [one, 7]).json() == differ(1, 0)
+    assert "system.orders_differ" in kinds(world)
+    assert compared(world, [one, 7]).json() == good
+    assert compared(world, [one, 7, 8]).json() == differ(1, 0)
+    cases = world.client.get("/api/concierge/cases", headers=world.admin).json()["cases"]
+    (case,) = (c for c in cases if c["kind"] == "system.orders_differ")
+    assert (case["entries"], case["last"]["data"]["numbers"]) == (2, "8")  # the second as well
+
+
+def compared_to(world: World, **ago: float) -> None:
+    then = (datetime.now(UTC) - timedelta(**ago)).isoformat()
+    with world.core.store.transaction() as conn:
+        conn.execute("UPDATE system_machine SET orders_compared_to = ?", (then,))
+
+
+def test_an_order_that_is_not_in_the_journal_is_told_once(world: World) -> None:
+    compared_to(world, hours=2)
+    ran_before(world, minutes=30)
+    now = ran_before(world, seconds=5)
+    assert compared(world, []).json() == differ(0, 1)
+    compared_to(world, hours=2)  # the journal goes back ten minutes only: that hides nothing
+    assert compared(world, [], minutes=10).json() == differ(0, 0, 1)
+    assert compared(world, []).json() == differ(0, 0)  # ``now`` is too fresh
+    compared_to(world, seconds=-600)
+    assert compared(world, [now]).json() == differ(0, 0)
+
+
+def test_an_order_that_still_runs_is_looked_at_later(world: World) -> None:
+    compared_to(world, hours=2)
+    world.ask()
+    number = world.claimed()["number"]
+    then = (datetime.now(UTC) - timedelta(minutes=30)).isoformat()
+    with world.core.store.transaction() as conn:
+        conn.execute("UPDATE system_order SET claimed_at = ?", (then,))
+    assert compared(world, []).json() == differ()
+    world.finish(number)
+    assert compared(world, []).json() == differ(0, 1)
+
+
+def test_the_clock_of_the_machine_may_differ(world: World) -> None:
+    compared_to(world, hours=2)
+    fresh = ran_before(world, seconds=60)
+    assert compared(world, [], clock=1800).json() == differ(0, 0)
+    assert compared(world, [fresh], clock=-1800).json() == differ(0, 0)
+
+
+def test_a_refused_order_that_ran_is_strange(world: World) -> None:
+    world.ask()
+    number = world.claimed()["number"]
+    world.finish(number, status="refused", code="policy_changed", exit_code=None)
+    assert compared(world, [number]).json() == differ(1, 0)
+
+
+def test_a_machine_only_compares_its_own_orders(world: World) -> None:
+    now = int(datetime.now(UTC).timestamp())
+    body = {"since": now - 2, "until": now - 1, "now": now, "numbers": []}
+    refused = world.client.post(f"{BASE}/agent/journal", json=body, headers=world.token)
+    assert refused.status_code in (403, 404)
+    old = {"since": 1, "until": now - 9000}
+    for wrong in ({"until": now + 60}, {"since": now}, old, {"numbers": ["7"]}):
+        answer = world.client.post(
+            f"{BASE}/agent/journal", json={**body, **wrong}, headers=world.agent
+        )
+        assert answer.status_code in (400, 422), wrong
+
+
+def test_a_comparison_that_stays_away_is_told(world: World) -> None:
+    now = datetime.now(UTC)
+    assert watch(world.core, now)["orders_not_compared"] == 0  # nothing ran there
+    number = ran_before(world, minutes=30)
+    assert watch(world.core, now + timedelta(days=1))["orders_not_compared"] == 0
+    assert watch(world.core, now + timedelta(days=3))["orders_not_compared"] == 1
+    assert "system.orders_not_compared" in kinds(world)
+    compared(world, [number])
+    assert "system.orders_not_compared" not in kinds(world)
+    # Nothing ran since: a machine that is off needs no comparison.
+    assert watch(world.core, now + timedelta(days=9))["orders_not_compared"] == 0

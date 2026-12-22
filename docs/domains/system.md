@@ -545,12 +545,12 @@ name points at the machine's Tailscale address; the Concierge can make it on req
 machine's Caddy ports are reachable from such a provider network, limit those ports to the
 loopback, LAN and Tailscale interfaces in the firewall.
 
-### Orders for a machine (not in use yet)
+### Orders for a machine
 
 [ADR 0016](../adr/0016-machine-access.md) lets a role run something on a machine through MVD. Built so
 far: MVD's side, `mvd-agent-runner` on the machine (extra `mvd-agent[runner]`) and `mvd-agent orders`,
-which carries orders between them. The tab Access on a machine's page shows it to people; no machine has a runner,
-so an order for a machine is refused with `machine_no_runner`.
+which carries orders between them. The tab Access on a machine's page shows it to people. An order for a
+machine without a runner is refused with `machine_no_runner`.
 
 **In MVD.** A role with the right on that one machine asks for an action from the machine's list. The
 order waits at most five minutes for the machine's agent. When the agent claims it, MVD checks in one
@@ -591,6 +591,14 @@ stopped at the agent's next contact.
 - `mvd system watch` ends orders nobody fetched, publishes `system.order.lost` for an order without a
   result two minutes after its time limit, and removes log entries older than a year. A lost order gives a
   Concierge case for that machine.
+- **Once a day the machine's own journal is compared with the log.** systemd writes down every unit it
+  starts. `mvd-agent-logs` collects the numbers of the last two weeks (`orders.json`, numbers only) and
+  `mvd-agent orders` brings them to MVD (`POST /agent/journal`). An order that ran but that MVD does not
+  know (someone else has the signing key, or the log was changed), or that MVD has as done while the
+  journal does not or no longer goes back that far, gives a Concierge case. So does a machine where orders ran and no comparison came for two days.
+  Every order is compared once. This finds a mistake or a clumsy intruder. Whoever is root on the
+  machine, or has the account of `mvd-agent` that carries the list, can also send a false one.
+  The machine therefore needs `mvd-agent-logs` next to the runner. Update MVD first.
 
 **On the machine.** `mvd-agent-runner` runs as root, has no network and listens on a local socket that
 only the user of `mvd-agent` (and root) can use. `mvd-agent orders`, under the agent's own user, waits at MVD for

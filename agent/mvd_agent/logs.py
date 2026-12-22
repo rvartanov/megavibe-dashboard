@@ -40,6 +40,7 @@ from mvd_agent.messages import text
 VERSION = 1
 FOLDER = Path("/var/lib/mvd-agent-logs")
 DEFAULT_OUT = FOLDER / "errors.json"
+ORDERS_NAME = "orders.json"
 DEFAULT_CONFIG = Path("/etc/mvd-agent/logs.toml")
 HOUR = 3600
 WEEK = 7 * 24
@@ -63,7 +64,15 @@ OTHER = "other"
 JUMP_FROM = 20
 JUMP_TIMES = 2
 JOURNAL = "/usr/bin/journalctl"
-FIELDS = "MESSAGE,PRIORITY,_SYSTEMD_UNIT,_SYSTEMD_USER_UNIT,CONTAINER_NAME"
+FIELDS = "MESSAGE,PRIORITY,UNIT,_SYSTEMD_UNIT,_SYSTEMD_USER_UNIT,CONTAINER_NAME"
+
+# What systemd itself wrote when it started the unit of an order (``mvd_agent.runner.work``),
+# or tried to.
+ORDER_STARTS = ("_PID=1", "JOB_TYPE=start")
+ORDER_UNIT = re.compile(r"mvd-order-([1-9][0-9]{0,15})\.service", re.ASCII)
+ORDERS_BACK = 14 * 24 * HOUR  # MVD compares once a day; also after a machine was off a while
+MAX_NUMBER = 2**53
+MAX_ORDERS = 5000
 
 ERROR = re.compile(
     r"\b(ERROR|CRITICAL|FATAL)\b|\blevel=(error|fatal)\b|\"level\":\s*\"(error|fatal)\"|^panic: "
@@ -483,6 +492,41 @@ def shown(state: dict[str, Any], now: int) -> list[dict[str, Any]]:
     return found
 
 
+# -- the orders of MVD ----------------------------------------------------------------------
+
+
+def _raw_at(raw: bytes) -> tuple[dict[str, Any], int]:
+    data = json.loads(raw)
+    return data, int(data["__REALTIME_TIMESTAMP"]) // 1_000_000
+
+
+def orders_run(now: int, read: Any = journal) -> dict[str, Any]:
+    """The numbers of the orders that ran here, as systemd wrote them down in the journal; for
+    MVD to compare with its own log (ADR 0016). Only numbers: no command and no account."""
+    since = now - ORDERS_BACK
+    source = read([f"--since=@{since}", "_PID=1"])
+    try:  # a journal that does not go back that far says nothing about before
+        since = max(since, _raw_at(next(source))[1])
+    except StopIteration:
+        raise JournalError from None  # two weeks without a line: this user may not read it
+    except (ValueError, KeyError, TypeError):
+        raise JournalError from None
+    finally:
+        source.close()
+    ran: dict[int, int] = {}
+    for raw in read([f"--since=@{since}", *ORDER_STARTS]):
+        with suppress(ValueError, KeyError, TypeError):
+            data, at = _raw_at(raw)
+            unit = ORDER_UNIT.fullmatch(str(data["UNIT"]))
+            if unit and int(unit[1]) <= MAX_NUMBER:
+                ran[int(unit[1])] = at
+    newest = sorted(ran, key=lambda number: ran[number])
+    if len(newest) > MAX_ORDERS:
+        newest = newest[-MAX_ORDERS:]
+        since = ran[newest[0]] + 1  # of that second and before, some are left out
+    return {"version": VERSION, "since": since, "until": now, "numbers": sorted(newest)}
+
+
 # -- files ----------------------------------------------------------------------------------
 
 
@@ -635,6 +679,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         services = shown(state, now) if state["ready"] else None
         answer = {"version": VERSION, "taken_at": now, "services": services}
         _write(args.out, json.dumps(answer), 0o640)
+        _write(args.out.with_name(ORDERS_NAME), json.dumps(orders_run(now)), 0o640)
     except ConfigError as exc:
         print(text("logs.config.error", where=exc), file=sys.stderr)
         return 1

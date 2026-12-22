@@ -275,11 +275,13 @@ def test_the_program(
     lines = [raw("ERROR a\x1b[2J 1"), raw("ERROR b")]
     monkeypatch.setattr(logs.time, "time", lambda: NOW)
     monkeypatch.setattr(logs.step, "__defaults__", (Journal(*lines),))
+    monkeypatch.setattr(logs.orders_run, "__defaults__", (lambda _: iter_lines(started(7, NOW)),))
     args = ["--out", str(out), "--config", str(tmp_path / "none")]
     assert logs.main([*args, "--show", "0" * 12]) == 1  # nothing counted yet
     assert logs.main(args) == 0
     modes = {p.name: stat.S_IMODE(p.stat().st_mode) for p in tmp_path.iterdir()}
-    assert modes == {"errors.json": 0o640, "state.json": 0o600, "key": 0o600}
+    assert modes == {"errors.json": 0o640, "state.json": 0o600, "key": 0o600, "orders.json": 0o640}
+    assert json.loads((tmp_path / "orders.json").read_text())["numbers"] == [7]
 
     at = datetime.fromtimestamp(NOW, UTC)
     found = inventory.errors(out, at)
@@ -419,3 +421,59 @@ def test_filtered_goes_with_show() -> None:
 
 def test_the_example_is_valid() -> None:
     assert set(tomllib.loads(EXAMPLE.read_text())) == {"every", "service"}
+
+
+def iter_lines(*lines: bytes) -> Iterator[bytes]:
+    yield from lines
+
+
+def started(number: object, at: int) -> bytes:
+    return raw("Started it.", at, unit="init.scope", UNIT=f"mvd-order-{number}.service")
+
+
+def test_the_orders_that_ran_are_numbers_only() -> None:
+    first = raw("anything", NOW - 9000)
+    journals = [
+        Journal(first),
+        Journal(
+            started(1797944400000, NOW - 500),
+            started(1797944400001, NOW - 400),
+            started(1797944400001, NOW - 400),
+            started("x", NOW - 300),
+            raw("Started another.", unit="init.scope", UNIT="web.service"),
+            b"no json",
+        ),
+    ]
+    asked: list[list[str]] = []
+
+    def read(start: list[str]) -> Iterator[bytes]:
+        asked.append(start)
+        return journals.pop(0)(start)
+
+    # The journal goes back less than two days: it says nothing about before.
+    assert logs.orders_run(NOW, read) == {
+        "version": 1,
+        "since": NOW - 9000,
+        "until": NOW,
+        "numbers": [1797944400000, 1797944400001],
+    }
+    assert asked[0][1:] == ["_PID=1"]
+    # Only what systemd itself wrote: any program can write such a line, but not as process 1.
+    assert asked[1] == [f"--since=@{NOW - 9000}", "_PID=1", "JOB_TYPE=start"]
+
+
+def test_very_many_orders_shorten_the_time_they_say_something_about(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(logs, "MAX_ORDERS", 2)
+    journals = [
+        Journal(raw("anything", NOW - 9000)),
+        Journal(*(started(n, NOW - 100 + n) for n in (1, 2, 3))),
+    ]
+    found = logs.orders_run(NOW, lambda start: journals.pop(0)(start))
+    assert (found["since"], found["numbers"]) == (NOW - 97, [2, 3])
+
+
+def test_a_journal_that_cannot_be_read_is_no_empty_list() -> None:
+    with pytest.raises(logs.JournalError):
+        logs.orders_run(NOW, Journal())

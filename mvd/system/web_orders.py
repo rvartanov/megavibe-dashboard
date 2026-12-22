@@ -7,6 +7,7 @@ A role: ``GET /machines/{name}/access`` (what the machine allows), ``POST /machi
 ``POST /stop-all``; starting again (``DELETE /stop-all``) is a person's decision.
 
 The agent, with its own token and for its own machine: ``POST /agent/access``,
+``POST /agent/journal`` (once a day),
 ``POST /agent/orders/claim`` (waits up to 25 seconds), ``POST /agent/orders/{number}/taken`` and
 ``POST /agent/orders/{number}/result``.
 """
@@ -17,6 +18,7 @@ import asyncio
 import base64
 import binascii
 import time
+from datetime import timedelta
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request, status
@@ -40,6 +42,7 @@ from mvd.system.orders import (
     WAITING,
     Orders,
     Result,
+    iso,
 )
 
 DIGEST = "^[0-9a-f]{64}$"
@@ -49,6 +52,8 @@ MAX_RESULT_BYTES = 400 * 1024
 AGENT_WAIT = 25
 RESULT_WAIT = 50
 LOOK_EVERY = 1.0
+MAX_TOLD = 5  # numbers named in a case
+JOURNAL_AGE = 2 * 3600  # seconds; the machine makes the list every five minutes
 
 
 class Strict(BaseModel):
@@ -102,6 +107,13 @@ class ResultReport(Strict):
     truncated: StrictBool = False
     output_size: StrictInt = Field(default=0, ge=0, le=2**53)
     output_digest: str | None = Field(default=None, pattern=DIGEST)
+
+
+class JournalReport(Strict):
+    since: StrictInt = Field(ge=0, le=2**40)
+    until: StrictInt = Field(ge=0, le=2**40)
+    now: StrictInt = Field(ge=0, le=2**40)  # by the clock of the machine
+    numbers: list[Annotated[StrictInt, Field(ge=1, le=2**53)]] = Field(max_length=5000)
 
 
 def _invalid() -> HTTPException:
@@ -323,6 +335,32 @@ def routes(api: APIRouter, core: Core, errors: Any, orders: Orders | None = None
                 scope=scope(name),
                 detail=f"access runner={found is not None} actions={count}",
             )
+
+    @api.post("/agent/journal")
+    def journal(body: JournalReport, who: CallerDep) -> dict[str, int]:
+        """The orders that ran, by the machine's own journal, compared with the log here."""
+        name = own_machine(who)
+        if not body.since <= body.until <= body.now or body.now - body.until > JOURNAL_AGE:
+            raise _invalid()
+        # In the time of this server, which the log is kept in.
+        now = held.now()
+        since, until = (now - timedelta(seconds=body.now - at) for at in (body.since, body.until))
+        found = perform(
+            core,
+            who,
+            actions.AGENT_REPORT,
+            lambda: held.compare(name, since, until, body.numbers)._asdict(),
+            scope=scope(name),
+            detail=f"journal orders={len(body.numbers)} since={iso(since)}",
+            outcome_detail=lambda n: " ".join(f"{name}={len(n[name])}" for name in n),
+        )
+        counts = {kind: len(numbers) for kind, numbers in found.items()}
+        core.events.publish("system.orders.compared", who.actor, {"machine": name})
+        if any(found.values()):
+            some = sorted(n for numbers in found.values() for n in numbers)[:MAX_TOLD]
+            told = {"machine": name, "numbers": ", ".join(map(str, some)), **counts}
+            core.events.publish("system.orders.differ", who.actor, told)
+        return counts
 
     @api.post("/agent/orders/claim")
     async def claim(

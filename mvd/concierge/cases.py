@@ -393,6 +393,8 @@ CERTIFICATE = "system.certificate"
 INVENTORY = "system.inventory"
 ERRORS = "system.errors"
 ORDER_LOST = "system.order_lost"
+ORDERS_DIFFER = "system.orders_differ"
+ORDERS_NOT_COMPARED = "system.orders_not_compared"
 TOKEN = "core.token"  # noqa: S105 (a case kind, not a secret)
 DATE = "docs.date"
 DROPBOX = "files.dropbox"
@@ -616,7 +618,37 @@ def listen(cases: Cases, subscribe: Any) -> None:
                 data={k: event.data.get(k) for k in ("id", "action", "role")},
             )
 
+    # No clear either: a next comparison that is good says nothing about this one.
+    def orders_differ(event: Event) -> None:
+        machine = event.data.get("machine")
+        if isinstance(machine, str):
+            cases.signal(
+                ORDERS_DIFFER,
+                f"machine:{machine}",
+                key="case.signal.orders_differ",
+                data={k: event.data.get(k) for k in ("unknown", "missing", "unchecked", "numbers")},
+            )
+
+    def orders_not_compared(event: Event) -> None:
+        machine = event.data.get("machine")
+        if isinstance(machine, str):
+            cases.signal(
+                ORDERS_NOT_COMPARED,
+                f"machine:{machine}",
+                key="case.signal.orders_not_compared",
+            )
+
+    def orders_compared(event: Event) -> None:
+        machine = event.data.get("machine")
+        if isinstance(machine, str):
+            cases.clear(
+                ORDERS_NOT_COMPARED, f"machine:{machine}", key="case.signal.orders_compared"
+            )
+
     subscribe("system.order.lost", order_lost)
+    subscribe("system.orders.differ", orders_differ)
+    subscribe("system.orders.not_compared", orders_not_compared)
+    subscribe("system.orders.compared", orders_compared)
     subscribe("system.errors.new", errors_new)
     subscribe("system.errors.settled", errors_settled)
     subscribe("system.inventory.new", inventory_new)
