@@ -112,6 +112,11 @@ MVD; zijn OAuth-toestemming in de hub gaat niet mee.
   ruimte `view`, `advise` of `manage`, afgeleid van de MVD-rechten van de beller.
 - **Berichten** hebben geen `sender_layer` of `sender_role`; ze hebben de `role` van MVD.
 - **Inbox** heeft geen `seen`: MVD houdt een leesmarkering per gesprek bij.
+- **Aandacht** toont alleen vermeldingen, privéberichten en taken: `counts.decide`,
+  `counts.waiting` en `later` zijn er wel, maar altijd leeg. Ongelezen berichten ouder dan 14
+  dagen, die de hub wegliet, staan er ook in. De `up_to` van een vermelding is in de hub het
+  nieuwste ongelezen bericht van anderen in dat gesprek, niet de vermelding zelf; MVD
+  antwoordt hetzelfde.
 - **Wachten** (`GET /v0/wait`, `hub_wait`) neemt `after` van de hub (standaard: het nieuwste
   bericht van nu), `scope` (`direct`, de standaard: privégesprekken, vermeldingen en taken
   voor de aanroeper; `all`: alles in de gesprekken die hij mag lezen) en `timeout` (1 tot 55
