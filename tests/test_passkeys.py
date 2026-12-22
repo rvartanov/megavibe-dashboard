@@ -136,9 +136,13 @@ def sign_in_token(client: TestClient, token: str, origin: str | None = MVD) -> A
 
 
 def signed_in(core: Core, name: str = "person-a") -> tuple[TestClient, Principal]:
-    who, token = person(core, name)
+    """A browser signed in with a one-time link: it may manage sign-in methods (a token
+    session only sets up the first one)."""
+    who, _ = person(core, name)
     client = browser(core)
-    assert sign_in_token(client, token).status_code == 200
+    link = {"secret": core.sessions.new_link(who.id)}
+    answer = client.post("/api/core/session/link", json=link, headers={"Origin": MVD})
+    assert answer.status_code == 200
     return client, who
 
 
@@ -776,8 +780,8 @@ def test_an_old_session_cannot_manage_passkeys_until_it_signs_in_again(core: Cor
     ):
         assert response.status_code == 403
         assert "sign in again" in response.json()["detail"]
-    token = core.identities.issue_token(who.id, "again")[1]
-    assert sign_in_token(client, token).status_code == 200
+    link = {"secret": core.sessions.new_link(who.id)}
+    assert client.post("/api/core/session/link", json=link, headers=headers).status_code == 200
     assert client.get(NEEDS_FRESH).status_code == 200
 
 

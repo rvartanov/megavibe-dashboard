@@ -17,7 +17,8 @@ People sign in to MVD in one of these ways (ADR 0001, ADR 0010):
   person's confirmed mail address. The page gives the same answer whether or not the name
   exists. The link always uses a configured address (`mvd serve --origin`); without one no
   link is sent.
-- **A pasted token.** For a quick test; it is not a strong sign-in.
+- **A pasted token.** For the first sign-in or a quick test; it is not a strong sign-in. It can
+  set up the first passkey or password, and does not manage sign-in methods after that.
 - **A one-time link.** `mvd link --data DIR --origin https://<address> <name>` on the server
   prints a link that works once within 15 minutes. It is the way back in when nothing else
   works; afterwards add a passkey or set up a password.
@@ -61,6 +62,9 @@ quiet hours apply, the mail goes at once). A refused change sends nothing.
 - An authenticator code works once. A mail code works once, for 10 minutes and 5 tries.
 - At most 3 mails an hour per person (codes and links together).
 - Adding or removing a passkey needs a full browser sign-in from the last 15 minutes.
+- Once a person has a passkey or password, managing any sign-in method (also the mail
+  address) needs a sign-in with one of those or with a one-time link. Without them, use the
+  link by mail or `mvd link`.
 - Changing or removing the password, the authenticator or the mail address needs a sign-in
   from the last 15 minutes, is audited (never with a secret or code), ends the person's other
   password sessions and sends a security notice to the mail address (and to the old address

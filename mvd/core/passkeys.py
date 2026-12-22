@@ -452,6 +452,8 @@ class Passkeys:
         now = utc_now()
         try:
             with self._store.transaction() as conn:
+                if not self._working.has_any(conn, who.id):
+                    self._working.drop_pending(conn, who.id)
                 conn.execute(
                     "INSERT INTO passkey (id, principal, credential_id, public_key, sign_count,"
                     " user_handle, rp_id, name, token, created_at)"
@@ -549,13 +551,14 @@ class Passkeys:
     def list_own(self, who: Principal) -> list[dict[str, Any]]:
         """The person's passkeys; ``last_method`` marks one that may not be removed now."""
         _person(who)
+        mail = self._working.mail()
         with self._store.reading() as conn:
             rows = conn.execute(
                 "SELECT id, name, rp_id, created_at, last_used_at FROM passkey"
                 " WHERE principal = ? ORDER BY created_at",
                 (who.id,),
             ).fetchall()
-            last = {str(r[0]) for r in rows if self._is_last(conn, who.id, str(r[0]))}
+            last = {str(r[0]) for r in rows if self._is_last(conn, who.id, str(r[0]), mail)}
         keys = ("id", "name", "rp_id", "created_at", "last_used_at")
         return [dict(zip(keys, r, strict=True)) | {"last_method": r[0] in last} for r in rows]
 
@@ -566,6 +569,7 @@ class Passkeys:
         remains (:mod:`mvd.core.last_method`). Returns the passkey's name.
         """
         _person(who)
+        mail = self._working.mail()
         with self._store.transaction() as conn:
             row = conn.execute(
                 "SELECT token, name FROM passkey WHERE id = ? AND principal = ?",
@@ -573,7 +577,7 @@ class Passkeys:
             ).fetchone()
             if row is None:
                 raise PasskeyNotFound("no such passkey")
-            if self._is_last(conn, who.id, pk_id):
+            if self._is_last(conn, who.id, pk_id, mail):
                 raise PasskeyLast
             conn.execute(
                 "UPDATE token SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL",
@@ -592,11 +596,10 @@ class Passkeys:
 
     # -- helpers ----------------------------------------------------------
 
-    def _is_last(self, conn: sqlite3.Connection, principal_id: str, pk_id: str) -> bool:
+    def _is_last(self, conn: sqlite3.Connection, principal_id: str, pk_id: str, mail: bool) -> bool:
         # A passkey that does not work takes no way in with it, so it may always go.
-        return self._working.passkeys(conn, principal_id) == {pk_id} and not self._working.password(
-            conn, principal_id
-        )
+        only = self._working.passkeys(conn, principal_id) == {pk_id}
+        return only and not self._working.password(conn, principal_id, mail)
 
     def _count(self, principal_id: str) -> int:
         with self._store.reading() as conn:
