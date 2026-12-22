@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import sqlite3
@@ -26,6 +27,7 @@ from mvd.app import build_core, create_app
 from mvd.core import passkeys as passkeys_module
 from mvd.core import web as web_module
 from mvd.core.context import Core
+from mvd.core.credentials import totp_code
 from mvd.core.identity import Kind, Principal, Restriction
 from mvd.core.passkeys import OriginError, Origins
 from mvd.core.sessions import SessionError, iso
@@ -506,6 +508,7 @@ def test_removing_a_passkey_ends_its_sessions_and_revokes_its_token(core: Core) 
     client, who = signed_in(core)
     device = Device()
     added = add_passkey(client, device)
+    spare = add_passkey(client, Device(tag=1), "Laptop")  # the last one would stay
     session = browser(core)
     assert passkey_sign_in(session, device).status_code == 200
     token = next(t for t in core.identities.tokens(who.id) if t["label"] == "passkey: Phone")
@@ -517,7 +520,7 @@ def test_removing_a_passkey_ends_its_sessions_and_revokes_its_token(core: Core) 
     assert client.get("/api/core/me").status_code == 200  # the token session lives on
     token = next(t for t in core.identities.tokens(who.id) if t["label"] == "passkey: Phone")
     assert token["revoked_at"] is not None
-    assert client.get("/api/core/passkeys").json() == []
+    assert [p["id"] for p in client.get("/api/core/passkeys").json()] == [spare["id"]]
     assert passkey_sign_in(browser(core), device).status_code == 401
     assert ("core.passkey.remove", "ok") in [(e.action, e.outcome) for e in core.audit.entries()]
 
@@ -1114,3 +1117,56 @@ def test_a_public_origin_must_be_configured_and_not_the_only_one() -> None:
     assert origins.public_host("connect.mvd.example.test")
     assert not origins.public_host("mvd.example.test")
     assert not origins.public_host(None)
+
+
+# -- several passkeys and the last way to sign in (issue 5) -------------------------
+
+
+def test_each_of_several_passkeys_is_added_and_removed_on_its_own(core: Core) -> None:
+    client, _ = signed_in(core)
+    devices = [Device(tag=n) for n in range(3)]
+    added = [add_passkey(client, d, f"Device {n}") for n, d in enumerate(devices)]
+    assert len({a["id"] for a in added}) == 3
+    gone = client.delete(f"/api/core/passkeys/{added[1]['id']}", headers={"Origin": MVD})
+    assert gone.status_code == 200
+    left = [p["id"] for p in client.get("/api/core/passkeys").json()]
+    assert left == [added[0]["id"], added[2]["id"]]
+    # The others still sign in; the removed one does not.
+    assert passkey_sign_in(browser(core), devices[0]).status_code == 200
+    assert passkey_sign_in(browser(core), devices[2]).status_code == 200
+    assert passkey_sign_in(browser(core), devices[1]).status_code == 401
+
+
+def test_the_last_passkey_stays_without_a_password(core: Core) -> None:
+    client, _ = signed_in(core)
+    device = Device()
+    added = add_passkey(client, device)
+    refused = client.delete(f"/api/core/passkeys/{added['id']}", headers={"Origin": MVD})
+    assert refused.status_code == 409
+    assert "last way to sign in" in refused.json()["detail"]
+    assert len(client.get("/api/core/passkeys").json()) == 1
+    assert passkey_sign_in(browser(core), device).status_code == 200
+    denied = [e for e in core.audit.entries() if e.action == "core.passkey.remove"]
+    assert [(e.outcome, "last-method" in e.target) for e in denied] == [("denied", True)]
+
+
+def test_the_last_passkey_may_go_while_a_password_remains(core: Core) -> None:
+    client, who = signed_in(core)
+    added = add_passkey(client, Device())
+    secret, _ = core.credentials.totp_begin(who)
+    raw = base64.b32decode(secret + "=" * (-len(secret) % 8))
+    core.credentials.totp_confirm(who, totp_code(raw, int(time.time()) // 30))
+    core.credentials.set_password(who, "a long enough password")
+    removed = client.delete(f"/api/core/passkeys/{added['id']}", headers={"Origin": MVD})
+    assert removed.status_code == 200
+    assert client.get("/api/core/passkeys").json() == []
+
+
+def test_removing_the_last_passkey_still_needs_a_fresh_session(core: Core) -> None:
+    client, who = signed_in(core)
+    added = add_passkey(client, Device())
+    narrow = browser(core)
+    assert sign_in_token(narrow, restricted_token(core, who)).status_code == 200
+    response = narrow.delete(f"{NEEDS_FRESH}/{added['id']}", headers={"Origin": MVD})
+    assert response.status_code == 403  # the session rule comes first, as before
+    assert all(e.action != "core.passkey.remove" for e in core.audit.entries())

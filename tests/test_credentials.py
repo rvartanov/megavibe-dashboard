@@ -65,6 +65,27 @@ def ready(core: Core, name: str = "person-a") -> tuple[Principal, Phone]:
     return who, phone
 
 
+def give_passkey(core: Core, who: Principal, tag: str = "a") -> None:
+    """A stored passkey row (the WebAuthn checks are tested in test_passkeys.py)."""
+    token_id, _ = core.identities.issue_token(who.id, "passkey: test", 1)
+    with core.store.transaction() as conn:
+        conn.execute(
+            "INSERT INTO passkey (id, principal, credential_id, public_key, user_handle, rp_id,"
+            " name, token, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                f"pk_{tag}",
+                who.id,
+                f"cred-{tag}",
+                b"key",
+                who.id.encode(),
+                "mvd.example.test",
+                "Test",
+                token_id,
+                "2026-01-01T00:00:00Z",
+            ),
+        )
+
+
 def test_a_password_needs_an_authenticator_first(core: Core) -> None:
     who = core.identities.add("person-a", Kind.PERSON)
     with pytest.raises(CredentialError):
@@ -147,6 +168,7 @@ def test_the_last_second_step_stays_while_a_password_is_set(core: Core) -> None:
     who, _ = ready(core)
     with pytest.raises(CredentialError):
         core.credentials.totp_remove(who)
+    give_passkey(core, who)  # else the password is the last way to sign in
     core.credentials.remove_password(who)
     core.credentials.totp_remove(who)
     assert core.credentials.status(who) == type(core.credentials.status(who))(False, False, False)
@@ -205,6 +227,7 @@ def test_the_account_api_manages_password_and_authenticator(core: Core) -> None:
     assert signed_in.status_code == 200
     assert client.get("/api/core/account/sign-in").json() == {
         "password": False,
+        "password_last": False,
         "totp": False,
         "totp_setup": False,
         "email": None,
@@ -235,3 +258,27 @@ def test_non_ascii_digits_are_a_wrong_code(core: Core) -> None:
     ticket, _, _ = core.credentials.check_password("person-a", PASSWORD)
     with pytest.raises(SignInFailed):
         core.credentials.second_step(ticket, "\uff11\uff12\uff13\uff14\uff15\uff16")
+
+
+def test_the_password_stays_while_it_is_the_last_way_to_sign_in(core: Core) -> None:
+    who, _ = ready(core)
+    with pytest.raises(CredentialError, match="last way to sign in"):
+        core.credentials.remove_password(who)
+    assert core.credentials.status(who).password
+    give_passkey(core, who)
+    core.credentials.remove_password(who)
+    assert not core.credentials.status(who).password
+    with pytest.raises(CredentialError, match="no password is set"):
+        core.credentials.remove_password(who)
+
+
+def test_the_web_refuses_to_remove_the_last_way_to_sign_in(core: Core) -> None:
+    who, _ = ready(core)
+    client = browser(core)
+    link = core.sessions.new_link(who.id)
+    assert client.post("/api/core/session/link", json={"secret": link}, headers=ORIGIN).is_success
+    refused = client.delete("/api/core/account/password", headers=ORIGIN)
+    assert refused.status_code == 409
+    assert client.get("/api/core/account/sign-in").json()["password"] is True
+    tried = [e.outcome for e in core.audit.entries() if e.action == "core.password.remove"]
+    assert tried == ["denied"]
