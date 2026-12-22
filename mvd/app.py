@@ -54,6 +54,7 @@ from mvd.core.context import Core
 from mvd.core.domain import Domain, Health, Status
 from mvd.core.events import EventBus
 from mvd.core.identity import Identities
+from mvd.core.last_method import WorkingMethods
 from mvd.core.mcp import PATH as MCP_PATH
 from mvd.core.mcp import URL_PATH as MCP_URL_PATH
 from mvd.core.mcp import McpServer
@@ -179,6 +180,7 @@ def build_core(
     web_sessions = Sessions(store, identities)
     provider = OIDC(store, identities, web_sessions, perms)
     roles = Roles(store, identities, perms)
+    working = WorkingMethods(allowed.rp_ids(), mail_sender is not None)
     core = Core(
         store=store,
         actions=actions,
@@ -187,12 +189,13 @@ def build_core(
         audit=AuditChain(store),
         events=EventBus(),
         sessions=web_sessions,
-        passkeys=Passkeys(store, identities, web_sessions),
+        passkeys=Passkeys(store, identities, web_sessions, working),
         credentials=credentials.Credentials(
             store,
             identities,
             web_sessions,
             provider.keys.derived,
+            working,
             sender=mail_sender,
             mail_source=mail_source,
         ),

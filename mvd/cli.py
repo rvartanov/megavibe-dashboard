@@ -772,8 +772,11 @@ def _init(args: argparse.Namespace, lang: str) -> int:
     """Create the first administrator and print its token once; with ``--top-up``, give
     the existing first administrator the risky actions added since."""
     from mvd.app import build_core
-    from mvd.core.identity import Kind
+    from mvd.core.identity import NAME, Kind
 
+    if not NAME.fullmatch(args.admin):
+        print(i18n.translate("cli.init.bad_name", lang, name=repr(args.admin)), file=sys.stderr)
+        return EXIT_PROBLEMS
     core = build_core(args.data)
     try:
         if args.top_up:

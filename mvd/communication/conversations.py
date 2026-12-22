@@ -169,6 +169,10 @@ class ConversationError(ValueError):
     """A request about a conversation that cannot be done as asked."""
 
 
+class NotAssignee(ConversationError):
+    """Only the member a task is given to moves it; the hub's ``/v0`` answers this 403."""
+
+
 class NotFound(LookupError):
     """No such conversation or message, or not one the caller is a member of (one answer)."""
 
@@ -279,6 +283,16 @@ def _gist(text: str) -> str:
 def snippet(text: str) -> str:
     text = " ".join(text.split())
     return text if len(text) <= SNIPPET else text[: SNIPPET - 1] + "…"
+
+
+_URL = re.compile(r"https?://[^\s<>()\[\]\"'`]+")
+MAX_LINKS = 5
+
+
+def links(text: str) -> list[str]:
+    """The web addresses in a text, in order, each once and at most :data:`MAX_LINKS`."""
+    found = (url.rstrip(".,;:!?") for url in _URL.findall(text))
+    return list(dict.fromkeys(found))[:MAX_LINKS]
 
 
 @dataclass(frozen=True)
@@ -597,15 +611,18 @@ class Conversations:
     def attention(self, who: Principal, conversations: Sequence[Conversation]) -> dict[str, Any]:
         """What waits for ``who``: conversations with unread messages for them (mentions and
         private conversations) and open tasks given to them, newest first; other unread
-        messages only as counts (``hub_attention``). Snippets are others' text: data."""
+        messages only as counts (``hub_attention``). Snippets and links are others' text:
+        data. Each item names the ``actions`` that work on it, as in the hub. The hub's kinds
+        ``decide`` and ``waiting`` and its ``later`` list are always empty here."""
         items: list[dict[str, Any]] = []
         unread: list[dict[str, Any]] = []
-        for conversation, messages, upto in self.unread(who, conversations):
+        for conversation, found, _ in self.unread(who, conversations):
+            # A task for me is an item of its own below, so it is not unread here as well.
+            messages = [m for m in found if m.assignee != who.id]
             if not messages:
                 continue
-            direct = [
-                m for m in messages if self.is_direct(who, m, conversation) and m.assignee != who.id
-            ]
+            upto = messages[-1].seq
+            direct = [m for m in messages if self.is_direct(who, m, conversation)]
             if direct:
                 last = direct[-1]
                 items.append(
@@ -620,8 +637,10 @@ class Conversations:
                         "from_name": last.author_name,
                         "at": last.created_at,
                         "count": len(direct),
+                        "links": links(last.text),
                         "conversation": conversation.id,
                         "up_to": upto,
+                        "actions": ["open", "read"],
                     }
                 )
             else:
@@ -657,15 +676,18 @@ class Conversations:
                     "at": task.created_at,
                     "conversation": task_in.id,
                     "status": task.status,
+                    "links": links(task.text),
+                    "actions": ["accept", "refuse"],
                 }
             )
-        order = {"mention": 0, "task": 1}
+        order = {"decide": 0, "mention": 1, "task": 2, "waiting": 3}
         items.sort(key=lambda i: str(i["at"]), reverse=True)
         items.sort(key=lambda i: order[str(i["kind"])])
         return {
             "total": len(items),
             "counts": {k: sum(1 for i in items if i["kind"] == k) for k in order},
             "items": items,
+            "later": [],
             "unread": unread,
             "unread_total": sum(int(u["count"]) for u in unread),
         }
@@ -922,7 +944,7 @@ class Conversations:
         if task.kind != "task" or task.assignee is None:
             raise ConversationError("this message is not a task")
         if task.assignee != who.id:
-            raise ConversationError("only the assignee sets the status")
+            raise NotAssignee("only the assignee sets the status")
         if status not in ("accepted", "done", "refused"):
             raise ConversationError("status is accepted, done or refused")
         if status not in NEXT_STATUS.get(str(task.status), ()):

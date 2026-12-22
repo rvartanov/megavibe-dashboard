@@ -413,7 +413,20 @@ def test_start_and_tasks(core: Core, client: TestClient, admin: Principal) -> No
     refused = call(
         client, "POST", f"/messages/{task['id']}/status", BOT_TOKEN, json={"status": "done"}
     )
-    assert refused.status_code == 400  # only the assignee moves a task
+    # Only the assignee moves a task: the hub's code for "not yours to do".
+    assert (refused.status_code, refused.json()["error"]) == (403, "forbidden")
+    by_item = call(
+        client,
+        "POST",
+        "/attention/act",
+        BOT_TOKEN,
+        json={"item": f"task:{task['id']}", "action": "done"},
+    )
+    assert (by_item.status_code, by_item.json()["error"]) == (403, "forbidden")
+    unknown = call(
+        client, "POST", f"/messages/{task['id']}/status", EVE_TOKEN, json={"status": "bogus"}
+    )
+    assert (unknown.status_code, unknown.json()["error"]) == (400, "invalid")
     done = call(
         client, "POST", f"/messages/{task['id']}/status", EVE_TOKEN, json={"status": "done"}
     )
@@ -732,3 +745,54 @@ def test_attention_act_marks_read_and_moves_tasks(
     assert call(client, "GET", "/attention", BOT_TOKEN).json()["items"] == []
     assert act(f"task:{task.id}", "later").status_code == 400
     assert act("proposal:x", "accept").status_code == 400
+
+
+def test_attention_has_the_hubs_fields(core: Core, client: TestClient, admin: Principal) -> None:
+    grant(core, admin, "ops-bot", MEMBER)
+    core.permissions.grant(principal(core, "alex-example"), by=admin, pattern=TASK_ASSIGN)
+    planning = "cv_00000000000000c1"
+    alex_posts(
+        core,
+        admin,
+        planning,
+        "@ops-bot see https://example.test/a, https://example.test/a and (https://example.test/b).",
+    )
+    news = alex_posts(core, admin, planning, "just news for everyone")
+    task = alex_posts(
+        core,
+        admin,
+        planning,
+        "check https://example.test/task",
+        kind="task",
+        assignee="ops-bot",
+    )
+    found = call(client, "GET", "/attention", BOT_TOKEN).json()
+    assert found["counts"] == {"decide": 0, "mention": 1, "task": 1, "waiting": 0}
+    assert found["later"] == []
+    mention, todo = found["items"]
+    assert mention["actions"] == ["open", "read"]
+    assert mention["links"] == ["https://example.test/a", "https://example.test/b"]
+    # Where the hub put it: the newest unread message of others, a task for me left out.
+    assert mention["up_to"] == news.seq
+    assert todo["ref"] == task.id
+    assert todo["actions"] == ["accept", "refuse"]
+    assert todo["links"] == ["https://example.test/task"]
+    # Every action a listed item names works, except opening, which is the reader's own.
+    for item, action in ((mention, "read"), (todo, "accept")):
+        done = call(
+            client, "POST", "/attention/act", BOT_TOKEN, json={"item": item["id"], "action": action}
+        )
+        assert done.status_code == 200
+    assert call(client, "GET", "/attention", BOT_TOKEN).json()["total"] == 0
+
+
+def test_a_task_for_me_is_not_counted_as_unread_too(
+    core: Core, client: TestClient, admin: Principal
+) -> None:
+    grant(core, admin, "ops-bot", MEMBER)
+    core.permissions.grant(principal(core, "alex-example"), by=admin, pattern=TASK_ASSIGN)
+    call(client, "POST", f"/conversations/{CIRCLE}/read", BOT_TOKEN, json={})
+    alex_posts(core, admin, "cv_00000000000000c1", "do it", kind="task", assignee="ops-bot")
+    found = call(client, "GET", "/attention", BOT_TOKEN).json()
+    assert [i["kind"] for i in found["items"]] == ["task"]
+    assert (found["unread"], found["unread_total"]) == ([], 0)
