@@ -489,6 +489,7 @@
   "communication.rule.days": "How long",
   "communication.rule.days_n": "{count} days",
   "communication.rule.end": "End",
+  "communication.rule.failed": "Your standing permissions could not be loaded. Load the page again.",
   "communication.rule.given": "Approved. Next time this is approved at once; you can stop it under Approvals.",
   "communication.rule.hint": "Only in this conversation and with exactly the text above; with any other text you are asked. Do this only when the text itself says all that happens. The Reception shows every use, and you can always pause or end it.",
   "communication.rule.in": "Only in {title}",

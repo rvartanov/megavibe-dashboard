@@ -489,6 +489,7 @@
   "communication.rule.days": "Hoe lang",
   "communication.rule.days_n": "{count} dagen",
   "communication.rule.end": "Beëindigen",
+  "communication.rule.failed": "Je vaste toestemmingen konden niet worden geladen. Laad de pagina opnieuw.",
   "communication.rule.given": "Toegestaan. Voortaan gaat dit vanzelf; stoppen kan bij Goedkeuringen.",
   "communication.rule.hint": "Alleen in dit gesprek en met precies de tekst hierboven; bij elke andere tekst krijg je de vraag. Doe dit alleen als de tekst zelf alles zegt wat er gebeurt. De Receptie toont elk gebruik, en je kunt het altijd pauzeren of beëindigen.",
   "communication.rule.in": "Alleen in {title}",

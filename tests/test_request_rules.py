@@ -3,6 +3,9 @@ the limit, pausing and ending, and handing back. Synthetic principals and texts 
 
 from __future__ import annotations
 
+import contextlib
+import dataclasses
+import functools
 import sqlite3
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -12,12 +15,14 @@ from fastapi.testclient import TestClient
 from test_requests import API, MVD, ORIGIN, Estate, _browser, core, estate
 
 from mvd.app import create_app
-from mvd.communication import conversations
+from mvd.communication import Service, conversations
 from mvd.communication.conversations import READ
 from mvd.communication.requests import DECIDE
 from mvd.core.context import Core
 from mvd.core.identity import Kind, Restriction
 from mvd.core.permissions import Mode
+from mvd.core.push import PushError
+from mvd.core.web import perform as web_perform
 
 __all__ = ["core", "estate"]
 
@@ -424,10 +429,36 @@ def test_a_use_cannot_be_buried(core: Core, estate: Estate) -> None:
     for _ in range(12):
         assert approved(estate)
     # A busy rule is told once an hour, so it leaves the other its message.
-    assert _pings(core) == before + 1
+    told = _pings(core)
+    assert before < told <= before + 2  # two when the clock strikes during this test
     assert approved(estate, **other)
-    assert _pings(core) == before + 2
+    assert _pings(core) == told + 1
     assert sorted(_unseen(estate)) == [("on_name", 1), ("publish", 12)]
+
+
+def test_a_handed_back_use_stays_in_view(core: Core, estate: Estate) -> None:
+    """The work may be done already. The one who hands back cannot keep the message quiet."""
+    give(estate)
+    rid = ask(estate)["id"]
+    for n in range(12):  # the worker's own hourly limit is gone
+        with contextlib.suppress(PushError):
+            core.push.send(estate.worker, estate.person, f"m{n}", "text", "#/")
+    before = _pings(core)
+    estate.call(estate.worker, "request_return", request=rid, reason="This also costs money.")
+    assert _pings(core) == before + 1
+    assert _unseen(estate) == [("publish", 1)]
+
+
+def test_a_use_is_told_in_every_clock_hour(core: Core, estate: Estate) -> None:
+    """Uses just under an hour apart are told too."""
+    give(estate)
+    requests = Service(core, functools.partial(web_perform, core)).requests
+    use = requests.get(str(ask(estate)["id"]))
+    top = datetime.fromisoformat(use.created_at).replace(minute=0, second=0, microsecond=0)
+    for after, told in ((60, False), (59, True)):
+        moment = top + timedelta(minutes=after, seconds=59)
+        later = dataclasses.replace(use, id="rq_later", created_at=moment.isoformat())
+        assert requests.recent(later) is told
 
 
 def test_seen_is_said_by_the_person_only(core: Core, estate: Estate) -> None:

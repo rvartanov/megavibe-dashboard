@@ -280,12 +280,13 @@ class Requests:
     def unseen(self, person: str) -> list[tuple[Request, int]]:
         """What each rule of ``person`` approved that they have not seen yet: its last request
         and how many. Read from the requests themselves and grouped by rule, so no asker can
-        hide a use or bury it under others."""
+        hide a use or bury it under others. A request that was handed back stays too: the work
+        may be done already."""
         now = _iso(datetime.now(UTC))
         with self._store.reading() as conn:
             uses = conn.execute(
                 "SELECT rule, COUNT(*), MAX(created_at) FROM comm_request WHERE person = ?"
-                " AND rule IS NOT NULL AND returned_at IS NULL AND created_at > COALESCE("
+                " AND rule IS NOT NULL AND created_at > COALESCE("
                 "(SELECT upto FROM comm_request_rule_seen WHERE person = ?), '')"
                 " GROUP BY rule ORDER BY MAX(created_at) DESC",
                 (person, person),
@@ -304,13 +305,18 @@ class Requests:
             ]
 
     def recent(self, request: Request) -> bool:
-        """Whether the rule of ``request`` was also used in the hour before it."""
+        """Whether the rule of ``request`` was used before in the same clock hour. (Not "the hour
+        before": uses 59 minutes apart would then stay silent for ever.)"""
         moment = datetime.fromisoformat(request.created_at)
         with self._store.reading() as conn:
             return (
                 conn.execute(
-                    "SELECT 1 FROM comm_request WHERE rule = ? AND id <> ? AND created_at > ?",
-                    (request.rule, request.id, _iso(moment - timedelta(hours=1))),
+                    "SELECT 1 FROM comm_request WHERE rule = ? AND id <> ? AND created_at >= ?",
+                    (
+                        request.rule,
+                        request.id,
+                        _iso(moment.replace(minute=0, second=0, microsecond=0)),
+                    ),
                 ).fetchone()
                 is not None
             )

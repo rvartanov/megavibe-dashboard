@@ -80,7 +80,7 @@ person agreed. Two things look alike but do not fit:
 15. The Approvals page lists the person's rules with the whole text, how often each was used, and
     Pause and End. The Reception shows what was approved without asking, one line per rule, until
     the person says "Seen" in a strong sign-in; it is read from the requests, so no asker can hide
-    or bury a use. A push message tells the first use of a rule in an hour. The audit log names
+    or bury a use. A push message tells the first use of a rule in each clock hour. The audit log names
     the rule at every request it approved.
 
 ## Not chosen

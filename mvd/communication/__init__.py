@@ -382,12 +382,13 @@ class Service:
             return
         by_rule = request.by_rule
         if by_rule and self.requests.recent(request):
-            return  # told within the hour; the Reception shows every use until it is seen
+            return  # told this hour; the Reception shows every use until it is seen
         try:
-            # The sender's own hourly limit counts. A yes by the person's rule is told in their
-            # own name, so an asker cannot use up its limit first to keep it quiet.
+            # The sender's own hourly limit counts. What a rule of the person approved, also when it
+            # is handed back, is told in their own name, so no agent can use up its limit first to
+            # keep it quiet.
             sent = self._core.push.send(
-                person if by_rule else sender,
+                person if request.rule else sender,
                 person,
                 both("push.message.request_by_rule" if by_rule else "push.message.request"),
                 f"{request.asker_name}: {request.summary}",
@@ -398,7 +399,7 @@ class Service:
         except PushError as exc:  # the request stands; a ping is extra
             log.warning("request ping not queued: %s", type(exc).__name__)
             return
-        if by_rule and sent["outcome"] != "queued":
+        if request.rule and sent["outcome"] != "queued":
             detail = f"request={request.id} rule={request.rule} message {sent['outcome']}"
             self._core.audit.append(sender.actor, DECIDE, detail, "failed")
 

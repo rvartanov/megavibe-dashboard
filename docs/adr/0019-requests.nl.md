@@ -86,7 +86,7 @@ Twee dingen lijken erop maar passen niet:
     gebruikt en Pauzeren en Beëindigen. De Receptie toont wat zonder vragen is toegestaan, één
     regel per toestemming, tot de persoon met een sterke aanmelding "Gezien" zegt; dat komt uit de
     verzoeken zelf, dus geen vrager kan een gebruik verbergen of bedelven. Een pushbericht meldt
-    het eerste gebruik van een toestemming in een uur. Het auditlogboek noemt de regel bij elk
+    het eerste gebruik van een toestemming in elk klokuur. Het auditlogboek noemt de regel bij elk
     verzoek dat die goedkeurde.
 
 ## Niet gekozen

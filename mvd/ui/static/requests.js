@@ -148,7 +148,7 @@ export async function showRequestRules(ctx, box) {
     ({ rules } = await json(`${API}/request-rules`));
   } catch (error) {
     if (error.signin) throw error;
-    box.replaceChildren();
+    box.innerHTML = `<h2>${esc(t("communication.rule.title"))}</h2><p role="status">${esc(t("communication.rule.failed"))}</p>`;
     return;
   }
   const row = (r) => `<li class="ds-card" data-rule="${esc(r.id)}">
@@ -194,7 +194,8 @@ export async function usedRulesBlock(ctx) {
     ({ unseen } = await json(`${API}/request-rules`));
   } catch (error) {
     if (error.signin) throw error;
-    return "";
+    // Say so: an empty place would read as "nothing happened".
+    return `<p role="status">${esc(t("communication.rule.failed"))}</p>`;
   }
   if (!unseen.length) return "";
   // One line per permission, so a busy one does not push another out of view.
