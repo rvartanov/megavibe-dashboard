@@ -123,7 +123,12 @@ def _zones(text: str) -> tuple[str, ...]:
 
 def settings_from(server: ServerSettings) -> Settings | None:
     """DNS settings from the server settings in force (environment, saved), or ``None``
-    when no provider is set up. A login without a key is a settings problem."""
+    when no provider is set up. A login without a key is a settings problem, and so is a
+    value set on the server that does not fit: an invalid ``MVD_DNS_ZONES`` must never fall
+    back to every zone on the account, so nothing is read or changed until it is fixed."""
+    invalid = server.invalid("dns")
+    if invalid:
+        raise StateError("dns_settings_invalid", "not valid: " + ", ".join(invalid))
     login = server.text(LOGIN).strip()
     if not login:
         return None
@@ -161,7 +166,12 @@ def settings_from_env(env: Mapping[str, str] | None = None) -> Settings | None:
         path = str(Path(env["CREDENTIALS_DIRECTORY"]) / CREDENTIAL)
     if not path:
         raise StateError("dns_settings_invalid", "no key file")
-    return Settings(login, Path(path), _zones(env.get("MVD_DNS_ZONES", "")))
+    raw = env.get("MVD_DNS_ZONES", "")
+    zones = _zones(raw)
+    if raw.strip() and not zones:
+        # A zone list that names nothing never widens to every zone on the account.
+        raise StateError("dns_settings_invalid", "MVD_DNS_ZONES names no zone")
+    return Settings(login, Path(path), zones)
 
 
 def _key_from_settings(settings: Settings) -> rsa.RSAPrivateKey:

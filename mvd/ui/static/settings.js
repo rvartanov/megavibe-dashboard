@@ -64,10 +64,18 @@ function peopleNames(s) {
   return (s.default_people || []).map((p) => p.name).join(", ");
 }
 
+// A deploy-time setting, or a list of people set on the server (an older single address):
+// the server sends no value, only whether it is set.
+function statusOnly(s) {
+  return (!s.editable && s.locked === "deploy-time") || (s.kind === "people" && s.source === "environment");
+}
+
 function shownValue(ctx, s) {
   const { t } = ctx;
+  if (statusOnly(s) && !s.invalid && s.kind !== "secret" && s.kind !== "path") {
+    return t(s.present ? "settings.value.on_server" : "settings.value.not_set");
+  }
   if (s.kind === "people") {
-    if (s.source === "environment") return String(s.value ?? "");
     const names = peopleNames(s);
     if (!names) return t("settings.people.nobody");
     return s.source === "saved" ? names : t("settings.people.default", { names });
@@ -125,9 +133,12 @@ function fieldHtml(ctx, s, may, secrets, clears) {
   const source = `<span class="ds-muted">${esc(sourceText(ctx, s))}</span>`;
   // Read only: set on the server, set when installing, or no right to change it.
   if (!s.editable || !may) {
-    const value = s.invalid ? invalidHtml(ctx, s) : `<strong>${esc(shownValue(ctx, s))}</strong>`;
+    const shown = shownValue(ctx, s);
+    const value = s.invalid ? invalidHtml(ctx, s) : `<strong>${esc(shown)}</strong>`;
+    // "Set on the server" once, not as the value and again as where it comes from.
+    const from = !s.invalid && shown === sourceText(ctx, s) ? "" : ` ${source}`;
     return `<div class="mvd-settings__field" data-key="${esc(s.key)}"><p><span class="ds-label">${esc(t(s.label))}</span><br>
-      ${value} ${source}</p>${hint}</div>`;
+      ${value}${from}</p>${hint}</div>`;
   }
   if (s.kind === "secret") {
     if (!secrets) {

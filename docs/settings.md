@@ -22,11 +22,16 @@ notifications are on their own pages (Passkeys, Notifications), never here.
 - Mail has **Send a test mail to me**: it goes to your own confirmed mail address.
 - Notices has **Who gets notices**: a tick per person, with one Save. A person without a
   confirmed mail address is greyed with that reason. Nobody picked: the maintainer (the first
-  administrator). Monitoring sends its notices through Mail, one mail per person.
+  administrator). When nobody picked can be reached any more (left, or no confirmed mail
+  address), the notices go to the maintainer too and the card shows a problem until the list
+  is fixed. An older address set on the server shows only "Set on the server", never the
+  address. Monitoring sends its notices through Mail, one mail per person.
 - DNS has the provider login, the zones and the key (write only, paste the PEM key), and
   **Read the zones now**: it reads every zone afresh and says how many zones and records it
   read, or what went wrong. MVD never changes a record from a page; these settings only feed
-  the read-only DNS overview.
+  the read-only DNS overview. A DNS value set on the server that does not fit (for example a
+  zone list that names no valid zone) is a problem on the card: MVD then reads and changes no
+  DNS at all, so an invalid zone list never widens to every zone on the account.
 - Background work lists each job (monitoring round, watching machines, waking agents, the
   daily exports) with its state, last run, and, when it is late or never ran, the command
   the timer on the server should run.
@@ -56,7 +61,16 @@ A secret set on the page is kept in the vault folder `mvd/` (`mvd/mail-smtp-pass
 shows that folder with "Used by MVD itself": item names only, never read, changed or added
 there ([security.md](domains/security.md)). Without the vault, saving or clearing a secret
 answers "needs the vault, or a credential on the server". Program paths, ports, the vault
-folder and its key are set when installing: the page shows whether they are set, never a path.
+folder and its key are set when installing: the page shows whether they are set, never a path
+or a value.
+
+**Upgrade note.** From this version on the vault folder `mvd/` (and every folder below it) is
+reserved for MVD. A vault that already holds items there from before keeps them, but they can
+no longer be read, changed or listed in a search through the vault pages, the API or the
+compatibility API (refused, as for any reserved item). MVD does not hide this: at start-up it
+writes a warning in the log with the number of such items and their folders (never a name or
+a value), and the Vault card on Settings shows a problem until they are moved. Move them to
+another folder with the vault tools on the server.
 
 ### Where a secret goes
 
@@ -123,7 +137,8 @@ never ran makes it "not set up"; the daily exports are optional.
 ## API
 
 Under `/api/core`: `GET /settings` (each setting with `source`: `default`, `saved` or
-`environment`; a secret or path only with `present`; `editable` and `locked`; `invalid` for a
+`environment`; a secret, a path, a deploy-time setting or an older list of people set on the
+server only with `present`, never its value; `editable` and `locked`; `invalid` for a
 value set on the server that does not fit), `PUT /settings/{key}` with
 `{"value": ...}`, `DELETE /settings/{key}`, `POST /settings/mail/test`, `GET /settings/status`
 (one status line per card; Background work with one item per job). A setting of kind

@@ -184,7 +184,11 @@ def domain(settings: Settings | None = None) -> Domain:
     def setup(core: Core) -> list[TopicStatus]:
         reader = dns.get(core)
         missing = core.settings.missing("dns")
-        if reader.client is None and reader.problem is None:
+        invalid = core.settings.invalid("dns")
+        if invalid:
+            # A value set on the server that does not fit: DNS reads nothing until fixed.
+            dns_line = TopicStatus("dns", "problem", "settings.status.dns.server_invalid", invalid)
+        elif reader.client is None and reader.problem is None:
             dns_line = TopicStatus("dns", "not_set_up", "settings.status.dns.none")
         elif missing:
             dns_line = TopicStatus("dns", "not_set_up", "settings.status.dns.missing", missing)

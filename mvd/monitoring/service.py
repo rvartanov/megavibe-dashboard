@@ -239,6 +239,9 @@ class Service:
         state = self.mail_state()
         if state == "configured" and self.legacy_mail():
             notices = TopicStatus("notices", "works", "settings.status.notices.legacy")
+        elif state == "configured" and self.picked_unreachable():
+            # The notices still go out (to the maintainer), but not to whom was picked.
+            notices = TopicStatus("notices", "problem", "settings.status.notices.fallback")
         elif state == "configured":
             count = str(len(self.recipients()))
             notices = TopicStatus(
@@ -261,17 +264,29 @@ class Service:
 
     def recipients(self) -> list[str]:
         """The addresses the notices go to: the older address set on the server, else the
-        confirmed addresses of the people on Settings > Notices, else the maintainer's."""
+        confirmed addresses of the people on Settings > Notices, else the maintainer's. When
+        none of the people picked can be reached, the maintainer gets them (and the card
+        says so: :meth:`picked_unreachable`)."""
         legacy = self.environ.get(ENV_RECIPIENT, "").strip()
         found = self.core.settings.resolved(RECIPIENTS)
         if not legacy and found.source is Source.ENVIRONMENT:
             legacy = str(found.value or "")
         if legacy:
             return [a.strip() for a in legacy.split(",") if a.strip()]
-        ids = [i for i in found.value or [] if isinstance(i, str)]
-        if not ids:
+        addresses = self._addresses(self._picked())
+        if not addresses:
             maintainer = self.core.permissions.first_administrator()
-            ids = [maintainer] if maintainer else []
+            addresses = self._addresses([maintainer] if maintainer else [])
+        return addresses
+
+    def _picked(self) -> list[str]:
+        """The people picked on Settings > Notices (none when set on the server)."""
+        found = self.core.settings.resolved(RECIPIENTS)
+        if found.source is Source.ENVIRONMENT or not isinstance(found.value, list):
+            return []
+        return [i for i in found.value if isinstance(i, str)]
+
+    def _addresses(self, ids: list[str]) -> list[str]:
         addresses: list[str] = []
         for principal_id in ids:
             who = self.core.identities.get(principal_id)
@@ -282,15 +297,22 @@ class Service:
                 addresses.append(address)
         return addresses
 
+    def picked_unreachable(self) -> bool:
+        """People were picked on Settings > Notices, but none of them can be reached (left,
+        or no confirmed mail address any more): the notices go to the maintainer instead."""
+        if self.environ.get(ENV_RECIPIENT, "").strip():
+            return False
+        picked = self._picked()
+        return bool(picked) and not self._addresses(picked)
+
     def status_link(self) -> str | None:
-        """The link in a notice: the older status address as set, else the Monitoring page
-        at the address of this MVD (Settings > General)."""
-        found = self.core.settings.resolved(ADDRESS)
-        if not found.value:
+        """The link in a notice: the Monitoring page at the address of this MVD (Settings >
+        General). The older ``MVD_MONITORING_STATUS_URL`` goes with monitoring's own older
+        mail settings (:func:`notify.config_from_environment`)."""
+        address = self.core.settings.text(ADDRESS)
+        if not address:
             return None
-        if found.source is Source.ENVIRONMENT and found.legacy:
-            return str(found.value)
-        return str(found.value).rstrip("/") + "/#/monitoring"
+        return address.rstrip("/") + "/#/monitoring"
 
     def mail_configs(self) -> list[notify.MailConfig] | None:
         """One mail setting per recipient, or None when no mail is set up. Raises

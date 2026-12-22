@@ -19,7 +19,7 @@ from mvd.core.tools import Tool
 from mvd.security import web
 from mvd.security.actions import ACTIONS, OVERVIEW_READ, ROLES
 from mvd.security.importer import SCHEMA
-from mvd.security.secrets import VaultSecrets, vault_status
+from mvd.security.secrets import VaultSecrets, secret_names, vault_status, warn_foreign_items
 from mvd.security.service import CREDENTIAL, ENV_DIR, ENV_KEY_FILE, NotConfigured, Service, Settings
 from mvd.security.vault import VaultError
 
@@ -66,9 +66,12 @@ def domain(settings: Settings | None = None) -> Domain:
         return Health(Status.OK)
 
     def setup(core: Core) -> list[TopicStatus]:
-        return [vault_status(settings)]
+        return [vault_status(settings, secret_names(core.settings.declared()))]
 
     def secret_store(core: Core) -> SecretStore:
+        # Wired once at start-up: say so in the log when the reserved folder ``mvd/``
+        # already holds items from before (an upgrade), instead of hiding them silently.
+        warn_foreign_items(settings, secret_names(core.settings.declared()))
         return VaultSecrets(settings)
 
     return Domain(

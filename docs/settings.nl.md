@@ -23,11 +23,17 @@ mailadres en meldingen staan op je eigen pagina's (Passkeys, Meldingen), nooit h
 - Mail heeft **Stuur mij een testmail**: die gaat naar je eigen bevestigde mailadres.
 - Meldingen heeft **Wie krijgt meldingen**: een vinkje per persoon, met één Opslaan. Iemand
   zonder bevestigd mailadres staat grijs met die reden. Niemand gekozen: de beheerder (de
-  eerste beheerder). Bewaking stuurt zijn meldingen via Mail, één mail per persoon.
+  eerste beheerder). Is niemand van wie gekozen is nog bereikbaar (vertrokken, of geen
+  bevestigd mailadres), dan gaan de meldingen ook naar de beheerder en toont de kaart een
+  probleem tot de lijst is hersteld. Een ouder adres op de server toont alleen "Ingesteld op
+  de server", nooit het adres. Bewaking stuurt zijn meldingen via Mail, één mail per persoon.
 - DNS heeft de login bij de provider, de zones en de sleutel (alleen te schrijven, plak de
   PEM-sleutel), en **Lees de zones nu**: dat leest elke zone opnieuw en zegt hoeveel zones en
   records het las, of wat er misging. MVD wijzigt nooit een record vanaf een pagina; deze
-  instellingen voeden alleen het DNS-overzicht dat alleen leest.
+  instellingen voeden alleen het DNS-overzicht dat alleen leest. Een DNS-waarde op de server
+  die niet past (bijvoorbeeld een zonelijst zonder geldige zone) is een probleem op de kaart:
+  MVD leest en wijzigt dan helemaal geen DNS, zodat een ongeldige zonelijst nooit uitgroeit
+  tot elke zone van het account.
 - Achtergrondwerk toont elke taak (bewakingsronde, machines in de gaten houden, agents wekken,
   de dagelijkse exports) met de status, de laatste keer, en, als hij te laat is of nooit
   draaide, het commando dat de timer op de server moet draaien.
@@ -60,7 +66,15 @@ namen, daar nooit te lezen, te wijzigen of aan te vullen ([security.md](domains/
 Zonder de kluis antwoordt het opslaan of wissen van een geheim "heeft de kluis nodig, of een
 credential op de server".
 Programmapaden, poorten, de kluismap en de sleutel ervan worden bij het installeren ingesteld:
-de pagina laat zien of ze er zijn, nooit een pad.
+de pagina laat zien of ze er zijn, nooit een pad of een waarde.
+
+**Bij het bijwerken.** Vanaf deze versie is de kluismap `mvd/` (en elke map daaronder)
+gereserveerd voor MVD. Een kluis die daar al items van eerder heeft, houdt ze, maar ze zijn
+niet meer te lezen, te wijzigen of te vinden via de kluispagina's, de API of de
+compatibiliteits-API (geweigerd, zoals elk gereserveerd item). MVD verbergt dat niet: bij het
+starten schrijft het een waarschuwing in het logboek met het aantal van zulke items en hun
+mappen (nooit een naam of een waarde), en de Kluis-kaart in Instellingen toont een probleem
+tot ze verplaatst zijn. Verplaats ze met de kluishulpmiddelen op de server naar een andere map.
 
 ### Waar een geheim heen gaat
 
@@ -109,7 +123,8 @@ exports zijn optioneel. Welke taken en wanneer ze te laat zijn: zie de tabel in
 ## API
 
 Onder `/api/core`: `GET /settings` (elke instelling met `source`: `default`, `saved` of
-`environment`; een geheim of pad alleen met `present`; `editable` en `locked`; `invalid` voor
+`environment`; een geheim, een pad, een instelling van de installatie of een oudere lijst
+mensen op de server alleen met `present`, nooit de waarde; `editable` en `locked`; `invalid` voor
 een waarde op de server die niet past), `PUT /settings/{key}` met
 `{"value": ...}`, `DELETE /settings/{key}`, `POST /settings/mail/test`, `GET /settings/status`
 (één statusregel per kaart; Achtergrondwerk met één regel per taak). Een instelling van de
