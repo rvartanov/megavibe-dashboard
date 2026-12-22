@@ -190,7 +190,7 @@ def verify_entries(
     return VerifyResult(count, head, tuple(problems))
 
 
-def _read_entries(conn: sqlite3.Connection) -> Iterable[Entry]:
+def read_entries(conn: sqlite3.Connection) -> Iterable[Entry]:
     rows = conn.execute(f"SELECT {', '.join(_FIELDS)} FROM audit_log ORDER BY seq")  # noqa: S608
     for row in rows:
         yield Entry(int(row[0]), *(str(v) for v in row[1:]))
@@ -238,7 +238,7 @@ class AuditChain:
 
     def entries(self) -> list[Entry]:
         with self._store.reading() as conn:
-            return list(_read_entries(conn))
+            return list(read_entries(conn))
 
     def recent(self, limit: int) -> list[Entry]:
         """The newest ``limit`` entries, newest first."""
@@ -251,7 +251,7 @@ class AuditChain:
 
     def verify(self, checkpoints: Sequence[Checkpoint] = ()) -> VerifyResult:
         with self._store.reading() as conn:
-            return verify_entries(_read_entries(conn), checkpoints)
+            return verify_entries(read_entries(conn), checkpoints)
 
 
 def verify_file(path: Path, checkpoints: Sequence[Checkpoint] = ()) -> VerifyResult:
@@ -260,6 +260,6 @@ def verify_file(path: Path, checkpoints: Sequence[Checkpoint] = ()) -> VerifyRes
     try:
         check_not_newer(conn, (SCHEMA,))
         conn.execute("BEGIN")
-        return verify_entries(_read_entries(conn), checkpoints)
+        return verify_entries(read_entries(conn), checkpoints)
     finally:
         conn.close()

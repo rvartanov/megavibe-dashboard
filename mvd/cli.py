@@ -1,7 +1,8 @@
 """The ``mvd`` command.
 
 Subcommands: ``mvd --version``, ``mvd init``, ``mvd serve`` and
-``mvd link``, ``mvd audit verify <path>``, ``mvd monitoring validate|run|status|record|import`` and
+``mvd link``, ``mvd audit verify <path>``, ``mvd backup verify``,
+``mvd monitoring validate|run|status|record|import`` and
 ``mvd system routes|preview|apply|rollback|status|recheck|abandon`` and
 ``mvd security import``, ``mvd hub import``, ``mvd docs export`` and
 ``mvd operator service|role|connect``.
@@ -67,6 +68,8 @@ def build_parser(lang: str) -> argparse.ArgumentParser:
         help=t("cli.help.checkpoint"),
     )
     verify.set_defaults(func=_audit_verify)
+
+    _backup_parsers(commands, t)
 
     init = commands.add_parser("init", help=t("cli.help.init"))
     init.add_argument("--data", type=Path, required=True, help=t("cli.help.data"))
@@ -170,6 +173,16 @@ def build_parser(lang: str) -> argparse.ArgumentParser:
     link.add_argument("name", help=t("cli.help.link_name"))
     link.set_defaults(func=_link)
     return parser
+
+
+def _backup_parsers(commands: Any, t: Callable[[str], str]) -> None:
+    group = commands.add_parser("backup", help=t("cli.help.backup"))
+    sub = group.add_subparsers(dest="backup_command", metavar="COMMAND", required=True)
+    verify = sub.add_parser("verify", help=t("cli.help.backup_verify"))
+    verify.add_argument(
+        "--database", type=Path, required=True, metavar="COPY", help=t("cli.help.backup_database")
+    )
+    verify.set_defaults(func=_backup_verify)
 
 
 def _security_parsers(commands: Any, t: Callable[[str], str]) -> None:
@@ -1126,6 +1139,42 @@ def _audit_verify(args: argparse.Namespace, lang: str) -> int:
         print(t(f"audit.problem.{problem.kind}", seq=problem.seq))
     print(t("cli.audit.verify.failed", problems=len(result.problems)))
     return EXIT_PROBLEMS
+
+
+def _backup_verify(args: argparse.Namespace, lang: str) -> int:
+    """Check that a copy of the database can be used: counts only, nothing written, no
+    server; exit code 1 when anything is wrong."""
+    from mvd.app import verify_database_copy
+    from mvd.core.backup import CopyError
+
+    def t(key: str, **params: object) -> str:
+        return i18n.translate(key, lang, **params)
+
+    try:
+        report = verify_database_copy(args.database)
+    except CopyError as exc:
+        reason = t(f"cli.backup.problem.{exc.code}")
+        print(t("cli.backup.database.failed", reason=reason), file=sys.stderr)
+        return EXIT_PROBLEMS
+    if not report.audit.ok:
+        for problem in report.audit.problems:
+            print(t(f"audit.problem.{problem.kind}", seq=problem.seq), file=sys.stderr)
+        reason = t("cli.audit.verify.failed", problems=len(report.audit.problems))
+        print(t("cli.backup.database.failed", reason=reason), file=sys.stderr)
+        return EXIT_PROBLEMS
+    print(
+        t(
+            "cli.backup.database.ok",
+            schemas=report.schemas,
+            tables=report.tables,
+            rows=report.rows,
+            entries=report.audit.count,
+            digest=report.audit.head.digest,
+        )
+    )
+    if report.behind:
+        print(t("cli.backup.database.behind", count=report.behind))
+    return EXIT_OK
 
 
 def _monitoring_import(args: argparse.Namespace, lang: str) -> int:
