@@ -423,9 +423,7 @@ def _make_wrap_key(path: Path) -> None:
     """A new key under its name only once it is whole: two first users at the same moment end up
     with the same key, and never read half a file."""
     part = path.with_name(f".{path.name}.{secrets.token_hex(8)}")
-    made = os.open(
-        part, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600
-    )
+    made = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
     try:
         with os.fdopen(made, "wb") as handle:
             os.fchmod(handle.fileno(), 0o600)
