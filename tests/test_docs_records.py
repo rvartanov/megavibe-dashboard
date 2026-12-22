@@ -197,6 +197,10 @@ def test_checks_show_what_needs_attention_and_order_follows_dependencies(core: C
     assert ("components", "backup", "no owner") in problems
     assert ("components", "backup", f"checked_at older than 30 days ({old})") in problems
     assert ("components", "store", "no manual path (works without AI)") in problems
+    # The interface words each check from the catalogues: a code and its arguments.
+    coded = {(c["key"], c["code"], tuple(sorted(c["args"].items()))) for c in book.checks(TODAY)}
+    assert ("left-store", "passed", (("day", "2026-01-01"), ("field", "review_by"))) in coded
+    assert ("backup", "status", (("status", "broken"),)) in coded
     assert book.order() == ["store", "backup"]
     book.put(who, "components", "store", {"purpose": "disk", "depends_on": ["backup"]}, 1)
     with pytest.raises(RegisterError, match="circle"):
@@ -217,6 +221,7 @@ def test_values_keep_their_history_and_never_show_a_private_value(core: Core) ->
     assert shown["host"]["value"] is None
     assert shown["host"]["hidden"] is True
     assert shown["host"]["looks_like"] == ["an IP address"]
+    assert shown["host"]["looks_like_codes"] == ["ip"]
     assert [v.version for v in book.history("backup.keep")] == [2, 1]
     removed = book.set(who, "backup.keep", None)
     assert removed.version == 3
@@ -327,7 +332,13 @@ def test_registers_over_the_api_follow_the_grants(core: Core, client: TestClient
     history = client.get(url, headers=_auth(reader)).json()
     assert [v["version"] for v in history["versions"]] == [1]
     checks = client.get(f"{API}/registers/checks", headers=_auth(reader)).json()["checks"]
-    assert {"register": "components", "key": "store", "problem": "no owner"} in checks
+    assert {
+        "register": "components",
+        "key": "store",
+        "problem": "no owner",
+        "code": "no_owner",
+        "args": {},
+    } in checks
     order = client.get(f"{API}/registers/components/order", headers=_auth(reader)).json()
     assert order == {"order": ["store"]}
     assert client.get(f"{API}/registers/nothing", headers=_auth(reader)).status_code == 404

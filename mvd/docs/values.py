@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from mvd.core.identity import Principal
 from mvd.core.storage import Store, utc_now
 from mvd.docs.pages import MAX_NOTE, PageError, PageNotFound, clean
-from mvd.docs.privacy import findings
+from mvd.docs.privacy import CODES, findings
 
 VALUE_READ = "docs.value.read"
 VALUE_WRITE = "docs.value.write"
@@ -88,6 +88,7 @@ class Value:
             "value": None if looks_like else self.value,
             "hidden": bool(looks_like),
             "looks_like": looks_like,
+            "looks_like_codes": [CODES[label] for label in looks_like],
             "reason": self.reason,
             "author": self.author,
             "author_name": self.author_name,

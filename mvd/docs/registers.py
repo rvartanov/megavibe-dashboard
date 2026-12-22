@@ -461,7 +461,7 @@ class Registers:
             visit(key, [])
         return done
 
-    def checks(self, today: date | None = None) -> list[dict[str, str]]:
+    def checks(self, today: date | None = None) -> list[dict[str, Any]]:
         """What in the registers needs attention, by register and key."""
         today = today or date.fromisoformat(utc_now()[:10])
         with self._store.reading() as conn:
@@ -478,10 +478,14 @@ class Registers:
             if any(str(r[0]) == COMPONENTS for r in registers)
             else set()
         )
-        out: list[dict[str, str]] = []
+        out: list[dict[str, Any]] = []
 
-        def flag(register: str, key: str, problem: str) -> None:
-            out.append({"register": register, "key": key, "problem": problem})
+        def flag(register: str, key: str, problem: str, code: str, **args: Any) -> None:
+            # ``problem`` is English for agents; ``code`` and ``args`` are for the
+            # interface, which words them from the NL/EN catalogues (docs.check.<code>).
+            out.append(
+                {"register": register, "key": key, "problem": problem, "code": code, "args": args}
+            )
 
         for reg in registers:
             name, fields = str(reg[0]), json.loads(str(reg[1]))
@@ -491,7 +495,7 @@ class Registers:
                     value = data.get(f["name"])
                     if value is None or value == "" or value == []:
                         if f["required"]:
-                            flag(name, entry.key, f"{f['name']} is empty")
+                            flag(name, entry.key, f"{f['name']} is empty", "empty", field=f["name"])
                         continue
                     typ = f.get("of") if f["type"] == "list" else f["type"]
                     for item in value if isinstance(value, list) else [value]:
@@ -499,28 +503,70 @@ class Registers:
                             known = people.get(str(item))
                             if known is None or not known[1]:
                                 label = known[0] if known else str(item)
-                                flag(name, entry.key, f"{f['name']}: {label} is not active")
+                                flag(
+                                    name,
+                                    entry.key,
+                                    f"{f['name']}: {label} is not active",
+                                    "inactive",
+                                    field=f["name"],
+                                    name=label,
+                                )
                         if typ == "component" and item not in comps:
-                            flag(name, entry.key, f"{f['name']}: no component {item}")
+                            flag(
+                                name,
+                                entry.key,
+                                f"{f['name']}: no component {item}",
+                                "no_component",
+                                field=f["name"],
+                                item=item,
+                            )
                         if typ == "page" and item not in pages:
-                            flag(name, entry.key, f"{f['name']}: no page {item}")
+                            flag(
+                                name,
+                                entry.key,
+                                f"{f['name']}: no page {item}",
+                                "no_page",
+                                field=f["name"],
+                                item=item,
+                            )
                     if f["type"] == "date":
                         try:
                             day = date.fromisoformat(str(value))
                         except ValueError:
                             continue
                         if f.get("due") and day < today:
-                            flag(name, entry.key, f"{f['name']} passed ({value})")
+                            flag(
+                                name,
+                                entry.key,
+                                f"{f['name']} passed ({value})",
+                                "passed",
+                                field=f["name"],
+                                day=str(value),
+                            )
                         age = f.get("max_age_days")
                         if age and (today - day).days > age:
-                            flag(name, entry.key, f"{f['name']} older than {age} days ({value})")
+                            flag(
+                                name,
+                                entry.key,
+                                f"{f['name']} older than {age} days ({value})",
+                                "stale",
+                                field=f["name"],
+                                days=age,
+                                day=str(value),
+                            )
                 if name == COMPONENTS:
                     if data.get("status") in ("missing", "broken"):
-                        flag(name, entry.key, f"status {data['status']}")
+                        flag(
+                            name,
+                            entry.key,
+                            f"status {data['status']}",
+                            "status",
+                            status=data["status"],
+                        )
                     if not data.get("owner"):
-                        flag(name, entry.key, "no owner")
+                        flag(name, entry.key, "no owner", "no_owner")
                     if not data.get("manual"):
-                        flag(name, entry.key, "no manual path (works without AI)")
+                        flag(name, entry.key, "no manual path (works without AI)", "no_manual")
         return out
 
     def count(self) -> int:

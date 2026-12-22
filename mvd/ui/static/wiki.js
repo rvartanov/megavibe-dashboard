@@ -246,9 +246,16 @@ async function showRegisters(ctx) {
     <a href="#/docs?view=register&amp;name=${esc(r.name)}"><strong>${esc(r.title)}</strong></a> <code>${esc(r.name)}</code>
     <span class="ds-muted">${esc(t("docs.registers.count", { count: r.entries }))}</span>
     ${r.about ? `<span>${esc(r.about)}</span>` : ""}</span></li>`;
-  const check = (c) => `<li><code>${esc(c.register)}/${esc(c.key)}</code> ${esc(c.problem)}</li>`;
+  // Checks and hidden values are worded from the catalogues; ISO days show as dd-mm-yyyy.
+  const day = (iso) => String(iso || "").split("-").reverse().join("-");
+  const check = (c) => {
+    const args = { ...(c.args || {}) };
+    if (args.day) args.day = day(args.day);
+    return `<li><code>${esc(c.register)}/${esc(c.key)}</code> ${esc(t(`docs.check.${c.code}`, args))}</li>`;
+  };
+  const hidden = (v) => (v.looks_like_codes || []).map((code) => t(`docs.looks.${code}`)).join(", ");
   const value = (v) => `<tr><td><code>${esc(v.key)}</code></td>
-    <td>${v.hidden ? `<span class="ds-muted">${esc(t("docs.values.hidden", { what: v.looks_like.join(", ") }))}</span>` : esc(v.value)}</td>
+    <td>${v.hidden ? `<span class="ds-muted">${esc(t("docs.values.hidden", { what: hidden(v) }))}</span>` : esc(v.value)}</td>
     <td>${esc(t("docs.updated", { date: formatDateTime(v.updated_at), name: v.author_name }))}</td></tr>`;
   const valuesHtml = values === null ? "" : `<section aria-labelledby="wiki-values"><h2 id="wiki-values">${esc(t("docs.values"))}</h2>
     <p class="ds-muted">${esc(t("docs.values.about"))}</p>
@@ -354,7 +361,7 @@ async function showLog(ctx, kind, before) {
       await showLog(ctx, kind, 0);
       ctx.main.querySelector("form[data-log-add] [role=status]").textContent = t("docs.log.added");
     } catch (error) {
-      if (error.signin) throw error;
+      if (error.signin) return ctx.signin?.();
       if (error?.status === 403) box.textContent = t("docs.log.forbidden");
       else say(ctx, box, error);
     } finally {
