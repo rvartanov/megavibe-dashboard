@@ -71,7 +71,7 @@ from mvd.core.passkeys import (
     RelyingParty,
     normalize_origin,
 )
-from mvd.core.permissions import Grant, GrantError, Mode, strictest, valid_scope
+from mvd.core.permissions import Grant, GrantError, Mode, strictest
 from mvd.core.proposals import DECISIONS, ProposalError, ProposalFiled, is_concierge
 from mvd.core.push import SEND as PUSH_SEND
 from mvd.core.push import URGENT as PUSH_URGENT
@@ -1170,7 +1170,7 @@ def router(core: Core) -> APIRouter:
                 )
             restriction = None
             if body.patterns is not None:
-                if body.scope is not None and not valid_scope(body.scope):
+                if body.scope is not None and not core.permissions.scope_ok(body.scope):
                     raise HTTPException(status.HTTP_400_BAD_REQUEST, "invalid scope")
                 restriction = Restriction(tuple(body.patterns), body.scope)
             try:

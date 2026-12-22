@@ -9,7 +9,7 @@ import pytest
 from mvd.core import identity, permissions
 from mvd.core.actions import Action, ActionRegistry, Risk
 from mvd.core.identity import Identities, Kind, Principal
-from mvd.core.permissions import GrantError, Permissions, RoleTemplate
+from mvd.core.permissions import GrantError, Holder, Permissions, RoleTemplate
 from mvd.core.storage import Store
 
 ACTIONS = (
@@ -224,7 +224,6 @@ def test_nobody_hands_on_past_their_own_exceptions(
 
 
 def test_a_role_grant_keeps_its_exceptions(tmp_path: Path) -> None:
-    from mvd.core.permissions import Holder
     from mvd.core.roles import Roles
 
     store = Store(tmp_path / "s" / "mvd.db", [identity.SCHEMA, permissions.SCHEMA])
@@ -272,3 +271,25 @@ def test_percent_encoded_scopes_hold_any_name(env: tuple[Permissions, Identities
     perms.grant(who, by=boss, pattern="security.secret.read", scope="vault:My%20keys")
     assert perms.allowed(who, "security.secret.read", "vault:My%20keys/sub")
     assert not perms.allowed(who, "security.secret.read", "vault:My%20keys2")
+
+
+def test_a_domain_spells_its_scopes_one_way(env: tuple[Permissions, Identities]) -> None:
+    perms, ids = env
+    boss, who = _who(ids, "boss"), _who(ids, "a")
+    role = Holder("role", "unknown")
+    perms.add_scope_checks({"repo": lambda scope: scope == scope.lower()})
+    with pytest.raises(ValueError, match="twice"):
+        perms.add_scope_checks({"repo": lambda scope: True})
+    grant = {"by": boss, "bootstrap": True, "pattern": "monitoring.incident.close"}
+    with pytest.raises(GrantError, match="invalid scope"):
+        perms.grant(who, **grant, scope="repo:Acme/app")  # type: ignore[arg-type]
+    # An exception that never matches would leave nothing out, so it is refused too.
+    for scope in ("repo:acme", None):
+        with pytest.raises(GrantError, match="in the exceptions"):
+            perms.grant(who, **grant, scope=scope, excluded=["repo:acme/App"])  # type: ignore[arg-type]
+    with pytest.raises(GrantError, match="invalid scope"):
+        perms.grant_holder(role, by=boss, pattern="monitoring.incident.close", scope="repo:Acme")
+    perms.grant(who, **grant, scope="repo:acme", excluded=["repo:acme/app"])  # type: ignore[arg-type]
+    assert not perms.allowed(who, "monitoring.incident.close", "repo:acme/app")
+    # Other scope types keep only the general rules.
+    perms.grant(who, **grant, scope="service:Web")  # type: ignore[arg-type]
