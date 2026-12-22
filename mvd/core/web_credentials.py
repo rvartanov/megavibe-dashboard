@@ -3,7 +3,8 @@
 
 Only the person, in a fresh full browser session, changes them; every change is audited
 without secrets, ends the person's other password sessions and sends a security notice to
-the confirmed mail address (and to the old one when the address changes). Signing in with
+the confirmed mail address (and to the old one when the address changes), plus a push when
+the person has a device for it. Signing in with
 them lives next to the other sign-in calls in :mod:`mvd.core.web`.
 """
 
@@ -15,9 +16,9 @@ from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, status
 from pydantic import BaseModel, Field
 
 from mvd.core.context import Core
-from mvd.core.credentials import PASSWORD_MAX, CredentialError
+from mvd.core.credentials import PASSWORD_MAX, CredentialError, LastMethodError
 from mvd.core.sessions import COOKIE
-from mvd.core.web import BrowserDep, CallerDep, send_mail
+from mvd.core.web import BrowserDep, CallerDep, method_notice, send_mail
 
 
 class NewPassword(BaseModel):
@@ -41,9 +42,7 @@ def routes(api: APIRouter, core: Core) -> None:
         who: Any, action: str, background: BackgroundTasks, also: str = "", detail: str = ""
     ) -> None:
         core.audit.append(who.actor, action, f"principal:{who.id}{detail}", "ok")
-        texts = {"what": "action." + action}
-        for address in {core.credentials.notice_address(who), also or None} - {None}:
-            background.add_task(send_mail, core, str(address), "mail.notice", texts)
+        method_notice(core, who, action, background, also)
 
     @api.get("/account/sign-in")
     def sign_in_methods(who: CallerDep) -> dict[str, Any]:
@@ -53,6 +52,7 @@ def routes(api: APIRouter, core: Core) -> None:
             raise _refused(exc) from None
         return {
             "password": found.password,
+            "password_last": found.password_last,
             "totp": found.totp,
             "totp_setup": found.totp_setup,
             "email": found.email,
@@ -77,6 +77,11 @@ def routes(api: APIRouter, core: Core) -> None:
     ) -> dict[str, bool]:
         try:
             core.credentials.remove_password(who, request.cookies.get(COOKIE))
+        except LastMethodError as exc:
+            core.audit.append(
+                who.actor, "core.password.remove", f"principal:{who.id} last-method", "denied"
+            )
+            raise _refused(exc) from None
         except CredentialError as exc:
             raise _refused(exc) from None
         done(who, "core.password.remove", background)
