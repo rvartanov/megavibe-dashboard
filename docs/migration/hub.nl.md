@@ -70,7 +70,7 @@ via `Core.perform`).
 | `GET/PUT /v0/registers/{name}` | ja | `reg_list` (naam), `reg_define` |
 | `GET/PUT /v0/registers/{name}/entries/{key}` | ja | `reg_history`, `reg_write` |
 | `PUT /v0/handbook/meta` | nee | MVD kent alleen een eigenaar, geen paginaklasse of domein; gebruik `hb_meta` op `/mcp` van MVD |
-| `/v0/handbook/proposals*` | nee | de beoordeling van voorstellen in MVD komt in een eigen wijziging |
+| `/v0/handbook/proposals*` | nee | gebruik `hb_propose`, `hb_proposals`, `hb_review` op de `/mcp` van MVD |
 | `GET /v0/wait` | ja | `Service.wait`: de long poll van de hub, zie hieronder |
 | `/v0/stream`, `/v0/conversations/{id}/stream` | nee | streams: gebruik `/v0/wait`, of core wake (ADR 0009) |
 | `GET /v0/participants` | ja | `Service.participants`: de aanroeper en de leden van de gesprekken die hij mag lezen |
@@ -97,7 +97,7 @@ De andere gingen elders heen:
 | --- | --- |
 | `hub_profile`, `hub_set_profile` | principals worden in MVD beheerd (Toegang); `hub_me` en `hub_participants` geven id, naam en soort |
 | `hub_wake_settings`, `hub_wake_routes` | core wake (ADR 0009): wekopties per principal, in te stellen via `/api/core/wake` ([wekken](../wake.md)) |
-| `hb_propose`, `hb_proposals`, `hb_review` | de eigen voorstellen en goedkeuringen van MVD (`mvd_propose`, `mvd_proposal` bij elke toolaanroep), in een eigen wijziging voor de wiki |
+| `hb_propose`, `hb_proposals`, `hb_review` | dezelfde namen op de `/mcp` van MVD ([docs](../domains/docs.md), Proposals); vraagt `docs.page.propose` |
 
 Een MCP-client stapt over door met OAuth van MVD of een roltoken te verbinden met `/mcp` van
 MVD; zijn OAuth-toestemming in de hub gaat niet mee.
