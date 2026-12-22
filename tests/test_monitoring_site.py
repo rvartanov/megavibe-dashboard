@@ -610,6 +610,15 @@ def test_a_server_that_says_nothing_ends_at_the_deadline() -> None:
     assert time.monotonic() - started < 2
 
 
+def test_the_socket_running_out_first_is_the_deadline_too(monkeypatch: pytest.MonkeyPatch) -> None:
+    def out_of_time(*args: object) -> bytes:
+        raise TimeoutError("timed out")
+
+    monkeypatch.setattr(handshake, "_read", out_of_time)
+    with pytest.raises(net.DeadlineExceeded):
+        _ask(b"")
+
+
 # -- settings --------------------------------------------------------------------------------
 
 

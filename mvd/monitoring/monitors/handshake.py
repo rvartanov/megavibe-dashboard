@@ -124,6 +124,9 @@ def ask(address: str, port: int, hello: bytes, deadline: net.Deadline) -> bytes 
             except ConnectionError:
                 # When it was the deadline that cut the connection, the watchdog says so.
                 return None
+    except TimeoutError as exc:
+        # The socket's own time limit can come just before the watchdog: the same deadline.
+        raise net.DeadlineExceeded("the check took longer than its time limit") from exc
     finally:
         sock.close()
     length = int.from_bytes(record[1:4], "big")
