@@ -60,6 +60,8 @@ class AgentChecks:
             last = ledger.latest(check.id)
             if last is None or last.effective_status(now).value != result.get("status"):
                 return True
+            if check.paused(now):
+                continue  # no incident opens or closes now
             healthy = result.get("status") == Status.HEALTHY.value
             if healthy is ledger.state(check.id).incident_open:
                 return True  # an incident may close (healthy) or open (not healthy) now

@@ -18,6 +18,7 @@ from mvd.app import create_app
 from mvd.core.identity import Kind
 from mvd.core.permissions import Mode
 from mvd.monitoring import web
+from mvd.monitoring.agents import AgentChecks
 from mvd.monitoring.catalog import Catalog
 from mvd.monitoring.editor import EditError
 from mvd.monitoring.model import Observation, Status
@@ -27,7 +28,7 @@ from mvd.monitoring.notify import build
 from mvd.monitoring.registry import Registry
 from mvd.monitoring.rules import Policy
 from mvd.monitoring.service import Service
-from mvd.monitoring.store import Notice
+from mvd.monitoring.store import CHANGED, Notice
 
 BASE = "/api/monitoring"
 MANAGE = "monitoring.registry.manage"
@@ -666,3 +667,40 @@ def test_a_check_of_a_machine_agent_is_added_on_the_server_and_kept_whole(
     until = (world.now + timedelta(hours=1)).isoformat()
     assert client.put(f"{BASE}/checks/a.disk/pause", json={"until": until}).status_code == 200
     assert check(world, "a.disk").via == "server-a"
+
+
+def test_saving_the_defaults_that_the_form_shows_changes_nothing(
+    world: World, client: TestClient
+) -> None:
+    before = check(world, "web-app.http").settings
+    assert "expect_status" not in before
+    shown = {**before, "expect_status": 200, "slow_ms": 3000}
+    done = client.put(f"{BASE}/checks/web-app.http", json={"settings": shown, "severity": 1})
+    assert done.status_code == 200, done.text
+    assert check(world, "web-app.http").settings == before
+    last = world.service.ledger.latest("web-app.http")
+    assert last is None or last.source != CHANGED
+    # Another value counts, and so does going back to the default from there.
+    for status in (404, 200):
+        changed = {**before, "expect_status": status}
+        client.put(f"{BASE}/checks/web-app.http", json={"settings": changed})
+        assert check(world, "web-app.http").settings["expect_status"] == status
+
+
+def test_a_paused_machine_check_is_no_news_and_leaves_the_uptime_alone(
+    world: World, client: TestClient, tmp_path: Path
+) -> None:
+    file = tmp_path / "disk.toml"
+    file.write_text(
+        '[[check]]\nid = "a.disk"\nsystem = "web-app"\ntype = "disk"\nvia = "server-a"\n', "utf-8"
+    )
+    world.service.merge_file(file, "op", apply=True)
+    pause(client, world, "a.disk", hours=1)
+    agents = AgentChecks(world.service)
+    full = {"check": "a.disk", "status": "failed", "summary_en": "Full", "summary_nl": "Vol"}
+    assert agents.record("server-a", [full]).answers == {"a.disk": "ok"}
+    assert world.service.ledger.latest("a.disk") is not None
+    assert not agents.news("server-a", [full])
+    with world.service.core.store.reading() as conn:
+        counted = conn.execute("SELECT 1 FROM monitoring_daily WHERE check_id = 'a.disk'")
+        assert counted.fetchone() is None

@@ -135,6 +135,8 @@ def settings_of(
                 f"{name} must be from {field.minimum:g} to {field.maximum:g}",
                 name,
             )
+        if name not in old and value == field.default:
+            continue  # the form shows the default; saving it as it was changes nothing
         result[name] = value
     for field in fields.values():
         if field.required and field.name not in result:
