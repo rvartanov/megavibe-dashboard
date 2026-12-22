@@ -32,7 +32,7 @@ import re
 import secrets
 import sqlite3
 import threading
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -396,11 +396,16 @@ def _message(row: sqlite3.Row | tuple[Any, ...]) -> Message:
 class Conversations:
     """Conversations, members and messages in the core store."""
 
-    def __init__(self, store: Store, wakes: Wakes | None = None) -> None:
+    def __init__(
+        self, store: Store, wakes: Wakes | None = None, tell: Callable[..., None] | None = None
+    ) -> None:
         self._store = store
         # A mention or a task wakes its member when that member has a wake option
-        # (ADR 0013 decision 7, ADR 0009 decision 5); push stays off.
+        # (ADR 0013 decision 7, ADR 0009 decision 5).
         self._wakes = wakes
+        # Tells a member about a message for them: (principal id, message, private). It
+        # pushes to people (ADR 0014) and must not raise.
+        self._tell = tell
 
     # -- reading ----------------------------------------------------------
 
@@ -865,6 +870,7 @@ class Conversations:
         assignee: object = None,
         mentions: Sequence[object] = (),
         generated: bool = False,
+        told_elsewhere: Sequence[str] = (),
     ) -> Message:
         """A message by ``who``, a member (``conversation`` comes from :meth:`visible`).
         ``generated``: MVD writes it for what ``who`` just did (a decision on a request),
@@ -943,6 +949,13 @@ class Conversations:
                     woken |= members
                 # Joins this transaction: the wake is marked only when the message is kept.
                 self._wakes.wake(woken - {who.id})
+            if self._tell is not None:
+                told = {*mentioned, *([task_for] if task_for else [])}
+                if conversation.private:
+                    told |= members
+                told -= set(told_elsewhere)
+                for principal_id in sorted(told - {who.id}):
+                    self._tell(principal_id, message, conversation.private)
             # Waiters look again; one that comes before the commit waits for the store.
             SIGNAL.notify()
         return message

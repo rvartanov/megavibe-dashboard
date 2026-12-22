@@ -262,6 +262,9 @@ of its own (a virtual server) does not need it.
 
 ## Notices
 
+A person gets notices by push, mail, both (the default) or not at all, as chosen on Notifications
+([push.md](../push.md)); severity 1 always goes out. The rest of this section is about the mail.
+
 Notices go through MVD's own mail (Settings › Mail, see [settings.md](../settings.md)) to the
 people on Settings › Notices, **Who gets notices**: people with a confirmed mail address, each
 a mail of their own; nobody picked means the maintainer (the first administrator). The mail is

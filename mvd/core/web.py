@@ -706,15 +706,19 @@ def deliver_push(core: Core) -> int:
 
 def push_approval(core: Core, person: Principal, request: Any) -> None:
     """One push to a decider with a device about an open approval: who asks and which
-    action. Once per person and approval, whatever happens to the mail."""
+    action. Once per person and approval, whatever happens to the mail, and only when the
+    person chose push for approvals. Past the limit it waits; it is never dropped."""
     link = f"#/approvals?id={request.id}"
-    if not core.push.has_devices(person.id) or core.push.sent_by_system(person.id, link):
-        return
-    core.push.from_system(
+    if core.push.sent_by_system(person.id, link):
+        return  # told before approvals became events
+    core.push.event(
         person,
-        both("push.message.approval"),
-        f"{request.actor}: {both('action.' + request.action)}",
+        "approval",
+        "push.message.approval",
         link,
+        f"{request.actor}: {both('action.' + request.action)}",
+        ref=f"approval:{request.id}",
+        mailed=True,
     )
 
 
@@ -750,6 +754,8 @@ def notify_approvals(core: Core) -> int:
             if person.id in told:
                 continue
             push_approval(core, person, request)
+            if not core.push.ways(person.id, "approval")[1]:
+                continue
             address = core.credentials.notice_address(person)
             if address is None:
                 continue

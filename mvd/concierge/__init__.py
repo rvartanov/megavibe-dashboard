@@ -8,6 +8,7 @@ actions with the asker's own grants; text in a chat never grants authority.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from typing import Any
@@ -45,6 +46,7 @@ from mvd.core.links import LinkResolver, Target
 from mvd.core.permissions import RoleTemplate
 from mvd.core.proposals import CONCIERGE, is_concierge
 from mvd.core.push import SEND as PUSH_SEND
+from mvd.core.push import both
 from mvd.core.sessions import COOKIE
 from mvd.core.tools import Instruction, InstructionCheck, Tool, ToolError
 from mvd.core.web import CallerDep, perform
@@ -582,6 +584,9 @@ def tools(core: Core) -> list[Tool]:
     ]
 
 
+log = logging.getLogger(__name__)
+
+
 def watching_roles(core: Core) -> list[str]:
     """Names of the active roles granted ``concierge.case.watch`` by name and without a
     scope (issue #100). Watching covers every case of the installation, so a wildcard
@@ -621,6 +626,31 @@ def links(core: Core) -> dict[str, LinkResolver]:
     return {"case": case}
 
 
+def push_case_watchers(core: Core, kind: str) -> None:
+    """Push a new case to the people who watch: those in the Concierge role or a watching
+    role, or the maintainer when no person does. Not for a monitoring incident: monitoring
+    tells its own people, and one problem is one push."""
+    if kind == case_signals.INCIDENT:
+        return
+    ids = {i for name in [CONCIERGE, *watching_roles(core)] for i in core.wakes.role_holders(name)}
+    people = [
+        p
+        for i in sorted(ids)
+        if (p := core.identities.get(i)) and p.active and p.kind is Kind.PERSON
+    ]
+    if not people:
+        maintainer = core.permissions.first_administrator()
+        found = core.identities.get(maintainer) if maintainer else None
+        people = [found] if found else []
+    for person in people:
+        try:
+            core.push.event(
+                person, "case", "push.event.case", "#/concierge", both(f"case.kind.{kind}")
+            )
+        except Exception as exc:  # noqa: BLE001 (the next person still hears of it)
+            log.warning("case not pushed: %s", type(exc).__name__)
+
+
 DOMAIN = Domain(
     name="concierge",
     label="domain.concierge",
@@ -636,7 +666,11 @@ DOMAIN = Domain(
     router=router,
     tools=tools,
     listen=lambda core: case_signals.listen(
-        Cases(core.store, on_signal=lambda: wake_case_watchers(core)),
+        Cases(
+            core.store,
+            on_signal=lambda: wake_case_watchers(core),
+            on_open=lambda kind: push_case_watchers(core, kind),
+        ),
         core.events.subscribe,
     ),
     instructions=instructions,

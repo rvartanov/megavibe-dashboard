@@ -29,6 +29,7 @@ from mvd.core.context import Core
 from mvd.core.domain import Health
 from mvd.core.domain import Status as Health_
 from mvd.core.identity import Kind as PrincipalKind
+from mvd.core.identity import Principal
 from mvd.core.paths import ensure_private_file
 from mvd.core.settings import (
     ADDRESS,
@@ -73,6 +74,8 @@ RESPONSE_MAX = 5000
 LOCK_WAIT_SECONDS = 30.0
 # Pushed observations of one check come at most this often (or interval / 10, if longer).
 MIN_PUSH_SPACING = 10
+# The title of a push per kind of notice.
+PUSH_TITLES = {"recovered": "push.event.recovered", "reminder": "push.event.still"}
 # A notice claimed for sending but never finished (a crash) is free again after this long.
 CLAIM_STALE = timedelta(minutes=10)
 # The scheduled run comes every minute; past this the page says monitoring has stopped.
@@ -731,6 +734,12 @@ class Service:
             waiting = any(s is None for _, _, s, _ in notices)
             row["mail"] = mail
             row["notified_at"] = sent[-1] if sent else None
+            # Mail works, but everyone who gets notices chose to get none.
+            row["unwanted"] = (
+                mail == "configured"
+                and bool(notices)
+                and all(s is not None and dropped for _, _, s, dropped in notices)
+            )
             row["held_until"] = None
             if (
                 waiting
@@ -901,7 +910,10 @@ class Service:
             ]
             if not due:
                 return Delivery()
+            pushed, no_mail = self._push(registry, due)
             configs = self.mail_configs()
+            if configs is not None and not self._address_on_server():
+                configs = [c for c in configs if c.recipient not in no_mail]
         except Exception as exc:  # noqa: BLE001 - the notices stay queued
             log.warning("monitoring mail not prepared: %s", exc)
             reason = str(exc) if isinstance(exc, notify.NotifyError) else type(exc).__name__
@@ -912,8 +924,8 @@ class Service:
             return Delivery()
         sent = False
         try:
-            if configs is None:  # no mail is set up: nothing to send, nothing to keep
-                self.ledger.finish_notices(claimed_ids, now, sent=True, dropped=True)
+            if not configs:  # no mail is set up or wanted: nothing to send, nothing to keep
+                self.ledger.finish_notices(claimed_ids, now, sent=True, dropped=not pushed)
                 return Delivery()
             outcomes = [o for n in claimed if (o := _outcome(registry, n)) is not None]
             first = configs[0]
@@ -937,9 +949,74 @@ class Service:
             reason = str(exc) if isinstance(exc, notify.NotifyError) else type(exc).__name__
             return Delivery("failed", reason)
         finally:
-            if configs is not None:
+            if configs:
                 self.ledger.finish_notices(claimed_ids, now, sent=sent)
         return Delivery("sent" if mail is not None else "none")
+
+    def _people(self) -> list[Principal]:
+        """The active people the notices are for: those picked, and the maintainer when none
+        of those has a mail address (the same fallback as :meth:`recipients`)."""
+        picked = self._picked()
+        ids = list(picked)
+        maintainer = self.core.permissions.first_administrator()
+        if maintainer and maintainer not in ids and not self._addresses(picked):
+            ids.append(maintainer)
+        found = (self.core.identities.get(i) for i in ids)
+        return [p for p in found if p and p.active and p.kind is PrincipalKind.PERSON]
+
+    def _push(self, registry: Registry, due: list[Notice]) -> tuple[bool, set[str]]:
+        """Push the notices to the people who chose that (ADR 0014): what is wrong with which
+        system, once per notice also when the mail is tried again. Severity 1 goes at once, to
+        everyone and by mail as well: a push waits for the server, a mail does not. Returns
+        whether anyone was told, and the addresses that need no mail: of people who chose no
+        mail and were told of every notice (or chose none). Never raises: whoever could not
+        be told keeps the mail."""
+        told = False
+        wants: dict[str, bool] = {}
+        urgent = any(n.severity == 1 for n in due)
+        try:
+            for person in self._people():
+                complete = True
+                for notice in due:
+                    check = registry.checks.get(notice.check_id)
+                    if check is None:
+                        continue
+                    outcome = self._push_one(person, notice, registry.systems[check.system].name)
+                    told = told or outcome in ("queued", "told")
+                    complete = complete and outcome != "failed"
+                mail = self.core.push.ways(person.id, "monitoring", always=urgent)[1]
+                for address in self._addresses([person.id]):
+                    wants[address] = wants.get(address, False) or mail or not complete
+        except Exception as exc:  # noqa: BLE001 - the mail still goes
+            log.warning("monitoring notices not pushed: %s", type(exc).__name__)
+            return told, set()
+        return told, {address for address, wanted in wants.items() if not wanted}
+
+    def _push_one(self, person: Principal, notice: Notice, system: str) -> str:
+        try:
+            return self.core.push.event(
+                person,
+                "monitoring",
+                PUSH_TITLES.get(notice.kind, "push.event.problem"),
+                "#/monitoring",
+                system,
+                # The number alone could come back after old notices are cleaned up.
+                ref=f"monitoring:{notice.id}:{notice.created_at.isoformat()}",
+                urgent=notice.severity == 1,
+                always=notice.severity == 1,
+                mailed=True,
+            )
+        except Exception as exc:  # noqa: BLE001 - the mail goes instead
+            log.warning("monitoring notice not pushed: %s", type(exc).__name__)
+            return "failed"
+
+    def _address_on_server(self) -> bool:
+        """The notices go to an address set on the server, not to people with a choice."""
+        return (
+            self.legacy_mail()
+            or bool(self.environ.get(ENV_RECIPIENT, "").strip())
+            or self.core.settings.resolved(RECIPIENTS).source is Source.ENVIRONMENT
+        )
 
     # -- for the command line -----------------------------------------------------
 

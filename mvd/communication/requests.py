@@ -291,7 +291,12 @@ class Requests:
             if count >= PENDING_LIMIT:
                 raise TooMany("open requests")
             message = self._conversations.post(
-                who, conversation, f"{line}\n\n{what}", kind="question", mentions=[decider.id]
+                who,
+                conversation,
+                f"{line}\n\n{what}",
+                kind="question",
+                mentions=[decider.id],
+                told_elsewhere=[decider.id],  # the request has its own push
             )
             conn.execute(
                 "INSERT INTO comm_request (id, message, conversation, asker, asker_role, worker,"
