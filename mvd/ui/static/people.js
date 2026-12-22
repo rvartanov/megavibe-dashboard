@@ -117,7 +117,7 @@ function signInPart(ctx, person, may, me) {
     ? `<p>${esc(t("people.link.text"))}</p><button class="ds-btn" type="button" data-link>${esc(t("people.link.make"))}</button>`
     : "";
   const stuck = !ways && person.has_sign_in ? `<p>${esc(t("access.error.has_sign_in"))}</p>` : "";
-  const change = own ? `<p><a href="#/passkeys">${esc(t("people.own_methods"))}</a></p>` : "";
+  const change = own ? `<p><a href="#/account">${esc(t("people.own_methods"))}</a></p>` : "";
   return `<section class="mvd-mon-section"><h2>${esc(t("people.sign_in"))}</h2><p>${esc(ways || t("people.method.none"))}</p>${stuck}${link}${change}</section>`;
 }
 

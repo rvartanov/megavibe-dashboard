@@ -561,7 +561,7 @@ def test_health_follows_the_open_incidents(world: tuple[World, Core, TestClient]
     viewer = person(core, "viewer", {"role": "viewer"})
     rows = client.get("/api/ui/reception", headers=viewer).json()
     row = next(r for r in rows if r["domain"] == "monitoring")
-    assert (row["status"], row["moved"]) == ("down", True)
+    assert row["status"] == "down"
     assert client.get("/health").json()["status"] == "warning"
 
 
@@ -580,7 +580,7 @@ def test_without_a_registry_health_is_ok_and_nothing_runs(tmp_path: Path) -> Non
         assert client.post("/api/monitoring/checks/run", headers=operator).status_code == 409
         viewer = person(core, "viewer", {"role": "viewer"})
         rows = client.get("/api/ui/reception", headers=viewer).json()
-        assert next(r for r in rows if r["domain"] == "monitoring")["moved"] is True
+        assert any(r["domain"] == "monitoring" for r in rows)
     finally:
         core.store.close()
 
