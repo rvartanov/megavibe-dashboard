@@ -1469,7 +1469,7 @@ def router(core: Core) -> APIRouter:
         password with a second step), gives a role a standing order."""
         sid = request.cookies.get(COOKIE)
         live = core.sessions.lookup(sid) if sid else None
-        if live is None or not live.by_passkey or live.principal.id != who.id:
+        if live is None or not live.strong or live.principal.id != who.id:
             core.audit.append(
                 who.actor, "core.standing.give", f"assignment={body.assignment}", "denied"
             )

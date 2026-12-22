@@ -106,9 +106,9 @@ def _own_or_concierge(threads: Threads, who: Principal, thread_id: str) -> tuple
     return THREAD_READ, True
 
 
-def _by_passkey(core: Core, request: Request, who: Principal) -> bool:
-    """Whether ``who`` is a person writing as themselves in a browser session that a passkey
-    started (not a token, a sign-in link or a role): only then does MVD mark a message in
+def _strong_session(core: Core, request: Request, who: Principal) -> bool:
+    """Whether ``who`` is a person writing as themselves in a browser session from a
+    strong sign-in (not a token, a sign-in link or a role): only then does MVD mark a message in
     their own thread as their instruction (ADR 0004 decision 6)."""
     if request.headers.get("authorization") is not None:
         return False
@@ -122,7 +122,7 @@ def _by_passkey(core: Core, request: Request, who: Principal) -> bool:
         return False
     sid = request.cookies.get(COOKIE)
     live = core.sessions.lookup(sid) if sid else None
-    return live is not None and live.by_passkey and live.principal.id == who.id
+    return live is not None and live.strong and live.principal.id == who.id
 
 
 def instructions(core: Core) -> InstructionCheck:
@@ -212,7 +212,7 @@ def router(core: Core) -> APIRouter:
 
     @api.post("/threads", status_code=201)
     def open_thread(body: Text, request: Request, who: CallerDep) -> dict[str, Any]:
-        marked = _by_passkey(core, request, who)
+        marked = _strong_session(core, request, who)
         with _errors():
             thread, message = perform(
                 core,
@@ -257,7 +257,7 @@ def router(core: Core) -> APIRouter:
                     who,
                     ASK,
                     lambda: threads.write(
-                        who, thread_id, body.text, instruction=_by_passkey(core, request, who)
+                        who, thread_id, body.text, instruction=_strong_session(core, request, who)
                     ),
                     detail=detail,
                 )

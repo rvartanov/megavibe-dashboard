@@ -82,7 +82,7 @@ def test_a_password_with_a_mail_code(core: Core) -> None:
     assert person.id == who.id
     live = core.sessions.lookup(sid)
     assert live is not None
-    assert live.by_passkey
+    assert live.strong
     # The address cannot go while it is the password's only second step.
     with pytest.raises(CredentialError):
         core.credentials.email_remove(who)
@@ -107,7 +107,7 @@ def test_recovery_only_for_a_confirmed_address(core: Core) -> None:
     assert person.id == who.id
     live = core.sessions.lookup(sid)
     assert live is not None
-    assert not live.by_passkey  # a link is not a strong sign-in
+    assert not live.strong  # a link is not a strong sign-in
     assert core.credentials.recovery("nobody") is None
     core.identities.add("person-b", Kind.PERSON)
     assert core.credentials.recovery("person-b") is None

@@ -130,7 +130,7 @@ def _person_check(core: Core, request: Request, who: Principal, reveals: _Reveal
     live = core.sessions.lookup(sid) if sid else None
     if (
         live is None
-        or not live.by_passkey
+        or not live.strong
         or datetime.now(UTC) - live.started_at > timedelta(minutes=CONFIRM_MINUTES)
     ):
         raise HTTPException(status.HTTP_403_FORBIDDEN, CONFIRM_AGAIN)

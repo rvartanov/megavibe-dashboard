@@ -62,8 +62,7 @@ the grant is the consent.
   nonce they were given with. A code used twice ends the sign-in it gave.
 - **ID token**: a JWT signed with Ed25519 (`alg` `EdDSA`). Claims: `iss`, `aud` and `azp`
   (the client id), `sub`, `name`, `iat`, `exp` (one hour), `auth_time`, `nonce`, `amr`
-  (`["pop", "user"]` after a passkey sign-in, `["pwd"]` after a token or sign-in link) and
-  `acr` (`mvd:passkey` or `mvd:secret`). No e-mail address.
+  and `acr` (see [How the person signed in](#how-the-person-signed-in)). No e-mail address.
 - **Subject**: pairwise. `sub` is an HMAC of the person with a salt of the service, so it is
   stable for one service and differs between services; it is never the MVD principal id.
 - **Access tokens** (for `userinfo`) last one hour. **Refresh tokens** rotate at every use; a
@@ -75,9 +74,31 @@ the grant is the consent.
   coming from another site does not send MVD's session cookie (it is `SameSite=Strict`), so
   that page is always one step of the way; `prompt=none` therefore answers `login_required`
   when the browser comes straight from the service.
-- **`max_age`**: when the passkey sign-in is older (or the session was not started with a
-  passkey), MVD asks for the passkey, not the service. A passkey sign-in made after the
-  request arrived always counts, so `max_age=0` works.
+- **`max_age`**: when the sign-in is older, or was not a strong one (a passkey, or a password
+  with a second step), MVD asks for the passkey, not the service. A strong sign-in made after
+  the request arrived always counts, so `max_age=0` works. A password with a second step
+  satisfies `max_age` too: a service that needs a passkey checks `acr` as well.
+
+## How the person signed in
+
+| Sign-in at MVD | `acr` | `amr` (RFC 8176) |
+| --- | --- | --- |
+| passkey | `mvd:passkey` | `["pop", "user"]` |
+| password and a code from the authenticator app | `mvd:strong` | `["pwd", "otp", "mfa"]` |
+| password and a code by mail | `mvd:strong` | `["pwd", "mca"]` |
+| password and a second step from before MVD recorded which one | `mvd:strong` | `["pwd"]` |
+| a pasted token or a one-time sign-in link | `mvd:secret` | `["pwd"]` |
+
+- Inside MVD `mvd:passkey` and `mvd:strong` count the same ([ADR 0010](adr/0010-password-and-mail-recovery.md)
+  decision 5). A service decides for itself: one that accepts any strong sign-in accepts both
+  values; one that accepts only `mvd:passkey` refuses a person who signed in with a password.
+  That is meant: until this was reported apart, such a service was told a passkey was used
+  when it was not. The person signs out of MVD and in again with a passkey.
+- A code by mail came over a second channel (`mca`). It proves no second device, so MVD does
+  not call it `otp` or `mfa`.
+- MVD does not check hardware attestation, so it never says `hwk`.
+- Forward sign-in sends the same `amr` values, separated by spaces, in `X-MVD-AMR`. Compare
+  the values one by one, not the header as a whole.
 
 ## Signing keys
 
@@ -108,7 +129,7 @@ What MVD answers the proxy, from `X-Forwarded-Host`, `X-Forwarded-Proto` (must b
 
 | Situation | Answer |
 | --- | --- |
-| a valid service cookie, the MVD session alive, the grant held | 200 with `X-MVD-User` (pairwise subject, as `sub` in an ID token), `X-MVD-Name` (percent-encoded UTF-8), `X-MVD-Auth-Time` (Unix seconds) and `X-MVD-AMR` (`pop user` or `pwd`) |
+| a valid service cookie, the MVD session alive, the grant held | 200 with `X-MVD-User` (pairwise subject, as `sub` in an ID token), `X-MVD-Name` (percent-encoded UTF-8), `X-MVD-Auth-Time` (Unix seconds) and `X-MVD-AMR` (the `amr` values separated by spaces, e.g. `pop user`) |
 | no (valid) cookie, a page (`GET`/`HEAD` accepting `text/html`) | 302 to the MVD sign-in, with a short-lived `__Host-mvd-fa-browser` cookie that binds the start to this browser |
 | no (valid) cookie, anything else | 401 (a script cannot follow a sign-in; reloading the page signs in) |
 | the callback `/_mvd/callback` | 303 back to the page first asked for, with the service's own cookie `__Host-mvd-fa` (Secure, HttpOnly, SameSite=Lax, one hour) |
