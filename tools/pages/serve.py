@@ -74,6 +74,10 @@ def _prepare(folder: Path) -> None:
     (folder / "monitoring.toml").write_text(REGISTRY, encoding="utf-8")
     for name in [n for n in os.environ if n.startswith("MVD_")]:
         del os.environ[name]
+    voice = folder / "voice.key"
+    voice.write_text("made-up-key", encoding="utf-8")
+    voice.chmod(0o600)
+    os.environ["MVD_AI_VOICE_OPENAI_KEY_FILE"] = str(voice)
     os.environ["MVD_VAULT_DIR"] = str(folder / "vault")
     os.environ["MVD_VAULT_KEY_FILE"] = str(key)
     os.environ["MVD_MONITORING_REGISTRY"] = str(folder / "monitoring.toml")
@@ -122,6 +126,8 @@ class Seed:
             agents[agent] = {"Authorization": f"Bearer {made[-1]}"}
         self.core.identities.add("sam", Kind.PERSON)
 
+        # On, so the pages show the button; ``voice.mjs`` answers in place of the provider.
+        self.core.settings.save("ai.voice.listen", "openai", "person:robin")
         self.machine(me)
         self.wiki_and_talk(me, agents["assistant-a"], agents["assistant-b"])
         for title, more in (("Look at the backup", {"due": self.at(days=-2)[:10]}), ("Plan", {})):

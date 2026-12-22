@@ -176,6 +176,7 @@ def test_the_page_hears_where_speech_goes(
     core: Core, client: TestClient, speaker: Principal
 ) -> None:
     assert client.get("/api/ai/voice").json() == {
+        "person": speaker.id,
         "listen": {"source": "openai", "name": "OpenAI"},
         "rate": 16_000,
         "max_seconds": 45,

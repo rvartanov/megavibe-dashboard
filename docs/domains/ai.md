@@ -1,8 +1,9 @@
 # AI: voice at the Concierge
 
-The `ai` domain does speech only ([ADR 0022](../adr/0022-voice.md)). Built so far: speech to
-text with OpenAI, for a person in the browser. The microphone button and reading aloud come
-next. Agents, models, providers and budgets are not in this domain yet.
+The `ai` domain does speech only ([ADR 0022](../adr/0022-voice.md)). Built so far: the
+button "Speak" at the Concierge with speech to text by OpenAI, and reading an answer aloud with a
+voice on the device. A local speech model, reading aloud by a provider and the button in
+Conversations come later. Agents, models, providers and budgets are not in this domain yet.
 
 ## Turning it on
 
@@ -12,6 +13,20 @@ next. Agents, models, providers and budgets are not in this domain yet.
    administrator's holds it.
 
 Off is the default, and turning it off is the whole way back.
+
+## On the page
+
+- **Speak** stands under the text field of the Concierge, in the panel and on the page, for who
+  may use it. The first time, the page says that the sound goes to the provider and asks for a
+  yes; that yes is kept in this browser, per person and per provider.
+- A tap on Stop, 2.5 seconds of silence after words, or 45 seconds end the recording. So does
+  leaving the browser tab. Going to another page or closing the panel drops it.
+- The words come into the text field at the cursor. The person reads them and presses Send; the
+  page never sends by itself.
+- **Read aloud** stands under each answer when the browser has a voice on the device for the
+  language of the page. The text goes nowhere, so it needs no right and no setting.
+
+`tools/pages/voice.mjs` speaks one turn in a real browser with a made-up microphone, also in CI.
 
 ## What happens with a turn
 
@@ -31,8 +46,8 @@ Off is the default, and turning it off is the whole way back.
 Only for a person's own browser session: no token, no role, no MCP tool. A public entrance
 refuses them.
 
-- `GET /api/ai/voice`: where speech goes (`listen`, null when off or not allowed), `rate` and
-  `max_seconds`.
+- `GET /api/ai/voice`: where speech goes (`listen`, null when off or not allowed), who asks
+  (`person`), `rate` and `max_seconds`.
 - `POST /api/ai/voice/listen?source=openai&language=nl&language=en`: the sound as
   `application/octet-stream`; the answer is `{"text": "..."}`, empty when nothing was heard.
   `language` is what the person may speak, up to three.

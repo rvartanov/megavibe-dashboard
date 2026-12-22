@@ -33,3 +33,4 @@ if ! timeout 600 node tools/pages/walk.mjs "http://localhost:$port" "$work/mvd/s
   tail -n 20 "$work/server.log" >&2
   exit 1
 fi
+timeout 120 node tools/pages/voice.mjs "http://localhost:$port" "$work/mvd/state.json"

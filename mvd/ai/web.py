@@ -86,6 +86,8 @@ def router(core: Core) -> APIRouter:
         of the sound."""
         source = voice.source() if may(who) else None
         return {
+            # Under whose name the page keeps the yes to a provider, in this browser.
+            "person": who.id,
             "listen": None if source is None else {"source": source, "name": NAMES[source]},
             "rate": RATE,
             "max_seconds": MAX_SECONDS,

@@ -9,7 +9,7 @@ export default [
     languageOptions: {
       ecmaVersion: 2024,
       sourceType: "module",
-      globals: { ...globals.browser, ...globals.serviceworker },
+      globals: { ...globals.browser, ...globals.serviceworker, ...globals.audioWorklet },
     },
     rules: {
       "no-undef": "error",

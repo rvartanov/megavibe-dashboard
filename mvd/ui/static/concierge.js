@@ -6,6 +6,7 @@ import { esc } from "/static/ds/js/nav.js";
 import { formatDay } from "/static/ds/js/i18n.js";
 import { bindCaseClose, casesSection, loadCases } from "/static/cases.js";
 import { bindProposals, proposalRow } from "/static/proposals.js";
+import { bindReading, bindVoice } from "/static/voice.js";
 
 const API = "/api/concierge/threads";
 const THREAD_ID = /^th_[0-9a-f]{16}$/;
@@ -120,6 +121,7 @@ async function showList(ctx) {
   }
   main.innerHTML = head + body;
   keptDraft(main, ".mvd-concierge-new");
+  bindVoice(ctx, main.querySelector(".mvd-concierge-new"));
   const status = (text) => { if (onView("")) main.querySelector("#concierge-status").textContent = text; };
   main.querySelector(".mvd-concierge-new")?.addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -188,7 +190,7 @@ function messageRow(ctx, thread, m) {
     const who = m.from_concierge ? ctx.t("concierge.title") : m.author === thread.principal ? thread.principal_name : m.author;
   // A person's own instruction (written with a passkey): a quiet key icon with its name.
   const mark = m.instruction ? `${quietIcon(ctx, "key-round", ctx.t("concierge.page.instruction"))} ` : "";
-  return `<li class="${m.from_concierge ? "" : "mvd-mine"}"><span class="ds-muted">${mark}${esc(who)} · ${esc(formatDay(m.created_at))}</span><br>${esc(m.text)}</li>`;
+  return `<li class="${m.from_concierge ? "" : "mvd-mine"}"><span class="ds-muted">${mark}${esc(who)} · ${esc(formatDay(m.created_at))}</span><br><span${m.from_concierge ? " data-aloud" : ""}>${esc(m.text)}</span></li>`;
 }
 
 async function showThread(ctx, id) {
@@ -207,6 +209,8 @@ async function showThread(ctx, id) {
     <ol class="mvd-concierge__log mvd-thread" aria-label="${esc(t("concierge.page.messages_label"))}">${messages.map((m) => messageRow(ctx, thread, m)).join("")}</ol>
     ${waiting}<p id="concierge-status" role="status"></p>${form}`;
   keptDraft(main, ".mvd-concierge-reply");
+  bindVoice(ctx, main.querySelector(".mvd-concierge-reply"));
+  bindReading(ctx, main.querySelector(".mvd-thread"));
   const status = (text) => { if (onView(id)) main.querySelector("#concierge-status").textContent = text; };
   main.querySelector(".mvd-concierge-reply")?.addEventListener("submit", async (event) => {
     event.preventDefault();
