@@ -250,7 +250,7 @@ class Outbox:
         """Take the next mail that is due for this round. The try counts from here, so one
         that stops the server is not tried for ever either."""
         stamp, until = iso(moment), iso(moment + LEASE)
-        with self._store.transaction() as conn:
+        with self._store.unit() as conn:
             while True:
                 row = conn.execute(
                     "SELECT id, principal, sender_name, subject, body, link, tries, urgent,"
@@ -263,6 +263,7 @@ class Outbox:
                     return None
                 if row[6] >= MAX_TRIES:
                     self._close(conn, row[0], "dropped")
+                    self._audit_drop(row[2], row[1], row[0])
                     continue
                 # The quiet hours may have started since it was queued (a retry, or a server
                 # that was down).
@@ -300,13 +301,16 @@ class Outbox:
         if state == "dropped":
             log.warning("mail %s dropped", message_id)
 
+    def _audit_drop(self, actor: str, principal: str, message_id: str) -> None:
+        """The sender heard "queued"; the audit says that the mail did not go out."""
+        target = f"principal:{principal} message={message_id} not sent"
+        self._audit.append(actor, SEND, target, "failed")
+
     def _finish(self, claim: _Claim, state: str) -> None:
         with self._store.unit() as conn:
             self._close(conn, claim.id, state)
             if state == "dropped":
-                # The sender heard "queued"; the audit says that it did not go out.
-                target = f"principal:{claim.principal} message={claim.id} not sent"
-                self._audit.append(claim.sender_name, SEND, target, "failed")
+                self._audit_drop(claim.sender_name, claim.principal, claim.id)
 
     def _again(self, claim: _Claim, moment: datetime) -> None:
         pause = min(timedelta(minutes=2**claim.tries), MAX_PAUSE)
