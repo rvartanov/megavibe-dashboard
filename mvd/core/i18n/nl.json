@@ -1667,6 +1667,7 @@
   "oidc.passkey_button": "Aanmelden met passkey",
   "oidc.sign_out": "Afmelden",
   "oidc.title": "Aanmelden bij een dienst",
+  "page.refresh.loses": "Vernieuwen wist wat je hier typte of wat maar één keer te zien is. Druk nog een keer op Vernieuwen om het toch te doen.",
   "page.unknown": "Deze pagina bestaat niet",
   "page.unknown.back": "Naar de Receptie",
   "passkeys.add": "Een passkey toevoegen",

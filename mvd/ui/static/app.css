@@ -35,6 +35,12 @@
 .mvd-concierge__log li{padding:var(--space-2) var(--space-3);border-radius:var(--radius-s);background:var(--subtle)}
 .mvd-concierge__log li.mvd-mine{background:var(--wash);justify-self:end}
 .mvd-concierge__form{display:grid;gap:var(--space-2)}
+/* The line above the page: refresh, compact or all open, and when it was last read. */
+.mvd-page{display:flex;flex-direction:column;min-width:0;width:100%}
+.mvd-page-tools{display:flex;flex-wrap:wrap;align-items:center;gap:0 var(--space-3);width:100%;max-width:calc(var(--content) + 32px);margin:0 auto;padding:var(--space-3) 16px 0}
+.mvd-page-tools[hidden]{display:none}
+.mvd-page-tools .ds-page-tools{margin:0}
+.mvd-page-tools__warning{flex-basis:100%;margin:0}
 .mvd-signin{max-width:var(--entry-width);margin-inline:auto}
 .mvd-signin .mvd-figure{margin-bottom:var(--space-3)}
 /* Without the menu (signed out) the page takes the whole width, not the menu's column. */

@@ -29,6 +29,7 @@ import { showLog } from "/static/log.js";
 import { showTasks } from "/static/tasks.js";
 import { showApprovals } from "/static/approvals.js";
 import { showReception } from "/static/reception.js";
+import { bindPageTools } from "/static/page_tools.js";
 import { loadWaiting, waitingCount } from "/static/waiting.js";
 
 // Signed-in browsers hold an HttpOnly session cookie; script never sees a secret.
@@ -190,6 +191,7 @@ function setSignedIn(person, menu = []) {
   account.show(person);
   concierge.allow(signedIn && menu.some((d) => d.items.some((i) => i.path === "/concierge")));
   document.querySelector(".ds-domains").hidden = !signedIn;
+  if (!signedIn) tools.hide();
   // The service worker only shows push messages (ADR 0014); registering it again is harmless.
   if (signedIn) registerWorker();
 }
@@ -570,22 +572,30 @@ function showUnknown() {
 // The address last drawn: another one starts at its top, the same one drawn again keeps its
 // place.
 let drawn = null;
+const pageNow = () => (pageFromHash(location.hash) === "dashboard" ? "reception" : pageFromHash(location.hash));
 
+// True when the page could be read and drawn.
 async function route() {
   if (location.hash !== drawn) window.scrollTo(0, 0);
+  const address = location.hash;
   drawn = location.hash;
   // Pages that got another address keep their old one working (docs/design/product.md 2.6).
   // Replace, so Back does not return to the old address; the hashchange draws the page.
   const moved = { system: "#/machines", security: "#/vault" }[pageFromHash(location.hash)];
-  if (moved) return location.replace(moved);
-  const page = pageFromHash(location.hash) === "dashboard" ? "reception" : pageFromHash(location.hash);
+  if (moved) {
+    location.replace(moved);
+    return false;
+  }
+  const page = pageNow();
+  tools.leave();
+  let read = true;
   markCurrent(document.querySelector(".ds-domains"), page);
   try {
     if (page === "reception") await showReception({ main, t, i18n, json, icons, loadIcon, signin: () => showSignin() }, showCount);
     else if (page === "account" || page === "passkeys") await showPasskeys();
     else if (page === "approvals") await showApprovals({ main, t, i18n, json, signin: () => showSignin() });
     else if (page === "push") await showPush({ main, t, json });
-    else if (page === "monitoring") await showMonitoring({ main, t, i18n, json, icons, loadIcon, confirmYou });
+    else if (page === "monitoring") await showMonitoring({ main, t, i18n, json, icons, loadIcon, confirmYou, fresh: () => tools.fresh() });
     else if (page === "agents") await showAgents({ main, t, i18n, json, icons, loadIcon, signin: () => showSignin() });
     else if (page === "people") await showPeople({ main, t, i18n, json, icons, loadIcon, signin: () => showSignin() });
     else if (page === "roles") await showRoles({ main, t, i18n, json, icons, loadIcon, signin: () => showSignin() });
@@ -605,13 +615,20 @@ async function route() {
     else if (page === "vault") await showSecurity({ main, t, i18n, json, icons, loadIcon, passkey: passkeysSupported() ? signInWithPasskey : null });
     else showUnknown();
   } catch (error) {
-    if (error.signin) return showSignin();
+    if (error.signin) {
+      showSignin();
+      return false;
+    }
+    read = false;
     console.error(error);
     main.innerHTML = figurePage(`<p class="ds-callout ds-callout--danger" role="alert">${esc(t("error.load"))}</p>`);
   }
+  // Another page was asked for while this one was read: that one tells its own time.
+  if (read && location.hash === address) tools.fresh();
   document.getElementById("route-status").textContent = main.querySelector("h1")?.textContent || "";
   // The Reception has just read the same lists.
   if (page !== "reception") countWaiting().catch(() => null);
+  return read;
 }
 
 // The panel shows your latest open thread with the Concierge (ADR 0004 decision 4). What you
@@ -748,6 +765,7 @@ async function redeemLink() {
 // The header and the footer are on the sign-in page too, so they get their texts first.
 i18n.apply(document);
 const concierge = bindConcierge();
+const tools = bindPageTools({ box: document.getElementById("page-tools"), main, t, page: pageNow, redraw: route });
 const account = bindAccountMenu({
   i18n,
   onLanguage: chooseLanguage,
