@@ -92,8 +92,11 @@ def ping_due(core: Core, now: datetime | None = None) -> int:
     day = local.date().isoformat()
     told = 0
     for number in store.due_untold(day):
-        with core.store.unit():
-            if store.due_told(number, day):
-                ping(core, store.get(number), "tasks.push.due")
-                told += 1
+        try:
+            with core.store.unit():
+                if store.due_told(number, day):
+                    ping(core, store.get(number), "tasks.push.due")
+                    told += 1
+        except Exception:  # a fault with one task must not keep the others untold
+            log.exception("telling the owner of a due task failed")
     return told

@@ -95,14 +95,15 @@ that conversation instead.
 
 - **A message of kind `task`** makes a task, owned by its assignee, on the board named like the
   conversation's space (else `estate`), in the same transaction. It copies no word: a member of
-  the conversation sees the first line as its title, anyone else "Task from a conversation"
+  the conversation sees its first 200 characters as its title, anyone else "Task from a conversation"
   (`title_label` in the API). Give it a title of its own by changing the title.
 - **One status.** `open` is `todo`; `accepted` is `doing` or `waiting`; `done` is `done`;
   `refused` is closed as `refused` or `dropped`. The assignee moves it with `hub_task_status`
   and needs no right on the board; a change on the board is written on the message.
 - **An entry of the register `waiting`** is a task on `estate` for the person named at the
-  import. Its first line is the title. Closing or reopening the task writes a new version of
-  the entry with the task's number as the reason; a retired entry closes its task as `dropped`.
+  import. Its first 200 characters are the title. Closing or reopening the task writes a new version of
+  the entry with the task's number as the reason; retiring an entry closes its task as `dropped`,
+  and that task opens again only by putting the entry back in use.
   A new text in the entry replaces title and text of the task; a changed title on the board
   does not go back to the entry.
 - **`mvd tasks import --data DIR --waiting-owner NAME [--apply]`** gives the conversation tasks

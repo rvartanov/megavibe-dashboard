@@ -211,6 +211,8 @@ what a participant had in the hub; where MVD cannot match it exactly is below th
   page that does not exist yet. In the hub it did not. Where another page exists under the
   path, decide per case before giving the grant; where a house rule does, do not give it.
 - Pages of another class under `rules`, `standards` or `roles` wait for approval too.
+- A message of kind `task` is a task on a board too. A board with 1,000 open tasks takes no more:
+  the message is then refused with `409`.
 - A trusted participant no longer sets the status of someone else's task.
 - A participant switched off in the hub gets no grants.
 
