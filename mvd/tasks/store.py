@@ -142,6 +142,11 @@ SCHEMA = Schema(
                 ),
             ),
         ),
+        Migration(
+            2,
+            "the due date an owner was told about",
+            ("ALTER TABLE task ADD COLUMN due_told TEXT",),
+        ),
     ),
 )
 
@@ -569,6 +574,28 @@ class Tasks:
             done = self.get(now.number)
             self._record(conn, who, done, change, sorted(changed))
         return done
+
+    def due_untold(self, day: str) -> list[int]:
+        """The open tasks due on ``day`` whose owner was not told yet."""
+        with self._store.reading() as conn:
+            rows = conn.execute(
+                "SELECT number FROM task WHERE due = ? AND status <> 'done'"
+                " AND owner IS NOT NULL AND due_told IS NOT due ORDER BY number",
+                (day,),
+            ).fetchall()
+        return [int(r[0]) for r in rows]
+
+    def due_told(self, number: int, day: str) -> bool:
+        """Mark that the owner knows the task is due on ``day``; False when that was marked
+        already, or the task is closed or no longer due then. No version: it says nothing
+        about the task itself."""
+        with self._store.unit() as conn:
+            done = conn.execute(
+                "UPDATE task SET due_told = due WHERE number = ? AND due = ?"
+                " AND status <> 'done' AND due_told IS NOT due",
+                (number, day),
+            )
+            return done.rowcount == 1
 
     def place(self, number: int, before: int | None) -> None:
         """Put an open task in its column above task ``before``, or at the bottom. The

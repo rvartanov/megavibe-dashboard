@@ -1644,6 +1644,8 @@
   "tasks.owner.me": "Ik",
   "tasks.owner.role": "rol {name}",
   "tasks.priority.high": "Hoge prioriteit",
+  "tasks.push.assigned": "een taak voor jou",
+  "tasks.push.due": "deze taak is voor vandaag",
   "tasks.reopen": "Heropenen",
   "tasks.reopened": "De taak is weer open.",
   "tasks.save": "Opslaan",
