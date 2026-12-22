@@ -1,0 +1,349 @@
+"""Moving one object to another scope without changing who reaches it (ADR 0012 decision 5).
+
+Some objects (a vault item) can move from one scope to another. Grants are given on scopes,
+so a move by itself would take rights away (from whoever only holds the old place) and hand
+them out (to whoever holds the new one). :func:`carry` changes the grants along, inside the
+caller's transaction, so that every holder has the same rights in the same mode on the
+object as before:
+
+- a holder is a principal with its own grants, a role or a group. Whoever acts, acts with
+  the grants of some of these, so what is equal for each is equal for everyone;
+- who loses it at the new place gets the same action and mode there on the object alone,
+  never on the place around it. The rule that nobody grants more than they hold does not
+  apply: nobody gets anything they did not have;
+- who would gain it is kept out with an exception (``keep_out``), or is accepted by name;
+  otherwise :class:`Widens` stops the move;
+- a token limited to the old place keeps the object next to its own limit. A token limited
+  to the new place, on a principal that reached the object all along, would gain it too.
+  A limit has no exceptions, so that one can only be accepted.
+
+A grant that is already stricter at the new place counts as a change as well: a program that
+read freely would then wait for an approval.
+"""
+
+from __future__ import annotations
+
+import json
+import secrets
+import sqlite3
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass
+
+from mvd.core.identity import Restriction, principal_groups
+from mvd.core.permissions import (
+    MAX_EXCLUDED,
+    Grant,
+    GrantError,
+    Holder,
+    HolderGrant,
+    Mode,
+    Permissions,
+    stricter,
+    strictest,
+)
+from mvd.core.storage import Store, utc_now
+
+# action -> mode, per holder: ``principal:<id>``, ``role:<id>``, ``group:<id>``, ``token:<id>``.
+Reach = Mapping[str, Mapping[str, Mode]]
+
+
+@dataclass(frozen=True)
+class Change:
+    """What one holder would do differently: ``before`` is None for a gain."""
+
+    holder: str
+    action: str
+    before: Mode | None
+    after: Mode
+
+
+class Widens(Exception):
+    """The move changes who reaches the object, and nobody accepted that."""
+
+    def __init__(self, changes: Sequence[Change]) -> None:
+        super().__init__("the new place gives others access, or asks for an approval")
+        self.changes = tuple(changes)
+
+
+@dataclass(frozen=True)
+class Carried:
+    kept: int  # rights that got a grant or a limit of their own at the new place
+    kept_out: tuple[str, ...]  # the grants that got an exception
+    changes: tuple[Change, ...]  # what the caller accepted
+
+
+def reach(perms: Permissions, scope: str, actions: Sequence[str]) -> dict[str, dict[str, Mode]]:
+    """Every holder that reaches ``scope`` with one of ``actions``, and in what mode: the
+    strictest of its own grants that cover it. A disabled principal or role counts too,
+    because it can be switched on again."""
+    found: dict[str, dict[str, Mode]] = {}
+    for key, grants in _all_grants(perms).items():
+        held = {a: mode for a in actions if (mode := perms.grants_mode(grants, a, scope))}
+        if held:
+            found[key] = held
+    return found
+
+
+def _all_grants(perms: Permissions) -> dict[str, list[Grant | HolderGrant]]:
+    with perms.store.reading() as conn:
+        people = [r[0] for r in conn.execute("SELECT DISTINCT principal FROM grant_entry")]
+        roles = [r[0] for r in conn.execute("SELECT DISTINCT role FROM holder_grant") if r[0]]
+        groups = [r[0] for r in conn.execute("SELECT DISTINCT grp FROM holder_grant") if r[0]]
+    found: dict[str, list[Grant | HolderGrant]] = {}
+    for p in people:
+        found[f"principal:{p}"] = list(perms.grants_of(str(p)))
+    for kind, ids in (("role", roles), ("group", groups)):
+        for i in ids:
+            found[f"{kind}:{i}"] = list(perms.holder_grants(Holder(kind, str(i))))
+    return found
+
+
+@dataclass(frozen=True)
+class _Token:
+    """A token with a limit of its own, and the holders whose grants it can act with."""
+
+    limit: Restriction
+    sources: tuple[str, ...]
+
+
+def _tokens(conn: sqlite3.Connection) -> dict[str, _Token]:
+    """Every limited token that was not taken back and did not run out, also of someone who
+    is disabled now. Its principal acts as itself or as any role it fills."""
+    rows = conn.execute(
+        "SELECT id, principal, patterns, scope, also FROM token WHERE patterns IS NOT NULL"
+        " AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)",
+        (utc_now(),),
+    ).fetchall()
+    found = {}
+    for token, principal, patterns, scope, also in rows:
+        groups = principal_groups(conn, str(principal))
+        marks = ",".join("?" * len(groups))
+        roles = conn.execute(
+            "SELECT DISTINCT role FROM assignment WHERE ended_at IS NULL"  # noqa: S608
+            f" AND (principal = ? OR grp IN ({marks}))",
+            (principal, *groups),
+        ).fetchall()
+        found[str(token)] = _Token(
+            Restriction(tuple(json.loads(patterns)), scope, tuple(json.loads(also or "[]"))),
+            (
+                f"principal:{principal}",
+                *(f"group:{g}" for g in groups),
+                *(f"role:{r[0]}" for r in roles),
+            ),
+        )
+    return found
+
+
+def _keep_tokens(
+    perms: Permissions,
+    conn: sqlite3.Connection,
+    tokens: Mapping[str, _Token],
+    old: str,
+    new: str,
+    actions: Sequence[str],
+) -> int:
+    """A token limited to the old place gets the object at its new place next to its limit.
+    What it had of the old place by name goes, so nothing put there later is within it."""
+    count = 0
+    for token, one in tokens.items():
+        if any(
+            perms.within_limit(one.limit, a, old) and not perms.within_limit(one.limit, a, new)
+            for a in actions
+        ):
+            conn.execute(
+                "UPDATE token SET also = ? WHERE id = ?",
+                (json.dumps(sorted({*one.limit.also, new} - {old})), token),
+            )
+            count += 1
+        elif old in one.limit.also:
+            conn.execute(
+                "UPDATE token SET also = ? WHERE id = ?",
+                (json.dumps(sorted({*one.limit.also} - {old})), token),
+            )
+    return count
+
+
+def _token_gains(
+    perms: Permissions,
+    tokens: Mapping[str, _Token],
+    old: str,
+    new: str,
+    before: Reach,
+    after: Reach,
+) -> list[Change]:
+    """What a limited token would do with the object from now on and could not before: a token
+    limited to the new place, or one that acts for a holder that gains. ``tokens`` are as
+    they were before the move."""
+    found = []
+    for token, one in sorted(tokens.items()):
+        held: dict[str, Mode] = {}
+        for source in one.sources:
+            for action, mode in after.get(source, {}).items():
+                held[action] = strictest([mode, held.get(action, Mode.FREE)])
+        found += [
+            Change(f"token:{token}", action, None, mode)
+            for action, mode in sorted(held.items())
+            if (
+                any(action in set(after.get(s, {})) - set(before.get(s, {})) for s in one.sources)
+                if perms.within_limit(one.limit, action, old)
+                else perms.within_limit(one.limit, action, new)
+            )
+        ]
+    return found
+
+
+def carry(
+    perms: Permissions,
+    old: str,
+    new: str,
+    actions: Sequence[str],
+    *,
+    by: str,
+    keep_out: bool = False,
+    accept: Collection[str] = (),
+) -> Carried:
+    """Give every holder on ``new`` what it had on ``old``, and nobody more. ``accept`` names
+    the holders whose changes are fine; any other change raises :class:`Widens`. Call it in
+    the transaction that moves the object: an exception takes everything back."""
+    if not perms.scope_ok(old) or not perms.scope_ok(new) or old == new:
+        raise GrantError("invalid scope")
+    store: Store = perms.store
+    with store.unit() as conn:
+        before = reach(perms, old, actions)
+        tokens = _tokens(conn)
+        # A right on the object itself goes along with it.
+        kept = 0
+        for table in ("grant_entry", "holder_grant"):
+            kept += conn.execute(
+                f"UPDATE {table} SET scope = ? WHERE scope = ?",  # noqa: S608 (fixed table names)
+                (new, old),
+            ).rowcount
+        kept_out: tuple[str, ...] = ()
+        if keep_out:
+            kept_out = _keep_out(perms, conn, new, actions, before)
+        now = reach(perms, new, actions)
+        for holder, held in before.items():
+            for action, mode in held.items():
+                at_new = now.get(holder, {}).get(action)
+                if at_new is None or stricter(mode, at_new):
+                    _give(conn, holder, action, new, mode, by)
+                    kept += 1
+        kept += _keep_tokens(perms, conn, tokens, old, new, actions)
+        after = reach(perms, new, actions)
+        changes = _changes(before, after) + _token_gains(perms, tokens, old, new, before, after)
+        if any(c.holder not in accept for c in changes):
+            raise Widens(changes)
+        return Carried(kept, kept_out, tuple(changes))
+
+
+def _changes(before: Reach, after: Reach) -> list[Change]:
+    for holder, held in before.items():
+        if set(held) - set(after.get(holder, {})):
+            raise RuntimeError("a move took a right away")  # never: it was given just now
+    found = []
+    for holder in sorted(after):
+        for action, mode in sorted(after[holder].items()):
+            had = before.get(holder, {}).get(action)
+            if had is not mode:
+                found.append(Change(holder, action, had, mode))
+    return found
+
+
+def _keep_out(
+    perms: Permissions,
+    conn: sqlite3.Connection,
+    new: str,
+    actions: Sequence[str],
+    before: Reach,
+) -> tuple[str, ...]:
+    """An exception for the object in every grant that would hand out more than before. What
+    the same grant gave rightly comes back as a grant on the object alone."""
+    done = []
+    for holder, grants in _all_grants(perms).items():
+        had = before.get(holder, {})
+        for grant in grants:
+            gives = [a for a in actions if perms.grants_mode([grant], a, new)]
+            if all(a in had for a in gives):
+                continue
+            table = "holder_grant" if isinstance(grant, HolderGrant) else "grant_entry"
+            if grant.scope == new:
+                # Left from an object that was here before; an exception is always inside.
+                conn.execute(f"DELETE FROM {table} WHERE id = ?", (grant.id,))  # noqa: S608
+            else:
+                cut = sorted({*grant.excluded, new})
+                if len(cut) > MAX_EXCLUDED:
+                    raise GrantError(f"at most {MAX_EXCLUDED} exceptions in one grant")
+                conn.execute(
+                    f"UPDATE {table} SET excluded = ? WHERE id = ?",  # noqa: S608
+                    (json.dumps(cut), grant.id),
+                )
+            done.append(grant.id)
+    return tuple(done)
+
+
+def _give(
+    conn: sqlite3.Connection, holder: str, action: str, scope: str, mode: Mode, by: str
+) -> None:
+    kind, _, target = holder.partition(":")
+    values = (action, scope, mode.value, f"move by {by}", utc_now(), target)
+    if kind == "principal":
+        conn.execute(
+            "INSERT INTO grant_entry (id, pattern, scope, mode, granted_by, granted_at, principal)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?)",
+            ("g_" + secrets.token_hex(8), *values),
+        )
+    else:
+        column = "role" if kind == "role" else "grp"
+        conn.execute(
+            "INSERT INTO holder_grant (id, pattern, scope, mode, granted_by, granted_at,"  # noqa: S608
+            f" {column}) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            ("hg_" + secrets.token_hex(8), *values),
+        )
+
+
+def left(perms: Permissions, scope: str) -> None:
+    """The object really left ``scope``: the exceptions for it there go, so they do not pile
+    up. Until then they still hide it from who may not see it."""
+    with perms.store.unit() as conn:
+        _drop_exceptions(conn, scope)
+
+
+def _drop_exceptions(conn: sqlite3.Connection, scope: str) -> None:
+    for table in ("grant_entry", "holder_grant"):
+        rows = conn.execute(
+            f"SELECT id, excluded FROM {table} WHERE excluded IS NOT NULL"  # noqa: S608
+        ).fetchall()
+        for grant, excluded in rows:
+            if scope in (cut := json.loads(excluded)):
+                cut.remove(scope)
+                conn.execute(
+                    f"UPDATE {table} SET excluded = ? WHERE id = ?",  # noqa: S608
+                    (json.dumps(cut) if cut else None, grant),
+                )
+
+
+def forget(perms: Permissions, scope: str) -> None:
+    """Nothing is at ``scope`` any more, and something else may come there: the grants on it,
+    the exceptions for it, what tokens have of it by name and open approvals for it go. Only
+    for the scope of one object that was moved away."""
+    with perms.store.unit() as conn:
+        for table in ("grant_entry", "holder_grant"):
+            conn.execute(f"DELETE FROM {table} WHERE scope = ?", (scope,))  # noqa: S608
+        _drop_exceptions(conn, scope)
+        for table in ("approval", "proposal"):
+            conn.execute(
+                f"UPDATE {table} SET expires_at = ? WHERE scope = ? AND expires_at > ?"  # noqa: S608
+                " AND status IN ('pending', 'escalated', 'approved')",
+                (utc_now(), scope, utc_now()),
+            )
+        rows = conn.execute("SELECT id, also FROM token WHERE also IS NOT NULL").fetchall()
+        for token, also in rows:
+            if scope in (left := json.loads(also)):
+                left.remove(scope)
+                conn.execute(
+                    "UPDATE token SET also = ? WHERE id = ?",
+                    (json.dumps(left) if left else None, token),
+                )
+
+
+__all__ = ["Carried", "Change", "Reach", "Widens", "carry", "forget", "left", "reach"]

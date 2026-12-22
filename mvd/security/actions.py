@@ -4,19 +4,26 @@ Reading or writing a secret value is ``risky``: only a grant that names the acti
 exactly covers it, so no wildcard and no ``*.read`` template ever hands out secrets.
 Folder and item *names* are a plain read. Every vault action is scoped to a folder,
 ``vault:<folder>`` with each part of the folder path percent-encoded
-(:func:`folder_scope`); a grant on a folder covers its subfolders.
+(:func:`folder_scope`); a grant on a folder covers its subfolders and items. One item has a
+scope of its own inside its folder's (:func:`item_scope`, ADR 0012).
 """
 
 from __future__ import annotations
 
+import re
+from urllib.parse import unquote
+
 from mvd.core.actions import Action, Risk
 from mvd.core.permissions import RoleTemplate, scope_segment
+from mvd.security.vault import check_folder
 
 OVERVIEW_READ = "security.overview.read"
 FOLDER_READ = "security.folder.read"
 FOLDER_CREATE = "security.folder.create"
 SECRET_READ = "security.secret.read"  # noqa: S105 (an action name)
 SECRET_WRITE = "security.secret.write"  # noqa: S105 (an action name)
+SECRET_MOVE = "security.secret.move"  # noqa: S105 (an action name)
+ALIAS_REMOVE = "security.alias.remove"
 TOKEN_MANAGE = "security.token.manage"  # noqa: S105 (an action name)
 # A GitHub token for one repository (ADR 0002, first connection), one action per level.
 GITHUB_READ = "security.github.read"
@@ -29,6 +36,16 @@ ACTIONS = (
     Action(FOLDER_CREATE, Risk.WRITE, "action.security.folder.create"),
     Action(SECRET_READ, Risk.RISKY, "action.security.secret.read"),
     Action(SECRET_WRITE, Risk.RISKY, "action.security.secret.write"),
+    # A move shows no value, but the plan behind it is what a person decides on: not proposed.
+    Action(SECRET_MOVE, Risk.RISKY, "action.security.secret.move", proposable=False),
+    # From then on whoever still uses the old address gets nothing: always a person's word.
+    Action(
+        ALIAS_REMOVE,
+        Risk.RISKY,
+        "action.security.alias.remove",
+        person_decides=True,
+        proposable=False,
+    ),
     # Issuing vault tokens checks the caller's own reach, so it is never proposed.
     Action(TOKEN_MANAGE, Risk.RISKY, "action.security.token.manage", proposable=False),
     # A token leaves MVD, so it is never proposed: a role without the grant asks for it.
@@ -39,9 +56,40 @@ ACTIONS = (
 
 ROLES = (RoleTemplate("security-viewer", "role.security_viewer", (OVERVIEW_READ, FOLDER_READ)),)
 
-SCOPE_PREFIX = "vault:"
+# What somebody can do with one item; a move keeps these as they are.
+ITEM_ACTIONS = (FOLDER_READ, SECRET_READ, SECRET_WRITE)
+
+SCOPE_TYPE = "vault"
+SCOPE_PREFIX = SCOPE_TYPE + ":"
+# The last part of an item's scope: an encoded slash, which no part of a folder path ever
+# holds, and the item's mark (Vault.item_mark), so grants and the audit log do not name it.
+_ITEM = re.compile(r"%2F[0-9a-f]{16}")
 
 
 def folder_scope(folder: str) -> str:
     """The scope of a vault folder: ``vault:`` and each path part percent-encoded."""
     return SCOPE_PREFIX + "/".join(scope_segment(part) for part in folder.split("/"))
+
+
+def item_scope(folder: str, mark: str) -> str:
+    """The scope of one item: inside its folder's, and never the scope of a subfolder."""
+    return f"{folder_scope(folder)}/%2F{mark}"
+
+
+def split_scope(scope: str) -> tuple[str, str | None] | None:
+    """The folder and, for an item, the mark behind a vault scope; None when it is not in
+    the one form :func:`folder_scope` and :func:`item_scope` give."""
+    if not scope.startswith(SCOPE_PREFIX):
+        return None
+    parts = scope.removeprefix(SCOPE_PREFIX).split("/")
+    mark = parts.pop().removeprefix("%2F") if _ITEM.fullmatch(parts[-1]) else None
+    try:
+        folder = check_folder("/".join(unquote(p, errors="strict") for p in parts))
+    except ValueError:
+        return None
+    again = folder_scope(folder) if mark is None else item_scope(folder, mark)
+    return (folder, mark) if again == scope else None
+
+
+def scope_ok(scope: str) -> bool:
+    return split_scope(scope) is not None

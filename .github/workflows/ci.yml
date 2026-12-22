@@ -87,11 +87,13 @@ jobs:
       - name: Install from the lock
         run: uv sync --locked
 
-      # The version of playwright in the lock file names the exact browser build.
+      # The version of playwright in the lock file names the exact browser build. The runner has
+      # the system libraries a browser needs, so none are installed: that took minutes, or more
+      # than this job's limit when the package mirror was slow.
       - name: Install the browser
         run: |
           npm ci --ignore-scripts --no-audit --no-fund --prefix tools/pages
-          tools/pages/node_modules/.bin/playwright install --with-deps --only-shell chromium
+          tools/pages/node_modules/.bin/playwright install --only-shell chromium
 
       - name: Open every page
         run: tools/pages/run.sh

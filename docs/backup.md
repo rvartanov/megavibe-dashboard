@@ -15,6 +15,9 @@ sqlite3 VAULT/store.sqlite3 ".backup 'COPY/store.sqlite3'"
 
 Run it as the user MVD runs as, into a private directory, with a new file name each time.
 
+**Restore the two together.** Rights and old addresses in the database belong to places in the vault, so
+use copies from the same run, and move no vault items while a backup runs.
+
 **Keep the vault key apart.** The vault file is encrypted, the key is not in it. Store the key
 somewhere else than the backup: whoever has both has every secret, and without the key the
 copy is worth nothing.

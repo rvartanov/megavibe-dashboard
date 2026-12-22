@@ -3,6 +3,12 @@
 
 from __future__ import annotations
 
+import os
+import signal
+import socket
+import subprocess
+import sys
+import time
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -440,3 +446,33 @@ def test_serve_comes_up_when_the_system_runtime_cannot_start(
     assert code == cli.EXIT_OK
     assert started == [True]
     assert "does not answer" in capsys.readouterr().err
+
+
+# -- stopping the server (found with a real Tailscale, #14) ------------------------------------
+
+
+def test_sigterm_stops_the_caddy_that_serve_started(tmp_path: Path) -> None:
+    data = tmp_path / "data"
+    assert cli.main(["init", "--data", str(data), "--admin", "admin"], EN) == cli.EXIT_OK
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    args = ["serve", "--data", str(data), "--port", str(port), "--system-caddy", str(FAKE_CADDY)]
+    code = f"import sys; from mvd import cli; sys.exit(cli.main({args!r}))"
+    server = subprocess.Popen([sys.executable, "-c", code], env={**os.environ, **EN})
+    runtime = CaddyRuntime(data / "system", FAKE_CADDY, 8780)
+    try:
+        for _ in range(300):
+            with socket.socket() as probe:
+                if probe.connect_ex(("127.0.0.1", port)) == 0:
+                    break
+            assert server.poll() is None
+            time.sleep(0.1)
+        assert runtime.ping()
+        server.send_signal(signal.SIGTERM)
+        assert server.wait(timeout=30) == cli.EXIT_OK
+        assert not runtime.ping()
+    finally:
+        if server.poll() is None:
+            server.kill()
+            server.wait()

@@ -68,6 +68,17 @@ dekt zijn submappen), niet per item.
    alias, kaart Kluis); (d) een generale repetitie op een kopie van de kluis; (e) de
    verhuizing, dan de rechten naar rollen, dan de aliassen opruimen op het woord van de beheerder.
 
+## Zoals gebouwd (22-12-2026)
+
+- De itemscope is `vault:<map>/%2F<merk>`, met het merk (een hash met sleutel) van het item in plaats van
+  zijn naam. Rechten en logboek bevatten dus geen itemnamen.
+- "Alleen leesbaar voor die persoon" bij `people/<naam>/` is het begin: de persoon mag een rol toegang geven.
+- `security.secret.move` is op beide plekken nodig. Alleen een mens die namens zichzelf handelt aanvaardt
+  dat anderen toegang krijgen, en alleen wat die ook met een recht zou mogen geven; een agent kan hen alleen buiten houden. Een oud adres laten vervallen is een
+  eigen actie (`security.alias.remove`) waarover een mens beslist.
+- Nog niet gebouwd: de kluispagina stelt voor een nieuw geheim nog geen map van een rol voor, en een
+  geïmporteerde credential aan een rol koppelen (besluit 2) hoort bij de verhuizing zelf (stap e).
+
 ## Gevolgen
 
 - Het bouwen raakt geheimen en toegang: elke stap krijgt een onafhankelijke review voor de

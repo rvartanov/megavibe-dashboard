@@ -8,6 +8,7 @@ import {
   ACCESS_ICONS, API, NAME_PATTERN, bindRights, changer, confirmPart, errorText, idFromHash, loadRights, onEach, optional, quietIcon, rights,
   rightsPart, send,
 } from "/static/access.js";
+import { bindRoleVault, loadRoleVault, outsideVault, roleVaultPart } from "/static/vault_reach.js";
 
 const PAGE = "#/roles";
 const MANAGE = "core.role.manage";
@@ -98,6 +99,7 @@ async function showRole(ctx, id) {
   // Nobody changes the rights of a role they fill.
   const mine = open(role).some((a) => a.principal === me.id);
   const can = may("core.grant.manage") && !mine;
+  const vault = await loadRoleVault(ctx, id, can);
   const state = t(role.active ? "roles.active" : "roles.paused");
   const toggle = !may(MANAGE)
     ? ""
@@ -107,7 +109,8 @@ async function showRole(ctx, id) {
   main.innerHTML = `${back}<h1>${esc(role.name)}</h1><p id="roles-status" role="status"></p>
     <p class="mvd-mon-head">${quietIcon(ctx, role.active ? "circle-check" : "clock", state, role.active ? "healthy" : "unknown")} ${esc(state)}</p>
     ${role.description ? `<p>${esc(role.description)}</p>` : ""}
-    ${rightsPart(ctx, { title: t("roles.grants"), grants: role.grants, rights: choice, can, empty: t("roles.grants.empty") })}
+    ${rightsPart(ctx, { title: t("roles.grants"), grants: outsideVault(role.grants, vault), rights: choice, can, empty: t("roles.grants.empty") })}
+    ${roleVaultPart(ctx, role, vault, can)}
     ${mine && may("core.grant.manage") ? `<p class="ds-muted">${esc(t("roles.own"))}</p>` : ""}
     ${filledPart(ctx, role, people, may, me)}
     ${toggle ? `<section class="mvd-mon-section">${toggle}</section>` : ""}`;
@@ -116,6 +119,7 @@ async function showRole(ctx, id) {
   const change = changer(ctx, me, "roles-status", () => showRole(ctx, id));
   const on = onEach(main);
   bindRights(ctx, change, `${API}/estate/roles/${at}/grants`);
+  bindRoleVault(ctx, change, `${API}/estate/roles/${at}/grants`);
   on("[data-end]", "click", (el) =>
     change(() => send(ctx, `${API}/estate/assignments/${encodeURIComponent(el.dataset.end)}`, "DELETE"), "roles.assignment.ended"));
   on("form[data-assign]", "submit", (el, data) =>
