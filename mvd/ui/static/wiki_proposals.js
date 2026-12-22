@@ -64,7 +64,7 @@ export async function showProposal(ctx, id, done = "") {
   const revise = p.mine && live ? `<details><summary>${esc(t("docs.proposal.revise"))}</summary>
     <form class="mvd-route-form" data-revise>
       ${p.outdated ? `<p>${esc(t("docs.proposal.merge"))}</p>
-      <pre class="mvd-diff" tabindex="0" aria-label="${esc(t("docs.proposal.merge"))}">${esc(p.page_diff)}</pre>
+      <pre class="mvd-diff" tabindex="0" role="group" aria-label="${esc(t("docs.proposal.merge"))}">${esc(p.page_diff)}</pre>
       <label class="ds-check"><input type="checkbox" required> <span>${esc(t("docs.proposal.merged"))}</span></label>` : ""}
       <label class="ds-field"><span class="ds-label">${esc(t("docs.edit.body"))}</span>
         <textarea class="ds-textarea" name="body" rows="14" required maxlength="200000">${esc(p.body)}</textarea>
@@ -79,7 +79,7 @@ export async function showProposal(ctx, id, done = "") {
     ${p.reason ? `<p>${esc(t("docs.proposal.reason", { text: p.reason }))}</p>` : ""}
     ${p.outdated ? `<p class="ds-callout ds-callout--warning">${esc(t("docs.proposal.outdated", { base: p.base_version, current: p.page_version }))}</p>` : ""}
     <section aria-labelledby="proposal-changes"><h2 id="proposal-changes">${esc(t("docs.proposal.changes"))}</h2>
-      <pre class="mvd-diff" tabindex="0" aria-labelledby="proposal-changes">${esc(p.diff)}</pre>
+      <pre class="mvd-diff" tabindex="0" role="group" aria-labelledby="proposal-changes">${esc(p.diff)}</pre>
       <details><summary>${esc(t("docs.proposal.text"))}</summary><article class="ds-prose">${renderMarkdown(p.body)}</article></details></section>
     ${buttons ? `<form class="mvd-route-form" data-decide>
       <label class="ds-field"><span class="ds-label">${esc(t("docs.proposal.note"))}</span>

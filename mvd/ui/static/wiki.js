@@ -167,6 +167,12 @@ async function showList(ctx, query) {
   bindSave(ctx, ctx.main);
 }
 
+// The page shows its title as the h1; a first heading that repeats it is left out of the text.
+function withoutTitle(body, title) {
+  const first = body.match(/^\s*#\s+(.+?)\s*#*\s*(?:\r?\n|$)/);
+  return first && first[1] === title ? body.slice(first[0].length) : body;
+}
+
 async function showPage(ctx, path, version) {
   const t = ctx.t;
   const [answer, { proposals }] = await Promise.all([
@@ -184,7 +190,7 @@ async function showPage(ctx, path, version) {
       <a href="${pageHref(page.path)}">${esc(t("docs.to_current"))}</a></p>` : ""}
     <p><a href="${pageHref(page.path, "history")}">${esc(t("docs.history"))}</a></p>
     ${proposals.length ? `<p><a href="#/docs?view=proposals&amp;path=${esc(page.path)}">${esc(t("docs.proposals.on_page", { count: proposals.length }))}</a></p>` : ""}
-    <article class="ds-prose">${renderMarkdown(shown.body)}</article>
+    <article class="ds-prose">${renderMarkdown(withoutTitle(shown.body, shown.title))}</article>
     ${old ? "" : `<details><summary>${esc(t("docs.edit"))}</summary>${editorHtml(ctx, { path: page.path, body: shown.body, base: page.version, propose: !answer.may_write })}</details>`}`;
   bindSave(ctx, ctx.main);
 }
@@ -202,7 +208,7 @@ async function showHistory(ctx, path) {
       v.restored_from ? t("docs.history.restored", { version: v.restored_from }) : "",
     ].filter(Boolean);
     const changes = v.version > 1
-      ? `<details data-diff="${esc(String(v.version))}"><summary>${esc(t("docs.history.changes"))}</summary><pre class="mvd-diff"></pre></details>`
+      ? `<details data-diff="${esc(String(v.version))}"><summary>${esc(t("docs.history.changes"))}</summary><pre class="mvd-diff" tabindex="0" role="group" aria-label="${esc(t("docs.history.changes"))}"></pre></details>`
       : "";
     const restore = v.version !== page.version
       ? `<button class="ds-btn" type="button" data-restore="${esc(String(v.version))}">${esc(t("docs.history.restore"))}</button>`
@@ -251,8 +257,11 @@ async function showHistory(ctx, path) {
   }
 }
 
-function cell(value) {
-  return esc(Array.isArray(value) ? value.join(", ") : value == null ? "" : String(value));
+// A register value as text. People are stored by id; `names` has the names the reader may see.
+function cell(field, value, names) {
+  const one = (typ, v) => (typ === "date" ? formatDate(v) : typ === "participant" ? names[v] || v : String(v));
+  if (value == null || value === "") return "";
+  return esc(Array.isArray(value) ? value.map((v) => one(field.of, v)).join(", ") : one(field.type, value));
 }
 
 async function showRegisters(ctx) {
@@ -283,7 +292,7 @@ async function showRegisters(ctx) {
     <td>${esc(t("docs.updated", { date: formatDateTime(v.updated_at), name: v.author_name }))}</td></tr>`;
   const valuesHtml = values === null ? "" : `<section aria-labelledby="wiki-values"><h2 id="wiki-values">${esc(t("docs.values"))}</h2>
     <p class="ds-muted">${esc(t("docs.values.about"))}</p>
-    ${values.length ? `<div class="ds-table-wrap"><table class="ds-table"><thead><tr>
+    ${values.length ? `<div class="ds-table-wrap" tabindex="0" role="group" aria-labelledby="wiki-values"><table class="ds-table"><thead><tr>
       <th scope="col">${esc(t("docs.values.key"))}</th><th scope="col">${esc(t("docs.values.value"))}</th><th scope="col">${esc(t("docs.values.updated"))}</th>
       </tr></thead><tbody>${values.map(value).join("")}</tbody></table></div>` : `<p class="ds-muted">${esc(t("docs.values.none"))}</p>`}</section>`;
   // Ready-made registers this person may still create, in the language of the page.
@@ -325,16 +334,16 @@ async function showRegister(ctx, name, retired) {
   const reg = await ctx.json(`${API}/registers/${encodeURIComponent(name)}${retired ? "?retired=true" : ""}`);
   const head = reg.fields.map((f) => `<th scope="col">${esc(f.name)}${f.required ? ` <span class="ds-muted">${esc(t("docs.register.required"))}</span>` : ""}</th>`).join("");
   const row = (e) => `<tr><th scope="row"><code>${esc(e.key)}</code>${e.retired ? ` <span class="ds-badge ds-badge--neutral">${esc(t("docs.register.retired"))}</span>` : ""}</th>
-    ${reg.fields.map((f) => `<td>${f.type === "date" ? esc(formatDate(e.data[f.name])) : cell(e.data[f.name])}</td>`).join("")}
+    ${reg.fields.map((f) => `<td>${cell(f, e.data[f.name], reg.names || {})}</td>`).join("")}
     <td>${esc(t("docs.version", { version: e.version }))}<br><span class="ds-muted">${esc(t("docs.updated", { date: formatDateTime(e.updated_at), name: e.author_name }))}</span></td></tr>`;
   const toggle = retired
     ? `<a href="#/docs?view=register&amp;name=${esc(name)}">${esc(t("docs.register.hide_retired"))}</a>`
     : `<a href="#/docs?view=register&amp;name=${esc(name)}&amp;retired=1">${esc(t("docs.register.show_retired"))}</a>`;
   ctx.main.innerHTML = `<p><a href="#/docs?view=registers">${esc(t("docs.registers.back"))}</a></p>
-    <h1>${esc(reg.title)}</h1><p class="ds-muted"><code>${esc(reg.name)}</code></p>
+    <h1 id="wiki-register">${esc(reg.title)}</h1><p class="ds-muted"><code>${esc(reg.name)}</code></p>
     ${reg.about ? `<p>${esc(reg.about)}</p>` : ""}
     <p>${toggle}</p>
-    ${reg.entries.length ? `<div class="ds-table-wrap"><table class="ds-table"><thead><tr><th scope="col">${esc(t("docs.register.key"))}</th>${head}<th scope="col">${esc(t("docs.values.updated"))}</th></tr></thead>
+    ${reg.entries.length ? `<div class="ds-table-wrap" tabindex="0" role="group" aria-labelledby="wiki-register"><table class="ds-table"><thead><tr><th scope="col">${esc(t("docs.register.key"))}</th>${head}<th scope="col">${esc(t("docs.values.updated"))}</th></tr></thead>
       <tbody>${reg.entries.map(row).join("")}</tbody></table></div>` : `<p class="ds-muted">${esc(t("docs.register.empty"))}</p>`}
     <p class="ds-hint">${esc(t("docs.register.how"))}</p>`;
 }

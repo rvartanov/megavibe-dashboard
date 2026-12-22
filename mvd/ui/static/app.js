@@ -487,8 +487,8 @@ async function renderNav(menu) {
 // Whether the menu has the wiki: without it, asking for proposals is only a refusal in the audit.
 let readsWiki = false;
 
-// How much waits for you, on the Reception entry of the menu: approvals and proposals (also for the wiki) to
-// decide and open cases. A list you may not read counts as nothing.
+// How much waits for you, on the Reception entry of the menu: approvals and proposals (also
+// for the wiki) to decide and open cases. A list you may not read counts as nothing.
 async function countWaiting() {
   const list = (url, pick) => json(url).then(pick, () => []);
   const [approvals, proposals, wiki, cases] = await Promise.all([

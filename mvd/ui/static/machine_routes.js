@@ -83,7 +83,7 @@ function form(ctx, can, machine) {
   const id = (field) => `mr-${esc(machine)}-${field}`;
   const field = (name, label, input) => `<label class="ds-field" for="${id(name)}"><span class="ds-label">${esc(ctx.t(label))}</span>${input}</label>`;
   return `<form class="mvd-route-form" data-mr-form novalidate>
-    <h4>${esc(ctx.t("system.route.form_new"))}</h4>
+    <h3>${esc(ctx.t("system.route.form_new"))}</h3>
     ${field("domain", "system.field.domain", `<input class="ds-input" id="${id("domain")}" name="domain" required maxlength="253" autocomplete="off" autocapitalize="none" spellcheck="false">`)}
     ${field("path", "system.field.path", `<input class="ds-input" id="${id("path")}" name="path" value="/" maxlength="255" autocomplete="off" autocapitalize="none" spellcheck="false">`)}
     ${field("port", "system.field.port", `<input class="ds-input" id="${id("port")}" name="port" required inputmode="numeric" autocomplete="off">`)}
@@ -100,11 +100,11 @@ function planCard(ctx, plan, can) {
        ${can.publish ? "" : `<p class="ds-callout ds-callout--warning" role="status">${esc(t("system.preview.needs_publish"))}</p>`}`
     : "";
   return `<section class="ds-card mvd-plan">
-    <h4 tabindex="-1">${esc(t("system.preview.title"))}</h4>
+    <h3 tabindex="-1">${esc(t("system.preview.title"))}</h3>
     <p>${esc(t("system.preview.nothing_applied"))}</p>
     <p>${esc(t("system.machine_routes.plan", { revision: plan.next_revision }))}</p>
-    <details><summary>${esc(t("system.preview.details"))}</summary><pre class="mvd-diff">${esc(plan.diff)}</pre></details>
-    <details><summary>${esc(t("system.machine_routes.file"))}</summary><pre class="mvd-diff">${esc(plan.file)}</pre></details>
+    <details><summary>${esc(t("system.preview.details"))}</summary><pre class="mvd-diff" tabindex="0" role="group" aria-label="${esc(t("system.preview.details"))}">${esc(plan.diff)}</pre></details>
+    <details><summary>${esc(t("system.machine_routes.file"))}</summary><pre class="mvd-diff" tabindex="0" role="group" aria-label="${esc(t("system.machine_routes.file"))}">${esc(plan.file)}</pre></details>
     ${publicBlock}
     <p class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="button" data-mr-apply${plan.public ? " disabled" : ""}>${esc(t("system.preview.apply"))}</button>
       <button class="ds-btn" type="button" data-mr-discard>${esc(t("system.preview.discard"))}</button></p>
@@ -175,7 +175,7 @@ export async function renderMachineRoutes(ctx, box, machine, has, message = "", 
       }
       return reload(t("system.machine_routes.saved"));
     });
-    planBox.querySelector("h4").focus?.();
+    planBox.querySelector("h3").focus?.();
     return null;
   }
 
