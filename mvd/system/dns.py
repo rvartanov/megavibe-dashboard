@@ -11,9 +11,9 @@ The first provider is TransIP (REST API v6). The account name, the zones and the
 are server settings (Settings > DNS, ADR 0011): saved from the page, the key write only in the
 vault (``mvd/dns-transip-key``), or set on the server, which wins and locks them:
 ``MVD_DNS_TRANSIP_LOGIN``, ``MVD_DNS_ZONES``, and ``MVD_DNS_TRANSIP_KEY_FILE`` or the systemd
-credential ``dns-transip-key``; a key file must be private
-(:mod:`mvd.core.secret_file`). Read tokens are asked read only and kept until shortly before they expire; a change asks a short write token of
-its own (:mod:`mvd.system.dns_changes` decides what may change). ``MVD_DNS_ZONES`` (comma
+credential ``dns-transip-key``; a key file must be private (:mod:`mvd.core.secret_file`).
+Read tokens are asked read only and kept until shortly before they expire; a change asks a
+short write token of its own (:mod:`mvd.system.dns_changes` decides what may change). ``MVD_DNS_ZONES`` (comma
 separated) limits the zones; without it every domain on the account is read. MVD never
 changes a record from a page: these settings only feed the read-only overview and the
 Concierge's change tools.
