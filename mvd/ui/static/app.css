@@ -35,6 +35,7 @@
 .mvd-account__choice{display:grid;gap:var(--space-1);padding:var(--space-2) var(--space-3);border-top:1px solid var(--subtle)}
 .mvd-account__choice>span:first-child{color:var(--secondary);font-size:var(--type-secondary)}
 .mvd-choices{display:flex;border:1px solid var(--line);border-radius:var(--radius-m);overflow:hidden}
+.mvd-choices--page{max-width:var(--entry-width)}
 .mvd-choices button{flex:1;min-height:var(--control);padding:0 var(--space-2);border:0;background:none;color:var(--ink-2);font:inherit;cursor:pointer}
 .mvd-choices button+button{border-inline-start:1px solid var(--line)}
 .mvd-choices button[aria-pressed=true]{background:var(--wash);color:var(--ink);font-weight:600;box-shadow:inset 0 -3px var(--accent)}
