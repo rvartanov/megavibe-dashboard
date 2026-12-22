@@ -7,8 +7,10 @@ board the caller may not read answers "no such task", like one that does not exi
 A change that needs more than one right (moving a task to another board, an undo that puts
 back a status) needs all of them, and is recorded once with the strictest of their modes.
 
-Not here yet (later steps of ADR 0015): the MCP tools and link titles, the page, pings, and
-the conversation tasks and ``waiting`` register moving in.
+The MCP tools are in :mod:`mvd.tasks.tools`.
+
+Not here yet (later steps of ADR 0015): link titles, the page, pings, and the
+conversation tasks and the ``waiting`` register moving in.
 """
 
 from __future__ import annotations
@@ -26,6 +28,7 @@ from mvd.core.context import Core
 from mvd.core.domain import Domain
 from mvd.core.identity import Principal
 from mvd.core.permissions import Holder, Mode, RoleTemplate, strictest
+from mvd.core.tools import Tool
 from mvd.core.web import CallerDep
 from mvd.core.web import perform as web_perform
 from mvd.tasks.store import (
@@ -61,6 +64,7 @@ from mvd.tasks.store import (
     clean,
     parse_id,
 )
+from mvd.tasks.tools import tools as task_tools
 
 READ = "tasks.task.read"
 CREATE = "tasks.task.create"
@@ -718,6 +722,20 @@ def router(core: Core) -> APIRouter:
     return api
 
 
+def tools(core: Core) -> list[Tool]:
+    return task_tools(
+        Service(core, core.perform),
+        {
+            "read": READ,
+            "create": CREATE,
+            "update": UPDATE,
+            "move": MOVE,
+            "close": CLOSE,
+            "comment": COMMENT,
+        },
+    )
+
+
 DOMAIN = Domain(
     name="tasks",
     label="domain.tasks",
@@ -726,5 +744,6 @@ DOMAIN = Domain(
     roles=ROLES,
     schemas=(SCHEMA,),
     router=router,
+    tools=tools,
     order=25,
 )

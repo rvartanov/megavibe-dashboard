@@ -15,6 +15,8 @@ from mvd import tasks
 from mvd.app import build_core, create_app
 from mvd.core.context import Core
 from mvd.core.identity import Kind, Principal
+from mvd.core.mcp import run_tool, tools_of, visible
+from mvd.core.tools import ToolError
 from mvd.tasks import BOARD_MANAGE, CLOSE, COMMENT, CREATE, MOVE, READ, UPDATE
 from mvd.tasks import store as task_store
 
@@ -434,3 +436,73 @@ def test_a_role_is_named_in_the_history(core: Core, client: TestClient, admin: P
     version = user("GET", "/tasks/T-1")["versions"][0]
     assert (version["role"], version["author_name"]) == ("director", "helper")
     assert not any(a.risk.value == "risky" for a in tasks.ACTIONS)
+
+
+def _tool(core: Core, who: User, name: str, args: dict[str, Any]) -> Any:
+    result = run_tool(core, who.who, tools_of(core)[name], args)
+    if result.is_error:
+        raise ToolError(str(result.content))
+    return result.structured_content
+
+
+def test_the_tools_do_the_same_with_the_same_rights(
+    core: Core, client: TestClient, admin: Principal, a: User
+) -> None:
+    def call(who: User, name: str, **args: Any) -> Any:
+        return _tool(core, who, name, args)
+
+    made = call(a, "task_create", title="Replace the disk", owner="me", labels=["disk"])["task"]
+    call(a, "task_create", title="Someone else's")
+    assert [t["id"] for t in call(a, "task_list")["tasks"]] == [made["id"]]
+    listed = call(a, "task_list", owner="anyone", limit=1)
+    assert (len(listed["tasks"]), listed["more"]) == (1, True)
+    assert "text" not in listed["tasks"][0]
+    assert call(a, "task_list", owner="nobody")["more"] is False
+    call(a, "task_update", id="T-1", version=1, title="Replace both", owner=None)
+    with pytest.raises(ToolError, match="version 2 now"):
+        call(a, "task_update", id="T-1", version=1, title="x")
+    with pytest.raises(ToolError):
+        call(a, "task_update", id="T-1", version=2, status="done")
+    call(a, "task_move", id="T-1", status="waiting", waiting_on="a parcel")
+    call(a, "task_comment", id="T-1", text="ordered")
+    call(a, "task_close", id="T-1", outcome="done")
+    call(a, "task_reopen", id="T-1")
+    call(a, "task_undo", id="T-1", to_version=1)
+    seen = call(a, "task_get", id="T-1")
+    assert (seen["task"]["title"], seen["comments"][0]["text"]) == ("Replace the disk", "ordered")
+    assert call(a, "board_list")["boards"][0]["name"] == "estate"
+
+    b = _user(core, client, admin, "agent-b", (READ,), scope="board:estate")
+    shown = {
+        t.name for t in visible(core, b.who, tools_of(core)) if t.name.startswith(("task", "board"))
+    }
+    assert shown == {"board_list", "task_list", "task_get"}
+    with pytest.raises(ToolError, match=r"not allowed: tasks\.task\.close"):
+        call(b, "task_close", id="T-1", outcome="done")
+    with pytest.raises(ToolError, match="no such task"):
+        call(b, "task_get", id="T-99")
+
+
+@pytest.mark.parametrize(
+    ("name", "args"),
+    [
+        ("task_get", {}),
+        ("task_get", {"id": 1}),
+        ("task_create", {"title": 5}),
+        ("task_create", {"title": "x", "labels": "disk"}),
+        ("task_create", {"title": "x", "board": 7}),
+        ("task_update", {"id": "T-1", "title": "x"}),
+        ("task_update", {"id": "T-1", "version": 1}),
+        ("task_move", {"id": "T-1", "status": "done"}),
+        ("task_close", {"id": "T-1", "outcome": ["done"]}),
+        ("task_list", {"limit": -1}),
+        ("task_list", {"owner": 3}),
+        ("task_undo", {"id": "T-1", "to_version": True}),
+    ],
+)
+def test_bad_tool_arguments_get_a_message(
+    core: Core, a: User, name: str, args: dict[str, Any]
+) -> None:
+    a.add()
+    with pytest.raises(ToolError):
+        _tool(core, a, name, args)
