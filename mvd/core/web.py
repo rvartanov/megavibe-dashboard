@@ -369,6 +369,22 @@ def method_session(request: Request) -> Principal:
     return who
 
 
+def require_strong(request: Request, who: Principal, action: str, target: str) -> None:
+    """403 ``strong_sign_in`` unless the browser session came from a strong sign-in: a passkey,
+    or a password with a second step. For what only the person themselves may decide."""
+    core = core_of(request)
+    sid = request.cookies.get(COOKIE)
+    live = core.sessions.lookup(sid) if sid else None
+    if live is None or not live.by_passkey or live.principal.id != who.id:
+        # The target can hold an id from the address: nothing long or unprintable in the audit.
+        named = "".join(c if c.isprintable() else "?" for c in target[:200])
+        core.audit.append(who.actor, action, named, "denied")
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            {"code": "strong_sign_in", "message": "sign in with a passkey first"},
+        )
+
+
 def relying_party(request: Request) -> RelyingParty:
     """The relying party of the request's ``Origin``; 404 when passkeys are off, 403 when
     the origin is not one of the configured ones."""
@@ -1492,16 +1508,7 @@ def router(core: Core) -> APIRouter:
     ) -> dict[str, Any]:
         """A person, in a fresh browser session from a strong sign-in (a passkey, or a
         password with a second step), gives a role a standing order."""
-        sid = request.cookies.get(COOKIE)
-        live = core.sessions.lookup(sid) if sid else None
-        if live is None or not live.by_passkey or live.principal.id != who.id:
-            core.audit.append(
-                who.actor, "core.standing.give", f"assignment={body.assignment}", "denied"
-            )
-            raise HTTPException(
-                status_code=403,
-                detail={"code": "strong_sign_in", "message": "sign in with a passkey first"},
-            )
+        require_strong(request, who, "core.standing.give", f"assignment={body.assignment}")
         try:
             with core.store.atomic():
                 order = core.standing.give(who, body.assignment, body.actions, body.days)
