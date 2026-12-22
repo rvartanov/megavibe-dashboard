@@ -4,7 +4,7 @@ Subcommands: ``mvd --version``, ``mvd init``, ``mvd serve`` and
 ``mvd link``, ``mvd audit verify <path>``, ``mvd backup verify``,
 ``mvd monitoring validate|run|status|record|import`` and
 ``mvd system routes|preview|apply|rollback|status|recheck|abandon`` and
-``mvd security import``, ``mvd hub import``, ``mvd docs export`` and
+``mvd security import``, ``mvd hub import``, ``mvd tasks import``, ``mvd docs export`` and
 ``mvd operator service|role|connect``.
 Messages come from the i18n catalogues; the language follows ``MVD_LANG``,
 then ``LC_ALL``, ``LC_MESSAGES`` and ``LANG``.
@@ -164,6 +164,7 @@ def build_parser(lang: str) -> argparse.ArgumentParser:
     send.set_defaults(func=_wake_send)
     _security_parsers(commands, t)
     _hub_parsers(commands, t)
+    _tasks_parsers(commands, t)
     _docs_parsers(commands, t)
     cli_operator.add_parsers(commands, t)
 
@@ -192,6 +193,18 @@ def _security_parsers(commands: Any, t: Callable[[str], str]) -> None:
     imp.add_argument("--data", type=Path, required=True, help=t("cli.help.data"))
     imp.add_argument("--apply", action="store_true", help=t("cli.help.security_import_apply"))
     imp.set_defaults(func=_security_import)
+
+
+def _tasks_parsers(commands: Any, t: Callable[[str], str]) -> None:
+    group = commands.add_parser("tasks", help=t("cli.help.tasks"))
+    sub = group.add_subparsers(dest="tasks_command", metavar="COMMAND")
+    imp = sub.add_parser("import", help=t("cli.help.tasks_import"))
+    imp.add_argument("--data", type=Path, required=True, help=t("cli.help.data"))
+    imp.add_argument(
+        "--waiting-owner", required=True, metavar="NAME", help=t("cli.help.tasks_waiting_owner")
+    )
+    imp.add_argument("--apply", action="store_true", help=t("cli.help.tasks_import_apply"))
+    imp.set_defaults(func=_tasks_import)
 
 
 def _hub_parsers(commands: Any, t: Callable[[str], str]) -> None:
@@ -1290,6 +1303,31 @@ def _monitoring_import(args: argparse.Namespace, lang: str) -> int:
         print(t("cli.monitoring.import_unreadable", count=report.unreadable))
     if report.skipped_checks:
         print(t("cli.monitoring.import_skipped", checks=", ".join(report.skipped_checks)))
+    return EXIT_OK
+
+
+def _tasks_import(args: argparse.Namespace, lang: str) -> int:
+    """Make tasks of the hub's tasks and open points (dry run unless --apply); counts only."""
+    from mvd.app import TASKS_IMPORT_ERRORS, build_core, tasks_import
+
+    core = build_core(args.data)
+    try:
+        report = tasks_import(core, args.waiting_owner, apply=args.apply)
+    except TASKS_IMPORT_ERRORS as exc:
+        print(i18n.translate("cli.tasks.error", lang, reason=exc), file=sys.stderr)
+        return EXIT_PROBLEMS
+    finally:
+        core.store.close()
+    print(
+        i18n.translate(
+            "cli.tasks.imported" if report.applied else "cli.tasks.import_dry_run",
+            lang,
+            messages=report.messages,
+            open=report.open_messages,
+            waiting=report.waiting,
+            skipped=report.skipped,
+        )
+    )
     return EXIT_OK
 
 

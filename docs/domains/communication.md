@@ -19,13 +19,16 @@ Participants are principals; the hub's domains are **spaces**. Everything works 
   member is refused, so a mention always reaches its reader. An `@word` that names nobody is
   plain text.
 - A **task** names one member as its assignee and starts `open`. Only the assignee moves it:
-  `open` to `accepted`, `done` or `refused`; `accepted` to `done` or `refused`.
+  `open` to `accepted`, `done` or `refused`; `accepted` to `done` or `refused`. It is a task on a
+  board as well ([tasks](tasks.md)): written together, with one status. A change on the board
+  shows on the message, and a task given to someone else there leaves the assignee's list.
 - Each member has a **read marker** per conversation; writing marks what came before as read.
   The **inbox** counts unread messages per conversation (no text). The **attention** list
   names the conversations with unread messages for you (a mention, or a private conversation)
   and your open tasks, newest first; other unread messages are only counted.
 - A mention, a task, or a message in a private conversation **wakes** that member through core
-  wake when the member has a wake option (`docs/wake.md`). Push stays off.
+  wake when the member has a wake option (`docs/wake.md`). A person gets a push or mail, the
+  way they chose on Notifications ([push.md](../push.md)): who wrote and a link, never the text.
 - Limits per author (from the hub): 20 messages a minute, 500 a day; the same text again among
   your last 10 messages in a conversation is refused, and for an agent also nearly the same
   text (only numbers or punctuation changed), which looks like a loop.

@@ -62,11 +62,8 @@ CORS = {
 
 def issuer_of(core: Core, request: Request) -> str | None:
     """The configured origin whose host the request was sent to, or None."""
-    host = (request.headers.get("host") or "").lower()
-    for origin in core.origins.all():
-        if urlsplit(origin).netloc.lower() == host:
-            return origin
-    return None
+    rp = core.origins.at(request.headers.get("host"))
+    return rp.origin if rp else None
 
 
 def resource_metadata_url(issuer: str) -> str:

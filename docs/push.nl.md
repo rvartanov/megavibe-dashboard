@@ -12,8 +12,13 @@ ADR: [0014](adr/0014-app-and-push.nl.md). English: [push.md](push.md).
 4. **Stille uren** (standaard 23:00 tot 08:00, in de tijdzone van het eerste apparaat dat je
    aanzette): een bericht wacht tot ze voorbij zijn, tenzij het dringend is.
 
-Zonder apparaat, of als na drie pogingen geen apparaat het bericht aannam, gaat het per mail
-naar je bevestigde adres. Een mail die mislukt wordt later opnieuw geprobeerd, tot vijf keer.
+5. **Wat je krijgt, en hoe**: kies per soort (goedkeuringen, vermeldingen en privéberichten,
+   taken, zaken, bewaking, berichten van agents) push, mail, beide of niets. Goedkeuringen en
+   bewaking beginnen op beide, de rest op push. Een wijziging in hoe je inlogt krijg je altijd,
+   net als een storing van ernst 1.
+
+Bij push zonder apparaat, of als na drie pogingen geen apparaat het bericht aannam, gaat het per
+mail naar je bevestigde adres. Een mail die mislukt wordt later opnieuw geprobeerd, tot vijf keer.
 
 ## Voor een agent of persoon die stuurt
 
@@ -24,6 +29,35 @@ naar je bevestigde adres. Een mail die mislukt wordt later opnieuw geprobeerd, t
   `core.push.urgent`. Het Concierge-rolsjabloon heeft `core.push.send`.
 - Hoogstens 10 berichten per afzender per persoon per uur; daarna één bericht "er wacht meer",
   de rest vervalt. Berichten gaan alleen naar mensen.
+
+De persoon kan voor berichten van agents mail of niets hebben gekozen; de uitkomst is dan
+`queued` of `off`.
+
+## Meldingen die MVD zelf stuurt
+
+- Een domein roept `core.push.event(persoon, soort, titelsleutel, link, onderwerp)` aan in de
+  transactie van wat er gebeurde. De melding heeft een vaste titel in NL en EN, een naam (wie of
+  wat) en een link; er staat nooit tekst in die iemand schreef.
+- Gebeurtenissen wachten 30 seconden op andere en gaan dan als één bericht; gebeurtenissen in de
+  stille uren gaan samen als die voorbij zijn. Bij meer soorten in één bericht staat het aantal
+  per soort.
+- Hoogstens 10 van deze berichten per persoon per uur. Wat daarna komt wacht op het volgende,
+  dus er gaat niets verloren. Een dringende gebeurtenis gaat meteen en apart, en telt niet mee.
+- Met een `ref` hoort iemand maar één keer over dezelfde gebeurtenis, ook na een nieuwe poging.
+
+Wie krijgt wat:
+
+- **Vermeldingen, privéberichten, taken in een gesprek**: de persoon voor wie het is, ook als het
+  via de `/v0`-API van de hub is geplaatst; nooit de schrijver. Een taak die ook de naam van de
+  uitvoerder noemt, is één melding.
+- **Zaken**: als een zaak opent, de mensen in de Concierge-rol of in een rol met
+  `concierge.case.watch`; vult geen mens zo'n rol, dan de beheerder. Een storing uit de bewaking
+  geeft niet nog een melding via zijn zaak.
+- **Bewaking**: de mensen op Instellingen › Meldingen (standaard de beheerder): een storing, dat
+  die er nog is, en het herstel. De mail met de details gaat naar wie mail of beide koos, of geen
+  apparaat heeft. Ernst 1 gaat meteen, per push en per mail, ook in stille uren en naar wie alleen
+  push of niets koos. Een adres dat
+  op de server staat (`MVD_MONITORING_*`) blijft elke mail krijgen.
 
 ## Hoe het werkt
 

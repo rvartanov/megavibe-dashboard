@@ -24,6 +24,7 @@ function onView(id) {
 function errorText(ctx, error) {
   if (error?.status === 429) return ctx.t("concierge.page.error.too_many");
   if (error?.status === 404) return ctx.t("concierge.page.error.not_found");
+  if (error?.detail?.code === "strong_sign_in") return ctx.t("approvals.strong");
   if (error?.status === 403) return ctx.t("concierge.page.error.forbidden");
   return ctx.t("concierge.page.error.generic");
 }
@@ -71,7 +72,8 @@ async function showList(ctx) {
     if (error.signin) throw error;
     if (error.status !== 403) throw error;
   }
-  const cases = await loadCases(json);
+  const [cases, me] = await Promise.all([loadCases(json), json("/api/core/me")]);
+  const taskable = me.actions.includes("tasks.task.create");
   let proposals = [];
   try {
     proposals = (await json("/api/core/proposals")).to_decide;
@@ -85,7 +87,7 @@ async function showList(ctx) {
     <ul class="mvd-proposals">${proposals.map((p) => proposalRow(ctx, p)).join("")}</ul></section>` : "";
   main.innerHTML = `<h1>${esc(t("concierge.page.title"))}</h1><p>${esc(t("concierge.page.intro"))}</p>
     <p id="concierge-status" role="status"></p>
-    ${casesSection(ctx, cases, { closable: true, id: "concierge-cases" })}${queueBlock}${proposalBlock}
+    ${casesSection(ctx, cases, { closable: true, taskable, id: "concierge-cases" })}${queueBlock}${proposalBlock}
     ${mine === null ? "" : `<section aria-labelledby="concierge-mine"><h2 id="concierge-mine">${esc(t("concierge.page.mine"))}</h2>
     ${mine.length ? `<ul class="mvd-routes">${mine.map((th) => threadRow(ctx, th, { showWho: false })).join("")}</ul>` : `<p class="ds-muted">${esc(t("concierge.page.mine_empty"))}</p>`}
     <form class="mvd-concierge-new"><label class="ds-field"><span class="ds-label">${esc(t("concierge.page.new"))}</span>

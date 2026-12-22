@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from strong import make_strong, strong_headers
 
 from mvd.app import build_core, create_app
 from mvd.core.context import Core
@@ -42,6 +43,7 @@ def _admin(core: Core, name: str = "admin") -> tuple[Principal, str]:
 def _browser(core: Core, token: str) -> TestClient:
     client = _client(core)
     assert client.post(SESSION, json={"token": token}, headers={"Origin": MVD}).status_code == 200
+    make_strong(core, client)
     return client
 
 
@@ -288,7 +290,7 @@ def test_a_narrowed_token_cannot_propose_past_its_limit(core: Core) -> None:
     narrowed = _client(core).post(
         f"/api/core/principals/{agent.id}/tokens",
         json={"label": "narrow", "patterns": ["core.principal.read"]},
-        headers=_auth(core.identities.issue_token(admin.id, "x")[1]),
+        headers=strong_headers(core, core.identities.issue_token(admin.id, "x")[1]),
     )
     assert narrowed.status_code in (200, 201), narrowed.text
     token = narrowed.json()["token"]

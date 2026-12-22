@@ -41,6 +41,7 @@ from mvd.core.sessions import Sessions
 from mvd.core.settings import Settings
 from mvd.core.standing import StandingOrders
 from mvd.core.storage import Store, utc_now
+from mvd.core.taskport import TaskBridge
 from mvd.core.wake import Wakes
 
 T = TypeVar("T")
@@ -80,6 +81,7 @@ class Core:
     origins: Origins = field(default_factory=Origins)
     # Checks that machine agents measure; None without a monitoring domain.
     machine_checks: MachineChecks | None = None
+    tasks: TaskBridge = field(default_factory=TaskBridge)
 
     def on_behalf(self, person_id: str, via: str) -> Principal | None:
         """The principal through which ``via`` carries out an instruction of a person (ADR

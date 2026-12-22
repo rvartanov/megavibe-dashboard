@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from strong import strong_headers
 
 from mvd.app import build_core, create_app
 from mvd.cli import main
@@ -23,7 +24,7 @@ def operator(core: Core) -> dict[str, str]:
     who = core.identities.add(f"op-{len(core.identities.all())}", Kind.PERSON)
     for grant in ({"role": "system-operator"}, {"pattern": "system.machine.manage"}):
         core.permissions.grant(who, by=who, bootstrap=True, **grant)
-    return {"Authorization": f"Bearer {core.identities.issue_token(who.id, 't')[1]}"}
+    return strong_headers(core, core.identities.issue_token(who.id, "t")[1])
 
 
 def machine(core: Core, client: TestClient, name: str = "server-a") -> None:

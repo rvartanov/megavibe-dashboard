@@ -13,7 +13,7 @@ leidend bij verschil.
 
 - Bewaking moet vanaf de productieserver meten, niet vanaf een thuisverbinding: valt de
   thuislijn weg, dan faalt elke controle en kan er geen melding meer uit. De Argos-overstap
-  ([bewaking](../domains/monitoring.md#migrating-a-running-argos)) wacht op deze installatie.
+  ([bewaking](argos.nl.md)) wacht op deze installatie.
 - Wat nog een publieke ingang nodig heeft (AI-diensten buiten het privénetwerk via MCP met
   OAuth, webhooks, de hub) valt buiten dit plan en krijgt later een eigen besluit.
 
@@ -72,7 +72,7 @@ leidend bij verschil.
    en callback blijven gelijk omdat de hostnaam gelijk blijft).
 5. **Clients.** Alles wat de testinstallatie over het privénetwerk aanriep (kluisclients van
    de compatibiliteits-API, feeds) krijgt het nieuwe adres.
-6. **Bewaking.** Daarna volgt de Argos-overstap op productie zoals in het bewakingsplan staat.
+6. **Bewaking.** Daarna volgt de Argos-overstap op productie zoals in [het plan](argos.nl.md) staat.
 
 ## Back-ups en bewaking
 

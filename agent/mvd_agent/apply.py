@@ -31,6 +31,7 @@ import socket
 import ssl
 import subprocess
 import tempfile
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -42,6 +43,7 @@ HEADER = "# Managed by MVD: changes here are overwritten."
 REVISION = re.compile(r"\A# Managed by MVD: changes here are overwritten\. Revision (\d+)\.\n")
 MAX_FILE_BYTES = 256 * 1024
 TIMEOUT = 60
+LOCAL_CERT_WAIT = 5.0  # seconds; Caddy's own authority issues in well under one
 PROBE_PORTS = {"http": 80, "https": 443}  # the machine Caddy's default listeners
 
 Runner = Callable[[list[str]], tuple[int, str]]
@@ -202,7 +204,22 @@ def _key(route: dict[str, Any]) -> str:
 def probe_route(route: dict[str, Any]) -> bool:
     """Ask the local Caddy for the route, as a client on this machine would. Only an answer
     that the service behind it is down (502, 503, 504) or no answer at all counts as broken;
-    a certificate that is not issued yet, a redirect or a 404 from the service do not."""
+    a certificate that is not issued yet, a redirect or a 404 from the service do not.
+
+    Right after a reload a new name never has its certificate yet. One of the machine's own
+    authority (``local_https``) follows within moments, so the probe waits for it; otherwise
+    a dead service behind a new local route would pass."""
+    wait = LOCAL_CERT_WAIT if route.get("access") == "local_https" else 0.0
+    end = time.monotonic() + wait
+    while (answers := _probe_once(route)) is None:
+        if time.monotonic() >= end:
+            return True  # no certificate yet (for example ACME still at work)
+        time.sleep(0.1)
+    return answers
+
+
+def _probe_once(route: dict[str, Any]) -> bool | None:
+    """One request; None when the TLS handshake finds no certificate."""
     domain = str(route.get("domain", ""))
     path = str(route.get("path") or "/")
     secure = route.get("access") != "local_http"
@@ -217,7 +234,7 @@ def probe_route(route: dict[str, Any]) -> bool:
                 try:
                     conn = context.wrap_socket(raw, server_hostname=domain)
                 except ssl.SSLError:
-                    return True  # no certificate yet (for example ACME still at work)
+                    return None
             request = f"GET {path} HTTP/1.1\r\nHost: {domain}\r\nConnection: close\r\n\r\n"
             conn.sendall(request.encode("ascii"))
             with conn.makefile("rb") as answer:

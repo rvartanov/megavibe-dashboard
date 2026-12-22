@@ -429,6 +429,7 @@ class Requests:
                 mentions=[decider.id] if rule is None else [does.id] if does.id != who.id else [],
                 # The same text again is the point of a rule, which has its own limit.
                 generated=again,
+                told_elsewhere=[decider.id],  # the request has its own push
             )
             conn.execute(
                 "INSERT INTO comm_request (id, message, conversation, asker, asker_role, worker,"
@@ -553,5 +554,6 @@ class Requests:
                 kind="question",
                 reply_to=found.message,
                 mentions=[found.person],
+                told_elsewhere=[found.person],  # the request has its own push
             )
         return self.get(request_id)

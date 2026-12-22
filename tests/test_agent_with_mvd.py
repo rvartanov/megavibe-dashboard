@@ -4,6 +4,7 @@ the report the agent builds passes the server's strict shape. Synthetic data onl
 from __future__ import annotations
 
 import io
+import json
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -12,10 +13,14 @@ import pytest
 from fastapi.testclient import TestClient
 from mvd_agent import apply, cli, collect
 from mvd_agent.client import AgentError
+from strong import strong_headers
 
 from mvd.app import build_core, create_app
 from mvd.core.context import Core
 from mvd.core.identity import Kind
+from mvd.system import web_machines
+
+LOCAL = "local.example.test"  # its certificate does not verify
 
 
 @pytest.fixture
@@ -41,7 +46,7 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[Cor
                         "s": {
                             "routes": [
                                 {
-                                    "match": [{"host": ["app.example.test"]}],
+                                    "match": [{"host": ["app.example.test", LOCAL]}],
                                     "handle": [
                                         {
                                             "handler": "reverse_proxy",
@@ -65,7 +70,9 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[Cor
         lambda host: {
             "host": host,
             "issuer": "Example CA",
+            "not_before": "2026-12-01T00:00:00+00:00",
             "not_after": "2027-03-01T00:00:00+00:00",
+            "verified": "local" not in host,
         },
     )
     yield core, client
@@ -79,7 +86,7 @@ def code_for(core: Core, client: TestClient) -> str:
     made = client.post(
         "/api/system/machines",
         json={"name": "server-a"},
-        headers={"Authorization": f"Bearer {token}"},
+        headers=strong_headers(core, token),
     )
     return str(made.json()["code"])
 
@@ -106,6 +113,64 @@ def test_enrol_then_report_once(
         (stored,) = conn.execute("SELECT report FROM system_machine").fetchone()
     assert "app.example.test" in stored
     assert "Example CA" in stored
+    assert [c["verified"] for c in json.loads(stored)["certificates"]] == [True, False]
+
+
+class FirstCertificate(web_machines.Strict):
+    """A certificate as the first MVD with machines knew it."""
+
+    host: str
+    issuer: str | None = None
+    not_after: str | None = None
+
+
+class FirstReport(web_machines.Report):
+    certificates: list[FirstCertificate]  # type: ignore[assignment]
+
+
+def test_an_older_mvd_still_gets_the_report(
+    world: tuple[Core, TestClient], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    core, client = world
+    monkeypatch.setattr(web_machines, "Report", FirstReport)
+    token_file = tmp_path / "agent-token"
+    monkeypatch.setattr("sys.stdin", io.StringIO(code_for(core, client) + "\n"))
+    url = "https://mvd.example.test"
+    cli.main(["enrol", "--url", url, "--machine", "server-a", "--token-file", str(token_file)])
+    assert cli.main(["report", "--url", url, "--token-file", str(token_file), "--once"]) == 0
+    with core.store.reading() as conn:
+        (stored,) = conn.execute("SELECT report FROM system_machine").fetchone()
+    report = json.loads(stored)
+    assert report["listeners"]  # nothing else is lost
+    # To that MVD a date meant a verified certificate, so an unverified one stays unknown.
+    assert report["certificates"] == [
+        {
+            "host": "app.example.test",
+            "issuer": "Example CA",
+            "not_after": "2027-03-01T00:00:00+00:00",
+        },
+        {"host": LOCAL, "issuer": None, "not_after": None},
+    ]
+
+
+@pytest.mark.parametrize(
+    ("status", "calls"), [(400, 2), (422, 2), (401, 1), (403, 1), (429, 1), (500, 1)]
+)
+def test_only_a_refused_shape_is_sent_again_and_only_once(
+    monkeypatch: pytest.MonkeyPatch, status: int, calls: int
+) -> None:
+    sent: list[Any] = []
+
+    def call(base: str, method: str, path: str, body: Any = None, token: str | None = None) -> Any:
+        sent.append(body)
+        raise AgentError("error.http", status=status, code="")
+
+    monkeypatch.setattr(cli, "call", call)
+    cert = {"host": LOCAL, "issuer": "x", "not_before": "a", "not_after": "b", "verified": True}
+    with pytest.raises(AgentError):
+        cli.send_report("https://mvd.example.test", {"certificates": [cert]}, "t")
+    assert len(sent) == calls
+    assert sent[0] == {"certificates": [cert]}  # the full report first, unchanged
 
 
 def test_the_agent_applies_the_routes_and_mvd_records_it(
