@@ -80,6 +80,7 @@ from mvd.core.permissions import Permissions
 from mvd.core.proposals import Proposals
 from mvd.core.roles import Roles
 from mvd.core.sessions import Sessions
+from mvd.core.signout import SignOuts
 from mvd.core.standing import StandingOrders
 from mvd.core.storage import Schema, Store
 from mvd.core.taskport import WAITING
@@ -207,6 +208,7 @@ def build_core(
     identities = Identities(store)
     web_sessions = Sessions(store, identities)
     provider = OIDC(store, identities, web_sessions, perms)
+    trail = AuditChain(store)
     roles = Roles(store, identities, perms)
     fixed_sender = mail_sender
     working = WorkingMethods(
@@ -219,7 +221,7 @@ def build_core(
         actions=actions,
         identities=identities,
         permissions=perms,
-        audit=AuditChain(store),
+        audit=trail,
         events=EventBus(),
         sessions=web_sessions,
         passkeys=Passkeys(store, identities, web_sessions, working),
@@ -237,6 +239,7 @@ def build_core(
         proposals=Proposals(store, perms),
         oauth=OAuth(store, identities, oauth_fetch),
         oidc=provider,
+        signouts=SignOuts(store, identities, perms, provider, trail),
         wakes=wake.Wakes(store, provider.keys.derived),
         standing=StandingOrders(store, identities, perms, roles),
         push=push.Push(
@@ -359,6 +362,11 @@ def wake_send(core: Core) -> int:
     sent = core.wakes.deliver_due()
     heartbeat.beat(core.store, heartbeat.WAKE.name)
     return sent
+
+
+def send_sign_outs(core: Core) -> int:
+    """Tell services which sign-ins ended (ADR 0005 decision 5), once."""
+    return core.signouts.run()
 
 
 def system_settings_from(
@@ -563,6 +571,7 @@ PROPOSAL_ID = re.compile(r"pr_[0-9a-f]{24}")
 
 log = logging.getLogger(__name__)
 WAKE_INTERVAL = 20.0  # seconds between looks for wakes that are due
+SIGN_OUT_INTERVAL = 20.0  # seconds between looks for sign-ins that ended
 
 
 async def _send_wakes(core: Core) -> None:
@@ -586,6 +595,17 @@ async def _send_wakes(core: Core) -> None:
         await anyio.sleep(WAKE_INTERVAL)
 
 
+async def _send_sign_outs(core: Core) -> None:
+    """Sign-ins that ended in MVD end at the services too (ADR 0005 decision 5). A task of its
+    own, so a slow service does not hold up the rounds above."""
+    while True:
+        try:
+            await anyio.to_thread.run_sync(send_sign_outs, core)
+        except Exception:  # a store hiccup must not stop the loop
+            log.exception("sending sign-outs failed")
+        await anyio.sleep(SIGN_OUT_INTERVAL)
+
+
 def create_app(core: Core, public_listener: bool = False) -> FastAPI:
     """The web app. ``public_listener``: this app serves a public entrance's own listener
     (ADR 0013 A), where every request follows the public rules; the background rounds run
@@ -597,6 +617,7 @@ def create_app(core: Core, public_listener: bool = False) -> FastAPI:
         async with mcp.running(), anyio.create_task_group() as tasks:
             if not public_listener:
                 tasks.start_soon(_send_wakes, core)
+                tasks.start_soon(_send_sign_outs, core)
             try:
                 yield
             finally:

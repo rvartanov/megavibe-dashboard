@@ -64,7 +64,7 @@ def strong_session(
         live = core.sessions.lookup(sid) if sid else None
     if (
         live is None
-        or not live.by_passkey
+        or not live.strong
         or not live.fresh()
         or live.principal.id != who.id
         or who.kind is not PrincipalKind.PERSON

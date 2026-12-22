@@ -23,6 +23,7 @@ from strong import strong_headers
 
 from mvd.app import build_core, create_app
 from mvd.core.context import Core
+from mvd.core.credentials import TOTP_STEP, totp_code
 from mvd.core.identity import Kind, Principal
 from mvd.core.oidc import WRAP_FILE, thumbprint
 from mvd.core.sessions import COOKIE
@@ -87,6 +88,26 @@ def _token_session(core: Core, person_id: str) -> str:
     token_id, _ = core.identities.issue_token(person_id, "plain")
     sid, _, _ = core.sessions.start(token_id)
     return sid
+
+
+def _password_session(core: Core, who: Principal, method: str = "totp") -> str:
+    """A real sign-in with a password and a second step (ADR 0010)."""
+    core.credentials.sender = lambda recipient, subject, text: None
+    if method == "mail":
+        _, mailed = core.credentials.email_begin(who, "person-a@example.test")
+        core.credentials.email_confirm(who, mailed)
+        core.credentials.set_password(who, "correct horse battery")
+        ticket, _, _ = core.credentials.check_password(who.name, "correct horse battery")
+        found = core.credentials.ticket_mail_code(ticket)
+        assert found is not None
+        return core.credentials.second_step(ticket, found[1], "mail")[0]
+    text, _ = core.credentials.totp_begin(who)
+    secret = base64.b32decode(text + "=" * (-len(text) % 8))
+    step = int(datetime.now(UTC).timestamp()) // TOTP_STEP
+    core.credentials.totp_confirm(who, totp_code(secret, step))
+    core.credentials.set_password(who, "correct horse battery")
+    ticket, _, _ = core.credentials.check_password(who.name, "correct horse battery")
+    return core.credentials.second_step(ticket, totp_code(secret, step + 1))[0]
 
 
 def _age_session(core: Core, sid: str, minutes: int) -> None:
@@ -362,6 +383,55 @@ def test_a_token_sign_in_says_so_in_amr(core: Core, client: TestClient) -> None:
     claims = _verified(client, _exchange(client, service, code, verifier).json()["id_token"])
     assert claims["amr"] == ["pwd"]
     assert claims["acr"] == "mvd:secret"
+
+
+@pytest.mark.parametrize(
+    ("method", "amr"), [("totp", ["pwd", "otp", "mfa"]), ("mail", ["pwd", "mca"])]
+)
+def test_a_password_sign_in_never_claims_a_passkey(
+    core: Core, client: TestClient, method: str, amr: list[str]
+) -> None:
+    service = _register(client, _admin(core))
+    who = _person(core, "person-a", "svc")
+    sid = _password_session(core, who, method)
+    code, verifier = _code(client, service["client_id"], sid)
+    answer = _exchange(client, service, code, verifier).json()
+    claims = _verified(client, answer["id_token"])
+    assert claims["amr"] == amr
+    assert claims["acr"] == "mvd:strong"
+    # A renewed ID token says the same.
+    renewed = _refresh(client, service, answer["refresh_token"]).json()
+    claims = _verified(client, renewed["id_token"])
+    assert (claims["amr"], claims["acr"]) == (amr, "mvd:strong")
+
+
+def test_a_password_sign_in_from_before_the_upgrade_keeps_working(
+    core: Core, client: TestClient
+) -> None:
+    """Before the second step was recorded: MVD knows it was a password with some second
+    step, and says no more than that, also for a grant stored as a passkey sign-in."""
+    service = _register(client, _admin(core))
+    who = _person(core, "person-a", "svc")
+    sid = _password_session(core, who)
+    code, verifier = _code(client, service["client_id"], sid)
+    first = _exchange(client, service, code, verifier).json()
+    with core.store.transaction() as conn:
+        conn.execute("UPDATE password_token SET second_step = NULL")
+        conn.execute("UPDATE oidc_grant SET by_passkey = 1")
+    live = core.sessions.lookup(sid)
+    assert live is not None
+    assert live.strong
+    answer = _refresh(client, service, first["refresh_token"])
+    assert answer.status_code == 200
+    claims = _verified(client, answer.json()["id_token"])
+    assert claims["amr"] == ["pwd"]
+    assert claims["acr"] == "mvd:strong"
+
+
+def test_a_password_sign_in_still_satisfies_max_age(core: Core, client: TestClient) -> None:
+    service = _register(client, _admin(core))
+    who = _person(core, "person-a", "svc")
+    _code(client, service["client_id"], _password_session(core, who), max_age="300")
 
 
 def test_the_subject_is_pairwise_and_stable(core: Core, client: TestClient) -> None:

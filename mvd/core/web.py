@@ -364,7 +364,7 @@ def method_session(request: Request) -> Principal:
     who = browser_session(request)
     core = core_of(request)
     live = core.sessions.lookup(request.cookies.get(COOKIE) or "")
-    if live is not None and (live.by_passkey or live.by_link):
+    if live is not None and (live.strong or live.by_link):
         return who
     if core.credentials.has_method(who):
         if request.method in UNSAFE_METHODS:
@@ -387,7 +387,7 @@ def require_strong(request: Request, who: Principal, action: str, target: str) -
     core = core_of(request)
     sid = request.cookies.get(COOKIE)
     live = core.sessions.lookup(sid) if sid else None
-    if live is None or not live.by_passkey or live.principal.id != who.id:
+    if live is None or not live.strong or live.principal.id != who.id:
         audit_refusal(core, who, action, target)
         raise HTTPException(
             status.HTTP_403_FORBIDDEN,
@@ -844,7 +844,7 @@ def router(core: Core) -> APIRouter:
             # None: follow the browser.
             "language": language_of(core.store, who),
             # The browser session this came in on; None for a token.
-            "session": {"started_at": live.started_at.isoformat(), "strong": live.by_passkey}
+            "session": {"started_at": live.started_at.isoformat(), "strong": live.strong}
             if live
             else None,
         }

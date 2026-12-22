@@ -21,6 +21,7 @@ import secrets
 import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from enum import StrEnum
 
 from mvd.core.identity import Identities, Kind, Principal
 from mvd.core.storage import Migration, Schema, Store, utc_now
@@ -70,18 +71,37 @@ SCHEMA = Schema(
 )
 
 
+class Method(StrEnum):
+    """How the person really signed in, as far as MVD knows."""
+
+    PASSKEY = "passkey"
+    PASSWORD_TOTP = "password+totp"  # noqa: S105 (a method, not a secret)
+    PASSWORD_MAIL = "password+mail"  # noqa: S105 (a method, not a secret)
+    # A sign-in from before MVD recorded which second step was used.
+    PASSWORD_STEP = "password+step"  # noqa: S105 (a method, not a secret)
+    SECRET = "secret"  # noqa: S105 (a pasted token or a one-time sign-in link)
+
+
+_SECOND_STEPS = {"totp": Method.PASSWORD_TOTP, "mail": Method.PASSWORD_MAIL}
+
+
 @dataclass(frozen=True)
 class LiveSession:
     """A live session: the person (with the restriction of its token, if any), when the
-    session was started and whether it is a strong sign-in: a passkey, or a password with a
-    second step (ADR 0010), not a pasted token or a sign-in link. ``by_passkey`` keeps its
-    name for the places that ask for a strong sign-in. ``by_link``: started with a one-time
+    session was started and how the person signed in. ``by_link``: started with a one-time
     link (recovery), which is not strong but may manage the person's sign-in methods."""
 
     principal: Principal
     started_at: datetime
-    by_passkey: bool = False
+    method: Method = Method.SECRET
     by_link: bool = False
+
+    @property
+    def strong(self) -> bool:
+        """A passkey, or a password with a second step (ADR 0010 decision 5); not a pasted
+        token or a sign-in link. What a strong sign-in may do is the same for each; which
+        one it was is ``method``."""
+        return self.method is not Method.SECRET
 
     def fresh(self, now: datetime | None = None) -> bool:
         return (now or datetime.now(UTC)) - self.started_at <= timedelta(minutes=FRESH_MINUTES)
@@ -174,6 +194,29 @@ class Sessions:
         sign-in in the background does not keep the person's MVD session awake."""
         return self._live(key, touch=False)
 
+    def ran_out(self, key: str) -> bool:
+        """Whether the session with this stored digest is over only because time passed: idle,
+        past its end, or its token past its end. False while it lives and when something ended
+        it (a sign-out, a revoked token, a blocked person). A session that is no longer stored
+        ran out: rows are removed a day after their end."""
+        with self._store.reading() as conn:
+            row = conn.execute(
+                "SELECT w.ended_at, w.expires_at, w.last_seen_at, t.revoked_at, t.expires_at,"
+                " p.active FROM web_session w JOIN token t ON t.id = w.token"
+                " JOIN principal p ON p.id = w.principal WHERE w.hash = ?",
+                (key,),
+            ).fetchone()
+        if row is None:
+            return True
+        if row[0] is not None or row[3] is not None or not row[5]:
+            return False
+        now = datetime.now(UTC)
+        return (
+            str(row[1]) <= iso(now)
+            or str(row[2]) <= iso(now - timedelta(minutes=IDLE_MINUTES))
+            or (row[4] is not None and str(row[4]) <= iso(now))
+        )
+
     def _live(self, key: str, *, touch: bool) -> LiveSession | None:
         with self._store.reading() as conn:
             row = conn.execute(
@@ -198,29 +241,28 @@ class Sessions:
         return LiveSession(
             found[0],
             datetime.fromisoformat(str(row[4])),
-            self._passkey_token(str(row[1])),
+            self._method(str(row[1])),
             bool(row[6]),
         )
 
-    def _passkey_token(self, token_id: str) -> bool:
-        """Whether this token row belongs to a strong sign-in: a passkey owns it, or a
-        password sign-in with a second step made it. Its secret is never shown, so only that
-        sign-in starts a session on it."""
+    def _method(self, token_id: str) -> Method:
+        """How a session on this token row was signed in: a passkey owns the token, or a
+        password sign-in with a second step made it. The secret of either token is never
+        shown, so only that sign-in starts a session on it."""
         schemas = {s.name for s in self._store.schemas}
         with self._store.reading() as conn:
             if (
                 "passkeys" in schemas
                 and conn.execute("SELECT 1 FROM passkey WHERE token = ?", (token_id,)).fetchone()
             ):
-                return True
-            if (
-                "credentials" in schemas
-                and conn.execute(
-                    "SELECT 1 FROM password_token WHERE token = ?", (token_id,)
+                return Method.PASSKEY
+            if "credentials" in schemas:
+                row = conn.execute(
+                    "SELECT second_step FROM password_token WHERE token = ?", (token_id,)
                 ).fetchone()
-            ):
-                return True
-        return False
+                if row is not None:
+                    return _SECOND_STEPS.get(str(row[0]), Method.PASSWORD_STEP)
+        return Method.SECRET
 
     def principal(self, sid: str) -> Principal | None:
         """The person a session id belongs to, if the session is still live."""
