@@ -19,7 +19,7 @@ import ssl
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from email.message import EmailMessage
-from email.utils import make_msgid
+from email.utils import make_msgid, parseaddr
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -179,7 +179,7 @@ def deliver(settings: MailSettings, msg: EmailMessage) -> None:
     if msg["From"] is None:
         msg["From"] = settings.sender
     if msg["Message-ID"] is None:
-        msg["Message-ID"] = make_msgid(domain=settings.sender.rsplit("@", 1)[-1])
+        msg["Message-ID"] = make_msgid(domain=parseaddr(settings.sender)[1].rsplit("@", 1)[-1])
     try:
         if settings.password_reader is not None:
             password = settings.password_reader() or ""

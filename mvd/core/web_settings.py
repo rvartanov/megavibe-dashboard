@@ -145,7 +145,12 @@ def check_people(core: Core, ids: Any) -> None:
 def core_status(core: Core) -> list[TopicStatus]:
     """The status lines core gives: general, mail and about."""
     settings = core.settings
-    out = [TopicStatus("general", "works")]
+    general_invalid = settings.invalid("general")
+    out = [
+        TopicStatus("general", "problem", "settings.status.general.invalid", general_invalid)
+        if general_invalid
+        else TopicStatus("general", "works")
+    ]
     invalid = settings.invalid("mail")
     if invalid:
         # A value set on the server that does not fit: MVD sends no mail until it is fixed.

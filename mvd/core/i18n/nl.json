@@ -950,6 +950,7 @@
   "settings.status.background.none": "Op deze server is nog geen achtergrondwerk nodig.",
   "settings.status.background.runs": "Het achtergrondwerk draait.",
   "settings.status.background.stopped": "Er is achtergrondwerk gestopt: zie hieronder welk, en wat moet draaien.",
+  "settings.status.general.invalid": "Een algemene instelling op de server is niet geldig; MVD gebruikt de standaard tot die is hersteld.",
   "settings.status.mail.invalid": "Een mailinstelling op de server klopt niet, dus MVD stuurt geen mail.",
   "settings.status.mail.missing": "MVD stuurt geen mail tot deze zijn ingevuld.",
   "signin.back": "Terug",

@@ -262,7 +262,8 @@ def test_environment_values_are_normalised(tmp_path: Path) -> None:
     assert found is not None
     assert (found.port, found.security) == (2525, "starttls")
     zone = make(tmp_path / "b", environ={"MVD_MONITORING_TIMEZONE": "Not/AZone"})
-    assert zone.settings.value("core.general.timezone") is None
+    # Readers get the default; the setting says the server value does not fit.
+    assert zone.settings.value("core.general.timezone") == "Europe/Amsterdam"
     assert zone.settings.resolved("core.general.timezone").invalid is True
     core.store.close()
     zone.store.close()
@@ -329,3 +330,62 @@ def test_clearing_a_secret_needs_the_vault(core: Core) -> None:
     answer = client.delete(f"/api/core/settings/{mail.PASSWORD}", headers=HEADERS)
     assert answer.status_code == 409
     assert answer.json()["detail"]["code"] == "needs_vault"
+
+
+def test_an_invalid_general_value_is_a_problem_on_its_card(tmp_path: Path) -> None:
+    core = make(tmp_path, environ={"MVD_MONITORING_TIMEZONE": "Not/AZone"})
+    client = TestClient(create_app(core), base_url=ORIGIN)
+    reader = person(core, "reader-a", "core.settings.read")
+    token = {"Authorization": f"Bearer {core.identities.issue_token(reader.id, 't')[1]}"}
+    topics = client.get("/api/core/settings/status", headers=token).json()["topics"]
+    general = {t["topic"]: t for t in topics}["general"]
+    assert general["state"] == "problem"
+    assert general["reason"] == "settings.status.general.invalid"
+    assert general["missing"] == ["core.general.timezone"]
+    core.store.close()
+
+
+@pytest.mark.parametrize(
+    "sender", ["mvd@localhost", "mvd@server-a", "MVD <mvd@example.test>", " mvd@example.test "]
+)
+def test_a_sender_on_the_server_keeps_working(tmp_path: Path, sender: str) -> None:
+    core = make(tmp_path, environ=mail_env(tmp_path, MVD_MAIL_SENDER=sender))
+    assert core.credentials.mail is True
+    found = mail.MailSettings.from_settings(core.settings)
+    assert found is not None
+    assert found.sender == sender.strip()
+    core.store.close()
+
+
+def test_a_sender_on_the_server_still_needs_an_address(tmp_path: Path) -> None:
+    core = make(tmp_path, environ=mail_env(tmp_path, MVD_MAIL_SENDER="no address"))
+    assert core.credentials.mail is False
+    assert core.settings.invalid("mail") == (mail.SENDER,)
+    core.store.close()
+
+
+class DownVault(FakeVault):
+    def __init__(self) -> None:
+        super().__init__()
+        self.up = True
+
+    def available(self) -> bool:
+        return self.up
+
+
+def test_moving_a_saved_password_needs_the_vault(core: Core) -> None:
+    vault = DownVault()
+    core.settings.secrets = vault
+    client = TestClient(create_app(core), base_url=ORIGIN)
+    admin(core, client)
+    for key, value in ((mail.HOST, "smtp.example.test"), (mail.PASSWORD, "not-a-real-password")):
+        answer = client.put(f"/api/core/settings/{key}", json={"value": value}, headers=HEADERS)
+        assert answer.status_code == 200, answer.text
+    vault.up = False
+    moved = client.put(
+        f"/api/core/settings/{mail.HOST}", json={"value": "other.example.test"}, headers=HEADERS
+    )
+    assert moved.status_code == 409
+    assert moved.json()["detail"]["code"] == "needs_vault"
+    assert core.settings.value(mail.HOST) == "smtp.example.test"
+    assert vault.items  # nothing half-removed

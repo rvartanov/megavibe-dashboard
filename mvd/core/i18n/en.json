@@ -950,6 +950,7 @@
   "settings.status.background.none": "No background work is needed on this server yet.",
   "settings.status.background.runs": "The background work runs.",
   "settings.status.background.stopped": "Some background work has stopped: see below which, and what should run.",
+  "settings.status.general.invalid": "A general setting on the server is not valid; MVD uses the default until it is fixed.",
   "settings.status.mail.invalid": "A mail setting on the server is not valid, so MVD sends no mail.",
   "settings.status.mail.missing": "MVD sends no mail until these are filled in.",
   "signin.back": "Back",

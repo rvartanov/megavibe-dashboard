@@ -115,6 +115,9 @@ class SecretStore(Protocol):
 
 _TIME = re.compile(r"([01][0-9]|2[0-3]):[0-5][0-9]")
 _EMAIL = re.compile(r"[^@\s]{1,64}@[^@\s]{1,253}\.[^@\s]{2,63}")
+# A sender set on the server keeps what MVD accepted before settings moved into the
+# database: a bare ``name@host`` or ``Display name <name@host>``.
+_ENV_EMAIL = re.compile(r"[^@\s<>]+@[^@\s<>]+|[^<>]*<[^@\s<>]+@[^@\s<>]+>")
 _LIST_ITEM = re.compile(r"[a-z0-9][a-z0-9.-]{0,252}")
 _PRINCIPAL_ID = re.compile(r"[a-z]{1,8}_[0-9a-f]{1,64}")
 
@@ -382,6 +385,9 @@ class Settings:
         reads itself, so it passes as it is."""
         if setting.kind is Kind.PEOPLE:
             return raw, True
+        if setting.kind is Kind.EMAIL:
+            text = raw.strip()
+            return (text, True) if _ENV_EMAIL.fullmatch(text) else (None, False)
         try:
             return setting.normalise(raw), True
         except SettingError:
@@ -395,9 +401,13 @@ class Settings:
             if hidden:
                 return Resolved(setting, Source.ENVIRONMENT, None, True, legacy, locked=lock)
             value, valid = self._env_checked(setting, env_value)
-            return Resolved(
-                setting, Source.ENVIRONMENT, value, valid, legacy, invalid=not valid, locked=lock
-            )
+            if not valid:
+                # Readers get the default, the card says the server value does not fit.
+                value = setting.default
+                return Resolved(
+                    setting, Source.ENVIRONMENT, value, False, legacy, invalid=True, locked=lock
+                )
+            return Resolved(setting, Source.ENVIRONMENT, value, True, legacy, locked=lock)
         row = rows.get(setting.key)
         if row is not None and setting.editable:
             saved, by, at = row
@@ -476,6 +486,10 @@ class Settings:
             return ()
         cleared: list[str] = []
         for secret in self._tied_to(setting):
+            saved = conn.execute("SELECT 1 FROM setting WHERE key = ?", (secret.key,)).fetchone()
+            if saved is not None and (self.secrets is None or not self.secrets_available()):
+                # Without the vault the saved secret could not be removed with its row.
+                raise NoSecretStore(secret.key)
             gone = conn.execute("DELETE FROM setting WHERE key = ?", (secret.key,)).rowcount
             if not gone:
                 continue
