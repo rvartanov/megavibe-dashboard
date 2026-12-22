@@ -14,10 +14,16 @@ export function requestFromHash() {
   return REQUEST_ID.test(id) ? id : "";
 }
 
+// What a standing permission may cover (the server and the store check it too).
+const COVERED = ["work", "publish", "on_name"];
+
 export const loadRequest = async (json, id) => (await json(`${API}/requests/${encodeURIComponent(id)}`)).request;
 
 function stateLine(ctx, r) {
   const { t } = ctx;
+  if (r.rule && !r.returned_at) {
+    return `<p class="ds-muted mvd-request__line"><span class="mvd-state" aria-hidden="true">${ctx.icons.get("circle-check") || ""}</span> <span>${esc(t("communication.request.by_rule", { who: r.person_name, when: formatDateTime(r.decided_at) }))}</span></p>`;
+  }
   const icon = { pending: "clock", approved: "circle-check" }[r.status] || "octagon-alert";
   const text = r.status === "pending"
     ? t("communication.request.pending", { who: r.person_name, when: formatDateTime(r.expires_at) })
@@ -25,6 +31,23 @@ function stateLine(ctx, r) {
       ? t("communication.request.expired_on", { when: formatDateTime(r.expires_at) })
       : t("communication.request.decided", { status: t(`communication.request.${r.status}`), who: r.person_name, when: formatDateTime(r.decided_at) });
   return `<p class="ds-muted mvd-request__line"><span class="mvd-state" aria-hidden="true">${ctx.icons.get(icon) || ""}</span> <span>${esc(text)}</span></p>`;
+}
+
+// "Do not ask again": goes with Approve, for this asker, worker and kind only.
+function standingChoice(ctx, r) {
+  const { t } = ctx;
+  if (!COVERED.includes(r.kind)) return "";
+  const id = esc(r.id);
+  const what = t("communication.rule.what", { asker: r.asker_name, worker: r.worker_name, kind: t(`communication.request.kind.${r.kind}`) });
+  return `<details><summary>${esc(t("communication.rule.add"))}</summary>
+      <label class="ds-check"><input type="checkbox" name="standing" aria-describedby="${id}-rule"> <span>${esc(t("communication.rule.tick"))}</span></label>
+      <p class="ds-hint" id="${id}-rule">${esc(what)} ${esc(t("communication.rule.hint"))}</p>
+      <label class="ds-field"><span class="ds-label">${esc(t("communication.rule.where"))}</span>
+        <select class="ds-select" name="everywhere"><option value="0">${esc(t("communication.rule.here"))}</option><option value="1">${esc(t("communication.rule.everywhere"))}</option></select></label>
+      <label class="ds-field"><span class="ds-label">${esc(t("communication.rule.days"))}</span>
+        <select class="ds-select" name="days">${[30, 90, 365].map((n) => `<option value="${n}"${n === 90 ? " selected" : ""}>${esc(t("communication.rule.days_n", { count: n }))}</option>`).join("")}</select></label>
+      <label class="ds-field"><span class="ds-label">${esc(t("communication.rule.per_day"))}</span>
+        <input class="ds-input" type="number" name="per_day" min="1" max="100" value="10" inputmode="numeric"></label></details>`;
 }
 
 // ``me``: the signed-in person's id. ``open``: also a link to the conversation (Reception).
@@ -42,7 +65,7 @@ export function requestCard(ctx, r, { me, focus = "", open = false, level = 3 })
     <details><summary>${esc(t("communication.request.note_add"))}</summary>
       <label class="ds-field"><span class="ds-label">${esc(t("communication.request.note"))}</span>
       <textarea class="ds-textarea" name="note" rows="2" maxlength="2000" aria-describedby="${esc(r.id)}-hint"></textarea>
-      <span class="ds-hint" id="${esc(r.id)}-hint">${esc(t("communication.request.note_hint"))}</span></label></details>` : link;
+      <span class="ds-hint" id="${esc(r.id)}-hint">${esc(t("communication.request.note_hint"))}</span></label></details>${standingChoice(ctx, r)}` : link;
   return `<div class="ds-card mvd-request${r.id === focus ? " mvd-approval--focus" : ""}" role="group" aria-labelledby="${esc(r.id)}-title" data-request="${esc(r.id)}">
     ${title}
     <p class="mvd-conv-text">${esc(r.action)}</p>
@@ -59,11 +82,22 @@ export function bindRequests(ctx, root, after) {
     for (const button of buttons) {
       button.addEventListener("click", async () => {
         const approve = button.dataset.approve === "1";
+        const standing = approve && card.querySelector("[name=standing]")?.checked;
+        const perDay = card.querySelector("[name=per_day]");
+        if (standing && !perDay.reportValidity()) return;
+        const answer = { approve, note: card.querySelector("[name=note]").value.trim() };
+        if (standing) {
+          answer.standing = {
+            everywhere: card.querySelector("[name=everywhere]").value === "1",
+            days: Number(card.querySelector("[name=days]").value),
+            per_day: Number(perDay.value),
+          };
+        }
         for (const b of buttons) b.disabled = true;
         try {
           await json(`${API}/requests/${encodeURIComponent(card.dataset.request)}/decision`, {
             method: "POST",
-            body: JSON.stringify({ approve, note: card.querySelector("[name=note]").value.trim() }),
+            body: JSON.stringify(answer),
           });
         } catch (error) {
           if (error.signin) return ctx.signin();
@@ -73,7 +107,7 @@ export function bindRequests(ctx, root, after) {
           return;
         }
         // The answer is recorded; a page that does not redraw must not read as a failure.
-        const said = t(approve ? "communication.request.approved" : "communication.request.refused");
+        const said = t(standing ? "communication.rule.given" : approve ? "communication.request.approved" : "communication.request.refused");
         card.querySelector("[data-said]").textContent = said;
         await after(said).catch((error) => { if (error.signin) ctx.signin(); });
       });
@@ -97,4 +131,44 @@ export async function requestsBlock(ctx) {
   return `<section class="mvd-waits" aria-labelledby="reception-requests"><h2 id="reception-requests">${esc(t("communication.request.waiting", { count: found.length }))}</h2>
     <div class="mvd-approvals">${found.slice(0, 5).map((r) => requestCard(ctx, r, { me: me.id, open: true })).join("")}</div>
     ${found.length > 5 ? `<p><a href="#/conversations">${esc(t("communication.back"))}</a></p>` : ""}</section>`;
+}
+
+// For the Approvals page: the person's standing permissions, with Pause and End.
+export async function showRequestRules(ctx, box) {
+  const { t, json } = ctx;
+  let rules;
+  try {
+    ({ rules } = await json(`${API}/request-rules`));
+  } catch (error) {
+    if (error.signin) throw error;
+    box.replaceChildren();
+    return;
+  }
+  const row = (r) => `<li class="ds-card" data-rule="${esc(r.id)}">
+    <p><strong>${esc(t("communication.rule.what", { asker: r.asker_name, worker: r.worker_name, kind: t(`communication.request.kind.${r.kind}`) }))}</strong></p>
+    <p class="ds-muted">${esc(r.conversation ? t("communication.rule.in", { title: r.title }) : t("communication.rule.everywhere"))} · ${esc(t("communication.rule.until", { when: formatDateTime(r.ends_at), count: r.per_day }))}</p>
+    <p class="ds-muted">${esc(r.used ? t("communication.rule.used", { count: r.used, when: formatDateTime(r.last_used_at) }) : t("communication.rule.unused"))}${r.paused_at ? ` · ${esc(t("communication.rule.paused"))}` : ""}</p>
+    <div class="mvd-form-actions"><button type="button" class="ds-btn" data-change="${r.paused_at ? "resume" : "pause"}">${esc(t(r.paused_at ? "communication.rule.resume" : "communication.rule.pause"))}</button>
+    <button type="button" class="ds-btn" data-change="end">${esc(t("communication.rule.end"))}</button></div></li>`;
+  box.innerHTML = `<h2>${esc(t("communication.rule.title"))}</h2>
+    <p>${esc(t("communication.rule.about"))}</p>
+    ${rules.length ? `<ul class="mvd-approvals">${rules.map(row).join("")}</ul>` : `<p class="ds-muted">${esc(t("communication.rule.none"))}</p>`}
+    <p role="status" data-rules-said></p>`;
+  for (const button of box.querySelectorAll("[data-change]")) {
+    button.addEventListener("click", async () => {
+      const change = button.dataset.change;
+      button.disabled = true;
+      let said = t(`communication.rule.said.${change}`);
+      try {
+        await json(`${API}/request-rules/${encodeURIComponent(button.closest("[data-rule]").dataset.rule)}/${change}`, { method: "POST" });
+        await showRequestRules(ctx, box);
+      } catch (error) {
+        if (error.signin) return location.reload();
+        button.disabled = false;
+        said = t(error?.detail?.code === "strong_sign_in" ? "communication.request.strong" : "communication.request.failed");
+      }
+      const line = box.querySelector("[data-rules-said]");
+      if (line) line.textContent = said;
+    });
+  }
 }

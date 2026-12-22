@@ -3,6 +3,7 @@
 // Plain ES module, no build step. Every text goes through ctx.t, every interpolation through esc().
 import { esc } from "/static/ds/js/nav.js";
 import { formatDateTime } from "/static/ds/js/i18n.js";
+import { showRequestRules } from "/static/requests.js";
 
 const API = "/api/core/approvals";
 
@@ -51,7 +52,8 @@ export async function showApprovals(ctx) {
     ${toDecide.length ? `<ul class="mvd-approvals">${toDecide.map((a) => card(ctx, a, focus)).join("")}</ul>` : `<p>${esc(t("approvals.none"))}</p>`}</section>
     ${mine.length ? `<section aria-labelledby="approvals-mine"><h2 id="approvals-mine">${esc(t("approvals.mine"))}</h2>
     <ul class="mvd-approvals">${mine.map((a) => mineRow(ctx, a)).join("")}</ul></section>` : ""}
-    <section aria-labelledby="standing-title" id="standing"></section>`;
+    <section aria-labelledby="standing-title" id="standing"></section>
+    <section id="request-rules"></section>`;
   const say = (text) => { document.getElementById("approvals-status").textContent = text; };
   if (focus) document.getElementById(focus)?.scrollIntoView({ block: "start" });
 
@@ -88,6 +90,7 @@ export async function showApprovals(ctx) {
     });
   }
   await showStanding(ctx);
+  await showRequestRules(ctx, document.getElementById("request-rules"));
 }
 
 // Standing orders (plan step 0b): a role may change roles and grants for you, reported

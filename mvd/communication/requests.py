@@ -35,6 +35,12 @@ from mvd.communication.conversations import (
     TooMany,
     clean_text,
 )
+from mvd.communication.request_rules import (
+    DEFAULT_PER_DAY,
+    DEFAULT_RULE_DAYS,
+    MIGRATION,
+    RequestRules,
+)
 from mvd.core.identity import Kind, Principal
 from mvd.core.push import both
 from mvd.core.storage import Migration, Schema, Store
@@ -96,6 +102,7 @@ SCHEMA = Schema(
                 BEGIN SELECT RAISE(ABORT, 'a request is decided once'); END""",
             ),
         ),
+        MIGRATION,
     ),
 )
 
@@ -120,6 +127,13 @@ class Request:
     status: str
     decided_at: str | None
     note: str | None
+    # A person's rule approved it (ADR 0019 part B), until the worker handed it back.
+    rule: str | None
+    returned_at: str | None
+
+    @property
+    def by_rule(self) -> bool:
+        return self.rule is not None and self.returned_at is None
 
     def to_json(self) -> dict[str, Any]:
         return dict(self.__dict__)
@@ -127,7 +141,7 @@ class Request:
 
 _SELECT = """SELECT r.id, r.message, r.conversation, r.asker, a.name, r.asker_role, r.worker,
         w.name, r.person, p.name, r.kind, r.summary, r.action, r.created_at, r.expires_at,
-        r.status, r.decided_at, r.note
+        r.status, r.decided_at, r.note, r.rule, r.returned_at
     FROM comm_request r JOIN principal a ON a.id = r.asker
         JOIN principal w ON w.id = r.worker JOIN principal p ON p.id = r.person"""
 
@@ -178,9 +192,21 @@ def _iso(moment: datetime) -> str:
 
 def _request(row: sqlite3.Row | tuple[Any, ...], now: str) -> Request:
     values = list(row)
-    if values[15] == "pending" and str(values[14]) <= now:
-        values[15] = "expired"
+    if values[15] == "pending":
+        if values[18] is not None and values[19] is None:
+            values[15], values[16] = "approved", values[13]
+        elif str(values[14]) <= now:
+            values[15] = "expired"
     return Request(*values)
+
+
+@dataclass(frozen=True)
+class Standing:
+    """What the person chose with "do not ask again": where, how long and how often."""
+
+    everywhere: bool = False
+    days: int = DEFAULT_RULE_DAYS
+    per_day: int = DEFAULT_PER_DAY
 
 
 class Requests:
@@ -189,6 +215,7 @@ class Requests:
     def __init__(self, store: Store, conversations: Conversations) -> None:
         self._store = store
         self._conversations = conversations
+        self.rules = RequestRules(store)
 
     def get(self, request_id: object) -> Request:
         with self._store.reading() as conn:
@@ -248,7 +275,8 @@ class Requests:
         may_decide: Callable[[Principal], bool],
         principal: Callable[[str], Principal | None],
     ) -> Request:
-        """File a request by ``who`` (a member). ``worker`` None: the asker does it itself."""
+        """File a request by ``who`` (a member). ``worker`` None: the asker does it itself.
+        A rule of the person that covers it approves it at once."""
         if who.via is not None or who.standing is not None:
             raise ConversationError("a request is asked as yourself, not for someone else")
         if kind not in KINDS:
@@ -285,18 +313,32 @@ class Requests:
         with self._store.unit() as conn:
             (count,) = conn.execute(
                 "SELECT COUNT(*) FROM comm_request WHERE asker = ? AND status = 'pending'"
-                " AND expires_at > ?",
+                " AND expires_at > ? AND (rule IS NULL OR returned_at IS NOT NULL)",
                 (who.id, _iso(now)),
             ).fetchone()
-            if count >= PENDING_LIMIT:
+            rule = self.rules.covering(
+                conn,
+                person=decider.id,
+                asker=who.id,
+                worker=does.id,
+                kind=kind,
+                conversation=conversation.id,
+                now=now,
+            )
+            if rule is None and count >= PENDING_LIMIT:
                 raise TooMany("open requests")
+            # With a rule nobody has to answer: the message only wakes the one who does it.
             message = self._conversations.post(
-                who, conversation, f"{line}\n\n{what}", kind="question", mentions=[decider.id]
+                who,
+                conversation,
+                f"{line}\n\n{what}",
+                kind="question" if rule is None else "normal",
+                mentions=[decider.id] if rule is None else [does.id] if does.id != who.id else [],
             )
             conn.execute(
                 "INSERT INTO comm_request (id, message, conversation, asker, asker_role, worker,"
-                " person, kind, summary, action, created_at, expires_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " person, kind, summary, action, created_at, expires_at, rule)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     request_id,
                     message.id,
@@ -310,6 +352,7 @@ class Requests:
                     what,
                     _iso(now),
                     _iso(now + timedelta(days=days)),
+                    rule,
                 ),
             )
         return self.get(request_id)
@@ -323,9 +366,11 @@ class Requests:
         approve: bool,
         note: str,
         principal: Callable[[str], Principal | None],
+        standing: Standing | None = None,
     ) -> tuple[Request, Message]:
         """``who`` decides on a request made for them. The answer also goes into the
-        conversation as their message, which wakes the asker and the one who does it."""
+        conversation as their message, which wakes the asker and the one who does it. With
+        ``standing`` a yes also covers later requests like this one."""
         if (
             who.kind is not Kind.PERSON
             or who.assignment is not None
@@ -334,6 +379,8 @@ class Requests:
             or who.standing is not None
         ):
             raise ConversationError("only a person, as themselves, decides on a request")
+        if standing is not None and not approve:
+            raise ConversationError("a standing permission goes with a yes")
         extra = clean_text(note, "note", MAX_NOTE) if note.strip() else ""
         status = "approved" if approve else "refused"
         with self._store.unit() as conn:
@@ -352,6 +399,18 @@ class Requests:
                 " WHERE id = ? AND status = 'pending'",
                 (status, _iso(datetime.now(UTC)), extra or None, found.id),
             )
+            if standing is not None:
+                self.rules.give(
+                    conn,
+                    person=who.id,
+                    asker=found.asker,
+                    worker=found.worker,
+                    kind=found.kind,
+                    conversation=None if standing.everywhere else conversation.id,
+                    request=found.id,
+                    days=standing.days,
+                    per_day=standing.per_day,
+                )
             # Under the person's name stand only fixed words and their own note, never what
             # the asker wrote; ``reply_to`` points at the request.
             text = f"{both('communication.request.said.' + status)} ({found.id})"
@@ -364,3 +423,29 @@ class Requests:
                 generated=True,
             )
         return self.get(request_id), message
+
+    def hand_back(
+        self, who: Principal, conversation: Conversation, request_id: str, reason: object
+    ) -> Request:
+        """The one who does the work gives a request that a rule approved back to the person,
+        who then decides on it as usual."""
+        why = clean_text(reason, "reason", MAX_NOTE)
+        now = _iso(datetime.now(UTC))
+        with self._store.unit() as conn:
+            found = self.get(request_id)
+            if found.worker != who.id or found.conversation != conversation.id:
+                raise NotFound(request_id)
+            if not found.by_rule:
+                raise Conflict("only a request that a standing permission approved goes back")
+            if found.expires_at <= now:
+                raise Conflict("this request has ended; ask again")
+            conn.execute("UPDATE comm_request SET returned_at = ? WHERE id = ?", (now, found.id))
+            self._conversations.post(
+                who,
+                conversation,
+                f"{both('communication.request.returned')} ({found.id})\n\n{why}",
+                kind="question",
+                reply_to=found.message,
+                mentions=[found.person],
+            )
+        return self.get(request_id)

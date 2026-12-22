@@ -1,0 +1,293 @@
+"""Standing permission for requests (ADR 0019 part B): what a rule covers, what always asks,
+the limit, pausing and ending, and handing back. Synthetic principals and texts only."""
+
+from __future__ import annotations
+
+import hashlib
+import itertools
+import sqlite3
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import pytest
+from test_requests import API, ORIGIN, Estate, _browser, core, estate
+
+from mvd.core.context import Core
+
+__all__ = ["core", "estate"]
+
+
+_number = itertools.count(1)
+
+
+def ask(estate: Estate, **more: Any) -> dict[str, Any]:
+    """A request with its own text: nearly the same text twice in a row is refused."""
+    text = " ".join(hashlib.sha256(f"{next(_number)} {i}".encode()).hexdigest() for i in range(3))
+    return estate.ask(**{"action": text, **more})
+
+
+def give(estate: Estate, *, status: int = 200, **standing: Any) -> str:
+    """The person approves a request and chooses not to be asked again."""
+    rid = str(ask(estate)["id"])
+    answer = _decide(estate, rid, standing)
+    assert answer.status_code == status, answer.text
+    return rid
+
+
+def _decide(estate: Estate, rid: str, standing: dict[str, Any], approve: bool = True) -> Any:
+    return _browser(estate.core, estate.person.id).post(
+        f"{API}/requests/{rid}/decision",
+        json={"approve": approve, "standing": standing},
+        headers=ORIGIN,
+    )
+
+
+def rules(estate: Estate) -> list[dict[str, Any]]:
+    page = _browser(estate.core, estate.person.id).get(f"{API}/request-rules")
+    return list(page.json()["rules"])
+
+
+def change(estate: Estate, what: str, *, strong: bool = True) -> Any:
+    rule = rules(estate)[0]["id"]
+    page = _browser(estate.core, estate.person.id, strong=strong)
+    return page.post(f"{API}/request-rules/{rule}/{what}", headers=ORIGIN)
+
+
+def _pings(core: Core) -> int:
+    with core.store.reading() as conn:
+        return int(conn.execute("SELECT COUNT(*) FROM push_message").fetchone()[0])
+
+
+def test_a_rule_approves_the_next_request_like_it(core: Core, estate: Estate) -> None:
+    give(estate)
+    (rule,) = rules(estate)
+    assert (rule["asker_name"], rule["worker_name"], rule["kind"]) == (
+        "agent-a",
+        "agent-b",
+        "publish",
+    )
+    assert (rule["conversation"], rule["per_day"], rule["used"]) == (estate.cid, 10, 0)
+    before = _pings(core)
+    asked = ask(estate, summary="Put the contact page live")
+    assert (asked["status"], asked["rule"]) == ("approved", rule["id"])
+    assert estate.state(asked["id"]) == "approved"
+    assert rules(estate)[0]["used"] == 1
+    # The person is not bothered, the one who does the work is.
+    assert _pings(core) == before
+    waiting = estate.call(estate.person, "hub_attention")["items"]
+    assert not [i for i in waiting if i.get("ref") == asked["id"]]
+    woken = estate.call(estate.worker, "hub_attention")["items"]
+    assert any(estate.cid in str(i) for i in woken)
+    assert f"rule={rule['id']}" in estate.audit()
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        {"kind": "work"},
+        {"kind": "on_name"},
+        {"kind": "money"},
+        {"worker": None},
+        {"person": "person-b"},
+    ],
+)
+def test_anything_else_is_asked(estate: Estate, other: dict[str, Any]) -> None:
+    give(estate, everywhere=True)
+    args = {k: v for k, v in other.items() if v is not None}
+    if "worker" in other:
+        args["worker"] = "agent-a"
+    asked = ask(estate, **args)
+    assert (asked["status"], asked["rule"]) == ("pending", None)
+
+
+def test_another_asker_is_asked(estate: Estate) -> None:
+    give(estate)
+    asked = estate.call(
+        estate.worker,
+        "request_create",
+        conversation=estate.cid,
+        person="person-a",
+        kind="publish",
+        summary="Put it live",
+        action="Copy it.",
+    )["request"]
+    assert asked["status"] == "pending"
+
+
+@pytest.mark.parametrize("kind", ["delete", "access", "money"])
+def test_some_kinds_always_ask(core: Core, estate: Estate, kind: str) -> None:
+    rid = ask(estate, kind=kind)["id"]
+    assert _decide(estate, rid, {}).status_code == 400
+    # Nothing was decided either, and the store refuses such a rule itself.
+    assert estate.state(rid) == "pending"
+    assert rules(estate) == []
+    with pytest.raises(sqlite3.IntegrityError), core.store.transaction() as conn:
+        conn.execute(
+            "INSERT INTO comm_request_rule (id, person, asker, worker, kind, per_day, request,"
+            " created_at, ends_at) VALUES ('rr_1', ?, ?, ?, ?, 1, ?, '2026', '2027')",
+            (estate.person.id, estate.asker.id, estate.worker.id, kind, rid),
+        )
+
+
+def test_the_store_refuses_a_yes_by_a_rule_that_does_not_fit(core: Core, estate: Estate) -> None:
+    rid = give(estate)
+    rule = rules(estate)[0]["id"]
+    message = ask(estate, kind="money")["message"]
+    copy = (
+        "INSERT INTO comm_request (id, message, conversation, asker, worker, person, kind,"
+        " summary, action, created_at, expires_at, rule) SELECT 'rq_x', message || 'x',"
+        " conversation, asker, worker, person, kind, summary, action, created_at, expires_at, ?"
+        " FROM comm_request WHERE message = ?"
+    )
+    with (
+        pytest.raises(sqlite3.IntegrityError, match="does not cover"),
+        core.store.transaction() as conn,
+    ):
+        conn.execute(copy, (rule, message))
+    for statement in (
+        "UPDATE comm_request SET rule = NULL WHERE id = ?",
+        "UPDATE comm_request SET returned_at = '2026' WHERE id = ?",
+    ):
+        with pytest.raises(sqlite3.IntegrityError), core.store.transaction() as conn:
+            conn.execute(statement, (rid,))
+    for statement in (
+        "UPDATE comm_request_rule SET kind = 'work' WHERE id = ?",
+        "UPDATE comm_request_rule SET ends_at = '2999' WHERE id = ?",
+        "DELETE FROM comm_request_rule WHERE id = ?",
+    ):
+        with pytest.raises(sqlite3.IntegrityError), core.store.transaction() as conn:
+            conn.execute(statement, (rule,))
+
+
+def test_one_conversation_or_all(core: Core, estate: Estate) -> None:
+    other = estate.call(estate.asker, "hub_start", title="Blog", members=["person-a", "agent-b"])
+    cid = other["conversation"]["id"]
+    give(estate)
+    assert ask(estate, conversation=cid)["status"] == "pending"
+    rid = ask(estate, conversation=cid)["id"]
+    assert _decide(estate, rid, {"everywhere": True}).status_code == 200
+    assert ask(estate, conversation=cid)["status"] == "approved"
+    assert {r["conversation"] for r in rules(estate)} == {None, estate.cid}
+
+
+def test_the_limit_and_the_end(core: Core, estate: Estate) -> None:
+    give(estate, per_day=1, days=30)
+    assert ask(estate)["status"] == "approved"
+    assert ask(estate)["status"] == "pending"
+    ends = datetime.fromisoformat(rules(estate)[0]["ends_at"])
+    assert timedelta(days=29) < ends - datetime.now(UTC) <= timedelta(days=30)
+    for bad in ({"per_day": 0}, {"per_day": 101}, {"days": 366}, {"days": 0}, {"days": True}):
+        assert _decide(estate, ask(estate)["id"], bad).status_code == 422
+
+
+def test_a_rule_that_is_over_does_nothing(core: Core, estate: Estate) -> None:
+    give(estate)
+    with core.store.transaction() as conn:
+        conn.execute("DROP TRIGGER comm_request_rule_fixed")
+        conn.execute("UPDATE comm_request_rule SET ends_at = '2026-01-01T00:00:00.000000+00:00'")
+    assert ask(estate)["status"] == "pending"
+    assert rules(estate) == []
+
+
+def test_pausing_going_on_and_ending(estate: Estate) -> None:
+    give(estate)
+    earlier = ask(estate)["id"]
+    # Stopping works from any session of the person, going on only after a strong sign-in.
+    assert change(estate, "pause", strong=False).status_code == 200
+    assert ask(estate)["status"] == "pending"
+    refused = change(estate, "resume", strong=False)
+    assert refused.status_code == 403
+    assert refused.json()["detail"]["code"] == "strong_sign_in"
+    assert ask(estate)["status"] == "pending"
+    assert change(estate, "resume").status_code == 200
+    assert ask(estate)["status"] == "approved"
+    rule = rules(estate)[0]["id"]
+    assert change(estate, "end", strong=False).status_code == 200
+    assert ask(estate)["status"] == "pending"
+    assert rules(estate) == []
+    page = _browser(estate.core, estate.person.id)
+    again = page.post(f"{API}/request-rules/{rule}/resume", headers=ORIGIN)
+    assert again.status_code == 409
+    # What was approved before stays approved.
+    assert estate.state(earlier) == "approved"
+
+
+def test_only_the_person_has_the_rule(estate: Estate) -> None:
+    give(estate)
+    rule = rules(estate)[0]["id"]
+    other = _browser(estate.core, estate.other.id)
+    assert other.get(f"{API}/request-rules").json()["rules"] == []
+    for what in ("pause", "resume", "end"):
+        answer = other.post(f"{API}/request-rules/{rule}/{what}", headers=ORIGIN)
+        assert answer.status_code == 404
+    assert other.post(f"{API}/request-rules/{rule}/widen", headers=ORIGIN).status_code == 422
+
+
+def test_a_rule_needs_a_strong_sign_in_and_a_yes(estate: Estate) -> None:
+    rid = ask(estate)["id"]
+    weak = _browser(estate.core, estate.person.id, strong=False).post(
+        f"{API}/requests/{rid}/decision",
+        json={"approve": True, "standing": {}},
+        headers=ORIGIN,
+    )
+    assert weak.status_code == 403
+    assert _decide(estate, rid, {}, approve=False).status_code == 400
+    assert estate.state(rid) == "pending"
+    assert rules(estate) == []
+
+
+def test_a_rule_does_nothing_for_who_is_off(core: Core, estate: Estate) -> None:
+    give(estate)
+    core.identities.set_active(estate.worker.id, False)
+    args = {
+        "conversation": estate.cid,
+        "person": "person-a",
+        "worker": "agent-b",
+        "kind": "publish",
+        "summary": "Put it live",
+        "action": "Copy it.",
+    }
+    estate.refused(estate.asker, "request_create", **args)
+    core.identities.set_active(estate.worker.id, True)
+    core.identities.set_active(estate.person.id, False)
+    estate.refused(estate.asker, "request_create", **args)
+
+
+def test_the_worker_hands_a_request_back(core: Core, estate: Estate) -> None:
+    give(estate)
+    before = _pings(core)
+    rid = ask(estate, summary="Publish the price list")["id"]
+    # Only the one who does the work, once, and only what a rule approved.
+    estate.refused(estate.asker, "request_return", request=rid, reason="no")
+    back = estate.call(
+        estate.worker, "request_return", request=rid, reason="This also buys a domain."
+    )["request"]
+    assert back["status"] == "pending"
+    assert back["returned_at"]
+    assert _pings(core) == before + 1
+    waiting = estate.call(estate.person, "hub_attention")["items"]
+    assert [i for i in waiting if i.get("ref") == rid]
+    estate.refused(estate.worker, "request_return", request=rid, reason="again")
+    assert estate.decide(rid, approve=False).status_code == 200
+    assert estate.state(rid) == "refused"
+    plain = ask(estate, kind="money")["id"]
+    estate.refused(estate.worker, "request_return", request=plain, reason="no")
+
+
+def test_the_person_does_not_decide_what_a_rule_approved(core: Core, estate: Estate) -> None:
+    give(estate)
+    rid = ask(estate)["id"]
+    assert estate.decide(rid, approve=False).status_code == 409
+    with pytest.raises(sqlite3.IntegrityError), core.store.transaction() as conn:
+        conn.execute(
+            "UPDATE comm_request SET status = 'refused', decided_at = '2026' WHERE id = ?", (rid,)
+        )
+
+
+def test_a_new_rule_takes_the_place_of_the_old(estate: Estate) -> None:
+    give(estate, per_day=1)
+    ask(estate)
+    rid = ask(estate)["id"]
+    assert _decide(estate, rid, {"per_day": 5}).status_code == 200
+    assert [r["per_day"] for r in rules(estate)] == [5]
+    assert ask(estate)["status"] == "approved"

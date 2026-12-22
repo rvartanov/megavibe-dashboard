@@ -1,6 +1,6 @@
 # ADR 0019: Verzoeken namens een persoon, met één tik beslist
 
-- Status: deel A voorgesteld en gebouwd, 22-12-2026 (issue #152); deel B is een voorstel, niet gebouwd
+- Status: voorgesteld en gebouwd, 22-12-2026 (issue #152)
 - Bouwt op: [ADR 0001](0001-mvd-monorepo.nl.md) (besluit 8: tekst geeft geen rechten),
   [ADR 0003](0003-roles-and-entities.nl.md) (goedkeuringen, modi),
   [ADR 0013](0013-entrances-hub-and-wiki.nl.md) (gesprekken),
@@ -55,21 +55,26 @@ Twee dingen lijken erop maar passen niet:
    iemand die niet zou kunnen beslissen, kan niets gevraagd worden. Hooguit 20 open verzoeken
    per vrager. Het auditlogboek bevat id's, soort en lengtes, nooit de tekst.
 
-### B. Vaste toestemming (voorstel)
+### B. Vaste toestemming
 
-9. Een persoon geeft een regel: wie wie iets mag vragen, in welk gesprek, voor welke soorten,
-   tot wanneer (standaard 90 dagen, hooguit een jaar), met eventueel een maximum per dag. Een
-   passend verzoek is meteen goedgekeurd en noemt de regel.
-10. Een regel wordt alleen gemaakt, gewijzigd en bevestigd op de manier van besluit 3. Een
-    reactie als "dit mag voortaan altijd" geeft hooguit een concept.
-11. Pauzeren of beëindigen werkt meteen; een regel stopt als de persoon, de vrager of de
-    uitvoerder is uitgeschakeld.
-12. De uitvoerder kan een verzoek dat door een regel is goedgekeurd teruggeven aan de persoon,
-    bijvoorbeeld als de genoemde soort niet klopt. Dat is nodig omdat MVD de soort zelf niet kan
-    beoordelen.
-13. **Open, keuze van de beheerder:** welke soorten een regel nooit mag dekken. Het issue noemt
-    `delete`, `access`, `money`, `publish` en `on_name`. Niets van deel B wordt gebouwd voor die
-    keuze.
+9. **Een persoon geeft een regel bij het toestaan van een verzoek**: "voortaan niet meer vragen".
+   Die herhaalt dat ja voor dezelfde vrager, dezelfde uitvoerder en dezelfde soort, in dit gesprek
+   of in alle gesprekken, voor 30, 90 (standaard) of 365 dagen, hooguit 10 keer per 24 uur (1 tot
+   100). Een passend verzoek is meteen goedgekeurd, noemt de regel en geeft alleen de uitvoerder
+   bericht. Boven het maximum komt de vraag gewoon bij de persoon.
+10. **Nooit gedekt: `delete`, `access` en `money`** (keuze van de beheerder, 22-12-2026). Ook de
+    opslag weigert zo'n regel. `publish`, `on_name` en `work` kunnen wel.
+11. **Een regel geven en hervatten na een pauze** vragen wat besluit 3 vraagt. Een reactie als "dit
+    mag voortaan altijd" maakt geen regel. Pauzeren en beëindigen werken meteen, vanuit elke sessie
+    van de persoon; ze nemen alleen weg. Een regel verandert nooit: een nieuwe vervangt de oude.
+12. **Een regel doet niets** zolang de persoon, de vrager of de uitvoerder is uitgeschakeld of niet
+    in het gesprek zit, of zolang de persoon daar niet mag beslissen.
+13. **MVD kan de soort niet beoordelen**: een vrager kan iets `publish` noemen dat over geld gaat.
+    Daarom geeft de uitvoerder zo'n verzoek terug (`request_return`) en beslist de persoon toch
+    zelf; de vrager en de soort staan in de lijst met regels, met hoe vaak die is gebruikt; en een
+    ja door een regel geeft nog steeds geen rechten (besluit 4).
+14. De pagina Goedkeuringen toont de regels van de persoon, met Pauzeren en Beëindigen. Het
+    auditlogboek noemt de regel bij elk verzoek dat die goedkeurde.
 
 ## Niet gekozen
 
