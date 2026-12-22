@@ -19,6 +19,7 @@ from fastapi import APIRouter
 
 from mvd.core.actions import Action
 from mvd.core.heartbeat import Job
+from mvd.core.links import LinkResolver
 from mvd.core.machine_checks import MachineChecks
 from mvd.core.permissions import RoleTemplate
 from mvd.core.settings import SecretStore, Setting, TopicStatus
@@ -108,6 +109,9 @@ class Domain:
     # The background work this domain runs from a timer (Settings > Background work shows
     # the last run of each and says when one is late).
     jobs: Sequence[Job] = ()
+    # The kinds of reference this domain owns (ADR 0015 decision 4), each with how to find
+    # its title and state for one viewer; other domains ask through ``core.links``.
+    links: Callable[[Core], Mapping[str, LinkResolver]] | None = None
     # For a scope type of this domain that has one spelling (``github``): whether a scope is
     # in that form. A grant or an exception in another form is refused.
     scope_checks: Mapping[str, Callable[[str], bool]] = field(default_factory=dict)

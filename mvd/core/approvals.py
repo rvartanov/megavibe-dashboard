@@ -134,6 +134,10 @@ class Approval:
     # Set when the request was made on the principal's own instruction (Principal.via).
     via: str | None = None
 
+    @property
+    def is_open(self) -> bool:
+        return self.status == "pending" and _live(self.expires_at)
+
 
 _COLUMNS = (
     "id, principal, assignment, actor, action, scope, summary, status, created_at,"

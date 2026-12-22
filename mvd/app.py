@@ -67,6 +67,7 @@ from mvd.core.domain import Domain, Health, Status
 from mvd.core.events import EventBus
 from mvd.core.identity import Identities
 from mvd.core.last_method import WorkingMethods
+from mvd.core.links import Links
 from mvd.core.mcp import PATH as MCP_PATH
 from mvd.core.mcp import URL_PATH as MCP_URL_PATH
 from mvd.core.mcp import McpServer
@@ -195,6 +196,7 @@ def build_core(
     web_sessions = Sessions(store, identities)
     provider = OIDC(store, identities, web_sessions, perms)
     roles = Roles(store, identities, perms)
+    approvals = Approvals(store, perms)
     fixed_sender = mail_sender
     working = WorkingMethods(
         allowed.rp_ids(),
@@ -219,7 +221,7 @@ def build_core(
             mail_source=mail_source,
         ),
         roles=roles,
-        approvals=Approvals(store, perms),
+        approvals=approvals,
         proposals=Proposals(store, perms),
         oauth=OAuth(store, identities, oauth_fetch),
         oidc=provider,
@@ -232,6 +234,7 @@ def build_core(
             allowed.consent or next(iter(allowed.all()), None),
         ),
         settings=server_settings,
+        links=Links(approvals),
         domains=tuple(domains),
         origins=allowed,
     )
@@ -241,6 +244,9 @@ def build_core(
             server_settings.secrets = domain.secret_store(core)
         if domain.machine_checks is not None:
             core.machine_checks = domain.machine_checks(core)
+    for domain in domains:
+        if domain.links is not None:
+            core.links.register(domain.links(core))
     for domain in domains:
         if domain.listen is not None:
             domain.listen(core)
