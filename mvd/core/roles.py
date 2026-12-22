@@ -470,7 +470,8 @@ class Roles:
         :meth:`connect` (an active role; a person acting as themselves who holds every
         grant of the role and does not fill it). Renewing a connection's token gives out
         the role's reach again, so it needs no less. With ``assignment_id`` that goes for
-        every role given to the agent, since its token acts as all of them at once."""
+        every role given to the agent, since its token acts as all of them at once, and
+        only the person who connected the agent does it."""
         role = self.role(role_id)
         if role is None:
             raise RoleError("unknown role")
@@ -482,6 +483,7 @@ class Roles:
         holders = [role.holder]
         if assignment_id is not None:
             self._check_order_owner(by, assignment_id)
+            self._check_connected(by, assignment_id)
             holders += self._sibling_roles(assignment_id)
         for holder in holders:
             if self._permissions.part_of(by, holder):
@@ -543,6 +545,17 @@ class Roles:
             ).fetchone()
         if row is not None:
             raise RoleError("only the person who gave this agent a standing order renews it")
+
+    def _check_connected(self, by: Principal, assignment_id: str) -> None:
+        """Whoever connected an agent may give it more roles later and a standing order,
+        because nobody else has seen its key. So nobody else renews that key."""
+        with self._store.reading() as conn:
+            row = conn.execute(
+                "SELECT principal FROM assignment WHERE id = ?", (assignment_id,)
+            ).fetchone()
+        maker = self._identities.created_by(str(row[0])) if row and row[0] else None
+        if maker is not None and maker != by.id:
+            raise RoleError("only the person who connected this agent renews its key")
 
     def _sibling_roles(self, assignment_id: str) -> list[Holder]:
         """Every role given directly to the principal of this assignment. A paused role

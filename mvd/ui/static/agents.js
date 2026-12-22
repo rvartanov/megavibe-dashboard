@@ -169,9 +169,11 @@ function rolesPart(ctx, agent, roles, may) {
     ${rows ? `<ul class="mvd-role__list">${rows}</ul>` : `<p class="ds-muted">${esc(t("access.no_role"))}</p>`}${add}</section>`;
 }
 
-function connectionsPart(ctx, agent, clients, tokens, may) {
+function connectionsPart(ctx, agent, clients, tokens, may, me) {
   const { t } = ctx;
   const now = Date.now();
+  // Only the person who connected an agent renews its key; others connect it again.
+  const mine = !agent.created_by || agent.created_by === me.name;
   const roleOf = (assignment) => agent.roles?.find((r) => r.assignment === assignment)?.name;
   // A key made for a role that ended stops with it, so it is not a way in any more.
   const ended = (k) => Boolean(k.assignment && agent.roles && !roleOf(k.assignment));
@@ -189,7 +191,7 @@ function connectionsPart(ctx, agent, clients, tokens, may) {
   ));
   const keyRows = live.map((k) => {
     const role = roleOf(k.assignment);
-    const renew = may(MANAGE) && role && agent.active && !k.replaced_by
+    const renew = may(MANAGE) && mine && role && agent.active && !k.replaced_by
       ? `<details class="mvd-confirm-step"><summary aria-label="${esc(t("agents.connection.renew_named", { role }))}">${esc(t("agents.connection.renew"))}</summary><form class="mvd-route-form" data-renew="${esc(k.assignment)}">
         <label class="ds-field"><span class="ds-label">${esc(t("agents.key.days"))}</span><input class="ds-input" name="days" type="number" min="1" max="365" value="90" required></label>
         <label class="ds-field"><span class="ds-label">${esc(t("agents.connection.grace"))}</span><select class="ds-select" name="grace"><option value="24">${esc(t("agents.connection.grace_day"))}</option><option value="0">${esc(t("agents.connection.grace_now"))}</option></select></label>
@@ -264,7 +266,7 @@ async function showAgent(ctx, id) {
   main.innerHTML = `${back}<h1>${esc(agent.name)}</h1><p id="agents-status" role="status"></p>${onceBoxes(ctx, me)}
     <p class="mvd-mon-head">${quietIcon(ctx, agent.active ? "circle-check" : "clock", t(agent.active ? "agents.state.active" : "agents.state.paused"), agent.active ? "healthy" : "unknown")} ${esc(t(agent.active ? "agents.state.active" : "agents.state.paused"))}</p>
     <p>${esc(seenText(ctx, agent))}<br><span class="ds-muted">${esc(made)}</span></p>
-    ${rolesPart(ctx, agent, roles, may)}${connectionsPart(ctx, agent, clients, tokens, may)}
+    ${rolesPart(ctx, agent, roles, may)}${connectionsPart(ctx, agent, clients, tokens, may, me)}
     ${wakes ? wakePart(ctx, wakes.get(id), may) : ""}${recent}
     ${pause ? `<section class="mvd-mon-section">${pause}</section>` : ""}`;
   bindOnce(ctx, main);
@@ -289,7 +291,9 @@ async function showAgent(ctx, id) {
   on("form[data-renew]", "submit", (el, data) =>
     change(async () => {
       const answer = await send(ctx, `${API}/estate/assignments/${encodeURIComponent(el.dataset.renew)}/token`, "POST", { days: Number(data.get("days")), grace_hours: Number(data.get("grace")) });
-      keepOnce(`renew:${el.dataset.renew}`, credentialEntry(ctx, answer, agent.name, agent.roles?.find((r) => r.assignment === el.dataset.renew)?.name || "", me.id));
+      // Who is signed in now, in case another tab changed that since this page was drawn.
+      const now = await ctx.json(`${API}/me`).catch(() => me);
+      keepOnce(`renew:${el.dataset.renew}`, credentialEntry(ctx, answer, agent.name, agent.roles?.find((r) => r.assignment === el.dataset.renew)?.name || "", now.id));
     }, "agents.connection.renewed"));
   on("[data-active]", "click", (el) =>
     change(() => send(ctx, `${API}/principals/${at}/active`, "PUT", { active: el.dataset.active === "1" }), "access.saved"));

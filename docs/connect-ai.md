@@ -30,8 +30,8 @@ the service a name and a role, and choose what it accepts: the address and a key
 stays on the page until you say you saved it. The agent's own page renews it (the old one
 keeps working for 24 hours, or stops at once), revokes it, ends or adds roles, and pauses the
 agent. Renewing is `POST /api/core/estate/assignments/{id}/token` with `days` and
-`grace_hours`, for a person who may hand out every role the agent has: its key acts as all of
-them.
+`grace_hours`, for the person who connected the agent and may still hand out every role it has:
+its key acts as all of them. Anyone else revokes the key and connects the service again.
 
 ## Several roles on one connection
 

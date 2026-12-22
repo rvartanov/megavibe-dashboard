@@ -559,3 +559,20 @@ def test_an_oauth_connection_whose_role_ended_is_no_way_in(core: Core, client: T
     core.roles.end_assignment(core.roles.live_roles(entity)[0][0].id, by=admin)
     rows = client.get("/api/core/principals", headers=_bearer(core, admin)).json()
     assert next(r["connects"] for r in rows if r["id"] == entity.id) == []
+
+
+def test_only_the_person_who_connected_an_agent_renews_its_key(
+    core: Core, client: TestClient
+) -> None:
+    admin = _admin(core)
+    role = core.roles.create_role("watcher", by=admin)
+    core.permissions.grant_holder(role.holder, by=admin, pattern="core.role.read")
+    _, assignment, _ = core.roles.connect(role.id, "agent-a", by=admin, days=30)
+    other = _admin(core, "helper")
+    url = f"/api/core/estate/assignments/{assignment.id}/token"
+    _session(core, client, other)
+    answer = client.post(url, json={}, headers=ORIGIN)
+    assert answer.status_code == 400
+    assert "connected this agent" in answer.text
+    _session(core, client, admin)
+    assert client.post(url, json={}, headers=ORIGIN).status_code == 201
