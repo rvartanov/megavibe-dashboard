@@ -35,6 +35,7 @@ while [ $# -gt 0 ]; do
 done
 printf '%s %s %s\n' "$method" "$url" "$(cat)" >> "$FAKE_DIR/log"
 cp "$FAKE_DIR/$method.json" "$out"
+if [ -f "$FAKE_DIR/$method.exit" ]; then exit "$(cat "$FAKE_DIR/$method.exit")"; fi
 cat "$FAKE_DIR/$method.status"
 """
 
@@ -127,7 +128,7 @@ def test_a_due_token_is_renewed_privately(tmp_path: Path, env: dict[str, str]) -
 
 @pytest.mark.parametrize(
     ("status", "body"),
-    [(409, {"detail": "only a valid token can be renewed"}), (201, {"token": ""})],
+    [(409, {"detail": "only a valid token can be renewed"}), (502, {"detail": "bad gateway"})],
 )
 def test_a_refused_renewal_fails_and_keeps_the_file(
     tmp_path: Path, env: dict[str, str], status: int, body: object
@@ -148,6 +149,89 @@ def test_an_unknown_token_fails(tmp_path: Path, env: dict[str, str]) -> None:
     done = _run(env, URL, str(token))
     assert done.returncode == 1
     assert "401" in done.stderr
+
+
+def _due(env: dict[str, str]) -> None:
+    past = _iso(datetime.now(UTC) - timedelta(days=1))
+    _answer(env, "GET", 200, {"expires_at": past, "renewable_from": past})
+
+
+def _kept(token: Path) -> list[Path]:
+    return [p for p in token.parent.iterdir() if p.name != token.name]
+
+
+@pytest.mark.parametrize("new", ["", "two\nlines", None])
+def test_an_answer_without_a_usable_token_is_kept(
+    tmp_path: Path, env: dict[str, str], new: str | None
+) -> None:
+    token = _token_file(tmp_path)
+    _due(env)
+    _answer(env, "POST", 201, {"token": new})
+    done = _run(env, URL, str(token))
+    assert done.returncode == 1
+    assert token.read_text() == OLD + "\n"
+    [kept] = _kept(token)
+    assert stat.S_IMODE(kept.stat().st_mode) == 0o600
+    assert str(kept) in done.stderr
+    assert "mvd operator renew" in done.stderr
+
+
+def test_the_new_token_survives_a_failed_write(tmp_path: Path, env: dict[str, str]) -> None:
+    token = _token_file(tmp_path)
+    _due(env)
+    _answer(env, "POST", 201, {"token": NEW, "expires_at": "2027-03-22T10:00:00+00:00"})
+    (token.parent / "agent-a.token.new").mkdir()  # the new file cannot be made
+    done = _run(env, URL, str(token))
+    assert done.returncode == 1
+    assert token.read_text() == OLD + "\n"
+    [kept] = [p for p in _kept(token) if p.is_file()]
+    assert json.loads(kept.read_text())["token"] == NEW
+    assert NEW not in done.stdout + done.stderr
+
+
+def test_a_lost_answer_to_the_renewal_says_what_to_do(tmp_path: Path, env: dict[str, str]) -> None:
+    token = _token_file(tmp_path)
+    _due(env)
+    fake = Path(env["FAKE_DIR"])
+    (fake / "POST.json").write_text("")
+    (fake / "POST.status").write_text("000")
+    (fake / "POST.exit").write_text("28")
+    done = _run(env, URL, str(token))
+    assert done.returncode == 1
+    assert "mvd operator renew" in done.stderr
+    assert _kept(token) == []
+
+
+def test_mvd_unreachable_changes_nothing(tmp_path: Path, env: dict[str, str]) -> None:
+    token = _token_file(tmp_path)
+    _due(env)
+    (Path(env["FAKE_DIR"]) / "GET.exit").write_text("7")
+    done = _run(env, URL, str(token))
+    assert done.returncode == 1
+    assert "cannot be reached" in done.stderr
+    assert "POST" not in _log(env)
+    assert _kept(token) == []
+
+
+@pytest.mark.parametrize("body", ["<html></html>", "", "{}", '{"renewable_from": "soon"}'])
+def test_an_unreadable_answer_is_not_due(tmp_path: Path, env: dict[str, str], body: str) -> None:
+    token = _token_file(tmp_path)
+    _due(env)
+    (Path(env["FAKE_DIR"]) / "GET.json").write_text(body)
+    done = _run(env, URL, str(token))
+    assert done.returncode == 1
+    assert "cannot be read" in done.stderr
+    assert "POST" not in _log(env)
+
+
+def test_a_symlink_is_refused(tmp_path: Path, env: dict[str, str]) -> None:
+    token = _token_file(tmp_path)
+    link = tmp_path / "link"
+    link.symlink_to(token)
+    done = _run(env, URL, str(link))
+    assert done.returncode == 1
+    assert "symlink" in done.stderr
+    assert _log(env) == ""
 
 
 def test_only_https(tmp_path: Path, env: dict[str, str]) -> None:

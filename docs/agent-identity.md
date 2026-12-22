@@ -176,7 +176,10 @@ examples are in [`examples/systemd/`](../examples/systemd/):
   `POST /api/core/token/rotate` and writes the new token next to the old file with mode 0600,
   then renames it over the old one. It hands the token to `curl` on standard input, so it
   never shows on a command line, and never prints it. Any other answer (MVD unreachable, 401,
-  a refused renewal, an answer without a token) leaves the file alone and fails.
+  a refused renewal, an answer it cannot read) leaves the file alone and fails. If the
+  renewal went through but the new token could not be put in place, MVD's answer stays next
+  to the token file (`FILE.answer.*`, mode 0600) and the message names it. `FILE` must be the
+  file itself, not a symlink, and gets mode 0600, so the agent runs as the same user.
 - `mvd-token-renew@.service`: a oneshot unit, one instance per agent (`%i`), run as the user
   that owns the token file, with only its own state directory writable.
 - `mvd-token-renew@.timer`: daily with up to an hour of random delay, and catches up after
@@ -191,11 +194,13 @@ systemctl daemon-reload
 systemctl enable --now mvd-token-renew@agent-a.timer
 ```
 
-A failed renewal shows in `systemctl --failed` and the unit's journal, and the next day's
-run tries again.
+A failed renewal shows in `systemctl --failed` and the unit's journal. When nothing was
+renewed yet, the next day's run tries again.
 
-The old token keeps working for an hour after a renewal, so a failed write can be fixed in
-that hour with `mvd operator renew` on the MVD machine.
+When the renewal went through but the new token did not arrive (the connection broke, the
+disk was full), the old token stops an hour later and the next run gets 401. Take the token
+from the kept answer file and delete that file, or make a new one with `mvd operator renew`
+on the MVD machine.
 
 If renewal stops working, `mvd system watch` opens a Concierge case `core.token` for the
 agent a week before its last token runs out (and closes it once a token valid for longer is
