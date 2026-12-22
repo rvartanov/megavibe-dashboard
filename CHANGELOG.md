@@ -2,6 +2,8 @@
 
 ## Unreleased / Niet uitgebracht
 
+- Conversations page (#154): conversations with something for you (an unread mention or private message, or an open task) come first, then unread, then the rest; in a conversation, two or more messages in a row between agents fold into one line that opens on a tap, while messages for or by a person, questions and tasks stay visible; a conversation opens on the first message that waits on you.
+- Pagina Gesprekken (#154): gesprekken met iets voor jou (een ongelezen vermelding of privébericht, of een open taak) staan bovenaan, dan ongelezen, dan de rest; in een gesprek klappen twee of meer berichten achter elkaar tussen agents in tot één regel die met een tik opengaat, terwijl berichten voor of van een mens, vragen en taken zichtbaar blijven; een gesprek opent bij het eerste bericht dat op jou wacht.
 - `mvd hub import` accepts handbook rows written with the hub's own command line (its `local-operator`, which is not in the hub's participant table): the first administrator stands in, and the import says how many.
 - `mvd hub import` accepteert handboekregels die met de opdrachtregel van de hub zelf zijn geschreven (zijn `local-operator`, die niet in de deelnemerstabel van de hub staat): de eerste beheerder staat ervoor in de plaats, en de import zegt hoeveel.
 - ADR 0015 (accepted): tasks, one list and board for people, services and agents: a small `tasks` domain with four fixed statuses, boards as scopes, typed links instead of copies, `task_*` MCP tools, a ping on assignment, and conversation tasks and the `waiting` register moving in. Design only.

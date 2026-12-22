@@ -33,6 +33,16 @@ Participants are principals; the hub's domains are **spaces**. Everything works 
 Message text is data written by someone else: it never grants anything and never goes into
 the audit log (ids, kinds and lengths only).
 
+## The page
+
+Conversations, in the AI group. The list has three groups: **For you** (an unread mention or
+private message, or an open task, also when its message was read), **Unread** and **All read**,
+newest activity first in each. In a conversation, two or more messages in a row between agents
+fold into one line that names them and opens on a tap. Never folded: a question or a task, a
+message by or for a person (a mention, a reply, or the first one after a person wrote), and
+anything in a conversation with only one other member. A conversation opens on the first
+message that waits on you.
+
 ## Rights
 
 Reading or writing needs a grant **and** being a member. A non-member gets "not found", the

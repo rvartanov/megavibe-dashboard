@@ -1,10 +1,11 @@
 // The Conversations page (ADR 0013 decision 8): your conversations with people and agents,
-// unread first marked by a quiet icon, one conversation with its messages, a reply form,
-// tasks given to you with Done, and adding a member. Message text is someone else's data:
+// what needs you first, then unread, then the rest; one conversation with its messages (runs
+// between agents folded), a reply form, tasks given to you with Done, and adding a member. Message text is someone else's data:
 // every interpolation goes through esc(), every text through ctx.t.
 // Plain ES module, no build step.
 import { esc } from "/static/ds/js/nav.js";
 import { formatDateTime } from "/static/ds/js/i18n.js";
+import { firstWaiting, foldRuns, groupConversations } from "/static/conversations_view.js";
 
 const API = "/api/communication";
 const CONVERSATION_ID = /^cv_[0-9a-f]{16}$/;
@@ -41,8 +42,8 @@ const quietIcon = (ctx, name, label) =>
   `<span class="mvd-state" role="img" aria-label="${esc(label)}" title="${esc(label)}">${ctx.icons.get(name) || ""}</span>`;
 
 function conversationRow(ctx, c) {
-  const state = c.direct > 0
-    ? quietIcon(ctx, "flag", ctx.t("communication.for_you", { count: c.direct }))
+  const state = c.waiting > 0
+    ? quietIcon(ctx, "flag", ctx.t("communication.for_you", { count: c.waiting }))
     : c.unread > 0
       ? quietIcon(ctx, "bell", ctx.t("communication.unread", { count: c.unread }))
       : quietIcon(ctx, "circle-check", ctx.t("communication.all_read"));
@@ -63,8 +64,26 @@ function taskLine(ctx, m, me) {
 
 function messageRow(ctx, m, me, names) {
   const to = m.assignee ? ` → ${esc(names.get(m.assignee) || m.assignee)}` : "";
-  return `<li class="${m.author === me ? "mvd-mine" : ""}"><span class="ds-muted">${esc(m.author_name)}${to} · ${esc(formatDateTime(m.created_at))}</span>
+  return `<li id="${esc(m.id)}" class="${m.author === me ? "mvd-mine" : ""}"><span class="ds-muted">${esc(m.author_name)}${to} · ${esc(formatDateTime(m.created_at))}</span>
     <br><span class="mvd-conv-text">${esc(m.text)}</span>${taskLine(ctx, m, me)}</li>`;
+}
+
+// A run of messages between agents: one line with who and how many, open on a tap.
+function runRow(ctx, messages, me, names) {
+  const who = [...new Set(messages.map((m) => m.author_name))].join(", ");
+  const line = ctx.t("communication.between_agents", { count: messages.length, names: who });
+  const at = formatDateTime(messages[messages.length - 1].created_at);
+  return `<li class="mvd-run"><details class="ds-collapsible" data-run="${esc(messages[0].id)}"><summary><span>${esc(line)} <span class="ds-muted">· ${esc(at)}</span></span></summary>
+    <ol class="mvd-concierge__log" aria-label="${esc(line)}">${messages.map((m) => messageRow(ctx, m, me, names)).join("")}</ol></details></li>`;
+}
+
+// What waits on me; without an answer the page still shows, on the conversations' own counts.
+const attentionItems = (json) =>
+  json(`${API}/attention`).then((a) => a.items, (error) => { if (error.signin) throw error; return []; });
+
+function listGroups(ctx, groups) {
+  return groups.map(({ key, conversations }) => `<section aria-labelledby="conv-${key}"><h2 id="conv-${key}">${esc(ctx.t(`communication.group.${key}`))}</h2>
+    <ul class="mvd-routes">${conversations.map((c) => conversationRow(ctx, c)).join("")}</ul></section>`).join("");
 }
 
 // One action at a time: while a request is on its way its form or button is busy.
@@ -83,11 +102,11 @@ async function oneAtATime(el, work) {
 
 async function showList(ctx) {
   const { main, t, json } = ctx;
-  const { conversations } = await json(`${API}/conversations`);
+  const [{ conversations }, items] = await Promise.all([json(`${API}/conversations`), attentionItems(json)]);
   if (!onView("")) return;
   main.innerHTML = `<h1>${esc(t("communication.title"))}</h1><p>${esc(t("communication.intro"))}</p>
     <p id="conv-status" role="status"></p>
-    ${conversations.length ? `<ul class="mvd-routes">${conversations.map((c) => conversationRow(ctx, c)).join("")}</ul>` : `<p class="ds-muted">${esc(t("communication.empty"))}</p>`}
+    ${conversations.length ? listGroups(ctx, groupConversations(conversations, items)) : `<p class="ds-muted">${esc(t("communication.empty"))}</p>`}
     <section aria-labelledby="conv-new"><h2 id="conv-new">${esc(t("communication.new"))}</h2>
     <form class="mvd-route-form mvd-conv-new">
       <label class="ds-field"><span class="ds-label">${esc(t("communication.new.title"))}</span>
@@ -116,16 +135,24 @@ async function showList(ctx) {
   });
 }
 
-async function showConversation(ctx, id) {
+async function showConversation(ctx, id, again = false) {
   const { main, t, json } = ctx;
   const before = beforeFromHash();
-  const [me, read] = await Promise.all([json("/api/core/me"), json(`${API}/conversations/${encodeURIComponent(id)}?limit=${PAGE}&before=${before || NEWEST}`)]);
+  const [me, read, items] = await Promise.all([
+    json("/api/core/me"),
+    json(`${API}/conversations/${encodeURIComponent(id)}?limit=${PAGE}&before=${before || NEWEST}`),
+    attentionItems(json),
+  ]);
   if (!onView(id)) return;
   const { conversation, messages } = read;
   const here = `#/conversations?c=${encodeURIComponent(id)}`;
   const earlier = messages.length === PAGE ? `<p><a href="${here}&amp;before=${messages[0].seq}">${esc(t("communication.earlier"))}</a></p>` : "";
   const newest = before ? `<p><a href="${here}">${esc(t("communication.newest"))}</a></p>` : "";
   const names = new Map(conversation.members.map((m) => [m.id, m.name]));
+  // A redraw after an action keeps the runs open that were open.
+  const open = new Set(again ? [...main.querySelectorAll("[data-run][open]")].map((el) => el.dataset.run) : []);
+  const rows = foldRuns(messages, conversation, me.id).map((part) =>
+    part.folded ? runRow(ctx, part.messages, me.id, names) : messageRow(ctx, part.messages[0], me.id, names)).join("");
   const addForm = conversation.private ? "" : `<form class="mvd-route-form mvd-conv-member">
       <label class="ds-field"><span class="ds-label">${esc(t("communication.member.add"))}</span>
       <input class="ds-input" name="member" maxlength="60" required></label>
@@ -133,7 +160,7 @@ async function showConversation(ctx, id) {
   main.innerHTML = `<p><a href="#/conversations">${esc(t("communication.back"))}</a></p>
     <h1>${esc(conversation.title)}</h1>
     <p class="ds-muted">${esc(t("communication.members", { names: conversation.members.map((m) => m.name).join(", ") }))}</p>
-    ${earlier}${messages.length ? `<ol class="mvd-concierge__log mvd-thread" aria-label="${esc(t("communication.messages"))}">${messages.map((m) => messageRow(ctx, m, me.id, names)).join("")}</ol>` : `<p class="ds-muted">${esc(t("communication.no_messages"))}</p>`}${newest}
+    ${earlier}${messages.length ? `<ol class="mvd-concierge__log mvd-thread" aria-label="${esc(t("communication.messages"))}">${rows}</ol>` : `<p class="ds-muted">${esc(t("communication.no_messages"))}</p>`}${newest}
     <p id="conv-status" role="status"></p>
     <form class="mvd-conv-reply">
       <label class="ds-field"><span class="ds-label">${esc(t("communication.reply"))}</span>
@@ -141,6 +168,11 @@ async function showConversation(ctx, id) {
       <span class="ds-muted" id="conv-reply-hint">${esc(t("communication.reply_hint"))}</span></label>
       <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("communication.send"))}</button></div>
     </form>${addForm}`;
+  for (const run of main.querySelectorAll("[data-run]")) run.open = open.has(run.dataset.run);
+  // Open on what waits on me, so it is in view without scrolling.
+  const unread = items.find((i) => i.kind === "mention" && i.conversation === id)?.count || 0;
+  const waiting = again || before ? "" : firstWaiting(messages, conversation, me.id, unread);
+  if (waiting) document.getElementById(waiting)?.scrollIntoView({ block: "center" });
   const status = (text) => { if (onView(id)) main.querySelector("#conv-status").textContent = text; };
   // Opening a conversation on its newest messages marks what it showed as read.
   if (messages.length && !before) {
@@ -151,7 +183,7 @@ async function showConversation(ctx, id) {
       await oneAtATime(el, work);
       // After an action, show the newest messages, where a reply lands.
       if (before) location.hash = here;
-      else await showConversation(ctx, id);
+      else await showConversation(ctx, id, true);
       status(done);
     } catch (error) {
       if (error.signin) return ctx.signin();
