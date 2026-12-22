@@ -5,6 +5,9 @@ the estate's own apps, next to the listening ports. Here MVD remembers which nam
 per machine. The first report of a kind is the starting point; a name that comes later is
 **new** until a person marks it as expected or it is gone again. States and versions never
 make something new, so a restart or an update gives no notice.
+
+Errors in the logs work the same way (issue 163): a kind of error is a fingerprint per service,
+and a clear jump is new until it is over.
 """
 
 from __future__ import annotations
@@ -15,7 +18,18 @@ from typing import Any
 from mvd.core.context import Core
 from mvd.core.storage import utc_now
 
-KINDS = ("service", "timer", "container", "app", "port")
+# Two topics, each with its own case: what is there, and what goes wrong in the logs.
+TOPICS = {
+    "service": "inventory",
+    "timer": "inventory",
+    "container": "inventory",
+    "app": "inventory",
+    "port": "inventory",
+    "error": "errors",
+    "jump": "errors",
+}
+# A jump is always news, also in the first report, and nobody can mark it as normal.
+ALWAYS_NEW = frozenset({"jump"})
 PARTS = {"service": "services", "timer": "timers", "container": "containers", "app": "apps"}
 # From here up, programs get a port by chance, so there the program counts and not the number.
 CHANCE_PORTS = 32768
@@ -32,6 +46,10 @@ def _loopback(bind: str) -> bool:
 def names(report: dict[str, Any]) -> dict[str, set[str]]:
     """The names per kind; a kind the agent could not read is left out."""
     found: dict[str, set[str]] = {}
+    errors = report.get("errors")
+    if errors is not None:
+        found["error"] = {f"{e['service']} {k['id']}" for e in errors for k in e["kinds"]}
+        found["jump"] = {str(e["service"]) for e in errors if e["jump_at"] is not None}
     inventory = report.get("inventory")
     if not isinstance(inventory, dict):
         return found
@@ -51,7 +69,16 @@ def names(report: dict[str, Any]) -> dict[str, set[str]]:
 
 def without_states(report: dict[str, Any]) -> dict[str, Any]:
     """The report as it counts for "did something change": a service that starts, stops or
-    fails is for monitoring and would fill the audit log here."""
+    fails is for monitoring and would fill the audit log here. The same goes for how often a
+    known error came by."""
+    errors = report.get("errors")
+    if errors is not None:
+        quiet_errors = [
+            (e["service"], e["jump_at"] is not None, [k["id"] for k in e["kinds"]])
+            for e in errors
+            if e["kinds"] or e["jump_at"] is not None
+        ]
+        report = {**report, "errors": quiet_errors}
     inventory = report.get("inventory")
     if not isinstance(inventory, dict):
         return report
@@ -70,13 +97,14 @@ class Inventory:
     def __init__(self, core: Core) -> None:
         self._store = core.store
 
-    def update(self, machine: str, report: dict[str, Any]) -> dict[str, Any]:
-        """Compare a report with what was seen before: ``added`` holds the names that are new
-        now, ``cleared`` is true when the last new name was gone again."""
+    def update(self, machine: str, report: dict[str, Any]) -> dict[str, dict[str, Any]]:
+        """Compare a report with what was seen before. Per topic: ``added`` holds the names
+        that are new now, ``new`` how many there are in total, and ``cleared`` is true when the
+        last new name was gone again."""
         now = utc_now()
         limit = (datetime.now(UTC) - FORGET_AFTER).isoformat(timespec="seconds")
         added: list[dict[str, str]] = []
-        gone_new = 0
+        gone_new: set[str] = set()
         with self._store.unit() as conn:
             conn.execute(
                 "DELETE FROM system_machine_seen WHERE machine = ? AND gone_at < ?",
@@ -89,7 +117,7 @@ class Inventory:
                     (machine, kind),
                 ).fetchall()
                 seen = {str(name): (bool(ok), gone) for name, ok, gone in rows}
-                first = START not in seen
+                first = START not in seen and kind not in ALWAYS_NEW
                 for name in sorted((present | {START} if first else present) - set(seen)):
                     conn.execute(
                         "INSERT INTO system_machine_seen (machine, kind, name, first_seen,"
@@ -109,19 +137,34 @@ class Inventory:
                         )
                     elif name not in present and not expected:
                         # Never marked as expected: when it comes back it is new again.
-                        gone_new += conn.execute(
+                        conn.execute(
                             "DELETE FROM system_machine_seen"
                             " WHERE machine = ? AND kind = ? AND name = ?",
                             (machine, kind, name),
-                        ).rowcount
+                        )
+                        gone_new.add(TOPICS[kind])
                     elif name not in present and gone is None:
                         conn.execute(
                             "UPDATE system_machine_seen SET gone_at = ?"
                             " WHERE machine = ? AND kind = ? AND name = ?",
                             (now, machine, kind, name),
                         )
-            left = len(self.new(machine))
-        return {"added": added, "new": left, "cleared": gone_new > 0 and left == 0}
+            left = self.left(machine)
+        return {
+            topic: {
+                "added": [item for item in added if TOPICS[item["kind"]] == topic],
+                "new": number,
+                "cleared": topic in gone_new and number == 0,
+            }
+            for topic, number in left.items()
+        }
+
+    def left(self, machine: str) -> dict[str, int]:
+        """How many new names there are per topic."""
+        found = dict.fromkeys(TOPICS.values(), 0)
+        for item in self.new(machine):
+            found[TOPICS[item["kind"]]] += 1
+        return found
 
     def new(self, machine: str) -> list[dict[str, str]]:
         """What is there now and was not marked as expected, oldest first."""
@@ -133,9 +176,11 @@ class Inventory:
             ).fetchall()
         return [{"kind": str(k), "name": str(n), "first_seen": str(at)} for k, n, at in rows]
 
-    def expect(self, machine: str, items: list[tuple[str, str]]) -> dict[str, int]:
-        """Mark names as expected; how many were marked and how many new ones are left."""
+    def expect(self, machine: str, items: list[tuple[str, str]]) -> dict[str, Any]:
+        """Mark names as expected; how many were marked, how many new ones are left, and the
+        topics in which that was the last one."""
         with self._store.unit() as conn:
+            before = self.left(machine)
             marked = sum(
                 conn.execute(
                     "UPDATE system_machine_seen SET expected = 1"
@@ -144,5 +189,6 @@ class Inventory:
                 ).rowcount
                 for kind, name in items
             )
-            left = len(self.new(machine))
-        return {"marked": marked, "left": left}
+            left = self.left(machine)
+        settled = [topic for topic, number in before.items() if number and not left[topic]]
+        return {"marked": marked, "left": sum(left.values()), "settled": settled}

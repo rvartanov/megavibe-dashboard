@@ -65,8 +65,10 @@ function newHtml(ctx, items, canExpect) {
   if (!items?.length) return "";
   const row = (item) => {
     const name = `${t(`system.inventory.kind.${item.kind}`)} ${item.name}`;
-    const button = canExpect
-      ? ` <button class="ds-btn" type="button" data-expect-kind="${esc(item.kind)}" data-expect-name="${esc(item.name)}" aria-label="${esc(t("system.inventory.expect_named", { name }))}">${esc(t("system.inventory.expect"))}</button>`
+    // A jump ends by itself; there is nothing to say about it.
+    const [label, named] = item.kind === "error" ? ["system.errors.known", "system.errors.known_named"] : ["system.inventory.expect", "system.inventory.expect_named"];
+    const button = canExpect && item.kind !== "jump"
+      ? ` <button class="ds-btn" type="button" data-expect-kind="${esc(item.kind)}" data-expect-name="${esc(item.name)}" aria-label="${esc(t(named, { name }))}">${esc(t(label))}</button>`
       : "";
     return `<li><strong>${esc(name)}</strong> <span class="ds-muted">· ${esc(formatDateTime(item.first_seen))}</span>${button}</li>`;
   };
@@ -96,6 +98,15 @@ function inventoryHtml(ctx, inventory) {
   return `<h4>${esc(t("system.inventory.title"))}</h4>${["apps", "containers", "services", "timers"].map(part).join("")}`;
 }
 
+// Counts and fingerprints per service; the lines themselves stay on the machine.
+function errorsHtml(ctx, errors) {
+  if (!errors) return "";
+  const t = ctx.t;
+  const busy = errors.filter((e) => e.week || e.jump_at);
+  const row = (e) => `<li>${esc(e.service)} <span class="ds-muted">· ${esc(t("system.errors.line", { day: e.day, week: e.week }))}${e.jump_at ? ` · ${esc(t("system.errors.jump"))}` : ""}</span></li>`;
+  return `<h4>${esc(t("system.errors.title"))}</h4>${busy.length ? `<ul class="mvd-machine__list">${busy.map(row).join("")}</ul>` : `<p class="ds-muted">${esc(t("system.errors.none"))}</p>`}`;
+}
+
 function reportHtml(ctx, report) {
   const t = ctx.t;
   const sites = report.caddy?.sites || [];
@@ -106,7 +117,8 @@ function reportHtml(ctx, report) {
     <span class="ds-muted">· ${esc(t(s.managed ? "system.machine.managed" : "system.machine.unmanaged"))}</span></li>`;
   const cert = (c) => `<li><strong>${esc(c.host)}</strong> <span class="ds-muted">· ${esc(c.issuer || t("system.machine.unknown"))}${c.not_after ? ` · ${esc(t("system.certificate.expires", { date: formatDateTime(c.not_after) }))}` : ""}</span></li>`;
   const entry = (e) => `<li>${esc(String(e.port))} · ${esc(e.target)}${e.funnel ? ` <span class="ds-muted">· ${esc(t("system.access.funnel"))}</span>` : ""}</li>`;
-  return `${inventoryHtml(ctx, report.inventory)}
+  return `${errorsHtml(ctx, report.errors)}
+    ${inventoryHtml(ctx, report.inventory)}
     <h4>${esc(t("system.machine.sites"))}</h4>${list(sites, site)}
     <h4>${esc(t("system.machine.certificates"))}</h4>${list(certs, cert)}
     <h4>${esc(t("system.machine.tailscale"))}</h4>${list(serve, entry)}`;

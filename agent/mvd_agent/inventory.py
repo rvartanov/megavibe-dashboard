@@ -10,6 +10,7 @@ A part that could not be read is None, which is not the same as "nothing runs".
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Callable, Mapping
 from datetime import datetime
@@ -113,6 +114,22 @@ def apps(files: Mapping[str, Path]) -> list[dict[str, str | None]]:
             line = ""
         found.append({"name": name, "version": line if VERSION.fullmatch(line) else None})
     return found[:MAX_ITEMS]
+
+
+ERRORS_MAX_AGE = 3600  # mvd-agent-logs runs every five minutes
+
+
+def errors(path: Path, now: datetime) -> list[dict[str, Any]] | None:
+    """The errors per service that ``mvd-agent-logs`` counted; None when it did not run."""
+    try:
+        with path.open("rb") as fh:
+            data = json.loads(fh.read(facts_file.MAX_BYTES))
+        age = now.timestamp() - data["taken_at"]
+        fresh = data["version"] == 1 and -facts_file.CLOCK_SLACK <= age <= ERRORS_MAX_AGE
+        found = data["services"] if fresh else None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return found if isinstance(found, list) else None
 
 
 def collect(

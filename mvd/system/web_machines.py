@@ -29,6 +29,7 @@ from mvd.system.machines import Machines, counts, machine_name, principal_name, 
 
 MAX_REPORT_BYTES = 256 * 1024
 MAX_ITEMS = 500
+MAX_TIME = 253_402_300_799  # the last second of the year 9999
 Text = Field(max_length=253)
 
 
@@ -98,8 +99,25 @@ class Inventory(Strict):
     apps: list[App] = Field(default_factory=list, max_length=MAX_ITEMS)
 
 
+class ErrorKind(Strict):
+    """A kind of error: a fingerprint, never the text."""
+
+    id: str = Field(pattern=r"^([0-9a-f]{12}|other)$")
+    first: StrictInt = Field(ge=0, le=MAX_TIME)
+    last: StrictInt = Field(ge=0, le=MAX_TIME)
+    count: StrictInt = Field(ge=0)
+
+
+class Errors(Strict):
+    service: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9:_.@\\-]{0,130}$")
+    day: StrictInt = Field(ge=0)
+    week: StrictInt = Field(ge=0)
+    jump_at: StrictInt | None = Field(default=None, ge=0, le=MAX_TIME)
+    kinds: list[ErrorKind] = Field(default_factory=list, max_length=50)
+
+
 class Seen(Strict):
-    kind: str = Field(pattern="^(service|timer|container|app|port)$")
+    kind: str = Field(pattern=r"^(service|timer|container|app|port|error)$")
     name: str = Field(min_length=1, max_length=253)
 
 
@@ -114,6 +132,7 @@ class Report(Strict):
     certificates: list[Certificate] = Field(default_factory=list, max_length=MAX_ITEMS)
     tailscale: list[Serve] = Field(default_factory=list, max_length=MAX_ITEMS)
     inventory: Inventory | None = None  # an older agent does not send it
+    errors: list[Errors] | None = Field(default=None, max_length=MAX_ITEMS)
 
 
 class RouteFields(Strict):
@@ -195,11 +214,11 @@ def routes(api: APIRouter, core: Core, errors: Any) -> None:
             )
 
     @api.post("/machines/{name}/expected")
-    def expect(name: str, body: Expected, who: CallerDep) -> dict[str, int]:
+    def expect(name: str, body: Expected, who: CallerDep) -> dict[str, Any]:
         with errors():
             valid = machine_name(name)
             items = [(item.kind, item.name) for item in body.items]
-            done = perform(
+            done: dict[str, Any] = perform(
                 core,
                 who,
                 actions.INVENTORY_EXPECT,
@@ -208,8 +227,8 @@ def routes(api: APIRouter, core: Core, errors: Any) -> None:
                 detail=f"machine={valid} items={len(items)}",
                 outcome_detail=lambda d: f"machine={valid} marked={d['marked']}",
             )
-        if done["marked"] and not done["left"]:
-            core.events.publish("system.inventory.settled", who.actor, {"machine": valid})
+        for topic in done.pop("settled"):
+            core.events.publish(f"system.{topic}.settled", who.actor, {"machine": valid})
         return done
 
     @api.post("/machines", status_code=status.HTTP_201_CREATED)
@@ -433,7 +452,7 @@ def routes(api: APIRouter, core: Core, errors: Any) -> None:
             found.update(seen_before.update(name, data))
             return {"stored": True, "changed": changed}
 
-        found: dict[str, Any] = {}
+        found: dict[str, dict[str, Any]] = {}
         with errors():
             done: dict[str, Any] = perform(
                 core,
@@ -445,12 +464,12 @@ def routes(api: APIRouter, core: Core, errors: Any) -> None:
                 outcome_detail=lambda done: f"changed={done['changed']}",
             )
         # For whoever watches the estate (the Concierge's cases, ADR 0009).
-        if found["added"]:
-            first = found["added"][0]
-            news = {"machine": name, **first, "count": found["new"]}
-            core.events.publish("system.inventory.new", who.actor, news)
-        elif found["cleared"]:
-            core.events.publish("system.inventory.settled", who.actor, {"machine": name})
+        for topic, part in found.items():
+            if part["added"]:
+                news = {"machine": name, **part["added"][0], "count": part["new"]}
+                core.events.publish(f"system.{topic}.new", who.actor, news)
+            elif part["cleared"]:
+                core.events.publish(f"system.{topic}.settled", who.actor, {"machine": name})
         return done
 
 

@@ -232,7 +232,7 @@ audited. A change that makes a route public needs `--confirm-public` and is audi
 | `system.certificate.read` | read | Certificates and expiry. |
 | `system.machine.read` | read | The machines and the last report of their agents. |
 | `system.machine.manage` | **risky** | Add or remove a machine and hand out its enrolment code. Exact grant only. |
-| `system.inventory.expect` | write | Say that something new on a machine (a service, timer, container or open port) belongs there. |
+| `system.inventory.expect` | write | Say that something new on a machine (a service, timer, container or open port) belongs there, or that a kind of error is known. |
 | `system.agent.poll` | read | The agent of one machine asks for its changes. Granted only scoped to `machine:<name>`. |
 | `system.agent.report` | write | The agent of one machine reports what it serves. Granted only scoped to `machine:<name>`. |
 | `system.dns.read` | read | Every DNS record of the zones at the provider, each marked public or private. |
@@ -400,7 +400,36 @@ again. Restarts, updates, another state or image give no notice. Ports on the lo
 do not count, and ports from 32768 up count per program, because they change by themselves.
 A name that has been gone for 90 days is forgotten and counts as new when it returns.
 
-Update MVD before the agents: an older MVD refuses a report with an inventory.
+### Errors in the logs
+
+`mvd-agent-logs` counts the errors per service in the journal, on the machine itself and
+without AI. It is a separate program under its own user (example units in
+[`examples/systemd/`](../../examples/systemd)): reading every log is a wide right, so the agent
+that talks to MVD does not have it, and the program that has it has no network. Every five
+minutes it reads on from where it stopped and writes one file, `/var/lib/mvd-agent-logs/errors.json`.
+
+**What leaves the machine:** per service the number of errors in 24 hours and in 7 days, whether
+there was a clear jump, and per kind of error a fingerprint, a count and the first and last time.
+Never a line or a part of one. The fingerprint is a hash of the line without numbers, quoted
+names, addresses and paths, made with a key that stays on the machine.
+
+- **What counts as an error**: everything the journal marks as an error, and lines with `ERROR`,
+  `CRITICAL`, `FATAL` or the name of an exception. `/etc/mvd-agent/logs.toml` adds and ignores
+  patterns, for every service or per service
+  ([example](../../examples/mvd-agent-logs.toml)). sshd is skipped unless that file names it,
+  because anyone on the internet can make it log errors.
+- **A new kind** is a fingerprint this machine did not have. The first run reads a week back, so
+  what already happened is not new. A kind that stays away for a week is forgotten.
+- **A clear jump** is 20 errors or more in one hour and over twice the busiest hour of the week
+  before. It shows for a day.
+- Both open one Concierge case per machine (`system.errors`), not a mail. The case closes when
+  every new kind is marked as known on the machine page (`system.inventory.expect`) or went away.
+- **Finding the lines**: on the machine, as root, `mvd-agent-logs --show FINGERPRINT`, with the
+  fingerprint from the case or the machine page.
+- At most 30 kinds per service; more than that count together as `other`. Containers count when
+  Docker or Podman logs to the journal.
+
+Update MVD before the agents: an older MVD refuses a report with an inventory or errors.
 
 ### Running the agent
 

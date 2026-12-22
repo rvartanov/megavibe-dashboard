@@ -30,6 +30,7 @@ from mvd_agent.apply import Applier
 from mvd_agent.checks import Rounds
 from mvd_agent.client import AgentError, call, check_url, read_token, write_token
 from mvd_agent.facts import DEFAULT_OUT
+from mvd_agent.logs import DEFAULT_OUT as ERRORS_FILE
 from mvd_agent.messages import text
 
 DEFAULT_ADMIN = "http://127.0.0.1:2019"
@@ -42,6 +43,7 @@ def build_report(
     certificate: Callable[[list[str]], list[dict[str, Any]]] = collect.certificates,
     facts: Path = DEFAULT_OUT,
     versions: Mapping[str, Path] | None = None,
+    errors: Path = ERRORS_FILE,
 ) -> dict[str, Any]:
     found = collect.sites(collect.caddy_config(caddy_admin))
     return fit(
@@ -52,6 +54,7 @@ def build_report(
             "certificates": certificate([s["host"] for s in found]),
             "tailscale": collect.tailscale_entries(tailscale),
             "inventory": inventory.collect(facts, versions or {}, datetime.now(UTC)),
+            "errors": inventory.errors(errors, datetime.now(UTC)),
         }
     )
 
@@ -80,6 +83,7 @@ def fit(report: dict[str, Any], budget: int = REPORT_BUDGET) -> dict[str, Any]:
         (report, "certificates"),
         (report, "tailscale"),
         *((inventory, key) for key, part in inventory.items() if part),
+        *([(report, "errors")] if report.get("errors") else []),
     ]
     while _size(report) > budget:
         holder, key = max(lists, key=lambda hk: len(hk[0][hk[1]]))
@@ -145,7 +149,12 @@ def report(args: argparse.Namespace) -> int:
                     flush=True,
                 )
             body = build_report(
-                args.caddy_admin, args.caddy, args.tailscale, facts=args.facts, versions=versions
+                args.caddy_admin,
+                args.caddy,
+                args.tailscale,
+                facts=args.facts,
+                versions=versions,
+                errors=args.errors,
             )
             answer = call(base, "POST", "/api/system/agent/report", body, token=token)
             # Last, so a slow check never holds up the routes or the report.
@@ -192,6 +201,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         help=text("cli.interval.help"),
     )
     p_report.add_argument("--facts", type=Path, default=DEFAULT_OUT, help=text("cli.facts.help"))
+    p_report.add_argument("--errors", type=Path, default=ERRORS_FILE, help=text("cli.errors.help"))
     p_report.add_argument(
         "--version-file",
         action="append",

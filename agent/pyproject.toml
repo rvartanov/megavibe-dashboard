@@ -17,6 +17,7 @@ snmp = [
 
 [project.scripts]
 mvd-agent = "mvd_agent.cli:main"
+mvd-agent-logs = "mvd_agent.logs:main"
 
 [build-system]
 requires = ["hatchling==1.33.0"]

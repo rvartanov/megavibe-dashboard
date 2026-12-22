@@ -192,3 +192,71 @@ def test_an_inventory_of_another_shape_is_refused(world: World, inventory: Any) 
     body = {"version": "0.1", "inventory": inventory}
     answer = world.client.post(f"{BASE}/agent/report", json=body, headers=world.agent)
     assert answer.status_code == 400
+
+
+# -- errors in the logs (issue 163) ---------------------------------------------------------
+
+A, B = "aaaaaaaaaaaa", "bbbbbbbbbbbb"
+
+
+def errors(*kinds: str, jump_at: int | None = None, count: int = 1) -> list[dict[str, Any]]:
+    found = [{"id": i, "first": 1, "last": 2, "count": count} for i in kinds]
+    return [
+        {
+            "service": "web.service",
+            "day": count,
+            "week": count,
+            "jump_at": jump_at,
+            "kinds": found,
+        }
+    ]
+
+
+def log_report(world: World, found: list[dict[str, Any]] | None) -> dict[str, Any]:
+    body = {"version": "0.1", "errors": found}
+    answer = world.client.post(f"{BASE}/agent/report", json=body, headers=world.agent)
+    assert answer.status_code == 200, answer.text
+    return dict(answer.json())
+
+
+def log_cases(world: World) -> list[dict[str, Any]]:
+    found = world.client.get(CASES, headers=world.admin).json()["cases"]
+    return [c for c in found if c["kind"] == "system.errors"]
+
+
+def test_a_new_kind_of_error_gives_a_case(world: World) -> None:
+    log_report(world, None)
+    log_report(world, errors(A))
+    assert (world.new(), log_cases(world)) == ([], [])  # the starting point
+    assert log_report(world, errors(A, count=9))["changed"] is False  # only more of the same
+    log_report(world, errors(A, B))
+    assert world.new() == [f"error web.service {B}"]
+    (case,) = log_cases(world)
+    assert case["last"]["key"] == "case.signal.errors_new"
+    assert case["last"]["data"] == {"name": f"web.service {B}", "count": 1}
+    assert world.cases() == []  # another topic
+    body = {"items": [{"kind": "error", "name": f"web.service {B}"}]}
+    done = world.client.post(f"{BASE}/machines/server-a/expected", json=body, headers=world.admin)
+    assert done.json() == {"marked": 1, "left": 0}
+    assert log_cases(world) == []
+
+
+def test_a_jump_is_news_every_time_and_ends_by_itself(world: World) -> None:
+    log_report(world, errors(A, jump_at=100))
+    for at in (100, 200):
+        log_report(world, errors(A, jump_at=at))
+        (case,) = log_cases(world)
+        assert case["last"]["key"] == "case.signal.errors_jump"
+        assert world.new() == ["jump web.service"]
+        log_report(world, errors(A))
+        assert (world.new(), log_cases(world)) == ([], [])
+    body = {"items": [{"kind": "jump", "name": "web.service"}]}
+    done = world.client.post(f"{BASE}/machines/server-a/expected", json=body, headers=world.admin)
+    assert done.status_code in (400, 422)
+
+
+@pytest.mark.parametrize("wrong", ["the text of a line", "AAAAAAAAAAAA", f"{A}\n", ""])
+def test_only_a_fingerprint_gets_in(world: World, wrong: str) -> None:
+    body = {"version": "0.1", "errors": errors(wrong)}
+    answer = world.client.post(f"{BASE}/agent/report", json=body, headers=world.agent)
+    assert answer.status_code == 400

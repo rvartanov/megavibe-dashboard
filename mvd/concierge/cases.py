@@ -382,6 +382,7 @@ APPLY = "system.apply"
 SILENT = "system.silent"
 CERTIFICATE = "system.certificate"
 INVENTORY = "system.inventory"
+ERRORS = "system.errors"
 TOKEN = "core.token"  # noqa: S105 (a case kind, not a secret)
 DATE = "docs.date"
 
@@ -538,6 +539,25 @@ def listen(cases: Cases, subscribe: Any) -> None:
     subscribe("core.token.renewed", token_renewed)
     subscribe("system.machine.silent", machine_silent)
     subscribe("system.machine.back", machine_back)
+
+    def errors_new(event: Event) -> None:
+        machine = event.data.get("machine")
+        if isinstance(machine, str):
+            jump = event.data.get("kind") == "jump"
+            cases.signal(
+                ERRORS,
+                f"machine:{machine}",
+                key="case.signal.errors_jump" if jump else "case.signal.errors_new",
+                data={k: event.data.get(k) for k in ("name", "count")},
+            )
+
+    def errors_settled(event: Event) -> None:
+        machine = event.data.get("machine")
+        if isinstance(machine, str):
+            cases.clear(ERRORS, f"machine:{machine}", key="case.signal.errors_settled")
+
+    subscribe("system.errors.new", errors_new)
+    subscribe("system.errors.settled", errors_settled)
     subscribe("system.inventory.new", inventory_new)
     subscribe("system.inventory.settled", inventory_settled)
     subscribe("system.certificate.expiring", certificate_expiring)
