@@ -20,7 +20,7 @@ from mvd.core.permissions import Mode
 from mvd.monitoring import web
 from mvd.monitoring.agents import AgentChecks
 from mvd.monitoring.catalog import Catalog
-from mvd.monitoring.editor import EditError
+from mvd.monitoring.editor import EditError, Merge
 from mvd.monitoring.model import Observation, Status
 from mvd.monitoring.monitors import PULL, PullType
 from mvd.monitoring.monitors.common import Field
@@ -717,3 +717,43 @@ def test_the_health_answer_of_an_own_app_can_be_switched_on_and_off(
         assert check(world, "web-app.http").settings.get("health", False) is on
     wrong = client.put(f"{BASE}/checks/web-app.http", json={"settings": {**before, "health": "x"}})
     assert code(wrong) == "wrong_kind"
+
+
+def test_a_merge_names_what_would_be_measured_twice(world: World, tmp_path: Path) -> None:
+    whole = check(world, "web-app.http").settings["url"]
+    row = '[[check]]\nid = "{}"\nsystem = "web-app"\ntype = "{}"\n{}\n'
+    file = tmp_path / "more.toml"
+    file.write_text(
+        row.format(
+            "again", "http", f'url = "{whole.replace("app.", "APP.")}?key=made-up"\nhealth = true'
+        )
+        + row.format("other", "http", 'url = "https://other.example.test/"')
+        + row.format("other.site", "site", 'url = "https://other.example.test/"')
+        + row.format("tls", "tls", 'host = "other.example.test"')
+        + row.format("tls.two", "tls", 'host = "other.example.test"\nport = 443')
+        + row.format("port", "tcp", 'host = "other.example.test"\nport = 22')
+        + row.format("port.two", "tcp", 'host = "other.example.test"\nport = 445')
+        + row.format("disk", "disk", 'via = "server-a"')
+        + row.format("disk.two", "disk", 'via = "server-a"\npath = "/"')
+        + row.format("disk.data", "disk", 'via = "server-a"\npath = "/data"'),
+        "utf-8",
+    )
+    twins = [("again", "web-app.http"), ("tls.two", "tls"), ("disk.two", "disk")]
+    assert world.service.merge_file(file, "op", apply=False).twins == twins
+    assert world.service.merge_file(file, "op", apply=True).twins == twins  # said, not refused
+    # Once it is there it is no news: the same file again adds nothing.
+    assert world.service.merge_file(file, "op", apply=True) == Merge([], [], [])
+
+
+def test_the_command_says_what_would_be_measured_twice(
+    world: World, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    url = check(world, "web-app.http").settings["url"]
+    file = tmp_path / "more.toml"
+    file.write_text(
+        f'[[check]]\nid = "again"\nsystem = "web-app"\ntype = "http"\nurl = "{url}"\n', "utf-8"
+    )
+    assert cli.main(["monitoring", "merge", str(file), "--data", str(tmp_path / "data")], EN) == 0
+    said = capsys.readouterr().out
+    assert "again measures the same as web-app.http" in said
+    assert url not in said

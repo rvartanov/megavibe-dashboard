@@ -83,7 +83,8 @@ whole list, with the rules of the file format and of the type.
   a type without fields for the editor. They are shown, kept when the rest changes, and set with
   `mvd monitoring merge FILE --data DIR` (a dry run unless `--apply`): the systems and checks
   of a small file in the same format are added, or replace those with the same id (how often and
-  how urgent stay unless the file says so). It never removes anything.
+  how urgent stay unless the file says so). It never removes anything. It also says when a new
+  check measures the same as one that is there under another id.
 
 A new monitor type lists its settings as `FIELDS` (`mvd/monitoring/monitors/common.py`); the
 editor and the server's checks follow from that.

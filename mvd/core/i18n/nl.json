@@ -362,6 +362,7 @@
   "cli.monitoring.mail_failed": "De melding kon niet worden verstuurd en wordt bij de volgende ronde opnieuw geprobeerd: {reason}",
   "cli.monitoring.merge_dry_run": "Proefdraai. Toe te voegen: {added}. Te wijzigen: {changed}. Er is niets geschreven; voeg --apply toe.",
   "cli.monitoring.merge_none": "geen",
+  "cli.monitoring.merge_twin": "Let op: {new} meet hetzelfde als {first}. Geef hem die id, dan wijzigt de bestaande controle en wordt er niet dubbel gemeten.",
   "cli.monitoring.merged": "Toegevoegd: {added}. Gewijzigd: {changed}.",
   "cli.monitoring.no_registry": "Geen registerbestand: geef --registry of stel MVD_MONITORING_REGISTRY in.",
   "cli.monitoring.registry_dry_run": "Proefdraai: {systems} systemen en {checks} controles. Er is niets geschreven; voeg --apply toe om ze over te nemen in de database.",

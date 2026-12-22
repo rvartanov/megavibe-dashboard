@@ -362,6 +362,7 @@
   "cli.monitoring.mail_failed": "The notice could not be sent and is tried again at the next run: {reason}",
   "cli.monitoring.merge_dry_run": "Dry run. To add: {added}. To change: {changed}. Nothing was written; add --apply.",
   "cli.monitoring.merge_none": "none",
+  "cli.monitoring.merge_twin": "Note: {new} measures the same as {first}. Give it that id to change the existing check instead of measuring twice.",
   "cli.monitoring.merged": "Added: {added}. Changed: {changed}.",
   "cli.monitoring.no_registry": "No registry file: give --registry or set MVD_MONITORING_REGISTRY.",
   "cli.monitoring.registry_dry_run": "Dry run: {systems} systems and {checks} checks. Nothing was written; add --apply to move them into the database.",

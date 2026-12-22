@@ -690,6 +690,8 @@ def _monitoring_merge(args: argparse.Namespace, lang: str) -> int:
             changed=", ".join(done.changed) or none,
         )
     )
+    for new, first in done.twins:
+        print(i18n.translate("cli.monitoring.merge_twin", lang, new=new, first=first))
     return EXIT_OK
 
 

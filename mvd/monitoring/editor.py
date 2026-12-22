@@ -19,6 +19,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any
+from urllib.parse import urlsplit
 
 from mvd.monitoring.catalog import Catalog, settings_text
 from mvd.monitoring.model import has_control
@@ -69,10 +70,30 @@ class EditError(ValueError):
 
 @dataclass(frozen=True)
 class Merge:
-    """What a merge adds and changes, by id."""
+    """What a merge adds and changes, by id. ``twins`` pairs an added check with one that
+    already measures the same thing under another id: allowed, but often not meant."""
 
     added: list[str]
     changed: list[str]
+    twins: list[tuple[str, str]]
+
+
+def _measures(check: Check) -> tuple[object, ...] | None:
+    """What a check looks at, to notice a second one; None when that says nothing."""
+    settings = check.settings
+    if check.type in AGENT:
+        return (check.type, check.via, settings.get("path", "/"))
+    url = settings.get("url")
+    if isinstance(url, str):
+        try:
+            parts = urlsplit(url)
+        except ValueError:
+            return None
+        return (check.type, parts.scheme.lower(), parts.netloc.lower(), parts.path.rstrip("/"))
+    place = settings.get("host", settings.get("name"))
+    if not isinstance(place, str):
+        return None
+    return (check.type, place.lower().rstrip("."), settings.get("port", 443))
 
 
 def _fits(field: Field, value: object) -> bool:
@@ -386,12 +407,17 @@ class Editor:
             set(self.pull) | PUSH | set(AGENT) | {c.type for c in registry.checks.values()}
         )
         whole = parse({**data, **tables}, known)
-        result = Merge([], [])
+        result = Merge([], [], [])
         for system in whole.systems.values():
             if system != registry.systems.get(system.id):
                 new = system.id not in registry.systems
                 (result.added if new else result.changed).append(system.id)
         checks: list[Check] = []
+        seen: dict[tuple[object, ...], str] = {}
+        for check in registry.checks.values():
+            place = _measures(check)
+            if place is not None:
+                seen.setdefault(place, check.id)
         for check in whole.checks.values():
             old = registry.checks.get(check.id)
             if old is not None:
@@ -407,6 +433,11 @@ class Editor:
             settings_text(check)  # what cannot be stored fails in the dry run too
             (result.added if old is None else result.changed).append(check.id)
             checks.append(check)
+            place = _measures(check)
+            if old is None and place is not None:
+                first = seen.setdefault(place, check.id)
+                if first != check.id:
+                    result.twins.append((check.id, first))
         if apply:
             self._start(by, at)
             for system in whole.systems.values():
