@@ -140,9 +140,13 @@ class Users:
         self.known: dict[str, pwd.struct_passwd] = {}
         self.works = True
         self.run = tool(
-            base / "systemd-run-accounts", '#!/bin/sh\necho "$@" >> "{base}/useradd-calls"\n'
+            base / "systemd-run-accounts",
+            '#!/bin/sh\necho "$@" >> "{base}/useradd-calls"\n'
+            'case "$*" in *usermod*) [ -e "{base}/no-usermod" ] || '
+            """sed -i '/^mvd/s/::$/:1:/' "{base}/shadow";; esac\n""",
         )
         self.homes = base / "homes"
+        self.shadow = base / "shadow"
         self.home_uid = 990
 
     def add(self, name: str, uid: int = 990, **changes: Any) -> None:
@@ -162,6 +166,9 @@ def users(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Users:
     found = Users(tmp_path)
     monkeypatch.setattr(accounts, "_entry", found.look)
     monkeypatch.setattr(accounts, "_owner", lambda _folder: found.home_uid)
+    monkeypatch.setattr(accounts, "SHADOW", tmp_path / "shadow")
+    found.shadow = tmp_path / "shadow"
+    found.shadow.write_text(f"root:!:1:0:9:7:::\n{NAME}:!:1::::::\n")
     return found
 
 
@@ -172,11 +179,37 @@ def ours(tmp_path: Path, users: Users) -> Accounts:
 def test_an_account_is_made_once_and_cannot_sign_in(tmp_path: Path, users: Users) -> None:
     for _ in range(2):
         ours(tmp_path, users).ensure(NAME)
-    (call,) = users.calls.read_text().splitlines()
+    call, ended = users.calls.read_text().splitlines()
     assert call.endswith(f" {NAME}")
-    for wanted in ("--system", "--shell=/usr/sbin/nologin", "--expiredate=1970-01-02"):
+    assert ended.endswith(f"/usermod --expiredate=1970-01-02 {NAME}")
+    for wanted in ("--system", "--shell=/usr/sbin/nologin"):
         assert wanted in call
     assert json.loads((tmp_path / "accounts" / NAME).read_text()) == {"uid": 990}
+
+
+def test_an_account_that_does_not_expire_is_not_used(tmp_path: Path, users: Users) -> None:
+    """``useradd --system`` leaves the date out, seen on Debian 13."""
+    (tmp_path / "no-usermod").touch()
+    with pytest.raises(Refused, match="account_failed"):
+        ours(tmp_path, users).ensure(NAME)
+    (tmp_path / "no-usermod").unlink()
+    ours(tmp_path, users).ensure(NAME)  # made good for one that is there already
+    assert users.shadow.read_text().splitlines()[1].split(":")[7] == "1"
+
+
+@pytest.mark.parametrize(
+    "shadow", [None, "", f"{NAME}:!:1", f"{NAME}:!:1:::::0:", f"{NAME}:!:1\n{NAME}:!:1:::::1:"]
+)
+def test_only_the_first_day_counts_as_expired(
+    tmp_path: Path, users: Users, shadow: str | None
+) -> None:
+    (tmp_path / "no-usermod").touch()
+    if shadow is None:
+        users.shadow.unlink()
+    else:
+        users.shadow.write_text(shadow)
+    with pytest.raises(Refused, match="account_failed"):
+        ours(tmp_path, users).ensure(NAME)
 
 
 def test_an_account_somebody_else_made_is_never_used(tmp_path: Path, users: Users) -> None:
@@ -204,7 +237,7 @@ def test_an_account_that_is_gone_is_not_made_again(tmp_path: Path, users: Users)
     users.works = False
     with pytest.raises(Refused, match="account_failed"):
         ours(tmp_path, users).ensure(NAME)
-    assert len(users.calls.read_text().splitlines()) == 1
+    assert users.calls.read_text().count("useradd --system") == 1
 
 
 def test_a_stop_halfway_or_a_failure_is_made_good(tmp_path: Path, users: Users) -> None:
