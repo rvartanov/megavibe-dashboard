@@ -11,6 +11,8 @@ other way in is closed here, whatever the proxy in front passes on:
 - MCP with the secret in the URL,
 - a bearer token on ``/api/*`` and its description ``/openapi.json`` (a leaked agent token
   reaches MCP only),
+- a session of a remembered device: staying signed in is for the private entrances, so its
+  cookie counts for nothing here,
 - adding and fetching files,
 - voice: sound to text and text to sound (ADR 0022 decision 10).
 
@@ -53,6 +55,20 @@ MCP_BY_URL = "/mcp/u/"  # the secret-in-the-URL MCP address
 API_DESCRIPTION = "/openapi.json"  # what the API offers; follows the rules of ``/api/*``
 
 
+def drop_cookie(scope: MutableMapping[str, Any], name: str) -> None:
+    """Take one cookie out of a request, as if the browser had not sent it."""
+    prefix = name.encode() + b"="
+    headers = []
+    for key, value in scope["headers"]:
+        if key == b"cookie":
+            kept = [part for part in value.split(b";") if not part.strip().startswith(prefix)]
+            value = b";".join(kept).strip()
+            if not value:
+                continue
+        headers.append((key, value))
+    scope["headers"] = headers
+
+
 def refused(method: str, path: str, headers: Mapping[str, str]) -> bool:
     """Whether a public entrance refuses ``method path`` with these request headers."""
     if (method.upper(), path.rstrip("/") or "/") in CLOSED:
@@ -67,4 +83,10 @@ def refused(method: str, path: str, headers: Mapping[str, str]) -> bool:
 
 def methods(public: bool) -> dict[str, bool]:
     """The ways to sign in on an entrance, for the sign-in page."""
-    return {"passkey": True, "password": True, "token": not public, "link": not public}
+    return {
+        "passkey": True,
+        "password": True,
+        "token": not public,
+        "link": not public,
+        "remember": not public,
+    }

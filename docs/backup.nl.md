@@ -83,6 +83,9 @@ De sleutel `files-master` hoort bij de kluissleutel, niet in deze back-up.
    `mvd files check --data NIEUW --decrypt 20`, met de sleutel zoals MVD die krijgt.
 3. Zet de map op zijn plaats, start MVD en kijk bij Instellingen > Bestanden.
 
+Na een echt herstel is een apparaat dat ná de back-up is uitgelogd weer ingelogd: gebruik
+**Alle andere apparaten uitloggen** onder Account.
+
 ## Elke maand een hersteltest
 
 1. Haal de kopie van vannacht uit de back-up, op een andere machine of in een nieuwe privémap.

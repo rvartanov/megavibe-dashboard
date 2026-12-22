@@ -1089,6 +1089,9 @@ class OIDC:
         cannot loop."""
         if live is None:
             return Need.SIGN_IN
+        if live.lapsed:
+            # A remembered device: a service would take it for a sign-in with a passkey.
+            return Need.PASSKEY
         after = live.started_at >= found.created_at
         if found.prompt == "login" and not after:
             return Need.FRESH

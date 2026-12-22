@@ -130,6 +130,7 @@ async function showList(ctx) {
     try {
       await oneAtATime(event.target, async () => {
         const made = await json(API, { method: "POST", body: JSON.stringify({ text }) });
+        if (onlyAsked(made, ctx.stays())) askedIn = made.thread.id;
         location.hash = `#/concierge?thread=${made.thread.id}`;
       });
     } catch (error) {
@@ -145,6 +146,13 @@ async function showList(ctx) {
 }
 
 const DRAFT = "mvd-concierge-draft";
+let askedIn = ""; // the thread just started whose first message is no instruction
+
+/** On a device that only stayed signed in, a message in your own thread is a question: the
+ * Concierge does not act on it with your rights. sent: the answer to sending it. */
+export function onlyAsked(sent, stays) {
+  return Boolean(stays) && sent?.message?.instruction === false;
+}
 
 // A handler runs outside the page's load, so an expired session is handled here: what was
 // typed is kept for this tab and put back in the form after signing in again.
@@ -212,14 +220,19 @@ async function showThread(ctx, id) {
   bindVoice(ctx, main.querySelector(".mvd-concierge-reply"));
   bindReading(ctx, main.querySelector(".mvd-thread"));
   const status = (text) => { if (onView(id)) main.querySelector("#concierge-status").textContent = text; };
+  if (askedIn === id) status(t("concierge.page.sent_question"));
+  askedIn = "";
   main.querySelector(".mvd-concierge-reply")?.addEventListener("submit", async (event) => {
     event.preventDefault();
     const text = new FormData(event.target).get("text").trim();
     if (!text) return;
     try {
-      await oneAtATime(event.target, () => json(`${API}/${encodeURIComponent(id)}/messages`, { method: "POST", body: JSON.stringify({ text }) }));
+      let sent;
+      await oneAtATime(event.target, async () => {
+        sent = await json(`${API}/${encodeURIComponent(id)}/messages`, { method: "POST", body: JSON.stringify({ text }) });
+      });
       await showThread(ctx, id);
-      status(t("concierge.page.sent"));
+      status(t(onlyAsked(sent, ctx.stays()) ? "concierge.page.sent_question" : "concierge.page.sent"));
     } catch (error) {
       if (error.signin) return signInAgain(ctx, text);
       status(errorText(ctx, error));

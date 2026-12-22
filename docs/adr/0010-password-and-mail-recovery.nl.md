@@ -56,6 +56,12 @@ passkeys en, bij een wachtwoord, een tweede factor; regel 47 beschrijft de tweed
    wachtwoord voor die persoon 15 minuten. Hooguit 3 mailcodes of herstelmails per persoon per
    uur. Een TOTP-code werkt één keer. Alles wordt gelogd zonder geheimen of codes.
 
+8. **Onthouden apparaten** (toegevoegd 22-12-2026). Iemand mag ingelogd blijven op een eigen
+   apparaat: 30 dagen zonder gebruik, hooguit 90 dagen, alleen na een sterke login en niet op een
+   openbare ingang. Zo'n sessie telt niet meer als sterk zodra een gewone sessie zou zijn
+   gestopt; alles wat een sterke login vraagt, vraagt die dan opnieuw. Je ziet en beëindigt je
+   apparaten onder Account.
+
 ## Gevolgen
 
 - De beheerder stelt eenmalig de mailinstellingen van de server in (host, poort, `starttls` of

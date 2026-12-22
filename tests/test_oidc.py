@@ -766,6 +766,24 @@ def test_prompt_login_asks_for_a_new_sign_in(core: Core, client: TestClient) -> 
     assert "code" in _query(back.headers["location"])
 
 
+def test_a_remembered_device_asks_for_the_passkey_at_a_new_service(
+    core: Core, client: TestClient
+) -> None:
+    service = _register(client, _admin(core))
+    who = _person(core, "person-a", "svc")
+    _, challenge = _pkce()
+    sid = _passkey_session(core, who.id)
+    with core.store.transaction() as conn:
+        conn.execute("UPDATE web_session SET remembered = 1")
+    good = _authorize(client, service["client_id"], sid, challenge)
+    assert "code=" in good.headers["location"]
+    _age_session(core, sid, 60 * 13)
+    asked = _authorize(client, service["client_id"], sid, challenge)
+    assert asked.headers["location"].startswith("/#/oidc?request=")
+    silent = _authorize(client, service["client_id"], sid, challenge, prompt="none")
+    assert "error=login_required" in silent.headers["location"]
+
+
 def test_max_age_asks_for_a_fresh_passkey_sign_in(core: Core, client: TestClient) -> None:
     service = _register(client, _admin(core))
     who = _person(core, "person-a", "svc")

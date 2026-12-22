@@ -22,9 +22,11 @@ from mvd.core.web import (
     SIGN_IN_AGAIN,
     UNSAFE_METHODS,
     CallerDep,
+    audit_refusal,
     core_of,
     perform,
     require_same_origin,
+    strong_sign_in,
 )
 
 
@@ -134,6 +136,10 @@ def routes(api: APIRouter, core: Core) -> None:
     @api.post("/push/devices", status_code=201)
     def add_device(body: NewDevice, who: PersonDep, request: Request) -> dict[str, Any]:
         require_same_origin(request)
+        if who.lapsed:
+            # A device keeps getting messages after this session ended.
+            audit_refusal(core, who, "core.push.device", f"principal:{who.id} add")
+            raise strong_sign_in()
         try:
             device = core.push.add_device(
                 who, body.endpoint, body.keys.p256dh, body.keys.auth, body.name, body.time_zone

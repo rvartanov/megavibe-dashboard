@@ -1,6 +1,8 @@
 // MVD shell: sign-in (passkey, password with a second step, token or one-time link), the domain menu from /api/core/nav, the Reception and the Concierge panel.
 // Plain ES module, no build step, no eval (AGENTS.md).
 import { registerWorker, showPush } from "/static/push.js";
+import { asksForYou, bindConfirmYou } from "/static/confirm_you.js";
+import { showDevices } from "/static/devices.js";
 import { figure, figurePage } from "/static/brand.js";
 import { boot, esc, markCurrent, pageFromHash } from "/static/ds/js/nav.js";
 import { menuIcons, menuModel } from "/static/menu.js";
@@ -18,7 +20,7 @@ import { showOAuth } from "/static/oauth.js";
 import { showOidc } from "/static/oidc.js";
 import { showSecurity } from "/static/security.js";
 import { showSettings } from "/static/settings.js";
-import { showConcierge } from "/static/concierge.js";
+import { onlyAsked, showConcierge } from "/static/concierge.js";
 import { bindReading, bindVoice, stopReading, unbindVoice } from "/static/voice.js";
 import { showWiki } from "/static/wiki.js";
 import { showConversations } from "/static/conversations.js";
@@ -55,6 +57,10 @@ async function json(url, options = {}) {
   if (!response.ok) {
     // A domain may answer with {detail: {code, ...}}; keep it so the page can say why.
     const body = await response.json().catch(() => null);
+    // A step (not a page that only reads) that needs a new sign-in: ask here, then do it again.
+    if (options.method && !options.confirmed && me && asksForYou(response.status, body?.detail)) {
+      if (await confirmYou()) return json(url, { ...options, confirmed: true });
+    }
     throw Object.assign(new Error(String(response.status)), { status: response.status, detail: body?.detail });
   }
   return response.json();
@@ -70,7 +76,23 @@ const toB64u = (buffer) =>
 
 const passkeysSupported = () => Boolean(window.PublicKeyCredential && navigator.credentials);
 
-async function signInWithPasskey() {
+// Asks the person to confirm with their passkey. True: done, and the session is new. A page
+// that hands over a function may ask to have this device remembered at the same time.
+async function confirmYou(remember = Boolean(me?.session?.remembered)) {
+  const answer = await confirmBox.ask(remember);
+  if (answer === "other") throw Object.assign(new Error("signin"), { signin: true });
+  if (answer !== "yes") return false;
+  const person = await json("/api/core/me");
+  // Someone else's passkey: nothing of the first person may go on under the new name.
+  if (person.id !== me.id) {
+    location.reload();
+    return new Promise(() => {});
+  }
+  me = person;
+  return true;
+}
+
+async function signInWithPasskey(remember = Boolean(me?.session?.remembered)) {
   const options = await json("/api/core/session/passkey/options", { method: "POST", keepOn401: true });
   const credential = await navigator.credentials.get({
     publicKey: {
@@ -84,6 +106,7 @@ async function signInWithPasskey() {
     method: "POST",
     keepOn401: true,
     body: JSON.stringify({
+      remember,
       credential: {
         id: credential.id,
         rawId: toB64u(credential.rawId),
@@ -157,6 +180,9 @@ const methods = await fetch("/api/core/session/methods")
 const t = i18n.t;
 let me = null; // GET /api/core/me of who is signed in
 const main = document.getElementById("main");
+const confirmBox = bindConfirmYou({ t, passkey: signInWithPasskey, supported: passkeysSupported });
+// The choice of last time on this device, so a new sign-in here suggests the same.
+const REMEMBER_KEY = "mvd.remember";
 
 // person: GET /api/core/me, or null when nobody is signed in. menu: GET /api/core/nav.
 function setSignedIn(person, menu = []) {
@@ -179,6 +205,8 @@ function showSignin(problem = "") {
     <h1>${esc(t("signin.title"))}</h1>
     <p>${esc(t("signin.intro"))}</p>
     ${message ? `<p class="ds-callout ds-callout--danger" role="alert">${esc(t(message))}</p>` : ""}
+    ${methods.remember ? `<label class="ds-check"><input type="checkbox" name="remember" aria-describedby="remember-hint"${remembered.get(REMEMBER_KEY) === "1" ? " checked" : ""}><span>${esc(t("signin.remember"))}</span></label>
+    <p id="remember-hint" class="ds-hint">${esc(t("signin.remember_hint"))}</p>` : ""}
     ${passkeysSupported() ? `<button class="ds-btn ds-btn--primary mvd-passkey-signin" type="button">${esc(t("signin.passkey"))}</button>` : ""}
     ${methods.password ? `<form class="mvd-password-signin"><h2>${esc(t("signin.password_title"))}</h2>
     <label class="ds-field"><span class="ds-label">${esc(t("signin.name"))}</span>
@@ -195,15 +223,18 @@ function showSignin(problem = "") {
     <input class="ds-input" name="token" type="password" autocomplete="off" required></label>
     <button class="ds-btn" type="submit">${esc(t("signin.submit"))}</button></form></details>` : ""}</section>`;
   const failed = (error, problem) => showSignin(error.status === 429 ? "throttled" : problem);
+  const box = main.querySelector("[name=remember]");
+  const remember = () => Boolean(box?.checked);
+  box?.addEventListener("change", () => remembered.set(REMEMBER_KEY, box.checked ? "1" : "0"));
   main.querySelector(".mvd-passkey-signin")?.addEventListener("click", () => {
-    signInWithPasskey().then(start).catch((error) => failed(error, "passkey"));
+    signInWithPasskey(remember()).then(start).catch((error) => failed(error, "passkey"));
   });
   main.querySelector(".mvd-password-signin")?.addEventListener("submit", (event) => {
     event.preventDefault();
     const data = new FormData(event.target);
     const body = JSON.stringify({ name: data.get("name").trim(), password: data.get("password") });
     json("/api/core/session/password", { method: "POST", keepOn401: true, body })
-      .then((answer) => showSecondStep(answer))
+      .then((answer) => showSecondStep({ ...answer, remember: remember() }))
       .catch((error) => failed(error, "password"));
   });
   main.querySelector(".mvd-recover form")?.addEventListener("submit", (event) => {
@@ -248,13 +279,14 @@ function showSecondStep(answer, problem = "", method = "") {
   main.querySelector("form").addEventListener("submit", (event) => {
     event.preventDefault();
     const code = new FormData(event.target).get("code").trim();
-    json("/api/core/session/second-step", { method: "POST", keepOn401: true, body: JSON.stringify({ code, method }) })
+    json("/api/core/session/second-step", { method: "POST", keepOn401: true, body: JSON.stringify({ code, method, remember: answer.remember }) })
       .then(start)
       .catch((error) => (error.status === 429 ? showSignin("throttled") : showSecondStep(answer, "signin.code_failed", method)));
   });
 }
 
 async function signOut() {
+  me = null;
   await fetch("/api/core/session", { method: "DELETE" }).catch(() => null);
   location.hash = "#/reception";
   showSignin();
@@ -275,7 +307,8 @@ async function showPasskeys() {
     main.innerHTML = `<h1>${esc(t("account.page"))}</h1><p id="passkeys-status" role="status"></p><p role="alert">${esc(t("passkeys.sign_in_again"))}</p>
       <button class="ds-btn ds-btn--primary" type="button">${esc(t("passkeys.sign_in_again_button"))}</button>
       <div class="mvd-account-more"></div>`;
-    main.querySelector("button").addEventListener("click", signOut);
+    main.querySelector("button").addEventListener("click", () =>
+      confirmYou().then((yes) => (yes ? showPasskeys() : null)).catch(() => showSignin()));
     showAccountMore();
     return;
   }
@@ -365,7 +398,18 @@ function showAccountMore() {
       <p id="language-status" role="status"></p></section>
     ${session ? `<section aria-labelledby="session-title"><h2 id="session-title">${esc(t("account.session"))}</h2>
       <p>${esc(t("account.session.since", { name: me.name, when: formatDateTime(session.started_at) }))}</p>
-      <p class="ds-muted">${esc(t(session.strong ? "account.session.strong" : "account.session.weak"))}</p></section>` : ""}`;
+      <p class="ds-muted">${esc(t(session.strong ? "account.session.strong" : session.lapsed ? "account.session.lapsed" : "account.session.weak"))}</p></section>
+      <section class="mvd-devices" aria-labelledby="devices-title"></section>` : ""}`;
+  const devices = box.querySelector(".mvd-devices");
+  if (devices) {
+    // Remembering is access that lasts, so it takes a new sign-in, with the passkey.
+    const remember = methods.remember && passkeysSupported() ? async () => {
+      const yes = await confirmYou(true);
+      if (yes) remembered.set(REMEMBER_KEY, "1");
+      return yes;
+    } : null;
+    showDevices(devices, { t, json, signin: () => showSignin(), remember });
+  }
   for (const button of box.querySelectorAll("[data-pick]")) {
     button.addEventListener("click", async () => {
       const code = button.dataset.pick;
@@ -541,7 +585,7 @@ async function route() {
     else if (page === "account" || page === "passkeys") await showPasskeys();
     else if (page === "approvals") await showApprovals({ main, t, i18n, json, signin: () => showSignin() });
     else if (page === "push") await showPush({ main, t, json });
-    else if (page === "monitoring") await showMonitoring({ main, t, i18n, json, icons, loadIcon });
+    else if (page === "monitoring") await showMonitoring({ main, t, i18n, json, icons, loadIcon, confirmYou });
     else if (page === "agents") await showAgents({ main, t, i18n, json, icons, loadIcon, signin: () => showSignin() });
     else if (page === "people") await showPeople({ main, t, i18n, json, icons, loadIcon, signin: () => showSignin() });
     else if (page === "roles") await showRoles({ main, t, i18n, json, icons, loadIcon, signin: () => showSignin() });
@@ -555,7 +599,7 @@ async function route() {
     else if (page === "conversations") await showConversations({ main, t, i18n, json, icons, loadIcon, signin: () => showSignin() });
     else if (page === "tasks") await showTasks({ main, t, i18n, json, icons, loadIcon, signin: () => showSignin() });
     else if (page === "dropboxes") await showDropboxes({ main, t, json, signin: () => showSignin() });
-    else if (page === "concierge") await showConcierge({ main, t, i18n, json, icons, loadIcon, signin: () => showSignin() });
+    else if (page === "concierge") await showConcierge({ main, t, i18n, json, icons, loadIcon, signin: () => showSignin(), stays: () => Boolean(me?.session?.remembered) });
     else if (page === "log") await showLog({ main, t, i18n, json, icons, loadIcon });
     else if (page === "settings") await showSettings({ main, t, json, signin: () => showSignin() });
     else if (page === "vault") await showSecurity({ main, t, i18n, json, icons, loadIcon, passkey: passkeysSupported() ? signInWithPasskey : null });
@@ -645,17 +689,16 @@ function bindConcierge() {
       // Look again first: the open thread may have been closed or started elsewhere.
       if (loading) await loading;
       await load();
-      if (current) {
-        await json(`${API}/${encodeURIComponent(current)}/messages`, { method: "POST", body: JSON.stringify({ text }) });
-      } else {
-        current = (await json(API, { method: "POST", body: JSON.stringify({ text }) })).thread.id;
-      }
+      const body = JSON.stringify({ text });
+      const sent = await json(current ? `${API}/${encodeURIComponent(current)}/messages` : API, { method: "POST", body });
+      if (!current) current = sent.thread.id;
       field.value = "";
       await load();
       // The message waits in the thread; until someone answers, point to the right places.
       const answer = await json("/api/concierge/ask", { method: "POST", body: JSON.stringify({ text }) });
       const places = answer.places.map((p) => `<a href="#${esc(p.path)}">${esc(t(p.label))}</a>`).join(", ");
-      log.lastElementChild.insertAdjacentHTML("beforebegin", `<li class="ds-muted">${esc(t("concierge.panel.waiting"))} ${esc(t(answer.reply))} ${places}</li>`);
+      const question = onlyAsked(sent, me?.session?.remembered) ? `<li class="ds-muted">${esc(t("concierge.page.sent_question"))}</li>` : "";
+      log.lastElementChild.insertAdjacentHTML("beforebegin", `${question}<li class="ds-muted">${esc(t("concierge.panel.waiting"))} ${esc(t(answer.reply))} ${places}</li>`);
     } catch (error) {
       const key = error.signin ? "signin.failed" : error.status === 429 ? "concierge.page.error.too_many" : "error.load";
       log.insertAdjacentHTML("beforeend", `<li role="alert">${esc(t(key))}</li>`);

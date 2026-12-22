@@ -16,7 +16,7 @@ from pydantic import Field, StrictInt
 from mvd.core.context import Core
 from mvd.core.identity import Principal
 from mvd.core.permissions import Mode
-from mvd.core.web import CallerDep, perform
+from mvd.core.web import CallerDep, perform, strong_sign_in
 from mvd.system import actions
 from mvd.system.errors import RouteError
 from mvd.system.machine_sessions import MAX_COMMAND, MAX_MINUTES, MAX_SECONDS, RIGHTS, Sessions
@@ -64,6 +64,8 @@ def run_command(
 ) -> dict[str, Any]:
     """Give a command in an own session."""
     found = sessions.own(who, session)
+    if who.lapsed:
+        raise strong_sign_in()
     return perform(
         core,
         who,

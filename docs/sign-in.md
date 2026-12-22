@@ -53,6 +53,35 @@ service how you signed in ([sso.md](sso.md#how-the-person-signed-in)): `mvd:pass
 for a strong sign-in only when the service sends `max_age`; otherwise the service decides what
 it accepts, so one that insists on a passkey refuses the others.
 
+## Staying signed in on a device
+
+Without a choice a sign-in ends after 30 minutes without use, and after 12 hours at the
+latest. **Remember this device** on the sign-in page, or under Account, keeps you signed in
+on that browser: until 30 days without use, and 90 days at most. It works for a passkey and
+for a password with a second step; never for a token or a link, and not on a public entrance: its session does not count there
+either. A private window forgets every sign-in when it closes.
+
+A remembered device only keeps you *signed in*. From the moment an ordinary sign-in would have
+ended (30 minutes without use, or 12 hours) it no longer counts as a strong one: vault values,
+approvals, proposals, requests, sign-in methods and every action marked risky (rights, keys,
+settings, sessions and actions on machines, public routes) and adding a device for push
+messages ask for the passkey again, and a
+message to the Concierge is a question, not an instruction. The page asks this in place
+("Confirm that it is you") and then carries on; you stay signed in.
+
+**Your devices** under Account lists where you are signed in (browser and system, last use,
+remembered or not) and signs one out, or all others. That works at once, also from a device
+that is only remembered, and is in the audit log as `core.session.end`. Removing a passkey
+ends the sign-ins made with it; changing or removing the password, the authenticator or the
+mail address ends the other password sign-ins. The API is `GET /api/core/account/devices`, `DELETE
+/api/core/account/devices/{id}` and `DELETE /api/core/account/devices` (all others), only from
+the person's own browser, never with a token.
+
+A service that renews its sign-in through MVD stays signed in as long. A new sign-in at a
+service (and a forward service, every hour) asks for the passkey once the device no longer
+counts as strong, because the service is told how you signed in. Confirming in the same
+browser keeps the sign-ins at other services.
+
 ## The last way to sign in
 
 Passkeys and the password (with its second step) are the sign-in methods; a link by mail or

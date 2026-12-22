@@ -72,7 +72,8 @@ def password_sign_in(client: TestClient, origin: str, phone: Phone) -> int:
         f"{SESSION}/password", json={"name": "person-a", "password": PASSWORD}, headers=headers
     )
     assert first.status_code == 200, first.text
-    done = client.post(f"{SESSION}/second-step", json={"code": phone.code()}, headers=headers)
+    step = {"code": phone.code(), "remember": True}  # a public entrance does not remember
+    done = client.post(f"{SESSION}/second-step", json=step, headers=headers)
     return done.status_code
 
 
@@ -83,6 +84,7 @@ def test_the_public_entrance_offers_passkey_and_password_only(core: Core, outbox
         "password": True,
         "token": False,
         "link": False,
+        "remember": False,
     }
     _, _, token = ready(core, outbox)
     headers = {"Origin": CONNECT}
@@ -101,6 +103,7 @@ def test_the_whole_portal_answers_on_the_public_entrance(core: Core, outbox: Out
         assert outside.get(path).status_code == 200, path
     _, phone, _ = ready(core, outbox)
     assert password_sign_in(outside, CONNECT, phone) == 200
+    assert outside.get("/api/core/me").json()["session"]["remembered"] is False
     assert outside.get("/api/core/me").json()["name"] == "person-a"
     assert outside.get("/api/core/nav").status_code == 200
 
