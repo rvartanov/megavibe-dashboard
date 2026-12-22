@@ -22,6 +22,7 @@ from urllib.parse import unquote
 import anyio
 import anyio.to_thread
 from fastapi import Depends, FastAPI, Request, Response
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.routing import Route
@@ -147,6 +148,8 @@ DATABASE = "mvd.db"
 MONITORING_ERRORS = monitoring.USER_ERRORS
 
 # No inline script, no eval, nothing from another origin (AGENTS.md).
+# On a private entrance while voice is on (ADR 0022 decision 10).
+WITH_MICROPHONE = "camera=(), microphone=(self), geolocation=()"
 CSP = (
     "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
     "connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; "
@@ -765,11 +768,22 @@ def create_app(core: Core, public_listener: bool = False) -> FastAPI:
             return JSONResponse({"detail": "not on this address"}, status_code=403)
         return await call_next(request)
 
+    def microphone() -> bool:
+        return any(d.microphone is not None and d.microphone(core) for d in core.domains)
+
     @app.middleware("http")
     async def security_headers(
         request: Request, call_next: Callable[[Request], Awaitable[Response]]
     ) -> Response:
         response = await call_next(request)
+        # The policy of the page itself counts; every other answer keeps the microphone off.
+        if (
+            request.url.path == "/"
+            and response.status_code in (200, 304)
+            and not public.on_public(request.scope)
+            and await run_in_threadpool(microphone)
+        ):
+            response.headers["Permissions-Policy"] = WITH_MICROPHONE
         for name, value in SECURITY_HEADERS.items():
             response.headers.setdefault(name, value)
         if request.url.path.startswith("/api/") or request.url.path == public.API_DESCRIPTION:

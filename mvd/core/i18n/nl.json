@@ -438,7 +438,7 @@
   "cases.error.closed": "Deze zaak was al gesloten.",
   "cases.error.generic": "De zaak kon niet worden gesloten. Probeer het opnieuw.",
   "cases.make_task": "Maak hier een taak van",
-  "cases.make_task_named": "Maak een taak van {name}",
+  "cases.make_task_named": "Maak hier een taak van: {name}",
   "cases.none": "Niets vraagt aandacht.",
   "cases.note": "Notitie",
   "cases.open": "Open",

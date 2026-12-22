@@ -438,7 +438,7 @@
   "cases.error.closed": "This case was closed already.",
   "cases.error.generic": "The case could not be closed. Try again.",
   "cases.make_task": "Make a task of this",
-  "cases.make_task_named": "Make a task of {name}",
+  "cases.make_task_named": "Make a task of this: {name}",
   "cases.none": "Nothing needs attention.",
   "cases.note": "Note",
   "cases.open": "Open",

@@ -1,8 +1,12 @@
 # Changelog / Wijzigingen
 
 ## Unreleased / Niet uitgebracht
+- Voice, first step (ADR 0022, #53): a public entrance refuses the voice addresses, and a domain can say that the page may use the microphone. Nothing uses it yet, so the microphone stays off.
+- Spraak, eerste stap (ADR 0022, #53): een openbare ingang weigert de adressen voor spraak, en een domein kan zeggen dat de pagina de microfoon mag gebruiken. Nog niets gebruikt dat, dus de microfoon blijft uit.
 - `mvd serve` that is stopped with SIGTERM (as systemd does) now stops the Caddy it started and closes its database; before, that Caddy kept running (#14). / `mvd serve` die met SIGTERM stopt (zoals systemd doet) stopt nu de Caddy die hij startte en sluit de database; eerst bleef die Caddy draaien (#14).
 - `mvd system recheck` and `mvd system abandon` end with their message when nothing is paused any more; before, the work was done but the command ended in a Python error (#14). / `mvd system recheck` en `mvd system abandon` eindigen met hun melding als er niets meer stilstaat; eerst was het werk wel gedaan maar eindigde het commando in een Python-fout (#14).
+- Reception: the spoken name of the link "Make a task of this" now holds its visible text, so voice control finds it.
+- Receptie: de voorgelezen naam van de link "Maak hier een taak van" bevat nu de zichtbare tekst, zodat spraakbediening hem vindt.
 - Two first uses of a new key file at the same moment (orders, sign-in) no longer refuse one of them.
 - Twee keer tegelijk een nieuw sleutelbestand voor het eerst gebruiken (opdrachten, aanmelden) geeft geen weigering meer.
 - After an update of MVD a link from a mail or a bookmark could open an empty page, because the browser mixed kept old scripts with new ones. The browser now asks every time whether a page file changed (`Cache-Control: no-cache`); an unchanged file is not downloaded again.
