@@ -36,7 +36,8 @@ green; do not try to get around it.
   their own small pull request. Merge only when every check is green for the head commit; an
   empty list of checks is not green.
 - Read `git status` before a commit; never `git add -A` blindly. English in code, commits and pull
-  requests. Tests first for new behaviour. Never write a version number or a release by hand.
+  requests. Tests first for new behaviour. Never write a version number or a release by hand: see
+  [releases.md](docs/releases.md).
 - A change to access, sign-in, secrets, migrations or exposure gets a second review by someone
   who did not build it, before the merge.
 - Every action a domain offers is registered in the action registry with a risk level and is
