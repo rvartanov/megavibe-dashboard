@@ -27,6 +27,7 @@ from mvd.system import (
 )
 from mvd.system.dns import SharedDns
 from mvd.system.errors import RouteError, RuntimeFailure, StateError, SystemProblem
+from mvd.system.machines import scope as machine_scope
 from mvd.system.model import Change
 from mvd.system.orders import SharedOrders
 from mvd.system.service import Applied, Hooks, Plan, Service, Settings, SharedService, route_effects
@@ -328,14 +329,17 @@ def router(
     @api.get("/certificates")
     def read_certificates(who: CallerDep) -> list[dict[str, Any]]:
         with _errors():
-            # What a machine serves shows only to who may read machines.
-            machines = core.permissions.allowed(who, actions.MACHINE_READ)
+            # What a machine serves shows only to who may read that machine.
+            def seen(machine: str) -> bool:
+                return core.permissions.allowed(who, actions.MACHINE_READ, machine_scope(machine))
 
             def run() -> list[dict[str, Any]]:
                 own = [{**c, "machine": None} for c in service().certificates()]
-                reported = (
-                    certificates.of_machines(core.store, datetime.now(UTC)) if machines else []
-                )
+                reported = [
+                    c
+                    for c in certificates.of_machines(core.store, datetime.now(UTC))
+                    if seen(c["machine"])
+                ]
                 return certificates.soonest_first([*own, *reported])
 
             return perform(core, who, actions.CERTIFICATE_READ, run)
