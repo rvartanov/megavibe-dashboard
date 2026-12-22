@@ -234,6 +234,8 @@ def router(core: Core) -> APIRouter:
                 messages = threads.messages(thread_id)
                 if as_concierge and messages:
                     threads.mark_read(who, thread_id, messages[-1].seq)
+                elif messages:
+                    threads.mark_seen(who, thread_id, messages[-1].seq)
                 return {"thread": thread.to_json(), "messages": [m.to_json() for m in messages]}
 
             result: dict[str, Any] = perform(core, who, action, read, detail=f"thread={thread_id}")
@@ -369,6 +371,8 @@ def tools(core: Core) -> list[Tool]:
                 messages = threads.messages(thread_id)
                 if as_concierge and messages:
                     threads.mark_read(who, thread_id, messages[-1].seq)
+                elif messages:
+                    threads.mark_seen(who, thread_id, messages[-1].seq)
                 shown = []
                 for m in messages:
                     item = m.to_json()

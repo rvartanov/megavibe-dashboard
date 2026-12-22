@@ -1,5 +1,5 @@
 // Cases the Concierge watches (ADR 0009): open cases first, each with its last signal or note,
-// and a way to close one with a note. Shown on the Concierge page and on the start page.
+// and a way to close one with a note. Shown on the Concierge page and on the Reception.
 // Works without AI. Plain ES module, no build step. Every text goes through ctx.t, every
 // interpolation through esc(); signal texts are data, shown as text only.
 import { esc } from "/static/ds/js/nav.js";
@@ -21,10 +21,19 @@ export async function loadCases(json) {
 // Signal data fields that hold a timestamp; shown as dd-mm-yyyy and 24-hour time.
 const TIME_FIELDS = ["last_seen", "not_after"];
 
+// An agent's own date may be one the browser cannot read; then it shows as it came.
+function readable(value) {
+  try {
+    return formatDateTime(value);
+  } catch {
+    return value;
+  }
+}
+
 export function signalVars(data) {
   const vars = { ...(data || {}) };
   for (const field of TIME_FIELDS) {
-    if (typeof vars[field] === "string" && vars[field]) vars[field] = formatDateTime(vars[field]);
+    if (typeof vars[field] === "string" && vars[field]) vars[field] = readable(vars[field]);
   }
   // A calendar day has no time zone: only its order changes.
   if (typeof vars.day === "string") vars.day = vars.day.split("-").reverse().join("-");
@@ -41,7 +50,7 @@ function lastText(ctx, entry) {
 const quietIcon = (ctx, name, label) =>
   `<span class="mvd-state" role="img" aria-label="${esc(label)}" title="${esc(label)}">${ctx.icons.get(name) || ""}</span>`;
 
-function caseRow(ctx, c, { closable }) {
+export function caseRow(ctx, c, { closable }) {
   const state = c.closed
     ? quietIcon(ctx, "circle-check", ctx.t("cases.closed"))
     : quietIcon(ctx, "bell", ctx.t("cases.open"));

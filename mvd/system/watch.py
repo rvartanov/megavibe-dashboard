@@ -16,21 +16,12 @@ from typing import Any
 
 from mvd.core.context import Core
 from mvd.core.identity import Kind
+from mvd.system.certificates import when
 
 ACTOR = "operator:cli"
 SILENT_AFTER = timedelta(minutes=15)
 EXPIRES_WITHIN = timedelta(days=14)
 TOKEN_WITHIN = timedelta(days=7)
-
-
-def _when(value: object) -> datetime | None:
-    if not isinstance(value, str):
-        return None
-    try:
-        found = datetime.fromisoformat(value)
-    except ValueError:
-        return None
-    return found if found.tzinfo else found.replace(tzinfo=UTC)
 
 
 def watch(core: Core, now: datetime | None = None) -> dict[str, int]:
@@ -44,7 +35,7 @@ def watch(core: Core, now: datetime | None = None) -> dict[str, int]:
     counts = {"machines": 0, "silent": 0, "expiring": 0}
     for name, last_seen, body in rows:
         counts["machines"] += 1
-        seen = _when(last_seen)
+        seen = when(last_seen)
         if seen is None or now - seen > SILENT_AFTER:
             counts["silent"] += 1
             core.events.publish(
@@ -59,7 +50,7 @@ def watch(core: Core, now: datetime | None = None) -> dict[str, int]:
         for cert in report.get("certificates") or []:
             if not isinstance(cert, dict) or not isinstance(cert.get("host"), str):
                 continue
-            after = _when(cert.get("not_after"))
+            after = when(cert.get("not_after"))
             data = {"machine": name, "host": cert["host"]}
             if after is not None and after - now <= EXPIRES_WITHIN:
                 counts["expiring"] += 1

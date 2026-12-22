@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException
@@ -15,7 +16,7 @@ from mvd.core.paths import InsecurePathError
 from mvd.core.permissions import Mode, strictest
 from mvd.core.tools import Tool
 from mvd.core.web import CallerDep, perform, require
-from mvd.system import actions, web_dns, web_machines
+from mvd.system import actions, certificates, web_dns, web_machines
 from mvd.system.dns import SharedDns
 from mvd.system.errors import RouteError, RuntimeFailure, StateError, SystemProblem
 from mvd.system.model import Change
@@ -309,7 +310,17 @@ def router(
     @api.get("/certificates")
     def read_certificates(who: CallerDep) -> list[dict[str, Any]]:
         with _errors():
-            return perform(core, who, actions.CERTIFICATE_READ, service().certificates)
+            # What a machine serves shows only to who may read machines.
+            machines = core.permissions.allowed(who, actions.MACHINE_READ)
+
+            def run() -> list[dict[str, Any]]:
+                own = [{**c, "machine": None} for c in service().certificates()]
+                reported = (
+                    certificates.of_machines(core.store, datetime.now(UTC)) if machines else []
+                )
+                return certificates.soonest_first([*own, *reported])
+
+            return perform(core, who, actions.CERTIFICATE_READ, run)
 
     web_dns.routes(api, core, _errors, dns or SharedDns())
     web_machines.routes(api, core, _errors)

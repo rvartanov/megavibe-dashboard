@@ -5,7 +5,6 @@ import { boot, esc, markCurrent, pageFromHash } from "/static/ds/js/nav.js";
 import { menuIcons, menuModel } from "/static/menu.js";
 import { applyStoredTheme, bindAccountMenu, remembered } from "/static/account_menu.js";
 import { createI18n, formatDateTime, formatDay, resolveLocale } from "/static/ds/js/i18n.js";
-import { CASE_ICONS, casesSection, loadCases } from "/static/cases.js";
 import { showMonitoring } from "/static/monitoring.js";
 import { showSystem } from "/static/system.js";
 import { showServices } from "/static/services.js";
@@ -17,9 +16,10 @@ import { showSettings } from "/static/settings.js";
 import { showConcierge } from "/static/concierge.js";
 import { showWiki } from "/static/wiki.js";
 import { showConversations } from "/static/conversations.js";
-import { showTasks, tasksBlock } from "/static/tasks.js";
-import { approvalsBlock, showApprovals } from "/static/approvals.js";
-import { bindRequests, requestsBlock } from "/static/requests.js";
+import { showTasks } from "/static/tasks.js";
+import { showApprovals } from "/static/approvals.js";
+import { showReception } from "/static/reception.js";
+import { loadWaiting, waitingCount } from "/static/waiting.js";
 
 // Signed-in browsers hold an HttpOnly session cookie; script never sees a secret.
 const OLD_TOKEN_KEY = "mvd.token";
@@ -483,38 +483,17 @@ async function renderNav(menu) {
   boot({ domains: model, t, icon: (name) => icons.get(name) || "" });
 }
 
-// How much waits for you, on the Reception entry of the menu: approvals and proposals to
-// decide and open cases. A list you may not read counts as nothing.
-async function countWaiting() {
-  const list = (url, pick) => json(url).then(pick, () => []);
-  const [approvals, proposals, cases] = await Promise.all([
-    list("/api/core/approvals", (a) => a.to_decide),
-    list("/api/core/proposals", (p) => p.to_decide),
-    loadCases(json).then((found) => found || [], () => []),
-  ]);
-  const count = approvals.length + proposals.length + cases.length;
+// How much waits for you, on the Reception entry of the menu (waiting.js says what counts).
+function showCount(count) {
   for (const link of document.querySelectorAll('.ds-domains a[data-page="reception"]')) {
     link.querySelector(".mvd-count")?.remove();
     if (count) link.insertAdjacentHTML("beforeend", `<span class="mvd-count"><span aria-hidden="true">${count > 99 ? "99+" : count}</span><span class="ds-visually-hidden">${esc(t("nav.waiting", { count }))}</span></span>`);
   }
 }
 
-async function showReception() {
-  const ctx = { t, json, icons, loadIcon, signin: () => showSignin() };
-  const [rows, cases, waiting, asked, tasks] = await Promise.all([json("/api/ui/reception"), loadCases(json), approvalsBlock({ t, json }), requestsBlock(ctx), tasksBlock(ctx)]);
-  await Promise.all(CASE_ICONS.map(loadIcon));
-  const state = { ok: "success", warning: "warning", down: "danger" };
-  // What needs attention comes first (ADR 0009 decision 6); closing is on the Concierge page.
-  const open = casesSection({ t, i18n, icons }, cases, { id: "reception-cases" });
-  main.innerHTML = `<h1>${esc(t("reception.title"))}</h1><p>${esc(t("reception.intro"))}</p><p id="reception-said" role="status"></p>${asked}${waiting}${tasks}${open}
-    <ul class="mvd-health">${rows.map((r) => `<li class="ds-card">${icons.get(r.icon) || ""}
-      <span>${esc(t(r.label))}</span>
-      <span class="ds-status ds-status--${Object.hasOwn(state, r.status) ? state[r.status] : "info"}">${esc(t(`status.${r.status}`))}</span></li>`).join("")}</ul>`;
-  bindRequests(ctx, main, async (said) => {
-    if (!["dashboard", "reception"].includes(pageFromHash(location.hash))) return;
-    await showReception();
-    main.querySelector("#reception-said").textContent = said;
-  });
+async function countWaiting() {
+  const me = await json("/api/core/me");
+  showCount(waitingCount(await loadWaiting(json, me)));
 }
 
 function showUnknown() {
@@ -525,9 +504,9 @@ async function route() {
   const page = pageFromHash(location.hash) === "dashboard" ? "reception" : pageFromHash(location.hash);
   markCurrent(document.querySelector(".ds-domains"), page);
   try {
-    if (page === "reception") await showReception();
+    if (page === "reception") await showReception({ main, t, i18n, json, icons, loadIcon, signin: () => showSignin() }, await json("/api/core/me"), showCount);
     else if (page === "account" || page === "passkeys") await showPasskeys();
-    else if (page === "approvals") await showApprovals({ main, t, i18n, json });
+    else if (page === "approvals") await showApprovals({ main, t, i18n, json, signin: () => showSignin() });
     else if (page === "push") await showPush({ main, t, json });
     else if (page === "monitoring") await showMonitoring({ main, t, i18n, json, icons, loadIcon });
     else if (page === "system") await showSystem({ main, t, i18n, json, icons, loadIcon });
@@ -547,7 +526,8 @@ async function route() {
     main.innerHTML = `<p class="ds-callout ds-callout--danger" role="alert">${esc(t("error.load"))}</p>`;
   }
   document.getElementById("route-status").textContent = main.querySelector("h1")?.textContent || "";
-  countWaiting();
+  // The Reception has just read the same lists.
+  if (page !== "reception") countWaiting().catch(() => null);
 }
 
 // The panel shows your latest open thread with the Concierge (ADR 0004 decision 4). What you

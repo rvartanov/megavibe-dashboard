@@ -16,8 +16,6 @@
 .mvd-concierge__log li{padding:var(--space-2) var(--space-3);border-radius:var(--radius-s);background:var(--subtle)}
 .mvd-concierge__log li.mvd-mine{background:var(--wash);justify-self:end}
 .mvd-concierge__form{display:grid;gap:var(--space-2)}
-.mvd-health{display:grid;gap:var(--space-3);grid-template-columns:repeat(auto-fill,minmax(14rem,1fr));list-style:none;margin:0;padding:0}
-.mvd-health .ds-card{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-3)}
 .mvd-signin{max-width:var(--entry-width);margin-inline:auto}
 @media (min-width:1101px){.ds-domain-shell .ds-frame.mvd-with-concierge{grid-template-columns:var(--domains-width) minmax(0,1fr) minmax(280px,22rem)}}
 @media (max-width:1100px){.ds-domain-shell .mvd-concierge{position:fixed;inset:0;z-index:30;height:auto;border:0}}
@@ -179,9 +177,6 @@ a.mvd-mon-row:hover .mvd-mon-row__body strong{text-decoration:underline}
   overflow-wrap: anywhere;
   font-size: var(--type-secondary);
 }
-.mvd-waits ul {
-  padding-left: var(--space-4);
-}
 
 /* Settings (#/settings): one card per topic, the status line first, fields stacked. */
 .mvd-settings{display:grid;gap:var(--space-4)}
@@ -261,9 +256,6 @@ a.mvd-mon-row:hover .mvd-mon-row__body strong{text-decoration:underline}
 .mvd-task .mvd-route__body {
   flex: 1 1 0;
 }
-.mvd-waits ul.mvd-routes {
-  padding: 0;
-}
 .mvd-task[draggable="true"] {
   cursor: grab;
 }
@@ -291,3 +283,24 @@ a.mvd-mon-row:hover .mvd-mon-row__body strong{text-decoration:underline}
     display: none;
   }
 }
+
+/* Reception: what waits on you first, then the estate in compact cards. */
+.mvd-reception{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--space-5)}
+.mvd-reception h2{margin:0 0 var(--space-3)}
+.mvd-reception h2:focus{outline:none}
+.mvd-reception h3{font-size:var(--type-h3);margin:0 0 var(--space-2)}
+.mvd-reception h4{font-size:var(--type-body);margin:0 0 var(--space-1);overflow-wrap:anywhere}
+.mvd-reception #waiting-said:empty{display:none}
+.mvd-waiting+.mvd-waiting{margin-top:var(--space-4)}
+.mvd-waiting .mvd-approvals,.mvd-waiting .mvd-routes{margin:0}
+.mvd-estate{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr));gap:var(--space-3);list-style:none;margin:0;padding:0}
+.mvd-estate__card h3{margin:0}
+.mvd-estate__card h3 a{display:inline-flex;align-items:center;min-height:var(--target-min);color:var(--ink)}
+.mvd-estate__line{display:flex;align-items:flex-start;gap:var(--space-2);margin:0;overflow-wrap:anywhere}
+.mvd-estate__card ul{display:grid;gap:var(--space-1);margin:var(--space-2) 0 0;padding-inline-start:var(--space-4);overflow-wrap:anywhere}
+.mvd-estate__health{display:flex;flex-wrap:wrap;gap:var(--space-2) var(--space-4);list-style:none;margin:var(--space-3) 0 0;padding:0}
+.mvd-estate__agents{list-style:none;margin:0;padding:0}
+.mvd-estate__agent{display:flex;flex-wrap:wrap;align-items:baseline;gap:var(--space-1) var(--space-3);padding:var(--space-2) 0;border-top:1px solid var(--subtle);overflow-wrap:anywhere}
+.mvd-estate__agent .ds-muted{flex-basis:100%;font-size:var(--type-secondary)}
+.mvd-reception{margin-top:var(--space-4)}
+.mvd-reception .mvd-mon-recent .ds-muted{flex:none;white-space:nowrap}

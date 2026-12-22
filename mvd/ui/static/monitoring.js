@@ -16,6 +16,7 @@ const ID = /^[a-z0-9][a-z0-9._-]{0,62}$/;
 const ORDER = ["failed", "unknown", "degraded", "healthy"];
 // One shape per state, so the state never rests on colour alone.
 const ICON = { healthy: "circle-check", degraded: "triangle-alert", failed: "octagon-alert", unknown: "circle-help", never: "clock" };
+export const MONITORING_ICONS = Object.values(ICON);
 // The three groups a person recognises; networks are no level of their own.
 const SECTION = { service: "services", external: "services", machine: "machines", network: "machines", domain: "domains" };
 const SECTIONS = ["services", "machines", "domains"];
@@ -39,12 +40,12 @@ function worstOf(states) {
 }
 
 // The word for a state; a thing that reports by itself "does not report" instead of "no reading".
-function stateWord(ctx, state, pushOnly = false) {
+export function stateWord(ctx, state, pushOnly = false) {
   if (state === "unknown" && pushOnly) return ctx.t("monitoring.state.not_reporting");
   return ctx.t(`monitoring.state.${state}`);
 }
 
-function stateIcon(ctx, state, label, hidden = false) {
+export function stateIcon(ctx, state, label, hidden = false) {
   const name = label || stateWord(ctx, state);
   const tone = state === "never" ? "unknown" : state;
   const named = hidden ? 'aria-hidden="true"' : `role="img" aria-label="${esc(name)}" title="${esc(name)}"`;
@@ -85,7 +86,7 @@ function checkName(ctx, check, withEvery = true) {
 // -- the tree as things ------------------------------------------------------------------------
 
 // Every node with checks of its own is a thing; where it runs is its nearest machine above it.
-function thingsOf(tree) {
+export function thingsOf(tree) {
   const things = [];
   const go = (node, machine) => {
     const own = node.checks.map((c) => ({ ...c, state: checkState(c) }));
@@ -140,7 +141,7 @@ const onPage = (shown) => location.hash === shown;
 
 // -- the overview -------------------------------------------------------------------------------
 
-function headline(ctx, report, things) {
+export function headline(ctx, report, things) {
   const t = ctx.t;
   const broken = things.filter((x) => x.state === "failed").length;
   const unknown = things.filter((x) => x.state === "unknown").length;
@@ -616,7 +617,7 @@ export async function showMonitoring(ctx) {
     location.replace(`${PAGE}/thing/${route.id}`);
     return;
   }
-  await Promise.all(Object.values(ICON).map(ctx.loadIcon));
+  await Promise.all(MONITORING_ICONS.map(ctx.loadIcon));
   const me = await ctx.json("/api/core/me");
   const page = {
     route,

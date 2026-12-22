@@ -631,6 +631,7 @@ def test_certificates_come_from_the_runtime(world: World) -> None:
             "state": "valid",
             "expires": (NOW + timedelta(days=60)).isoformat(),
             "days_left": 60,
+            "machine": None,
         }
     ]
 

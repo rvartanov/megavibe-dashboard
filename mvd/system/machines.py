@@ -67,13 +67,14 @@ _COLUMNS: tuple[str, ...] = (
     "enrolled_at",
     "last_seen",
     "agent_version",
+    "paused_reason",
     "reported_at",
 )
 
 
 _SELECT = (
     "SELECT name, principal, created_at, created_by, code_expires, enrolled_at, last_seen,"
-    " agent_version, reported_at, report FROM system_machine"
+    " agent_version, paused_reason, reported_at, report FROM system_machine"
 )
 
 
@@ -106,6 +107,8 @@ class Machines:
     def _summary(self, row: tuple[Any, ...]) -> dict[str, Any]:
         found = dict(zip(_COLUMNS, row[:-1], strict=True))
         found.pop("principal")
+        # Why is on the machine's routes, for whoever may read those.
+        found["paused"] = found.pop("paused_reason") is not None
         found["code_pending"] = found.pop("code_expires") is not None
         found["enrolled"] = found["enrolled_at"] is not None
         report = json.loads(row[-1]) if row[-1] else None

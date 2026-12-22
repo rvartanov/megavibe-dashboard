@@ -51,7 +51,7 @@ export function requestCard(ctx, r, { me, focus = "", open = false, level = 3 })
     ${buttons}<p role="status" data-said></p></div>`;
 }
 
-// Binds the buttons of every card under ``root``; ``after`` draws the page again.
+// Binds the buttons of every card under ``root``; ``after(said, card)`` follows a decision.
 export function bindRequests(ctx, root, after) {
   const { t, json } = ctx;
   for (const card of root.querySelectorAll("[data-request]")) {
@@ -75,26 +75,8 @@ export function bindRequests(ctx, root, after) {
         // The answer is recorded; a page that does not redraw must not read as a failure.
         const said = t(approve ? "communication.request.approved" : "communication.request.refused");
         card.querySelector("[data-said]").textContent = said;
-        await after(said).catch((error) => { if (error.signin) ctx.signin(); });
+        await after(said, card).catch((error) => { if (error.signin) ctx.signin(); });
       });
     }
   }
-}
-
-// For the Reception: what waits for this person, decided right there in one tap.
-export async function requestsBlock(ctx) {
-  const { t, json } = ctx;
-  let found;
-  let me;
-  try {
-    [me, { requests: found }] = await Promise.all([json("/api/core/me"), json(`${API}/requests?state=pending&for_me=true`)]);
-  } catch (error) {
-    if (error.signin) throw error;
-    return "";
-  }
-  if (!found.length) return "";
-  await Promise.all(REQUEST_ICONS.map(ctx.loadIcon));
-  return `<section class="mvd-waits" aria-labelledby="reception-requests"><h2 id="reception-requests">${esc(t("communication.request.waiting", { count: found.length }))}</h2>
-    <div class="mvd-approvals">${found.slice(0, 5).map((r) => requestCard(ctx, r, { me: me.id, open: true })).join("")}</div>
-    ${found.length > 5 ? `<p><a href="#/conversations">${esc(t("communication.back"))}</a></p>` : ""}</section>`;
 }

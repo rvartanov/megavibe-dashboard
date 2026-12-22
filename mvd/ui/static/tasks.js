@@ -15,7 +15,7 @@ const STATUSES = ["todo", "doing", "waiting", "done"];
 const LIST_LIMIT = 500;
 const OUTCOMES = ["done", "refused", "dropped"];
 const STATUS_ICONS = { todo: "flag", doing: "activity", waiting: "clock", done: "circle-check" };
-const ICONS = [...Object.values(STATUS_ICONS), "triangle-alert"];
+export const TASK_ICONS = [...Object.values(STATUS_ICONS), "triangle-alert"];
 
 const params = () => new URLSearchParams(location.hash.split("?")[1] || "");
 
@@ -540,7 +540,7 @@ function bindTask(ctx, task) {
 
 export async function showTasks(ctx) {
   const shown = location.hash;
-  const [{ boards }] = await Promise.all([ctx.json(`${API}/boards`), ...ICONS.map(ctx.loadIcon)]);
+  const [{ boards }] = await Promise.all([ctx.json(`${API}/boards`), ...TASK_ICONS.map(ctx.loadIcon)]);
   if (!still(shown)) return;
   const route = parseRoute();
   if (route.view === "task") return showTask(ctx, boards, route.id);
@@ -550,17 +550,11 @@ export async function showTasks(ctx) {
 }
 
 // For the Reception: what waits on this person, new, due today or overdue, as a short block.
-export async function tasksBlock(ctx) {
-  const { t, json, loadIcon } = ctx;
-  let tasks;
-  try {
-    [{ tasks }] = await Promise.all([json(`${API}/tasks?owner=me`), ...ICONS.map(loadIcon)]);
-  } catch (error) {
-    if (error.signin) throw error;
-    return "";
-  }
-  const waiting = sortMine(tasks).filter((task) => task.status === "todo" || isDue(task));
-  if (!waiting.length) return "";
-  return `<section class="ds-card mvd-waits" aria-labelledby="reception-tasks"><h2 id="reception-tasks">${esc(t("tasks.waits", { count: waiting.length }))}</h2>
-    ${rows(ctx, waiting.slice(0, 5))}<p><a href="${PAGE}">${esc(t("tasks.all_mine"))}</a></p></section>`;
+export async function waitingTasks(json) {
+  const { tasks } = await json(`${API}/tasks?owner=me`);
+  return sortMine(tasks).filter((task) => task.status === "todo" || isDue(task));
 }
+
+// The first few of them; the Tasks page has the rest.
+export const waitingTaskRows = (ctx, tasks) => `${rows(ctx, tasks.slice(0, 5))}
+  <p><a href="${PAGE}">${esc(ctx.t("tasks.all_mine"))}</a></p>`;

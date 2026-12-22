@@ -5,6 +5,7 @@
 import { esc } from "/static/ds/js/nav.js";
 import { formatDay } from "/static/ds/js/i18n.js";
 import { bindCaseClose, casesSection, loadCases } from "/static/cases.js";
+import { bindProposals, proposalRow } from "/static/proposals.js";
 
 const API = "/api/concierge/threads";
 const THREAD_ID = /^th_[0-9a-f]{16}$/;
@@ -41,18 +42,6 @@ function threadRow(ctx, thread, { showWho }) {
   const who = showWho ? `<strong>${esc(thread.principal_name)}</strong> · ` : "";
   return `<li class="mvd-route">${state}<span class="mvd-route__body">${who}<a href="#/concierge?thread=${esc(thread.id)}">${esc(ctx.t("concierge.page.thread_from", { date: formatDay(thread.updated_at) }))}</a>
     <span class="ds-muted">${esc(ctx.t("concierge.page.messages", { count: thread.messages }))}</span></span></li>`;
-}
-
-function proposalRow(ctx, p) {
-  const scope = p.scope ? ` <span class="ds-muted">${esc(p.scope)}</span>` : "";
-  return `<li class="ds-card mvd-proposal" data-proposal="${esc(p.id)}">
-    <p><strong>${esc(p.summary || p.action)}</strong><br><code>${esc(p.action)}</code>${scope}</p>
-    ${p.reason ? `<p>${esc(p.reason)}</p>` : ""}
-    <p class="ds-muted">${esc(ctx.t("concierge.page.proposal_by", { who: p.actor, date: formatDay(p.created_at) }))}</p>
-    <div class="mvd-form-actions">
-      <button class="ds-btn ds-btn--primary" type="button" data-decide="approve">${esc(ctx.t("concierge.page.approve"))}</button>
-      <button class="ds-btn" type="button" data-decide="reject">${esc(ctx.t("concierge.page.reject"))}</button>
-    </div></li>`;
 }
 
 async function showList(ctx) {
@@ -108,23 +97,10 @@ async function showList(ctx) {
     }
   });
   bindCaseClose(ctx, main, { redraw: () => showList(ctx), status });
-  for (const item of main.querySelectorAll("[data-proposal]")) {
-    for (const button of item.querySelectorAll("[data-decide]")) {
-      button.addEventListener("click", async () => {
-        try {
-          await oneAtATime(item, () => json(`/api/core/proposals/${encodeURIComponent(item.dataset.proposal)}/decision`, {
-            method: "POST",
-            body: JSON.stringify({ decision: button.dataset.decide }),
-          }));
-          await showList(ctx);
-          status(t(button.dataset.decide === "approve" ? "concierge.page.approved" : "concierge.page.rejected"));
-        } catch (error) {
-          if (error.signin) return signInAgain(ctx);
-          status(errorText(ctx, error));
-        }
-      });
-    }
-  }
+  bindProposals({ ...ctx, signin: () => signInAgain(ctx) }, main, async (said) => {
+    await showList(ctx);
+    status(said);
+  }, (error) => status(errorText(ctx, error)));
 }
 
 const DRAFT = "mvd-concierge-draft";

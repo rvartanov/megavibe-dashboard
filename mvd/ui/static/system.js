@@ -24,7 +24,7 @@ const IS_PUBLIC = new Set(["funnel", "public"]);
 const DEFAULT_EDGE_PORT = { tailnet: 8445, funnel: 8443 };
 // One shape per access type, so the type never rests on colour alone.
 const ACCESS_ICON = { local_http: "house", local_https: "shield", tailnet: "server", funnel: "triangle-alert", public: "octagon-alert" };
-const CERT_ICON = { valid: "circle-check", managed: "circle-check", expiring: "triangle-alert", expired: "octagon-alert", not_in_storage: "clock", no_openssl: "circle-help" };
+const CERT_ICON = { valid: "circle-check", managed: "circle-check", expiring: "triangle-alert", expired: "octagon-alert", not_in_storage: "clock", no_openssl: "circle-help", unknown: "circle-help" };
 const ICONS = [...new Set([...Object.values(ACCESS_ICON), ...Object.values(CERT_ICON)])];
 const DRAFT_KEY = "mvd.system.draft";
 
@@ -129,10 +129,14 @@ function planCard(ctx, plan, can) {
 function certificateRow(ctx, cert) {
   const state = ctx.t(`system.certificate.state.${cert.state}`);
   const expires = cert.expires ? ctx.t("system.certificate.expires", { date: formatDay(cert.expires) }) : "";
+  // A machine's agent gives the issuer's own name; the server's Caddy one of ours.
+  const known = `system.certificate.issuer.${cert.issuer}`;
+  const issuer = ctx.t(known) === known ? cert.issuer || "" : ctx.t(known);
+  const meta = [cert.machine ? ctx.t("system.certificate.machine", { name: cert.machine }) : "", issuer, expires].filter(Boolean);
   return `<li class="ds-card mvd-route">${quietIcon(ctx, ctx.icons.get(CERT_ICON[cert.state]), state, `mvd-cert mvd-cert--${cert.state}`)}
     <span class="mvd-route__body"><strong>${esc(cert.domain)}</strong>
     <span>${esc(state)}</span>
-    <span class="ds-muted">${esc(ctx.t(`system.certificate.issuer.${cert.issuer}`))}${expires ? ` · ${esc(expires)}` : ""}</span></span></li>`;
+    <span class="ds-muted">${meta.map(esc).join(" · ")}</span></span></li>`;
 }
 
 function domainRow(ctx, entry, canManage) {
