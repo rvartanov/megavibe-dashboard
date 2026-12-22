@@ -85,7 +85,7 @@ def test_the_tool_list_follows_the_grants(core: Core, client: TestClient) -> Non
     admin = _admin(core)
     _, token = _agent(core, admin)
     names = _names(_rpc(client, token, "tools/list"))
-    assert names == {"mvd_whoami", "mvd_my_requests"}
+    assert names == {"mvd_whoami", "mvd_my_requests", "mvd_search"}
     core.permissions.grant(
         core.identities.by_name("agent-a"),  # type: ignore[arg-type]
         by=admin,

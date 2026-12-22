@@ -2,6 +2,8 @@
 
 ## Unreleased / Niet uitgebracht
 
+- One search (#155): the Search page, `GET /api/core/search` and the MCP tool `mvd_search` look through conversations, wiki pages, registers, the decision log and tasks at once, with filters for kind, person and days. Each domain answers for its own data (`Domain.search`), only with what the caller may read; hidden results are not counted. The vault is left out. See `docs/search.md`.
+- Eén zoekveld (#155): de pagina Zoeken, `GET /api/core/search` en de MCP-tool `mvd_search` zoeken tegelijk in gesprekken, wikipagina's, registers, het besluitenlog en taken, met filters op soort, persoon en dagen. Elk domein antwoordt voor zijn eigen gegevens (`Domain.search`), alleen met wat de vrager mag lezen; verborgen resultaten tellen niet mee. De kluis doet niet mee. Zie `docs/search.nl.md`.
 - DNS key (#139): the systemd credential `dns-transip-key` works directly, by the same rule as the vault key; elsewhere the key file must be the service user's own, mode 0400 or 0600, and not a symlink.
 - DNS-sleutel (#139): de systemd-credential `dns-transip-key` werkt direct, met dezelfde regel als de kluissleutel; elders moet het sleutelbestand van de servicegebruiker zelf zijn, met modus 0400 of 0600, en geen symlink.
 - `mvd-agent` can measure the health of its machine, read only: timers that did not run on time, load, temperature, and the age of the last good backup and restore test from marker files (#159, first part). A machine without a sensor gives "not available", not a problem. The registry types follow with the agent's own checks (#54).

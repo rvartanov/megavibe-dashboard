@@ -53,12 +53,14 @@ from mvd.communication.conversations import (
     check_space,
     scope_of,
 )
+from mvd.communication.search import conversations_source
 from mvd.core.actions import Action, Risk
 from mvd.core.context import Core
 from mvd.core.domain import Domain, NavItem
 from mvd.core.identity import Kind, Principal
 from mvd.core.mcp import credential_still_valid
 from mvd.core.permissions import Mode, RoleTemplate
+from mvd.core.search import Source
 from mvd.core.tools import Tool, ToolError
 from mvd.core.web import CallerDep
 from mvd.core.web import perform as web_perform
@@ -794,6 +796,10 @@ def tools(core: Core) -> list[Tool]:
     ]
 
 
+def sources(core: Core) -> list[Source]:
+    return [conversations_source(core, Service(core, core.perform).readable)]
+
+
 DOMAIN = Domain(
     name="communication",
     label="domain.communication",
@@ -804,5 +810,6 @@ DOMAIN = Domain(
     schemas=(SCHEMA,),
     router=router,
     tools=tools,
+    search=sources,
     order=20,
 )

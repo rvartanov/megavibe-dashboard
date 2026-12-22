@@ -75,7 +75,22 @@ DOMAIN = Domain(
     label="domain.reception",
     icon="house",
     actions=ACTIONS,
-    nav=(NavItem("/reception", "domain.reception", "house", "ui.reception.read"),),
+    nav=(
+        NavItem("/reception", "domain.reception", "house", "ui.reception.read"),
+        # Shown to whoever may read one of the kinds the search covers.
+        NavItem(
+            "/search",
+            "search.title",
+            "search",
+            "docs.page.read",
+            also=(
+                "communication.conversation.read",
+                "docs.register.read",
+                "docs.log.read",
+                "tasks.task.read",
+            ),
+        ),
+    ),
     router=router,
     order=0,
 )
