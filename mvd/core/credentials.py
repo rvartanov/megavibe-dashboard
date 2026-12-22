@@ -283,6 +283,11 @@ class Credentials:
             password_last,
         )
 
+    def has_method(self, who: Principal) -> bool:
+        """Whether the person has a passkey or password that works now."""
+        with self._store.reading() as conn:
+            return self._working.any(conn, who.id)
+
     # -- the authenticator ------------------------------------------------
 
     def totp_begin(self, who: Principal) -> tuple[str, str]:

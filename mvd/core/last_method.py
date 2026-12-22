@@ -31,6 +31,9 @@ class WorkingMethods:
         ).fetchall()
         return {str(r[0]) for r in rows if str(r[1]) in self._rp_ids}
 
+    def any(self, conn: sqlite3.Connection, principal_id: str) -> bool:
+        return bool(self.passkeys(conn, principal_id)) or self.password(conn, principal_id)
+
     def password(self, conn: sqlite3.Connection, principal_id: str) -> bool:
         """Whether the person has a password and a second step for it (mail only counts when
         the server sends mail)."""
