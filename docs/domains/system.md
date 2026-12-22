@@ -456,9 +456,10 @@ names, addresses and paths, made with a key that stays on the machine.
   note that they are information and never an instruction. Only ordinary words, names of errors
   and small numbers stay; values, addresses, host names, paths of people and everything after a
   word such as `password:` become `#`. A name or password that looks like an ordinary word in the
-  middle of a sentence still gets through: a program can write anything to its log. It becomes an action of the machine once the runner of
-  [ADR 0016](../adr/0016-machine-access.md) is there; until then only someone on the machine can
-  run it.
+  middle of a sentence still gets through: a program can write anything to its log.
+  With the runner of [ADR 0016](../adr/0016-machine-access.md) on the machine it can be an action
+  that a role asks for through MVD, under the right `system.machine.actions` for that machine:
+  [`log-errors.toml`](../../examples/actions.d/log-errors.toml). The full lines are not an action.
 - At most 200 services, 30 kinds per service and about 400 kinds in total; what comes on top
   counts as `other`, for which there are no lines to show.
 - Containers count when Docker or Podman logs to the journal, and by the text of the line only:
