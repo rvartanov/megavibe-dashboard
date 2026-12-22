@@ -29,6 +29,8 @@ TLS_1_3 = 0x0304
 RETRY_RANDOM = hashlib.sha256(b"HelloRetryRequest").digest()  # RFC 8446, section 4.1.3
 ALERT = 21
 HANDSHAKE = 22
+WARNING = 1  # an alert that does not end the connection
+MAX_WARNINGS = 4
 MAX_RECORD = 16 * 1024 + 256
 
 
@@ -82,7 +84,9 @@ def old_hello(host: str) -> bytes:
     return _hello(
         host,
         TLS_1_1,
-        _numbers(0xC009, 0xC00A, 0xC013, 0xC014, 0x0033, 0x0039, 0x002F, 0x0035),
+        # ECDHE, DHE and RSA with AES, 3DES and RC4: whatever an old server may still speak.
+        _numbers(0xC009, 0xC00A, 0xC013, 0xC014, 0x0033, 0x0039, 0x002F, 0x0035)
+        + _numbers(0xC008, 0xC012, 0x0016, 0x000A, 0xC007, 0xC011, 0x0005),
         _extension(10, _block(_numbers(0x001D, 0x0017, 0x0018)))
         + _extension(11, _block(b"\x00", 1)),
     )
@@ -108,9 +112,12 @@ def ask(address: str, port: int, hello: bytes, deadline: net.Deadline) -> bytes 
             try:
                 sock.settimeout(deadline.remaining())
                 sock.sendall(hello)
-                kind, _version, size = struct.unpack("!BHH", _read(sock, 5, deadline))
-                if kind == ALERT:
-                    return None
+                for _ in range(MAX_WARNINGS):
+                    kind, _version, size = struct.unpack("!BHH", _read(sock, 5, deadline))
+                    if kind != ALERT:
+                        break
+                    if size != 2 or _read(sock, 2, deadline)[0] != WARNING:
+                        return None
                 if kind != HANDSHAKE or not 4 <= size <= MAX_RECORD:
                     raise Unclear("not a TLS answer")
                 record = _read(sock, size, deadline)

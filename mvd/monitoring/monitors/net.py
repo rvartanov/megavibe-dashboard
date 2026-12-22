@@ -261,7 +261,8 @@ def _exchange(
             key = name.lower()
             out.headers[key] = f"{out.headers[key]}, {value}" if key in out.headers else value
         body = bytearray()
-        while len(body) < max_bytes:
+        # A complete answer closes itself, and then the socket may be gone already.
+        while len(body) < max_bytes and not response.isclosed():
             sock.settimeout(deadline.remaining())
             chunk = response.read1(min(CHUNK, max_bytes - len(body)))
             if not chunk:
@@ -269,7 +270,7 @@ def _exchange(
                     raise OSError("the answer ended before its announced length")
                 break
             body += chunk
-        if len(body) >= max_bytes > 0:
+        if len(body) >= max_bytes > 0 and not response.isclosed():
             sock.settimeout(deadline.remaining())
             out.truncated = bool(response.read1(1))
         out.body = bytes(body)

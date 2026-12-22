@@ -54,7 +54,7 @@ severity = 1             # 1 is the most urgent; default 2
 url = "https://app.example.test/health"
 ```
 
-Settings per type (everything else is refused when the registry loads):
+Settings per type (`site` refuses a setting it does not know):
 
 | Type | Settings (default) |
 |---|---|
@@ -85,20 +85,25 @@ One check per public site, seen from the public side. `tls` still watches the ex
 | `Content-Security-Policy` that blocks `unsafe-eval` | degraded |
 | Protection against framing: `frame-ancestors`, or `X-Frame-Options` | degraded |
 | `X-Content-Type-Options: nosniff` and a `Referrer-Policy` that is not too weak | degraded |
+| IPv4 and IPv6 give the same status and kind of page | degraded |
 | The names in `internal_names` do not answer | failed |
 
 A site that does not answer over TLS 1.2 or later with a trusted certificate is failed. A part
 that could not be measured (no clear answer, out of time, a page that does not answer 200) is
 `unknown`, never healthy. The summary names everything that was found, the worst first.
 
+- **IPv4 and IPv6.** A site with both kinds of address is checked over each separately, the
+  certificate included; a finding that holds for one of them says which. Not answering over one
+  of them is failed. A machine without IPv6 cannot tell, so there such a site is `unknown`.
 - **Post-quantum.** MVD sends a ClientHello of its own and reads the first answer, so the result
   does not depend on the OpenSSL of the machine. The server has to name the group in its
   HelloRetryRequest; the handshake is not finished.
 - **Internal names.** Each name is asked, over https and plain HTTP, at every public address of
   the site and at the public addresses the name itself has in DNS. Refusing the connection,
-  403, 421 and (on plain HTTP) a redirect to https are no answer. A 404 or an empty page is only
-  accepted when a made-up name next to it gets the same; everything else, a sign-in page or a
-  502 too, is an answer.
+  403, 421 and (on plain HTTP) a redirect to https are no answer. Another error, a redirect or an
+  empty page is only accepted when a made-up name next to it gets exactly the same. A page or a
+  sign-in is an answer, also when every name gets it, because the default may be the internal
+  app; only the public site's own page is accepted (when `url` is its front page).
 - **Where it runs.** The site must resolve to public addresses only, otherwise the result is
   `unknown`. A machine that watches a site on itself does not pass its own outer firewall: watch
   from another machine when that matters.

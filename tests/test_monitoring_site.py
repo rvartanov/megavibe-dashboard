@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import socket
 import ssl
 import struct
@@ -118,7 +119,7 @@ class Estate:
                 pass
 
         server = Server(("127.0.0.1", 0), Handler)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
+        threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True).start()
         return server
 
     def close(self) -> None:
@@ -176,7 +177,101 @@ def test_a_site_that_is_set_up_safely_is_healthy(estate: Estate) -> None:
     obs = look(estate, INTERNAL)
     assert obs.status is Status.HEALTHY, obs.summary_en
     assert obs.source == "monitoring.site"
-    assert obs.facts == {"status_code": 200, "old_tls": False, "post_quantum": True}
+    assert obs.facts == {
+        "status_code": 200,
+        "old_tls": False,
+        "post_quantum": True,
+        "ipv6": False,
+    }
+
+
+# -- IPv4 and IPv6 ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def two_sides(estate: Estate, cert: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Estate]:
+    """The site also has an IPv6 address, on a machine of its own (which is returned). The
+    connection is led there by hand, so the test needs no IPv6."""
+    other = Estate(cert)
+    v6 = "2001:db8::1"
+    monkeypatch.setattr(
+        net,
+        "_getaddrinfo",
+        lambda host, *a, **k: [(0, 0, 0, "", (address, 0)) for address in ("127.0.0.1", v6)],
+    )
+    monkeypatch.setattr(net, "is_public", lambda address: True)
+    ports = {estate.port: other.port, estate.http_port: other.http_port}
+    real = socket.create_connection
+
+    def connect(address: tuple[str, int], timeout: float) -> socket.socket:
+        host, port = address
+        return real(("127.0.0.1", ports[port] if host == v6 else port), timeout=timeout)
+
+    monkeypatch.setattr(socket, "create_connection", connect)
+    yield other
+    other.close()
+
+
+@pytest.mark.usefixtures("quantum")
+def test_both_sides_the_same_is_healthy(estate: Estate, two_sides: Estate) -> None:
+    obs = look(estate)
+    assert obs.status is Status.HEALTHY, obs.summary_en
+    assert obs.facts["ipv6"] is True
+
+
+@pytest.mark.usefixtures("quantum")
+def test_a_finding_says_which_side_it_holds_for(estate: Estate, two_sides: Estate) -> None:
+    del two_sides.https[SITE][1]["Referrer-Policy"]  # type: ignore[index]
+    obs = look(estate)
+    assert obs.status is Status.DEGRADED
+    assert obs.summary_en == "IPv6: Referrer-Policy is missing or too weak."
+    del estate.https[SITE][1]["Referrer-Policy"]  # type: ignore[index]
+    assert look(estate).summary_en == "Referrer-Policy is missing or too weak."
+
+
+@pytest.mark.usefixtures("quantum")
+def test_another_answer_over_ipv6_is_noticed(estate: Estate, two_sides: Estate) -> None:
+    two_sides.https[SITE] = (200, {**GOOD, "Content-Type": "text/plain"}, b"default")
+    obs = look(estate)
+    assert obs.status is Status.DEGRADED
+    assert obs.summary_nl == "IPv4 en IPv6 geven niet hetzelfde antwoord."
+
+
+@pytest.mark.usefixtures("quantum")
+def test_a_side_that_does_not_answer_is_failed(estate: Estate, two_sides: Estate) -> None:
+    two_sides.close()
+    obs = look(estate)
+    assert obs.status is Status.FAILED
+    assert obs.summary_en.startswith("IPv6: The connection was refused.")
+
+
+@pytest.mark.usefixtures("quantum")
+def test_an_internal_name_only_on_ipv6_is_failed(estate: Estate, two_sides: Estate) -> None:
+    two_sides.https[INTERNAL] = (200, {}, b"x")  # a body of one byte is a page too
+    assert look(estate, INTERNAL).status is Status.FAILED
+
+
+@pytest.mark.usefixtures("quantum", "two_sides")
+def test_a_machine_without_ipv6_cannot_tell(
+    estate: Estate, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    onward = socket.create_connection
+
+    def connect(address: tuple[str, int], timeout: float) -> socket.socket:
+        if ":" in address[0]:
+            raise OSError(errno.ENETUNREACH, "no route")
+        return onward(address, timeout=timeout)
+
+    monkeypatch.setattr(socket, "create_connection", connect)
+    obs = look(estate, INTERNAL)
+    assert obs.status is Status.UNKNOWN
+    assert "IPv6" in obs.summary_en
+    assert INTERNAL in obs.summary_en
+    estate.https[INTERNAL] = (200, {}, b"vault")  # what IPv4 shows still counts
+    assert look(estate, INTERNAL).status is Status.FAILED
+
+
+# -- each part -------------------------------------------------------------------------------
 
 
 @pytest.mark.skipif(not KNOWS_MLKEM, reason="this OpenSSL has no ML-KEM")
@@ -289,10 +384,34 @@ def test_an_internal_name_that_answers_is_failed(
 
 @pytest.mark.usefixtures("quantum")
 @pytest.mark.parametrize(
-    "other", [None, (403, {}, b"no"), (421, {}, b""), (404, {}, b"not here"), (200, {}, b"")]
+    "other",
+    [
+        None,
+        (403, {}, b"no"),
+        (421, {}, b""),
+        (404, {}, b"not here"),
+        (200, {}, b""),
+        (503, {}, b"no backend"),
+        (400, {}, b""),
+        (301, {"Location": f"https://{SITE}/"}, b""),
+    ],
 )
 def test_what_a_server_says_to_any_unknown_name_is_a_refusal(estate: Estate, other: Answer) -> None:
     estate.other = other
+    assert look(estate, INTERNAL).status is Status.HEALTHY
+
+
+@pytest.mark.usefixtures("quantum")
+def test_a_404_of_its_own_is_an_answer(estate: Estate) -> None:
+    estate.other = (404, {}, b"unknown host")
+    estate.https[INTERNAL] = (404, {"Content-Type": "application/json"}, b'{"detail":"no"}')
+    assert look(estate, INTERNAL).status is Status.FAILED
+
+
+@pytest.mark.usefixtures("quantum")
+def test_the_public_page_itself_for_every_name_is_no_leak(estate: Estate) -> None:
+    estate.other = estate.https[SITE]
+    estate.http[INTERNAL] = None
     assert look(estate, INTERNAL).status is Status.HEALTHY
 
 
@@ -382,6 +501,9 @@ def test_hsts(value: str | None) -> None:
         ("default-src 'self'", "frame"),
         ("default-src 'self'; frame-ancestors *", "frame"),
         ("default-src 'self'; frame-ancestors https:", "frame"),
+        ("default-src 'self'; frame-ancestors https://*", "frame"),
+        ("default-src 'self'; frame-ancestors *:*", "frame"),
+        ("default-src 'self'; frame-ancestors https://*.example.test", ""),
     ],
 )
 def test_content_security_policy(policy: str | None, gap: str) -> None:
@@ -474,6 +596,8 @@ def test_any_other_answer_settles_nothing(answer: bytes) -> None:
 
 def test_an_old_hello_reads_the_version_the_server_picks() -> None:
     assert _ask(_hello_answer(0x0301, b"r" * 32, {}), handshake.old_tls) is True
+    warned = b"\x15\x03\x01\x00\x02\x01\x70"  # "unrecognized name", and on it goes
+    assert _ask(warned + _hello_answer(0x0302, b"r" * 32, {}), handshake.old_tls) is True
     with pytest.raises(handshake.Unclear):
         _ask(_hello_answer(0x0303, b"r" * 32, {}), handshake.old_tls)
 
@@ -497,6 +621,9 @@ def test_a_server_that_says_nothing_ends_at_the_deadline() -> None:
         {"url": "https://user@www.example.test/"},
         {"url": "https://www.example.test:x/"},
         {"url": "https://localhost/"},
+        {"url": "https://192.0.2.5/"},
+        {"url": "https://www.example.test/", "internal_name": ["vault.example.test"]},
+        {"url": "https://www.example.test/", "internal_names": ["vault.example.test\n"]},
         {"url": "https://www.example.test/", "internal_names": "vault.example.test"},
         {"url": "https://www.example.test/", "internal_names": ["https://vault.example.test"]},
         {"url": "https://www.example.test/", "internal_names": ["WWW.example.test"]},
@@ -508,6 +635,13 @@ def test_invalid_settings(settings: dict[str, object]) -> None:
     check = Check("www.site", "www", "site", 3600, 2, settings)
     with pytest.raises(ValueError, match=r"check www\.site"):
         site.validate(check)
+
+
+def test_a_complete_answer_on_a_closing_connection_is_read() -> None:
+    answer = b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello"
+    port = _once(lambda conn: conn.sendall(answer))
+    settings: dict[str, object] = {"url": f"http://127.0.0.1:{port}/", "contains": "hello"}
+    assert http.run(Check("a", "a", "http", 60, 1, settings), T0).status is Status.HEALTHY
 
 
 def test_the_http_type_still_reads_a_closed_connection_as_failed() -> None:

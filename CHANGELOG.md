@@ -2,8 +2,8 @@
 
 ## Unreleased / Niet uitgebracht
 
-- Monitoring: new monitor type `site` for a public website: TLS 1.2 or later only, post-quantum key exchange (`X25519MLKEM768`), plain HTTP that only redirects to https, the security headers, and internal names that must not answer on the public side (#162).
-- Bewaking: nieuw type `site` voor een publieke website: alleen TLS 1.2 of nieuwer, post-quantum sleuteluitwisseling (`X25519MLKEM768`), gewoon HTTP dat alleen doorstuurt naar https, de beveiligingsheaders, en interne namen die aan de publieke kant niet mogen antwoorden (#162).
+- Monitoring: new monitor type `site` for a public website: TLS 1.2 or later only, post-quantum key exchange (`X25519MLKEM768`), plain HTTP that only redirects to https, the security headers, IPv4 and IPv6 each, and internal names that must not answer on the public side (#162). The `http` type no longer fails on a complete answer whose connection the server closes at once.
+- Bewaking: nieuw type `site` voor een publieke website: alleen TLS 1.2 of nieuwer, post-quantum sleuteluitwisseling (`X25519MLKEM768`), gewoon HTTP dat alleen doorstuurt naar https, de beveiligingsheaders, IPv4 en IPv6 elk apart, en interne namen die aan de publieke kant niet mogen antwoorden (#162). Het type `http` faalt niet meer op een volledig antwoord waarvan de server de verbinding meteen sluit.
 - `mvd hub import` accepts handbook rows written with the hub's own command line (its `local-operator`, which is not in the hub's participant table): the first administrator stands in, and the import says how many.
 - `mvd hub import` accepteert handboekregels die met de opdrachtregel van de hub zelf zijn geschreven (zijn `local-operator`, die niet in de deelnemerstabel van de hub staat): de eerste beheerder staat ervoor in de plaats, en de import zegt hoeveel.
 - ADR 0015 (accepted): tasks, one list and board for people, services and agents: a small `tasks` domain with four fixed statuses, boards as scopes, typed links instead of copies, `task_*` MCP tools, a ping on assignment, and conversation tasks and the `waiting` register moving in. Design only.
