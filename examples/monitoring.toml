@@ -45,6 +45,15 @@ type = "tls"
 host = "app.example.test"
 interval_seconds = 21600
 
+# Is the public site set up safely: TLS, post-quantum, headers, and no internal name answers.
+[[check]]
+id = "web-app.site"
+system = "web-app"
+type = "site"
+url = "https://app.example.test/"
+internal_names = ["vault.example.test"]
+interval_seconds = 21600
+
 [[check]]
 id = "web-app.dns"
 system = "web-app"

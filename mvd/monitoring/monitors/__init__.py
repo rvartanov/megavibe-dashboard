@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from mvd.monitoring.model import Observation
-from mvd.monitoring.monitors import dns, domain, http, tcp, tls
+from mvd.monitoring.monitors import dns, domain, http, site, tcp, tls
 from mvd.monitoring.registry import Check, Registry, RegistryError
 
 
@@ -27,6 +27,7 @@ class PullType:
 PULL: dict[str, PullType] = {
     "http": PullType(http.run, http.validate),
     "tls": PullType(tls.run, tls.validate),
+    "site": PullType(site.run, site.validate),
     "domain": PullType(domain.run, domain.validate),
     "dns": PullType(dns.run, dns.validate),
     "tcp": PullType(tcp.run, tcp.validate),
