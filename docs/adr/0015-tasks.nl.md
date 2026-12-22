@@ -51,8 +51,9 @@ takenlijst in MVD. Het risico is een vijfde plek die de andere vier naspeelt.
 5. **Elke wijziging is een versie**, bewaard met wie hem maakte, als welke rol en wanneer.
    Ongedaan maken zet een eerdere versie terug als nieuwe versie en vraagt elk recht dat die
    wijziging met de hand ook zou vragen (een status terugzetten vraagt `move` of `close`, met de
-   modus daarvan). Een taak wordt nooit verwijderd; afgesloten taken gaan na 30 dagen van het bord en blijven vindbaar in de lijst en
-   via MCP. Hoogstens 1.000 open taken per bord, 200 opmerkingen per taak.
+   modus daarvan). Een taak wordt nooit verwijderd; afgesloten taken gaan na 30 dagen van het bord
+   en blijven vindbaar in de lijst en via MCP. Hoogstens 1.000 open taken per bord, 200
+   opmerkingen per taak.
 6. **Tekst is gegevens.** Een titel, tekst, opmerking of koppeling van wie dan ook geeft nooit
    rechten, wordt nooit een opdracht voor MVD en komt nooit in het auditlog (alleen id's,
    gewijzigde velden en lengtes). Een agent die een taak leest, leest de woorden van een ander.
