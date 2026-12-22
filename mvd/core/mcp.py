@@ -24,6 +24,7 @@ configured origins is refused.
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import copy
 import json
@@ -50,7 +51,7 @@ from mvd import __version__
 from mvd.core.approvals import ApprovalRequired, RequestContext, request_digest, serving
 from mvd.core.identity import Kind, Principal
 from mvd.core.proposals import ProposalFiled
-from mvd.core.tools import Tool, ToolError
+from mvd.core.tools import Picture, Tool, ToolError
 
 if TYPE_CHECKING:
     from mvd.core.context import Core
@@ -87,7 +88,10 @@ def log_config() -> dict[str, Any]:
     return config
 
 
+# What the arguments of a call may take; only a tool marked ``large`` (a file) gets more. The
+# caller is signed in before any of the body is read.
 BODY_LIMIT = 64 * 1024
+LARGE_LIMIT = 3 * 1024 * 1024 // 2
 APPROVAL_ID = re.compile(r"ap_[0-9a-f]{24}")
 PROPOSAL_ID = re.compile(r"pr_[0-9a-f]{24}")
 INSTRUCTION_MAX = 200
@@ -155,7 +159,11 @@ def visible(core: Core, who: Principal, tools: Mapping[str, Tool]) -> list[Tool]
     """The tools ``who`` is shown: those about itself, and those whose action it may do
     on some object."""
     allowed = set(core.permissions.allowed_actions(who))
-    return [t for t in tools.values() if t.action is None or t.action in allowed]
+    return [
+        t
+        for t in tools.values()
+        if (t.action is None or t.action in allowed) and (t.shown is None or t.shown(who))
+    ]
 
 
 def call_context(name: str, arguments: Mapping[str, Any]) -> tuple[RequestContext, dict[str, Any]]:
@@ -182,6 +190,11 @@ def call_context(name: str, arguments: Mapping[str, Any]) -> tuple[RequestContex
 
 
 def _result(value: Any) -> types.CallToolResult:
+    if isinstance(value, Picture):
+        shown = _result(dict(value.about))
+        data = base64.b64encode(value.data).decode()
+        shown.content.append(types.ImageContent(data=data, mime_type=value.mime_type))
+        return shown
     text = json.dumps(value, ensure_ascii=False, default=str)
     structured = value if isinstance(value, dict) else {"result": value}
     return types.CallToolResult(
@@ -240,8 +253,13 @@ def run_tool(core: Core, who: Principal, tool: Tool, arguments: Mapping[str, Any
             return acting
         who = acting
     context, plain = call_context(tool.name, arguments)
+    # A large call gets no context, like a large request on the API: an approval or a
+    # proposal never keeps its body.
+    carried = context if len(context.body or b"") <= BODY_LIMIT else None
+    if carried is None and not tool.large:
+        return _error(f"this call is too large: at most {BODY_LIMIT // 1024} kB")
     try:
-        with serving(context):
+        with serving(carried):
             return _result(tool.handler(who, plain))
     except Forbidden as exc:
         return _error(f"not allowed: {exc.action}")
@@ -300,7 +318,7 @@ class McpServer:
             on_call_tool=self._call_tool,
         )
         self._manager = StreamableHTTPSessionManager(
-            server, stateless=True, json_response=True, max_request_body_size=BODY_LIMIT
+            server, stateless=True, json_response=True, max_request_body_size=LARGE_LIMIT
         )
         self._asgi = StreamableHTTPASGIApp(self._manager)
 

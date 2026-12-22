@@ -104,12 +104,19 @@ class Rounds:
         self._results: list[dict[str, Any]] = []
         self._late: deque[tuple[float, dict[str, Any], dict[str, Any]]] = deque(maxlen=MAX_LATE)
         self._kept_at: dict[str, float] = {}
+        self._settings: dict[str, Any] = {}
 
     def run(self, wanted: object) -> list[dict[str, Any]]:
         """Measure the checks that are due; the results in the shape MVD takes. A check stays
         due until :meth:`delivered` says MVD has the result."""
         checks = [c for c in wanted if _usable(c)] if isinstance(wanted, list) else []
         self._wanted = checks[:MAX_CHECKS]
+        # Other settings: the last result is not about this check any more, so measure again.
+        settings = {c["id"]: c.get("settings") for c in self._wanted}
+        for cid, now in settings.items():
+            if self._settings.get(cid, now) != now:
+                self._done.pop(cid, None)
+        self._settings = settings
         return self._round(self._done.get)
 
     def again(self) -> list[dict[str, Any]]:

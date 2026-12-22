@@ -1,6 +1,6 @@
 # ADR 0020: Files with a message or a task, and a drop box
 
-- Status: proposed, 22-12-2026. Building starts after the hub cutover (issue #52)
+- Status: accepted for building, 22-12-2026; all steps are built
 - Issue: #156, carried over from the hub
 - Builds on: [ADR 0003](0003-roles-and-entities.md) (rights),
   [ADR 0013](0013-entrances-hub-and-wiki.md) (conversations, public entrances),
@@ -87,25 +87,27 @@ every night.
 17. A **drop box** has a name, a line on what it is for, and receivers (a person, a role or a
     group). Two actions with the scope `dropbox:<name>`: `files.drop.send` and
     `files.drop.read`; a third, `files.drop.manage`, makes and changes boxes.
+    Reading counts as a change, so that a look-only role does not have it. The receivers of a
+    box are who is told; that gives no right, and each must be able to read.
 18. **One way.** A sender sees a receipt of their own deliveries (when, size, whether it was
     fetched), not the contents again, and not that others left anything. The receivers see all.
     There is no list, count or error that tells a sender about somebody else's delivery.
 19. A delivery is told to the receivers like a task is (wake or push, without the name or text),
-    every download is recorded in the audit, and a delivery is removed 30 days after it was
-    first fetched. One that nobody fetched stays, with a Concierge case after 14 days.
+    every download is recorded in the audit, and a delivery is removed 30 days after all its
+    files were fetched. One that nobody fetched stays, with a Concierge case after 14 days.
 20. **Only people and agents with an MVD account send.** A box for outsiders needs a public
     upload address and is a decision of its own, not a setting. For a password or key the box
     points to the vault.
 
 ### G. API and tools
 
-21. `POST /api/files` streams the raw body (name and size in headers, no form parser), then
-    `GET /api/files/{id}` and `DELETE /api/files/{id}`. Messages and tasks take a list `files`.
+21. `POST /api/core/files` streams the raw body (name in a header, no form parser), then
+    `GET` and `DELETE /api/core/files/{id}`. Messages and tasks take a list `files`.
 22. MCP: `file_add` (contents in base64, up to 1 MB), `file_read` (text up to 100 kB in parts, a
     picture as a picture, otherwise name, size and the address to fetch it with the agent's own
     token), `file_remove`, `dropbox_send` and `dropbox_list`. The same checks as the API.
-23. Files are not on a public entrance beyond what MCP gives, and not on the hub's `/v0` listener:
-    the hub never had them.
+23. Files are not on a public entrance beyond what MCP gives, and the hub's `/v0` listener
+    names them only: the hub never had them.
 
 ## Alternatives
 

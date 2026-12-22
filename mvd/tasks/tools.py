@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 
 from mvd.core.identity import Principal
 from mvd.core.tools import Tool, ToolError
+from mvd.core.web_files import tool_errors
 from mvd.tasks.store import (
     LINK_KINDS,
     LIST_LIMIT,
@@ -50,7 +51,7 @@ def _choice(values: Sequence[str]) -> dict[str, Any]:
     return {"type": "string", "enum": list(values)}
 
 
-def tools(service: Service, actions: Mapping[str, str]) -> list[Tool]:
+def tools(service: Service, actions: Mapping[str, str], files: Mapping[str, Any]) -> list[Tool]:
     """``actions`` maps the short verb of a tool to its registered action."""
 
     def handler(run: Callable[[Principal, Mapping[str, Any]], Any], known: Sequence[str]) -> Any:
@@ -59,7 +60,8 @@ def tools(service: Service, actions: Mapping[str, str]) -> list[Tool]:
             if unknown := sorted(set(args) - set(known)):
                 raise ToolError(f"unknown: {', '.join(unknown)}; fields are {', '.join(known)}")
             try:
-                return run(who, args)
+                with tool_errors():
+                    return run(who, args)
             except TaskError as exc:
                 raise ToolError(str(exc)) from None
 
@@ -184,7 +186,7 @@ def tools(service: Service, actions: Mapping[str, str]) -> list[Tool]:
             " to read the board. Links point at things, they do not copy them.",
             create,
             "create",
-            _schema({"title": text, **content}, ("title",)),
+            _schema({"title": text, **content, "files": files}, ("title",)),
         ),
         tool(
             "task_update",
@@ -236,6 +238,13 @@ def tools(service: Service, actions: Mapping[str, str]) -> list[Tool]:
             lambda who, args: {"comment": service.comment(who, args.get("id"), args.get("text"))},
             "comment",
             _schema({"id": task_id, "text": text}, ("id", "text")),
+        ),
+        tool(
+            "task_add_files",
+            "Add files to a task: ids from file_add.",
+            lambda who, args: {"files": service.add_files(who, args.get("id"), args.get("files"))},
+            "update",
+            _schema({"id": task_id, "files": files}, ("id", "files")),
         ),
         tool(
             "task_undo",

@@ -10,7 +10,8 @@ other way in is closed here, whatever the proxy in front passes on:
 - one-time sign-in links (``mvd link`` and recovery by mail; recovery stays private),
 - MCP with the secret in the URL,
 - a bearer token on ``/api/*`` and its description ``/openapi.json`` (a leaked agent token
-  reaches MCP only).
+  reaches MCP only),
+- adding and fetching files.
 
 Private entrances are not limited by this. What makes a request public is the listener
 it came in on (``mvd serve --public-listen``): a public listener applies these rules to every
@@ -43,6 +44,8 @@ CLOSED: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/api/core/session/recover"),  # a recovery link by mail
     }
 )
+# Files stay on the private entrances; what MCP gives an agent is all there is (ADR 0020 G).
+FILES = ("/api/core/files", "/api/files")
 MCP_BY_URL = "/mcp/u/"  # the secret-in-the-URL MCP address
 API_DESCRIPTION = "/openapi.json"  # what the API offers; follows the rules of ``/api/*``
 
@@ -52,6 +55,8 @@ def refused(method: str, path: str, headers: Mapping[str, str]) -> bool:
     if (method.upper(), path.rstrip("/") or "/") in CLOSED:
         return True
     if path.startswith(MCP_BY_URL) or path.rstrip("/") == MCP_BY_URL.rstrip("/"):
+        return True
+    if any(path == p or path.startswith(p + "/") for p in FILES):
         return True
     api = path in ("/api", API_DESCRIPTION) or path.startswith("/api/")
     return api and "authorization" in {key.lower() for key in headers}

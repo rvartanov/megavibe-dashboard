@@ -26,6 +26,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from mvd.core.actions import Action, Risk
 from mvd.core.context import Core
 from mvd.core.domain import Domain, Health, NavItem, Status
+from mvd.core.files import FileHost, check_ids, in_audit
 from mvd.core.i18n import LANGUAGES, translate
 from mvd.core.identity import Principal
 from mvd.core.permissions import Holder, Mode, RoleTemplate, strictest
@@ -33,6 +34,7 @@ from mvd.core.search import Source
 from mvd.core.tools import Tool
 from mvd.core.web import CallerDep
 from mvd.core.web import perform as web_perform
+from mvd.core.web_files import attaching, files_schema
 from mvd.tasks.port import Port, changed
 from mvd.tasks.search import tasks_source
 from mvd.tasks.store import (
@@ -95,6 +97,7 @@ ROLES = (
 )
 
 Perform = Callable[..., Any]
+FILE_KIND = "task"
 _KEEP = object()
 FROM_CONVERSATION = "tasks.from_conversation"
 UPDATABLE = ("title", "text", "owner", "due", "priority", "labels", "links", "board")
@@ -393,6 +396,7 @@ class Service:
             "task": self.show(who, task),
             # What the links point at, as far as the caller may see it (decision 4).
             "links": [show(who, link["kind"], link["ref"]) for link in task.links],
+            "files": self.files(who, task),
             "may": self.may(who, task.board),
             "comments": self.comments(who, task),
             "versions": self.versions(who, task),
@@ -429,12 +433,14 @@ class Service:
             "labels": check_labels(given.get("labels") or []),
             "links": check_links(given.get("links") or []),
         }
+        files = check_ids(given.get("files") or ())
 
         def run() -> Task:
             self.store.board(board)
             kind, ref = self._owner(who, given.get("owner"))
             self._check_owner(kind, ref, board)
             made = self.store.add(who, board, {**fields, "owner_kind": kind, "owner": ref})
+            self._core.files.attach(who, files, FILE_KIND, made.id)
             changed(self._core, who, None, made)
             return made
 
@@ -443,9 +449,37 @@ class Service:
             [(CREATE, board_scope(board))],
             run,
             f"len={len(fields['title'])}+{len(fields['text'])}",
-            lambda t: f"task={t.id}",
+            lambda t: f"task={t.id}{in_audit(files)}",
         )
         return self.show(who, task)
+
+    # -- files (ADR 0020) -----------------------------------------------------
+
+    def files(self, who: Principal, task: Task) -> list[dict[str, Any]]:
+        """The files of a task that the caller may read."""
+        return self._core.files.of(who, FILE_KIND, [task.id]).get(task.id, [])
+
+    def add_files(self, who: Principal, task_id: object, ids: object) -> list[dict[str, Any]]:
+        """Attach files to a task: part of changing it. It makes no new version, as a file
+        never changes and its removal leaves a line of its own."""
+        task = self._visible(who, task_id)
+        files = check_ids(ids)
+        if not files:
+            raise TaskError("name at least one file")
+        self._do(
+            who,
+            [(UPDATE, task.scope)],
+            lambda: self._core.files.attach(who, files, FILE_KIND, task.id),
+            f"task={task.id}{in_audit(files)}",
+        )
+        return self.files(who, task)
+
+    def file_scope(self, _: Principal, ref: str) -> str | None:
+        """The scope of the board a task is on now."""
+        try:
+            return self.store.get(parse_id(ref)).scope
+        except TaskError:
+            return None
 
     def update(
         self, who: Principal, task_id: object, version: object, given: Mapping[str, Any]
@@ -665,6 +699,11 @@ class Create(Strict):
     priority: str = Field(default="normal", max_length=10)
     labels: list[str] = Field(default_factory=list, max_length=MAX_LABELS)
     links: list[LinkBody] = Field(default_factory=list, max_length=MAX_LINKS)
+    files: list[str] = Field(default_factory=list, max_length=50)
+
+
+class AddFiles(Strict):
+    files: list[str] = Field(min_length=1, max_length=50)
 
 
 class Update(Strict):
@@ -781,7 +820,7 @@ def router(core: Core) -> APIRouter:
 
     @api.post("/tasks", status_code=201)
     def create(body: Create, who: CallerDep) -> dict[str, Any]:
-        with _errors():
+        with _errors(), attaching():
             return {"task": service.create(who, **body.model_dump())}
 
     @api.get("/tasks/{task_id}")
@@ -828,6 +867,11 @@ def router(core: Core) -> APIRouter:
         with _errors():
             return {"comment": service.comment(who, task_id, body.text)}
 
+    @api.post("/tasks/{task_id}/files")
+    def add_files(task_id: str, body: AddFiles, who: CallerDep) -> dict[str, Any]:
+        with _errors(), attaching():
+            return {"files": service.add_files(who, task_id, body.files)}
+
     return api
 
 
@@ -842,6 +886,7 @@ def tools(core: Core) -> list[Tool]:
             "close": CLOSE,
             "comment": COMMENT,
         },
+        files_schema(core),
     )
 
 
@@ -853,6 +898,12 @@ def health(core: Core) -> Health:
 
 def sources(core: Core) -> list[Source]:
     return [tasks_source(core, READ)]
+
+
+def file_hosts(core: Core) -> list[FileHost]:
+    """Files go with a task: its board decides who reads, adds and removes them."""
+    scope = Service(core, core.perform).file_scope
+    return [FileHost(FILE_KIND, (CREATE, UPDATE), READ, UPDATE, BOARD_MANAGE, scope)]
 
 
 DOMAIN = Domain(
@@ -867,6 +918,7 @@ DOMAIN = Domain(
     health=health,
     tools=tools,
     search=sources,
+    file_hosts=file_hosts,
     task_port=Port,
     order=25,
 )

@@ -3,6 +3,7 @@
 // build step. Every text goes through ctx.t, every interpolation through esc().
 import { esc } from "/static/ds/js/nav.js";
 import { formatDateTime } from "/static/ds/js/i18n.js";
+import { needsSignIn } from "/static/oauth.js";
 
 export const API = "/api/core";
 // The same rule as mvd.core.identity.NAME, so the browser says it before the server refuses.
@@ -29,13 +30,11 @@ export const send = (ctx, url, method, body) =>
   ctx.json(url, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
 
 export function errorText(ctx, error) {
+  if (needsSignIn(error)) return ctx.t("error.strong_sign_in");
   const code = error?.detail?.code;
   const known = code ? ctx.t(`access.error.${code}`) : "";
   if (known && known !== `access.error.${code}`) return known;
-  if (error?.status === 403) {
-    // The server's own words for "this session is too old or not from this browser".
-    return ctx.t(/sign in again/.test(String(error.detail)) ? "access.error.sign_in_again" : "access.error.forbidden");
-  }
+  if (error?.status === 403) return ctx.t("access.error.forbidden");
   if (error?.status === 400 && typeof error.detail === "string") return ctx.t("access.error.refused", { reason: error.detail });
   return ctx.t("access.error.generic");
 }

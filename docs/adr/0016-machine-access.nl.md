@@ -112,22 +112,24 @@ doelwit van de estate. Daarom zegt deze ADR eerlijk wat er nog geldt als een ond
    een sessie: machine, recht, reden en duur. Dat verzoek is de rechtencontrole met de modus van de
    toekenning, dus bij `approve` keurt een persoon één keer goed, niet per commando, en ziet precies
    deze vier dingen. Een sessie duurt hooguit 60 minuten, of korter als het beleid dat zegt. Ze hoort
-   bij één entiteit in één toewijzing, en een machine heeft hooguit één rootsessie tegelijk. De
-   uitvoerder krijgt de eindtijd met de getekende opening en beëindigt de sessie op zijn eigen klok,
-   ook als MVD onbereikbaar is.
+   bij één entiteit in één toewijzing, en een machine heeft hooguit één rootsessie tegelijk. Er is
+   geen aparte opening: elk getekend commando draagt zijn sessie bij zich, met begin en eind. De
+   uitvoerder toetst de duur aan zijn beleid en beëindigt het commando aan het eind van de sessie,
+   op zijn eigen klok, ook als MVD onbereikbaar is. (Gewijzigd bij het bouwen, 22-12-2026: zo houdt
+   de machine geen sessiestand bij die van MVD kan afwijken.)
 8. **Elke rol heeft een eigen account** op de machine, gemaakt door de uitvoerder onder de naam uit
    het beleid: geen wachtwoord, geen inlogshell, geen SSH, geen eigen timers of cron. De uitvoerder
    weigert een naam die al bestaat en die hij niet zelf maakte. Elk commando draait in een eigen
-   tijdelijke systemd-unit in de slice van zijn sessie, met een limiet op tijd en geheugen, en wat aan
-   het eind nog in de slice zit wordt gestopt. Verliest de rol haar rechten, dan gaat het account op
-   slot en blijft het bestaan, zodat het nummer niet opnieuw wordt gebruikt.
+   tijdelijke systemd-unit, met een limiet op tijd en geheugen, en wat bij het einde van het
+   commando nog in de unit zit wordt gestopt. Het account zit vanaf het begin op slot en wordt nooit
+   verwijderd, zodat het nummer niet opnieuw wordt gebruikt.
 
 ### C. Gebruik, einde en vastlegging
 
 9. **De MCP-tools:** `machine_list`, `machine_actions`, `machine_action_run`,
    `machine_session_open`, `machine_run`, `machine_output` en `machine_stop`. `machine_run` wacht
    hooguit 50 seconden op het resultaat en geeft anders een nummer om later op te vragen. Er is geen
-   interactieve terminal: een commando krijgt zijn invoer vooraf. MVD krijgt ook geen terminalpagina
+   interactieve terminal: een commando krijgt zijn invoer vooraf, in zijn eigen tekst (een heredoc). MVD krijgt ook geen terminalpagina
    (ADR 0008); een persoon gebruikt de eigen SSH-toegang, waar deze ADR van afblijft.
 10. **Controle op het laatste moment.** De agent eist een opdracht op vlak voor de uitvoering. In die
     ene transactie controleert MVD opnieuw of entiteit, toewijzing, toekenning en sessie nog gelden,
@@ -148,7 +150,7 @@ doelwit van de estate. Daarom zegt deze ADR eerlijk wat er nog geldt als een ond
     - De **auditketen** krijgt per sessie en per opdracht: rol, entiteit, machine, recht, sessie,
       tijd, een controlesom van het commando en de uitkomst. Geen tekst van commando's, want de keten
       is nooit op te schonen.
-    - Het **sessielog** in MVD bewaart de reden, wie goedkeurde, en per commando de tekst, begin,
+    - Het **sessielog** in MVD bewaart de reden (wie goedkeurde staat in de keten), en per commando de tekst, begin,
       eind, exitcode, en de grootte en controlesom van de uitvoer, een jaar lang. Waarden die op
       geheimen lijken worden afgedekt. Lezen is een eigen recht, `system.session.read`.
     - De **uitvoer** blijft 30 dagen op de machine, in een map die alleen root kan lezen. MVD geeft

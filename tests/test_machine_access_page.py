@@ -100,3 +100,34 @@ def test_what_a_machine_tells_is_shown_as_text(tmp_path: Path) -> None:
     assert "<strong>director</strong>" in html
     assert "&lt;img" in html
     assert "<img" not in html
+
+
+@pytest.mark.skipif(NODE is None, reason="needs node")
+def test_a_session_and_its_command_are_shown_as_text(tmp_path: Path) -> None:
+    session = {
+        "id": "ms_1", "right": "root", "role": "director", "reason": "<b>why</b>", "open": True,
+        "opened_at": "2026-12-22T10:00:00Z", "ends_at": "2026-12-22T10:30:00Z", "closed_at": None,
+    }  # fmt: skip
+    order = {
+        "id": "or_1", "session": "ms_1", "right": "system.machine.root", "role": "director",
+        "status": "done", "exit_code": 0, "reason": "<b>why</b>", "action": "-",
+        "parameters": {"command": "echo <img src=x>"}, "created_at": "2026-12-22T10:01:00Z",
+    }  # fmt: skip
+    script = f"""
+      let shown = "";
+      const part = () => ({{ children: [], remove() {{}}, addEventListener() {{}},
+        insertAdjacentHTML(_, html) {{ shown += html; }}, querySelector: () => part(),
+        set innerHTML(html) {{ shown += html; }} }});
+      const box = part();
+      const ctx = {{ t: (key) => key, icons: new Map(),
+        json: async (url) => (url.endsWith("/access") ? {{ access: null }}
+          : url.includes("/sessions") ? [{json.dumps(session)}]
+          : url.includes("/orders") ? [{json.dumps(order)}] : {{ stopped: null }}) }};
+      await page.renderMachineAccess(ctx, box, "server-a", () => true);
+      console.log(JSON.stringify(shown));"""
+    html = run(tmp_path, script)
+    assert "system.session.as.root" in html
+    assert "system.session.open" in html
+    assert "echo &lt;img" in html
+    assert "<b>" not in html
+    assert "<img" not in html

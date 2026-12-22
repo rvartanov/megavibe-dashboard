@@ -214,6 +214,48 @@ SCHEMA = Schema(
                 ) STRICT""",
             ),
         ),
+        Migration(
+            9,
+            "sessions on machines",
+            (
+                """CREATE TABLE system_machine_session (
+                    id          TEXT PRIMARY KEY,
+                    machine     TEXT NOT NULL,
+                    principal   TEXT NOT NULL,
+                    assignment  TEXT NOT NULL,
+                    token       TEXT,
+                    roles       TEXT NOT NULL,
+                    restriction TEXT,
+                    actor       TEXT NOT NULL,
+                    role        TEXT NOT NULL,
+                    right       TEXT NOT NULL,
+                    mode        TEXT NOT NULL,
+                    reason      TEXT NOT NULL,
+                    opened_at   TEXT NOT NULL,
+                    ends_at     TEXT NOT NULL,
+                    closed_at   TEXT,
+                    close_code  TEXT,
+                    grant_id    TEXT NOT NULL
+                ) STRICT""",
+                "CREATE INDEX system_machine_session_when"
+                " ON system_machine_session (machine, opened_at)",
+                "ALTER TABLE system_order ADD COLUMN session TEXT",
+                "CREATE INDEX system_order_session ON system_order (session)",
+            ),
+        ),
+        Migration(
+            10,
+            "the names in the routes a machine last applied (issue 49)",
+            (
+                "ALTER TABLE system_machine ADD COLUMN applied_names TEXT",
+                """UPDATE system_machine SET applied_names = (
+                    SELECT json_group_array(DISTINCT json_extract(item.value, '$.domain'))
+                    FROM system_machine_route AS kept, json_each(kept.body) AS item
+                    WHERE kept.machine = system_machine.name
+                    AND kept.revision = system_machine.applied_revision
+                )""",
+            ),
+        ),
     ),
 )
 

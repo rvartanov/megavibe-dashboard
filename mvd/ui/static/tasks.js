@@ -3,6 +3,7 @@
 // Dragging a card works on a wide screen; the buttons on the task do the same everywhere.
 // Task text is someone else's data: every interpolation goes through esc(), every text
 // through ctx.t. Plain ES module, no build step.
+import { bindFiles, fileErrorText, fileList, filePicker, loadLimits, uploadFile } from "/static/files.js";
 import { esc } from "/static/ds/js/nav.js";
 import { actorName } from "/static/actor.js";
 import { formatDateTime, formatDay } from "/static/ds/js/i18n.js";
@@ -40,6 +41,8 @@ function parseRoute() {
 const still = (shown) => location.hash === shown;
 
 function errorText(ctx, error) {
+  const aboutFile = fileErrorText(ctx, error);
+  if (aboutFile) return aboutFile;
   const key = { 202: "waits", 400: "refused", 403: "forbidden", 404: "not_found", 409: "changed", 422: "refused" }[error?.status];
   return ctx.t(`tasks.error.${key || "generic"}`);
 }
@@ -182,7 +185,7 @@ async function change(ctx, el, work, done) {
     await again(el, done);
   } catch (error) {
     if (error.signin) return ctx.signin();
-    if (error.status !== 409) return still(shown) ? say(ctx, errorText(ctx, error)) : undefined;
+    if (error.status !== 409 || fileErrorText(ctx, error)) return still(shown) ? say(ctx, errorText(ctx, error)) : undefined;
     await again(null, errorText(ctx, error)).catch(() => say(ctx, errorText(ctx, error)));
   }
 }
@@ -500,15 +503,16 @@ async function showTask(ctx, boards, id) {
   const { main, t } = ctx;
   const shown = location.hash;
   let read;
+  let limits;
   try {
-    read = await ctx.json(`${API}${taskPath(id)}`);
+    [read, limits] = await Promise.all([ctx.json(`${API}${taskPath(id)}`), loadLimits(ctx)]);
   } catch (error) {
     if (error.status !== 404) throw error;
     if (still(shown)) main.innerHTML = `<p><a href="${PAGE}">${esc(t("tasks.back"))}</a></p><h1>${esc(id)}</h1><p>${esc(t("tasks.error.not_found"))}</p>`;
     return;
   }
   if (!still(shown)) return;
-  const { links, comments, versions } = read;
+  const { links, comments, versions, files } = read;
   const task = named(ctx, read.task);
   const may = new Set(read.may);
   const board = boards.find((b) => b.name === task.board);
@@ -529,12 +533,35 @@ async function showTask(ctx, boards, id) {
       ${links.length ? `<ul class="mvd-routes">${links.map((l, at) => linkRow(ctx, l, at, update)).join("")}</ul>` : ""}
       ${update ? `<form class="mvd-route-form" data-form="link">${field(t("tasks.link.add"), `<input class="ds-input" name="url" type="url" maxlength="500" placeholder="https://" required>`)}
       <div class="mvd-form-actions"><button class="ds-btn" type="submit">${esc(t("tasks.link.add_now"))}</button></div></form>` : ""}</section>` : ""}
+    ${files.length || (update && limits) ? `<section class="mvd-mon-section" aria-labelledby="task-files"><h2 id="task-files">${esc(t("files.title"))}</h2>
+      ${fileList(ctx, files)}${update ? filePicker(ctx, limits, "files.add_hint_task") : ""}</section>` : ""}
     <section class="mvd-mon-section" aria-labelledby="task-comments"><h2 id="task-comments">${esc(t("tasks.comments"))}</h2>
       ${comments.length ? `<ol class="mvd-concierge__log mvd-thread">${comments.map((c) => commentRow(ctx, c)).join("")}</ol>` : `<p class="ds-muted">${esc(t("tasks.no_comments"))}</p>`}
       ${may.has("comment") ? `<form class="mvd-route-form" data-form="comment">${field(t("tasks.comment.add"), `<textarea class="ds-textarea" name="text" rows="3" maxlength="4000" required></textarea>`)}
       <div class="mvd-form-actions"><button class="ds-btn" type="submit">${esc(t("tasks.comment.send"))}</button></div></form>` : ""}</section>
     <details class="mvd-mon-more"><summary>${esc(t("tasks.history"))}</summary><ul class="mvd-routes">${versions.map((v) => versionRow(ctx, v, task, update || may.has("move") || may.has("close"))).join("")}</ul></details>`;
   bindTask(ctx, task);
+  bindFiles(ctx, main, (text) => say(ctx, text));
+  bindTaskFiles(ctx, task, limits);
+}
+
+// On a task there is no message to send along: what is picked is added at once.
+function bindTaskFiles(ctx, task, limits) {
+  const input = ctx.main.querySelector("[data-picker] input");
+  input?.addEventListener("change", () => {
+    const picked = [...input.files];
+    if (!picked.length) return;
+    input.disabled = true;
+    change(ctx, input, async () => {
+      say(ctx, ctx.t("files.uploading"));
+      const ids = [];
+      for (const file of picked) ids.push((await uploadFile(ctx, file, limits)).id);
+      await post(ctx, `${taskPath(task.id)}/files`, { files: ids });
+    }, ctx.t("files.added")).finally(() => {
+      input.disabled = false;
+      input.value = "";
+    });
+  });
 }
 
 function bindTask(ctx, task) {

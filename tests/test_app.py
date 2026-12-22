@@ -286,6 +286,7 @@ def test_reception_lists_the_estate_domains(core: Core, client: TestClient) -> N
     # A domain that is not built yet (no health of its own) has no row (ADR 0011).
     assert {r["domain"] for r in rows} == {
         "docs",
+        "files",
         "monitoring",
         "security",
         "system",

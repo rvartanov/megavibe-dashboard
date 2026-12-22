@@ -31,6 +31,7 @@ from mvd.core.domain import Health
 from mvd.core.domain import Status as Health_
 from mvd.core.identity import Kind as PrincipalKind
 from mvd.core.identity import Principal
+from mvd.core.machine_checks import with_agent
 from mvd.core.paths import ensure_private_file
 from mvd.core.settings import (
     ADDRESS,
@@ -45,7 +46,16 @@ from mvd.monitoring import engine, notify, runner
 from mvd.monitoring.catalog import AlreadyInDatabase, Catalog, ImportReport, OtherList
 from mvd.monitoring.editor import EditError, Editor, Merge
 from mvd.monitoring.model import Observation, ObservationError, Status, worst
-from mvd.monitoring.monitors import PULL, PUSH, PullType, known_types, repository, usage, validate
+from mvd.monitoring.monitors import (
+    AGENT_EDITABLE,
+    PULL,
+    PUSH,
+    PullType,
+    known_types,
+    repository,
+    usage,
+    validate,
+)
 from mvd.monitoring.monitors.common import setting_int
 from mvd.monitoring.registry import (
     ADDRESSES,
@@ -299,7 +309,11 @@ class Service:
 
     def editor(self) -> Editor:
         has_file = self.registry_path() is not None
-        return Editor(self.catalog, self.ledger, self.settings.pull, has_file)
+        return Editor(self.catalog, self.ledger, self.settings.pull, has_file, self.machines)
+
+    def machines(self) -> list[str]:
+        """The machines with an agent of this MVD, which can measure a check."""
+        return with_agent(self.core.identities.all())
 
     def pause(self, check_id: str, until: datetime | None) -> Check:
         return self.editor().pause(check_id, until, self.now())
@@ -338,6 +352,7 @@ class Service:
             "id": check.id,
             "system": check.system,
             "type": check.type,
+            "via": check.via,
             "interval_seconds": check.interval_seconds,
             "severity": check.severity,
             "settings": settings,
@@ -356,12 +371,20 @@ class Service:
             {"type": name, "fields": [f.to_json() for f in kind.fields]}
             for name, kind in PUSH.items()
         ]
+        # What an agent measures can only be added when there is one.
+        machines = self.machines() if whole else []
+        measured = [
+            {"type": name, "fields": [f.to_json() for f in kind.fields], "agent": True}
+            for name, kind in AGENT_EDITABLE.items()
+            if machines or any(c.type == name for c in registry.checks.values())
+        ]
         return {
             **self.registry_state(),
             "can_manage": whole,
             "systems": [system_json(s) for s in registry.systems.values()],
             "checks": [self.check_json(c, whole=whole) for c in registry.checks.values()],
-            "types": [*types, *pushed],
+            "types": [*types, *pushed, *measured],
+            "machines": machines,
         }
 
     def policy(self) -> Policy:

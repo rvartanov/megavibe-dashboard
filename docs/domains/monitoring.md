@@ -80,15 +80,21 @@ whole list, with the rules of the file format and of the type.
   good, then point the registry setting at an empty file, let the scheduled run pass once, and import
   that. A timer that never ran yet cannot be noticed: import before adding the first thing.
 - A check that is changed, paused or removed while it is being measured: that measurement is dropped.
+- What a machine's agent measures can be added once a machine has an enrolled agent. `via` names
+  that machine and stays what it is; the check cannot be tried first, the agent measures it at its
+  next report, and again when its settings change. The names of units, timers, disks and backup
+  markers are only names: the agent reads them with its own few rights.
 - **Only on the server.** Some settings are the server operator's (now `rdap_base`), and so is
-  a type without fields for the editor. They are shown, kept when the rest changes, and set with
+  a type without fields for the editor (`snmp`: which device, and which sign-in from the vault).
+  They are shown, kept when the rest changes, and set with
   `mvd monitoring merge FILE --data DIR` (a dry run unless `--apply`): the systems and checks
   of a small file in the same format are added, or replace those with the same id (how often and
   how urgent stay unless the file says so). It never removes anything. It also says when a new
   check measures the same as one that is there under another id.
 
 A new monitor type lists its settings as `FIELDS` (`mvd/monitoring/monitors/common.py`); the
-editor and the server's checks follow from that.
+editor and the server's checks follow from that. For the agent types they are in
+`mvd/monitoring/monitors/agent_fields.py`.
 
 **Going back.** An older MVD refuses the newer database. Take a snapshot before the upgrade and
 run `mvd monitoring export` before going back; the older version uses that file again.

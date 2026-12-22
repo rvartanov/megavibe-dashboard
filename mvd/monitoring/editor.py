@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any
@@ -23,7 +23,14 @@ from urllib.parse import urlsplit
 
 from mvd.monitoring.catalog import Catalog, settings_text
 from mvd.monitoring.model import has_control
-from mvd.monitoring.monitors import PUSH, PullType, PushType, validate_check
+from mvd.monitoring.monitors import (
+    AGENT_EDITABLE,
+    PUSH,
+    AgentType,
+    PullType,
+    PushType,
+    validate_check,
+)
 from mvd.monitoring.monitors.agent import AGENT
 from mvd.monitoring.monitors.common import Field
 from mvd.monitoring.registry import (
@@ -47,6 +54,7 @@ MAX_INTERVAL = 2 * 24 * 3600
 MAX_PAUSE = timedelta(days=366)
 MAX_LIST = 50
 MAX_VALUE = 2000
+MAX_HOURS = 9000
 MAX_ID = 63
 CONFLICTS = frozenset(
     {"import_first", "file_elsewhere", "has_checks", "has_systems", "open_incident"}
@@ -111,6 +119,16 @@ def _fits(field: Field, value: object) -> bool:
         return isinstance(value, int) and not isinstance(value, bool)
     if field.kind == "number":
         return isinstance(value, int | float) and not isinstance(value, bool)
+    if field.kind == "hours":
+        return (
+            isinstance(value, dict)
+            and len(value) <= MAX_LIST
+            and all(isinstance(name, str) and _plain(name) for name in value)
+            and all(
+                isinstance(h, int | float) and not isinstance(h, bool) and 0 < h <= MAX_HOURS
+                for h in value.values()
+            )
+        )
     if field.kind == "list":
         return (
             isinstance(value, list)
@@ -134,7 +152,7 @@ def _name(text: str) -> str:
 
 
 def settings_of(
-    kind: PullType | PushType | None, given: Mapping[str, Any], old: Mapping[str, Any]
+    kind: PullType | PushType | AgentType | None, given: Mapping[str, Any], old: Mapping[str, Any]
 ) -> dict[str, Any]:
     """The settings a check gets: what was given for the fields of its type (nothing, an empty
     text or list clears one), and unchanged whatever only the server may set."""
@@ -153,7 +171,7 @@ def settings_of(
             raise EditError("unknown_setting", f"this kind of check has no setting {name!r}", name)
         if field.server_only:
             raise EditError("server_only", f"{name} can only be set on the server", name)
-        if value is None or value in ("", []):
+        if value is None or value in ("", [], {}):
             continue
         if not _fits(field, value):
             raise EditError("wrong_kind", f"{name} is not a {field.kind} that fits", name)
@@ -194,12 +212,19 @@ def _free(wanted: str, taken: Callable[[str], bool]) -> str:
 
 class Editor:
     def __init__(
-        self, catalog: Catalog, ledger: Ledger, pull: Mapping[str, PullType], has_file: bool
+        self,
+        catalog: Catalog,
+        ledger: Ledger,
+        pull: Mapping[str, PullType],
+        has_file: bool,
+        machines: Callable[[], Collection[str]] = lambda: (),
     ) -> None:
+        """``machines`` names the machines with an agent, which can measure a check."""
         self.catalog = catalog
         self.ledger = ledger
         self.pull = pull
         self.has_file = has_file
+        self.machines = machines
 
     # -- reading ------------------------------------------------------------------
 
@@ -286,10 +311,12 @@ class Editor:
 
     # -- checks -------------------------------------------------------------------
 
-    def _kind(self, type_: str) -> PullType | PushType:
+    def _kind(self, type_: str) -> PullType | PushType | AgentType:
         """The type for a new check."""
         if type_ in PUSH:
             return PUSH[type_]
+        if type_ in AGENT_EDITABLE:
+            return AGENT_EDITABLE[type_]
         kind = self.pull.get(type_)
         if type_ in AGENT:
             raise EditError("server_only", "add this kind of check on the server", "type")
@@ -304,6 +331,8 @@ class Editor:
         old = self._check(self._current(), check_id) if check_id else None
         if type_ in PUSH:
             raise EditError("not_measured", "a check that reports by itself cannot be tried")
+        if type_ in AGENT_EDITABLE:
+            raise EditError("not_measured", "the machine measures this, at its next report")
         kind = self._kind(type_)
         if old is not None and old.type != type_:
             raise EditError("invalid", "the kind of a check cannot change", "type")
@@ -317,12 +346,21 @@ class Editor:
         *,
         system: str,
         type_: str,
+        via: str | None = None,
         interval_seconds: int | None = None,
         severity: int | None = None,
         settings: Mapping[str, Any] | None = None,
     ) -> Check:
         registry = self._current()
-        found = settings_of(self._kind(type_), settings or {}, {})
+        kind = self._kind(type_)
+        if isinstance(kind, AgentType):
+            if not via:
+                raise EditError("required", "name the machine that measures this", "via")
+            if via not in self.machines():
+                raise EditError("unknown_machine", "no agent of that machine reports here", "via")
+        elif via is not None:
+            raise EditError("unknown_setting", "this kind of check has no machine", "via")
+        found = settings_of(kind, settings or {}, {})
         check = Check(
             # Not the id of a removed check: its measurements are not about this one.
             _free(f"{system}.{type_}", lambda i: i in registry.checks or self.ledger.knows(i)),
@@ -331,6 +369,7 @@ class Editor:
             DEFAULT_INTERVAL if interval_seconds is None else interval_seconds,
             DEFAULT_SEVERITY if severity is None else severity,
             found,
+            via,
         )
         return self._save(registry, check, None)
 
@@ -352,7 +391,11 @@ class Editor:
             severity=old.severity if severity is None else severity,
             settings=old.settings
             if settings is None
-            else settings_of(self.pull.get(old.type) or PUSH.get(old.type), settings, old.settings),
+            else settings_of(
+                self.pull.get(old.type) or PUSH.get(old.type) or AGENT_EDITABLE.get(old.type),
+                settings,
+                old.settings,
+            ),
         )
         self._save(registry, check, old)
         self._measure_again(check, old, at)

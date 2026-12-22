@@ -9,6 +9,7 @@ import getpass
 import hashlib
 import json
 import os
+import pwd
 import socket
 import threading
 import time
@@ -70,6 +71,10 @@ def command(number: int, *argv: str, seconds: int = 20, account: str = ME) -> Co
     return Command(number, "director", "test", argv, account, seconds)
 
 
+def entry(uid: int, home: str = "/srv/made-up") -> pwd.struct_passwd:
+    return pwd.struct_passwd(("made-up", "x", uid, uid, "", home, "/bin/sh"))
+
+
 def result(place: Work, wait: float = 10) -> dict[str, Any]:
     (found,) = place.results(wait)
     place.delivered(found["number"])
@@ -102,7 +107,7 @@ def test_nothing_in_a_command_is_expanded_and_the_unit_has_its_limits(place: Pla
     text = "$HOME ${PATH} %n; id"
     place.work.start(command(8, "/bin/echo", text))
     assert base64.b64decode(result(place.work)["output"]).decode() == text + "\n"
-    argv = place.work.argv(command(8, "/bin/echo", text, account="mvd-r-director"), 990)
+    argv = place.work.argv(command(8, "/bin/echo", text, account="mvd-r-director"), entry(990))
     assert argv[argv.index("--") + 1 :] == ["/bin/echo", text]
     for wanted in (
         "--expand-environment=no",
@@ -112,7 +117,7 @@ def test_nothing_in_a_command_is_expanded_and_the_unit_has_its_limits(place: Pla
         "--property=RuntimeMaxSec=50",
     ):
         assert wanted in argv
-    assert "--property=NoNewPrivileges=yes" not in place.work.argv(command(8, "/bin/id"), 0)
+    assert "--property=NoNewPrivileges=yes" not in place.work.argv(command(8, "/bin/id"), entry(0))
 
 
 def test_a_command_over_its_time_is_stopped(place: Place) -> None:

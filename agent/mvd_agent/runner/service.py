@@ -38,6 +38,7 @@ from typing import Any
 
 from mvd_agent.messages import text
 from mvd_agent.runner import Refused, actions, orders, policy, trusted
+from mvd_agent.runner.accounts import Accounts
 from mvd_agent.runner.gate import FOLDER, NUMBERS, Gate
 from mvd_agent.runner.work import Work
 
@@ -96,10 +97,13 @@ def _action_files(folder: Path) -> list[Path]:
 class Runner:
     """What each question does; the socket is :func:`serve`'s."""
 
-    def __init__(self, gate: Gate, work: Work, state: Path = STATE) -> None:
+    def __init__(
+        self, gate: Gate, work: Work, state: Path = STATE, accounts: Accounts | None = None
+    ) -> None:
         self._gate = gate
         self._work = work
         self._state = state
+        self._accounts = accounts or Accounts(state)
         self._one = threading.Lock()
 
     def stopped(self) -> bool:
@@ -152,6 +156,8 @@ class Runner:
                     return number  # taken: its result says why it did not run
                 raise
             try:
+                if command.own_account:
+                    self._accounts.ensure(command.account)
                 self._work.start(command)
             except Refused as refused:
                 if self._work.refuse(command.number, refused.code):

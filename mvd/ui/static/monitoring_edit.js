@@ -1,6 +1,6 @@
 // What is watched, and changing it (plan step 17, docs/design/monitoring.md 3.5): the Checks
 // tab, and behind it one page per change: something new (#/monitoring/new, which a link may
-// fill in: ?type=tls&host=example.test&system=<id>), a check (#/monitoring/check/<id>) and a
+// fill in: ?type=tls&host=example.test&system=<id>, or ?via=<machine>), a check (#/monitoring/check/<id>) and a
 // thing (#/monitoring/edit/<id>). Without the right to change it, the list is read only.
 // The form of a check follows from the fields the server gives for its type. Plain ES module.
 import { esc } from "/static/ds/js/nav.js";
@@ -12,11 +12,13 @@ const API = "/api/monitoring";
 const CHECKS = `${PAGE}?tab=checks`;
 // The kinds of check in the order a person thinks of them; others follow as the server has them.
 const TYPES = ["http", "tls", "domain", "dns", "push", "tcp", "site", "github", "usage", "usage_push"];
+// The same for what the agent of a machine measures.
+const AGENT_TYPES = ["disk", "units", "timers", "backup", "security_updates", "reboot", "disk_health", "memory", "load", "temperature", "firewall", "ssh", "fail2ban"];
 const KINDS = ["service", "external", "machine", "network", "domain"];
 const EVERY = [60, 300, 3600, 86400];
 // Asking GitHub or an AI service more often than this is refused.
 const EVERY_LEAST = { github: 300, usage: 300 };
-const EVERY_DEFAULT = { http: 60, tcp: 60, dns: 3600, tls: 86400, domain: 86400, push: 86400, site: 86400, usage_push: 86400 };
+const EVERY_DEFAULT = { http: 60, tcp: 60, dns: 3600, tls: 86400, domain: 86400, push: 86400, site: 86400, usage_push: 86400, units: 300, load: 300, memory: 300, temperature: 300 };
 // What the thing is when a new one is added together with its first check.
 const KIND_DEFAULT = { domain: "domain", tcp: "machine" };
 const HOUR = 3600000;
@@ -177,6 +179,10 @@ function fieldInput(ctx, field, value) {
     const lines = Array.isArray(now) ? now.join("\n") : "";
     return labelled(ctx, label, `<textarea class="ds-input ds-textarea" name="${esc(name)}" rows="3" autocapitalize="none" spellcheck="false">${esc(lines)}</textarea>`, hint || ctx.t("monitoring.hint.list"));
   }
+  if (field.kind === "hours") {
+    const lines = Object.entries(now || {}).map(([key, hours]) => `${key} ${hours}`).join("\n");
+    return labelled(ctx, label, `<textarea class="ds-input ds-textarea" name="${esc(name)}" rows="3" autocapitalize="none" spellcheck="false">${esc(lines)}</textarea>`, hint);
+  }
   if (field.choices?.length) {
     return labelled(ctx, label, `<select class="ds-select" name="${esc(name)}">${field.choices.map((x) => option(x, textOr(ctx, `monitoring.choice.${x}`, x), x === now)).join("")}</select>`, hint);
   }
@@ -219,7 +225,12 @@ function readFields(form, fields) {
       if (field.required) throw wrongInput(field.name, "required");
       continue;
     }
-    if (field.kind === "list") settings[field.name] = text.split(/[\n,]+/).map((x) => x.trim()).filter(Boolean);
+    if (field.kind === "hours") {
+      // A name and a number of hours per line: "nightly-copy.timer 26".
+      const rows = text.split("\n").map((x) => x.trim()).filter(Boolean).map((x) => /^(\S+)[\s:=]+(\d{1,4}(?:[.,]\d{1,2})?)$/.exec(x));
+      if (rows.some((row) => !row)) throw wrongInput(field.name, "wrong_kind");
+      settings[field.name] = Object.fromEntries(rows.map((row) => [row[1], Number(row[2].replace(",", "."))]));
+    } else if (field.kind === "list") settings[field.name] = text.split(/[\n,]+/).map((x) => x.trim()).filter(Boolean);
     else if (field.kind === "int" || field.kind === "number") {
       text = text.replace(",", ".");
       if (!(field.kind === "int" ? /^-?\d{1,9}$/ : /^-?\d{1,9}(\.\d{1,6})?$/).test(text)) throw wrongInput(field.name, "wrong_kind");
@@ -240,8 +251,9 @@ const readHow = (form) => ({
   severity: Number(form.elements.severity.value),
 });
 
-const buttons = (ctx, type, save) => `<p class="mvd-form-actions">
-    ${PUSH.has(type) ? "" : `<button class="ds-btn" type="button" data-mon-test>${esc(ctx.t("monitoring.edit.test"))}</button>`}
+// `test`: MVD measures this kind itself, so it can be tried at once.
+const buttons = (ctx, test, save) => `<p class="mvd-form-actions">
+    ${!test ? "" : `<button class="ds-btn" type="button" data-mon-test>${esc(ctx.t("monitoring.edit.test"))}</button>`}
     <button class="ds-btn ds-btn--primary" type="submit">${esc(save)}</button></p>
     <div data-mon-tested role="status"></div><p data-mon-said role="alert" hidden></p>`;
 
@@ -269,17 +281,27 @@ const page = (ctx, title, body, back = CHECKS) => {
 // -- something new -------------------------------------------------------------------------------
 
 function chooseType(ctx, list, params) {
-  const known = list.types.map((x) => x.type);
-  const order = [...TYPES.filter((x) => known.includes(x)), ...known.filter((x) => !TYPES.includes(x))];
   const system = list.systems.find((s) => s.id === params.get("system"));
-  const rows = order.map((type) => {
+  const row = (type) => {
     const query = new URLSearchParams(params);
     query.set("type", type);
     const about = textOr(ctx, `monitoring.edit.about.${type}`, "");
-    return `<li><a class="mvd-mon-row" href="${PAGE}/new?${esc(query.toString())}"><span class="mvd-mon-row__body"><strong>${esc(textOr(ctx, `monitoring.edit.what.${type}`, type))}</strong>
+    return `<li><a class="mvd-mon-row" href="${PAGE}/new?${esc(query.toString())}"><span class="mvd-mon-row__body"><strong>${esc(textOr(ctx, `monitoring.edit.what.${type}`, typeName(ctx, type)))}</strong>
       ${about ? `<span class="ds-muted">${esc(about)}</span>` : ""}</span></a></li>`;
-  }).join("");
-  page(ctx, system ? ctx.t("monitoring.edit.what_for", { thing: system.name }) : ctx.t("monitoring.edit.what"), `<ul class="mvd-mon-list">${rows}</ul>`);
+  };
+  const rows = (agent, order) => {
+    const known = list.types.filter((x) => Boolean(x.agent) === agent).map((x) => x.type);
+    return `<ul class="mvd-mon-list">${[...order.filter((x) => known.includes(x)), ...known.filter((x) => !order.includes(x))].map(row).join("")}</ul>`;
+  };
+  const { t } = ctx;
+  const machines = list.machines || [];
+  const via = machines.includes(params.get("via")) ? params.get("via") : "";
+  const outside = rows(false, TYPES);
+  const inside = `${machines.length ? rows(true, AGENT_TYPES) : `<p>${esc(t("monitoring.edit.no_machine"))} <a href="#/machines">${esc(t("domain.machines"))}</a></p>`}
+    <p class="ds-muted">${esc(t("monitoring.edit.snmp_on_server"))}</p>`;
+  if (via) return page(ctx, t("monitoring.edit.what_for", { thing: via }), inside);
+  return page(ctx, system ? t("monitoring.edit.what_for", { thing: system.name }) : t("monitoring.edit.what"), `${outside}
+    <section class="mvd-mon-section" aria-labelledby="mon-inside"><h2 id="mon-inside">${esc(t("monitoring.edit.inside"))}</h2>${inside}</section>`);
 }
 
 const machineOptions = (ctx, list, selected, not = "") =>
@@ -291,22 +313,37 @@ const kindOptions = (ctx, selected) => KINDS.map((k) => option(k, ctx.t(`monitor
 function newCheck(ctx, list, params) {
   const t = ctx.t;
   const type = params.get("type");
-  const { fields } = list.types.find((x) => x.type === type);
+  const { fields, agent } = list.types.find((x) => x.type === type);
+  const machines = list.machines || [];
+  const via = machines.includes(params.get("via")) ? params.get("via") : machines[0] || "";
+  // The thing that a machine is in this list, if it is there already.
+  const thingOf = (machine) => list.systems.find((s) => s.id === machine || (s.kind === "machine" && s.name.toLowerCase() === machine))?.id || "";
   // A link may fill in a field; it is only shown in the form, nothing happens until Save.
   const given = {};
   for (const f of fields) if (f.kind === "text" && !f.server_only && params.get(f.name)) given[f.name] = params.get(f.name).slice(0, 500);
-  const chosen = list.systems.some((s) => s.id === params.get("system")) ? params.get("system") : "";
+  const chosen = list.systems.some((s) => s.id === params.get("system")) ? params.get("system") : agent ? thingOf(via) : "";
   page(ctx, textOr(ctx, `monitoring.edit.what.${type}`, type), `<form class="mvd-route-form" id="monitoring-form" novalidate>
+    ${agent ? labelled(ctx, t("monitoring.field.via"), `<select class="ds-select" name="via">${machines.map((m) => option(m, m, m === via)).join("")}</select>`, t("monitoring.edit.agent_measures")) : ""}
     ${fieldsHtml(ctx, fields, given)}
     ${labelled(ctx, t("monitoring.edit.belongs"), `<select class="ds-select" name="system">${option("", t("monitoring.edit.new_thing"), !chosen)}${sorted(list.systems).map((s) => option(s.id, s.name, s.id === chosen)).join("")}</select>`)}
     <div id="monitoring-new-thing"${chosen ? " hidden" : ""}>
-      ${labelled(ctx, t("monitoring.edit.name"), `<input class="ds-input" name="thing" maxlength="120" autocomplete="off">`, t("monitoring.edit.name_hint"))}
-      ${labelled(ctx, t("monitoring.edit.kind"), `<select class="ds-select" name="kind">${kindOptions(ctx, KIND_DEFAULT[type] || "service")}</select>`)}
+      ${labelled(ctx, t("monitoring.edit.name"), `<input class="ds-input" name="thing" maxlength="120" value="${agent ? esc(via) : ""}" autocomplete="off">`, t("monitoring.edit.name_hint"))}
+      ${labelled(ctx, t("monitoring.edit.kind"), `<select class="ds-select" name="kind">${kindOptions(ctx, agent ? "machine" : KIND_DEFAULT[type] || "service")}</select>`)}
       ${labelled(ctx, t("monitoring.edit.runs_on"), `<select class="ds-select" name="parent">${machineOptions(ctx, list, "")}</select>`)}</div>
-    ${howHtml(ctx, type, EVERY_DEFAULT[type] || 3600, 2)}${buttons(ctx, type, t("monitoring.edit.save"))}</form>`, `${PAGE}/new${chosen ? `?system=${chosen}` : ""}`);
+    ${howHtml(ctx, type, EVERY_DEFAULT[type] || 3600, 2)}${buttons(ctx, !agent && !PUSH.has(type), t("monitoring.edit.save"))}</form>`, `${PAGE}/new${params.get("via") && agent ? `?via=${via}` : chosen && !agent ? `?system=${chosen}` : ""}`);
   const form = ctx.main.querySelector("#monitoring-form");
-  form.elements.system.addEventListener("change", () => {
+  const showThing = () => {
     ctx.main.querySelector("#monitoring-new-thing").hidden = form.elements.system.value !== "";
+  };
+  form.elements.system.addEventListener("change", showThing);
+  // Another machine: it belongs to that one now, unless it was put under something else.
+  let before = via;
+  form.elements.via?.addEventListener("change", () => {
+    const now = form.elements.via.value;
+    if (form.elements.system.value === thingOf(before)) form.elements.system.value = thingOf(now);
+    if (form.elements.thing.value === before) form.elements.thing.value = now;
+    before = now;
+    showThing();
   });
   bindTest(ctx, form, type, fields);
   form.addEventListener("submit", (event) => {
@@ -324,7 +361,7 @@ function newCheck(ctx, list, params) {
         ctx.main.querySelector("#monitoring-new-thing").hidden = true;
         system = made.id;
       }
-      const check = await send(ctx, "POST", "/checks", { system, type, settings, ...readHow(form) });
+      const check = await send(ctx, "POST", "/checks", { system, type, settings, ...(agent ? { via: form.elements.via.value } : {}), ...readHow(form) });
       // A thing that reports by itself still has to be told how.
       location.hash = PUSH.has(type) ? `${PAGE}/check/${check.id}` : CHECKS;
     });
@@ -374,8 +411,9 @@ function editCheck(ctx, list, check) {
   // A kind that is set up on the server keeps its settings; how often and how urgent can change.
   const fixed = known ? "" : `<p class="ds-callout ds-callout--info">${esc(t("monitoring.edit.server_type"))}</p>`;
   page(ctx, `${typeName(ctx, check.type)} · ${thing?.name || check.system}`, `${PUSH.has(check.type) ? reportHtml(ctx, check) : ""}${fixed}
+    ${check.via ? `<p class="ds-muted">${esc(t("monitoring.edit.measured_by", { machine: check.via }))}</p>` : ""}
     <form class="mvd-route-form" id="monitoring-form" novalidate>${fieldsHtml(ctx, fields, check.settings)}
-      ${howHtml(ctx, check.type, check.interval_seconds, check.severity)}${buttons(ctx, known ? check.type : "push", t("monitoring.edit.save"))}</form>
+      ${howHtml(ctx, check.type, check.interval_seconds, check.severity)}${buttons(ctx, known && !known.agent && !PUSH.has(check.type), t("monitoring.edit.save"))}</form>
     <section class="mvd-mon-section"><h2>${esc(t("monitoring.pause.title"))}</h2><div id="monitoring-pausing"></div><p id="monitoring-pause-said" role="status" hidden></p></section>
     ${removeHtml(ctx, t("monitoring.edit.remove_check"), t("monitoring.edit.remove_check_text"))}`);
   const find = (id) => ctx.main.querySelector(id);

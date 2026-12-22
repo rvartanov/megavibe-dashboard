@@ -78,8 +78,11 @@ class CheckChange(BaseModel):
 
 
 class NewCheck(CheckChange):
+    """``via``: the machine whose agent measures it, for the types that need one."""
+
     system: str = Field(max_length=63)
     type: str = Field(max_length=40)
+    via: str | None = Field(default=None, max_length=63)
 
 
 class TryBody(BaseModel):
@@ -299,6 +302,7 @@ class Edits:
             return self.service.editor().add_check(
                 system=body.system,
                 type_=body.type,
+                via=body.via,
                 interval_seconds=body.interval_seconds,
                 severity=body.severity,
                 settings=body.settings,
@@ -663,8 +667,9 @@ def tools(core: Core, settings: Settings | None = None) -> list[Tool]:
         ),
         Tool(
             "monitoring_check_save",
-            "Add a check (system and type), or change one (id): how often in seconds, severity 1"
-            " (urgent, also at night) to 3, and its settings, which replace the old ones.",
+            "Add a check (system and type; via, the machine, for what its agent measures), or"
+            " change one (id): how often in seconds, severity 1 (urgent, also at night) to 3, and"
+            " its settings, which replace the old ones.",
             check_save,
             action=actions.REGISTRY_MANAGE,
             read_only=False,
@@ -673,6 +678,7 @@ def tools(core: Core, settings: Settings | None = None) -> list[Tool]:
                 id=text,
                 system=text,
                 type=text,
+                via=text,
                 interval_seconds=number,
                 severity=number,
                 settings=values,

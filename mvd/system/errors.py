@@ -39,6 +39,10 @@ MESSAGES = {
     "nothing_changed": "Nothing changes.",
     "no_previous": "There is no earlier version to go back to.",
     "acknowledge_public": "Confirm first that this changes what the public can reach.",
+    "acknowledge_handwritten": (
+        "The machine's Caddyfile has a block of its own for this name. Remove that block"
+        " without reloading, then confirm."
+    ),
     "busy": "Another change is being applied. Try again in a moment.",
     "caddy_rejected": "Caddy rejects this configuration. Nothing was applied.",
     "public_not_enabled": "Direct public HTTPS is not enabled for this installation.",
@@ -83,6 +87,11 @@ MESSAGES = {
         "A person cannot approve this order: the approval would hide one of its values or show"
         " a secret."
     ),
+    "machine_session_unknown": "This session does not exist, or it is not yours.",
+    "machine_session_ended": "This session is over. Open a new one.",
+    "machine_session_busy": "Another session is root on this machine now. Try again later.",
+    "machine_session_too_long": "This machine allows shorter sessions only.",
+    "machine_command_invalid": "Give a command of at most 16 KB and a time limit up to an hour.",
     "stop_by_person": "Only a person, or a role with this right by name, stops everything.",
     "order_unknown": "This order does not exist, or it is not yours.",
     "order_result_invalid": "The agent reported a result for an unknown order.",

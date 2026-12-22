@@ -27,6 +27,7 @@ from mvd.core.audit import AuditChain
 from mvd.core.credentials import Credentials
 from mvd.core.domain import Domain
 from mvd.core.events import EventBus
+from mvd.core.files import Files
 from mvd.core.identity import Identities, Kind, Principal, Restriction
 from mvd.core.links import Links
 from mvd.core.machine_checks import MachineChecks
@@ -81,6 +82,7 @@ class Core:
     outbox: Outbox
     settings: Settings
     links: Links
+    files: Files
     domains: Sequence[Domain] = field(default_factory=tuple)
     origins: Origins = field(default_factory=Origins)
     # Checks that machine agents measure; None without a monitoring domain.

@@ -11,6 +11,7 @@ from mvd_agent.runner import Refused, actions, orders, policy, trusted
 
 FOLDER = Path("/etc/mvd-agent")
 NUMBERS = Path("/var/lib/mvd-agent-runner/last-number")
+SHELL = ("/bin/bash", "--noprofile", "--norc", "-c")
 
 
 @dataclass(frozen=True)
@@ -23,6 +24,7 @@ class Command:
     argv: tuple[str, ...]
     account: str
     seconds: int
+    own_account: bool = False  # the role's own: the runner makes it, and it starts at home
 
 
 @dataclass(frozen=True)
@@ -61,17 +63,43 @@ class Gate:
             raise Refused("policy_changed")
         role = allowed.role(order.role, order.right)
 
-        call = order.action
+        call = order.call
+        if isinstance(call, orders.Line):
+            return self._line(order, call, role)
         action = actions.load(self.folder / "actions.d", call.name, self.owner)
         if call.digest != action.digest:
             raise Refused("action_changed")
         if order.right != action.right:
             raise Refused("right_differs")
+        own = action.account == actions.ROLE_ACCOUNT
         return Command(
             number=order.number,
             role=order.role,
             action=call.name,
             argv=action.command(call.parameters),
-            account=role.account if action.account == actions.ROLE_ACCOUNT else action.account,
+            account=role.account if own else action.account,
             seconds=action.seconds,
+            own_account=own,
+        )
+
+    def _line(self, order: orders.Order, line: orders.Line, role: policy.RolePolicy) -> Command:
+        """Any command, only within a session that is no longer than this machine allows."""
+        if order.right not in policy.SESSION_RIGHTS:
+            raise Refused("right_differs")
+        if not 0 < line.ends_at - line.opened_at <= role.max_minutes * 60:
+            raise Refused("session_too_long")
+        if line.opened_at > order.signed_at:
+            raise Refused("order_malformed")
+        left = int(line.ends_at - self.now())
+        if left < 1:
+            raise Refused("session_over")
+        root = order.right == "root"
+        return Command(
+            number=order.number,
+            role=order.role,
+            action=line.session,
+            argv=(*SHELL, line.command),
+            account="root" if root else role.account,
+            seconds=min(line.seconds, left),
+            own_account=not root,
         )

@@ -34,6 +34,8 @@ DNS_PUBLISH = "system.dns.publish"
 AGENT_REPORT = "system.agent.report"
 MACHINE_ACTIONS = "system.machine.actions"
 MACHINE_SUDO = "system.machine.sudo"
+MACHINE_SSH = "system.machine.ssh"
+MACHINE_ROOT = "system.machine.root"
 MACHINE_STOP = "system.machine.stop"
 MACHINE_RESUME = "system.machine.resume"
 SESSION_READ = "system.session.read"
@@ -63,6 +65,9 @@ ACTIONS = (
     # for a role, with a grant on that one machine (``orders.py`` checks both).
     Action(MACHINE_ACTIONS, Risk.RISKY, "action.system.machine.actions", proposable=False),
     Action(MACHINE_SUDO, Risk.RISKY, "action.system.machine.sudo", proposable=False),
+    # Any command, only within a session (decision 7).
+    Action(MACHINE_SSH, Risk.RISKY, "action.system.machine.ssh", proposable=False),
+    Action(MACHINE_ROOT, Risk.RISKY, "action.system.machine.root", proposable=False),
     # Stopping is for everyone who sees the machines; starting again is a person's decision.
     Action(MACHINE_STOP, Risk.WRITE, "action.system.machine.stop", proposable=False),
     Action(

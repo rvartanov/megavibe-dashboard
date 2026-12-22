@@ -932,7 +932,9 @@ class Conversations:
         return list(dict.fromkeys(found))[:MAX_MENTIONS]
 
     @staticmethod
-    def _rate(conn: sqlite3.Connection, who: Principal, conversation_id: str, text: str) -> None:
+    def _rate(
+        conn: sqlite3.Connection, who: Principal, conversation_id: str, text: str | None
+    ) -> None:
         now = datetime.now(UTC)
 
         def since(delta: timedelta) -> int:
@@ -948,6 +950,8 @@ class Conversations:
             raise TooMany("messages this minute")
         if since(timedelta(days=1)) >= PER_DAY:
             raise TooMany("messages today")
+        if text is None:
+            return
         recent = [
             str(r[0])
             for r in conn.execute(
@@ -978,11 +982,13 @@ class Conversations:
         assignee: object = None,
         mentions: Sequence[object] = (),
         generated: bool = False,
+        with_files: bool = False,
         told_elsewhere: Sequence[str] = (),
     ) -> Message:
         """A message by ``who``, a member (``conversation`` comes from :meth:`visible`).
         ``generated``: MVD writes it for what ``who`` just did (a decision on a request),
-        so the limits on writing and the @names in the text do not count."""
+        so the limits on writing and the @names in the text do not count. ``with_files``:
+        files go along, so a person may send the same words again."""
         body = clean_text(text, "text", MAX_TEXT)
         if kind not in KINDS:
             raise ConversationError("kind is normal, question or task")
@@ -1010,7 +1016,8 @@ class Conversations:
                 if row is None or str(row[0]) != conversation.id:
                     raise ConversationError("reply_to is not a message in this conversation")
             if not generated:
-                self._rate(conn, who, conversation.id, body)
+                again = with_files and who.kind is Kind.PERSON
+                self._rate(conn, who, conversation.id, None if again else body)
             now = utc_now()
             cursor = conn.execute(
                 "INSERT INTO comm_message (id, conversation, author, role, kind, body, reply_to,"

@@ -17,6 +17,7 @@ from datetime import datetime
 from mvd.monitoring.model import Observation
 from mvd.monitoring.monitors import dns, domain, http, repository, site, tcp, tls, usage
 from mvd.monitoring.monitors.agent import AGENT
+from mvd.monitoring.monitors.agent_fields import AGENT_FIELDS
 from mvd.monitoring.monitors.common import Field
 from mvd.monitoring.registry import Check, Registry, RegistryError
 
@@ -38,6 +39,14 @@ class PushType:
     fields: tuple[Field, ...] = ()
 
 
+@dataclass(frozen=True)
+class AgentType:
+    """A check of a machine's agent that may be added and changed with the editor. The agent
+    module has the rules for its settings."""
+
+    fields: tuple[Field, ...]
+
+
 PULL: dict[str, PullType] = {
     "http": PullType(http.run, http.validate, http.FIELDS),
     "tls": PullType(tls.run, tls.validate, tls.FIELDS),
@@ -53,6 +62,10 @@ PULL: dict[str, PullType] = {
 PUSH: Mapping[str, PushType] = {
     "push": PushType(),
     usage.PUSH_TYPE: PushType(usage.validate_push, usage.judge_push, usage.PUSH_FIELDS),
+}
+# Not every type of AGENT: the others are for ``mvd monitoring merge`` on the server.
+AGENT_EDITABLE: Mapping[str, AgentType] = {
+    name: AgentType(fields) for name, fields in AGENT_FIELDS.items()
 }
 
 

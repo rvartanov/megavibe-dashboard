@@ -50,11 +50,37 @@ want to see that too.
 To compare the audit chain with an earlier checkpoint, use
 `mvd audit verify COPY/mvd.db --checkpoint FILE`.
 
+## Files
+
+Files with messages and tasks ([files.md](files.md)) are not in the database but in `files/` in
+the data directory. Copy **first the database, then `files/`**: contents are written before the
+row that names them and stay a week after a removal, so every row in the copy has its file.
+
+```bash
+mvd files check --data DATA --decrypt 20
+```
+
+This compares the files on disk with the database and reads 20 of them whole, picked at random;
+it changes nothing and prints counts only. Without `--decrypt` it needs no key. It works on a
+restored copy too: a directory with `mvd.db` and `files/` next to each other. Files on disk that
+the database does not know are normal there (they came after the copy of the database) and are
+only counted. The exit code is 1 when a file is missing or does not open.
+
+The key `files-master` belongs with the vault key, not in this backup.
+
+## Restore
+
+1. Stop MVD. Put `mvd.db` and `files/` from the same backup in an empty private directory (0700,
+   files 0600, of the user MVD runs as).
+2. Check both: `mvd backup verify --database NEW/mvd.db` and
+   `mvd files check --data NEW --decrypt 20`, with the key as MVD gets it.
+3. Move the directory into place, start MVD and look at Settings > Files.
+
 ## Test a restore every month
 
 1. Take last night's copy out of the backup, on another machine or in a new private directory.
-2. Run `mvd backup verify` with the MVD version that runs in production.
-   Bring the vault key from where it is stored apart.
+2. Run `mvd backup verify`, and `mvd files check --decrypt 20` when files are on, with the MVD version that runs in production.
+   Bring the vault key, and the files key, from where they are stored apart.
 3. Compare the counts with those of last month: a copy that is suddenly much smaller is wrong,
    even when it opens.
 4. Remove the restored copy and the key.

@@ -5,7 +5,7 @@ Subcommands: ``mvd --version``, ``mvd init``, ``mvd serve`` and
 ``mvd monitoring validate|run|status|record|import`` and
 ``mvd system routes|preview|apply|rollback|status|recheck|abandon`` and
 ``mvd security import|reads``, ``mvd hub import``, ``mvd tasks import``,
-``mvd docs export`` and
+``mvd docs export``, ``mvd files check`` and
 ``mvd operator service|role|connect``.
 Messages come from the i18n catalogues; the language follows ``MVD_LANG``,
 then ``LC_ALL``, ``LC_MESSAGES`` and ``LANG``.
@@ -167,6 +167,7 @@ def build_parser(lang: str) -> argparse.ArgumentParser:
     _hub_parsers(commands, t)
     _tasks_parsers(commands, t)
     _docs_parsers(commands, t)
+    _files_parsers(commands, t)
     cli_operator.add_parsers(commands, t)
 
     link = commands.add_parser("link", help=t("cli.help.link"))
@@ -240,6 +241,17 @@ def _docs_parsers(commands: Any, t: Callable[[str], str]) -> None:
     )
     export.add_argument("--no-values", action="store_true", help=t("cli.help.docs_no_values"))
     export.set_defaults(func=_docs_export)
+
+
+def _files_parsers(commands: Any, t: Callable[[str], str]) -> None:
+    group = commands.add_parser("files", help=t("cli.help.files"))
+    sub = group.add_subparsers(dest="files_command", metavar="COMMAND", required=True)
+    check = sub.add_parser("check", help=t("cli.help.files_check"))
+    check.add_argument("--data", type=Path, required=True, help=t("cli.help.data"))
+    check.add_argument(
+        "--decrypt", type=int, default=0, metavar="N", help=t("cli.help.files_decrypt")
+    )
+    check.set_defaults(func=_files_check)
 
 
 def _monitoring_parsers(commands: Any, t: Callable[[str], str]) -> None:
@@ -399,6 +411,31 @@ def _docs_export(args: argparse.Namespace, lang: str) -> int:
     print(t("cli.docs.export.done", **{key: done[key] for key in shown}))
     if done["withheld"] or done["missing"]:
         print(t("cli.docs.export.left", withheld=done["withheld"], missing=done["missing"]))
+    return EXIT_OK
+
+
+def _files_check(args: argparse.Namespace, lang: str) -> int:
+    """Compare the files on disk with the database, also of a restored copy; counts only."""
+    from mvd.app import FILES_CHECK_ERRORS, files_check
+
+    def t(key: str, **params: object) -> str:
+        return i18n.translate(key, lang, **params)
+
+    try:
+        found = files_check(args.data, decrypt=max(0, args.decrypt))
+    except FILES_CHECK_ERRORS:
+        print(t("cli.files.no_key"), file=sys.stderr)
+        return EXIT_UNREADABLE
+    except (OSError, sqlite3.Error):
+        print(t("cli.files.unreadable"), file=sys.stderr)
+        return EXIT_UNREADABLE
+    if found["unnamed"]:
+        print(t("cli.files.unnamed", count=found["unnamed"]))
+    if found["problems"]:
+        shown = {key: found[key] for key in ("missing", "wrong_size", "damaged")}
+        print(t("cli.files.problems", **shown), file=sys.stderr)
+        return EXIT_PROBLEMS
+    print(t("cli.files.ok", files=found["files"], decrypted=found["decrypted"]))
     return EXIT_OK
 
 

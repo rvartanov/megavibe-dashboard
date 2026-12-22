@@ -11,8 +11,10 @@ notifications are on their own pages (Passkeys, Notifications), never here.
 - The page has one card per topic: General, Mail, Monitoring alerts, DNS, GitHub, Vault, This server, Background
   work, About. Each card starts with a status line: an icon and a word (Works, Not set up,
   Problem, Not used), and what is missing.
-- Every typed field has its own **Save**; **Back to the default** removes a saved value. The
-  result shows next to the field, and an empty field names its default. Times are 24-hour
+- A card has one **Save**. It sends only what you changed, all at once: when one value does not
+  fit, nothing is saved and the reason shows next to that field. A password has its own
+  button. **Back to the default**, or emptying a field, removes a saved value. An empty field
+  names its default. What you typed and did not save yet stays when something else is saved. Times are 24-hour
   `HH:MM`.
 - A value set on the server shows as read only, "Set on the server" ("older setting" for a
   variable that is still honoured from before). Clear it on the server to change it here.
@@ -122,6 +124,7 @@ the mail test:
 | `system.dns.transip_key` (secret) | DNS | `MVD_DNS_TRANSIP_KEY_FILE`, credential `dns-transip-key` | none |
 | `security.github.app_id` | GitHub | `MVD_GITHUB_APP_ID` | none |
 | `security.github.app_key` (secret) | GitHub | `MVD_GITHUB_APP_KEY_FILE`, credential `github-app-key` | none |
+| `core.files.max_mb`, `.per_thing`, `.owner_mb`, `.total_mb` | Files | none; the key is the credential `files-master` or `MVD_FILES_KEY_FILE` ([files.md](files.md)) | 25, 10, 1024, 5120 |
 | `security.vault.reads_per_minute`, `security.vault.items_per_day` | Vault | none | 60 and 40; how fast an agent may read values, and from when many different ones give an alert ([security](domains/security.md)) |
 | `monitoring.ai.openrouter_key`, `.elevenlabs_key`, `.deepseek_key` (secret) | AI services | `MVD_AI_OPENROUTER_KEY_FILE`, `MVD_AI_ELEVENLABS_KEY_FILE`, `MVD_AI_DEEPSEEK_KEY_FILE` | none |
 | `security.vault.directory`, `security.vault.key` | Vault | `MVD_VAULT_DIR`, `MVD_VAULT_KEY_FILE` | status only |
@@ -156,7 +159,8 @@ Under `/api/core`: `GET /settings` (each setting with `source`: `default`, `save
 `environment`; a secret, a path, a deploy-time setting or an older list of people set on the
 server only with `present`, never its value; `editable` and `locked`; `invalid` for a
 value set on the server that does not fit), `PUT /settings/{key}` with
-`{"value": ...}`, `DELETE /settings/{key}`, `POST /settings/mail/test`, `GET /settings/status`
+`{"value": ...}`, `PATCH /settings` with `{"changes": {key: value}}` (several at once, all or
+nothing; `null` is back to the default; never a secret), `DELETE /settings/{key}`, `POST /settings/mail/test`, `GET /settings/status`
 (one status line per card; Background work with one item per job). A setting of kind
 `people` also lists the active people who can be picked (name and whether a confirmed mail
 address exists, never the address) and the default. A domain declares its settings in its domain contract
