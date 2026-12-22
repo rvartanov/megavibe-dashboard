@@ -369,6 +369,12 @@ def method_session(request: Request) -> Principal:
     return who
 
 
+def audit_refusal(core: Core, who: Principal, action: str, target: str) -> None:
+    # The target can hold an id from the address: nothing long or unprintable in the audit.
+    named = "".join(c if c.isprintable() else "?" for c in target[:200])
+    core.audit.append(who.actor, action, named, "denied")
+
+
 def require_strong(request: Request, who: Principal, action: str, target: str) -> None:
     """403 ``strong_sign_in`` unless the browser session came from a strong sign-in: a passkey,
     or a password with a second step. For what only the person themselves may decide."""
@@ -376,13 +382,35 @@ def require_strong(request: Request, who: Principal, action: str, target: str) -
     sid = request.cookies.get(COOKIE)
     live = core.sessions.lookup(sid) if sid else None
     if live is None or not live.by_passkey or live.principal.id != who.id:
-        # The target can hold an id from the address: nothing long or unprintable in the audit.
-        named = "".join(c if c.isprintable() else "?" for c in target[:200])
-        core.audit.append(who.actor, action, named, "denied")
+        audit_refusal(core, who, action, target)
         raise HTTPException(
             status.HTTP_403_FORBIDDEN,
             {"code": "strong_sign_in", "message": "sign in with a passkey first"},
         )
+
+
+def person_strong(request: Request, who: Principal, action: str, target: str) -> None:
+    """A person makes access that lasts (a token, a grant, a role, a key) only in a fresh
+    browser session from a strong sign-in, not with their own bearer token. An agent, and an
+    agent under a standing order, is held by its grants alone."""
+    if who.standing is not None or who.kind is not Kind.PERSON:
+        return
+    try:
+        browser_session(request)
+    except HTTPException as exc:
+        if exc.detail != SIGN_IN_AGAIN:
+            raise
+        # A bearer token, a narrowed session or one that is too old.
+        audit_refusal(core_of(request), who, action, target)
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            {
+                "code": "strong_sign_in",
+                "message": "sign in again in the browser with a passkey, or a password and second "
+                "step; a person's own token cannot do this",
+            },
+        ) from None
+    require_strong(request, who, action, target)
 
 
 def relying_party(request: Request) -> RelyingParty:
@@ -1160,7 +1188,12 @@ def router(core: Core) -> APIRouter:
         return _principal_json(p)
 
     @api.put("/principals/{principal_id}/active")
-    def set_active(principal_id: str, body: Activity, who: CallerDep) -> dict[str, Any]:
+    def set_active(
+        principal_id: str, body: Activity, who: CallerDep, request: Request
+    ) -> dict[str, Any]:
+        if body.active:  # Blocking stays quick; giving access back asks a strong sign-in.
+            person_strong(request, who, "core.principal.manage", f"principal:{principal_id}")
+
         def run() -> Principal:
             target = target_of(principal_id)
             if target.id == who.id:
@@ -1189,7 +1222,11 @@ def router(core: Core) -> APIRouter:
         )
 
     @api.post("/principals/{principal_id}/tokens", status_code=201)
-    def issue_token(principal_id: str, body: NewToken, who: CallerDep) -> dict[str, str]:
+    def issue_token(
+        principal_id: str, body: NewToken, who: CallerDep, request: Request
+    ) -> dict[str, str]:
+        person_strong(request, who, "core.token.issue", f"principal:{principal_id}")
+
         def run() -> tuple[str, str]:
             target = target_of(principal_id)
             if who.assignment is not None or who.restriction is not None or who.standing:
@@ -1344,7 +1381,11 @@ def router(core: Core) -> APIRouter:
         return [g.__dict__ for g in found]
 
     @api.post("/principals/{principal_id}/grants", status_code=201)
-    def add_grant(principal_id: str, body: NewGrant, who: CallerDep) -> dict[str, Any]:
+    def add_grant(
+        principal_id: str, body: NewGrant, who: CallerDep, request: Request
+    ) -> dict[str, Any]:
+        person_strong(request, who, "core.grant.manage", f"principal:{principal_id}")
+
         def run() -> Grant:
             try:
                 return core.permissions.grant(
@@ -1376,7 +1417,11 @@ def router(core: Core) -> APIRouter:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "no such grant")
 
     @api.put("/grants/{grant_id}/mode")
-    def set_grant_mode(grant_id: str, body: GrantMode, who: CallerDep) -> dict[str, Any]:
+    def set_grant_mode(
+        grant_id: str, body: GrantMode, who: CallerDep, request: Request
+    ) -> dict[str, Any]:
+        person_strong(request, who, "core.grant.manage", f"grant={grant_id} mode={body.mode}")
+
         def run() -> bool:
             try:
                 return core.permissions.set_mode(grant_id, body.mode, by=who)
@@ -1407,8 +1452,11 @@ def router(core: Core) -> APIRouter:
         return {"options": [o.to_json() for o in found]}
 
     @api.put("/wake/{principal_id}")
-    def wake_set(principal_id: str, body: WakeChoice, who: CallerDep) -> dict[str, Any]:
+    def wake_set(
+        principal_id: str, body: WakeChoice, who: CallerDep, request: Request
+    ) -> dict[str, Any]:
         """Set how an agent is woken. A webhook's signing secret is in this answer only."""
+        person_strong(request, who, WAKE_MANAGE, f"principal:{principal_id}")
 
         def run() -> str | None:
             target_of(principal_id)

@@ -42,8 +42,8 @@ def fake_fetch(url: str) -> bytes:
     return json.dumps(DOCUMENTS[url]).encode()
 
 
-@pytest.fixture
-def core(tmp_path: Path) -> Iterator[Core]:
+@pytest.fixture(autouse=True)
+def documents() -> None:
     DOCUMENTS.clear()
     DOCUMENTS[DOC_URL] = {
         "client_id": DOC_URL,
@@ -51,6 +51,10 @@ def core(tmp_path: Path) -> Iterator[Core]:
         "redirect_uris": [CALLBACK],
         "token_endpoint_auth_method": "none",
     }
+
+
+@pytest.fixture
+def core(tmp_path: Path) -> Iterator[Core]:
     built = build_core(tmp_path / "data", origins=[MVD], oauth_fetch=fake_fetch)
     yield built
     built.store.close()

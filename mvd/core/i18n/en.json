@@ -598,6 +598,7 @@
   "domain.tasks": "Tasks",
   "domain.tasks.about": "One list and board of open work for people, services and agents.",
   "error.load": "Could not load this page. Try again.",
+  "error.strong_sign_in": "This needs a fresh sign-in with your passkey, or your password and second step. Sign out and in again, then try once more. No passkey or password yet? Set one up first on the Passkeys page.",
   "mail.approval.body": "{who} asks for your approval: {what}.\n\nLook at the exact request and decide here: {link}\n\nThe request ends by itself after 24 hours.",
   "mail.approval.subject": "MVD: approval asked",
   "mail.brand": "MVD monitoring",

@@ -13,6 +13,7 @@ from urllib.parse import parse_qs, quote, urlsplit
 
 import pytest
 from fastapi.testclient import TestClient
+from strong import strong_headers
 
 from mvd.app import build_core, create_app
 from mvd.core.context import Core
@@ -46,7 +47,7 @@ def _admin(core: Core) -> dict[str, str]:
         who = core.identities.add("admin", Kind.PERSON)
         core.permissions.grant(who, by=who, bootstrap=True, role="admin")
         core.permissions.grant(who, by=who, bootstrap=True, pattern="core.service.manage")
-    return {"Authorization": f"Bearer {core.identities.issue_token(who.id, 'test')[1]}"}
+    return strong_headers(core, core.identities.issue_token(who.id, "test")[1])
 
 
 def _register(client: TestClient, core: Core, name: str = "svc", host: str = HOST) -> Any:

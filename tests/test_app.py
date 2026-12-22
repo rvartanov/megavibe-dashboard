@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from strong import strong_headers
 
 from mvd.app import DOMAINS, build_core, create_app
 from mvd.core.audit import Entry
@@ -114,9 +115,12 @@ def test_tokens_and_grants_need_an_explicit_risky_grant(core: Core, client: Test
     admin = _token(core, "admin", {"role": "admin"}, {"pattern": "core.*"})
     target = core.identities.add("agent-y", Kind.AGENT)
     url = f"/api/core/principals/{target.id}/tokens"
-    assert client.post(url, json={"label": "x"}, headers=_auth(admin)).status_code == 403
+    assert (
+        client.post(url, json={"label": "x"}, headers=strong_headers(core, admin)).status_code
+        == 403
+    )
     owner = _token(core, "owner", {"role": "admin"}, *RISKY)
-    issued = client.post(url, json={"label": "x"}, headers=_auth(owner))
+    issued = client.post(url, json={"label": "x"}, headers=strong_headers(core, owner))
     assert issued.status_code == 201
     assert core.identities.authenticate(issued.json()["token"]) == target
     last = [e for e in core.audit.entries() if e.action == "core.token.issue"][-1]
@@ -132,7 +136,10 @@ def test_a_scoped_issuer_cannot_mint_a_wider_token(core: Core, client: TestClien
     agent = core.identities.add("agent-w", Kind.AGENT)
     core.permissions.grant(agent, by=agent, pattern="core.principal.manage", bootstrap=True)
     url = f"/api/core/principals/{agent.id}/tokens"
-    assert client.post(url, json={"label": "x"}, headers=_auth(issuer)).status_code == 403
+    assert (
+        client.post(url, json={"label": "x"}, headers=strong_headers(core, issuer)).status_code
+        == 403
+    )
 
 
 def test_a_restricted_token_does_only_what_it_says(core: Core, client: TestClient) -> None:
@@ -184,14 +191,21 @@ def test_nobody_grants_themselves_or_more_than_they_hold(core: Core, client: Tes
     token = core.identities.issue_token(agent.id, "t")[1]
     own = f"/api/core/principals/{agent.id}/grants"
     assert (
-        client.post(own, json={"pattern": "core.token.issue"}, headers=_auth(token)).status_code
+        client.post(
+            own, json={"pattern": "core.token.issue"}, headers=strong_headers(core, token)
+        ).status_code
         == 400
     )
     other = core.identities.add("agent-h", Kind.AGENT)
     url = f"/api/core/principals/{other.id}/grants"
-    assert client.post(url, json={"role": "admin"}, headers=_auth(token)).status_code == 400
     assert (
-        client.post(url, json={"pattern": "core.grant.manage"}, headers=_auth(token)).status_code
+        client.post(url, json={"role": "admin"}, headers=strong_headers(core, token)).status_code
+        == 400
+    )
+    assert (
+        client.post(
+            url, json={"pattern": "core.grant.manage"}, headers=strong_headers(core, token)
+        ).status_code
         == 201
     )
 
@@ -200,11 +214,17 @@ def test_no_token_for_another_person_or_a_stronger_agent(core: Core, client: Tes
     owner = _token(core, "owner", {"role": "viewer"}, *RISKY)
     person = core.identities.add("person-b", Kind.PERSON)
     url = f"/api/core/principals/{person.id}/tokens"
-    assert client.post(url, json={"label": "x"}, headers=_auth(owner)).status_code == 403
+    assert (
+        client.post(url, json={"label": "x"}, headers=strong_headers(core, owner)).status_code
+        == 403
+    )
     strong = core.identities.add("agent-s", Kind.AGENT)
     core.permissions.grant(strong, by=strong, role="admin", bootstrap=True)
     url = f"/api/core/principals/{strong.id}/tokens"
-    assert client.post(url, json={"label": "x"}, headers=_auth(owner)).status_code == 403
+    assert (
+        client.post(url, json={"label": "x"}, headers=strong_headers(core, owner)).status_code
+        == 403
+    )
 
 
 def test_tokens_can_be_listed_and_revoked(core: Core, client: TestClient) -> None:
@@ -289,7 +309,10 @@ def test_a_token_for_an_agent_covers_the_roles_it_fills(core: Core, client: Test
     core.roles.assign(role.id, by=admin, principal=agent)
     issuer = _token(core, "issuer", {"pattern": "core.token.issue"})
     url = f"/api/core/principals/{agent.id}/tokens"
-    assert client.post(url, json={"label": "x"}, headers=_auth(issuer)).status_code == 403
+    assert (
+        client.post(url, json={"label": "x"}, headers=strong_headers(core, issuer)).status_code
+        == 403
+    )
 
 
 def test_a_new_principal_records_who_made_it(core: Core, client: TestClient) -> None:

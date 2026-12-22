@@ -598,6 +598,7 @@
   "domain.tasks": "Taken",
   "domain.tasks.about": "Eén lijst en bord met open werk voor mensen, diensten en agents.",
   "error.load": "Deze pagina kon niet laden. Probeer het opnieuw.",
+  "error.strong_sign_in": "Dit vraagt een verse aanmelding met je passkey, of met je wachtwoord en tweede stap. Meld je af en weer aan en probeer het opnieuw. Nog geen passkey of wachtwoord? Stel dat eerst in op de pagina Passkeys.",
   "mail.approval.body": "{who} vraagt je goedkeuring: {what}.\n\nBekijk het precieze verzoek en beslis hier: {link}\n\nHet verzoek vervalt vanzelf na 24 uur.",
   "mail.approval.subject": "MVD: goedkeuring gevraagd",
   "mail.brand": "MVD-bewaking",

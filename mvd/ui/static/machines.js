@@ -5,6 +5,7 @@
 import { esc } from "/static/ds/js/nav.js";
 import { formatDateTime } from "/static/ds/js/i18n.js";
 import { MACHINE_ROUTE_ICONS, READ_ROUTES, renderMachineRoutes } from "/static/machine_routes.js";
+import { needsSignIn } from "/static/oauth.js";
 
 const MANAGE = "system.machine.manage";
 const STALE_MS = 5 * 60 * 1000;
@@ -25,6 +26,7 @@ function errorText(ctx, error) {
   const code = error?.detail?.code;
   const key = `system.error.${code}`;
   if (code && ctx.t(key) !== key) return ctx.t(key);
+  if (needsSignIn(error)) return ctx.t("error.strong_sign_in");
   return ctx.t(error?.status === 403 ? "system.error.forbidden" : "system.error.generic");
 }
 

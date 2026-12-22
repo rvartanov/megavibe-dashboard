@@ -17,11 +17,20 @@ directory made before a version added a risky action, the operator gives the fir
 administrator the missing ones with `mvd init --data <dir> --admin <name> --top-up`
 (by name, audited as `operator:cli`, no new token; running it again changes nothing).
 
+Do it on the machine as a named person, as the service user:
+
 ```bash
-curl -s -X POST https://mvd.example.test/api/core/services \
-  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-  -d '{"name": "svc", "redirect_uris": ["https://svc.example.test/callback"],
-       "confidential": true, "logout_uri": "https://svc.example.test/logout"}'
+mvd operator service --data <dir> --admin <name> --name svc \
+  --redirect-uri https://svc.example.test/callback --secret-file /path/to/new-secret
+```
+
+The API behind it is `POST /api/core/services`. A person uses it, and `/secret`, in a fresh
+browser session after a [strong sign-in](sign-in.md); their own bearer token gets 403
+`strong_sign_in`. An agent or role with the grant may use its token. The body:
+
+```json
+{"name": "svc", "redirect_uris": ["https://svc.example.test/callback"],
+ "confidential": true, "logout_uri": "https://svc.example.test/logout"}
 ```
 
 - `name`: 1 to 48 lower-case letters, digits, `.`, `_` or `-`; it is the grant scope
@@ -97,10 +106,8 @@ people open. A forward service has no secret and cannot use `/oidc/token`; MVD t
 code itself. Who may use it is the same grant: `core.service.use` on `service:<name>`.
 
 ```bash
-curl -s -X POST https://mvd.example.test/api/core/services \
-  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-  -d '{"name": "svc", "forward": true,
-       "redirect_uris": ["https://svc.example.test/_mvd/callback"]}'
+mvd operator service --data <dir> --admin <name> --name svc --forward \
+  --redirect-uri https://svc.example.test/_mvd/callback
 ```
 
 What MVD answers the proxy, from `X-Forwarded-Host`, `X-Forwarded-Proto` (must be `https`),

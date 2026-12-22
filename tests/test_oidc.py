@@ -19,6 +19,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from fastapi.testclient import TestClient
+from strong import strong_headers
 
 from mvd.app import build_core, create_app
 from mvd.core.context import Core
@@ -54,7 +55,7 @@ def _admin(core: Core) -> dict[str, str]:
     who = core.identities.add("admin", Kind.PERSON)
     core.permissions.grant(who, by=who, bootstrap=True, role="admin")
     core.permissions.grant(who, by=who, bootstrap=True, pattern="core.service.manage")
-    return _bearer(core.identities.issue_token(who.id, "test")[1])
+    return strong_headers(core, core.identities.issue_token(who.id, "test")[1])
 
 
 def _person(core: Core, name: str = "person-a", *services: str) -> Principal:
@@ -216,7 +217,7 @@ def _signed_in_flow(
 def _admin_headers(core: Core) -> dict[str, str]:
     admin = core.identities.by_name("admin")
     assert admin is not None
-    return _bearer(core.identities.issue_token(admin.id, "again")[1])
+    return strong_headers(core, core.identities.issue_token(admin.id, "again")[1])
 
 
 # -- discovery and keys --------------------------------------------------------------
@@ -773,7 +774,7 @@ def test_managing_services_needs_the_right_and_is_audited(core: Core, client: Te
     admin = _admin(core)
     plain = core.identities.add("plain", Kind.PERSON)
     core.permissions.grant(plain, by=plain, bootstrap=True, pattern="monitoring.*")
-    other = _bearer(core.identities.issue_token(plain.id, "t")[1])
+    other = strong_headers(core, core.identities.issue_token(plain.id, "t")[1])
     body = {"name": "svc", "redirect_uris": [CALLBACK]}
     assert client.post("/api/core/services", json=body, headers=other).status_code == 403
     assert client.get("/api/core/services", headers=other).status_code == 403

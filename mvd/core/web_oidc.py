@@ -53,6 +53,7 @@ from mvd.core.web import (
     client_key,
     guards_of,
     perform,
+    person_strong,
     refuse_if_throttled,
 )
 from mvd.core.web_oauth import CORS, NO_STORE, _form, issuer_of
@@ -467,7 +468,8 @@ def api_routes(api: APIRouter, core: Core) -> None:
         )
 
     @api.post("/services", status_code=201)
-    def add_service(body: NewService, who: CallerDep) -> dict[str, object]:
+    def add_service(body: NewService, who: CallerDep, request: Request) -> dict[str, object]:
+        person_strong(request, who, manage, f"register {body.name}")
         confidential = not body.forward if body.confidential is None else body.confidential
 
         def run() -> tuple[Service, str | None]:
@@ -514,7 +516,8 @@ def api_routes(api: APIRouter, core: Core) -> None:
         return {"disabled": True, "changed": changed}
 
     @api.post("/services/{name}/secret")
-    def rotate_secret(name: str, who: CallerDep) -> dict[str, str]:
+    def rotate_secret(name: str, who: CallerDep, request: Request) -> dict[str, str]:
+        person_strong(request, who, manage, f"rotate-secret {name}")
         try:
             secret = perform(
                 core,

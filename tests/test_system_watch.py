@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from strong import strong_headers
 
 from mvd.app import build_core, create_app
 from mvd.cli import main
@@ -27,7 +28,7 @@ def world(tmp_path: Path) -> Iterator[tuple[Core, TestClient]]:
     who = core.identities.add("op", Kind.PERSON)
     for grant in ({"role": "system-operator"}, {"pattern": "system.machine.manage"}):
         core.permissions.grant(who, by=who, bootstrap=True, **grant)
-    op = {"Authorization": f"Bearer {core.identities.issue_token(who.id, 't')[1]}"}
+    op = strong_headers(core, core.identities.issue_token(who.id, "t")[1])
     made = client.post("/api/system/machines", json={"name": "server-a"}, headers=op)
     enrol = {"machine": "server-a", "code": made.json()["code"], "version": "0.1"}
     assert client.post("/api/system/agent/enrol", json=enrol).status_code == 200
@@ -105,7 +106,7 @@ def test_one_machines_renewal_does_not_hide_anothers_expiry(world: tuple[Core, T
     who = core.identities.add("op2", Kind.PERSON)
     for grant in ({"role": "system-operator"}, {"pattern": "system.machine.manage"}):
         core.permissions.grant(who, by=who, bootstrap=True, **grant)
-    op = {"Authorization": f"Bearer {core.identities.issue_token(who.id, 't')[1]}"}
+    op = strong_headers(core, core.identities.issue_token(who.id, "t")[1])
     made = client.post("/api/system/machines", json={"name": "server-b"}, headers=op)
     enrol = {"machine": "server-b", "code": made.json()["code"], "version": "0.1"}
     assert client.post("/api/system/agent/enrol", json=enrol).status_code == 200

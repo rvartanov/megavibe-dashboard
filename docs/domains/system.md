@@ -266,7 +266,7 @@ A problem is `{"detail": {"code", "message", "reason"}}`; the interface translat
 | `GET /domains`, `POST /domains` `{domain, mode}`, `DELETE /domains/{name}` | `system.domain.read`, `system.domain.manage` |
 | `GET /certificates` | `system.certificate.read` |
 | `GET /machines`, `GET /machines/{name}` | `system.machine.read` |
-| `POST /machines` `{name}`, `POST /machines/{name}/code`, `DELETE /machines/{name}` | `system.machine.manage` |
+| `POST /machines` `{name}`, `POST /machines/{name}/code`, `DELETE /machines/{name}` | `system.machine.manage`; for the two `POST`s a person needs a fresh strong sign-in |
 | `POST /agent/enrol` `{machine, code, version}` | none: the one-time code is the credential |
 | `GET /agent/desired`, `POST /agent/report`, `POST /agent/applied` `{revision, ok, code}` | `system.agent.poll`, `system.agent.report` (the agent's own machine) |
 | `GET /machines/{name}/routes` | `system.route.read` |
