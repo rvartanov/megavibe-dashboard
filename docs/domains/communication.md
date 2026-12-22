@@ -97,7 +97,13 @@ transaction, one audit entry, counts only) and how participants become principal
 - A hub domain becomes the **space** of the same name. A hub id `c_<hex>` becomes `cv_<hex>`;
   message ids stay.
 - `private` stays private when the conversation has exactly two members; otherwise it becomes a
-  circle (counted). `public` and `circle` become circles: only members read them in MVD.
+  circle (counted). A `circle` stays a circle.
+- A `public` conversation has no members in the hub: everyone with at least "view" in its
+  domain read it, and the platform's `trusted` participants. MVD has no public
+  conversations, so it becomes a circle of exactly those participants (counted), without the
+  ones the hub had switched off. When nobody is left, MVD's first administrator (`mvd init`)
+  becomes its only member (counted). Who gets access to the space later has to be added.
+  Being a member is not enough to read: the grant is needed too.
 - **Members** keep who added them and when (the creator when the hub named no participant).
 - **Messages** keep their `seq`, so the order and the read markers stay, with author, time,
   kind, text, `reply_to`, mentions and, for a task, its assignee and status. The hub's

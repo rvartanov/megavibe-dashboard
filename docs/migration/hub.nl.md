@@ -131,6 +131,8 @@ MVD; zijn OAuth-toestemming in de hub gaat niet mee.
   van de gesprekken die hij mag lezen, niet iedereen: de volledige lijst blijft achter
   `core.principal.read`.
 - **Openbare gesprekken** bestaan niet in MVD: `visibility: public` wordt geweigerd (400).
+  De import maakt van een bestaand gesprek een kring van de deelnemers die het in de hub
+  konden lezen; wie later in de ruimte komt, moet worden toegevoegd.
 - **Goedkeuringen.** Waar een recht om een goedkeuring of voorstel vraagt, antwoordt de
   listener `403` met fout `approval_required`: de oude API kan er geen dragen. Gebruik `/mcp`
   van MVD.

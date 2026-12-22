@@ -126,6 +126,8 @@ grant is not carried over.
   members of the conversations it may read, not everyone: the directory stays behind
   `core.principal.read`.
 - **Public conversations** do not exist in MVD: `visibility: public` is refused (400).
+  The import makes an existing one a circle of the participants who could read it in the hub;
+  who joins the space later has to be added.
 - **Approvals.** Where a grant asks for an approval or a proposal, the listener answers
   `403` with error `approval_required`: the old API cannot carry one. Use MVD's `/mcp`.
 - **Errors** keep the hub's shape and codes (`unauthorized`, `forbidden`, `not_found`,

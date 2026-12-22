@@ -499,6 +499,103 @@ def test_apply_carries_conversations_members_messages_and_markers(
     core.store.close()
 
 
+PUBLIC, LONELY = "c_00000000000000d1", "c_00000000000000d2"
+CARL, TRUSTED = "p_00000000000000e5", "p_00000000000000f6"
+
+
+def public_conversations(source: Path) -> None:
+    """Two public conversations, which have no members in the hub: one in "ops", and one in
+    "lab" where nobody has access any more, not even its creator."""
+    db = sqlite3.connect(source)
+    db.executemany(
+        "INSERT INTO participant (id, name, kind, role, active, created_at) VALUES (?,?,?,?,?,?)",
+        [
+            (CARL, "Carl Outside", "human", "admin", 1, T0),
+            (TRUSTED, "Tess Trusted", "human", "trusted", 1, T0),
+        ],
+    )
+    db.execute("INSERT INTO domain VALUES ('lab', ?)", (T0,))
+    # The switched-off helper still has a layer in the domain; Alex and Carl have none (the
+    # role "admin" alone reads nothing in the hub).
+    db.execute("INSERT INTO domain_access VALUES ('ops', ?, 1, ?, ?)", (OLD, ALEX, T0))
+    db.executemany(
+        "INSERT INTO conversation (id, domain, visibility, title, created_by, created_at)"
+        " VALUES (?, ?, 'public', ?, ?, ?)",
+        [(PUBLIC, "ops", "News", ALEX, at(13)), (LONELY, "lab", "Lab", ALEX, at(14))],
+    )
+    db.execute(
+        "INSERT INTO message (seq, id, conversation, sender, sender_layer, sender_role, kind,"
+        " text, created_at, mentions) VALUES (9, 'm_0000000000000009', ?, ?, 3, 'admin',"
+        " 'normal', 'maintenance on Friday', ?, '[]')",
+        (PUBLIC, ALEX, at(13, 9)),
+    )
+    db.execute("INSERT INTO conv_read VALUES (?, ?, 9)", (BOT, PUBLIC))
+    db.commit()
+    db.close()
+
+
+def test_a_public_conversation_becomes_a_circle_of_who_could_read_it(
+    setup: tuple[Path, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    data, source = setup
+    public_conversations(source)
+    db = sqlite3.connect(source)
+    db.execute("DELETE FROM conversation WHERE id = ?", (LONELY,))
+    db.commit()
+    db.close()
+    for args in ((), ("--apply",)):
+        code, out = run(capsys, "--data", str(data), "--hub-db", str(source), *args)
+        assert code == 0, out
+        assert "1 public conversations became circles" in out
+        assert "7 members" in out
+    core = build_core(data)
+    bot = core.identities.by_name("ops-bot")
+    tess = core.identities.by_name("tess-trusted")
+    alex = core.identities.by_name("alex-example")
+    assert bot
+    assert tess
+    assert alex
+    conversations = Conversations(core.store)
+    circle = conversations.visible(bot, "cv_00000000000000d1")
+    # The bot has a layer in the domain and Tess read everything. Not in: the creator, who has
+    # no layer there, an admin without a layer and one that was switched off.
+    assert {m.principal for m in circle.members} == {bot.id, tess.id}
+    assert circle.private is False
+    assert circle.created_by == alex.id
+    assert [m.text for m in conversations.messages(circle.id)] == ["maintenance on Friday"]
+    # The hub's read marker comes along, though the reader was no member there.
+    assert [len(u[1]) for u in conversations.unread(bot, [circle])] == [0]
+    assert [len(u[1]) for u in conversations.unread(tess, [circle])] == [1]
+    core.store.close()
+
+
+def test_a_public_conversation_nobody_could_read_goes_to_the_first_administrator(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    data, source = tmp_path / "data", hub_db(tmp_path / "hub.db")
+    public_conversations(source)
+    db = sqlite3.connect(source)
+    db.execute("UPDATE participant SET role = 'member' WHERE id = ?", (TRUSTED,))
+    db.commit()
+    db.close()
+    code, out = run(capsys, "--data", str(data), "--hub-db", str(source))
+    assert code == 1
+    assert "mvd init" in out
+    assert cli.main(["init", "--data", str(data), "--admin", "admin-a"], env=EN) == 0
+    capsys.readouterr()
+    for args in ((), ("--apply",)):
+        code, out = run(capsys, "--data", str(data), "--hub-db", str(source), *args)
+        assert code == 0, out
+        assert "2 public conversations became circles" in out
+        assert "(1 of them nobody could read" in out
+    core = build_core(data)
+    admin = core.identities.by_name("admin-a")
+    assert admin
+    lonely = Conversations(core.store).visible(admin, "cv_00000000000000d2")
+    core.store.close()
+    assert [m.principal for m in lonely.members] == [admin.id]
+
+
 def test_nothing_secret_or_written_by_people_is_printed_or_imported(
     setup: tuple[Path, Path], capsys: pytest.CaptureFixture[str]
 ) -> None:
