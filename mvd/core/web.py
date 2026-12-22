@@ -489,6 +489,7 @@ ACTIONS = (
     Action("core.password.set", Risk.WRITE, "action.core.password.set"),
     Action("core.password.remove", Risk.WRITE, "action.core.password.remove"),
     Action("core.totp.add", Risk.WRITE, "action.core.totp.add"),
+    Action("core.totp.replace", Risk.WRITE, "action.core.totp.replace"),
     Action("core.totp.remove", Risk.WRITE, "action.core.totp.remove"),
     Action("core.email.set", Risk.WRITE, "action.core.email.set"),
     Action("core.email.remove", Risk.WRITE, "action.core.email.remove"),

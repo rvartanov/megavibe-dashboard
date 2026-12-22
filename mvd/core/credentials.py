@@ -146,6 +146,10 @@ class LastMethodError(CredentialError):
     """Removing this would leave the person without a way to sign in."""
 
 
+class LastSecondStepError(CredentialError):
+    """Removing this would leave the password without a second step."""
+
+
 class SignInFailed(Exception):
     """A password or second step that did not work. ``principal`` is for the audit only."""
 
@@ -316,8 +320,9 @@ class Credentials:
         )
         return text, uri
 
-    def totp_confirm(self, who: Principal, code: str, keep_sid: str | None = None) -> None:
-        """Confirm the setup with its first code; it replaces an earlier authenticator."""
+    def totp_confirm(self, who: Principal, code: str, keep_sid: str | None = None) -> bool:
+        """Confirm the setup with its first code. It replaces an earlier authenticator, which
+        keeps working until then; returns whether there was one."""
         _person(who)
         clean = _clean_code(code)
         with self._store.transaction() as conn:
@@ -331,6 +336,9 @@ class Credentials:
             step = self._matching_step(secret, clean, last_step=0)
             if step is None:
                 raise CredentialError("the code does not match")
+            replaced = conn.execute(
+                "SELECT 1 FROM person_totp WHERE principal = ?", (who.id,)
+            ).fetchone()
             conn.execute(
                 "INSERT INTO person_totp (principal, secret, confirmed_at, last_step)"
                 " VALUES (?, ?, ?, ?) ON CONFLICT (principal) DO UPDATE SET"
@@ -340,21 +348,21 @@ class Credentials:
             )
             conn.execute("DELETE FROM totp_setup WHERE principal = ?", (who.id,))
             self._end_password_sessions(conn, who.id, keep_sid)
+        return replaced is not None
 
     def totp_remove(self, who: Principal, keep_sid: str | None = None) -> None:
+        """Remove the authenticator; refused while it is the password's last second step."""
         _person(who)
         mail = self.mail  # read before the transaction: it reads the settings
         with self._store.transaction() as conn:
+            if TOTP not in _methods(conn, who.id):
+                raise CredentialError("no authenticator is set up")
             if conn.execute(
                 "SELECT 1 FROM person_password WHERE principal = ?", (who.id,)
             ).fetchone() and MAIL not in self._usable(conn, who.id, mail):
-                raise CredentialError("remove the password first: it needs a second step")
-            removed = conn.execute(
-                "DELETE FROM person_totp WHERE principal = ?", (who.id,)
-            ).rowcount
+                raise LastSecondStepError("remove the password first: it needs a second step")
+            conn.execute("DELETE FROM person_totp WHERE principal = ?", (who.id,))
             conn.execute("DELETE FROM totp_setup WHERE principal = ?", (who.id,))
-            if not removed:
-                raise CredentialError("no authenticator is set up")
             self._end_password_sessions(conn, who.id, keep_sid)
 
     def _matching_step(self, secret: bytes, code: str | None, last_step: int) -> int | None:
@@ -663,7 +671,7 @@ class Credentials:
                 "SELECT 1 FROM person_totp WHERE principal = ?", (who.id,)
             ).fetchone()
             if has_password and not has_totp:
-                raise CredentialError("remove the password first: it needs a second step")
+                raise LastSecondStepError("remove the password first: it needs a second step")
             removed = conn.execute(
                 "DELETE FROM person_email WHERE principal = ?", (who.id,)
             ).rowcount

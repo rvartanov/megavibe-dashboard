@@ -16,7 +16,12 @@ from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, status
 from pydantic import BaseModel, Field
 
 from mvd.core.context import Core
-from mvd.core.credentials import PASSWORD_MAX, CredentialError, LastMethodError
+from mvd.core.credentials import (
+    PASSWORD_MAX,
+    CredentialError,
+    LastMethodError,
+    LastSecondStepError,
+)
 from mvd.core.sessions import COOKIE
 from mvd.core.web import BrowserDep, CallerDep, method_notice, send_mail
 
@@ -43,6 +48,10 @@ def routes(api: APIRouter, core: Core) -> None:
     ) -> None:
         core.audit.append(who.actor, action, f"principal:{who.id}{detail}", "ok")
         method_notice(core, who, action, background, also)
+
+    def denied(who: Any, action: str, why: str) -> None:
+        """A method that has to stay: refused, so no notice, but it is in the audit log."""
+        core.audit.append(who.actor, action, f"principal:{who.id} {why}", "denied")
 
     @api.get("/account/sign-in")
     def sign_in_methods(who: CallerDep) -> dict[str, Any]:
@@ -78,9 +87,7 @@ def routes(api: APIRouter, core: Core) -> None:
         try:
             core.credentials.remove_password(who, request.cookies.get(COOKIE))
         except LastMethodError as exc:
-            core.audit.append(
-                who.actor, "core.password.remove", f"principal:{who.id} last-method", "denied"
-            )
+            denied(who, "core.password.remove", "last-method")
             raise _refused(exc) from None
         except CredentialError as exc:
             raise _refused(exc) from None
@@ -100,11 +107,12 @@ def routes(api: APIRouter, core: Core) -> None:
         body: Code, who: BrowserDep, request: Request, background: BackgroundTasks
     ) -> dict[str, bool]:
         try:
-            core.credentials.totp_confirm(who, body.code, request.cookies.get(COOKIE))
+            replaced = core.credentials.totp_confirm(who, body.code, request.cookies.get(COOKIE))
         except CredentialError as exc:
-            core.audit.append(who.actor, "core.totp.add", f"principal:{who.id}", "failed")
+            action = "core.totp.replace" if core.credentials.status(who).totp else "core.totp.add"
+            core.audit.append(who.actor, action, f"principal:{who.id}", "failed")
             raise _refused(exc) from None
-        done(who, "core.totp.add", background)
+        done(who, "core.totp.replace" if replaced else "core.totp.add", background)
         return {"confirmed": True}
 
     @api.delete("/account/totp")
@@ -113,6 +121,9 @@ def routes(api: APIRouter, core: Core) -> None:
     ) -> dict[str, bool]:
         try:
             core.credentials.totp_remove(who, request.cookies.get(COOKIE))
+        except LastSecondStepError as exc:
+            denied(who, "core.totp.remove", "last-second-step")
+            raise _refused(exc) from None
         except CredentialError as exc:
             raise _refused(exc) from None
         done(who, "core.totp.remove", background)
@@ -145,6 +156,9 @@ def routes(api: APIRouter, core: Core) -> None:
     ) -> dict[str, bool]:
         try:
             old = core.credentials.email_remove(who, request.cookies.get(COOKIE))
+        except LastSecondStepError as exc:
+            denied(who, "core.email.remove", "last-second-step")
+            raise _refused(exc) from None
         except CredentialError as exc:
             raise _refused(exc) from None
         done(who, "core.email.remove", background, also=old)
