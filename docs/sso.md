@@ -133,15 +133,21 @@ for a sign-in from before MVD gave a `sid`, and for a forward service (it gets n
   the token a session was started with;
 - the person is disabled, or no longer holds `core.service.use` on the service;
 - the service is disabled, or MVD ends the sign-in because a code or refresh token was used
-  twice.
+  twice. That ends every sign-in of the same MVD session at that service, because they share
+  one `sid`.
 
 An MVD session that only goes idle (30 minutes) or runs out (12 hours) sends nothing: it is
 not a sign-out. The service then cannot renew, so its own session ends within the hour when
-it follows the lifetime of the ID token. MVD still tells the service when one of the events
+it follows the lifetime of the ID token; asking MVD in the meantime (a refresh, `userinfo` or
+a forward request) is refused and sends nothing either. MVD still tells the service when one of the events
 above happens within a day after the session ran out.
 
-**Delivery**: signing out never waits for a service. The server's loop posts each message with
-a 5 second timeout and follows no redirects. When the service cannot be reached or answers
+**After an upgrade** from a version without these messages, sign-ins that had already ended are
+not announced. Those that still stand keep working and are announced when they end.
+
+**Delivery**: signing out never waits for a service. A background task of the server posts each
+message, with at most 5 seconds for the whole exchange, and follows no redirects. A round
+starts no new posts after 30 seconds; the rest follows in the next one, 20 seconds later. When the service cannot be reached, is too slow or answers
 408, 425, 429 or 5xx, MVD tries again after 1, 2, 4, 8 and 16 minutes, each time with a new
 token, and then gives up; any other answer than 2xx is final. The audit log has one
 `core.service.sign_out` line per message, `ok` or `failed` with the reason, without the token

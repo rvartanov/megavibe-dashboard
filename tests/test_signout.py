@@ -3,9 +3,12 @@ service a session signed in to gets a signed logout token when that sign-in ends
 
 from __future__ import annotations
 
+import contextlib
 import json
+import socket
 import threading
-from collections.abc import Iterator
+import time
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -35,7 +38,15 @@ from mvd.core import oidc as oidc_module
 from mvd.core.context import Core
 from mvd.core.identity import Principal
 from mvd.core.sessions import COOKIE, SESSION_HOURS, digest
-from mvd.core.signout import LEASE, MAX_TRIES, Refused, http_send
+from mvd.core.signout import (
+    KEEP_DAYS,
+    LEASE,
+    MAX_TRIES,
+    ROUND_SECONDS,
+    WATCH,
+    Refused,
+    http_send,
+)
 from mvd.core.storage import Schema, Store
 
 MVD = "https://mvd.example.test"
@@ -381,52 +392,97 @@ def test_a_sign_in_from_before_the_upgrade_is_signed_out_by_subject(
 
 def test_the_upgrade_does_not_announce_what_ended_before_it(tmp_path: Path) -> None:
     """The migration on a database with registrations: they stay, and only sign-ins that
-    still stand are watched from then on."""
+    still stand are watched from then on, whatever ended the others."""
     from mvd.core import identity, sessions
 
     old = Schema("oidc", oidc_module.SCHEMA.migrations[:3])
     path = tmp_path / "db" / "mvd.db"
     store = Store(path, [identity.SCHEMA, sessions.SCHEMA, old])
-    at = "2026-01-01T00:00:00.000000+00:00"
+
+    def at(**ago: int) -> str:
+        return (datetime.now(UTC) - timedelta(**ago)).isoformat(timespec="microseconds")
+
+    past, soon = at(hours=2), at(hours=-2)
     with store.transaction() as conn:
-        conn.execute(
-            "INSERT INTO principal (id, name, kind, created_at)"
-            " VALUES ('p_a', 'person-a', 'person', ?)",
-            (at,),
-        )
-        conn.execute(
-            "INSERT INTO token (id, principal, hash, label, created_at)"
-            " VALUES ('t_a', 'p_a', 'h', 'x', ?)",
-            (at,),
-        )
-        conn.execute(
-            "INSERT INTO oidc_service (name, client_id, redirect_uris, logout_uri, salt,"
-            " created_at, created_by) VALUES ('svc', 'mvdsvc_a', '[]', ?, '00', ?, 'x')",
-            (LOGOUT, at),
-        )
-        for key, ended in (("live", None), ("gone", at)):
+        for who, active in (("p_a", 1), ("p_off", 0)):
+            conn.execute(
+                "INSERT INTO principal (id, name, kind, active, created_at)"
+                " VALUES (?, ?, 'person', ?, ?)",
+                (who, who, active, past),
+            )
+        for token, who, expires, revoked in (
+            ("t_a", "p_a", None, None),
+            ("t_later", "p_a", soon, None),
+            ("t_out", "p_a", past, None),
+            ("t_revoked", "p_a", None, past),
+            ("t_off", "p_off", None, None),
+        ):
+            conn.execute(
+                "INSERT INTO token (id, principal, hash, label, created_at, expires_at,"
+                " revoked_at) VALUES (?, ?, ?, 'x', ?, ?, ?)",
+                (token, who, "h" + token, past, expires, revoked),
+            )
+        for name, disabled in (("svc", None), ("off", past)):
+            conn.execute(
+                "INSERT INTO oidc_service (name, client_id, redirect_uris, logout_uri, salt,"
+                " created_at, created_by, disabled_at) VALUES (?, ?, '[]', ?, '00', ?, 'x', ?)",
+                (name, "mvdsvc_" + name, LOGOUT, past, disabled),
+            )
+        seen = at(minutes=5)
+        for key, who, token, last, expires, ended in (
+            ("live", "p_a", "t_a", seen, soon, None),
+            ("live_later", "p_a", "t_later", seen, soon, None),
+            ("signed_out", "p_a", "t_a", seen, soon, past),
+            ("idle", "p_a", "t_a", at(minutes=31), soon, None),
+            ("run_out", "p_a", "t_a", seen, at(minutes=1), None),
+            ("token_out", "p_a", "t_out", seen, soon, None),
+            ("token_revoked", "p_a", "t_revoked", seen, soon, None),
+            ("person_off", "p_off", "t_off", seen, soon, None),
+        ):
             conn.execute(
                 "INSERT INTO web_session (hash, principal, token, created_at, last_seen_at,"
-                " expires_at, ended_at) VALUES (?, 'p_a', 't_a', ?, ?, ?, ?)",
-                (key, at, at, at, ended),
+                " expires_at, ended_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (key, who, token, past, last, expires, ended),
             )
-        for key, session, revoked in (("a", "live", None), ("b", "gone", None), ("c", "live", at)):
+        grants: list[tuple[str, str, str, str, str | None]] = [
+            (key, "mvdsvc_svc", "p_off" if key == "person_off" else "p_a", key, None)
+            for key in (
+                "live",
+                "live_later",
+                "signed_out",
+                "idle",
+                "run_out",
+                "token_out",
+                "token_revoked",
+                "person_off",
+                "session_gone",
+            )
+        ]
+        grants.append(("revoked", "mvdsvc_svc", "p_a", "live", past))
+        grants.append(("service_off", "mvdsvc_off", "p_a", "live", None))
+        for grant, client_id, who, session, revoked in grants:
             conn.execute(
                 "INSERT INTO oidc_grant (id, client_id, principal, session_hash, issuer,"
                 " auth_time, by_passkey, created_at, revoked_at)"
-                " VALUES (?, 'mvdsvc_a', 'p_a', ?, ?, 0, 1, ?, ?)",
-                (key, session, MVD, at, revoked),
+                " VALUES (?, ?, ?, ?, ?, 0, 1, ?, ?)",
+                (grant, client_id, who, session, MVD, past, revoked),
             )
     store.close()
     again = Store(path, [identity.SCHEMA, sessions.SCHEMA, oidc_module.SCHEMA])
     try:
         with again.reading() as conn:
-            rows = dict(conn.execute("SELECT id, logout_at IS NULL FROM oidc_grant").fetchall())
-            uri = conn.execute("SELECT logout_uri FROM oidc_service").fetchone()[0]
+            rows = conn.execute("SELECT id, logout_at, revoked_at, from_before FROM oidc_grant")
+            found = {str(r[0]): tuple(r[1:]) for r in rows}
+            uris = {str(r[0]) for r in conn.execute("SELECT logout_uri FROM oidc_service")}
     finally:
         again.close()
-    assert rows == {"a": 1, "b": 0, "c": 0}
-    assert uri == LOGOUT
+    standing = {key for key, row in found.items() if row[0] is None}
+    assert standing == {"live", "live_later"}
+    assert all(found[key] == (None, None, 1) for key in standing)
+    # What had ended stays ended, also when the person is made active again.
+    assert all(row[1] is not None for key, row in found.items() if key not in standing)
+    assert found["revoked"][1] == past
+    assert uris == {LOGOUT}
 
 
 # -- the post itself ---------------------------------------------------------------
@@ -519,3 +575,322 @@ def test_a_forward_service_is_told_by_subject(
     claims = _verified(client, service.got[0][1])
     assert "sid" not in claims
     assert claims["sub"] == core.oidc.subject(made["client_id"], who.id)
+
+
+# -- a sign-in that only runs out --------------------------------------------------
+
+
+def _idle(core: Core, sid: str) -> None:
+    past = (datetime.now(UTC) - timedelta(hours=1)).isoformat(timespec="microseconds")
+    with core.store.transaction() as conn:
+        conn.execute("UPDATE web_session SET last_seen_at = ? WHERE hash = ?", (past, digest(sid)))
+
+
+def _run_out(core: Core, sid: str) -> None:
+    past = (datetime.now(UTC) - timedelta(minutes=1)).isoformat(timespec="microseconds")
+    with core.store.transaction() as conn:
+        conn.execute("UPDATE web_session SET expires_at = ? WHERE hash = ?", (past, digest(sid)))
+        conn.execute(
+            "UPDATE token SET expires_at = ? WHERE id ="
+            " (SELECT token FROM web_session WHERE hash = ?)",
+            (past, digest(sid)),
+        )
+
+
+@pytest.mark.parametrize("over", [_idle, _run_out])
+def test_a_service_that_polls_after_the_session_ran_out_gets_no_message(
+    core: Core, client: TestClient, service: Service, over: Callable[[Core, str], None]
+) -> None:
+    svc, who, sid, signed, _ = _ready(core, client)
+    over(core, sid)
+    assert core.oidc.userinfo(signed["access_token"]) is None
+    for _ in range(2):
+        answer = _refresh(client, svc, signed["refresh_token"])
+        assert answer.json()["error"] == "invalid_grant"
+    assert core.signouts.run() == 0
+    assert _audit(core) == []
+    # What does end it still reaches the service, with its own reason.
+    core.identities.set_active(who.id, False)
+    assert core.signouts.run() == 1
+    assert "reason=person" in _audit(core)[0].target
+
+
+@pytest.mark.parametrize("over", [_idle, _run_out])
+def test_a_forward_request_after_the_session_ran_out_sends_nothing(
+    core: Core, client: TestClient, service: Service, over: Callable[[Core, str], None]
+) -> None:
+    host = "app.example.test"
+    uris = [f"https://{host}/_mvd/callback"]
+    _register(client, _admin(core), "app", redirect_uris=uris, forward=True, logout_uri=LOGOUT)
+    who = _person(core, "person-a", "app")
+    sid = _passkey_session(core, who.id)
+    cookie, _ = _forward_sign_in(client, sid, host=host)
+    app = core.oidc.forward_service(host)
+    assert app is not None
+    token = cookie.split("=", 1)[-1]
+    assert core.oidc.forward_user(app, token) is not None
+    over(core, sid)
+    assert core.oidc.forward_user(app, token) is None
+    assert core.signouts.run() == 0
+    assert _audit(core) == []
+
+
+def test_a_token_that_runs_out_before_its_session_sends_nothing(
+    core: Core, client: TestClient, service: Service
+) -> None:
+    """A replaced token gets an earlier end; that is running out, not a sign-out."""
+    svc, _, _, signed, _ = _ready(core, client)
+    past = (datetime.now(UTC) - timedelta(minutes=1)).isoformat(timespec="microseconds")
+    with core.store.transaction() as conn:
+        conn.execute("UPDATE token SET expires_at = ?", (past,))
+    assert _refresh(client, svc, signed["refresh_token"]).status_code == 400
+    assert core.signouts.run() == 0
+
+
+# -- a token used twice ------------------------------------------------------------
+
+
+@pytest.mark.parametrize("how", ["refresh", "code"])
+def test_reuse_ends_every_sign_in_that_shares_the_session_id(
+    core: Core, client: TestClient, service: Service, how: str
+) -> None:
+    svc, who, sid, first, admin = _ready(core, client)
+    second = _sign_in(client, svc, sid)
+    assert second["claims"]["sid"] == first["claims"]["sid"]
+    other = _register(client, admin, "other", logout_uri=LOGOUT)
+    core.permissions.grant(
+        who, by=who, bootstrap=True, pattern="core.service.use", scope="service:other"
+    )
+    elsewhere = _sign_in(client, other, sid)
+    apart = _sign_in(client, svc, _passkey_session(core, who.id))
+    if how == "refresh":
+        assert _refresh(client, svc, first["refresh_token"]).status_code == 200
+        assert _refresh(client, svc, first["refresh_token"]).status_code == 400
+    else:
+        code, verifier = _code(client, svc["client_id"], sid)
+        assert _exchange(client, svc, code, verifier).status_code == 200
+        assert _exchange(client, svc, code, verifier).status_code == 400
+    assert core.oidc.userinfo(second["access_token"]) is None
+    assert _refresh(client, svc, second["refresh_token"]).status_code == 400
+    # Another service and another session are not touched.
+    assert core.oidc.userinfo(elsewhere["access_token"]) is not None
+    assert core.oidc.userinfo(apart["access_token"]) is not None
+    assert core.signouts.run() == 1
+    assert _verified(client, service.got[0][1])["sid"] == first["claims"]["sid"]
+    assert "reason=sign-in" in _audit(core)[0].target
+    assert core.signouts.run() == 0
+
+
+def test_an_old_token_does_not_end_a_later_sign_in(
+    core: Core, client: TestClient, service: Service
+) -> None:
+    svc, _, sid, first, _ = _ready(core, client)
+    _refresh(client, svc, first["refresh_token"])
+    _refresh(client, svc, first["refresh_token"])
+    assert core.signouts.run() == 1
+    later = _sign_in(client, svc, sid)
+    _refresh(client, svc, first["refresh_token"])
+    assert core.oidc.userinfo(later["access_token"]) is not None
+    assert core.signouts.run() == 0
+
+
+def test_a_sign_in_made_before_the_message_goes_ends_with_it(
+    core: Core, client: TestClient, service: Service
+) -> None:
+    """The service ends every session with this ``sid``, so MVD does too."""
+    svc, _, sid, first, _ = _ready(core, client)
+    _refresh(client, svc, first["refresh_token"])
+    _refresh(client, svc, first["refresh_token"])
+    between = _sign_in(client, svc, sid)
+    assert core.signouts.run() == 1
+    assert core.oidc.userinfo(between["access_token"]) is None
+    assert core.signouts.run() == 0
+
+
+# -- upkeep ------------------------------------------------------------------------
+
+
+def test_the_watch_reads_only_open_sign_ins(core: Core) -> None:
+    with core.store.reading() as conn:
+        plan = [str(r[3]) for r in conn.execute("EXPLAIN QUERY PLAN " + WATCH)]
+    assert "SCAN g USING INDEX oidc_grant_open" in plan
+    assert not [step for step in plan if step.startswith("SCAN") and " g " not in step]
+
+
+def test_a_sign_in_whose_session_is_gone_is_no_longer_watched(
+    core: Core, client: TestClient, service: Service
+) -> None:
+    svc = _register(client, _admin(core))  # also without a sign-out address
+    who = _person(core, "person-a", "svc")
+    sid, live = _passkey_session(core, who.id), _passkey_session(core, who.id)
+    _sign_in(client, svc, sid)
+    standing = _sign_in(client, svc, live)
+    with core.store.transaction() as conn:
+        conn.execute("DELETE FROM web_session WHERE hash = ?", (digest(sid),))
+    assert core.signouts.run() == 0
+    with core.store.reading() as conn:
+        rows = conn.execute("SELECT session_hash FROM oidc_grant WHERE logout_at IS NULL")
+        assert [str(r[0]) for r in rows] == [digest(live)]
+    assert core.oidc.userinfo(standing["access_token"]) is not None
+
+
+def test_old_messages_are_cleaned_when_nothing_ended(
+    core: Core, client: TestClient, service: Service
+) -> None:
+    _, _, sid, _, _ = _ready(core, client)
+    core.sessions.end(sid)
+    assert core.signouts.run() == 1
+
+    def kept() -> int:
+        with core.store.reading() as conn:
+            return int(conn.execute("SELECT count(*) FROM oidc_logout").fetchone()[0])
+
+    core.signouts.run(now=datetime.now(UTC) + timedelta(days=KEEP_DAYS - 1))
+    assert kept() == 1
+    core.signouts.run(now=datetime.now(UTC) + timedelta(days=KEEP_DAYS + 1))
+    assert kept() == 0
+
+
+# -- time limits -------------------------------------------------------------------
+
+
+def test_a_dripping_answer_is_cut_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    stop = threading.Event()
+    listener = socket.create_server(("127.0.0.1", 0))
+
+    def drip() -> None:
+        conn, _ = listener.accept()
+        with conn, contextlib.suppress(OSError):
+            conn.sendall(b"HTTP/1.1 200 OK\r\nX-Slow: ")
+            while not stop.wait(0.1):
+                conn.sendall(b"x")
+
+    threading.Thread(target=drip, daemon=True).start()
+    monkeypatch.setattr("mvd.core.signout.SCHEME", "http://")
+    monkeypatch.setattr("mvd.core.signout.TIMEOUT", 0.5)
+    # A backstop, so that a missing deadline fails this test instead of hanging it.
+    backstop = threading.Timer(5, stop.set)
+    backstop.start()
+    began = time.monotonic()
+    try:
+        with pytest.raises(TimeoutError):
+            http_send(f"http://127.0.0.1:{listener.getsockname()[1]}/logout", "a.b.c")
+        assert time.monotonic() - began < 3
+    finally:
+        stop.set()
+        backstop.cancel()
+        listener.close()
+
+
+def test_a_slow_name_lookup_is_cut_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    release = threading.Event()
+
+    def slow(*args: Any, **kwargs: Any) -> Any:
+        release.wait(5)
+        raise socket.gaierror("no such name")
+
+    monkeypatch.setattr("socket.getaddrinfo", slow)
+    monkeypatch.setattr("mvd.core.signout.TIMEOUT", 0.5)
+    for name in ("HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"):
+        monkeypatch.delenv(name, raising=False)
+    began = time.monotonic()
+    try:
+        with pytest.raises(TimeoutError):
+            http_send("https://svc.example.test/logout", "a.b.c")
+        assert time.monotonic() - began < 3
+    finally:
+        release.set()
+
+
+def test_a_send_past_its_deadline_counts_as_failed(
+    core: Core, client: TestClient, service: Service
+) -> None:
+    _, _, sid, _, _ = _ready(core, client)
+    core.sessions.end(sid)
+    service.fail = [TimeoutError()] * MAX_TRIES
+    now = datetime.now(UTC)
+    for hour in range(MAX_TRIES):
+        assert core.signouts.run(now=now + timedelta(hours=hour)) == 0
+    [entry] = _audit(core)
+    assert entry.outcome == "failed"
+    assert "TimeoutError" in entry.target
+
+
+def test_a_round_has_a_time_budget(
+    core: Core, client: TestClient, service: Service, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    svc, who, sid, _, _ = _ready(core, client)
+    sessions = [sid, *(_passkey_session(core, who.id) for _ in range(3))]
+    for other in sessions[1:]:
+        _sign_in(client, svc, other)
+    for each in sessions:
+        core.sessions.end(each)
+    clock = [0.0]
+    monkeypatch.setattr("mvd.core.signout.monotonic", lambda: clock[0])
+
+    def slow(url: str, token: str) -> None:
+        clock[0] += ROUND_SECONDS * 0.6
+
+    core.signouts.send = slow
+    assert core.signouts.run() == 2
+    assert core.signouts.run() == 2  # the rest goes in the next round
+
+
+def test_a_slow_service_does_not_hold_up_the_other_rounds(
+    core: Core, client: TestClient, service: Service, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, _, sid, _, _ = _ready(core, client)
+    core.sessions.end(sid)
+    posting, release, woke = threading.Event(), threading.Event(), threading.Event()
+
+    def stuck(url: str, token: str) -> None:
+        posting.set()
+        release.wait(10)
+
+    def wakes(core: Core) -> int:
+        if posting.wait(5):
+            woke.set()
+        return 0
+
+    core.signouts.send = stuck
+    monkeypatch.setattr("mvd.app.wake_send", wakes)
+    with TestClient(create_app(core), base_url=MVD):
+        try:
+            assert woke.wait(5)
+            assert not release.is_set()
+        finally:
+            release.set()
+
+
+# -- the upgrade -------------------------------------------------------------------
+
+
+def test_what_the_first_round_finds_already_without_the_right_is_not_announced(
+    core: Core, client: TestClient, service: Service
+) -> None:
+    """The upgrade cannot weigh rights in SQL, so the first round does it."""
+    svc, who, _, signed, _ = _ready(core, client)
+    other = _person(core, "person-b", "svc")
+    kept_sid = _passkey_session(core, other.id)
+    kept = _sign_in(client, svc, kept_sid)
+    with core.store.transaction() as conn:
+        conn.execute("UPDATE oidc_grant SET sid = NULL, from_before = 1")
+        conn.execute("DELETE FROM grant_entry WHERE principal = ?", (who.id,))
+    assert core.signouts.run() == 0
+    assert _audit(core) == []
+    assert core.oidc.userinfo(signed["access_token"]) is None
+    # The one that still stood keeps working and is announced when it ends.
+    assert core.oidc.userinfo(kept["access_token"]) is not None
+    with core.store.transaction() as conn:
+        conn.execute("DELETE FROM grant_entry WHERE principal = ?", (other.id,))
+    assert core.signouts.run() == 1
+
+
+def test_an_end_between_the_upgrade_and_the_first_round_is_announced(
+    core: Core, client: TestClient, service: Service
+) -> None:
+    _, _, sid, _, _ = _ready(core, client)
+    with core.store.transaction() as conn:
+        conn.execute("UPDATE oidc_grant SET sid = NULL, from_before = 1")
+    core.sessions.end(sid)
+    assert core.signouts.run() == 1

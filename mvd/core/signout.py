@@ -12,17 +12,21 @@ was registered with (``logout_uri``).
   not at each place that can cause it, means that no path is forgotten and that signing out
   never waits for a service. A session that only goes idle or runs out is not a sign-out:
   the service's own session ends at its next renewal, within the hour. Such a session is
-  still watched for about a day.
+  still watched for about a day, until its row is removed. A sign-in from before the upgrade
+  that had already lost its right is not announced.
 - **Queue.** What ended goes into ``oidc_logout`` in the same transaction that ends the
-  sign-in here: one message per service, person and MVD session.
+  sign-in here: one message per service, person and MVD session. The service ends all it has
+  under that session id, so every sign-in that shares it ends here too.
 - **Deliver.** One message at a time is claimed with a lease (as in :mod:`mvd.core.wake`),
   posted outside any transaction with a token signed for this try, and closed. A passing
   problem (no connection, 429, 5xx) is tried again after 1, 2, 4, 8 and 16 minutes; any other
   answer is final, as the specification asks. A service that fails gets nothing more in that
-  round, so one dead service cannot hold up the others.
+  round, so one dead service cannot hold up the others. A send has ``TIMEOUT`` seconds in
+  all, however slowly the service answers, and a round starts no new send after
+  ``ROUND_SECONDS``; the rest waits for the next round.
 
 Where MVD posts: only to the https address that someone with ``core.service.manage``
-registered; no redirects, a short timeout, and the answer's body is never read. Services of
+registered; no redirects, a hard deadline, and the answer's body is never read. Services of
 the estate may live on private addresses, so an address is not refused for being private.
 The certificate is always checked. The audit log gets one line per message, when it arrived or
 when MVD gave up, never with a token, a session id or the address.
@@ -30,10 +34,12 @@ when MVD gave up, never with a token, a session id or the address.
 
 from __future__ import annotations
 
+import asyncio
 import secrets
 import sqlite3
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from time import monotonic
 
 import httpx
 
@@ -46,13 +52,32 @@ from mvd.core.storage import Store
 ACTION = "core.service.sign_out"
 ACTOR = "system:oidc"
 SCHEME = "https://"
-TIMEOUT = 5.0
+TIMEOUT = 5.0  # seconds for one send, from the name lookup to the status
+ROUND_SECONDS = 30.0
 LEASE = timedelta(minutes=2)
 MAX_TRIES = 6
 FIRST_PAUSE = timedelta(minutes=1)
 KEEP_DAYS = 7
 BATCH = 100
 RETRY_STATUS = frozenset({408, 425, 429})
+
+# Every open sign-in a service can be told about. ``oidc_grant`` only grows, so this starts
+# from the index on the open ones.
+WATCH = (
+    "SELECT g.id, g.client_id, g.principal, g.issuer, g.sid, g.revoked_at, s.name,"
+    " s.disabled_at, w.token, w.expires_at, w.ended_at, t.revoked_at, t.expires_at,"
+    " g.session_hash, g.from_before"
+    " FROM oidc_grant g INDEXED BY oidc_grant_open CROSS JOIN web_session w"
+    " ON w.hash = g.session_hash JOIN oidc_service s ON s.client_id = g.client_id"
+    " JOIN token t ON t.id = w.token"
+    " WHERE g.logout_at IS NULL AND s.logout_uri IS NOT NULL"
+    # A code the service never exchanged gave it no sign-in to end.
+    " AND EXISTS (SELECT 1 FROM oidc_code c WHERE c.grant_id = g.id AND c.used_at IS NOT NULL)"
+)
+# Ends without a moment of their own: whether they came before the upgrade is not known.
+_UNDATED = frozenset({"right", "role"})
+# Open sign-ins whose session row was removed: they can never be used again.
+_GONE = "NOT EXISTS (SELECT 1 FROM web_session w WHERE w.hash = oidc_grant.session_hash)"
 
 
 class Refused(Exception):
@@ -69,15 +94,28 @@ Sender = Callable[[str, str], None]
 
 
 def http_send(url: str, token: str) -> None:
-    """POST the token as a form; the specification names 200 (and 204) as success."""
+    """POST the token as a form; the specification names 200 (and 204) as success. Raises
+    ``TimeoutError`` after ``TIMEOUT`` seconds in all: httpx's own limits count per read, so a
+    service that drips its answer would never reach them."""
     if not url.startswith(SCHEME):
         raise Refused("not an https address", retry=False)
-    with httpx.stream(
-        "POST", url, data={"logout_token": token}, timeout=TIMEOUT, follow_redirects=False
-    ) as response:
-        status = response.status_code
+    # Its own loop, not asyncio.run: that waits for a name lookup that is still busy.
+    loop = asyncio.new_event_loop()
+    try:
+        status = loop.run_until_complete(_post(url, token))
+    finally:
+        loop.close()
     if not 200 <= status < 300:
         raise Refused(f"HTTP {status}", retry=status >= 500 or status in RETRY_STATUS)
+
+
+async def _post(url: str, token: str) -> int:
+    async with (
+        asyncio.timeout(TIMEOUT),
+        httpx.AsyncClient(timeout=None, follow_redirects=False) as client,  # noqa: S113 (above)
+        client.stream("POST", url, data={"logout_token": token}) as response,
+    ):
+        return response.status_code
 
 
 def _iso(moment: datetime) -> str:
@@ -111,37 +149,46 @@ class SignOuts:
     # -- watch and queue ------------------------------------------------------------
 
     def _queue_ended(self, now: datetime) -> None:
+        old = _iso(now - timedelta(days=KEEP_DAYS))
         with self._store.reading() as conn:
-            rows = conn.execute(
-                "SELECT g.id, g.client_id, g.principal, g.issuer, g.sid, g.revoked_at, s.name,"
-                " s.disabled_at, w.token, w.expires_at, w.ended_at, t.revoked_at"
-                " FROM web_session w JOIN oidc_grant g ON g.session_hash = w.hash"
-                " JOIN oidc_service s ON s.client_id = g.client_id"
-                " JOIN token t ON t.id = w.token"
-                " WHERE g.logout_at IS NULL AND s.logout_uri IS NOT NULL"
-                # A code the service never exchanged gave it no sign-in to end.
-                " AND EXISTS (SELECT 1 FROM oidc_code c"
-                " WHERE c.grant_id = g.id AND c.used_at IS NOT NULL)"
-            ).fetchall()
+            rows = conn.execute(WATCH).fetchall()
+            upkeep = conn.execute(
+                "SELECT EXISTS (SELECT 1 FROM oidc_logout WHERE done_at < ?)"  # noqa: S608 (constant)
+                " OR EXISTS (SELECT 1 FROM oidc_grant INDEXED BY oidc_grant_open"
+                f" WHERE logout_at IS NULL AND (from_before = 1 OR {_GONE}))",
+                (old,),
+            ).fetchone()[0]
         ended = [(row, reason) for row in rows if (reason := self._ended(row, now)) is not None]
-        if not ended:
+        if not ended and not upkeep:
             return
         stamp = _iso(now)
         with self._store.unit() as conn:
+            conn.execute("DELETE FROM oidc_logout WHERE done_at < ?", (old,))
             conn.execute(
-                "DELETE FROM oidc_logout WHERE done_at < ?",
-                (_iso(now - timedelta(days=KEEP_DAYS)),),
+                "UPDATE oidc_grant INDEXED BY oidc_grant_open SET logout_at = ?"  # noqa: S608 (constant)
+                f" WHERE logout_at IS NULL AND {_GONE}",
+                (stamp,),
             )
             queued: set[tuple[str, ...]] = set()
             for row, reason in ended:
                 grant_id, client_id, principal, issuer = (str(v) for v in row[:4])
                 sid = str(row[4]) if row[4] is not None else None
-                if not conn.execute(
-                    "UPDATE oidc_grant SET logout_at = ? WHERE id = ? AND logout_at IS NULL",
-                    (stamp, grant_id),
-                ).rowcount:
-                    continue  # another process was first
-                self._oidc.end_grant(conn, grant_id)
+                shared = [
+                    str(r[0])
+                    for r in conn.execute(
+                        "SELECT id FROM oidc_grant INDEXED BY oidc_grant_open"
+                        " WHERE session_hash = ? AND client_id = ? AND issuer = ? AND sid IS ?"
+                        " AND logout_at IS NULL",
+                        (str(row[13]), client_id, issuer, sid),
+                    ).fetchall()
+                ]
+                if grant_id not in shared:
+                    continue  # went with another one, or another process was first
+                for each in shared:
+                    conn.execute("UPDATE oidc_grant SET logout_at = ? WHERE id = ?", (stamp, each))
+                    self._oidc.end_grant(conn, each)
+                if row[14] and reason in _UNDATED:
+                    continue  # as far as MVD can tell it had ended before the upgrade
                 key = (client_id, principal, issuer, sid or "")
                 if key in queued:
                     continue
@@ -160,11 +207,15 @@ class SignOuts:
                         stamp,
                     ),
                 )
+            conn.execute(
+                "UPDATE oidc_grant INDEXED BY oidc_grant_open SET from_before = 0"
+                " WHERE from_before = 1 AND logout_at IS NULL"
+            )
 
     def _ended(self, row: sqlite3.Row | tuple[object, ...], now: datetime) -> str | None:
         """Why this sign-in has ended, or None while it stands (or its session ran out)."""
         principal_id, revoked, service, off = str(row[2]), row[5], str(row[6]), row[7]
-        token_id, expires, ended, token_revoked = str(row[8]), str(row[9]), row[10], row[11]
+        token_id, ended, token_revoked = str(row[8]), row[10], row[11]
         if off is not None:
             return "service"
         if ended is not None or token_revoked is not None:
@@ -175,8 +226,11 @@ class SignOuts:
         found = self._identities.token_principal(token_id)
         if found is not None:
             person = found[0]  # with the restriction of the session's token, if any
-        elif expires > _iso(now):
-            return "session"  # the token stopped before its time (its role ended)
+        else:
+            # The clock again: the time may have passed since this round began.
+            passed = _iso(max(now, datetime.now(UTC)))
+            if all(end is None or str(end) > passed for end in (row[9], row[12])):
+                return "role"  # the token stopped before its time: its role ended
         if not self._permissions.allowed(person, USE_ACTION, service_scope(service)):
             return "right"
         return "sign-in" if revoked is not None else None
@@ -208,7 +262,10 @@ class SignOuts:
     def _deliver(self, now: datetime | None) -> int:
         arrived = 0
         failed: set[str] = set()
+        began = monotonic()
         for _ in range(BATCH):
+            if monotonic() - began >= ROUND_SECONDS:
+                break
             moment = now or datetime.now(UTC)
             claimed = self._claim(moment, failed)
             if claimed is None:

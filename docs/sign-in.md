@@ -23,10 +23,14 @@ People sign in to MVD in one of these ways (ADR 0001, ADR 0010):
   works; afterwards add a passkey or set up a password.
 
 A passkey, and a password with its second step, count as a **strong** sign-in: only those show
-vault values, mark Concierge messages as instructions and sign in to other services through
-MVD. A link (by mail or from `mvd link`) and a token do not. Another service is told which of
-the two it was ([sso.md](sso.md#how-the-person-signed-in)); one that insists on a passkey
-refuses a password sign-in.
+vault values and mark Concierge messages as instructions. A link (by mail or from `mvd link`)
+and a token do not.
+
+Every way of signing in to MVD also signs in to the other services you may use. MVD tells the
+service how you signed in ([sso.md](sso.md#how-the-person-signed-in)): `mvd:passkey`,
+`mvd:strong` (password with a second step) or `mvd:secret` (a link or a token). MVD itself asks
+for a strong sign-in only when the service sends `max_age`; otherwise the service decides what
+it accepts, so one that insists on a passkey refuses the others.
 
 ## The last way to sign in
 

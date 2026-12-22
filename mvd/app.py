@@ -500,17 +500,13 @@ PROPOSAL_ID = re.compile(r"pr_[0-9a-f]{24}")
 
 log = logging.getLogger(__name__)
 WAKE_INTERVAL = 20.0  # seconds between looks for wakes that are due
+SIGN_OUT_INTERVAL = 20.0  # seconds between looks for sign-ins that ended
 
 
 async def _send_wakes(core: Core) -> None:
     """Send due wakes while the server runs (ADR 0009 decision 5); ``mvd wake send`` does the
     same once from a timer. Claims are atomic, so both may run."""
     while True:
-        try:
-            # Sign-ins that ended in MVD end at the services too (ADR 0005 decision 5).
-            await anyio.to_thread.run_sync(send_sign_outs, core)
-        except Exception:  # a store hiccup must not stop the loop
-            log.exception("sending sign-outs failed")
         try:
             await anyio.to_thread.run_sync(wake_send, core)
         except Exception:  # a store hiccup must not stop the loop
@@ -528,6 +524,17 @@ async def _send_wakes(core: Core) -> None:
         await anyio.sleep(WAKE_INTERVAL)
 
 
+async def _send_sign_outs(core: Core) -> None:
+    """Sign-ins that ended in MVD end at the services too (ADR 0005 decision 5). A task of its
+    own, so a slow service does not hold up the rounds above."""
+    while True:
+        try:
+            await anyio.to_thread.run_sync(send_sign_outs, core)
+        except Exception:  # a store hiccup must not stop the loop
+            log.exception("sending sign-outs failed")
+        await anyio.sleep(SIGN_OUT_INTERVAL)
+
+
 def create_app(core: Core, public_listener: bool = False) -> FastAPI:
     """The web app. ``public_listener``: this app serves a public entrance's own listener
     (ADR 0013 A), where every request follows the public rules; the background rounds run
@@ -539,6 +546,7 @@ def create_app(core: Core, public_listener: bool = False) -> FastAPI:
         async with mcp.running(), anyio.create_task_group() as tasks:
             if not public_listener:
                 tasks.start_soon(_send_wakes, core)
+                tasks.start_soon(_send_sign_outs, core)
             try:
                 yield
             finally:

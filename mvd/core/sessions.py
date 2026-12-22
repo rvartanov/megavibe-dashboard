@@ -179,6 +179,29 @@ class Sessions:
         sign-in in the background does not keep the person's MVD session awake."""
         return self._live(key, touch=False)
 
+    def ran_out(self, key: str) -> bool:
+        """Whether the session with this stored digest is over only because time passed: idle,
+        past its end, or its token past its end. False while it lives and when something ended
+        it (a sign-out, a revoked token, a blocked person). A session that is no longer stored
+        ran out: rows are removed a day after their end."""
+        with self._store.reading() as conn:
+            row = conn.execute(
+                "SELECT w.ended_at, w.expires_at, w.last_seen_at, t.revoked_at, t.expires_at,"
+                " p.active FROM web_session w JOIN token t ON t.id = w.token"
+                " JOIN principal p ON p.id = w.principal WHERE w.hash = ?",
+                (key,),
+            ).fetchone()
+        if row is None:
+            return True
+        if row[0] is not None or row[3] is not None or not row[5]:
+            return False
+        now = datetime.now(UTC)
+        return (
+            str(row[1]) <= iso(now)
+            or str(row[2]) <= iso(now - timedelta(minutes=IDLE_MINUTES))
+            or (row[4] is not None and str(row[4]) <= iso(now))
+        )
+
     def _live(self, key: str, *, touch: bool) -> LiveSession | None:
         with self._store.reading() as conn:
             row = conn.execute(

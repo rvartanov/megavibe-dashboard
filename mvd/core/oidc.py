@@ -61,7 +61,7 @@ from mvd.core.oauth import (
     with_query,
 )
 from mvd.core.permissions import Permissions, scope_segment
-from mvd.core.sessions import LiveSession, Method, Sessions
+from mvd.core.sessions import IDLE_MINUTES, LiveSession, Method, Sessions
 from mvd.core.storage import Migration, Schema, Store, utc_now
 
 USE_ACTION = "core.service.use"
@@ -89,6 +89,9 @@ FORWARD_PREFIX = "mvdfs_"
 FORWARD_SECONDS = 60 * 60
 _LABEL = r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?"
 HOST = re.compile(rf"{_LABEL}(\.{_LABEL})+(:[0-9]{{1,5}})?")
+
+_NOW = "strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now')"
+_IDLE = f"strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now', '-{IDLE_MINUTES} minutes')"
 
 SCHEMA = Schema(
     "oidc",
@@ -210,13 +213,25 @@ SCHEMA = Schema(
                 # The ``sid`` claim of the ID token; empty when the service never got one (a
                 # sign-in from before this step, or a forward service).
                 "ALTER TABLE oidc_grant ADD COLUMN sid TEXT",
-                # When the end of this sign-in was queued for the service (see signout.py).
+                # When the watch on this sign-in stopped: its end was queued for the service, or
+                # there is nothing left to tell (see signout.py).
                 "ALTER TABLE oidc_grant ADD COLUMN logout_at TEXT",
-                # What ended before this step is not announced afterwards.
-                "UPDATE oidc_grant SET logout_at = strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now')"
-                " WHERE revoked_at IS NOT NULL OR session_hash IN"
-                " (SELECT hash FROM web_session WHERE ended_at IS NOT NULL)",
-                "CREATE INDEX oidc_grant_session ON oidc_grant (session_hash)",
+                # What ended before this step, in any way, stays ended and is not announced.
+                f"UPDATE oidc_grant SET logout_at = {_NOW},"  # noqa: S608 (constants only)
+                f" revoked_at = COALESCE(revoked_at, {_NOW})"
+                " WHERE revoked_at IS NOT NULL"
+                " OR client_id IN (SELECT client_id FROM oidc_service"
+                " WHERE disabled_at IS NOT NULL)"
+                " OR NOT EXISTS (SELECT 1 FROM web_session w JOIN token t ON t.id = w.token"
+                " JOIN principal p ON p.id = w.principal WHERE w.hash = oidc_grant.session_hash"
+                f" AND w.ended_at IS NULL AND w.expires_at > {_NOW}"
+                f" AND w.last_seen_at > {_IDLE} AND t.revoked_at IS NULL"
+                f" AND (t.expires_at IS NULL OR t.expires_at > {_NOW}) AND p.active = 1)",
+                # Rights cannot be weighed here: 1 until the first round has looked at them.
+                "ALTER TABLE oidc_grant ADD COLUMN from_before INTEGER NOT NULL DEFAULT 0",
+                "UPDATE oidc_grant SET from_before = 1 WHERE logout_at IS NULL",
+                # Grants are kept; the watch reads only the open ones.
+                "CREATE INDEX oidc_grant_open ON oidc_grant (session_hash) WHERE logout_at IS NULL",
                 "CREATE INDEX oidc_code_grant ON oidc_code (grant_id)",
                 """CREATE TABLE oidc_logout (
                     id            TEXT PRIMARY KEY,
@@ -984,7 +999,7 @@ class OIDC:
         grant_id = str(row[0])
         if row[5] is not None:
             # A code used twice was stolen or replayed: end what it gave.
-            self.end_grant(conn, grant_id)
+            self._end_reused(conn, grant_id)
             failure = OAuthError("invalid_grant", "the code was already used")
         else:
             conn.execute(
@@ -1020,7 +1035,7 @@ class OIDC:
                 ).fetchone()
                 if old is not None:
                     # A refresh token used twice: someone else has a copy; end the sign-in.
-                    self.end_grant(conn, str(old[0]))
+                    self._end_reused(conn, str(old[0]))
                     failure = OAuthError("invalid_grant", "the refresh token was already used")
             elif not hmac.compare_digest(str(row[1]), service.client_id) or str(row[2]) != issuer:
                 # A refresh keeps the issuer of the code exchange that started the grant.
@@ -1104,10 +1119,30 @@ class OIDC:
         conn.execute("DELETE FROM oidc_access WHERE grant_id = ?", (grant_id,))
         conn.execute("DELETE FROM oidc_forward_session WHERE grant_id = ?", (grant_id,))
 
+    def _end_reused(self, conn: sqlite3.Connection, grant_id: str) -> None:
+        """A code or refresh token of this sign-in was used twice: end it, and every other one
+        of the same MVD session at the same service. They share a ``sid``, so the service
+        ends them all. A sign-in that had already ended takes no later one with it."""
+        row = conn.execute(
+            "SELECT session_hash, client_id FROM oidc_grant WHERE id = ? AND revoked_at IS NULL",
+            (grant_id,),
+        ).fetchone()
+        if row is None:
+            return
+        self.end_grant(conn, grant_id)
+        for (other,) in conn.execute(
+            "SELECT id FROM oidc_grant INDEXED BY oidc_grant_open"
+            " WHERE session_hash = ? AND client_id = ? AND logout_at IS NULL",
+            (str(row[0]), str(row[1])),
+        ).fetchall():
+            self.end_grant(conn, str(other))
+
     def _live_grant(self, conn: sqlite3.Connection, grant_id: str) -> LiveSession | None:
         """The MVD session of a grant that still stands: not revoked, its service enabled, the
         MVD session that started it alive and the person still holding
-        ``core.service.use`` on the service. Anything else ends the grant."""
+        ``core.service.use`` on the service. Anything else ends the grant, except a session
+        that only went idle or ran out: that is refused too, for good, but it is not a
+        sign-out, so nothing is ended for the service to hear about (signout.py)."""
         row = conn.execute(
             "SELECT g.principal, g.session_hash, g.revoked_at, s.name, s.disabled_at"
             " FROM oidc_grant g JOIN oidc_service s ON s.client_id = g.client_id"
@@ -1117,6 +1152,8 @@ class OIDC:
         if row is None or row[2] is not None:
             return None
         live = None if row[4] is not None else self._sessions.live_by_digest(str(row[1]))
+        if live is None and row[4] is None and self._sessions.ran_out(str(row[1])):
+            return None
         if (
             live is None
             or live.principal.id != str(row[0])
