@@ -1,0 +1,371 @@
+"""Import the hub's participants and conversations (ADR 0013 decision 13).
+
+Part of ``mvd hub import --hub-db COPY [--apply]``; the wiki part is
+:mod:`mvd.docs.hub_import`, and :mod:`mvd.app` runs both in one transaction. Reads a copy of
+the hub database (schema version :data:`HUB_SCHEMA`), read-only, and carries over:
+
+- each **participant** as a principal, found by name: an MVD principal with the same name
+  (in MVD's spelling: lower case, spaces as ``-``) and kind is reused, otherwise a new one is
+  made, inactive when the hub had the participant inactive. A new principal has no token,
+  password or passkey, so it cannot sign in until the operator gives it a way in;
+- **conversations** with their space (the hub's domain), title, creator and time; a hub id
+  ``c_<hex>`` becomes ``cv_<hex>``, so the same conversation keeps the same hex part;
+  ``private`` stays private only with exactly two members, as MVD requires;
+- **members** with who added them and when, and their **read marker**: the higher of the
+  hub's marker for that conversation and the member's "seen up to" of the inbox;
+- **messages** with their ``seq`` (so the order and the read markers stay), id, author,
+  time, kind, text, ``reply_to``, ``@mentions`` and, for a task, its assignee and status.
+
+Not imported here: hub tokens, web sessions, passkeys, OAuth clients and codes, wake routes,
+webhook secrets, beacons, MVD links, profiles, "later" marks, domain rights, the hub's audit
+log, the archive mark of a conversation, the log of moved messages and the hub's
+member/admin/trusted level of a message's author (MVD keeps the role a message was written
+as, which the hub did not have). Text is never printed or audited, only counted.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import sqlite3
+from collections import Counter
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from mvd.communication.conversations import CONVERSATION_ID, KINDS, MESSAGE_ID, SPACE, STATUSES
+from mvd.core.identity import NAME, Identities, Kind
+
+HUB_SCHEMA = 18
+TABLES = ("comm_conversation", "comm_member", "comm_message")
+_HUB_CONVERSATION = re.compile(r"c_([0-9a-f]{16})")
+_HUB_KIND = {"human": Kind.PERSON, "agent": Kind.AGENT}
+
+
+class HubImportError(ValueError):
+    """The hub database or the MVD side is not fit for the import; nothing was written.
+    The message names tables and counts, never content."""
+
+
+def open_hub(source: Path) -> sqlite3.Connection:
+    """The hub database at ``source``, read-only, after checking its schema version."""
+    if not source.is_file():
+        raise HubImportError("the hub database file does not exist")
+    try:
+        conn = sqlite3.connect(f"{source.resolve().as_uri()}?mode=ro", uri=True)
+        version = int(conn.execute("PRAGMA user_version").fetchone()[0])
+    except sqlite3.Error as exc:
+        raise HubImportError(f"the hub database cannot be read: {exc}") from None
+    if version != HUB_SCHEMA:
+        conn.close()
+        raise HubImportError(
+            f"the hub database has schema version {version}; this import reads {HUB_SCHEMA}"
+        )
+    return conn
+
+
+def utc_time(value: object) -> str:
+    """A hub time (``...Z``) as MVD writes times: the same moment, ISO 8601 in UTC."""
+    try:
+        moment = datetime.fromisoformat(str(value))
+    except ValueError:
+        raise HubImportError("the hub database holds a time that is not ISO 8601") from None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    return moment.astimezone(UTC).isoformat(timespec="microseconds")
+
+
+def mvd_name(name: str) -> str:
+    """A hub name in MVD's spelling: lower case, spaces as ``-``, other signs left out."""
+    spelled = re.sub(r"\s+", "-", name.strip().casefold())
+    spelled = re.sub(r"[^a-z0-9._-]", "", spelled)
+    return spelled.lstrip("._-")[:48]
+
+
+# -- participants ---------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Participant:
+    hub_id: str
+    name: str  # in MVD's spelling
+    kind: Kind
+    active: bool
+    existing: str | None  # the id of the MVD principal that is reused, if any
+
+    @property
+    def actor(self) -> str:
+        """How imported history names who wrote it in its ``actor`` column."""
+        return f"{self.kind.value}:{self.name} (hub)"
+
+
+@dataclass
+class People:
+    participants: dict[str, Participant] = field(default_factory=dict)
+
+    @property
+    def reused(self) -> int:
+        return sum(1 for p in self.participants.values() if p.existing)
+
+    def new(self, kind: Kind) -> int:
+        return sum(1 for p in self.participants.values() if not p.existing and p.kind is kind)
+
+    @property
+    def new_inactive(self) -> int:
+        return sum(1 for p in self.participants.values() if not p.existing and not p.active)
+
+    def actors(self) -> dict[str, str]:
+        return {hub_id: p.actor for hub_id, p in self.participants.items()}
+
+    def create(self, identities: Identities) -> dict[str, str]:
+        """Make the principals that do not exist yet (inside the caller's transaction);
+        the hub id of every participant mapped to its MVD principal id."""
+        ids: dict[str, str] = {}
+        for hub_id, p in self.participants.items():
+            if p.existing:
+                ids[hub_id] = p.existing
+                continue
+            principal = identities.add(p.name, p.kind)
+            if not p.active:
+                identities.set_active(principal.id, False)
+            ids[hub_id] = principal.id
+        return ids
+
+
+def read_people(conn: sqlite3.Connection, identities: Identities) -> People:
+    """Every hub participant mapped to an MVD principal by name, without writing."""
+    people = People()
+    seen: dict[str, str] = {}
+    unusable = clashes = other_kind = 0
+    for hub_id, name, kind, active in conn.execute(
+        "SELECT id, name, kind, active FROM participant ORDER BY created_at, id"
+    ):
+        spelled = mvd_name(str(name))
+        if not NAME.fullmatch(spelled) or kind not in _HUB_KIND:
+            unusable += 1
+            continue
+        if spelled in seen:
+            clashes += 1
+            continue
+        seen[spelled] = str(hub_id)
+        mvd_kind = _HUB_KIND[str(kind)]
+        found = identities.by_name(spelled)
+        if found is not None and found.kind is not mvd_kind:
+            other_kind += 1
+            continue
+        people.participants[str(hub_id)] = Participant(
+            hub_id=str(hub_id),
+            name=spelled,
+            kind=mvd_kind,
+            active=bool(active),
+            existing=found.id if found else None,
+        )
+    problems = []
+    if unusable:
+        problems.append(f"{unusable} participant names cannot be written as an MVD name")
+    if clashes:
+        problems.append(f"{clashes} participant names are the same in MVD's spelling")
+    if other_kind:
+        problems.append(
+            f"{other_kind} participant names belong to an MVD principal of the other kind"
+        )
+    if problems:
+        raise HubImportError("; ".join(problems))
+    return people
+
+
+# -- conversations --------------------------------------------------------
+
+
+@dataclass
+class Report:
+    spaces: int = 0
+    conversations: int = 0
+    private: int = 0
+    members: int = 0
+    messages: int = 0
+    tasks: int = 0
+    open_tasks: int = 0
+    read_markers: int = 0
+    # Read, but not part of MVD's conversations: counted so the operator knows.
+    private_to_circle: int = 0
+    archived: int = 0
+    moves: int = 0
+    markers_of_non_members: int = 0
+
+
+@dataclass
+class Rows:
+    conversations: list[tuple[Any, ...]] = field(default_factory=list)
+    members: list[list[Any]] = field(default_factory=list)
+    messages: list[tuple[Any, ...]] = field(default_factory=list)
+
+
+def conversation_id(hub_id: object) -> str:
+    """The MVD id of a hub conversation: ``c_<hex>`` becomes ``cv_<hex>``."""
+    match = _HUB_CONVERSATION.fullmatch(str(hub_id))
+    if match is None:
+        raise HubImportError("the hub database holds a conversation id of another form")
+    new = f"cv_{match.group(1)}"
+    if not CONVERSATION_ID.fullmatch(new):  # pragma: no cover - the two forms agree
+        raise HubImportError("a conversation id does not fit MVD")
+    return new
+
+
+def read(conn: sqlite3.Connection, people: People) -> tuple[Rows, Report]:
+    """The conversations, members and messages to write, and their counts."""
+    rows, report = Rows(), Report()
+    known = people.participants
+    member_count: Counter[str] = Counter(
+        str(r[0]) for r in conn.execute("SELECT conversation FROM conversation_member")
+    )
+    spaces: set[str] = set()
+    for cid, space, visibility, title, created_by, created_at, archived_at in conn.execute(
+        "SELECT id, domain, visibility, title, created_by, created_at, archived_at"
+        " FROM conversation ORDER BY created_at, id"
+    ):
+        if not SPACE.fullmatch(str(space)):
+            raise HubImportError("a hub domain does not fit MVD's spelling of a space")
+        private = visibility == "private" and member_count[str(cid)] == 2
+        if visibility == "private" and not private:
+            report.private_to_circle += 1
+        report.private += int(private)
+        report.archived += int(archived_at is not None)
+        spaces.add(str(space))
+        rows.conversations.append(
+            (
+                conversation_id(cid),
+                str(space),
+                str(title),
+                int(private),
+                str(created_by),
+                utc_time(created_at),
+            )
+        )
+    creators = {str(r[0]): str(r[4]) for r in rows.conversations}
+    by_hub = {str(r[0]): conversation_id(r[0]) for r in conn.execute("SELECT id FROM conversation")}
+    report.spaces = len(spaces)
+    report.conversations = len(rows.conversations)
+
+    last_seq = {
+        str(c): int(s)
+        for c, s in conn.execute("SELECT conversation, max(seq) FROM message GROUP BY conversation")
+    }
+    inbox = {str(p): int(s) for p, s in conn.execute("SELECT participant, seq FROM inbox_seen")}
+    marks = {
+        (str(p), str(c)): int(s)
+        for p, c, s in conn.execute("SELECT participant, conversation, seq FROM conv_read")
+    }
+    members: set[tuple[str, str]] = set()
+    for cid, participant, added_by, added_at in conn.execute(
+        "SELECT conversation, participant, added_by, added_at FROM conversation_member"
+        " ORDER BY added_at, conversation, participant"
+    ):
+        cid, participant = str(cid), str(participant)
+        members.add((participant, cid))
+        new_cid = by_hub[cid]
+        adder = str(added_by) if str(added_by) in known else creators[new_cid]
+        upto = max(marks.get((participant, cid), 0), inbox.get(participant, 0))
+        upto = min(upto, last_seq.get(cid, 0))
+        rows.members.append([new_cid, participant, adder, utc_time(added_at), upto])
+    report.members = len(rows.members)
+    report.read_markers = sum(1 for m in rows.members if m[4])
+    report.markers_of_non_members = sum(1 for key in marks if key not in members)
+
+    for (
+        seq,
+        mid,
+        cid,
+        sender,
+        kind,
+        text,
+        reply_to,
+        mentions,
+        assignee,
+        status,
+        created_at,
+    ) in conn.execute(
+        "SELECT seq, id, conversation, sender, kind, text, reply_to, mentions, assignee,"
+        " status, created_at FROM message ORDER BY seq"
+    ):
+        if not MESSAGE_ID.fullmatch(str(mid)) or kind not in KINDS:
+            raise HubImportError("the hub database holds a message of another form")
+        is_task = kind == "task"
+        if is_task != (assignee is not None) or is_task != (status is not None):
+            raise HubImportError("the hub database holds a task without assignee or status")
+        if status is not None and status not in STATUSES:
+            raise HubImportError("the hub database holds a task with an unknown status")
+        try:
+            named = json.loads(str(mentions))
+        except ValueError:
+            raise HubImportError("the hub database holds mentions that are not JSON") from None
+        if not isinstance(named, list) or not all(isinstance(n, str) for n in named):
+            raise HubImportError("the hub database holds mentions that are not a list")
+        report.tasks += int(is_task)
+        report.open_tasks += int(status in ("open", "accepted"))
+        rows.messages.append(
+            (
+                int(seq),
+                str(mid),
+                by_hub[str(cid)],
+                str(sender),
+                str(kind),
+                str(text),
+                None if reply_to is None else str(reply_to),
+                named,
+                None if assignee is None else str(assignee),
+                None if status is None else str(status),
+                utc_time(created_at),
+            )
+        )
+    report.messages = len(rows.messages)
+    report.moves = int(conn.execute("SELECT count(*) FROM message_move").fetchone()[0])
+    return rows, report
+
+
+def write(db: sqlite3.Connection, rows: Rows, ids: Mapping[str, str]) -> None:
+    """Write the rows inside the caller's transaction, hub ids turned into MVD ids."""
+
+    def pid(hub_id: str) -> str:
+        try:
+            return ids[hub_id]
+        except KeyError:
+            raise HubImportError("a message or member names an unknown participant") from None
+
+    db.executemany(
+        "INSERT INTO comm_conversation (id, space, title, private, created_by, created_at)"
+        " VALUES (?, ?, ?, ?, ?, ?)",
+        [(c[0], c[1], c[2], c[3], pid(c[4]), c[5]) for c in rows.conversations],
+    )
+    db.executemany(
+        "INSERT INTO comm_member (conversation, principal, added_by, added_at, read_upto)"
+        " VALUES (?, ?, ?, ?, ?)",
+        [(m[0], pid(m[1]), pid(m[2]), m[3], 0) for m in rows.members],
+    )
+    db.executemany(
+        "INSERT INTO comm_message (seq, id, conversation, author, role, kind, body, reply_to,"
+        " mentions, assignee, status, created_at) VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)",
+        [
+            (
+                m[0],
+                m[1],
+                m[2],
+                pid(m[3]),
+                m[4],
+                m[5],
+                m[6],
+                json.dumps(list(dict.fromkeys(ids[n] for n in m[7] if n in ids))),
+                None if m[8] is None else pid(m[8]),
+                m[9],
+                m[10],
+            )
+            for m in rows.messages
+        ],
+    )
+    # The markers last: they name messages that are now there.
+    db.executemany(
+        "UPDATE comm_member SET read_upto = ? WHERE conversation = ? AND principal = ?",
+        [(m[4], m[0], pid(m[1])) for m in rows.members if m[4]],
+    )

@@ -1,8 +1,8 @@
 # Docs (the wiki)
 
 The docs domain is the estate wiki (ADR 0013, part C). It holds pages, registers, values and
-the decision log; proposals with review, the import of the hub's handbook and the daily copy
-to the handbook-copy repository follow in their own changes.
+the decision log; proposals with review and the daily copy to the handbook-copy repository
+follow in their own changes. The hub's handbook moves in with `mvd hub import` (below).
 
 ## Pages
 
@@ -129,3 +129,41 @@ Registers and the log keep the hub's names too: `reg_list`, `reg_write`, `reg_de
 `hb_log` and `hb_log_read`. New: `reg_history`, `hb_values`, `hb_value`, and `hb_decide`, the
 decision tool shown to whoever may record decisions (`docs.log.decide`) without
 `docs.log.write`. `hb_log` with kind `decision` checks the same action.
+
+## Moving in from the hub
+
+`mvd hub import --data DIR --hub-db COPY [--apply]` (ADR 0013 decision 13) reads a copy of the
+hub database (schema version 18), read-only, and carries the handbook into the wiki and the
+conversations into the communication domain (`docs/domains/communication.md`), with the
+hub's participants as principals. It runs once, into empty tables: it refuses, naming
+them, when any of `docs_page`, `docs_version`, `docs_register`, `docs_entry`, `docs_value`,
+`docs_log`, `comm_conversation`, `comm_member` or `comm_message` holds data. Without
+`--apply` it is a dry run: it reads everything, prints what it would import and changes
+nothing. With `--apply` it writes everything in one transaction, all or nothing, and adds
+one audit entry (`operator:cli`, `hub.import`) with counts only. The output is counts only,
+never a name, a text or a value. Rehearse it on a copy first.
+
+- **Participants** become principals by name, in MVD's spelling (lower case, spaces as `-`):
+  an existing principal with that name and kind is reused; otherwise a new person or agent is
+  made, inactive when the hub had the participant inactive. Two hub names with the same MVD
+  spelling, or a name that belongs to a principal of the other kind, stop the import. New
+  principals get no token, password or passkey, and no grants.
+- **Pages** come with every version: title, text, reason, author, `restored_from` and time,
+  and the owner. The hub kept a request's source inside the reason, so `source` stays empty.
+- **Registers** come with their fields and every version of every entry, retired ones too; a
+  `participant` field holds the MVD principal id. The time of a register's first entry is its
+  creation time (the hub did not keep one).
+- **Values**: the hub kept only the current value, so each becomes version 1.
+- **The decision log** keeps its `seq`, kind, text, page and author; the day is the UTC day of
+  the line's time.
+- Times keep their moment, written as MVD writes times (ISO 8601 in UTC).
+
+History is kept as it was: the privacy check that refuses new text does not stop the import.
+The output counts the kept page versions, entry versions and log lines it would refuse as
+new text. Not imported in this step: the hub's proposals (counted), page and register
+classes and domains (rights come from grants), and the search index (rebuilt from the pages).
+
+Left for the `/v0` compatibility listener (ADR 0013 decision 12), not this import: hub
+tokens, OAuth clients and codes, passkeys, web sessions, wake routes and webhook secrets,
+beacons, MVD links and domain rights. That listener will need the mapping from hub
+participant to MVD principal; it follows from the names, as above.

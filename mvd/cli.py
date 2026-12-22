@@ -3,7 +3,7 @@
 Subcommands: ``mvd --version``, ``mvd init``, ``mvd serve`` and
 ``mvd link``, ``mvd audit verify <path>``, ``mvd monitoring validate|run|status|record|import`` and
 ``mvd system routes|preview|apply|rollback|status|recheck|abandon`` and
-``mvd security import`` and ``mvd operator service|role|connect``.
+``mvd security import``, ``mvd hub import`` and ``mvd operator service|role|connect``.
 Messages come from the i18n catalogues; the language follows ``MVD_LANG``,
 then ``LC_ALL``, ``LC_MESSAGES`` and ``LANG``.
 """
@@ -154,6 +154,7 @@ def build_parser(lang: str) -> argparse.ArgumentParser:
     send.add_argument("--data", type=Path, required=True, help=t("cli.help.data"))
     send.set_defaults(func=_wake_send)
     _security_parsers(commands, t)
+    _hub_parsers(commands, t)
     cli_operator.add_parsers(commands, t)
 
     link = commands.add_parser("link", help=t("cli.help.link"))
@@ -171,6 +172,18 @@ def _security_parsers(commands: Any, t: Callable[[str], str]) -> None:
     imp.add_argument("--data", type=Path, required=True, help=t("cli.help.data"))
     imp.add_argument("--apply", action="store_true", help=t("cli.help.security_import_apply"))
     imp.set_defaults(func=_security_import)
+
+
+def _hub_parsers(commands: Any, t: Callable[[str], str]) -> None:
+    group = commands.add_parser("hub", help=t("cli.help.hub"))
+    sub = group.add_subparsers(dest="hub_command", metavar="COMMAND")
+    imp = sub.add_parser("import", help=t("cli.help.hub_import"))
+    imp.add_argument("--data", type=Path, required=True, help=t("cli.help.data"))
+    imp.add_argument(
+        "--hub-db", type=Path, required=True, metavar="FILE", help=t("cli.help.hub_db")
+    )
+    imp.add_argument("--apply", action="store_true", help=t("cli.help.hub_import_apply"))
+    imp.set_defaults(func=_hub_import)
 
 
 def _monitoring_parsers(commands: Any, t: Callable[[str], str]) -> None:
@@ -1077,6 +1090,70 @@ def _monitoring_import(args: argparse.Namespace, lang: str) -> int:
         print(t("cli.monitoring.import_unreadable", count=report.unreadable))
     if report.skipped_checks:
         print(t("cli.monitoring.import_skipped", checks=", ".join(report.skipped_checks)))
+    return EXIT_OK
+
+
+def _hub_import(args: argparse.Namespace, lang: str) -> int:
+    """Import a copy of the hub database (dry run unless --apply); counts only."""
+    from mvd.app import HUB_IMPORT_ERRORS, build_core, hub_import
+    from mvd.core.identity import Kind
+
+    def t(key: str, **params: object) -> str:
+        return i18n.translate(key, lang, **params)
+
+    core = build_core(args.data)
+    try:
+        report = hub_import(core, args.hub_db, apply=args.apply)
+    except HUB_IMPORT_ERRORS as exc:
+        print(t("cli.hub.error", reason=exc), file=sys.stderr)
+        return EXIT_PROBLEMS
+    finally:
+        core.store.close()
+    hb, cv, people = report.handbook, report.conversations, report.people
+    print(
+        t(
+            "cli.hub.imported" if report.applied else "cli.hub.import_dry_run",
+            pages=hb.pages,
+            versions=hb.versions,
+            owners=hb.owners,
+            registers=hb.registers,
+            entries=hb.entries,
+            entry_versions=hb.entry_versions,
+            retired=hb.retired,
+            values=hb.values,
+            log=hb.log,
+            conversations=cv.conversations,
+            spaces=cv.spaces,
+            members=cv.members,
+            messages=cv.messages,
+            tasks=cv.tasks,
+            open=cv.open_tasks,
+            markers=cv.read_markers,
+        )
+    )
+    print(
+        t(
+            "cli.hub.import_people",
+            reused=people.reused,
+            people=people.new(Kind.PERSON),
+            agents=people.new(Kind.AGENT),
+            inactive=people.new_inactive,
+        )
+    )
+    if hb.flagged:
+        print(t("cli.hub.import_flagged", count=hb.flagged))
+    left = (hb.proposals, cv.archived, cv.moves, cv.markers_of_non_members, cv.private_to_circle)
+    if any(left):
+        print(
+            t(
+                "cli.hub.import_left_out",
+                proposals=hb.proposals,
+                archived=cv.archived,
+                moves=cv.moves,
+                markers=cv.markers_of_non_members,
+                circles=cv.private_to_circle,
+            )
+        )
     return EXIT_OK
 
 

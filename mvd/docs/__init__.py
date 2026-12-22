@@ -5,8 +5,8 @@ forever (author, time, reason and source), with history, the changed lines betwe
 versions, restore as a new version, an owner per page and a simple search. The MCP tools
 keep the hub's handbook names (``hb_*``). Registers with entries and checks (``reg_*``),
 values (``hb_values``, ``hb_value``) and the decision log (``hb_log``, ``hb_log_read``) live
-next to the pages. Proposals with review and the import of the hub's handbook arrive in
-their own changes. See ``docs/domains/docs.md``.
+next to the pages. Proposals with review arrive in their own change; the hub's handbook
+moves in through :mod:`mvd.docs.hub_import` (``mvd hub import``). See ``docs/domains/docs.md``.
 
 Actions:
 
