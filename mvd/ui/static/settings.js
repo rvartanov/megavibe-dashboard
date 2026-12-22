@@ -6,6 +6,7 @@
 // Each typed field has its own explicit Save; a value set on the server is read only; a
 // secret is write only (Set / Replace / Remove) and is never shown back.
 import { esc } from "/static/ds/js/nav.js";
+import { figure, partOf } from "/static/brand.js";
 import { formatDateTime } from "/static/ds/js/i18n.js";
 import { iconSvg } from "/static/ds/js/icons.js";
 
@@ -202,9 +203,9 @@ function fieldHtml(ctx, s, may, secrets, clears) {
 function aboutHtml(ctx, line) {
   const { t } = ctx;
   const values = (line && line.values) || {};
-  return `<dl class="mvd-settings__about">
+  return `${figure()}<dl class="mvd-settings__about">
     <dt>${esc(t("settings.about.version"))}</dt><dd>${esc(values.version || "")}</dd>
-    <dt>${esc(t("settings.about.backup"))}</dt><dd>${esc(values.backup_at ? formatDateTime(values.backup_at) : t("settings.about.no_backup"))}</dd></dl>`;
+    <dt>${esc(t("settings.about.backup"))}</dt><dd>${esc(values.backup_at ? formatDateTime(values.backup_at) : t("settings.about.no_backup"))}</dd></dl><p>${partOf(t)}</p>`;
 }
 
 // Background work: one line per job, with its state (icon and word), last run, and the

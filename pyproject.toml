@@ -59,6 +59,10 @@ addopts = ["-ra", "--strict-markers", "--import-mode=importlib"]
 target-version = "py311"
 line-length = 100
 
+[tool.ruff.format]
+# Vendored from the design system, kept byte for byte.
+exclude = ["tools/check_brand.py"]
+
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "S", "BLE", "C4", "SIM", "RUF", "PT"]
 ignore = []

@@ -5,6 +5,7 @@
 // .value / textContent only, never kept after the page changes, and hides itself after a
 // minute. Plain ES module, no build step; every text goes through ctx.t and esc().
 import { esc } from "/static/ds/js/nav.js";
+import { figurePage } from "/static/brand.js";
 
 const API = "/api/security";
 const HIDE_AFTER_MS = 60_000;
@@ -99,8 +100,8 @@ export async function showSecurity(ctx) {
   } catch (error) {
     if (error.signin) throw error;
     ctx.main.innerHTML = `<h1>${esc(ctx.t("vault.title"))}</h1>
-      <p class="ds-callout ds-callout--${error.status === 409 ? "info" : "danger"}" role="alert">${esc(ctx.t(error.status === 409 ? "vault.not_configured" : "vault.error.unavailable"))}
-      <a href="#/settings">${esc(ctx.t("settings.set_up_link"))}</a></p>`;
+      ${figurePage(`<p class="ds-callout ds-callout--${error.status === 409 ? "info" : "danger"}" role="alert"><span>${esc(ctx.t(error.status === 409 ? "vault.not_configured" : "vault.error.unavailable"))}
+      <a href="#/settings">${esc(ctx.t("settings.set_up_link"))}</a></span></p>`)}`;
     return;
   }
   // Everything lives in one page-local root: a new render or another page replaces it, and its

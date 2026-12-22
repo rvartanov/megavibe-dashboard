@@ -2,6 +2,8 @@
 
 ## Unreleased / Niet uitgebracht
 
+- The app shows its own artwork: the mark in the header and the app icon on sign-in, first run (no passkeys yet), empty pages, errors and Settings › About, in a light and a dark version; "Part of MegaVibe" stands in the footer and on About. The header and footer of the sign-in page are now in your language too, and CI checks the brand files.
+- De app toont zijn eigen beeld: het merkteken in de kop en het app-icoon bij aanmelden, eerste gebruik (nog geen passkeys), lege pagina's, fouten en Instellingen › Over, in een lichte en een donkere versie; "Onderdeel van MegaVibe" staat in de voettekst en bij Over. De kop en voettekst van de aanmeldpagina zijn nu ook in je eigen taal, en CI controleert de merkbestanden.
 - `/openapi.json`, the description of the API, answers signed-in callers only: agents with their token on a private address, people with their session on every address. Before, anyone who could reach MVD could read it.
 - `/openapi.json`, de beschrijving van de API, antwoordt alleen wie is aangemeld: agents met hun token op een privéadres, mensen met hun sessie op elk adres. Eerst kon iedereen die MVD kon bereiken hem lezen.
 - CI scans the full history for secrets with gitleaks (pinned version, checked against its SHA-256) on every pull request and on main, and Dependabot proposes grouped weekly updates for the Python packages and the GitHub actions.

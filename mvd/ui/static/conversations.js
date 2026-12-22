@@ -4,6 +4,7 @@
 // every interpolation goes through esc(), every text through ctx.t.
 // Plain ES module, no build step.
 import { esc } from "/static/ds/js/nav.js";
+import { figurePage } from "/static/brand.js";
 import { formatDateTime } from "/static/ds/js/i18n.js";
 
 const API = "/api/communication";
@@ -87,7 +88,7 @@ async function showList(ctx) {
   if (!onView("")) return;
   main.innerHTML = `<h1>${esc(t("communication.title"))}</h1><p>${esc(t("communication.intro"))}</p>
     <p id="conv-status" role="status"></p>
-    ${conversations.length ? `<ul class="mvd-routes">${conversations.map((c) => conversationRow(ctx, c)).join("")}</ul>` : `<p class="ds-muted">${esc(t("communication.empty"))}</p>`}
+    ${conversations.length ? `<ul class="mvd-routes">${conversations.map((c) => conversationRow(ctx, c)).join("")}</ul>` : figurePage(`<p class="ds-muted">${esc(t("communication.empty"))}</p>`)}
     <section aria-labelledby="conv-new"><h2 id="conv-new">${esc(t("communication.new"))}</h2>
     <form class="mvd-route-form mvd-conv-new">
       <label class="ds-field"><span class="ds-label">${esc(t("communication.new.title"))}</span>

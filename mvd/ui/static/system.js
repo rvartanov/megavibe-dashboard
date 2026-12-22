@@ -2,6 +2,7 @@
 // and DNS at the provider (dns.js).
 // Plain ES module, no build step. Every text goes through ctx.t, every interpolation through esc().
 import { esc } from "/static/ds/js/nav.js";
+import { figurePage } from "/static/brand.js";
 import { formatDay } from "/static/ds/js/i18n.js";
 import { MACHINE_ICONS, renderMachines } from "/static/machines.js";
 import { READ_DNS, renderDns } from "/static/dns.js";
@@ -386,6 +387,6 @@ export async function showSystem(ctx) {
     await load(ctx);
   } catch (error) {
     if (error.signin) throw error;
-    ctx.main.innerHTML = `<h1>${esc(ctx.t("domain.system"))}</h1><p class="ds-callout ds-callout--danger" role="alert">${esc(ctx.t("system.error.load"))}</p>`;
+    ctx.main.innerHTML = `<h1>${esc(ctx.t("domain.system"))}</h1>${figurePage(`<p class="ds-callout ds-callout--danger" role="alert">${esc(ctx.t("system.error.load"))}</p>`)}`;
   }
 }

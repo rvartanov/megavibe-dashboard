@@ -2,6 +2,7 @@
 // request as the server recorded it, and your own requests, which you can take back.
 // Plain ES module, no build step. Every text goes through ctx.t, every interpolation through esc().
 import { esc } from "/static/ds/js/nav.js";
+import { figurePage } from "/static/brand.js";
 import { formatDateTime } from "/static/ds/js/i18n.js";
 
 const API = "/api/core/approvals";
@@ -48,7 +49,7 @@ export async function showApprovals(ctx) {
     <p id="approvals-status" role="status"></p>
     ${missing ? `<p class="ds-callout ds-callout--info">${esc(t("approvals.gone"))}</p>` : ""}
     <section aria-labelledby="approvals-decide"><h2 id="approvals-decide">${esc(t("approvals.to_decide"))}</h2>
-    ${toDecide.length ? `<ul class="mvd-approvals">${toDecide.map((a) => card(ctx, a, focus)).join("")}</ul>` : `<p>${esc(t("approvals.none"))}</p>`}</section>
+    ${toDecide.length ? `<ul class="mvd-approvals">${toDecide.map((a) => card(ctx, a, focus)).join("")}</ul>` : figurePage(`<p>${esc(t("approvals.none"))}</p>`)}</section>
     ${mine.length ? `<section aria-labelledby="approvals-mine"><h2 id="approvals-mine">${esc(t("approvals.mine"))}</h2>
     <ul class="mvd-approvals">${mine.map((a) => mineRow(ctx, a)).join("")}</ul></section>` : ""}
     <section aria-labelledby="standing-title" id="standing"></section>`;

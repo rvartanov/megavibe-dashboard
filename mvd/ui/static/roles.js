@@ -2,6 +2,7 @@
 // and connecting an AI service as a role (ADR 0003 decisions 1 to 5 and 9).
 // Plain ES module, no build step. Every text goes through ctx.t, every interpolation through esc().
 import { esc } from "/static/ds/js/nav.js";
+import { figurePage } from "/static/brand.js";
 import { formatDay } from "/static/ds/js/i18n.js";
 
 const API = "/api/core/estate";
@@ -190,7 +191,7 @@ export async function showRoles(ctx) {
     : "";
   const list = roles.length
     ? `<ul class="mvd-roles">${roles.map((r) => roleCard(ctx, r, names, can, extra)).join("")}</ul>`
-    : `<p>${esc(t("roles.empty"))}</p>`;
+    : figurePage(`<p>${esc(t("roles.empty"))}</p>`);
   // Only the person who connected sees it again; another sign-in in this tab never does.
   for (const [key, entry] of unseen) if (entry.by !== me.id) unseen.delete(key);
   const credentials = [...unseen].map(([key, entry]) => (entry.secret ? secretBox(ctx, key, entry) : credentialBox(ctx, key, entry))).join("");

@@ -1,6 +1,7 @@
 // MVD shell: sign-in (passkey, password with a second step, token or one-time link), the domain menu from /api/core/nav, the Reception and the Concierge panel.
 // Plain ES module, no build step, no eval (AGENTS.md).
 import { registerWorker, showPush } from "/static/push.js";
+import { figure, figurePage } from "/static/brand.js";
 import { boot, esc, markCurrent, pageFromHash } from "/static/ds/js/nav.js";
 import { createI18n, formatDay } from "/static/ds/js/i18n.js";
 import { CASE_ICONS, casesSection, loadCases } from "/static/cases.js";
@@ -157,7 +158,7 @@ function showSignin(problem = "") {
     token: "signin.failed", passkey: "signin.passkey_failed", password: "signin.password_failed",
     code: "signin.code_failed", link: "signin.link_failed", throttled: "signin.too_many",
   }[problem];
-  main.innerHTML = `<section class="mvd-signin ds-card">
+  main.innerHTML = `<section class="mvd-signin ds-card">${figure()}
     <h1>${esc(t("signin.title"))}</h1>
     <p>${esc(t("signin.intro"))}</p>
     ${message ? `<p class="ds-callout ds-callout--danger" role="alert">${esc(t(message))}</p>` : ""}
@@ -212,7 +213,7 @@ function showSecondStep(answer, problem = "", method = "") {
   const methods = answer.second_step || [];
   method ||= methods.includes("totp") ? "totp" : "mail";
   const other = method === "totp" && methods.includes("mail");
-  main.innerHTML = `<section class="mvd-signin ds-card">
+  main.innerHTML = `<section class="mvd-signin ds-card">${figure()}
     <h1>${esc(t("signin.second_title"))}</h1>
     ${problem ? `<p class="ds-callout ds-callout--danger" role="alert">${esc(t(problem))}</p>` : ""}
     <form><label class="ds-field"><span class="ds-label">${esc(t("signin.code"))}</span>
@@ -264,7 +265,7 @@ async function showPasskeys() {
         <span><strong>${esc(p.name)}</strong><br><span class="ds-muted">${esc(p.last_used_at ? t("passkeys.last_used", { date: formatDay(p.last_used_at) }) : t("passkeys.never_used"))}</span></span>
         <button class="ds-btn" type="button" data-id="${esc(p.id)}" aria-label="${esc(t("passkeys.remove_named", { name: p.name }))}"${p.last_method ? ` disabled aria-describedby="passkeys-last"` : ""}>${esc(t("passkeys.remove"))}</button></li>`).join("")}</ul>
       ${last ? `<p id="passkeys-last" class="ds-hint">${esc(t("passkeys.last_method"))}</p>` : ""}`
-    : `<p>${esc(t("passkeys.empty"))}</p>`;
+    : figurePage(`<p>${esc(t("passkeys.empty"))}</p>`);
   main.innerHTML = `<h1>${esc(t("passkeys.title"))}</h1><p>${esc(t("passkeys.intro"))}</p>
     <p class="ds-muted">${esc(t("passkeys.no_platform"))}</p>
     <p id="passkeys-status" role="status"></p>${list}
@@ -440,7 +441,7 @@ async function showReception() {
 
 function showDomain(name) {
   main.innerHTML = `<h1>${esc(t(`domain.${name}`))}</h1><p>${esc(t(`domain.${name}.about`))}</p>
-    <p class="ds-callout ds-callout--info">${esc(t("domain.not_moved"))}</p>`;
+    ${figurePage(`<p class="ds-callout ds-callout--info">${esc(t("domain.not_moved"))}</p>`)}`;
 }
 
 async function route() {
@@ -464,7 +465,7 @@ async function route() {
     else showDomain(page);
   } catch (error) {
     if (error.signin) return showSignin();
-    main.innerHTML = `<p class="ds-callout ds-callout--danger" role="alert">${esc(t("error.load"))}</p>`;
+    main.innerHTML = figurePage(`<p class="ds-callout ds-callout--danger" role="alert">${esc(t("error.load"))}</p>`);
   }
   document.getElementById("route-status").textContent = main.querySelector("h1")?.textContent || "";
 }
@@ -575,6 +576,8 @@ async function redeemLink() {
   }
 }
 
+// The header and the footer are on the sign-in page too, so they get their texts first.
+i18n.apply(document);
 const concierge = bindConcierge();
 document.getElementById("signout").addEventListener("click", signOut);
 const begin = () => start().catch((error) => (error.signin ? showSignin() : null));

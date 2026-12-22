@@ -105,9 +105,10 @@ def test_placeholders_cannot_reach_attributes() -> None:
 
 
 def test_every_literal_key_in_the_pages_exists() -> None:
-    """A page that asks for a text by a literal key finds it in the catalogue."""
-    en = _load(CATALOGUES / "en.json")
+    """A page that asks for a text by a literal key finds it in the catalogue, or in the one of
+    the design system, which the page merges with it."""
     static = Path(__file__).parent.parent / "mvd" / "ui" / "static"
+    en = {**_load(static / "ds" / "i18n" / "en.json"), **_load(CATALOGUES / "en.json")}
     missing = [
         f"{page.name}: {key}"
         for page in sorted(static.glob("*.js"))
