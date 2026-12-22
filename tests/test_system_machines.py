@@ -27,7 +27,7 @@ def world(tmp_path: Path) -> Iterator[tuple[Core, TestClient]]:
     core.store.close()
 
 
-def person(core: Core, name: str, *grants: dict[str, str]) -> dict[str, str]:
+def person(core: Core, name: str, *grants: dict[str, Any]) -> dict[str, str]:
     who = core.identities.add(name, Kind.PERSON)
     for grant in grants:
         core.permissions.grant(who, by=who, bootstrap=True, **grant)
@@ -296,6 +296,27 @@ def test_the_agent_records_who_made_the_machine(world: tuple[Core, TestClient]) 
     assert core.identities.created_by(agent.id) == who.id
 
 
+def test_a_right_on_one_machine_shows_that_machine_only(world: tuple[Core, TestClient]) -> None:
+    core, client = world
+    for machine in ("server-a", "server-b"):
+        enrolled(core, client, machine)
+    read = {"pattern": "system.machine.read"}
+    one = person(core, "one-machine", {**read, "scope": "machine:server-a"})
+    none = person(core, "none", {"pattern": "system.route.read"})
+    every = person(core, "every", read)
+
+    def names(auth: dict[str, str]) -> list[str]:
+        return [m["name"] for m in client.get(f"{BASE}/machines", headers=auth).json()]
+
+    assert names(one) == ["server-a"]
+    assert names(every) == ["server-a", "server-b"]
+    assert client.get(f"{BASE}/machines", headers=none).status_code == 403
+    assert client.get(f"{BASE}/machines/server-a", headers=one).json()["name"] == "server-a"
+    # Refused in the same way whether the machine exists or not.
+    for other in ("server-b", "server-z"):
+        assert client.get(f"{BASE}/machines/{other}", headers=one).status_code == 403
+
+
 def test_unknown_machines_are_told(world: tuple[Core, TestClient]) -> None:
     core, client = world
     auth = admin(core)
@@ -323,6 +344,32 @@ def test_certificates_of_machines_come_soonest_first(world: tuple[Core, TestClie
     # Without the right to read machines, what they serve stays out.
     narrow = person(core, "narrow", {"pattern": "system.certificate.read"})
     assert client.get(f"{BASE}/certificates", headers=narrow).json() == []
+
+
+def test_a_right_on_some_machines_covers_their_certificates_too(
+    world: tuple[Core, TestClient],
+) -> None:
+    core, client = world
+    for machine in ("server-a", "server-ab", "server-b"):
+        agent = enrolled(core, client, machine)
+        cert = {"host": f"{machine}.example.test", "issuer": None, "not_after": "2099-03-01"}
+        sent = client.post(f"{BASE}/agent/report", json=report(certificates=[cert]), headers=agent)
+        assert sent.status_code == 200, sent.text
+    certificates = {"pattern": "system.certificate.read"}
+    read = {"pattern": "system.machine.read"}
+
+    def seen(auth: dict[str, str]) -> tuple[list[str], list[str]]:
+        rows = client.get(f"{BASE}/certificates", headers=auth).json()
+        machines = client.get(f"{BASE}/machines", headers=auth).json()
+        return sorted(c["machine"] for c in rows), [m["name"] for m in machines]
+
+    one = person(core, "one-machine", certificates, {**read, "scope": "machine:server-a"})
+    assert seen(one) == (["server-a"], ["server-a"])
+    but = person(core, "all-but-one", certificates, {**read, "excluded": ["machine:server-b"]})
+    assert seen(but) == (["server-a", "server-ab"], ["server-a", "server-ab"])
+    assert client.get(f"{BASE}/machines/server-b", headers=but).status_code == 403
+    gone = person(core, "gone", certificates, {**read, "scope": "machine:server-z"})
+    assert seen(gone) == ([], [])
 
 
 def test_a_machine_row_says_what_needs_a_look(world: tuple[Core, TestClient]) -> None:

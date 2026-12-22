@@ -212,17 +212,28 @@ def routes(api: APIRouter, core: Core, errors: Any) -> None:
 
     @api.get("/machines")
     def list_machines(who: CallerDep) -> list[dict[str, Any]]:
+        """The machines the caller may see: a role can hold the right on some of them only."""
         with errors():
-            return perform(core, who, actions.MACHINE_READ, machines.all)
+            seen = [
+                m
+                for m in machines.all()
+                if core.permissions.allowed(who, actions.MACHINE_READ, scope(m["name"]))
+            ]
+            if not seen and actions.MACHINE_READ not in core.permissions.allowed_actions(who):
+                # Refused and audited.
+                perform(core, who, actions.MACHINE_READ, lambda: None)
+            return seen
 
     @api.get("/machines/{name}")
     def read_machine(name: str, who: CallerDep) -> dict[str, Any]:
         with errors():
+            valid = machine_name(name)
             return perform(
                 core,
                 who,
                 actions.MACHINE_READ,
-                lambda: {**machines.get(name), "new": seen_before.new(name)},
+                lambda: {**machines.get(valid), "new": seen_before.new(valid)},
+                scope=scope(valid),
             )
 
     @api.post("/machines/{name}/expected")
