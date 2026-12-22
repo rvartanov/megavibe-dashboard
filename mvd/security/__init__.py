@@ -14,14 +14,37 @@ from fastapi import APIRouter
 
 from mvd.core.context import Core
 from mvd.core.domain import Domain, Health, NavItem, Status
+from mvd.core.settings import Kind, SecretStore, Setting, TopicStatus
 from mvd.core.tools import Tool
 from mvd.security import web
 from mvd.security.actions import ACTIONS, OVERVIEW_READ, ROLES
 from mvd.security.importer import SCHEMA
-from mvd.security.service import NotConfigured, Service, Settings
+from mvd.security.secrets import VaultSecrets, vault_status
+from mvd.security.service import CREDENTIAL, ENV_DIR, ENV_KEY_FILE, NotConfigured, Service, Settings
 from mvd.security.vault import VaultError
 
 __all__ = ["DOMAIN", "Settings", "domain"]
+
+# Deploy-time, status only (design section 3.3): never a value, never a path to the key.
+SETTINGS = (
+    Setting(
+        "security.vault.directory",
+        Kind.PATH,
+        "settings.vault.directory",
+        "vault",
+        env=(ENV_DIR,),
+        editable=False,
+    ),
+    Setting(
+        "security.vault.key",
+        Kind.PATH,
+        "settings.vault.key",
+        "vault",
+        env=(ENV_KEY_FILE,),
+        credential=CREDENTIAL,
+        editable=False,
+    ),
+)
 
 
 def domain(settings: Settings | None = None) -> Domain:
@@ -42,6 +65,12 @@ def domain(settings: Settings | None = None) -> Domain:
             return Health(Status.WARNING, f"vault unavailable: {exc}")
         return Health(Status.OK)
 
+    def setup(core: Core) -> list[TopicStatus]:
+        return [vault_status(settings)]
+
+    def secret_store(core: Core) -> SecretStore:
+        return VaultSecrets(settings)
+
     return Domain(
         name="security",
         label="domain.security",
@@ -53,6 +82,9 @@ def domain(settings: Settings | None = None) -> Domain:
         tools=tools,
         health=health,
         schemas=(SCHEMA,),
+        settings=SETTINGS,
+        setup=setup,
+        secret_store=secret_store,
         order=40,
     )
 

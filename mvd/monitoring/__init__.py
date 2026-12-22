@@ -12,12 +12,17 @@ from fastapi import APIRouter
 
 from mvd.core.context import Core
 from mvd.core.domain import Domain, Health, NavItem
+from mvd.core.heartbeat import Job
+from mvd.core.settings import Kind, Setting, TopicStatus
 from mvd.core.tools import Tool
 from mvd.monitoring import web
 from mvd.monitoring.actions import ACTIONS, ROLES, STATUS_READ
 from mvd.monitoring.model import ObservationError
 from mvd.monitoring.registry import Registry, RegistryError
 from mvd.monitoring.service import (
+    ENV_RECIPIENT,
+    RECIPIENTS,
+    RUNNER_STOPPED,
     BadTimezone,
     Busy,
     NotConfigured,
@@ -29,7 +34,7 @@ from mvd.monitoring.service import (
     check_environment,
     load_registry,
 )
-from mvd.monitoring.store import SCHEMA
+from mvd.monitoring.store import SCHEMA, Ledger
 
 # What the command line reports as a plain message instead of a traceback.
 USER_ERRORS = (
@@ -42,6 +47,30 @@ USER_ERRORS = (
     BadTimezone,
     ObservationError,
 )
+
+# The registry file is deploy-time until checks move into the database (design 3.4).
+# Who gets the notices is a list of people (default: the maintainer); the older address set
+# on the server still wins. The mail itself goes through Settings > Mail.
+SETTINGS = (
+    Setting(
+        RECIPIENTS,
+        Kind.PEOPLE,
+        "settings.notices.recipients",
+        "notices",
+        legacy=(ENV_RECIPIENT,),
+        hint="settings.notices.recipients.hint",
+    ),
+    Setting(
+        "monitoring.server.registry",
+        Kind.PATH,
+        "settings.monitoring.registry",
+        "server",
+        env=("MVD_MONITORING_REGISTRY",),
+        editable=False,
+    ),
+)
+
+JOB_RUN = "monitoring.run"
 
 __all__ = [
     "DOMAIN",
@@ -68,6 +97,22 @@ def domain(settings: Settings | None = None) -> Domain:
     def tools(core: Core) -> list[Tool]:
         return web.tools(core, settings)
 
+    def setup(core: Core) -> list[TopicStatus]:
+        return Service(core, settings).setup()
+
+    # The scheduled round every minute; it keeps its own heartbeat row. Not used while
+    # nothing is watched (no registry).
+    jobs = (
+        Job(
+            JOB_RUN,
+            "settings.job.monitoring_run",
+            "mvd monitoring run",
+            RUNNER_STOPPED,
+            in_use=lambda core: Service(core, settings).registry_path() is not None,
+            last_run=lambda core: Ledger(core.store).last_beat(),
+        ),
+    )
+
     return Domain(
         name="monitoring",
         label="domain.monitoring",
@@ -79,6 +124,9 @@ def domain(settings: Settings | None = None) -> Domain:
         router=router,
         health=health,
         tools=tools,
+        settings=SETTINGS,
+        setup=setup,
+        jobs=jobs,
         order=50,
     )
 

@@ -7,13 +7,16 @@ marked ``public`` or ``private``: an ``A`` or ``AAAA`` record that points into a
 something on the private network, so changing it later needs ``system.dns.manage``; anything
 else resolves for the public and will need ``system.dns.publish``.
 
-The first provider is TransIP (REST API v6). The account name comes from
-``MVD_DNS_TRANSIP_LOGIN``, the private key from ``MVD_DNS_TRANSIP_KEY_FILE`` or the systemd
-credential ``dns-transip-key``; the key file must be a private regular file. Read tokens are
+The first provider is TransIP (REST API v6). The account name, the zones and the private key
+are server settings (Settings > DNS, ADR 0011): saved from the page, the key write only in the
+vault (``mvd/dns-transip-key``), or set on the server, which wins and locks them:
+``MVD_DNS_TRANSIP_LOGIN``, ``MVD_DNS_ZONES``, and ``MVD_DNS_TRANSIP_KEY_FILE`` or the systemd
+credential ``dns-transip-key``; a key file must be a private regular file. Read tokens are
 asked read only and kept until shortly before they expire; a change asks a short write token of
 its own (:mod:`mvd.system.dns_changes` decides what may change). ``MVD_DNS_ZONES`` (comma
-separated) limits the zones; without it every domain on the account is read. Until connections
-(ADR 0002) exist, the key is a credential file like the mail password, not a vault item.
+separated) limits the zones; without it every domain on the account is read. MVD never
+changes a record from a page: these settings only feed the read-only overview and the
+Concierge's change tools.
 """
 
 from __future__ import annotations
@@ -37,10 +40,16 @@ from typing import Any
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
+from mvd.core.settings import SettingError
+from mvd.core.settings import Settings as ServerSettings
 from mvd.system.errors import StateError
 
 API = "https://api.transip.nl/v6"
 CREDENTIAL = "dns-transip-key"
+# The server settings (Settings > DNS).
+LOGIN = "system.dns.login"
+ZONES = "system.dns.zones"
+KEY = "system.dns.transip_key"
 TOKEN_SECONDS = 30 * 60
 CACHE_SECONDS = 60
 TIMEOUT = 10.0
@@ -100,9 +109,45 @@ def reach(kind: str, content: str) -> str:
 @dataclass(frozen=True)
 class Settings:
     login: str
-    key_file: Path
+    key_file: Path | None
     zones: tuple[str, ...] = ()
     api: str = API
+    # Reads the key at use (a vault secret set on the page) when there is no key file.
+    key_reader: Callable[[], str | None] | None = None
+
+
+def _zones(text: str) -> tuple[str, ...]:
+    zones = (z.strip().lower().rstrip(".") for z in text.split(","))
+    return tuple(z for z in zones if z)
+
+
+def settings_from(server: ServerSettings) -> Settings | None:
+    """DNS settings from the server settings in force (environment, saved), or ``None``
+    when no provider is set up. A login without a key is a settings problem."""
+    login = server.text(LOGIN).strip()
+    if not login:
+        return None
+    zones = _zones(server.text(ZONES))
+    path = server.path(KEY)
+    if path is not None:
+        return Settings(login, path, zones)
+    if server.resolved(KEY).present:
+        return Settings(login, None, zones, key_reader=lambda: server.secret(KEY))
+    raise StateError("dns_settings_invalid", "no key")
+
+
+def check_key(text: str) -> str:
+    """A pasted key for Settings > DNS: a PEM RSA private key without a password. The
+    message never repeats the key."""
+    try:
+        key = serialization.load_pem_private_key(text.encode("utf-8"), password=None)
+    except TypeError:
+        raise SettingError("the key needs a password: paste a key without one") from None
+    except (ValueError, UnicodeError):
+        raise SettingError("not a PEM private key") from None
+    if not isinstance(key, rsa.RSAPrivateKey):
+        raise SettingError("not an RSA key")
+    return text.strip() + "\n"
 
 
 def settings_from_env(env: Mapping[str, str] | None = None) -> Settings | None:
@@ -116,8 +161,22 @@ def settings_from_env(env: Mapping[str, str] | None = None) -> Settings | None:
         path = str(Path(env["CREDENTIALS_DIRECTORY"]) / CREDENTIAL)
     if not path:
         raise StateError("dns_settings_invalid", "no key file")
-    zones = tuple(z.strip().lower().rstrip(".") for z in env.get("MVD_DNS_ZONES", "").split(","))
-    return Settings(login, Path(path), tuple(z for z in zones if z))
+    return Settings(login, Path(path), _zones(env.get("MVD_DNS_ZONES", "")))
+
+
+def _key_from_settings(settings: Settings) -> rsa.RSAPrivateKey:
+    if settings.key_file is not None:
+        return _private_key(settings.key_file)
+    text = settings.key_reader() if settings.key_reader is not None else None
+    if not text:
+        raise StateError("dns_settings_invalid", "the key cannot be read")
+    try:
+        key = serialization.load_pem_private_key(text.encode("utf-8"), password=None)
+    except (TypeError, ValueError, UnicodeError):
+        raise StateError("dns_settings_invalid", "the key is not a PEM key") from None
+    if not isinstance(key, rsa.RSAPrivateKey):
+        raise StateError("dns_settings_invalid", "the key is not an RSA key")
+    return key
 
 
 def _private_key(path: Path) -> rsa.RSAPrivateKey:
@@ -191,7 +250,7 @@ class TransIP:
                 "global_key": True,
             }
         ).encode("utf-8")
-        key = _private_key(self.settings.key_file)
+        key = _key_from_settings(self.settings)
         signature = key.sign(body, padding.PKCS1v15(), hashes.SHA512())
         request = urllib.request.Request(  # noqa: S310 (fixed https address)
             self.settings.api + "/auth",
@@ -314,6 +373,15 @@ class Dns:
             return cls(None, problem)
         return cls(None if settings is None else TransIP(settings))
 
+    @classmethod
+    def from_settings(cls, server: ServerSettings) -> Dns:
+        """From the server settings in force; a bad setting is reported on use."""
+        try:
+            settings = settings_from(server)
+        except StateError as problem:
+            return cls(None, problem)
+        return cls(None if settings is None else TransIP(settings))
+
     def forget(self) -> None:
         """Drop the kept answer, so the next read asks the provider (after a change)."""
         with self._lock:
@@ -350,12 +418,29 @@ class SharedDns:
     def __init__(self, given: Dns | None = None) -> None:
         self._given = given
         self._lock = threading.Lock()
-        self._held: tuple[object, Dns] | None = None
+        self._held: tuple[object, object, Dns] | None = None
 
     def get(self, core: object) -> Dns:
+        """The reader for the settings in force; a change on Settings > DNS makes a new one
+        (and drops the kept answer)."""
         if self._given is not None:
             return self._given
+        server = getattr(core, "settings", None)
+        if not isinstance(server, ServerSettings):
+            with self._lock:
+                if self._held is None or self._held[0] is not core:
+                    self._held = (core, None, Dns.from_env())
+                return self._held[2]
+        mark = _fingerprint(server)
         with self._lock:
-            if self._held is None or self._held[0] is not core:
-                self._held = (core, Dns.from_env())
-            return self._held[1]
+            if self._held is None or self._held[0] is not core or self._held[1] != mark:
+                self._held = (core, mark, Dns.from_settings(server))
+            return self._held[2]
+
+
+def _fingerprint(server: ServerSettings) -> tuple[object, ...]:
+    """What the reader depends on, without the key itself: a change of any of it (a new
+    login, other zones, a key replaced or removed) gives a new reader."""
+    key = server.resolved(KEY)
+    path = server.path(KEY)
+    return (server.text(LOGIN), server.text(ZONES), key.source, key.set_at, str(path or ""))

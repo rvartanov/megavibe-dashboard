@@ -17,6 +17,7 @@ const needsPasskey = (error) =>
   error?.status === 403 && typeof error.detail === "string" && error.detail.startsWith(CONFIRM_PREFIX);
 
 function errorText(ctx, error) {
+  if (error?.detail?.code === "reserved_folder") return ctx.t("vault.reserved.explain");
   if (error?.detail?.code === "approval_required") return ctx.t("vault.error.approval_required");
   if (needsPasskey(error)) return ctx.t("vault.confirm.needed");
   return ctx.t(
@@ -54,6 +55,20 @@ function itemRow(ctx, folder, name, { withFolder = false } = {}) {
     </span></li>`;
 }
 
+// The folder MVD keeps its own secrets in (the SMTP password, the DNS key): its item names
+// are listed with the lock, never a value, a change or a new item. They are set on Settings.
+// The design system has no lock icon yet: the shield stands for it, with its name.
+function reservedRow(ctx, folder, name, { withFolder = false } = {}) {
+  return `<li class="mvd-route mvd-item"><span class="mvd-route__body"><span class="mvd-item__name">${quietIcon(ctx, "key-round", ctx.t("vault.item"))} ${withFolder ? `<span class="ds-muted">${esc(folder)} /</span> ` : ""}<strong>${esc(name)}</strong>
+    ${quietIcon(ctx, "shield", ctx.t("vault.reserved"))}</span></span></li>`;
+}
+
+function reservedBody(ctx, items) {
+  const rows = items.map((n) => reservedRow(ctx, "", n)).join("");
+  return `<p class="ds-callout ds-callout--info">${ctx.icons.get("shield") || ""}<span>${esc(ctx.t("vault.reserved.explain"))} <a href="#/settings">${esc(ctx.t("vault.reserved.link"))}</a></span></p>
+    ${items.length ? `<ul class="mvd-routes">${rows}</ul>` : `<p class="ds-muted">${esc(ctx.t("vault.folder.empty"))}</p>`}`;
+}
+
 function folderBody(ctx, folder, items) {
   const list = items.length
     ? `<ul class="mvd-routes">${items.map((n) => itemRow(ctx, folder, n)).join("")}</ul>`
@@ -67,20 +82,25 @@ function folderBody(ctx, folder, items) {
     <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(ctx.t("vault.save"))}</button></div></form></details>`;
 }
 
-function folderCard(ctx, folder) {
-  return `<li><details class="mvd-folder" data-folder="${esc(folder)}"><summary>${quietIcon(ctx, "layout-grid", ctx.t("vault.folder"))}<strong>${esc(folder)}</strong></summary>
+function folderCard(ctx, folder, reserved) {
+  const lock = reserved ? ` ${quietIcon(ctx, "shield", ctx.t("vault.reserved"))}<span class="ds-muted">${esc(ctx.t("vault.reserved"))}</span>` : "";
+  return `<li><details class="mvd-folder" data-folder="${esc(folder)}"${reserved ? " data-reserved" : ""}><summary>${quietIcon(ctx, "layout-grid", ctx.t("vault.folder"))}<strong>${esc(folder)}</strong>${lock}</summary>
     <div class="mvd-folder__body" aria-live="polite"></div></details></li>`;
 }
 
 export async function showSecurity(ctx) {
   await Promise.all(ICONS.map(ctx.loadIcon));
   let folders;
+  let reserved = [];
   try {
-    folders = (await ctx.json(`${API}/folders`)).folders;
+    const answer = await ctx.json(`${API}/folders`);
+    folders = answer.folders;
+    reserved = answer.reserved || [];
   } catch (error) {
     if (error.signin) throw error;
     ctx.main.innerHTML = `<h1>${esc(ctx.t("vault.title"))}</h1>
-      <p class="ds-callout ds-callout--${error.status === 409 ? "info" : "danger"}" role="alert">${esc(ctx.t(error.status === 409 ? "vault.not_configured" : "vault.error.unavailable"))}</p>`;
+      <p class="ds-callout ds-callout--${error.status === 409 ? "info" : "danger"}" role="alert">${esc(ctx.t(error.status === 409 ? "vault.not_configured" : "vault.error.unavailable"))}
+      <a href="#/settings">${esc(ctx.t("settings.set_up_link"))}</a></p>`;
     return;
   }
   // Everything lives in one page-local root: a new render or another page replaces it, and its
@@ -94,7 +114,7 @@ export async function showSecurity(ctx) {
       <button class="ds-btn" type="submit">${ctx.icons.get("search") || ""} ${esc(ctx.t("vault.search.submit"))}</button></form>
     <div class="mvd-vault-found" aria-live="polite"></div>
     <h2>${esc(ctx.t("vault.folders"))}</h2>
-    ${folders.length ? `<ul class="mvd-tree mvd-folders">${folders.map((f) => folderCard(ctx, f)).join("")}</ul>` : `<p class="ds-muted">${esc(ctx.t("vault.folders.empty"))}</p>`}
+    ${folders.length ? `<ul class="mvd-tree mvd-folders">${folders.map((f) => folderCard(ctx, f, reserved.includes(f))).join("")}</ul>` : `<p class="ds-muted">${esc(ctx.t("vault.folders.empty"))}</p>`}
     <details><summary>${esc(ctx.t("vault.folder.new"))}</summary>
       <form class="mvd-route-form" data-new-folder>
       <label class="ds-field"><span class="ds-label">${esc(ctx.t("vault.folder.name"))}</span>
@@ -178,8 +198,8 @@ export async function showSecurity(ctx) {
       body.innerHTML = html;
     };
     try {
-      const { items } = await ctx.json(`${API}/folders/${encodePath(details.dataset.folder)}/items`);
-      replace(folderBody(ctx, details.dataset.folder, items));
+      const answer = await ctx.json(`${API}/folders/${encodePath(details.dataset.folder)}/items`);
+      replace(answer.reserved ? reservedBody(ctx, answer.items) : folderBody(ctx, details.dataset.folder, answer.items));
     } catch (error) {
       if (error.signin) return location.reload();  // in a handler: the sign-in page
       replace(`<p class="ds-callout ds-callout--danger" role="alert">${esc(errorText(ctx, error))}</p>`);
@@ -297,7 +317,8 @@ export async function showSecurity(ctx) {
         // A found item works like one in its folder (Show, Change); a found folder opens below.
         const folderRows = result.folders.map((f) => `<li class="mvd-route">${quietIcon(ctx, "layout-grid", ctx.t("vault.folder"))}
           <button class="ds-btn" type="button" data-open-folder="${esc(f)}">${esc(ctx.t("vault.search.open_folder", { name: f }))}</button></li>`);
-        const itemRows = result.items.map((i) => itemRow(ctx, i.folder, i.name, { withFolder: true }));
+        const itemRows = result.items.map((i) =>
+          (reserved.some((r) => i.folder === r || i.folder.startsWith(`${r}/`)) ? reservedRow : itemRow)(ctx, i.folder, i.name, { withFolder: true }));
         replace(folderRows.length || itemRows.length
           ? `<ul class="mvd-routes" aria-label="${esc(ctx.t("vault.search.results"))}">${folderRows.join("")}${itemRows.join("")}</ul>${result.truncated ? `<p class="ds-muted">${esc(ctx.t("vault.search.more"))}</p>` : ""}`
           : `<p class="ds-muted">${esc(ctx.t("vault.search.none"))}</p>`);

@@ -3,8 +3,33 @@
 ADR: [0011](adr/0011-one-product.md) decisions 7, 8 and 10; design:
 [product.md](design/product.md) section 3. Nederlands: [settings.nl.md](settings.nl.md).
 
-Server settings are kept by core. A person's own sign-in methods, mail address and
+**Settings** in the menu is the server only. A person's own sign-in methods, mail address and
 notifications are on their own pages (Passkeys, Notifications), never here.
+
+## For a person
+
+- The page has one card per topic: General, Mail, Notices, DNS, Vault, This server, Background
+  work, About. Each card starts with a status line: an icon and a word (Works, Not set up,
+  Problem, Not used), and what is missing.
+- Every typed field has its own **Save**; **Back to the default** removes a saved value.
+- A value set on the server shows as read only, "Set on the server" ("older setting" for a
+  variable that is still honoured from before). Clear it on the server to change it here.
+- A secret (the SMTP password, the DNS key) is write only: **Set**, **Replace**, **Remove**. It is never
+  shown back. Without a vault the field is greyed: "Needs the vault, or a credential on the
+  server".
+- Mail has **Send a test mail to me**: it goes to your own confirmed mail address.
+- Notices has **Who gets notices**: a tick per person, with one Save. A person without a
+  confirmed mail address is greyed with that reason. Nobody picked: the maintainer (the first
+  administrator). Monitoring sends its notices through Mail, one mail per person.
+- DNS has the provider login, the zones and the key (write only, paste the PEM key), and
+  **Read the zones now**: it reads every zone afresh and says how many zones and records it
+  read, or what went wrong. MVD never changes a record from a page; these settings only feed
+  the read-only DNS overview.
+- Background work lists each job (monitoring round, watching machines, waking agents, the
+  daily exports) with its state, last run, and, when it is late or never ran, the command
+  the timer on the server should run.
+- Changing anything asks for a fresh sign-in with a passkey (or a password with a second
+  step), at most 15 minutes old, in the browser.
 
 ## Rights
 
@@ -13,8 +38,6 @@ notifications are on their own pages (Passkeys, Notifications), never here.
   covered by a wildcard: the first administrator gets it by name (`mvd init`, or
   `mvd init --top-up` on an existing install). A bearer token never changes a setting. The
   audit log names the key, never the value.
-- Changing anything asks for a fresh sign-in with a passkey (or a password with a second
-  step), at most 15 minutes old, in the browser.
 
 ## Resolving a value
 
@@ -26,12 +49,12 @@ notifications are on their own pages (Passkeys, Notifications), never here.
 2. Otherwise the value saved on the page (table `setting`: key, JSON value, who, when).
 3. Otherwise the default.
 
-A secret is write only: it is never shown back. A secret set on the page is kept in the vault
-folder `mvd/` (`mvd/mail-smtp-password`) through the `SecretStore` port a domain gives
-(`Domain.secret_store`); the `setting` row records only who set it and when. Without one,
-saving or clearing a secret answers "needs the vault, or a credential on the server". Settings
-declared as set when installing (program paths, ports) only show whether they are set, never a
-path.
+A secret set on the page is kept in the vault folder `mvd/` (`mvd/mail-smtp-password`,
+`mvd/dns-transip-key`); the `setting` row records only who set it and when. The Vault page
+shows that folder with "Used by MVD itself": item names only, never read, changed or added
+there ([security.md](domains/security.md)). Without the vault, saving or clearing a secret
+answers "needs the vault, or a credential on the server". Program paths, ports, the vault
+folder and its key are set when installing: the page shows whether they are set, never a path.
 
 ### Where a secret goes
 
@@ -60,19 +83,35 @@ the mail test:
 | `core.mail.smtp_user` | Mail | `MVD_MAIL_SMTP_USER` | none |
 | `core.mail.smtp_password` (secret) | Mail | `MVD_MAIL_SMTP_PASSWORD_FILE`, credential `smtp-password` | none |
 | `core.mail.sender` | Mail | `MVD_MAIL_SENDER` | none |
+| `monitoring.notices.recipients` (people) | Notices | `MVD_MONITORING_MAIL_RECIPIENT` (older, an address) | the maintainer |
+| `system.dns.login` | DNS | `MVD_DNS_TRANSIP_LOGIN` | none |
+| `system.dns.zones` | DNS | `MVD_DNS_ZONES` | every zone on the account |
+| `system.dns.transip_key` (secret) | DNS | `MVD_DNS_TRANSIP_KEY_FILE`, credential `dns-transip-key` | none |
+| `security.vault.directory`, `security.vault.key` | Vault | `MVD_VAULT_DIR`, `MVD_VAULT_KEY_FILE` | status only |
+| `system.server.*`, `monitoring.server.registry` | This server | `MVD_SYSTEM_*`, `MVD_MONITORING_REGISTRY` | status only |
 
-Mail settings are read at each send, so a change works without a restart. The mail test goes
-to the caller's own confirmed mail address.
+The server time zone and quiet hours are used by monitoring for its notices. Mail and DNS
+settings are read at each use, so a change works without a restart.
+
+Monitoring's notices go through Mail (in the server language, with a link to the Monitoring
+page at the address of this MVD). Monitoring's own older mail settings
+(`MVD_MONITORING_SMTP_*`, `MVD_MONITORING_MAIL_SENDER`, `MVD_MONITORING_SMTP_PASSWORD_FILE`,
+`MVD_MONITORING_MAIL_FILE`) still win when set, so a running install keeps sending as before;
+the Notices card then says so. Remove them on the server to use Mail and the list.
 
 ## Background work
 
 Each job writes a heartbeat (job, when) when it went through; a domain declares its jobs in its
 domain contract (`Domain.jobs`). A late job makes the card a problem; a required job that
-never ran makes it "not set up"; an optional one does not.
+never ran makes it "not set up"; the daily exports are optional.
 
 | Job | Runs | Late after |
 | --- | --- | --- |
+| Monitoring round (`mvd monitoring run`) | every minute | 10 minutes (not used while nothing is watched) |
+| Watching machines and certificates (`mvd system watch`) | every five minutes | 20 minutes |
 | Waking agents (the server, or `mvd wake send`) | every 20 seconds | 5 minutes (optional) |
+| Export of the desired state (`mvd system export`) | daily | 26 hours (optional) |
+| Copy of the wiki (`mvd docs export`) | daily | 26 hours (optional) |
 
 ## API
 

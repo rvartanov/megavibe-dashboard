@@ -3,8 +3,35 @@
 ADR: [0011](adr/0011-one-product.nl.md) besluiten 7, 8 en 10; ontwerp:
 [product.md](design/product.md) deel 3. English: [settings.md](settings.md).
 
-Serverinstellingen worden door core bijgehouden. Je eigen manieren van inloggen, mailadres en
-meldingen staan op je eigen pagina's (Passkeys, Meldingen), nooit hier.
+**Instellingen** in het menu gaat alleen over de server. Je eigen manieren van inloggen,
+mailadres en meldingen staan op je eigen pagina's (Passkeys, Meldingen), nooit hier.
+
+## Voor een persoon
+
+- De pagina heeft één kaart per onderwerp: Algemeen, Mail, Meldingen, DNS, Kluis, Deze server,
+  Achtergrondwerk, Over. Elke kaart begint met een statusregel: een icoon en een woord (Werkt,
+  Niet ingesteld, Probleem, Niet in gebruik), en wat er ontbreekt.
+- Elk invulveld heeft een eigen **Opslaan**; **Terug naar standaard** haalt een opgeslagen
+  waarde weg.
+- Een waarde die op de server staat, is alleen te lezen: "Ingesteld op de server" ("oudere
+  instelling" voor een variabele die van vroeger nog werkt). Haal hem op de server weg om hem
+  hier te wijzigen.
+- Een geheim (het SMTP-wachtwoord, de DNS-sleutel) is alleen te schrijven: **Instellen**, **Vervangen**,
+  **Weghalen**. Het wordt nooit teruggetoond. Zonder kluis is het veld grijs: "Heeft de kluis
+  nodig, of een credential op de server".
+- Mail heeft **Stuur mij een testmail**: die gaat naar je eigen bevestigde mailadres.
+- Meldingen heeft **Wie krijgt meldingen**: een vinkje per persoon, met één Opslaan. Iemand
+  zonder bevestigd mailadres staat grijs met die reden. Niemand gekozen: de beheerder (de
+  eerste beheerder). Bewaking stuurt zijn meldingen via Mail, één mail per persoon.
+- DNS heeft de login bij de provider, de zones en de sleutel (alleen te schrijven, plak de
+  PEM-sleutel), en **Lees de zones nu**: dat leest elke zone opnieuw en zegt hoeveel zones en
+  records het las, of wat er misging. MVD wijzigt nooit een record vanaf een pagina; deze
+  instellingen voeden alleen het DNS-overzicht dat alleen leest.
+- Achtergrondwerk toont elke taak (bewakingsronde, machines in de gaten houden, agents wekken,
+  de dagelijkse exports) met de status, de laatste keer, en, als hij te laat is of nooit
+  draaide, het commando dat de timer op de server moet draaien.
+- Iets wijzigen vraagt om een verse inlog met een passkey (of een wachtwoord met een tweede
+  stap), hooguit 15 minuten oud, in de browser.
 
 ## Rechten
 
@@ -13,8 +40,6 @@ meldingen staan op je eigen pagina's (Passkeys, Meldingen), nooit hier.
   en nooit onder een jokerteken: de eerste beheerder krijgt het bij naam (`mvd init`, of
   `mvd init --top-up` op een bestaande installatie). Een bearer-token wijzigt nooit een
   instelling. Het auditlog noemt de sleutel, nooit de waarde.
-- Iets wijzigen vraagt om een verse inlog met een passkey (of een wachtwoord met een tweede
-  stap), hooguit 15 minuten oud, in de browser.
 
 ## Hoe een waarde wordt bepaald
 
@@ -27,13 +52,14 @@ meldingen staan op je eigen pagina's (Passkeys, Meldingen), nooit hier.
    wie, wanneer).
 3. Anders de standaard.
 
-Een geheim is alleen te schrijven: het wordt nooit teruggetoond. Een geheim dat op de pagina
-is ingesteld, staat in de kluismap `mvd/` (`mvd/mail-smtp-password`) via de
-`SecretStore`-poort die een domein geeft (`Domain.secret_store`); de rij in `setting` legt
-alleen vast wie het instelde en wanneer. Zonder die poort antwoordt het opslaan of wissen van
-een geheim "heeft de kluis nodig, of een credential op de server". Instellingen die bij het
-installeren worden gezet (programmapaden, poorten) laten alleen zien of ze er zijn, nooit een
-pad.
+Een geheim dat op de pagina is ingesteld, staat in de kluismap `mvd/`
+(`mvd/mail-smtp-password`, `mvd/dns-transip-key`); de rij in `setting` legt alleen vast wie het
+instelde en wanneer. De Kluis-pagina toont die map met "Gebruikt door MVD zelf": alleen de
+namen, daar nooit te lezen, te wijzigen of aan te vullen ([security.md](domains/security.md)).
+Zonder de kluis antwoordt het opslaan of wissen van een geheim "heeft de kluis nodig, of een
+credential op de server".
+Programmapaden, poorten, de kluismap en de sleutel ervan worden bij het installeren ingesteld:
+de pagina laat zien of ze er zijn, nooit een pad.
 
 ### Waar een geheim heen gaat
 
@@ -54,15 +80,23 @@ eigen server kan sturen en het met de testmail kan uitlezen:
 Zie de tabel in [settings.md](settings.md#the-settings): dezelfde sleutels, omgevings-
 variabelen en standaarden. `core.general.address` heeft geen omgevingsvariabele.
 
-Mailinstellingen worden bij elke verzending gelezen, dus een wijziging werkt zonder herstart.
-De testmail gaat naar het eigen bevestigde mailadres van wie hem vraagt.
+De tijdzone en stille uren van de server gebruikt monitoring voor zijn meldingen. Mail- en
+DNS-instellingen worden bij elk gebruik gelezen, dus een wijziging werkt zonder herstart.
+
+De meldingen van bewaking gaan via Mail (in de servertaal, met een link naar de pagina
+Bewaking op het adres van deze MVD). De eigen, oudere mailinstellingen van bewaking
+(`MVD_MONITORING_SMTP_*`, `MVD_MONITORING_MAIL_SENDER`, `MVD_MONITORING_SMTP_PASSWORD_FILE`,
+`MVD_MONITORING_MAIL_FILE`) winnen nog als ze gezet zijn, zodat een draaiende installatie
+blijft sturen zoals voorheen; de kaart Meldingen zegt dat dan. Haal ze op de server weg om
+Mail en de lijst te gebruiken. `MVD_MONITORING_MAIL_RECIPIENT` werkt nog als ontvanger en
+vergrendelt de lijst.
 
 ## Achtergrondwerk
 
 Elke taak schrijft een hartslag (taak, wanneer) als hij klaar is; een domein declareert zijn
 taken in zijn domeincontract (`Domain.jobs`). Een taak die te laat is, maakt de kaart een
-probleem; een verplichte taak die nooit draaide, maakt hem "niet ingesteld"; een optionele
-niet. Welke taken en wanneer ze te laat zijn: zie de tabel in
+probleem; een verplichte taak die nooit draaide, maakt hem "niet ingesteld"; de dagelijkse
+exports zijn optioneel. Welke taken en wanneer ze te laat zijn: zie de tabel in
 [settings.md](settings.md#background-work).
 
 ## API

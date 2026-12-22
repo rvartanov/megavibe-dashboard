@@ -158,6 +158,8 @@ function banner(ctx, status) {
   const runtime = status.runtime;
   const tone = runtime === "up" ? "success" : runtime === "down" ? "danger" : "info";
   const lines = [`<p>${esc(ctx.t(`system.runtime.${runtime}`))}</p>`];
+  // A missing server setting points to Settings, never to an environment variable (product.md 0.4).
+  if (runtime === "not_configured") lines.push(`<p><a href="#/settings">${esc(ctx.t("settings.set_up_link"))}</a></p>`);
   if (status.last_apply.frozen) lines.push(`<p>${esc(ctx.t("system.frozen"))}</p>`);
   else if (status.last_apply.last_ok === false) lines.push(`<p>${esc(ctx.t("system.last_failed"))}</p>`);
   return `<div class="ds-callout ds-callout--${tone}" role="status"><div class="ds-callout__body">${lines.join("")}</div></div>`;

@@ -29,11 +29,14 @@ Actions:
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 from fastapi import APIRouter
 
 from mvd.core.actions import Action, Risk
 from mvd.core.context import Core
 from mvd.core.domain import Domain, Health, NavItem, Status
+from mvd.core.heartbeat import Job
 from mvd.core.permissions import RoleTemplate
 from mvd.core.tools import Tool
 from mvd.docs import records, web
@@ -88,6 +91,10 @@ def health(core: Core) -> Health:
     return Health(Status.OK)
 
 
+# The daily copy of the wiki to plain files (``mvd docs export``, ADR 0013 decision 11).
+JOB_EXPORT = "docs.export"
+JOBS = (Job(JOB_EXPORT, "settings.job.docs_export", "mvd docs export", timedelta(hours=26), False),)
+
 DOMAIN = Domain(
     name="docs",
     label="domain.docs",
@@ -99,5 +106,6 @@ DOMAIN = Domain(
     router=router,
     health=health,
     tools=tools,
+    jobs=JOBS,
     order=30,
 )

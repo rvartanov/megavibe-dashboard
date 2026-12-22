@@ -43,7 +43,7 @@ function zoneBlock(ctx, zone) {
 
 function dnsHtml(ctx, answer) {
   const t = ctx.t;
-  if (!answer.configured) return `<p>${esc(t("system.dns.not_configured"))}</p>`;
+  if (!answer.configured) return `<p>${esc(t("system.dns.not_configured"))} <a href="#/settings">${esc(t("settings.set_up_link"))}</a></p>`;
   const zones = answer.zones || [];
   const leftOut = answer.zones_left_out
     ? `<div class="ds-callout ds-callout--warning" role="status"><div class="ds-callout__body"><p>${esc(t("system.dns.left_out", { count: answer.zones_left_out }))}</p></div></div>`
