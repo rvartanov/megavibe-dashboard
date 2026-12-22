@@ -287,9 +287,10 @@ the registry yet. Each is a fixed measurement with limits; there is never a free
 The agent is not root and cannot ask root for anything: there is no sudo rule. A timer starts
 `mvd-agent-facts` as root every hour. That program takes no input from the agent or
 MVD, has no internet access, runs a fixed list of reading programs (`smartctl`, `apt-get --simulate`,
-`nft list`, `sshd -T` and `fail2ban-client status`) and writes one file,
+`nft list`, `sshd -T`, `fail2ban-client status` and `docker ps` or `podman ps`) and writes one file,
 `/var/lib/mvd-agent-facts/facts.json`, that the agent's group may read. It holds picked fields
-only: counts, dates and yes or no, and the names of disks, jails and waiting packages. No serial
+only: counts, dates and yes or no, the names of disks, jails and waiting packages, and the
+name, image and state of containers. No serial
 numbers, no addresses of blocked clients, no users, no firewall rules, no raw output. A file older than three hours, or none, makes the
 checks that need it `unknown`.
 

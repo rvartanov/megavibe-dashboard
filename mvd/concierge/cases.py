@@ -381,6 +381,7 @@ INCIDENT = "monitoring.incident"
 APPLY = "system.apply"
 SILENT = "system.silent"
 CERTIFICATE = "system.certificate"
+INVENTORY = "system.inventory"
 TOKEN = "core.token"  # noqa: S105 (a case kind, not a secret)
 DATE = "docs.date"
 
@@ -458,6 +459,21 @@ def listen(cases: Cases, subscribe: Any) -> None:
         if isinstance(machine, str):
             cases.clear(SILENT, f"machine:{machine}", key="case.signal.back")
 
+    def inventory_new(event: Event) -> None:
+        machine = event.data.get("machine")
+        if isinstance(machine, str):
+            cases.signal(
+                INVENTORY,
+                f"machine:{machine}",
+                key="case.signal.inventory_new",
+                data={k: event.data.get(k) for k in ("kind", "name", "count")},
+            )
+
+    def inventory_settled(event: Event) -> None:
+        machine = event.data.get("machine")
+        if isinstance(machine, str):
+            cases.clear(INVENTORY, f"machine:{machine}", key="case.signal.inventory_settled")
+
     # One case per host and machine: one machine's renewal does not hide another's expiry.
     def certificate_expiring(event: Event) -> None:
         host, machine = event.data.get("host"), event.data.get("machine")
@@ -522,6 +538,8 @@ def listen(cases: Cases, subscribe: Any) -> None:
     subscribe("core.token.renewed", token_renewed)
     subscribe("system.machine.silent", machine_silent)
     subscribe("system.machine.back", machine_back)
+    subscribe("system.inventory.new", inventory_new)
+    subscribe("system.inventory.settled", inventory_settled)
     subscribe("system.certificate.expiring", certificate_expiring)
     subscribe("system.certificate.renewed", certificate_renewed)
     subscribe("monitoring.incident.opened", incident_opened)

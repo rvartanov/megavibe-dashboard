@@ -232,6 +232,7 @@ audited. A change that makes a route public needs `--confirm-public` and is audi
 | `system.certificate.read` | read | Certificates and expiry. |
 | `system.machine.read` | read | The machines and the last report of their agents. |
 | `system.machine.manage` | **risky** | Add or remove a machine and hand out its enrolment code. Exact grant only. |
+| `system.inventory.expect` | write | Say that something new on a machine (a service, timer, container or open port) belongs there. |
 | `system.agent.poll` | read | The agent of one machine asks for its changes. Granted only scoped to `machine:<name>`. |
 | `system.agent.report` | write | The agent of one machine reports what it serves. Granted only scoped to `machine:<name>`. |
 | `system.dns.read` | read | Every DNS record of the zones at the provider, each marked public or private. |
@@ -239,7 +240,7 @@ audited. A change that makes a route public needs `--confirm-public` and is audi
 | `system.dns.publish` | risky | Any DNS change that touches a record the public can reach (with `system.dns.manage`). |
 
 Role templates: `system-viewer` (the read actions that show state) and `system-operator`
-(viewer, preview, apply, rollback, recheck and domain management). Neither holds `system.route.publish` or `system.intent.abandon`.
+(viewer, preview, apply, rollback, recheck, domain management and marking something new on a machine as expected). Neither holds `system.route.publish` or `system.intent.abandon`.
 Core grants a risky action only by its exact name, never through `*`, `system.*` or a role
 template, so publishing needs its own grant: the pattern `system.route.publish` on the person.
 A change that makes a route
@@ -267,6 +268,7 @@ A problem is `{"detail": {"code", "message", "reason"}}`; the interface translat
 | `GET /certificates` | `system.certificate.read` |
 | `GET /machines`, `GET /machines/{name}` | `system.machine.read` |
 | `POST /machines` `{name}`, `POST /machines/{name}/code`, `DELETE /machines/{name}` | `system.machine.manage` |
+| `POST /machines/{name}/expected` `{items: [{kind, name}]}` | `system.inventory.expect` |
 | `POST /agent/enrol` `{machine, code, version}` | none: the one-time code is the credential |
 | `GET /agent/desired`, `POST /agent/report`, `POST /agent/applied` `{revision, ok, code}`, `POST /agent/checks` `{results}` (results of [monitoring checks](monitoring.md#checks-measured-on-the-machine)) | `system.agent.poll`, `system.agent.report` (the agent's own machine) |
 | `GET /machines/{name}/routes` | `system.route.read` |
@@ -372,6 +374,34 @@ reports, the desired routes per machine and the agent's apply step are in.
 - The agent principal records the person who made the machine as its creator, so core's
   separation of duties applies: that person cannot give it roles or group membership.
 
+### What runs on a machine
+
+The report also carries an inventory: services, timers, containers and the versions of the
+estate's own apps. Names, states and versions only: never a command line, a setting, an
+environment variable or a container's configuration. The page of the machine shows it next to
+the sites, ports and certificates.
+
+- **Services and timers** come from `systemctl`: units that are enabled, running or failed.
+  Units that only another unit starts (`static`) and one-off units (`run-...`) are left out;
+  instances with a changing name count as their template (`worker@.service`).
+- **Containers** come from the root program [`mvd-agent-facts`](monitoring.md#what-only-root-can-read)
+  (`docker ps` or `podman ps`), because reading the socket itself would make the agent root.
+  Name, image and state; a container with a made-up name counts under its image.
+- **Own apps**: `--version-file NAME=/path/to/VERSION` (repeat per app) reads the first line of
+  that file. Anything that does not look like a version is reported as unknown.
+- A part the agent could not read shows as "could not be read" and changes nothing.
+
+**Something new.** MVD remembers which services, timers, containers and open ports it saw on a
+machine. The first time a part is read is the starting point and gives no notice. After that a
+name that was not there before is new: the machine page lists it and the Concierge opens one
+case for the machine (`system.inventory`). "This belongs here" (`system.inventory.expect`)
+marks it as expected; the case closes when nothing new is left, also when the thing went away
+again. Restarts, updates, another state or image give no notice. Ports on the loopback address
+do not count, and ports from 32768 up count per program, because they change by themselves.
+A name that has been gone for 90 days is forgotten and counts as new when it returns.
+
+Update MVD before the agents: an older MVD refuses a report with an inventory.
+
 ### Running the agent
 
 `mvd-agent` is standard library only (reading network devices over SNMPv3 is an opt-in extra, see
@@ -384,6 +414,7 @@ mvd-agent enrol --url https://mvd.example.test --machine server-a --token-file /
 # every minute (a systemd service), or --once to try it
 mvd-agent report --url https://mvd.example.test --token-file /var/lib/mvd-agent/token \
     [--caddy-admin http://127.0.0.1:2019] [--caddy /usr/bin/caddy] [--tailscale /usr/bin/tailscale] \
+    [--version-file app-a=/opt/app-a/VERSION] [--facts /var/lib/mvd-agent-facts/facts.json] \
     [--managed-file /etc/caddy/mvd.d/mvd.caddy --caddyfile /etc/caddy/Caddyfile]
 ```
 

@@ -198,6 +198,37 @@ def disks(
     return found
 
 
+# -- containers ---------------------------------------------------------------------------
+
+# Name, image and state; nothing about how a container is set up.
+CONTAINER = "{{.Names}}\t{{.Image}}\t{{.State}}"
+MAX_CONTAINERS = 300
+WORD = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@-]{0,199}")
+# Docker makes up a name (``quirky_tesla``) for a container that got none.
+MADE_UP = re.compile(r"[a-z]+_[a-z]+\d?")
+
+
+def containers(runner: Run = run) -> list[dict[str, str]] | None:
+    """The containers of Docker and Podman; None when neither gave an answer."""
+    found: dict[str, dict[str, str]] = {}
+    answered = False
+    for program in ("docker", "podman"):
+        answer = runner([program, "ps", "--all", "--format", CONTAINER])
+        if answer is None or answer[0] != 0:
+            continue
+        answered = True
+        for line in answer[1].splitlines():
+            parts = line.split("\t")
+            if len(parts) != 3 or not all(WORD.fullmatch(p) for p in parts):
+                continue
+            name, image, state = parts
+            image = image.split("@", 1)[0]
+            if MADE_UP.fullmatch(name):
+                name = image.rsplit(":", 1)[0]  # the next one gets another name
+            found[name] = {"name": name, "image": image, "state": state.lower()}
+    return [found[name] for name in sorted(found)][:MAX_CONTAINERS] if answered else None
+
+
 # -- the file -----------------------------------------------------------------------------
 
 
@@ -219,6 +250,7 @@ def collect(
             known if isinstance(known, dict) else {},
             runner,
         ),
+        "containers": containers(runner),
         "security": facts_security.collect(now, before.get("security"), runner, root),
     }
 

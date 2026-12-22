@@ -22,7 +22,7 @@ from mvd.core.identity import Principal
 from mvd.core.machine_checks import Recorded
 from mvd.core.permissions import Mode, strictest
 from mvd.core.web import CallerDep, perform
-from mvd.system import actions, model
+from mvd.system import actions, inventory, model
 from mvd.system.errors import StateError, SystemProblem
 from mvd.system.machine_routes import MachineRoutes
 from mvd.system.machines import Machines, counts, machine_name, principal_name, scope
@@ -75,12 +75,45 @@ class Serve(Strict):
     funnel: StrictBool = False
 
 
+class Running(Strict):
+    name: str = Text
+    state: str = Field(max_length=40)
+
+
+class Container(Running):
+    image: str = Field(max_length=200)
+
+
+class App(Strict):
+    name: str = Field(max_length=63)
+    version: str | None = Field(default=None, max_length=64)
+
+
+class Inventory(Strict):
+    """Names, states and versions; None for a part the agent could not read."""
+
+    services: list[Running] | None = Field(default=None, max_length=MAX_ITEMS)
+    timers: list[Running] | None = Field(default=None, max_length=MAX_ITEMS)
+    containers: list[Container] | None = Field(default=None, max_length=MAX_ITEMS)
+    apps: list[App] = Field(default_factory=list, max_length=MAX_ITEMS)
+
+
+class Seen(Strict):
+    kind: str = Field(pattern="^(service|timer|container|app|port)$")
+    name: str = Field(min_length=1, max_length=253)
+
+
+class Expected(Strict):
+    items: list[Seen] = Field(min_length=1, max_length=MAX_ITEMS)
+
+
 class Report(Strict):
     version: str = Field(max_length=40)
     caddy: Caddy | None = None
     listeners: list[Listener] = Field(default_factory=list, max_length=MAX_ITEMS)
     certificates: list[Certificate] = Field(default_factory=list, max_length=MAX_ITEMS)
     tailscale: list[Serve] = Field(default_factory=list, max_length=MAX_ITEMS)
+    inventory: Inventory | None = None  # an older agent does not send it
 
 
 class RouteFields(Strict):
@@ -135,6 +168,7 @@ def routes(api: APIRouter, core: Core, errors: Any) -> None:
     """Add the machine routes to the system router; ``errors`` turns problems into HTTP."""
     machines = Machines(core)
     wanted = MachineRoutes(core)
+    seen_before = inventory.Inventory(core)
 
     def own_machine(who: Principal) -> str:
         name = machines.by_principal(who.id)
@@ -153,7 +187,30 @@ def routes(api: APIRouter, core: Core, errors: Any) -> None:
     @api.get("/machines/{name}")
     def read_machine(name: str, who: CallerDep) -> dict[str, Any]:
         with errors():
-            return perform(core, who, actions.MACHINE_READ, lambda: machines.get(name))
+            return perform(
+                core,
+                who,
+                actions.MACHINE_READ,
+                lambda: {**machines.get(name), "new": seen_before.new(name)},
+            )
+
+    @api.post("/machines/{name}/expected")
+    def expect(name: str, body: Expected, who: CallerDep) -> dict[str, int]:
+        with errors():
+            valid = machine_name(name)
+            items = [(item.kind, item.name) for item in body.items]
+            done = perform(
+                core,
+                who,
+                actions.INVENTORY_EXPECT,
+                lambda: seen_before.expect(machines.get(valid)["name"], items),
+                scope=scope(valid),
+                detail=f"machine={valid} items={len(items)}",
+                outcome_detail=lambda d: f"machine={valid} marked={d['marked']}",
+            )
+        if done["marked"] and not done["left"]:
+            core.events.publish("system.inventory.settled", who.actor, {"machine": valid})
+        return done
 
     @api.post("/machines", status_code=status.HTTP_201_CREATED)
     def create_machine(body: NewMachine, who: CallerDep) -> dict[str, str]:
@@ -365,7 +422,7 @@ def routes(api: APIRouter, core: Core, errors: Any) -> None:
         if machines.unchanged(name, data):
             # The same as last time: a sign of life, not a change, so it is not audited.
             def alive() -> dict[str, Any]:
-                machines.seen(name, data["version"])
+                machines.report(name, data)
                 return {"stored": True, "changed": False}
 
             with errors():
@@ -373,10 +430,12 @@ def routes(api: APIRouter, core: Core, errors: Any) -> None:
 
         def run() -> dict[str, Any]:
             changed = machines.report(name, data)
+            found.update(seen_before.update(name, data))
             return {"stored": True, "changed": changed}
 
+        found: dict[str, Any] = {}
         with errors():
-            return perform(
+            done: dict[str, Any] = perform(
                 core,
                 who,
                 actions.AGENT_REPORT,
@@ -385,6 +444,14 @@ def routes(api: APIRouter, core: Core, errors: Any) -> None:
                 detail=" ".join(f"{k}={v}" for k, v in seen.items()),
                 outcome_detail=lambda done: f"changed={done['changed']}",
             )
+        # For whoever watches the estate (the Concierge's cases, ADR 0009).
+        if found["added"]:
+            first = found["added"][0]
+            news = {"machine": name, **first, "count": found["new"]}
+            core.events.publish("system.inventory.new", who.actor, news)
+        elif found["cleared"]:
+            core.events.publish("system.inventory.settled", who.actor, {"machine": name})
+        return done
 
 
 def _stored(done: Recorded) -> str:

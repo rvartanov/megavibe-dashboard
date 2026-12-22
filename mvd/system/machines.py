@@ -28,6 +28,7 @@ from mvd.core.identity import IdentityError, Kind, Principal, Restriction
 from mvd.core.storage import utc_now
 from mvd.system.actions import AGENT_POLL, AGENT_REPORT
 from mvd.system.errors import RouteError, StateError
+from mvd.system.inventory import without_states
 
 MACHINE = re.compile(r"[a-z0-9][a-z0-9-]{0,30}")
 CODE_MINUTES = 15
@@ -167,6 +168,7 @@ class Machines:
                 self._cut_off(str(row[0]))
                 self._core.identities.set_active(str(row[0]), False)
             conn.execute("DELETE FROM system_machine_route WHERE machine = ?", (name,))
+            conn.execute("DELETE FROM system_machine_seen WHERE machine = ?", (name,))
             conn.execute("DELETE FROM system_machine WHERE name = ?", (name,))
 
     def _cut_off(self, principal_id: str) -> int:
@@ -249,11 +251,16 @@ class Machines:
             )
 
     def unchanged(self, name: str, report: dict[str, Any]) -> bool:
+        """Whether nothing changed but the state of a service or container, which is not worth
+        an audit entry."""
         with self._store.reading() as conn:
             row = conn.execute(
                 "SELECT report FROM system_machine WHERE name = ?", (name,)
             ).fetchone()
-        return row is not None and row[0] == _canonical(report)
+        if row is None or row[0] is None:
+            return False
+        before = without_states(json.loads(row[0]))
+        return _canonical(before) == _canonical(without_states(report))
 
     def report(self, name: str, report: dict[str, Any]) -> bool:
         """Keep the agent's report; True when it differs from the one kept before."""

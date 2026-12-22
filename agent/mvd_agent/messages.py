@@ -26,6 +26,9 @@ TEXTS: dict[str, dict[str, str]] = {
         "cli.caddy.help": "the caddy program, for its version",
         "cli.tailscale.help": "the tailscale program",
         "cli.interval.help": "seconds between reports",
+        "cli.facts.help": "the file mvd-agent-facts writes",
+        "cli.version_file.help": "a file whose first line is the version of an app (repeatable)",
+        "error.version_file": "--version-file takes NAME=/absolute/path, each name once",
         "cli.once.help": "report once and stop",
         "cli.managed_file.help": "apply MVD's routes to this file, which the Caddyfile imports",
         "cli.caddyfile.help": "the Caddyfile to validate and reload after an apply",
@@ -59,6 +62,11 @@ TEXTS: dict[str, dict[str, str]] = {
         "cli.caddy.help": "het caddy-programma, voor de versie",
         "cli.tailscale.help": "het tailscale-programma",
         "cli.interval.help": "seconden tussen meldingen",
+        "cli.facts.help": "het bestand dat mvd-agent-facts schrijft",
+        "cli.version_file.help": (
+            "een bestand met op de eerste regel de versie van een app (herhaalbaar)"
+        ),
+        "error.version_file": "--version-file krijgt NAAM=/absoluut/pad, elke naam één keer",
         "cli.once.help": "meld één keer en stop",
         "cli.managed_file.help": (
             "pas de routes van MVD toe op dit bestand, dat de Caddyfile importeert"

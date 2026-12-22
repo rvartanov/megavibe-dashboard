@@ -7,6 +7,7 @@ import { formatDateTime } from "/static/ds/js/i18n.js";
 import { MACHINE_ROUTE_ICONS, READ_ROUTES, renderMachineRoutes } from "/static/machine_routes.js";
 
 const MANAGE = "system.machine.manage";
+const EXPECT = "system.inventory.expect";
 const STALE_MS = 5 * 60 * 1000;
 const STATE_ICON = { online: "circle-check", stale: "triangle-alert", waiting: "clock" };
 const STATE_TONE = { online: "mvd-cert--valid", stale: "mvd-cert--expiring", waiting: "" };
@@ -57,6 +58,44 @@ function machineRow(ctx, machine, canManage, canRoutes) {
     ${details}${routes}<span class="mvd-machine__notice" role="status"></span></span>${actions}</li>`;
 }
 
+// What the agent saw running (services, timers, containers, own apps), and on top what is new
+// there, with a button for who may say that it belongs.
+function newHtml(ctx, items, canExpect) {
+  const t = ctx.t;
+  if (!items?.length) return "";
+  const row = (item) => {
+    const name = `${t(`system.inventory.kind.${item.kind}`)} ${item.name}`;
+    const button = canExpect
+      ? ` <button class="ds-btn" type="button" data-expect-kind="${esc(item.kind)}" data-expect-name="${esc(item.name)}" aria-label="${esc(t("system.inventory.expect_named", { name }))}">${esc(t("system.inventory.expect"))}</button>`
+      : "";
+    return `<li><strong>${esc(name)}</strong> <span class="ds-muted">· ${esc(formatDateTime(item.first_seen))}</span>${button}</li>`;
+  };
+  return `<h4>${esc(t("system.inventory.new"))}</h4><ul class="mvd-machine__list">${items.map(row).join("")}</ul>`;
+}
+
+function inventoryHtml(ctx, inventory) {
+  if (!inventory) return "";
+  const t = ctx.t;
+  const extra = {
+    services: (i) => (i.state === "failed" ? t("system.inventory.failed") : ""),
+    timers: (i) => (i.state === "failed" ? t("system.inventory.failed") : ""),
+    containers: (i) => `${i.image} · ${i.state}`,
+    apps: (i) => i.version || t("system.machine.unknown"),
+  };
+  const part = (key) => {
+    const items = inventory[key];
+    if (key === "apps" && !items.length) return "";
+    const note = (i) => (extra[key](i) ? ` <span class="ds-muted">· ${esc(extra[key](i))}</span>` : "");
+    const body = !items
+      ? `<p class="ds-muted">${esc(t("system.inventory.unread"))}</p>`
+      : items.length
+        ? `<ul class="mvd-machine__list">${items.map((i) => `<li>${esc(i.name)}${note(i)}</li>`).join("")}</ul>`
+        : `<p class="ds-muted">${esc(t("system.machine.none"))}</p>`;
+    return `<details><summary>${esc(t(`system.inventory.${key}`))}${items ? ` (${items.length})` : ""}</summary>${body}</details>`;
+  };
+  return `<h4>${esc(t("system.inventory.title"))}</h4>${["apps", "containers", "services", "timers"].map(part).join("")}`;
+}
+
 function reportHtml(ctx, report) {
   const t = ctx.t;
   const sites = report.caddy?.sites || [];
@@ -67,7 +106,8 @@ function reportHtml(ctx, report) {
     <span class="ds-muted">· ${esc(t(s.managed ? "system.machine.managed" : "system.machine.unmanaged"))}</span></li>`;
   const cert = (c) => `<li><strong>${esc(c.host)}</strong> <span class="ds-muted">· ${esc(c.issuer || t("system.machine.unknown"))}${c.not_after ? ` · ${esc(t("system.certificate.expires", { date: formatDateTime(c.not_after) }))}` : ""}</span></li>`;
   const entry = (e) => `<li>${esc(String(e.port))} · ${esc(e.target)}${e.funnel ? ` <span class="ds-muted">· ${esc(t("system.access.funnel"))}</span>` : ""}</li>`;
-  return `<h4>${esc(t("system.machine.sites"))}</h4>${list(sites, site)}
+  return `${inventoryHtml(ctx, report.inventory)}
+    <h4>${esc(t("system.machine.sites"))}</h4>${list(sites, site)}
     <h4>${esc(t("system.machine.certificates"))}</h4>${list(certs, cert)}
     <h4>${esc(t("system.machine.tailscale"))}</h4>${list(serve, entry)}`;
 }
@@ -101,12 +141,36 @@ export async function renderMachines(ctx, box, has, shown = null) {
     ${canManage ? addForm(ctx) : ""}`;
 
   box.querySelectorAll("details[data-machine]").forEach((details) => {
+    const url = `/api/system/machines/${encodeURIComponent(details.dataset.machine)}`;
+    details.addEventListener("click", async (event) => {
+      const button = event.target.closest("button[data-expect-kind]");
+      if (!button) return;
+      button.disabled = true;
+      const item = { kind: button.dataset.expectKind, name: button.dataset.expectName };
+      const notice = details.closest("[data-machine-row]").querySelector(".mvd-machine__notice");
+      try {
+        await ctx.json(`${url}/expected`, { method: "POST", body: JSON.stringify({ items: [item] }) });
+        const list = button.closest("ul");
+        button.closest("li").remove();
+        if (!list.children.length) {
+          list.previousElementSibling.remove();
+          list.remove();
+        }
+        notice.textContent = "";
+        details.querySelector("summary").focus();
+      } catch (error) {
+        if (error.signin) return location.reload();
+        button.disabled = false;
+        notice.textContent = errorText(ctx, error);
+      }
+      return null;
+    });
     details.addEventListener("toggle", async () => {
       const target = details.querySelector(".mvd-machine__report");
       if (!details.open || target.dataset.loaded) return;
       try {
-        const machine = await ctx.json(`/api/system/machines/${encodeURIComponent(details.dataset.machine)}`);
-        target.innerHTML = machine.report ? reportHtml(ctx, machine.report) : `<p>${esc(t("system.machine.no_report"))}</p>`;
+        const machine = await ctx.json(url);
+        target.innerHTML = machine.report ? newHtml(ctx, machine.new, has(EXPECT)) + reportHtml(ctx, machine.report) : `<p>${esc(t("system.machine.no_report"))}</p>`;
         target.dataset.loaded = "1";
       } catch (error) {
         if (error.signin) return location.reload();

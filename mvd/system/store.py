@@ -145,6 +145,21 @@ SCHEMA = Schema(
                 ) STRICT""",
             ),
         ),
+        Migration(
+            7,
+            "what was seen running on each machine, to notice something new (issue 161)",
+            (
+                """CREATE TABLE system_machine_seen (
+                    machine    TEXT NOT NULL REFERENCES system_machine(name) ON DELETE CASCADE,
+                    kind       TEXT NOT NULL,
+                    name       TEXT NOT NULL,
+                    first_seen TEXT NOT NULL,
+                    expected   INTEGER NOT NULL CHECK (expected IN (0, 1)),
+                    gone_at    TEXT,
+                    PRIMARY KEY (machine, kind, name)
+                ) STRICT""",
+            ),
+        ),
     ),
 )
 

@@ -3,12 +3,13 @@
     mvd-agent enrol --url URL --machine NAME --token-file PATH   (code on standard input)
     mvd-agent report --url URL --token-file PATH [--caddy-admin URL] [--caddy PATH]
                      [--tailscale PATH] [--interval SECONDS] [--once]
-                     [--managed-file PATH --caddyfile PATH]
+                     [--managed-file PATH --caddyfile PATH] [--facts PATH]
+                     [--version-file NAME=PATH ...]
 
 ``enrol`` trades a one-time code from MVD for the machine's token and stores it in a private
-file. ``report`` reads what the local Caddy serves (read only) and reports it to MVD, once or
-every ``--interval`` seconds. With ``--managed-file`` it also applies the routes MVD wants
-on this machine to that one file and reloads the local Caddy (:mod:`mvd_agent.apply`);
+file. ``report`` reads what the local Caddy serves and what runs (read only) and reports it to
+MVD, once or every ``--interval`` seconds. With ``--managed-file`` it also applies the routes
+MVD wants on this machine to that one file and reloads the local Caddy (:mod:`mvd_agent.apply`);
 without it the agent changes nothing on the machine. It also measures the checks that MVD's
 monitoring asks of this machine (:mod:`mvd_agent.checks`) and reports their results.
 """
@@ -19,14 +20,16 @@ import argparse
 import json
 import sys
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from mvd_agent import __version__, collect
+from mvd_agent import __version__, collect, inventory
 from mvd_agent.apply import Applier
 from mvd_agent.checks import Rounds
 from mvd_agent.client import AgentError, call, check_url, read_token, write_token
+from mvd_agent.facts import DEFAULT_OUT
 from mvd_agent.messages import text
 
 DEFAULT_ADMIN = "http://127.0.0.1:2019"
@@ -37,6 +40,8 @@ def build_report(
     caddy: str | None,
     tailscale: str | None,
     certificate: Callable[[list[str]], list[dict[str, Any]]] = collect.certificates,
+    facts: Path = DEFAULT_OUT,
+    versions: Mapping[str, Path] | None = None,
 ) -> dict[str, Any]:
     found = collect.sites(collect.caddy_config(caddy_admin))
     return fit(
@@ -46,6 +51,7 @@ def build_report(
             "listeners": collect.listeners(),
             "certificates": certificate([s["host"] for s in found]),
             "tailscale": collect.tailscale_entries(tailscale),
+            "inventory": inventory.collect(facts, versions or {}, datetime.now(UTC)),
         }
     )
 
@@ -67,11 +73,13 @@ def fit(report: dict[str, Any], budget: int = REPORT_BUDGET) -> dict[str, Any]:
         return report
     for site in report["caddy"]["sites"]:
         site["upstreams"] = site["upstreams"][:3]
+    inventory = report.get("inventory") or {}
     lists = [
         (report["caddy"], "sites"),
         (report, "listeners"),
         (report, "certificates"),
         (report, "tailscale"),
+        *((inventory, key) for key, part in inventory.items() if part),
     ]
     while _size(report) > budget:
         holder, key = max(lists, key=lambda hk: len(hk[0][hk[1]]))
@@ -112,6 +120,10 @@ def report(args: argparse.Namespace) -> int:
     base = check_url(args.url)
     applying = applier(args)
     rounds = Rounds()
+    try:
+        versions = inventory.version_files(args.version_file)
+    except ValueError:
+        raise AgentError("error.version_file") from None
     while True:
         try:
             token = read_token(args.token_file)
@@ -132,7 +144,9 @@ def report(args: argparse.Namespace) -> int:
                     file=sys.stdout if ok else sys.stderr,
                     flush=True,
                 )
-            body = build_report(args.caddy_admin, args.caddy, args.tailscale)
+            body = build_report(
+                args.caddy_admin, args.caddy, args.tailscale, facts=args.facts, versions=versions
+            )
             answer = call(base, "POST", "/api/system/agent/report", body, token=token)
             # Last, so a slow check never holds up the routes or the report.
             results = rounds.run(desired.get("checks") if isinstance(desired, dict) else None)
@@ -176,6 +190,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         choices=range(10, 3601),
         metavar="10-3600",
         help=text("cli.interval.help"),
+    )
+    p_report.add_argument("--facts", type=Path, default=DEFAULT_OUT, help=text("cli.facts.help"))
+    p_report.add_argument(
+        "--version-file",
+        action="append",
+        default=[],
+        metavar="NAME=PATH",
+        help=text("cli.version_file.help"),
     )
     p_report.add_argument("--once", action="store_true", help=text("cli.once.help"))
     p_report.add_argument("--managed-file", type=Path, help=text("cli.managed_file.help"))

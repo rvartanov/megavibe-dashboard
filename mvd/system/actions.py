@@ -26,6 +26,7 @@ DOMAIN_MANAGE = "system.domain.manage"
 CERTIFICATE_READ = "system.certificate.read"
 MACHINE_READ = "system.machine.read"
 MACHINE_MANAGE = "system.machine.manage"
+INVENTORY_EXPECT = "system.inventory.expect"
 AGENT_POLL = "system.agent.poll"
 DNS_READ = "system.dns.read"
 DNS_MANAGE = "system.dns.manage"
@@ -49,6 +50,8 @@ ACTIONS = (
     # token, so it is risky; the agent's own actions are granted only scoped to its machine.
     Action(MACHINE_READ, Risk.READ, "action.system.machine.read"),
     Action(MACHINE_MANAGE, Risk.RISKY, "action.system.machine.manage", proposable=False),
+    # Saying that something new on a machine belongs there changes nothing on the machine.
+    Action(INVENTORY_EXPECT, Risk.WRITE, "action.system.inventory.expect"),
     Action(AGENT_POLL, Risk.READ, "action.system.agent.poll", proposable=False),
     Action(AGENT_REPORT, Risk.WRITE, "action.system.agent.report", proposable=False),
     # DNS at the provider (ADR 0006 decision 6). A change that touches a record resolving
@@ -73,6 +76,7 @@ ROLES = (
             ROUTE_RECHECK,
             DOMAIN_MANAGE,
             DNS_MANAGE,
+            INVENTORY_EXPECT,
         ),
     ),
 )
