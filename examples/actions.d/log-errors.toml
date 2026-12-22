@@ -1,0 +1,15 @@
+# An action for mvd-agent-runner (ADR 0016): the last lines of one kind of error, filtered.
+# Copy to /etc/mvd-agent/actions.d/log-errors.toml, owned by root and writable by nobody else.
+# The fingerprint is on the machine's page and in the Concierge case.
+#
+# The account may read the journal and has no other rights:
+#   usermod --append --groups systemd-journal mvd-agent-logs
+right = "actions"
+program = "/opt/mvd-agent/bin/python"
+arguments = ["-I", "-m", "mvd_agent.logs", "--filtered", "--show", "{fingerprint}"]
+account = "mvd-agent-logs"
+seconds = 120
+
+[parameter.fingerprint]
+characters = "0-9a-f"
+max_length = 12
