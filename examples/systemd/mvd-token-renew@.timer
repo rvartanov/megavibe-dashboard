@@ -1,0 +1,11 @@
+# Daily check; the renewal itself only happens in the token's last 30 days (issue #101).
+[Unit]
+Description=Renew the MVD token of %i when it is due
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=1h
+Persistent=true
+
+[Install]
+WantedBy=timers.target
