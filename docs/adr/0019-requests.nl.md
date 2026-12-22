@@ -32,9 +32,7 @@ Twee dingen lijken erop maar passen niet:
    "goedgekeurd" betekent niets.
 3. **Alleen die persoon beslist**, als zichzelf, in een browser met een passkey-inlog (of een
    wachtwoord met tweede stap). Een bearer-token, ook dat van de persoon zelf, en een sessie uit
-   een token of link worden geweigerd, omdat een agent die kan hebben. (Wie het volledige, onbeperkte
-   token van een persoon heeft, kan daar nu nog een passkey mee toevoegen; dat dichten hoort bij
-   het inloggen in core, dus een agent krijgt nooit zo'n token.) Er is geen MCP-tool om te
+   een token of link worden geweigerd, omdat een agent die kan hebben. Er is geen MCP-tool om te
    beslissen. De sessie hoeft niet vers te zijn (anders dan bij een goedkeuring), dus het is één
    tik: een sessie stopt toch na 30 minuten stilte, en het antwoord geeft geen rechten.
 4. **Een ja is een antwoord, geen recht.** De uitvoerder heeft nog steeds zijn eigen rechten

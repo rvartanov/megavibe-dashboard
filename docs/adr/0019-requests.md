@@ -31,9 +31,7 @@ person agreed. Two things look alike but do not fit:
    "approved" means nothing.
 3. **Only that person decides**, as themselves, in a browser signed in with a passkey (or a
    password with a second step). A bearer token, also the person's own, and a session made
-   from a token or a link are refused, because an agent may hold those. (Whoever holds a
-   person's full, unrestricted token can today add a passkey with it; closing that belongs to
-   sign-in in core, so an agent never gets such a token.) There is no MCP tool
+   from a token or a link are refused, because an agent may hold those. There is no MCP tool
    to decide. The session need not be fresh (unlike an approval), so it is one tap: a session
    ends after 30 idle minutes anyway, and the answer gives no rights.
 4. **A yes is an answer, not a right.** The one who does the work still needs its own grants,
