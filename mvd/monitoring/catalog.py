@@ -13,16 +13,13 @@ notes it as ``unknown``).
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from dataclasses import asdict, dataclass
+from datetime import datetime
 from typing import Any
 
 from mvd.core.storage import Store
 from mvd.monitoring.registry import Check, Registry, RegistryError, System
 from mvd.monitoring.store import ts
-
-# A check measured this recently counts as running now: an import that lacks it is refused.
-RUNNING = timedelta(days=7)
 
 
 class AlreadyInDatabase(ValueError):
@@ -32,12 +29,14 @@ class AlreadyInDatabase(ValueError):
         super().__init__("the checks are in the database already")
 
 
-class ChecksLeftOut(ValueError):
-    """Checks that are measured now are not in the file."""
+class OtherList(ValueError):
+    """The file is not the list that the scheduled run uses."""
 
-    def __init__(self, checks: list[str]) -> None:
-        super().__init__("measured now but not in the file: " + ", ".join(checks))
-        self.checks = checks
+    def __init__(self) -> None:
+        super().__init__(
+            "the last scheduled run did not use this list; let it run once more with the same"
+            " file (an older version did not record it), then try again"
+        )
 
 
 @dataclass(frozen=True)
@@ -45,16 +44,12 @@ class ImportReport:
     applied: bool
     systems: int
     checks: int
-    # Checks measured in the last days that are not in the file: they would stop.
-    left_out: list[str] = field(default_factory=list)
+    # Whether the file is what the last scheduled run used (also true before the first run).
+    # If not, checks could stop or change without anyone noticing, so the import is refused.
+    same_as_last_run: bool
 
     def to_json(self) -> dict[str, Any]:
-        return {
-            "applied": self.applied,
-            "systems": self.systems,
-            "checks": self.checks,
-            "left_out": self.left_out,
-        }
+        return asdict(self)
 
 
 def _settings_text(check: Check) -> str:
@@ -104,16 +99,6 @@ class Catalog:
                 for r in checks
             },
         )
-
-    def left_out(self, registry: Registry, now: datetime) -> list[str]:
-        """Checks measured (or reported) in the last days that this registry does not hold."""
-        with self._store.reading() as conn:
-            rows = conn.execute(
-                "SELECT DISTINCT check_id FROM monitoring_observation"
-                " WHERE COALESCE(received_at, observed_at) >= ? ORDER BY check_id",
-                (ts(now - RUNNING),),
-            ).fetchall()
-        return [str(r[0]) for r in rows if r[0] not in registry.checks]
 
     def fill(self, registry: Registry, by: str, at: datetime) -> None:
         """Write the whole registry and let the database decide from now on, in one

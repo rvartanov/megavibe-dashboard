@@ -17,7 +17,7 @@ from mvd.core.settings import Kind, Setting, TopicStatus
 from mvd.core.tools import Tool
 from mvd.monitoring import web
 from mvd.monitoring.actions import ACTIONS, ROLES, STATUS_READ
-from mvd.monitoring.catalog import AlreadyInDatabase, ChecksLeftOut
+from mvd.monitoring.catalog import AlreadyInDatabase, OtherList
 from mvd.monitoring.model import ObservationError
 from mvd.monitoring.registry import Registry, RegistryError
 from mvd.monitoring.service import (
@@ -48,7 +48,7 @@ USER_ERRORS = (
     BadTimezone,
     ObservationError,
     AlreadyInDatabase,
-    ChecksLeftOut,
+    OtherList,
 )
 
 # The registry file is deploy-time and only counts until it is imported into the database

@@ -17,8 +17,9 @@ from mvd import cli, monitoring
 from mvd.app import DOMAINS, build_core, create_app, system_export
 from mvd.core.context import Core
 from mvd.core.identity import Kind, Principal
+from mvd.core.permissions import Mode
 from mvd.core.sessions import COOKIE
-from mvd.monitoring.catalog import AlreadyInDatabase, Catalog, ChecksLeftOut
+from mvd.monitoring.catalog import AlreadyInDatabase, Catalog, OtherList
 from mvd.monitoring.model import Observation, Status
 from mvd.monitoring.monitors import PullType, known_types
 from mvd.monitoring.registry import Check, Registry, RegistryError, System, dump, parse
@@ -137,7 +138,7 @@ def test_the_import_keeps_every_system_and_check_exactly(world: World) -> None:
     before = world.service.file_registry()
     assert before is not None
     report = world.service.import_registry("operator:cli")
-    assert (report.systems, report.checks, report.left_out) == (2, 3, [])
+    assert (report.systems, report.checks) == (2, 3)
     after = world.service.require_registry()
     assert after == before
     assert list(after.checks) == list(before.checks)  # also the order of measuring
@@ -172,24 +173,50 @@ def test_a_second_import_is_refused(world: World) -> None:
     assert len(world.service.require_registry().checks) == 3
 
 
-def test_a_check_that_runs_now_but_is_not_in_the_file_stops_the_import(world: World) -> None:
-    """The timer may read another file than the server: nothing may drop out silently."""
+def test_a_file_that_the_timer_does_not_use_is_refused(world: World) -> None:
+    """The timer may read another file than the server: no check may stop or change
+    silently, so the import takes only the list the last scheduled run used."""
     world.run()
-    world.file.write_text(SMALLER, encoding="utf-8")
-    assert world.service.preview_import().left_out == ["server-a.dns", "web-app.backup"]
-    with pytest.raises(ChecksLeftOut):
+    assert world.service.preview_import().same_as_last_run is True
+    for other in (SMALLER, REGISTRY.replace("severity = 1", "severity = 3")):
+        world.file.write_text(other, encoding="utf-8")
+        assert world.service.preview_import().same_as_last_run is False
+        with pytest.raises(OtherList):
+            world.service.import_registry("operator:cli")
+        assert world.service.registry_source() == "file"
+    # Meant that way: the next scheduled run uses it, and then it can move.
+    world.run()
+    world.service.import_registry("operator:cli")
+    assert world.service.require_registry().checks["web-app.http"].severity == 3
+
+
+def test_after_an_upgrade_the_import_waits_for_the_first_run(world: World) -> None:
+    world.run()
+    with world.core.store.transaction() as conn:
+        conn.execute("UPDATE monitoring_runner SET registry = NULL")  # an older version's beat
+    with pytest.raises(OtherList):
         world.service.import_registry("operator:cli")
-    assert world.service.registry_source() == "file"
-    report = world.service.import_registry("operator:cli", leave_out=True)
-    assert report.left_out == ["server-a.dns", "web-app.backup"]
-    assert list(world.service.require_registry().checks) == ["web-app.http"]
-
-
-def test_a_check_that_stopped_long_ago_does_not_stop_the_import(world: World) -> None:
     world.run()
-    world.file.write_text(SMALLER, encoding="utf-8")
-    world.now += timedelta(days=8)
-    assert world.service.preview_import().left_out == []
+    assert world.service.import_registry("operator:cli").checks == 3
+
+
+def test_a_database_of_the_version_before_keeps_its_history(tmp_path: Path) -> None:
+    world = World(tmp_path)
+    world.run(2)
+    before = world.service.status()
+    with world.core.store.transaction() as conn:
+        for table in ("monitoring_check", "monitoring_system", "monitoring_registry"):
+            conn.execute(f"DROP TABLE {table}")
+        conn.execute("ALTER TABLE monitoring_runner DROP COLUMN registry")
+        conn.execute("DELETE FROM mvd_schema WHERE schema_name = 'monitoring' AND version = 5")
+    world.core.store.close()
+    again = World(tmp_path)
+    again.now = world.now
+    try:
+        assert again.service.registry_source() == "file"
+        assert again.service.status() == before
+    finally:
+        again.core.store.close()
 
 
 def test_a_setting_the_database_cannot_hold_is_refused(world: World) -> None:
@@ -259,6 +286,17 @@ def test_the_daily_export_holds_the_checks_without_keys_in_addresses(
     assert len(found.checks) == 3
 
 
+def test_an_address_that_is_not_a_text_does_not_break_the_daily_export(
+    world: World, tmp_path: Path
+) -> None:
+    world.file.write_text(
+        REGISTRY + 'url = ["https://me:made-up@a.example.test"]\n', encoding="utf-8"
+    )
+    world.service.import_registry("operator:cli")
+    system_export(world.core, tmp_path / "out")
+    assert "made-up" not in (tmp_path / "out" / "monitoring.toml").read_text(encoding="utf-8")
+
+
 # -- the API -----------------------------------------------------------------------------
 
 
@@ -288,27 +326,49 @@ def test_the_import_needs_the_exact_right_and_a_fresh_session(world: World) -> N
     client = TestClient(create_app(world.core))
     token = client.post(f"{BASE}/import", headers=bearer(world.core, keeper))
     assert token.status_code == 403
+    entry = world.core.audit.entries()[-1]
+    assert (entry.action, entry.outcome) == ("monitoring.registry.manage", "denied")
+    old = signed_in(world.core, keeper)
+    with world.core.store.transaction() as conn:
+        conn.execute("UPDATE web_session SET created_at = '2026-01-01T00:00:00+00:00'")
+    assert old.post(f"{BASE}/import").status_code in (401, 403)
     assert world.service.registry_source() == "file"
 
 
-def test_a_watcher_does_not_see_the_registry(world: World) -> None:
+def test_an_agent_needs_the_exact_right_and_follows_its_mode(world: World) -> None:
+    core = world.core
+    admin = person(core, "monitoring.registry.manage")
+    agent = core.identities.add("helper", Kind.AGENT)
+    grant = core.permissions.grant(
+        agent, by=admin, bootstrap=True, pattern="monitoring.registry.manage"
+    )
+    core.permissions.set_mode(grant.id, Mode.APPROVE, by=admin)
+    client = TestClient(create_app(core))
+    waits = client.post(f"{BASE}/import", headers=bearer(core, agent))
+    assert waits.status_code == 202
+    assert world.service.registry_source() == "file"
+
+
+@pytest.mark.parametrize("role", ["monitoring-watcher", "monitoring-operator"])
+def test_existing_roles_do_not_see_the_registry(world: World, role: str) -> None:
+    """The settings hold whole addresses, sometimes with a key; the status never does."""
     who = person(world.core)
-    world.core.permissions.grant(who, by=who, bootstrap=True, role="monitoring-watcher")
+    world.core.permissions.grant(who, by=who, bootstrap=True, role=role)
     client = TestClient(create_app(world.core))
     headers = bearer(world.core, who)
     assert client.get(BASE, headers=headers).status_code == 403
     assert client.get(f"{BASE}/export", headers=headers).status_code == 403
 
 
-def test_the_api_names_the_checks_that_would_drop_out(world: World) -> None:
+def test_the_api_refuses_a_list_the_timer_does_not_use(world: World) -> None:
     keeper = person(world.core, "monitoring.registry.read", "monitoring.registry.manage")
     client = signed_in(world.core, keeper)
     world.run()
     world.file.write_text(SMALLER, encoding="utf-8")
+    assert client.post(f"{BASE}/import?preview=true").json()["same_as_last_run"] is False
     refused = client.post(f"{BASE}/import")
     assert refused.status_code == 409
-    assert refused.json()["detail"]["left_out"] == ["server-a.dns", "web-app.backup"]
-    assert client.post(f"{BASE}/import?leave_out=true").status_code == 200
+    assert refused.json()["detail"]["code"] == "other_list"
 
 
 def test_the_api_export_is_toml(world: World) -> None:
@@ -362,19 +422,23 @@ def test_the_command_line_imports_and_exports(
     assert parse(tomllib.loads(text), known_types()) == monitoring.load_registry(EXAMPLE)
 
 
-def test_the_command_line_names_what_would_drop_out(
+def test_the_command_line_refuses_and_records_a_list_the_timer_does_not_use(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.delenv("MVD_MONITORING_REGISTRY", raising=False)
-    push = '[[system]]\nid = "web"\nkind = "service"\n'
-    one = push + '[[check]]\nid = "web.a"\nsystem = "web"\ntype = "push"\n'
+    text = '[[system]]\nid = "web"\nkind = "service"\n[[check]]\nid = "web.a"\nsystem = "web"\n'
     file = tmp_path / "monitoring.toml"
-    file.write_text(one + one.replace(push, "").replace("web.a", "web.b"), encoding="utf-8")
+    file.write_text(text + 'type = "push"\n', encoding="utf-8")
     common = ["--data", str(tmp_path / "data"), "--registry", str(file)]
     assert cli.main(["monitoring", "run", *common], EN) == cli.EXIT_OK
-    file.write_text(one, encoding="utf-8")
-    capsys.readouterr()
-    assert cli.main(["monitoring", "import-registry", *common, "--apply"], EN) == cli.EXIT_PROBLEMS
-    assert "web.b" in capsys.readouterr().err
-    leave = ["monitoring", "import-registry", *common, "--apply", "--leave-out"]
-    assert cli.main(leave, EN) == cli.EXIT_OK
+    file.write_text(text + 'type = "push"\nseverity = 1\n', encoding="utf-8")
+    move = ["monitoring", "import-registry", *common]
+    assert cli.main(move, EN) == cli.EXIT_PROBLEMS
+    assert "last scheduled run" in capsys.readouterr().out
+    assert cli.main([*move, "--apply"], EN) == cli.EXIT_PROBLEMS
+    core = build_core(tmp_path / "data")
+    try:
+        entry = core.audit.entries()[-1]
+        assert (entry.action, entry.outcome) == ("monitoring.registry.manage", "failed")
+    finally:
+        core.store.close()

@@ -12,10 +12,11 @@ Mail settings do not belong here: they live in the environment or a separate fil
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import tomllib
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
@@ -162,6 +163,8 @@ def load(path: Path, known_types: frozenset[str]) -> Registry:
 
 # -- writing the file format -----------------------------------------------------------------
 
+# Settings that hold a web address, which may carry a sign-in or a key.
+ADDRESSES = frozenset({"url", "rdap_base"})
 _BARE_KEY = re.compile(r"[A-Za-z0-9_-]+\Z")
 
 
@@ -188,11 +191,13 @@ def _value(value: object) -> str:
     raise RegistryError(f"a setting of type {type(value).__name__} cannot be written")
 
 
-def _without_keys(url: str) -> str:
+def _without_keys(url: object) -> str:
     """A web address without a sign-in and without the values after ``?``."""
     try:
-        parts = urlsplit(url)
+        parts = urlsplit(url if isinstance(url, str) else "")
     except ValueError:
+        return "removed"
+    if not parts.netloc:
         return "removed"
     host = parts.netloc.rpartition("@")[2]
     return urlunsplit((parts.scheme, host, parts.path, "removed" if parts.query else "", ""))
@@ -200,7 +205,7 @@ def _without_keys(url: str) -> str:
 
 def dump(registry: Registry, *, hide_keys: bool = False) -> str:
     """The registry in the file format; :func:`parse` gives the same registry back.
-    ``hide_keys`` leaves a sign-in and the query out of ``url``, for a copy kept elsewhere."""
+    ``hide_keys`` leaves a sign-in and the query out of web addresses, for a copy kept elsewhere."""
     lines = ["# Monitoring registry, written by MVD."]
     for system in registry.systems.values():
         lines += ["", "[[system]]", f"id = {_text(system.id)}", f"kind = {_text(system.kind)}"]
@@ -213,6 +218,15 @@ def dump(registry: Registry, *, hide_keys: bool = False) -> str:
         lines.append(f"interval_seconds = {check.interval_seconds}")
         lines.append(f"severity = {check.severity}")
         for name, value in check.settings.items():
-            shown = _without_keys(value) if hide_keys and name == "url" else value
+            shown = _without_keys(value) if hide_keys and name in ADDRESSES else value
             lines.append(f"{_key(name)} = {_value(shown)}")
     return "\n".join(lines) + "\n"
+
+
+def digest(registry: Registry) -> str:
+    """Tells one list of systems and checks from another; comments and layout do not count."""
+    # A date is allowed in a file and only refused by the import, so do not fail on one here.
+    data = [[asdict(s) for s in registry.systems.values()]]
+    data.append([asdict(c) for c in registry.checks.values()])
+    text = json.dumps(data, sort_keys=True, default=str)
+    return hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()

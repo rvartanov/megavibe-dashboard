@@ -40,11 +40,11 @@ from mvd.core.settings import (
     TopicStatus,
 )
 from mvd.monitoring import engine, notify, runner
-from mvd.monitoring.catalog import AlreadyInDatabase, Catalog, ChecksLeftOut, ImportReport
+from mvd.monitoring.catalog import AlreadyInDatabase, Catalog, ImportReport, OtherList
 from mvd.monitoring.model import Observation, ObservationError, Status, worst
 from mvd.monitoring.monitors import PULL, PUSH, PullType, known_types, validate
 from mvd.monitoring.monitors.common import setting_int
-from mvd.monitoring.registry import Check, Registry, RegistryError, load
+from mvd.monitoring.registry import Check, Registry, RegistryError, digest, load
 from mvd.monitoring.rules import Event, Policy, in_quiet_hours
 from mvd.monitoring.runner import SILENCE_SOURCES, Measured, Outcome
 from mvd.monitoring.store import RECOVERY_ACTOR, Incident, Ledger, Notice
@@ -234,14 +234,13 @@ class Service:
         """What :meth:`import_registry` would do; changes nothing."""
         return self._import_report(self._file_to_import(), applied=False)
 
-    def import_registry(self, by: str, *, leave_out: bool = False) -> ImportReport:
+    def import_registry(self, by: str) -> ImportReport:
         """Move the registry file into the database, once and whole. Run inside one
-        transaction. Refused (:class:`ChecksLeftOut`) when a check that is measured now is
-        not in the file, unless ``leave_out`` says that it may stop."""
+        transaction. Refused (:class:`OtherList`) when the scheduled run uses another list."""
         registry = self._file_to_import()
         report = self._import_report(registry, applied=True)
-        if report.left_out and not leave_out:
-            raise ChecksLeftOut(report.left_out)
+        if not report.same_as_last_run:
+            raise OtherList
         self.catalog.fill(registry, by, self.now())
         return report
 
@@ -254,11 +253,12 @@ class Service:
         return registry
 
     def _import_report(self, registry: Registry, *, applied: bool) -> ImportReport:
+        used = self.ledger.last_registry()
         return ImportReport(
             applied,
             len(registry.systems),
             len(registry.checks),
-            self.catalog.left_out(registry, self.now()),
+            used is None or used == digest(registry),
         )
 
     def require_registry(self) -> Registry:
@@ -941,7 +941,7 @@ class Service:
                     outcomes = self.apply(batch)
                     if only is None:
                         # The scheduled pass went through, whether or not a check was due.
-                        self.ledger.beat(self.now())
+                        self.ledger.beat(self.now(), digest(batch.registry))
                     if outcomes:
                         events = ",".join(e.value for o in outcomes for e in o.events)
                         self.core.audit.append(

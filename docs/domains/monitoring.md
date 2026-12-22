@@ -45,14 +45,14 @@ What is watched lives in the database, or, until it is moved there, in a file.
 - From then on the database decides. The file is never read again, also when `--registry` or
   `MVD_MONITORING_REGISTRY` still names it, and there is no synchronisation. Remove the setting
   when it suits you. Comments in the file are not kept.
-- A check that was measured in the last 7 days but is not in the file stops the import and is
-  named: the timer may read another file than the server. `--leave-out` (`leave_out=true`) says
-  that those checks may stop.
+- The file must be the list that the last scheduled run (`mvd monitoring run`) used, otherwise
+  the import is refused: the timer may read another file than the server, and then checks would
+  stop or change unnoticed. After an upgrade, or after changing the file, wait for the next run.
 - A check of a type that this version does not know becomes `unknown`; the others go on.
 
 `mvd monitoring export --data DIR` (`GET /registry/export`) prints the same file format. Once the
 database decides, `mvd system export` also writes it as `monitoring.toml`, with sign-ins and
-the part after `?` left out of each `url`; a key in a path stays, so keep the export private.
+the part after `?` left out of each `url` and `rdap_base`; a key in a path stays, so keep the export private.
 
 **Going back.** An older MVD refuses the newer database. Take a snapshot before the upgrade and
 run `mvd monitoring export` before going back; the older version uses that file again.
@@ -171,7 +171,7 @@ notice.
 
 ```bash
 mvd monitoring validate [--registry FILE]
-mvd monitoring import-registry --data DIR [--registry FILE] [--apply] [--leave-out]
+mvd monitoring import-registry --data DIR [--registry FILE] [--apply]
 mvd monitoring export --data DIR                             # the registry as TOML
 mvd monitoring run    --data DIR [--registry FILE] [CHECK]   # due checks, or one check now
 mvd monitoring status --data DIR [--registry FILE]
@@ -214,7 +214,7 @@ OnCalendar=minutely
 | `monitoring.check.run` | write | Run the due checks, or one check now (scope `check:<id>`). |
 | `monitoring.observation.record` | write | Report for a push check (scope `check:<id>`). |
 | `monitoring.incident.close` | write | Close an incident by hand, with a reason. |
-| `monitoring.registry.read` | read | Every system and check with its settings (whole addresses). |
+| `monitoring.registry.read` | read | Every system and check with its settings (whole addresses). In no role template: grant it by name. |
 | `monitoring.registry.manage` | risky | Change what is watched. |
 
 `monitoring.registry.manage` is risky because a check makes the server call the address it
@@ -223,7 +223,7 @@ existing install gets it with `mvd init --data DIR --top-up --admin NAME`. A per
 a fresh browser session, never with a bearer token.
 
 Role templates: `monitoring-watcher` (the status and the incidents) and `monitoring-operator`
-(those, the registry, run and close). Reporting is not in a template: give an agent a grant of
+(those, run and close). Reporting is not in a template: give an agent a grant of
 `monitoring.observation.record` with scope `check:<check-id>` and a token restricted to the
 same action and scope, so it can report for that one check and nothing else. Every write
 action is audited together with its change.
@@ -242,7 +242,7 @@ All routes are under `/api/monitoring` and go through `perform`, so each is chec
 | `GET /registry` (`source`: `database`, `file` or `none`; whether a file is configured; the counts) | `monitoring.registry.read` |
 | `GET /registry/export` (TOML) | `monitoring.registry.read` |
 | `POST /registry/import?preview=true` (changes nothing) | `monitoring.registry.read` |
-| `POST /registry/import`, `?leave_out=true` | `monitoring.registry.manage` |
+| `POST /registry/import` | `monitoring.registry.manage` |
 | `POST /incidents/{id}/close` with `{"reason": "..."}` | `monitoring.incident.close` |
 
 A caller who may not run checks never makes the server touch the network (the refusal is

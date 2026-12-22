@@ -16,7 +16,7 @@ from mvd.core.identity import Kind, Principal
 from mvd.core.tools import Tool, ToolError
 from mvd.core.web import CallerDep, bad_request, browser_session, perform
 from mvd.monitoring import actions
-from mvd.monitoring.catalog import AlreadyInDatabase, ChecksLeftOut
+from mvd.monitoring.catalog import AlreadyInDatabase, OtherList
 from mvd.monitoring.model import MAX_BODY_BYTES, ObservationError
 from mvd.monitoring.registry import ID_RE, RegistryError, dump
 from mvd.monitoring.runner import Outcome
@@ -95,10 +95,9 @@ def _errors() -> Iterator[None]:
         raise HTTPException(status.HTTP_409_CONFLICT, "no registry is configured") from None
     except AlreadyInDatabase as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
-    except ChecksLeftOut as exc:
+    except OtherList as exc:
         raise HTTPException(
-            status.HTTP_409_CONFLICT,
-            {"code": "checks_left_out", "message": str(exc), "left_out": exc.checks},
+            status.HTTP_409_CONFLICT, {"code": "other_list", "message": str(exc)}
         ) from None
     except Busy:
         raise HTTPException(status.HTTP_409_CONFLICT, "a run is already going") from None
@@ -122,13 +121,18 @@ def _errors() -> Iterator[None]:
         raise bad_request(exc) from None
 
 
-def _own_session(who: Principal, request: Request) -> None:
+def _own_session(core: Core, who: Principal, request: Request) -> None:
     """A person changes what is watched in a fresh browser session, never with a bearer
-    token. Someone acting for a person, and a role, follow the mode of their grant."""
+    token; a refusal is audited. Someone acting for a person, and a role, follow the mode of
+    their grant."""
     if who.kind is not Kind.PERSON or who.via is not None or who.standing is not None:
         return
-    if browser_session(request).id != who.id:
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "sign in again")
+    try:
+        if browser_session(request).id != who.id:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "sign in again")
+    except HTTPException:
+        core.audit.append(who.actor, actions.REGISTRY_MANAGE, "monitoring session", "denied")
+        raise
 
 
 def router(core: Core, settings: Settings | None = None) -> APIRouter:
@@ -248,23 +252,19 @@ def router(core: Core, settings: Settings | None = None) -> APIRouter:
         )
 
     @api.post("/registry/import")
-    def import_registry(
-        who: CallerDep, request: Request, preview: bool = False, leave_out: bool = False
-    ) -> dict[str, Any]:
+    def import_registry(who: CallerDep, request: Request, preview: bool = False) -> dict[str, Any]:
         svc = service()
         with _errors():
             if preview:
                 return perform(core, who, actions.REGISTRY_READ, svc.preview_import).to_json()
-            _own_session(who, request)
+            _own_session(core, who, request)
             report = perform(
                 core,
                 who,
                 actions.REGISTRY_MANAGE,
-                lambda: svc.import_registry(who.actor, leave_out=leave_out),
+                lambda: svc.import_registry(who.actor),
                 detail="import",
-                outcome_detail=lambda r: (
-                    f"systems={r.systems} checks={r.checks} left_out={len(r.left_out)}"
-                ),
+                outcome_detail=lambda r: f"systems={r.systems} checks={r.checks}",
             )
         return report.to_json()
 

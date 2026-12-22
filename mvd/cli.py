@@ -250,7 +250,6 @@ def _monitoring_parsers(commands: Any, t: Callable[[str], str]) -> None:
     move = sub.add_parser("import-registry", help=t("cli.help.monitoring_import_registry"))
     common(move)
     move.add_argument("--apply", action="store_true", help=t("cli.help.monitoring_import_apply"))
-    move.add_argument("--leave-out", action="store_true", help=t("cli.help.monitoring_leave_out"))
     move.set_defaults(func=_monitoring_import_registry)
     export = sub.add_parser("export", help=t("cli.help.monitoring_export"))
     common(export)
@@ -610,25 +609,29 @@ def _monitoring_import_registry(args: argparse.Namespace, lang: str) -> int:
         try:
             if args.apply:
                 with core.store.atomic():
-                    report = service.import_registry("operator:cli", leave_out=args.leave_out)
+                    report = service.import_registry("operator:cli")
                     core.audit.append(
                         "operator:cli",
                         "monitoring.registry.manage",
-                        f"monitoring import systems={report.systems} checks={report.checks}"
-                        f" left_out={len(report.left_out)}",
+                        f"monitoring import systems={report.systems} checks={report.checks}",
                         "ok",
                     )
             else:
                 report = service.preview_import()
         except MONITORING_ERRORS as exc:
+            if args.apply:
+                core.audit.append(
+                    "operator:cli", "monitoring.registry.manage", "monitoring import", "failed"
+                )
             print(t("cli.monitoring.error", reason=exc), file=sys.stderr)
             return EXIT_PROBLEMS
     finally:
         core.store.close()
     key = "cli.monitoring.registry_moved" if report.applied else "cli.monitoring.registry_dry_run"
     print(t(key, systems=report.systems, checks=report.checks))
-    if report.left_out:
-        print(t("cli.monitoring.registry_left_out", checks=", ".join(report.left_out)))
+    if not report.same_as_last_run:
+        print(t("cli.monitoring.registry_other_list"))
+        return EXIT_PROBLEMS
     return EXIT_OK
 
 
