@@ -121,9 +121,11 @@ list in MVD. The risk is a fifth place that copies the other four.
     No task action is `risky`: a task changes no estate state. The maintainer may still set a
     mode per role (ADR 0003 decision 6), for example `report` for an agent that closes tasks.
 15. **Requested changes by AI apply at once and visibly**: in the task's history, with undo,
-    and in the audit with role and entity. No approval queue for tasks. Role templates: the
-    `concierge` template gets every task action except `tasks.board.manage` in mode `free` on
-    `estate`; a new agent role gets none until granted.
+    and in the audit with role and entity. No approval queue for tasks. Role templates:
+    `task-reader` and `task-editor` (every task action except `tasks.board.manage`). The role
+    `concierge` gets `task-editor` in mode `free` on `board:estate` by a grant, not through its
+    existing template, which would widen rights already given; a new agent role gets none until
+    granted.
 
 ### E. Agents and services
 
@@ -196,7 +198,7 @@ list in MVD. The risk is a fifth place that copies the other four.
 1. This ADR (accepted 22-12-2026).
 2. Tasks domain: storage, boards, tasks, versions, comments, the actions, REST, audit, the
    `estate` board; tests for every action without its grant and for an old `version`.
-3. Link resolver in core, MCP tools and the `concierge` template.
+3. Link resolver in core, MCP tools and the grant for `concierge`.
 4. Page: Mine, Board, All, the task sheet; Reception's "Waits on you". Phone-width check.
 5. Pings on assignment and due date (core wake and push).
 6. `TaskPort` in core, conversation tasks through it, the `waiting` bridge, `mvd tasks import`,

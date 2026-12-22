@@ -314,7 +314,7 @@ A value set on the server wins and locks the field:
 | Setting (key) | Environment | Meaning |
 |---|---|---|
 | `system.dns.login` | `MVD_DNS_TRANSIP_LOGIN` | The account name; without it DNS is not configured. |
-| `system.dns.transip_key` | `MVD_DNS_TRANSIP_KEY_FILE`, credential `dns-transip-key` | The account's private key (PEM, RSA, no password). A key file must be a private regular file (no group or other access). |
+| `system.dns.transip_key` | `MVD_DNS_TRANSIP_KEY_FILE`, credential `dns-transip-key` | The account's private key (PEM, RSA, no password). A key file must be a regular file of the service user with mode 0400 or 0600, not a symlink; the credential systemd makes (root, 0400 or 0440) works as it is. |
 | `system.dns.zones` | `MVD_DNS_ZONES` | Optional, comma separated: the zones to read. Default: every domain on the account, at most 100; `zones_left_out` in the answer counts the domains past that limit. |
 
 ### Changing records
