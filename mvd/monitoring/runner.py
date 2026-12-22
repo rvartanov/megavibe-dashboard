@@ -20,13 +20,11 @@ from mvd.monitoring.monitors import PULL, PUSH, PullType
 from mvd.monitoring.monitors.common import fresh_for
 from mvd.monitoring.registry import Check, Registry
 from mvd.monitoring.rules import Event, Policy
-from mvd.monitoring.store import Incident, Ledger
+from mvd.monitoring.store import CHANGED, Incident, Ledger
 
 log = logging.getLogger(__name__)
 
 SILENCE = "monitoring.silence"
-# A pull check whose settings were changed: due at once. Nobody can report for a pull check.
-CHANGED = "monitoring.changed"
 # Argos named its silence observations this way; imported rows keep working.
 SILENCE_SOURCES = frozenset({SILENCE, "argos.silence"})
 KEEP_DAYS = 30
@@ -127,6 +125,8 @@ def measure(
         monitor = pull.get(check.type)
         if monitor is not None:
             if clock() >= end:
+                if last is not None and last.source == CHANGED:
+                    continue  # still due at the next pass
                 obs = _unknown(
                     check,
                     now,

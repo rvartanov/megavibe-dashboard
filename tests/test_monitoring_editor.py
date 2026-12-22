@@ -445,7 +445,7 @@ def test_a_server_that_does_not_know_the_file_cannot_end_its_checks(
     }
     with pytest.raises(EditError) as refused:
         calls[how]()
-    assert refused.value.code == "import_first"
+    assert refused.value.code == "file_elsewhere"
     assert len(timer.service.require_registry().checks) == 3
     timer.core.store.close()
 
@@ -601,3 +601,42 @@ def test_names_and_numbers_as_meant(world: World, client: TestClient) -> None:
         headers={"Content-Type": "application/json"},
     )
     assert (odd.status_code, code(odd)) == (422, "wrong_kind")
+
+
+def test_a_change_of_settings_leaves_no_trace_in_the_history(
+    world: World, client: TestClient
+) -> None:
+    world.status = Status.HEALTHY
+    world.run(2)
+    for host in ("b", "c"):
+        settings = {"url": f"https://{host}.example.test"}
+        client.put(f"{BASE}/checks/web-app.http", json={"settings": settings})
+    world.run()
+    found = world.service.history("web-app")
+    days = world.service.ledger.daily(["web-app.http"], world.now - timedelta(days=1))
+    assert [*days.values()] == [{"healthy": 3}]
+    assert all("Changed" not in r["summary"]["en"] for r in found["latest"])
+
+
+def test_a_failure_of_the_old_address_does_not_count_for_the_new(
+    world: World, client: TestClient
+) -> None:
+    world.run()
+    assert world.service.ledger.state("web-app.http").bad_streak == 1
+    settings = {"url": "https://b.example.test"}
+    client.put(f"{BASE}/checks/web-app.http", json={"settings": settings})
+    world.run()
+    assert world.service.ledger.open_incident_of("web-app.http") is None
+
+
+def test_an_install_whose_file_is_gone_can_go_on_with_an_empty_one(tmp_path: Path) -> None:
+    old = World(tmp_path)
+    old.run()
+    old.file.write_text("", encoding="utf-8")
+    old.run()
+    old.service.import_registry("operator:cli")
+    made = old.service.editor().add_system(
+        name="X", kind="service", parent=None, by="x", at=old.now
+    )
+    assert made.id == "x"
+    old.core.store.close()

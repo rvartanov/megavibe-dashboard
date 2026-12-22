@@ -59,7 +59,7 @@ from mvd.monitoring.registry import (
 )
 from mvd.monitoring.rules import Event, Policy, in_quiet_hours
 from mvd.monitoring.runner import SILENCE_SOURCES, Measured, Outcome
-from mvd.monitoring.store import RECOVERY_ACTOR, Incident, Ledger, Notice
+from mvd.monitoring.store import CHANGED, RECOVERY_ACTOR, Incident, Ledger, Notice
 
 log = logging.getLogger(__name__)
 
@@ -885,7 +885,7 @@ class Service:
         if check.type not in PUSH:
             raise NotPushCheck(f"check {check_id} is measured by the domain itself")
         obs = Observation.from_dict(body)
-        if obs.source in SILENCE_SOURCES:
+        if obs.source in SILENCE_SOURCES or obs.source == CHANGED:
             raise ObservationError(f"the source {obs.source!r} is reserved for the domain itself")
         if obs.resource_id != check.system:
             raise ObservationError(f"resource_id must be {check.system!r} for check {check_id}")

@@ -225,6 +225,10 @@ def _incident(row: tuple[Any, ...]) -> Incident:
     )
 
 
+# The source of a note that the settings of a pull check changed: it is due at once.
+CHANGED = "monitoring.changed"
+
+
 @dataclass(frozen=True)
 class Notice:
     """One queued notice: an incident event (``opened``, ``worsened``, ``recovered``) or a
@@ -268,8 +272,20 @@ class Ledger:
             raise ValueError("the store was opened without the monitoring schema")
         self._store = store
 
+    def note_change(self, check_id: str, note: Observation) -> None:
+        """Put a note of changed settings (source :data:`CHANGED`) over the last reading. It
+        is no measurement: it counts for no day and is left out of the history."""
+        last = self.latest(check_id)
+        if last is not None and last.source != CHANGED:
+            self.add_observation(check_id, note, count=False)
+
     def add_observation(
-        self, check_id: str, obs: Observation, received_at: datetime | None = None
+        self,
+        check_id: str,
+        obs: Observation,
+        received_at: datetime | None = None,
+        *,
+        count: bool = True,
     ) -> None:
         """Store an observation with the moment the domain received it (the sender's own
         date is only what the sender claims)."""
@@ -287,6 +303,8 @@ class Ledger:
                     None if received_at is None else ts(received_at),
                 ),
             )
+            if not count:
+                return
             conn.execute(
                 "INSERT INTO monitoring_daily (check_id, day, status, n) VALUES (?, ?, ?, 1)"
                 " ON CONFLICT (check_id, day, status) DO UPDATE SET n = n + 1",
@@ -499,8 +517,9 @@ class Ledger:
             rows = conn.execute(
                 "SELECT check_id, body, generated FROM monitoring_observation WHERE check_id IN"
                 " (SELECT value FROM json_each(?)) AND observed_at >= ?"
+                " AND json_extract(body, '$.source') <> ?"
                 " ORDER BY observed_at DESC, id DESC LIMIT ?",
-                (json.dumps(check_ids), ts(since), limit),
+                (json.dumps(check_ids), ts(since), CHANGED, limit),
             ).fetchall()
         return [
             (str(r[0]), replace(Observation.from_dict(json.loads(r[1])), generated=bool(r[2])))
@@ -663,8 +682,9 @@ class Ledger:
             row = conn.execute(
                 "SELECT body, generated FROM monitoring_observation WHERE check_id = ?"
                 " AND observed_at <= ? AND status <> 'healthy'"
+                " AND json_extract(body, '$.source') <> ?"
                 " ORDER BY observed_at DESC, id DESC LIMIT 1",
-                (check_id, until),
+                (check_id, until, CHANGED),
             ).fetchone()
         if row is None:
             return None
@@ -682,8 +702,8 @@ class Ledger:
             row = conn.execute(
                 "SELECT MIN(observed_at) FROM monitoring_observation"
                 " WHERE check_id = ? AND observed_at <= ? AND observed_at > ?"
-                " AND status <> 'healthy'",
-                (check_id, opened_at, good[0] if good and good[0] else ""),
+                " AND status <> 'healthy' AND json_extract(body, '$.source') <> ?",
+                (check_id, opened_at, good[0] if good and good[0] else "", CHANGED),
             ).fetchone()
         return str(row[0]) if row and row[0] else None
 

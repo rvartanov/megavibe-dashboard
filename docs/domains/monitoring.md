@@ -71,7 +71,10 @@ whole list, with the rules of the file format and of the type.
   systems on it. The measurements and incidents of a removed check stay as long as others do.
 - After a change of its settings a check is due at once; until then it shows no reading.
 - **Before the import** nothing can be added: as long as the scheduled run has used a file, also one
-  that this server does not know of, a change answers `import_first`.
+  that this server does not know of, a change is refused (`import_first`, or `file_elsewhere` when
+  this process has no file). Then give this server the same file and import it. Is the file gone for
+  good, then point the registry setting at an empty file, let the scheduled run pass once, and import
+  that. A timer that never ran yet cannot be noticed: import before adding the first thing.
 - A check that is changed, paused or removed while it is being measured: that measurement is dropped.
 - **Only on the server.** Some settings are the server operator's (now `rdap_base`), and so is
   a type without fields for the editor. They are shown, kept when the rest changes, and set with
