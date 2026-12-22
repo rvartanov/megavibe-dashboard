@@ -1,0 +1,5 @@
+# Findings confirmed as synthetic: commit:file:rule:line, one exact finding per line.
+# Two admin tokens of the made-up vault that tests/fixtures/security/make_ss_vault.py builds
+# with a counting master key; they open nothing but that fixture.
+ab827f000f7cbb7f8355bbb2dbc01b98c45e73a5:tests/fixtures/security/ss-vault-v3.json:generic-api-key:28
+ab827f000f7cbb7f8355bbb2dbc01b98c45e73a5:tests/fixtures/security/ss-vault-v3.json:generic-api-key:40
