@@ -28,6 +28,7 @@ from mvd.core.settings import SecretStore, Setting, TopicStatus
 from mvd.core.storage import Schema
 from mvd.core.taskport import TaskMirror, TaskPort
 from mvd.core.tools import InstructionCheck, Tool
+from mvd.core.visits import Visits
 
 if TYPE_CHECKING:
     from mvd.core.context import Core
@@ -109,6 +110,8 @@ class Domain:
     # The port through which machine agents measure checks (only the monitoring domain
     # gives one; the system domain uses it).
     machine_checks: Callable[[Core], MachineChecks] | None = None
+    # Where the totals of the public sites go that machine agents count (monitoring as well).
+    visits: Callable[[Core], Visits] | None = None
     # The background work this domain runs from a timer (Settings > Background work shows
     # the last run of each and says when one is late).
     jobs: Sequence[Job] = ()
