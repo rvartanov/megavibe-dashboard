@@ -13,8 +13,20 @@ from datetime import datetime
 
 from mvd.monitoring.model import Observation, Status
 from mvd.monitoring.monitors import net
-from mvd.monitoring.monitors.common import plain_error, result, timeout
+from mvd.monitoring.monitors.common import (
+    Field,
+    plain_error,
+    result,
+    timeout,
+    timeout_field,
+)
 from mvd.monitoring.registry import Check
+
+FIELDS = (
+    Field("host", "text", required=True),
+    Field("expect", "list"),
+    timeout_field(),
+)
 
 
 def validate(check: Check) -> None:

@@ -5,13 +5,50 @@ from __future__ import annotations
 import errno
 import socket
 import ssl
+from dataclasses import asdict, dataclass
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from mvd.monitoring.model import MAX_TEXT, Observation, Status, clean
 from mvd.monitoring.registry import Check
 
 MAX_TIMEOUT = 60.0
+
+
+@dataclass(frozen=True)
+class Field:
+    """One setting of a monitor type, for whoever edits a check: the page builds its form
+    from it and the server refuses what does not fit. ``validate`` of the type still has the
+    last word. A ``server_only`` setting is shown but only set with ``mvd monitoring merge``."""
+
+    name: str
+    kind: Literal["text", "int", "number", "flag", "list"]
+    required: bool = False
+    default: str | int | float | bool | None = None
+    minimum: float | None = None
+    maximum: float | None = None
+    server_only: bool = False
+
+    def to_json(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+def timeout_field(default: float = 10.0) -> Field:
+    return Field("timeout_seconds", "number", default=default, minimum=1, maximum=MAX_TIMEOUT)
+
+
+def port_field(default: int | None = None) -> Field:
+    return Field("port", "int", required=default is None, default=default, minimum=1, maximum=65535)
+
+
+def slow_field(default: int) -> Field:
+    return Field("slow_ms", "int", default=default, minimum=1, maximum=60_000)
+
+
+EXPIRY_FIELDS = (
+    Field("warn_days", "int", default=30, minimum=1, maximum=365),
+    Field("fail_days", "int", default=7, minimum=0, maximum=364),
+)
 
 
 def fresh_for(check: Check) -> int:

@@ -15,6 +15,7 @@ from datetime import datetime
 
 from mvd.monitoring.model import Observation
 from mvd.monitoring.monitors import dns, domain, http, tcp, tls
+from mvd.monitoring.monitors.common import Field
 from mvd.monitoring.registry import Check, Registry, RegistryError
 
 
@@ -22,14 +23,16 @@ from mvd.monitoring.registry import Check, Registry, RegistryError
 class PullType:
     run: Callable[[Check, datetime], Observation]
     validate: Callable[[Check], None]
+    # The settings the editor offers. Empty: such a check is added on the server only.
+    fields: tuple[Field, ...] = ()
 
 
 PULL: dict[str, PullType] = {
-    "http": PullType(http.run, http.validate),
-    "tls": PullType(tls.run, tls.validate),
-    "domain": PullType(domain.run, domain.validate),
-    "dns": PullType(dns.run, dns.validate),
-    "tcp": PullType(tcp.run, tcp.validate),
+    "http": PullType(http.run, http.validate, http.FIELDS),
+    "tls": PullType(tls.run, tls.validate, tls.FIELDS),
+    "domain": PullType(domain.run, domain.validate, domain.FIELDS),
+    "dns": PullType(dns.run, dns.validate, dns.FIELDS),
+    "tcp": PullType(tcp.run, tcp.validate, tcp.FIELDS),
 }
 PUSH: frozenset[str] = frozenset({"push"})
 

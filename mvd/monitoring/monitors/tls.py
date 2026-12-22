@@ -13,8 +13,24 @@ from datetime import UTC, datetime
 
 from mvd.monitoring.model import Observation, Status
 from mvd.monitoring.monitors import net
-from mvd.monitoring.monitors.common import plain_error, result, setting_int, timeout
+from mvd.monitoring.monitors.common import (
+    EXPIRY_FIELDS,
+    Field,
+    plain_error,
+    port_field,
+    result,
+    setting_int,
+    timeout,
+    timeout_field,
+)
 from mvd.monitoring.registry import Check
+
+FIELDS = (
+    Field("host", "text", required=True),
+    port_field(443),
+    *EXPIRY_FIELDS,
+    timeout_field(),
+)
 
 
 def validate(check: Check) -> None:

@@ -82,7 +82,7 @@ class Catalog:
                 "SELECT id, kind, name, parent FROM monitoring_system ORDER BY rowid"
             ).fetchall()
             checks = conn.execute(
-                "SELECT id, system, type, interval_seconds, severity, settings"
+                "SELECT id, system, type, interval_seconds, severity, settings, paused_until"
                 " FROM monitoring_check ORDER BY rowid"
             ).fetchall()
         return Registry(
@@ -95,6 +95,7 @@ class Catalog:
                     interval_seconds=r[3],
                     severity=r[4],
                     settings=json.loads(r[5]),
+                    paused_until=None if r[6] is None else datetime.fromisoformat(r[6]),
                 )
                 for r in checks
             },
@@ -106,21 +107,53 @@ class Catalog:
         with self._store.unit() as conn:
             if self.active():
                 raise AlreadyInDatabase
-            conn.executemany(
-                "INSERT INTO monitoring_system (id, kind, name, parent) VALUES (?, ?, ?, ?)",
-                [(s.id, s.kind, s.name, s.parent) for s in registry.systems.values()],
-            )
-            conn.executemany(
-                "INSERT INTO monitoring_check"
-                " (id, system, type, interval_seconds, severity, settings)"
-                " VALUES (?, ?, ?, ?, ?, ?)",
-                [
-                    (c.id, c.system, c.type, c.interval_seconds, c.severity, _settings_text(c))
-                    for c in registry.checks.values()
-                ],
-            )
+            for system in registry.systems.values():
+                self.save_system(system)
+            for check in registry.checks.values():
+                self.save_check(check)
             conn.execute(
                 "INSERT INTO monitoring_registry (id, since, by) VALUES (1, ?, ?)", (ts(at), by)
             )
             if self.read() != registry:
                 raise RegistryError("the registry did not come back from the database unchanged")
+
+    # -- one at a time (the caller validated the result as a whole) ------------------------
+
+    def save_system(self, system: System) -> None:
+        with self._store.transaction() as conn:
+            conn.execute(
+                "INSERT INTO monitoring_system (id, kind, name, parent) VALUES (?, ?, ?, ?)"
+                " ON CONFLICT (id) DO UPDATE SET kind = excluded.kind, name = excluded.name,"
+                " parent = excluded.parent",
+                (system.id, system.kind, system.name, system.parent),
+            )
+
+    def save_check(self, check: Check) -> None:
+        until = check.paused_until
+        with self._store.transaction() as conn:
+            conn.execute(
+                "INSERT INTO monitoring_check"
+                " (id, system, type, interval_seconds, severity, settings, paused_until)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET"
+                " interval_seconds = excluded.interval_seconds, severity = excluded.severity,"
+                " settings = excluded.settings, paused_until = excluded.paused_until",
+                (
+                    check.id,
+                    check.system,
+                    check.type,
+                    check.interval_seconds,
+                    check.severity,
+                    _settings_text(check),
+                    None if until is None else ts(until),
+                ),
+            )
+
+    def remove_system(self, system_id: str) -> None:
+        with self._store.transaction() as conn:
+            conn.execute("DELETE FROM monitoring_system WHERE id = ?", (system_id,))
+
+    def remove_check(self, check_id: str) -> None:
+        """The check and its streaks go; its measurements and incidents stay."""
+        with self._store.transaction() as conn:
+            conn.execute("DELETE FROM monitoring_check WHERE id = ?", (check_id,))
+            conn.execute("DELETE FROM monitoring_check_state WHERE check_id = ?", (check_id,))

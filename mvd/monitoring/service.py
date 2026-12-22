@@ -41,10 +41,21 @@ from mvd.core.settings import (
 )
 from mvd.monitoring import engine, notify, runner
 from mvd.monitoring.catalog import AlreadyInDatabase, Catalog, ImportReport, OtherList
+from mvd.monitoring.editor import EditError, Editor, Merge
 from mvd.monitoring.model import Observation, ObservationError, Status, worst
 from mvd.monitoring.monitors import PULL, PUSH, PullType, known_types, validate
 from mvd.monitoring.monitors.common import setting_int
-from mvd.monitoring.registry import Check, Registry, RegistryError, digest, load
+from mvd.monitoring.registry import (
+    ADDRESSES,
+    Check,
+    Registry,
+    RegistryError,
+    System,
+    digest,
+    load,
+    read_file,
+    without_keys,
+)
 from mvd.monitoring.rules import Event, Policy, in_quiet_hours
 from mvd.monitoring.runner import SILENCE_SOURCES, Measured, Outcome
 from mvd.monitoring.store import RECOVERY_ACTOR, Incident, Ledger, Notice
@@ -267,6 +278,60 @@ class Service:
             raise NotConfigured("no registry is configured")
         return registry
 
+    # -- editing (plan step 17) ----------------------------------------------------
+
+    def editor(self) -> Editor:
+        has_file = self.registry_path() is not None
+        return Editor(self.catalog, self.ledger, self.settings.pull, has_file)
+
+    def pause(self, check_id: str, until: datetime | None) -> Check:
+        return self.editor().pause(check_id, until, self.now())
+
+    def try_check(self, check: Check) -> Observation:
+        """Measure a check that is not stored; touches the network, stores nothing."""
+        try:
+            return self.settings.pull[check.type].run(check, self.now())
+        except Exception as exc:  # noqa: BLE001 - as in a round: the fault is the result
+            log.warning("a tried check failed to run: %s", type(exc).__name__)
+            raise EditError("invalid", "the check could not run") from None
+
+    def merge_file(self, path: Path, by: str, *, apply: bool) -> Merge:
+        """Add or replace the systems and checks of a file (``mvd monitoring merge``)."""
+        return self.editor().merge(read_file(path), by=by, at=self.now(), apply=apply)
+
+    def check_json(self, check: Check, *, whole: bool) -> dict[str, Any]:
+        """A check with its settings; without ``whole`` no sign-in or key in an address."""
+        settings = {
+            name: value if whole or name not in ADDRESSES else without_keys(value)
+            for name, value in check.settings.items()
+        }
+        paused = check.paused_until if check.paused(self.now()) else None
+        return {
+            "id": check.id,
+            "system": check.system,
+            "type": check.type,
+            "interval_seconds": check.interval_seconds,
+            "severity": check.severity,
+            "settings": settings,
+            "paused_until": None if paused is None else _iso(paused),
+        }
+
+    def listing(self, *, whole: bool) -> dict[str, Any]:
+        """Everything the Checks tab needs: systems, checks, and per type its fields."""
+        registry = self.registry() or Registry({}, {})
+        types = [
+            {"type": name, "fields": [f.to_json() for f in kind.fields]}
+            for name, kind in self.settings.pull.items()
+            if kind.fields and not any(f.required and f.server_only for f in kind.fields)
+        ]
+        return {
+            **self.registry_state(),
+            "can_manage": whole,
+            "systems": [system_json(s) for s in registry.systems.values()],
+            "checks": [self.check_json(c, whole=whole) for c in registry.checks.values()],
+            "types": [*types, *({"type": name, "fields": []} for name in sorted(PUSH))],
+        }
+
     def policy(self) -> Policy:
         """The notice policy: the server time zone and quiet hours of Settings > General
         (ADR 0011); ``MVD_MONITORING_TIMEZONE`` in this service's environment still wins."""
@@ -469,6 +534,9 @@ class Service:
                 "metrics": {},
                 "facts": {},
                 "incident": by_check.get(check.id),
+                "paused_until": _iso(check.paused_until)
+                if check.paused_until is not None and check.paused(now)
+                else None,
             }
             if obs is not None:
                 entry["summary"] = {"en": obs.summary_en, "nl": obs.summary_nl}
@@ -487,7 +555,8 @@ class Service:
             own = sorted(checks[sid], key=lambda c: (ORDER.index(Status(c["status"])), c["id"]))
             counts = {s.value: 0 for s in Status}
             for c in own:
-                counts[c["status"]] += 1
+                if c["paused_until"] is None:
+                    counts[c["status"]] += 1
             for k in kids:
                 for s, n in k["counts"].items():
                     counts[s] += n
@@ -778,8 +847,15 @@ class Service:
         return Batch(registry, now, measured)
 
     def apply(self, batch: Batch) -> list[Outcome]:
-        """Store the measurements and update incidents. Run inside one transaction."""
-        return runner.apply_all(self.ledger, batch.measured, batch.now, self.policy())
+        """Store the measurements and update incidents. Run inside one transaction. A
+        check that was changed, paused or removed while it was measured is left out."""
+        current = self.catalog.read()
+        measured = [
+            m
+            for m in batch.measured
+            if current is None or current.checks.get(m.check.id) == m.check
+        ]
+        return runner.apply_all(self.ledger, measured, batch.now, self.policy())
 
     def record(self, check_id: str, body: dict[str, Any]) -> tuple[Registry, Outcome]:
         """Take one pushed observation for a push check. Run inside one transaction."""
@@ -954,6 +1030,10 @@ class Service:
             self.core.audit.append("operator:cli", "monitoring.check.run", target, "failed")
             raise
         return outcomes, self.deliver(batch.registry, outcomes, "operator:cli")
+
+
+def system_json(system: System) -> dict[str, Any]:
+    return {"id": system.id, "kind": system.kind, "name": system.name, "parent": system.parent}
 
 
 def target_of(check: Check) -> str | None:

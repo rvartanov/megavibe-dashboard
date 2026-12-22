@@ -34,6 +34,8 @@ def apply(ledger: Ledger, check: Check, obs: Observation, now: datetime, policy:
     if (now - obs.observed_at).total_seconds() > MAX_AGE_SECONDS:
         raise ObservationError("observed_at lies more than 7 days in the past")
     ledger.add_observation(check.id, obs, received_at=now)
+    if check.paused(now):  # kept to look back at, but it opens, closes and mails nothing
+        return Applied([], False)
     old = ledger.state(check.id)
     new, events = step(old, obs.effective_status(now), policy)
     incident: Incident | None = None

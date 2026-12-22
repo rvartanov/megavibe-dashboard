@@ -12,11 +12,28 @@ from datetime import datetime
 
 from mvd.monitoring.model import Observation, Status
 from mvd.monitoring.monitors import net
-from mvd.monitoring.monitors.common import plain_error, result, setting_int, timeout
+from mvd.monitoring.monitors.common import (
+    Field,
+    plain_error,
+    result,
+    setting_int,
+    slow_field,
+    timeout,
+    timeout_field,
+)
 from mvd.monitoring.registry import Check
 
 MAX_BODY = 1_000_000
 USER_AGENT = "mvd-monitoring/0"
+
+
+FIELDS = (
+    Field("url", "text", required=True),
+    Field("contains", "text"),
+    Field("expect_status", "int", default=200, minimum=100, maximum=599),
+    slow_field(3000),
+    timeout_field(),
+)
 
 
 def validate(check: Check) -> None:

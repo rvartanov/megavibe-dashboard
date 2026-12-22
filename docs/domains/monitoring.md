@@ -54,6 +54,30 @@ What is watched lives in the database, or, until it is moved there, in a file.
 (`GET /registry/export`) and, once the database decides, `mvd system export` (as
 `monitoring.toml`) give the same with sign-ins and the part after `?` left out of each `url` and `rdap_base`; a key in a path stays, so keep the export private.
 
+### Changing what is watched
+
+Once the database decides (without a file that is from the first system you add), systems and
+checks change one at a time, over the API or the MCP tools. Every change is judged as part of the
+whole list, with the rules of the file format and of the type.
+
+- An id, and the type and system of a check, never change: the history hangs on them. MVD makes
+  the id of something new.
+- **Try first.** `POST /checks/test` measures a check once and stores nothing.
+- **Pause.** Until a moment at most a year ahead a check is not measured, not counted in the
+  status, and opens, closes and mails nothing. Reports for a push check are kept. It goes on by
+  itself. An open incident stays open.
+- **Remove.** A check with an open incident cannot be removed, nor a system with checks or other
+  systems on it. The measurements and incidents of a removed check stay as long as others do.
+- A check that is changed, paused or removed while it is being measured: that measurement is dropped.
+- **Only on the server.** Some settings are the server operator's (now `rdap_base`), and so is
+  a type without fields for the editor. They are shown, kept when the rest changes, and set with
+  `mvd monitoring merge FILE --data DIR` (a dry run unless `--apply`): the systems and checks
+  of a small file in the same format are added, or replace those with the same id. It never
+  removes anything.
+
+A new monitor type lists its settings as `FIELDS` (`mvd/monitoring/monitors/common.py`); the
+editor and the server's checks follow from that.
+
 **Going back.** An older MVD refuses the newer database. Take a snapshot before the upgrade and
 run `mvd monitoring export` before going back; the older version uses that file again.
 
@@ -172,6 +196,7 @@ notice.
 ```bash
 mvd monitoring validate [--registry FILE]
 mvd monitoring import-registry --data DIR [--registry FILE] [--apply]
+mvd monitoring merge --data DIR FILE [--apply]               # add or replace from a small file
 mvd monitoring export --data DIR                             # the registry as TOML
 mvd monitoring run    --data DIR [--registry FILE] [CHECK]   # due checks, or one check now
 mvd monitoring status --data DIR [--registry FILE]
@@ -239,11 +264,19 @@ All routes are under `/api/monitoring` and go through `perform`, so each is chec
 | `GET /incidents?state=open\|closed\|all&limit=50` | `monitoring.incident.read` |
 | `POST /checks/run` with `{"check": "<id>"}` or no check | `monitoring.check.run` |
 | `POST /checks/{check}/observations` with an observation (schema version 2) | `monitoring.observation.record` |
+| `GET /checks` (systems, checks with settings, the fields per type; whole addresses only for who holds `monitoring.registry.manage`) | `monitoring.registry.read` |
+| `POST /systems` with `name`, `kind`, `parent`; `PUT`, `DELETE /systems/{system}` | `monitoring.registry.manage` |
+| `POST /checks` with `system`, `type`, `interval_seconds`, `severity`, `settings`; `PUT` (without the first two), `DELETE /checks/{check}` | `monitoring.registry.manage` |
+| `POST /checks/test` with `type`, `settings` and, for a change, `id` | `monitoring.registry.manage` |
+| `PUT /checks/{check}/pause` with `until` (with a time zone, or null) | `monitoring.registry.manage` |
 | `GET /registry` (`source`: `database`, `file` or `none`; whether a file is configured; the counts) | `monitoring.registry.read` |
 | `GET /registry/export` (TOML) | `monitoring.registry.read` |
 | `POST /registry/import?preview=true` (changes nothing) | `monitoring.registry.read` |
 | `POST /registry/import` | `monitoring.registry.manage` |
 | `POST /incidents/{id}/close` with `{"reason": "..."}` | `monitoring.incident.close` |
+
+A refused change answers 422, or 409 when only the present state is in the way, with a `code`
+(`required`, `out_of_range`, `server_only`, `open_incident`, `import_first`, ...) and the `field`.
 
 A caller who may not run checks never makes the server touch the network (the refusal is
 audited). A run leaves two audit entries: the permitted attempt (`started`), then its outcome

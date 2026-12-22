@@ -1,0 +1,415 @@
+"""Editing what is watched (plan step 17): systems and checks over the API, trying a check
+without storing it, pausing, and the server-only settings. Synthetic data only."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from datetime import timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from test_monitoring_registry_db import World, bearer, person, signed_in
+
+from mvd import cli
+from mvd.app import create_app
+from mvd.core.identity import Kind
+from mvd.monitoring import web
+from mvd.monitoring.catalog import Catalog
+from mvd.monitoring.model import Observation, Status
+from mvd.monitoring.monitors import PULL, PullType
+from mvd.monitoring.monitors.common import Field
+
+BASE = "/api/monitoring"
+MANAGE = "monitoring.registry.manage"
+READ = "monitoring.registry.read"
+EN = {"MVD_LANG": "en"}
+
+
+@pytest.fixture
+def world(tmp_path: Path) -> Iterator[World]:
+    built = World(tmp_path)
+    built.service.import_registry("operator:cli")
+    yield built
+    built.core.store.close()
+
+
+@pytest.fixture
+def client(world: World) -> TestClient:
+    return signed_in(world.core, person(world.core, MANAGE, READ, "monitoring.status.read"))
+
+
+def check(world: World, check_id: str) -> Any:
+    return world.service.require_registry().checks[check_id]
+
+
+def code(answer: Any) -> str:
+    return str(answer.json()["detail"]["code"])
+
+
+# -- checks ------------------------------------------------------------------------------
+
+
+def test_add_a_check_with_an_id_of_its_own(world: World, client: TestClient) -> None:
+    body = {"system": "web-app", "type": "tls", "settings": {"host": "app.example.test"}}
+    made = client.post(f"{BASE}/checks", json=body)
+    assert made.status_code == 201, made.text
+    assert made.json()["id"] == "web-app.tls"
+    assert client.post(f"{BASE}/checks", json=body).json()["id"] == "web-app.tls-2"
+    found = check(world, "web-app.tls")
+    assert (found.interval_seconds, found.severity) == (300, 2)
+    assert found.settings == {"host": "app.example.test"}
+    entry = world.core.audit.entries()[-1]
+    assert (entry.action, entry.outcome) == (MANAGE, "ok")
+    assert "app.example.test" not in entry.target
+
+
+@pytest.mark.parametrize(
+    ("type_", "settings", "expected"),
+    [
+        ("tls", {}, "required"),
+        ("tls", {"host": "a.example.test", "command": "rm"}, "unknown_setting"),
+        ("tls", {"host": "a.example.test", "port": "443"}, "wrong_kind"),
+        ("tls", {"host": "a.example.test", "port": 0}, "out_of_range"),
+        ("tls", {"host": "a.example.test", "warn_days": 3, "fail_days": 9}, "invalid"),
+        ("http", {"url": "ftp://a.example.test"}, "invalid"),
+        ("http", {"url": "https://a.example.test/\nx"}, "wrong_kind"),
+        ("domain", {"name": "example.test", "rdap_base": "http://10.0.0.1"}, "server_only"),
+        ("shell", {}, "unknown_type"),
+        ("push", {"url": "https://a.example.test"}, "unknown_setting"),
+    ],
+)
+def test_a_check_that_cannot_work_is_refused(
+    world: World, client: TestClient, type_: str, settings: dict[str, Any], expected: str
+) -> None:
+    before = world.service.require_registry()
+    refused = client.post(
+        f"{BASE}/checks", json={"system": "web-app", "type": type_, "settings": settings}
+    )
+    assert (refused.status_code, code(refused)) == (422, expected)
+    assert world.service.require_registry() == before
+
+
+def test_change_a_check_and_keep_its_history(world: World, client: TestClient) -> None:
+    world.run(2)
+    done = client.put(
+        f"{BASE}/checks/web-app.http",
+        json={
+            "interval_seconds": 3600,
+            "severity": 3,
+            "settings": {"url": "https://new.example.test"},
+        },
+    )
+    assert done.status_code == 200, done.text
+    found = check(world, "web-app.http")
+    assert (found.interval_seconds, found.severity) == (3600, 3)
+    assert found.settings == {"url": "https://new.example.test"}
+    assert len(world.service.incidents("open")) == 2
+    assert client.put(f"{BASE}/checks/nope", json={}).status_code == 404
+
+
+def test_settings_set_on_the_server_stay_and_cannot_be_changed(
+    world: World, client: TestClient
+) -> None:
+    with world.core.store.transaction() as conn:
+        conn.execute(
+            "UPDATE monitoring_check SET settings = json_set(settings, '$.odd', 'kept')"
+            " WHERE id = 'web-app.http'"
+        )
+    same = {"url": "https://new.example.test", "odd": "kept"}
+    url = f"{BASE}/checks/web-app.http"
+    assert client.put(url, json={"settings": {"url": same["url"]}}).status_code == 200
+    assert check(world, "web-app.http").settings == same
+    assert client.put(url, json={"settings": same}).status_code == 200
+    changed = client.put(url, json={"settings": {**same, "odd": "other"}})
+    assert code(changed) == "unknown_setting"
+
+
+def test_remove_a_check_only_without_an_open_problem(world: World, client: TestClient) -> None:
+    world.run(2)
+    refused = client.delete(f"{BASE}/checks/web-app.http")
+    assert (refused.status_code, code(refused)) == (409, "open_incident")
+    world.status = Status.HEALTHY
+    world.run(2)
+    assert client.delete(f"{BASE}/checks/web-app.http").status_code == 200
+    assert "web-app.http" not in world.service.require_registry().checks
+    assert len(world.service.incidents("closed")) == 2  # what happened stays
+
+
+def test_a_measurement_of_a_check_that_changed_meanwhile_is_dropped(
+    world: World, client: TestClient
+) -> None:
+    world.now += timedelta(hours=1)
+    batch = world.service.measure()
+    assert client.delete(f"{BASE}/checks/server-a.dns").status_code == 200
+    done = client.put(
+        f"{BASE}/checks/web-app.http", json={"settings": {"url": "https://new.example.test"}}
+    )
+    assert done.status_code == 200
+    outcomes = world.service.apply(batch)
+    assert [o.check.id for o in outcomes] == ["web-app.backup"]
+
+
+# -- systems -----------------------------------------------------------------------------
+
+
+def test_add_change_and_remove_a_system(world: World, client: TestClient) -> None:
+    made = client.post(
+        f"{BASE}/systems", json={"name": "Föto's & more", "kind": "service", "parent": "server-a"}
+    )
+    assert made.status_code == 201, made.text
+    sid = made.json()["id"]
+    assert sid == "foto-s-more"
+    done = client.put(f"{BASE}/systems/{sid}", json={"name": "Photos", "parent": None})
+    assert done.status_code == 200, done.text
+    found = world.service.require_registry().systems[sid]
+    assert (found.name, found.kind, found.parent) == ("Photos", "service", None)
+    assert client.delete(f"{BASE}/systems/{sid}").status_code == 200
+    assert sid not in world.service.require_registry().systems
+
+
+def test_a_system_in_use_or_in_a_loop_is_refused(world: World, client: TestClient) -> None:
+    assert code(client.delete(f"{BASE}/systems/web-app")) == "has_checks"
+    assert client.delete(f"{BASE}/checks/server-a.dns").status_code == 200
+    assert code(client.delete(f"{BASE}/systems/server-a")) == "has_systems"
+    loop = client.put(f"{BASE}/systems/server-a", json={"parent": "web-app"})
+    assert (loop.status_code, code(loop)) == (422, "invalid")
+    bad = client.post(f"{BASE}/systems", json={"name": "A", "kind": "planet"})
+    assert (bad.status_code, code(bad)) == (422, "invalid")
+
+
+# -- the list for the editor -------------------------------------------------------------
+
+
+def test_the_list_shows_keys_only_to_who_may_change_them(world: World, client: TestClient) -> None:
+    whole = "https://me:made-up@app.example.test/h?key=made-up"
+    client.put(f"{BASE}/checks/web-app.http", json={"settings": {"url": whole}})
+    seen = client.get(f"{BASE}/checks").json()
+    found = {c["id"]: c for c in seen["checks"]}["web-app.http"]
+    assert found["settings"]["url"] == whole
+    assert seen["can_manage"] is True
+    tls = {t["type"]: t for t in seen["types"]}["tls"]
+    assert {f["name"] for f in tls["fields"]} >= {"host", "port", "warn_days"}
+    reader = bearer(world.core, person(world.core, READ))
+    answer = TestClient(create_app(world.core)).get(f"{BASE}/checks", headers=reader)
+    assert answer.status_code == 200
+    assert "made-up" not in answer.text
+    assert answer.json()["can_manage"] is False
+
+
+# -- first steps -------------------------------------------------------------------------
+
+
+def test_while_the_file_decides_nothing_can_be_edited(tmp_path: Path) -> None:
+    world = World(tmp_path)
+    try:
+        client = signed_in(world.core, person(world.core, MANAGE))
+        refused = client.post(f"{BASE}/systems", json={"name": "A", "kind": "service"})
+        assert (refused.status_code, code(refused)) == (409, "import_first")
+    finally:
+        world.core.store.close()
+
+
+def test_without_a_file_the_first_system_starts_the_list(tmp_path: Path) -> None:
+    world = World(tmp_path, registry=None)
+    try:
+        client = signed_in(world.core, person(world.core, MANAGE))
+        made = client.post(f"{BASE}/systems", json={"name": "A", "kind": "service"})
+        assert made.status_code == 201, made.text
+        assert world.service.registry_source() == "database"
+    finally:
+        world.core.store.close()
+
+
+# -- trying a check ----------------------------------------------------------------------
+
+
+def test_try_a_check_without_storing_anything(world: World, client: TestClient) -> None:
+    body = {"type": "http", "settings": {"url": "https://new.example.test"}}
+    done = client.post(f"{BASE}/checks/test", json=body)
+    assert done.status_code == 200, done.text
+    assert done.json()["status"] == "failed"
+    assert done.json()["summary"] == {"en": "Said", "nl": "Gezegd"}
+    assert world.service.require_registry().checks.keys() == {
+        "web-app.http",
+        "server-a.dns",
+        "web-app.backup",
+    }
+    with world.core.store.reading() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM monitoring_observation").fetchone()[0] == 0
+    assert code(client.post(f"{BASE}/checks/test", json={"type": "push"})) == "not_measured"
+
+
+def test_without_the_right_the_network_is_never_touched(world: World) -> None:
+    client = signed_in(world.core, person(world.core, "monitoring.*"))
+    body = {"type": "http", "settings": {"url": "https://new.example.test"}}
+    assert client.post(f"{BASE}/checks/test", json=body).status_code == 403
+    assert world.measured == []
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [
+        ("POST", "/systems", {"name": "A", "kind": "service"}),
+        ("PUT", "/systems/web-app", {"name": "A"}),
+        ("DELETE", "/systems/web-app", None),
+        ("POST", "/checks", {"system": "web-app", "type": "push"}),
+        ("PUT", "/checks/web-app.http", {"severity": 3}),
+        ("DELETE", "/checks/web-app.http", None),
+        ("PUT", "/checks/web-app.http/pause", {"until": None}),
+        ("POST", "/checks/test", {"type": "http", "settings": {"url": "https://a.example.test"}}),
+    ],
+)
+def test_every_change_needs_the_exact_right_and_an_own_session(
+    world: World, method: str, path: str, body: Any
+) -> None:
+    before = world.service.require_registry()
+    broad = signed_in(world.core, person(world.core, "monitoring.*"))
+    assert broad.request(method, BASE + path, json=body).status_code == 403
+    holder = bearer(world.core, person(world.core, MANAGE))
+    plain = TestClient(create_app(world.core))
+    assert plain.request(method, BASE + path, json=body, headers=holder).status_code == 403
+    assert world.service.require_registry() == before
+    assert world.measured == []
+
+
+# -- pausing -----------------------------------------------------------------------------
+
+
+def pause(client: TestClient, world: World, check_id: str, **ahead: float) -> Any:
+    until = (world.now + timedelta(**ahead)).isoformat()
+    return client.put(f"{BASE}/checks/{check_id}/pause", json={"until": until})
+
+
+def test_a_paused_check_is_not_measured_and_opens_nothing(world: World, client: TestClient) -> None:
+    assert pause(client, world, "web-app.http", hours=1).status_code == 200
+    world.run(3)
+    assert "web-app.http" not in world.measured
+    report = client.get(f"{BASE}/status").json()
+    assert [i["check"] for i in report["incidents"]] == ["server-a.dns"]
+    entry = next(
+        c
+        for n in report["tree"]
+        for k in n["children"]
+        for c in k["checks"]
+        if c["id"] == "web-app.http"
+    )
+    assert entry["paused_until"] is not None
+    assert sum(report["counts"].values()) == 2  # a paused check is not counted
+    world.now += timedelta(hours=1)
+    world.run()
+    assert "web-app.http" in world.measured  # it goes on by itself
+    entry = client.get(f"{BASE}/checks").json()["checks"][0]
+    assert entry["paused_until"] is None
+
+
+def test_a_report_during_a_pause_is_kept_but_opens_nothing(
+    world: World, client: TestClient
+) -> None:
+    pause(client, world, "web-app.backup", hours=6)
+    for _ in range(3):
+        body = Observation("web-app", "script", world.now, 600, Status.FAILED, "Bad", "Mis")
+        _, outcome = world.service.record("web-app.backup", body.to_dict())
+        assert outcome.events == []
+        world.now += timedelta(hours=1)
+    assert world.service.incidents("open") == []
+    assert world.service.ledger.latest("web-app.backup") is not None
+
+
+def test_ending_a_pause_and_refusing_a_strange_one(world: World, client: TestClient) -> None:
+    pause(client, world, "web-app.http", hours=1)
+    ended = client.put(f"{BASE}/checks/web-app.http/pause", json={"until": None})
+    assert ended.status_code == 200
+    world.run()
+    assert "web-app.http" in world.measured
+    assert code(pause(client, world, "web-app.http", hours=-1)) == "out_of_range"
+    assert code(pause(client, world, "web-app.http", days=400)) == "out_of_range"
+    naive = client.put(f"{BASE}/checks/web-app.http/pause", json={"until": "2026-12-12T00:00"})
+    assert naive.status_code == 422
+
+
+def test_a_change_keeps_the_pause(world: World, client: TestClient) -> None:
+    pause(client, world, "web-app.http", hours=1)
+    client.put(f"{BASE}/checks/web-app.http", json={"severity": 3})
+    assert check(world, "web-app.http").paused_until is not None
+
+
+# -- agents ------------------------------------------------------------------------------
+
+
+def test_an_agent_edits_through_the_tools_with_its_own_right(world: World) -> None:
+    core = world.core
+    agent = core.identities.add("helper", Kind.AGENT)
+    tools = {t.name: t for t in web.tools(core, world.settings)}
+    save = {"system": "web-app", "type": "push"}
+    with pytest.raises(Exception, match="not allowed"):
+        tools["monitoring_check_save"].handler(agent, save)
+    for pattern in (MANAGE, READ):
+        core.permissions.grant(agent, by=agent, bootstrap=True, pattern=pattern)
+    assert tools["monitoring_check_save"].handler(agent, save)["id"] == "web-app.push"
+    changed = {"id": "web-app.push", "severity": 1}
+    assert tools["monitoring_check_save"].handler(agent, changed)["severity"] == 1
+    assert tools["monitoring_check_remove"].handler(agent, {"id": "web-app.push"}) == {
+        "removed": "web-app.push"
+    }
+    keeper = person(core, MANAGE)
+    with pytest.raises(Exception, match="browser"):
+        tools["monitoring_check_save"].handler(keeper, save)
+
+
+# -- on the server -----------------------------------------------------------------------
+
+
+def test_every_type_that_can_be_added_here_names_its_fields() -> None:
+    for name, kind in PULL.items():
+        assert kind.fields, name
+
+
+def test_a_type_without_fields_cannot_be_added_here(world: World, client: TestClient) -> None:
+    world.settings.pull["later"] = PullType(world.measure, lambda c: None)  # type: ignore[index]
+    refused = client.post(f"{BASE}/checks", json={"system": "web-app", "type": "later"})
+    assert code(refused) == "server_only"
+    locked = Field("host", "text", required=True, server_only=True)
+    world.settings.pull["later"] = PullType(  # type: ignore[index]
+        world.measure, lambda c: None, (locked,)
+    )
+    refused = client.post(f"{BASE}/checks", json={"system": "web-app", "type": "later"})
+    assert code(refused) == "server_only"
+
+
+def test_the_operator_merges_a_file_into_the_list(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The way to set what only the server may set, once the file no longer counts."""
+    monkeypatch.delenv("MVD_MONITORING_REGISTRY", raising=False)
+    world = World(tmp_path)
+    world.service.import_registry("operator:cli")
+    world.core.store.close()
+    extra = tmp_path / "extra.toml"
+    extra.write_text(
+        '[[system]]\nid = "web-app"\nkind = "service"\nname = "Renamed"\nparent = "server-a"\n'
+        '[[check]]\nid = "web-app.domain"\nsystem = "web-app"\ntype = "domain"\n'
+        'name = "example.test"\nrdap_base = "https://rdap.example.test"\n',
+        encoding="utf-8",
+    )
+    merge = ["monitoring", "merge", str(extra), "--data", str(tmp_path / "data")]
+    assert cli.main(merge, EN) == cli.EXIT_OK
+    assert "web-app.domain" in capsys.readouterr().out
+    assert cli.main([*merge, "--apply"], EN) == cli.EXIT_OK
+    again = World(tmp_path)
+    try:
+        found = Catalog(again.core.store).read()
+        assert found is not None
+        assert len(found.checks) == 4
+        assert found.checks["web-app.domain"].settings["rdap_base"] == "https://rdap.example.test"
+        assert found.systems["web-app"].name == "Renamed"
+    finally:
+        again.core.store.close()
+    extra.write_text(
+        extra.read_text(encoding="utf-8")
+        .replace('"domain"\n', '"push"\n')
+        .replace("rdap_base", "other"),
+        encoding="utf-8",
+    )
+    assert cli.main([*merge, "--apply"], EN) == cli.EXIT_PROBLEMS  # a type never changes

@@ -18,6 +18,7 @@ from mvd.core.tools import Tool
 from mvd.monitoring import web
 from mvd.monitoring.actions import ACTIONS, ROLES, STATUS_READ
 from mvd.monitoring.catalog import AlreadyInDatabase, OtherList
+from mvd.monitoring.editor import EditError
 from mvd.monitoring.model import ObservationError
 from mvd.monitoring.registry import Registry, RegistryError
 from mvd.monitoring.service import (
@@ -49,6 +50,7 @@ USER_ERRORS = (
     ObservationError,
     AlreadyInDatabase,
     OtherList,
+    EditError,
 )
 
 # The registry file is deploy-time and only counts until it is imported into the database

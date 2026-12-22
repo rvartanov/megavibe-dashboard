@@ -111,6 +111,8 @@ def measure(
     for check in registry.checks.values():
         if only is not None and check.id != only:
             continue
+        if check.paused(now):
+            continue
         last = ledger.latest(check.id)
         if only is None and not is_due(last, check, now):
             continue

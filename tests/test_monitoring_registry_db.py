@@ -21,7 +21,7 @@ from mvd.core.permissions import Mode
 from mvd.core.sessions import COOKIE
 from mvd.monitoring.catalog import AlreadyInDatabase, Catalog, OtherList
 from mvd.monitoring.model import Observation, Status
-from mvd.monitoring.monitors import PullType, known_types
+from mvd.monitoring.monitors import PULL, PullType, known_types
 from mvd.monitoring.registry import Check, Registry, RegistryError, System, dump, parse
 from mvd.monitoring.service import Service
 
@@ -77,10 +77,15 @@ class World:
         self.file = root / "monitoring.toml"
         if registry is not None:
             self.file.write_text(registry, encoding="utf-8")
-        pull = PullType(self.measure, lambda check: None)
         self.settings = monitoring.Settings(
             registry=self.file if registry is not None else None,
-            pull={"http": pull, "dns": pull},
+            pull={
+                **PULL,
+                **{
+                    name: PullType(self.measure, PULL[name].validate, PULL[name].fields)
+                    for name in ("http", "dns")
+                },
+            },
             clock=lambda: self.now,
             environ={},
         )

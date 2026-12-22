@@ -251,6 +251,11 @@ def _monitoring_parsers(commands: Any, t: Callable[[str], str]) -> None:
     common(move)
     move.add_argument("--apply", action="store_true", help=t("cli.help.monitoring_import_apply"))
     move.set_defaults(func=_monitoring_import_registry)
+    merge = sub.add_parser("merge", help=t("cli.help.monitoring_merge"))
+    common(merge)
+    merge.add_argument("file", type=Path, help=t("cli.help.monitoring_merge_file"))
+    merge.add_argument("--apply", action="store_true", help=t("cli.help.monitoring_import_apply"))
+    merge.set_defaults(func=_monitoring_merge)
     export = sub.add_parser("export", help=t("cli.help.monitoring_export"))
     common(export)
     export.set_defaults(func=_monitoring_export)
@@ -632,6 +637,45 @@ def _monitoring_import_registry(args: argparse.Namespace, lang: str) -> int:
     if not report.same_as_last_run:
         print(t("cli.monitoring.registry_other_list"))
         return EXIT_PROBLEMS
+    return EXIT_OK
+
+
+def _monitoring_merge(args: argparse.Namespace, lang: str) -> int:
+    """Add or replace systems and checks from a file (a dry run unless --apply)."""
+    from mvd.app import MONITORING_ERRORS, build_core, monitoring_service
+
+    core = build_core(args.data)
+    try:
+        service = monitoring_service(core, _monitoring_registry_path(args))
+        try:
+            with core.store.atomic():
+                done = service.merge_file(args.file, "operator:cli", apply=args.apply)
+                if args.apply:
+                    core.audit.append(
+                        "operator:cli",
+                        "monitoring.registry.manage",
+                        f"monitoring merge added={len(done.added)} changed={len(done.changed)}",
+                        "ok",
+                    )
+        except MONITORING_ERRORS as exc:
+            if args.apply:
+                core.audit.append(
+                    "operator:cli", "monitoring.registry.manage", "monitoring merge", "failed"
+                )
+            print(i18n.translate("cli.monitoring.error", lang, reason=exc), file=sys.stderr)
+            return EXIT_PROBLEMS
+    finally:
+        core.store.close()
+    key = "cli.monitoring.merged" if args.apply else "cli.monitoring.merge_dry_run"
+    none = i18n.translate("cli.monitoring.merge_none", lang)
+    print(
+        i18n.translate(
+            key,
+            lang,
+            added=", ".join(done.added) or none,
+            changed=", ".join(done.changed) or none,
+        )
+    )
     return EXIT_OK
 
 
