@@ -286,6 +286,7 @@
   "cli.hub.import_left_out": "Not imported in this step: {proposals} handbook proposals, {archived} archive marks, {moves} records of moved messages, {markers} read markers of non-members; {circles} private conversations without exactly two members became circles.",
   "cli.hub.import_people": "Participants: {reused} matched to an existing principal by name, {people} new people and {agents} new agents ({inactive} of them inactive). New principals have no way to sign in yet.",
   "cli.hub.import_tokens": "Hub tokens: {tokens} for the /v0 compatibility listener ({revoked} revoked, {expired} expired), as hashes only; {left_out} OAuth, passkey and link rows left out.",
+  "cli.hub.import_unnamed": "{count} registers name nobody who changed them (the hub made them itself): the first administrator stands in.",
   "cli.hub.imported": "Imported {pages} pages with {versions} versions ({owners} with an owner), {registers} registers with {entries} entries in {entry_versions} versions ({retired} retired), {values} values, {log} log lines; {conversations} conversations in {spaces} spaces, {members} members, {messages} messages, {tasks} tasks ({open} open), {markers} read markers.",
   "cli.hub.token_revoked": "The hub token is revoked; the /v0 compatibility listener refuses it from now on.",
   "cli.hub.token_unknown": "There is no live imported hub token with that id; nothing changed.",
