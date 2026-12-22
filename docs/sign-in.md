@@ -34,8 +34,9 @@ People sign in to MVD in one of these ways (ADR 0001, ADR 0010):
   link by mail or with `mvd link` on the server.
 
 A passkey, and a password with its second step, count as a **strong** sign-in: only those show
-vault values, mark Concierge messages as instructions and sign in to other services through
-MVD. A link (by mail or from `mvd link`) and a token do not.
+vault values, mark Concierge messages as instructions, sign in to other services through MVD,
+decide approvals and proposals, and give standing orders. A link (by mail or from `mvd link`)
+and a token do not.
 
 Making access that lasts asks a strong sign-in of at most 15 minutes old too: issuing a token,
 giving a right or changing its mode, giving a role a right or a person or agent a role,

@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from strong import strong_headers
+from strong import make_strong, strong_headers
 
 from mvd.app import build_core, create_app
 from mvd.core.context import Core
@@ -305,6 +305,7 @@ def test_one_approval_covers_a_public_change_with_both_actions_in_approve(
     assert (
         browser.post("/api/core/session", json={"token": token}, headers=origin).status_code == 200
     )
+    make_strong(core, browser)
     decided = browser.post(
         f"/api/core/approvals/{approval}/decision", json={"approve": True}, headers=origin
     )

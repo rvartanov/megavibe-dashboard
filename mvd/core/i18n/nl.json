@@ -167,6 +167,7 @@
   "approvals.reject": "Afwijzen",
   "approvals.rejected": "Afgewezen.",
   "approvals.request": "Het precieze verzoek",
+  "approvals.strong": "Beslissen vraagt een verse aanmelding met je passkey of met wachtwoord en tweede stap. Meld je af en zo weer aan, en beslis dan.",
   "approvals.times": "Gevraagd {asked}, vervalt {ends}",
   "approvals.title": "Goedkeuringen",
   "approvals.to_decide": "Wacht op jouw besluit",

@@ -1531,8 +1531,11 @@ def router(core: Core) -> APIRouter:
         }
 
     @api.post("/approvals/{approval_id}/decision")
-    def decide(approval_id: str, body: Decision, who: BrowserDep) -> dict[str, Any]:
-        """A person decides in a fresh signed-in browser session, never with a bearer token."""
+    def decide(
+        approval_id: str, body: Decision, who: BrowserDep, request: Request
+    ) -> dict[str, Any]:
+        """A person decides in a fresh browser session from a strong sign-in."""
+        require_strong(request, who, "core.approval.decide", f"approval={approval_id}")
         try:
             with core.store.atomic():
                 decided = core.approvals.decide(
@@ -1652,9 +1655,10 @@ def router(core: Core) -> APIRouter:
 
     @api.post("/proposals/{proposal_id}/decision")
     def proposal_decision(
-        proposal_id: str, body: ProposalDecision, who: BrowserDep
+        proposal_id: str, body: ProposalDecision, who: BrowserDep, request: Request
     ) -> dict[str, Any]:
-        """A person decides in a signed-in browser session, never with a bearer token."""
+        """A person decides in a fresh browser session from a strong sign-in."""
+        require_strong(request, who, "core.proposal.decide", f"proposal={proposal_id}")
         return decide_proposal(proposal_id, body, who)
 
     @api.post("/proposals/{proposal_id}/concierge-decision")
