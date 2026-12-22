@@ -101,7 +101,7 @@ current rights, never more, and is audited as
   most 24 hours. A newer message replaces it; closing the thread ends it.
 - A risky change, or one only a person may decide (grants, assignments), waits for an
   approval even when you could do it freely yourself. You approve it yourself in the
-  approvals screen, in a fresh browser session; the approval binds the exact call and the
-  instruction.
+  approvals screen, after a strong sign-in (a passkey, or a password with its second step)
+  from the last 15 minutes; the approval binds the exact call and the instruction.
 - On your behalf the Concierge never acts as you yourself: it cannot change grants,
   decide approvals or file proposals, and it only uses tools that change something.

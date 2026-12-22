@@ -146,6 +146,7 @@
   "approvals.reject": "Reject",
   "approvals.rejected": "Rejected.",
   "approvals.request": "The exact request",
+  "approvals.strong": "Deciding needs a fresh sign-in with your passkey, or your password and second step. Sign out and in again that way, then decide.",
   "approvals.times": "Asked {asked}, ends {ends}",
   "approvals.title": "Approvals",
   "approvals.to_decide": "Waiting for your decision",

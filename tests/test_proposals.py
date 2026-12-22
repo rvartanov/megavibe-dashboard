@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from strong import make_strong
 
 from mvd.app import build_core, create_app
 from mvd.core.context import Core
@@ -42,6 +43,7 @@ def _admin(core: Core, name: str = "admin") -> tuple[Principal, str]:
 def _browser(core: Core, token: str) -> TestClient:
     client = _client(core)
     assert client.post(SESSION, json={"token": token}, headers={"Origin": MVD}).status_code == 200
+    make_strong(core, client)
     return client
 
 

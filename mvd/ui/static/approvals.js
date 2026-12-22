@@ -70,6 +70,7 @@ export async function showApprovals(ctx) {
         } catch (error) {
           if (error.signin) return location.reload();
           for (const b of item.querySelectorAll("button")) b.disabled = false;
+          if (error?.detail?.code === "strong_sign_in") return say(t("approvals.strong"));
           say(t(error.status === 403 ? "approvals.fresh" : "approvals.failed"));
         }
       });
