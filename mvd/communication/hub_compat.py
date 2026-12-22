@@ -3,7 +3,7 @@
 ADR 0013 decision 12 and ``docs/migration/hub.md``: ``mvd serve --hub-compat HOST:PORT``
 serves this small app next to MVD. It answers the hub routes agents use for conversations,
 the inbox, the attention list, the handbook (wiki), the decision log, values and registers,
-with the hub's request shapes, and nothing else.
+and the long poll ``GET /v0/wait``, with the hub's request shapes, and nothing else.
 
 Who calls is said only by ``Authorization: Bearer hub_…``: the SHA-256 of the token is looked
 up in ``comm_hub_token`` (imported by ``mvd hub import``), which names a principal. The token
@@ -36,20 +36,19 @@ from starlette.concurrency import run_in_threadpool
 from mvd.communication import Service
 from mvd.communication.conversations import (
     CONVERSATION_ID,
-    MANAGE,
-    READ,
     READ_LIMIT,
-    WRITE,
+    WAIT_DEFAULT,
+    WAIT_SCOPES,
+    Busy,
     Conflict,
     ConversationError,
-    Conversations,
+    Ended,
     NotFound,
     TooMany,
-    scope_of,
 )
 from mvd.core.approvals import ApprovalRequired
 from mvd.core.context import Core, Forbidden
-from mvd.core.identity import Kind, Principal
+from mvd.core.identity import Principal
 from mvd.core.proposals import ProposalFiled
 from mvd.core.storage import utc_now
 from mvd.core.tools import Tool, ToolError
@@ -352,7 +351,6 @@ def compat_app(
     write itself is checked, so it must not also demand the read right."""
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     service = Service(core, core.perform)
-    store = Conversations(core.store, core.wakes)
     throttle = _Throttle()
     tools: dict[str, Tool] = {
         tool.name: tool for d in core.domains if d.tools is not None for tool in d.tools(core)
@@ -393,28 +391,11 @@ def compat_app(
 
     @route("GET", "/me")
     def me(who: Principal, body: Any, q: Any, a: tuple[str, ...], ids: Ids) -> Any:
-        allowed = core.permissions.allowed
-        with core.store.reading() as conn:
-            spaces = [
-                str(r[0])
-                for r in conn.execute("SELECT DISTINCT space FROM comm_conversation ORDER BY 1")
-            ]
-        domains: dict[str, str] = {}
-        for space in spaces:
-            scope = scope_of(space)
-            for layer, action in (("manage", MANAGE), ("advise", WRITE), ("view", READ)):
-                if allowed(who, action, scope):
-                    domains[space] = layer
-                    break
-        return {
-            "id": ids.to_hub.get(who.id, who.id),
-            "name": who.name,
-            "kind": "human" if who.kind is Kind.PERSON else "agent",
-            # MVD has no platform roles: what the caller may do comes from grants.
-            "role": "member",
-            "domains": domains,
-            "last_seq": store.last_seq(),
-        }
+        return service.me(who)
+
+    @route("GET", "/participants")
+    def participants(who: Principal, body: Any, q: Any, a: tuple[str, ...], ids: Ids) -> Any:
+        return service.participants(who)
 
     @route("GET", "/inbox")
     def inbox(who: Principal, body: Any, q: Any, a: tuple[str, ...], ids: Ids) -> Any:
@@ -428,6 +409,34 @@ def compat_app(
     @route("GET", "/attention")
     def attention(who: Principal, body: Any, q: Any, a: tuple[str, ...], ids: Ids) -> Any:
         return service.attention(who)
+
+    @route("POST", "/attention/act")
+    def attention_act(
+        who: Principal, body: dict[str, Any], q: Any, a: tuple[str, ...], ids: Ids
+    ) -> Any:
+        item = _text(body, "item")
+        kind, _, ref = item.partition(":")
+        if kind == "conv":
+            item = f"conv:{conversation_id(ref)}"
+        return service.attention_act(who, item, _text(body, "action"))
+
+    def waiting(headers: list[str]) -> Handler:
+        """``GET /v0/wait``: the hub's long poll. The token is checked again on every
+        look, so a revoked token ends the wait with 401."""
+
+        def wait(who: Principal, body: Any, q: dict[str, str], a: Any, ids: Ids) -> Any:
+            after = _query_int(q, "after", 0) if "after" in q else None
+            timeout = _query_int(q, "timeout", WAIT_DEFAULT)
+            scope = q.get("scope", "direct")
+            if scope not in WAIT_SCOPES:
+                raise Failure(400, "invalid", "scope is direct or all")
+
+            def still() -> Principal | None:
+                return authenticate(core, headers)
+
+            return service.wait(who, after=after, scope=scope, timeout=timeout, current=still)
+
+        return wait
 
     # -- conversations ------------------------------------------------------------
 
@@ -638,6 +647,10 @@ def compat_app(
             raise Failure(404, "not_found", "no such conversation or message") from None
         except TooMany as exc:
             raise Failure(429, "rate_limited", f"too many {exc}", {"Retry-After": "60"}) from None
+        except Busy:
+            raise Failure(429, "too_many_streams", "too many open waits") from None
+        except Ended:
+            raise Failure(401, "unauthorized", "unknown, expired or revoked hub token") from None
         except Conflict as exc:
             raise Failure(409, "conflict", str(exc)) from None
         except ConversationError as exc:
@@ -667,6 +680,13 @@ def compat_app(
             if who is None:
                 throttle.add(address)
                 raise Failure(401, "unauthorized", "unknown, expired or revoked hub token")
+            query = {k: request.query_params[k] for k in request.query_params}
+            if path == f"{PREFIX}/wait":
+                if request.method != "GET":
+                    return _answer(405, {"error": "method_not_allowed"})
+                headers = request.headers.getlist("authorization")
+                result = await run_in_threadpool(run, waiting(headers), who, {}, query, ())
+                return _answer(200, result)
             known = False
             for method, pattern, handler in routes:
                 match = pattern.match(path)
@@ -676,7 +696,6 @@ def compat_app(
                 if method != request.method:
                     continue
                 body = await _body(request) if method in ("POST", "PUT") else {}
-                query = {k: request.query_params[k] for k in request.query_params}
                 result = await run_in_threadpool(run, handler, who, body, query, match.groups())
                 return _answer(200, result)
             if known:

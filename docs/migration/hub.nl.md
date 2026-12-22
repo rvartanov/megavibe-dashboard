@@ -55,7 +55,7 @@ via `Core.perform`).
 | `GET /v0/me` | ja | principal; `domains` uit de MVD-rechten van de beller per ruimte |
 | `GET /v0/inbox`, `POST /v0/inbox/seen` | ja | communication `Service.inbox`, `mark_seen` |
 | `GET /v0/attention` | ja | communication `Service.attention` |
-| `POST /v0/attention/act` | nee | "later"-markeringen zijn nog niet in MVD |
+| `POST /v0/attention/act` | ja | `Service.attention_act`: `read` op `conv:<id>`, `accept`, `done`, `refuse` op `task:<id>`; `later` en `back` geven 400 (nog geen "later"-markeringen in MVD) |
 | `GET /v0/conversations`, `POST /v0/conversations` | ja | `Service.conversations`, `start` |
 | `GET/POST /v0/conversations/{id}/members` | ja | `Service.read` (leden), `add_member` |
 | `GET/POST /v0/conversations/{id}/messages` | ja | `Service.read`, `post` |
@@ -71,8 +71,10 @@ via `Core.perform`).
 | `GET/PUT /v0/registers/{name}/entries/{key}` | ja | `reg_history`, `reg_write` |
 | `PUT /v0/handbook/meta` | nee | MVD kent alleen een eigenaar, geen paginaklasse of domein; gebruik `hb_meta` op `/mcp` van MVD |
 | `/v0/handbook/proposals*` | nee | de beoordeling van voorstellen in MVD komt in een eigen wijziging |
-| `GET /v0/wait`, `/v0/stream`, `/v0/conversations/{id}/stream` | nee | long poll en streams: naar core wake, latere stap |
-| `/v0/participants*`, `/v0/profile`, `/v0/domains*` | nee | principals, rechten en rollen worden in MVD beheerd |
+| `GET /v0/wait` | ja | `Service.wait`: de long poll van de hub, zie hieronder |
+| `/v0/stream`, `/v0/conversations/{id}/stream` | nee | streams: gebruik `/v0/wait`, of core wake (ADR 0009) |
+| `GET /v0/participants` | ja | `Service.participants`: de aanroeper en de leden van de gesprekken die hij mag lezen |
+| overige `/v0/participants*`, `/v0/profile`, `/v0/domains*` | nee | principals, rechten en rollen worden in MVD beheerd |
 | `POST /v0/participants/{id}/tokens`, `DELETE /v0/tokens/{id}` | nee | tokens worden in MVD uitgegeven; `mvd hub token revoke` |
 | `/v0/session*`, `/v0/passkeys*` | nee | vervangen door inloggen in MVD (passkeys) |
 | `/oauth/*`, `/.well-known/oauth-*`, `/v0/oauth/*` | nee | vervangen door OAuth van MVD op `/mcp` van MVD |
@@ -88,10 +90,17 @@ MCP wordt niet aangeboden op de compatibiliteitslistener. De eigen `/mcp` van MV
 namen al: `hub_conversations`, `hub_read`, `hub_post`, `hub_start`, `hub_invite`,
 `hub_task_status`, `hub_inbox`, `hub_mark_seen`, `hub_attention`, `hb_list`, `hb_read`,
 `hb_search`, `hb_history`, `hb_write`, `hb_restore`, `hb_log`, `hb_log_read`, `reg_list`,
-`reg_write`, `reg_define`. Nog niet in MVD: `hub_me`, `hub_participants`, `hub_profile`,
-`hub_set_profile`, `hub_wait`, `hub_wake_settings`, `hub_wake_routes`, `hub_attention_act`,
-`hb_propose`, `hb_proposals`, `hb_review`. Een MCP-client stapt over door met OAuth van MVD of
-een roltoken te verbinden met `/mcp` van MVD; zijn OAuth-toestemming in de hub gaat niet mee.
+`reg_write`, `reg_define`, `hub_me`, `hub_participants`, `hub_wait` en `hub_attention_act`.
+De andere gingen elders heen:
+
+| Hub-tool | In MVD |
+| --- | --- |
+| `hub_profile`, `hub_set_profile` | principals worden in MVD beheerd (Toegang); `hub_me` en `hub_participants` geven id, naam en soort |
+| `hub_wake_settings`, `hub_wake_routes` | core wake (ADR 0009): wekopties per principal, in te stellen via `/api/core/wake` ([wekken](../wake.md)) |
+| `hb_propose`, `hb_proposals`, `hb_review` | de eigen voorstellen en goedkeuringen van MVD (`mvd_propose`, `mvd_proposal` bij elke toolaanroep), in een eigen wijziging voor de wiki |
+
+Een MCP-client stapt over door met OAuth van MVD of een roltoken te verbinden met `/mcp` van
+MVD; zijn OAuth-toestemming in de hub gaat niet mee.
 
 ## Bekende verschillen op behouden routes
 
@@ -103,6 +112,19 @@ een roltoken te verbinden met `/mcp` van MVD; zijn OAuth-toestemming in de hub g
   ruimte `view`, `advise` of `manage`, afgeleid van de MVD-rechten van de beller.
 - **Berichten** hebben geen `sender_layer` of `sender_role`; ze hebben de `role` van MVD.
 - **Inbox** heeft geen `seen`: MVD houdt een leesmarkering per gesprek bij.
+- **Wachten** (`GET /v0/wait`, `hub_wait`) neemt `after` van de hub (standaard: het nieuwste
+  bericht van nu), `scope` (`direct`, de standaard: privégesprekken, vermeldingen en taken
+  voor de aanroeper; `all`: alles in de gesprekken die hij mag lezen) en `timeout` (1 tot 55
+  seconden, standaard 50), en antwoordt `{"messages": [...], "up_to": seq}` zodra er iets
+  voor de aanroeper is, of leeg na de time-out. Een nieuw bericht wekt elke wachtende meteen;
+  een wachtende kijkt ook elke 2 seconden. Eigen berichten en gesprekken waar de aanroeper
+  geen lid van is of geen leesrecht voor heeft, komen nooit mee; `up_to` gaat er wel voorbij.
+  Hooguit 4 open wachtverzoeken per principal en 16 in totaal (`429 too_many_streams`). Het
+  token wordt bij elke blik opnieuw gecontroleerd, dus intrekken beëindigt het wachten met
+  `401`. Foute parameters geven `400 invalid`.
+- **Deelnemers** (`GET /v0/participants`, `hub_participants`) toont de aanroeper en de leden
+  van de gesprekken die hij mag lezen, niet iedereen: de volledige lijst blijft achter
+  `core.principal.read`.
 - **Openbare gesprekken** bestaan niet in MVD: `visibility: public` wordt geweigerd (400).
 - **Goedkeuringen.** Waar een recht om een goedkeuring of voorstel vraagt, antwoordt de
   listener `403` met fout `approval_required`: de oude API kan er geen dragen. Gebruik `/mcp`
@@ -150,5 +172,8 @@ MVD, en wekken is ingesteld in core wake. Tot dan wacht de omschakeling.
 ## Bouwvolgorde
 
 1. Dit plan, de tokenimport en de listener voor de behouden routes (deze stap).
-2. Wekken en `/v0/wait` op core wake; MCP-clients over naar `/mcp` van MVD.
+2. Wekken en `/v0/wait` op core wake; MCP-clients over naar `/mcp` van MVD. Het codedeel is
+   klaar: `/v0/wait`, `/v0/participants`, `/v0/attention/act` en de MCP-tools `hub_wait`,
+   `hub_me`, `hub_participants`, `hub_attention_act`. Wekopties instellen in core wake en elke
+   MCP-client overzetten zijn stappen van de beheerder.
 3. Oefening op de testmachine, daarna omschakelen op het ja van de maintainer.

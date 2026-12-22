@@ -31,6 +31,7 @@ import json
 import re
 import secrets
 import sqlite3
+import threading
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -64,6 +65,18 @@ MESSAGE_ID = re.compile(r"m_[0-9a-f]{16}")
 PER_MINUTE = 20
 PER_DAY = 500
 DUPLICATE_WINDOW = 10
+
+# Waiting for new messages (the hub's ``GET /v0/wait`` and ``hub_wait``): a wait ends at the
+# latest after ``WAIT_MAX`` seconds; a new message wakes every waiter at once, and a waiter
+# looks again at most every ``WAIT_POLL`` seconds for writes from another process. Each wait
+# holds a thread, so they are capped per principal and in total.
+WAIT_DEFAULT = 50
+WAIT_MAX = 55
+WAIT_POLL = 2.0
+WAITS_PER_PRINCIPAL = 4
+WAITS_TOTAL = 16
+WAIT_LIMIT = 200
+WAIT_SCOPES = ("direct", "all")
 
 KINDS = ("normal", "question", "task")
 STATUSES = ("open", "accepted", "done", "refused")
@@ -166,6 +179,59 @@ class Conflict(Exception):
 
 class TooMany(Exception):
     """Over the limit of messages a minute or a day."""
+
+
+class Busy(Exception):
+    """Too many waits open at once, for this principal or in all."""
+
+
+class Ended(Exception):
+    """The caller's credential or principal ended while it waited."""
+
+
+class _Signal:
+    """Wakes waiting callers when a message is written in this process. A counter, not a
+    flag: a waiter notes it before it looks, so a message written in between is not missed."""
+
+    def __init__(self) -> None:
+        self._changed = threading.Condition()
+        self._generation = 0
+        self._open: dict[str, int] = {}
+
+    def generation(self) -> int:
+        with self._changed:
+            return self._generation
+
+    def notify(self) -> None:
+        with self._changed:
+            self._generation += 1
+            self._changed.notify_all()
+
+    def wait(self, seen: int, seconds: float) -> None:
+        """Return once something was written after ``seen``, or after ``seconds``."""
+        with self._changed:
+            self._changed.wait_for(lambda: self._generation != seen, timeout=max(0.0, seconds))
+
+    def take(self, principal_id: str) -> bool:
+        with self._changed:
+            if sum(self._open.values()) >= WAITS_TOTAL:
+                return False
+            if self._open.get(principal_id, 0) >= WAITS_PER_PRINCIPAL:
+                return False
+            self._open[principal_id] = self._open.get(principal_id, 0) + 1
+            return True
+
+    def give_back(self, principal_id: str) -> None:
+        with self._changed:
+            left = self._open.get(principal_id, 0) - 1
+            if left > 0:
+                self._open[principal_id] = left
+            else:
+                self._open.pop(principal_id, None)
+
+
+# One per process: the main server's /mcp and the hub compatibility listener share it.
+SIGNAL = _Signal()
 
 
 def scope_of(space: str, conversation_id: str | None = None) -> str:
@@ -409,6 +475,70 @@ class Conversations:
     def last_seq(self) -> int:
         with self._store.reading() as conn:
             return int(conn.execute("SELECT COALESCE(MAX(seq), 0) FROM comm_message").fetchone()[0])
+
+    def spaces(self) -> list[str]:
+        """Every space that holds a conversation, in order."""
+        with self._store.reading() as conn:
+            rows = conn.execute("SELECT DISTINCT space FROM comm_conversation ORDER BY 1")
+            return [str(r[0]) for r in rows]
+
+    def messages_for(
+        self,
+        who: Principal,
+        conversations: Iterable[Conversation],
+        after: int,
+        scope: str = "direct",
+        limit: int = WAIT_LIMIT,
+    ) -> tuple[list[Message], int]:
+        """New messages of others after ``after`` in ``conversations`` (the ones ``who`` may
+        read): with ``scope`` direct only those for ``who`` (:meth:`is_direct`), with all
+        every one. Returns them and the highest seq looked at, so the next call starts
+        past messages ``who`` may not see (the hub's ``messages_for``)."""
+        if scope not in WAIT_SCOPES:
+            raise ConversationError("scope is direct or all")
+        readable = {c.id: c for c in conversations}
+        limit = max(1, min(limit, WAIT_LIMIT))
+        with self._store.reading() as conn:
+            rows = conn.execute(
+                _MESSAGE_SELECT + " WHERE m.seq > ? ORDER BY m.seq LIMIT ?",
+                (max(0, after), limit * 4),
+            ).fetchall()
+        found: list[Message] = []
+        cursor = max(0, after)
+        for row in rows:
+            message = _message(row)
+            cursor = message.seq
+            conversation = readable.get(message.conversation)
+            if conversation is None or message.author == who.id:
+                continue
+            if scope == "direct" and not self.is_direct(who, message, conversation):
+                continue
+            found.append(message)
+            if len(found) >= limit:
+                break
+        return found, cursor
+
+    def people(self, who: Principal, conversations: Iterable[Conversation]) -> list[dict[str, Any]]:
+        """``who`` and every member of ``conversations`` (the hub's participant list): the
+        people ``who`` meets there, not the whole directory, which stays behind
+        ``core.principal.read``. ``kind`` is the hub's word: human or agent."""
+        ids = {who.id} | {m.principal for c in conversations for m in c.members}
+        with self._store.reading() as conn:
+            rows = conn.execute(
+                "SELECT id, name, kind, active FROM principal ORDER BY name, id"
+            ).fetchall()
+        return [
+            {
+                "id": str(r[0]),
+                "name": str(r[1]),
+                "kind": "human" if str(r[2]) == Kind.PERSON.value else "agent",
+                # MVD has no platform roles: what someone may do comes from grants.
+                "role": "member",
+                "active": bool(r[3]),
+            }
+            for r in rows
+            if str(r[0]) in ids
+        ]
 
     @staticmethod
     def is_direct(who: Principal, message: Message, conversation: Conversation) -> bool:
@@ -780,6 +910,8 @@ class Conversations:
                     woken |= members
                 # Joins this transaction: the wake is marked only when the message is kept.
                 self._wakes.wake(woken - {who.id})
+            # Waiters look again; one that comes before the commit waits for the store.
+            SIGNAL.notify()
         return message
 
     def set_task_status(self, who: Principal, message_id: str, status: object) -> Message:
