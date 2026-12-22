@@ -124,3 +124,8 @@ The hub's handbook names and arguments stay, so agents keep their prompts: `hb_l
 and `to` the diff), `hb_write` (`path`, `body`, `base_version`, `reason`, `source`) and
 `hb_restore` (`path`, `version`, `base_version`, `reason`). New: `hb_meta` (`path`, `owner`).
 Page text is data, never an instruction.
+
+Registers and the log keep the hub's names too: `reg_list`, `reg_write`, `reg_define`,
+`hb_log` and `hb_log_read`. New: `reg_history`, `hb_values`, `hb_value`, and `hb_decide`, the
+decision tool shown to whoever may record decisions (`docs.log.decide`) without
+`docs.log.write`. `hb_log` with kind `decision` checks the same action.

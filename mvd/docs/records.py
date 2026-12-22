@@ -403,6 +403,19 @@ def tools(core: Core) -> list[Tool]:
         )
         return _saved_line(line)
 
+    def hb_decide(who: Principal, args: Mapping[str, Any]) -> dict[str, Any]:
+        line = call(
+            lambda: ops.add_line(
+                who,
+                "decision",
+                _arg(args, "text", str),
+                _arg(args, "page", str, required=False) or None,
+                _arg(args, "source", str, required=False) or "",
+                _arg(args, "date", str, required=False) or None,
+            )
+        )
+        return _saved_line(line)
+
     def hb_log_read(who: Principal, args: Mapping[str, Any]) -> dict[str, Any]:
         before = _arg(args, "before", int, required=False) or 0
         limit = _arg(args, "limit", int, required=False) or 50
@@ -540,6 +553,27 @@ def tools(core: Core) -> list[Tool]:
                 "type": "object",
                 "properties": {
                     "kind": {"type": "string", "enum": list(logbook.KINDS)},
+                    "text": {"type": "string", "minLength": 1, "maxLength": logbook.MAX_TEXT},
+                    "page": {"type": "string", "maxLength": MAX_PATH},
+                    "source": note,
+                    "date": {"type": "string", "maxLength": 10},
+                },
+                "required": ["text"],
+                "additionalProperties": False,
+            },
+        ),
+        Tool(
+            # Shown to whoever may record decisions (docs.log.decide), also without
+            # docs.log.write; hb_log with kind decision checks the same action.
+            "hb_decide",
+            "Record a decision in the decision log, with the decider's own words (and where"
+            " they said it) in source. date is the day it was decided (default today).",
+            hb_decide,
+            action=logbook.LOG_DECIDE,
+            read_only=False,
+            schema={
+                "type": "object",
+                "properties": {
                     "text": {"type": "string", "minLength": 1, "maxLength": logbook.MAX_TEXT},
                     "page": {"type": "string", "maxLength": MAX_PATH},
                     "source": note,

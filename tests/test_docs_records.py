@@ -567,6 +567,14 @@ def test_the_tools_follow_the_grants(core: Core, client: TestClient) -> None:
     assert _tools(client, keeper) >= READ_TOOLS | EDIT_TOOLS | KEEP_TOOLS
     refused = _call(client, reader, "hb_log", text="x")
     assert refused["isError"] is True
+    assert "hb_decide" not in _tools(client, editor)
+    # Only the right to record decisions: the decision tool is shown and works.
+    decider = _holder(core, "decider-a", READER, {"pattern": "docs.log.decide"}, kind=Kind.AGENT)
+    assert {"hb_decide"} <= _tools(client, decider)
+    assert "hb_log" not in _tools(client, decider)
+    made = _call(client, decider, "hb_decide", text="Keep the store.", source="chat")
+    assert made["structuredContent"]["kind"] == "decision"
+    assert _call(client, editor, "hb_decide", text="x")["isError"] is True
 
 
 def test_an_agent_keeps_its_register_and_log_calls(core: Core, client: TestClient) -> None:
