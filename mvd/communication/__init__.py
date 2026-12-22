@@ -141,11 +141,12 @@ class Service:
         after: int = 0,
         limit: int = 100,
         mark: bool = False,
+        before: int = 0,
     ) -> dict[str, Any]:
         conversation = self.store.visible(who, conversation_id)
 
         def run() -> dict[str, Any]:
-            messages = self.store.messages(conversation.id, after=after, limit=limit)
+            messages = self.store.messages(conversation.id, after=after, limit=limit, before=before)
             out: dict[str, Any] = {
                 "conversation": conversation.to_json(),
                 "messages": [m.to_json() for m in messages],
@@ -328,9 +329,11 @@ def router(core: Core) -> APIRouter:
         who: CallerDep,
         after: int = Query(default=0, ge=0),
         limit: int = Query(default=100, ge=1, le=READ_LIMIT),
+        before: int = Query(default=0, ge=0),
     ) -> dict[str, Any]:
+        # ``before`` pages back from a seq; a very large one opens on the newest messages.
         with _errors():
-            return service.read(who, conversation_id, after=after, limit=limit)
+            return service.read(who, conversation_id, after=after, limit=limit, before=before)
 
     @api.post("/conversations/{conversation_id}/messages", status_code=201)
     def post(conversation_id: str, body: Post, who: CallerDep) -> dict[str, Any]:

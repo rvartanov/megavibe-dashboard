@@ -351,13 +351,26 @@ class Conversations:
             ).fetchall()
             return [self._conversation(conn, str(r[0])) for r in rows]
 
-    def messages(self, conversation_id: str, *, after: int = 0, limit: int = 100) -> list[Message]:
+    def messages(
+        self, conversation_id: str, *, after: int = 0, limit: int = 100, before: int = 0
+    ) -> list[Message]:
+        """Messages in order. With ``before`` (> 0): the newest ``limit`` messages before
+        that seq, still oldest first, so a page can open on the latest and page back."""
         limit = max(1, min(limit, READ_LIMIT))
         with self._store.reading() as conn:
-            rows = conn.execute(
-                _MESSAGE_SELECT + " WHERE m.conversation = ? AND m.seq > ? ORDER BY m.seq LIMIT ?",
-                (conversation_id, max(0, after), limit),
-            ).fetchall()
+            if before > 0:
+                rows = conn.execute(
+                    _MESSAGE_SELECT + " WHERE m.conversation = ? AND m.seq > ? AND m.seq < ?"
+                    " ORDER BY m.seq DESC LIMIT ?",
+                    (conversation_id, max(0, after), before, limit),
+                ).fetchall()
+                rows = rows[::-1]
+            else:
+                rows = conn.execute(
+                    _MESSAGE_SELECT
+                    + " WHERE m.conversation = ? AND m.seq > ? ORDER BY m.seq LIMIT ?",
+                    (conversation_id, max(0, after), limit),
+                ).fetchall()
         return [_message(r) for r in rows]
 
     def message(self, message_id: str) -> Message:

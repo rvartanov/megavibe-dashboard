@@ -112,6 +112,14 @@ def test_members_start_write_and_read(core: Core, admin: Principal, client: Test
     assert [c["id"] for c in listed] == [conv["id"]]
     assert listed[0]["unread"] == 1
 
+    # Opening on the newest and paging back, oldest first within a page.
+    third = _post(client, a, conv["id"], "three")
+    url = f"{API}/conversations/{conv['id']}"
+    newest = client.get(f"{url}?limit=2&before=9007199254740991", headers=_auth(a)).json()
+    assert [m["id"] for m in newest["messages"]] == [reply["id"], third["id"]]
+    back = client.get(f"{url}?limit=2&before={reply['seq']}", headers=_auth(a)).json()
+    assert [m["id"] for m in back["messages"]] == [first["id"]]
+
 
 def test_a_non_member_gets_not_found_even_with_the_grant(
     core: Core, admin: Principal, client: TestClient

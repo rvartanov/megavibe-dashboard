@@ -15,6 +15,14 @@ function conversationFromHash() {
   return CONVERSATION_ID.test(id) ? id : "";
 }
 
+// The conversation page opens on the newest messages; ``before`` in the address pages back.
+const PAGE = 200;
+const NEWEST = Number.MAX_SAFE_INTEGER;
+function beforeFromHash() {
+  const value = Number(new URLSearchParams(location.hash.split("?")[1] || "").get("before"));
+  return Number.isSafeInteger(value) && value > 0 ? value : 0;
+}
+
 // Whether the page still shows this view; a late answer must not draw over another page.
 function onView(id) {
   return /^#\/conversations(\?|$)/.test(location.hash) && conversationFromHash() === id;
@@ -110,9 +118,13 @@ async function showList(ctx) {
 
 async function showConversation(ctx, id) {
   const { main, t, json } = ctx;
-  const [me, read] = await Promise.all([json("/api/core/me"), json(`${API}/conversations/${encodeURIComponent(id)}?limit=500`)]);
+  const before = beforeFromHash();
+  const [me, read] = await Promise.all([json("/api/core/me"), json(`${API}/conversations/${encodeURIComponent(id)}?limit=${PAGE}&before=${before || NEWEST}`)]);
   if (!onView(id)) return;
   const { conversation, messages } = read;
+  const here = `#/conversations?c=${encodeURIComponent(id)}`;
+  const earlier = messages.length === PAGE ? `<p><a href="${here}&amp;before=${messages[0].seq}">${esc(t("communication.earlier"))}</a></p>` : "";
+  const newest = before ? `<p><a href="${here}">${esc(t("communication.newest"))}</a></p>` : "";
   const names = new Map(conversation.members.map((m) => [m.id, m.name]));
   const addForm = conversation.private ? "" : `<form class="mvd-route-form mvd-conv-member">
       <label class="ds-field"><span class="ds-label">${esc(t("communication.member.add"))}</span>
@@ -121,7 +133,7 @@ async function showConversation(ctx, id) {
   main.innerHTML = `<p><a href="#/conversations">${esc(t("communication.back"))}</a></p>
     <h1>${esc(conversation.title)}</h1>
     <p class="ds-muted">${esc(t("communication.members", { names: conversation.members.map((m) => m.name).join(", ") }))}</p>
-    ${messages.length ? `<ol class="mvd-concierge__log mvd-thread" aria-label="${esc(t("communication.messages"))}">${messages.map((m) => messageRow(ctx, m, me.id, names)).join("")}</ol>` : `<p class="ds-muted">${esc(t("communication.no_messages"))}</p>`}
+    ${earlier}${messages.length ? `<ol class="mvd-concierge__log mvd-thread" aria-label="${esc(t("communication.messages"))}">${messages.map((m) => messageRow(ctx, m, me.id, names)).join("")}</ol>` : `<p class="ds-muted">${esc(t("communication.no_messages"))}</p>`}${newest}
     <p id="conv-status" role="status"></p>
     <form class="mvd-conv-reply">
       <label class="ds-field"><span class="ds-label">${esc(t("communication.reply"))}</span>
@@ -130,14 +142,16 @@ async function showConversation(ctx, id) {
       <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("communication.send"))}</button></div>
     </form>${addForm}`;
   const status = (text) => { if (onView(id)) main.querySelector("#conv-status").textContent = text; };
-  // Opening a conversation marks what it showed as read.
-  if (messages.length) {
+  // Opening a conversation on its newest messages marks what it showed as read.
+  if (messages.length && !before) {
     json(`${API}/conversations/${encodeURIComponent(id)}/read`, { method: "POST", body: JSON.stringify({ up_to: messages[messages.length - 1].seq }) }).catch(() => {});
   }
   const act = async (el, work, done) => {
     try {
       await oneAtATime(el, work);
-      await showConversation(ctx, id);
+      // After an action, show the newest messages, where a reply lands.
+      if (before) location.hash = here;
+      else await showConversation(ctx, id);
       status(done);
     } catch (error) {
       if (error.signin) return ctx.signin();
