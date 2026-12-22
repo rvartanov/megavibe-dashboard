@@ -30,7 +30,7 @@ from mvd.core.storage import utc_now
 from mvd.system import certificates, take_over
 from mvd.system.actions import AGENT_POLL, AGENT_REPORT
 from mvd.system.errors import RouteError, StateError
-from mvd.system.inventory import without_states
+from mvd.system.inventory import own_orders, without_states
 
 MACHINE = re.compile(r"[a-z0-9][a-z0-9-]{0,30}")
 CODE_MINUTES = 15
@@ -276,10 +276,13 @@ class Machines:
             row = conn.execute(
                 "SELECT report FROM system_machine WHERE name = ?", (name,)
             ).fetchone()
-        if row is None or row[0] is None:
-            return False
-        before = without_states(json.loads(row[0]))
-        return _canonical(before) == _canonical(without_states(report))
+            if row is None or row[0] is None:
+                return False
+            before, after = (
+                without_states(each, lambda services: own_orders(conn, name, services))
+                for each in (json.loads(row[0]), report)
+            )
+        return _canonical(before) == _canonical(after)
 
     def report(self, name: str, report: dict[str, Any]) -> bool:
         """Keep the agent's report; True when it differs from the one kept before."""

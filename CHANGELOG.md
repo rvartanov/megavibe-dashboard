@@ -1,6 +1,10 @@
 # Changelog / Wijzigingen
 
 ## Unreleased / Niet uitgebracht
+- MVD's own orders on a machine no longer count as a new service there, so they open no case and wake nobody. A service that only has such a name is still reported.
+- MVD's eigen opdrachten op een machine tellen daar niet meer als nieuwe dienst; ze openen geen zaak en wekken niemand. Een dienst die alleen zo heet, wordt nog wel gemeld.
+- The attention list on the hub's old address also shows the open Concierge cases, to who may read cases: they wake an agent too, and an agent with only that address could not see why.
+- De aandachtslijst op het oude hubadres toont ook de open zaken van de Concierge, aan wie zaken mag lezen: die wekken een agent ook, en met alleen dat adres was niet te zien waarom.
 - An agent that reads through the old hub address after a wake is no longer reminded an hour later.
 - Een agent die na het wekken via het oude hubadres leest, krijgt een uur later geen herinnering meer.
 - Machines: a role with the right to read one machine now sees that machine in the list and on its page; before, both were refused. The list, the page and the list of certificates also leave out a machine that a grant excepts; before, they showed it.

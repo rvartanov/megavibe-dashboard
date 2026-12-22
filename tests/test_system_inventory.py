@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -133,6 +134,63 @@ def test_something_new_that_comes_and_goes_is_one_case(world: World) -> None:
     assert (world.new(), world.cases()) == ([], [])
     world.report(services=service("web.service", "odd.service"))
     assert len(world.cases()) == 1
+
+
+def gave_order(world: World, machine: str, number: int, *, days_ago: int = 0) -> None:
+    """An order that ended on a machine, straight in the table."""
+    ended = (datetime.now(UTC) - timedelta(days=days_ago)).isoformat(timespec="microseconds")
+    columns = (
+        "id, status, principal, assignment, roles, actor, role, right, mode, reason, action,"
+        " action_digest, policy_digest, parameters, seconds, created_at, finished_at"
+    )
+    values = [f"o-{number}", "done", *["x"] * 12, 60, ended, ended]
+    with world.core.store.unit() as conn:
+        conn.execute(
+            f"INSERT INTO system_order (machine, number, {columns})"
+            f" VALUES (?, ?, {', '.join('?' * len(values))})",
+            (machine, number, *values),
+        )
+
+
+def test_mvds_own_orders_are_not_new(world: World) -> None:
+    world.report()
+    for number in (1700000000001, 1700000000002):
+        gave_order(world, "server-a", number)
+        world.report(services=service("web.service", f"mvd-order-{number}.service"))
+    assert (world.new(), world.cases()) == ([], [])
+    entries = [e for e in world.core.audit.entries() if e.action == "system.agent.report"]
+    assert len(entries) == 1  # a report that changes nothing is not recorded
+    # Only that exact name: anything that looks like it is still told.
+    world.report(services=service("web.service", "mvd-order-x.service", "mvd-orders.service"))
+    assert len(world.new()) == 2
+
+
+def test_a_service_that_only_calls_itself_an_order_is_told(world: World) -> None:
+    gave_order(world, "server-b", 1700000000003)  # an order of another machine
+    world.report()
+    world.report(
+        services=service("web.service", "mvd-order-1.service", "mvd-order-1700000000003.service")
+    )
+    assert world.new() == [
+        "service mvd-order-1.service",
+        "service mvd-order-1700000000003.service",
+    ]
+    assert len(world.cases()) == 1
+    entries = [e for e in world.core.audit.entries() if e.action == "system.agent.report"]
+    assert len(entries) == 2  # and it is a change in the audit log
+
+
+@pytest.mark.parametrize(
+    ("name", "days_ago"),
+    [("mvd-order-01700000000007.service", 0), ("mvd-order-1700000000007.service", 3)],
+)
+def test_a_service_cannot_hide_behind_the_number_of_an_order(
+    world: World, name: str, days_ago: int
+) -> None:
+    gave_order(world, "server-a", 1700000000007, days_ago=days_ago)
+    world.report()
+    world.report(services=service("web.service", name))
+    assert world.new() == [f"service {name}"]
 
 
 def test_a_notice_lost_in_a_restart_goes_out_with_the_next_report(

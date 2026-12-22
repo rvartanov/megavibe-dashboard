@@ -123,6 +123,10 @@ Under `/api/communication`:
   browser only)
 - `GET /inbox`, `POST /inbox/seen` `{"up_to"}`, `GET /attention`
 
+On the hub's old address (`mvd serve --hub-compat`) `GET /v0/attention` also lists the open
+Concierge cases, as kind `waiting` and type `case`, for who holds `concierge.case.read`
+itself: a hub token does not act as a role. They are read-only there.
+
 ## MCP tools
 
 The hub's names and arguments, so agents keep their prompts: `hub_conversations`, `hub_read`
