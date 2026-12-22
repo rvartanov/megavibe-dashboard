@@ -180,6 +180,7 @@ def build_core(
     perms = Permissions(store, actions)
     for domain in domains:
         perms.add_roles(domain.roles)
+        perms.add_scope_checks(domain.scope_checks)
     server_settings = core_settings.Settings(store, (), environ)
     for domain in domains:
         server_settings.register(domain.settings, domain=domain.name)
@@ -192,7 +193,11 @@ def build_core(
     web_sessions = Sessions(store, identities)
     provider = OIDC(store, identities, web_sessions, perms)
     roles = Roles(store, identities, perms)
-    working = WorkingMethods(allowed.rp_ids(), mail_sender is not None)
+    fixed_sender = mail_sender
+    working = WorkingMethods(
+        allowed.rp_ids(),
+        lambda: (mail_source() if mail_source else fixed_sender) is not None,
+    )
     core = Core(
         store=store,
         actions=actions,
