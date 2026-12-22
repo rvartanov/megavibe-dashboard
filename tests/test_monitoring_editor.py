@@ -757,3 +757,25 @@ def test_the_command_says_what_would_be_measured_twice(
     said = capsys.readouterr().out
     assert "again measures the same as web-app.http" in said
     assert url not in said
+
+
+def test_twins_look_at_the_list_as_it_becomes(world: World, tmp_path: Path) -> None:
+    old = check(world, "web-app.http").settings["url"]
+    row = '[[check]]\nid = "{}"\nsystem = "web-app"\ntype = "{}"\n{}\n'
+    file = tmp_path / "more.toml"
+    file.write_text(
+        # The existing check moves: its old address is free, its new one is taken.
+        row.format("web-app.http", "http", 'url = "https://moved.example.test/"')
+        + row.format("new", "http", f'url = "{old}"')
+        + row.format("new.two", "http", 'url = "https://moved.example.test:443"')
+        # Another question to the same address, other services on the same machine.
+        + row.format("ask", "http", 'url = "https://other.example.test/up?part=db"')
+        + row.format("ask.two", "http", 'url = "https://other.example.test/up?part=cache"')
+        + row.format("units", "units", 'via = "server-a"\nrequire = ["a.service"]')
+        + row.format("units.two", "units", 'via = "server-a"\nrequire = ["b.service"]')
+        # A push check may hold anything.
+        + row.format("odd", "push", 'host = "a"\nport = [1, 2]')
+        + row.format("odd.two", "push", 'host = "a"\nport = [1, 2]'),
+        "utf-8",
+    )
+    assert world.service.merge_file(file, "op", apply=True).twins == [("new.two", "web-app.http")]

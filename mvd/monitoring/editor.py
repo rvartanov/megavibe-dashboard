@@ -81,19 +81,25 @@ class Merge:
 def _measures(check: Check) -> tuple[object, ...] | None:
     """What a check looks at, to notice a second one; None when that says nothing."""
     settings = check.settings
+    if check.type in PUSH:
+        return None
     if check.type in AGENT:
-        return (check.type, check.via, settings.get("path", "/"))
+        # The names of the services are what a units check is about.
+        what = settings_text(check) if check.type == "units" else settings.get("path", "/")
+        return (check.type, check.via, str(what))
     url = settings.get("url")
     if isinstance(url, str):
         try:
             parts = urlsplit(url)
+            port = parts.port or (443 if parts.scheme == "https" else 80)
         except ValueError:
             return None
-        return (check.type, parts.scheme.lower(), parts.netloc.lower(), parts.path.rstrip("/"))
+        return (check.type, parts.scheme, parts.hostname, port, parts.path.rstrip("/"), parts.query)
     place = settings.get("host", settings.get("name"))
-    if not isinstance(place, str):
+    port = settings.get("port", 443)
+    if not isinstance(place, str) or not isinstance(port, int):
         return None
-    return (check.type, place.lower().rstrip("."), settings.get("port", 443))
+    return (check.type, place.lower().rstrip("."), port)
 
 
 def _fits(field: Field, value: object) -> bool:
@@ -414,9 +420,9 @@ class Editor:
                 (result.added if new else result.changed).append(system.id)
         checks: list[Check] = []
         seen: dict[tuple[object, ...], str] = {}
-        for check in registry.checks.values():
+        for check in whole.checks.values():
             place = _measures(check)
-            if place is not None:
+            if place is not None and check.id in registry.checks:
                 seen.setdefault(place, check.id)
         for check in whole.checks.values():
             old = registry.checks.get(check.id)
