@@ -42,6 +42,17 @@ _SAFE_IPS = frozenset(
 )
 
 
+# A short code per label, for interfaces that word it from their catalogues.
+CODES = {
+    "a private key": "private_key",
+    "a token": "token",
+    "an API key": "api_key",
+    "a tailnet name": "tailnet",
+    "an IP address": "ip",
+    "an e-mail address": "email",
+}
+
+
 def _version_like(text: str, match: re.Match[str]) -> bool:
     """``v1.2.3.4`` or ``version 1.2.3.4`` is a version number, not an address."""
     before = text[max(0, match.start() - 8) : match.start()].lower()

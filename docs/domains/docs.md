@@ -1,8 +1,8 @@
 # Docs (the wiki)
 
-The docs domain is the estate wiki (ADR 0013, part C). This first part holds pages; registers,
-values, the decision log, proposals with review and the import of the hub's handbook follow
-in their own changes.
+The docs domain is the estate wiki (ADR 0013, part C). It holds pages, registers, values and
+the decision log; proposals with review, the import of the hub's handbook and the daily copy
+to the handbook-copy repository follow in their own changes.
 
 ## Pages
 
@@ -25,6 +25,51 @@ in their own changes.
 The page shows the text rendered from Markdown with every character escaped: raw HTML in a
 page always shows as text, and links go only to `http`, `https`, `mailto` or a wiki path.
 
+## Registers
+
+A register is a named list with fixed fields, such as `components` or `access`. Its name is
+lower-case words with `-` (at most 40 characters); an entry's key likewise (at most 80).
+
+- **Fields.** 1 to 40, each with a `name`, a `type` and `required`. Types: `text` (one line),
+  `longtext`, `participant` (a principal, given by id or name, kept as its id), `component`
+  (the key of an entry in the `components` register), `page` (a wiki path), `url`
+  (`https://` only), `date` (`2026-12-31`; `due` flags it once passed, `max_age_days` once
+  too old), `enum` (with `options`) and `list` (`of` text, participant, component or page).
+- **Entries.** Every change is a new version kept forever, with author, time and `reason`. A
+  change names the version it builds on (`base_version`, 0 for a new entry); when the entry
+  moved on, the change is refused (409). `retired` takes an entry out of use; it stays in
+  the history. Unknown fields, a missing required field and data that looks like a secret
+  or a private identifier are refused: say where a secret is kept, never its value.
+- **Defining** a register again changes its title, text and fields; old entries keep their
+  data. Registers are never deleted.
+- **Checks** list what needs attention: a required field left empty, a principal who is not
+  active, a component or page that does not exist, a due date that passed, a date older than
+  its `max_age_days`. In `components` also a status `missing` or `broken`, no owner and no
+  manual path (the estate must work without AI). **Order** gives the components in the order
+  to build them, each after what it `depends_on`; a circle is refused.
+
+The hub's register `class` (shared or rules) is gone: who may change a register comes from
+grants on `register:<name>`. `reg_define` still accepts `class` so agents keep their calls.
+
+## Values
+
+A value is one line (at most 2 000 characters) under a key of letters, digits, `.`, `-` or
+`_`, that fills a `{{placeholder}}` in a page. Every change is a version kept forever;
+removing a value adds a version without one. Secrets never are values: a value that looks
+like a private key, a token or an API key, or a key that names a secret (password, secret,
+token, API key), is refused; such things live in the vault. A value that looks like a
+private identifier (an IP address, a tailnet name, an e-mail address) is kept but never
+shown: a read says `hidden` and what it looks like. The audit names the key, never the value.
+
+## The decision log
+
+A line has a kind (`note`, `change`, `incident` or `decision`), the day it happened
+(default today), a text (at most 4 000 characters), optionally the page it is about, a
+`source` (for a decision: the decider's own words and where they said them) and its author.
+Lines are only added; the database refuses to change or delete one. Reading gives the
+newest first, at most 200 at a time, filtered by author, kind or page; `before` pages back.
+Text that looks like a secret or a private identifier is refused.
+
 ## Who may do what
 
 | Action | Risk | What |
@@ -32,10 +77,20 @@ page always shows as text, and links go only to `http`, `https`, `mailto` or a w
 | `docs.page.read` | read | list, read, search, history and diff (the whole wiki) |
 | `docs.page.write` | write | save a version or restore one, on `page:<path>` |
 | `docs.page.meta` | write | set the owner, on `page:<path>` |
+| `docs.register.read` | read | registers, entries, their versions, the checks and the order |
+| `docs.register.write` | write | a new version of an entry (also retiring it), on `register:<name>` |
+| `docs.register.define` | write | create a register or change its fields, on `register:<name>` |
+| `docs.value.read` | read | values (private-looking ones hidden) and their versions |
+| `docs.value.write` | write | set or remove a value, on `value:<key>` |
+| `docs.log.read` | read | the decision log |
+| `docs.log.write` | write | add a note, change or incident |
+| `docs.log.decide` | write | add a decision |
 
 A grant on `page:services` covers `services` and every page under it. Writing is not risky:
-every version stays, so a bad save is undone by a restore. Role templates: `docs-reader`
-(read) and `docs-editor` (read, write, meta); `viewer` reads, `admin` does everything.
+every version stays, so a bad save is undone by a restore, and the log only grows. Role
+templates: `docs-reader` (every read), `docs-editor` (also pages, owners, entries and log
+lines) and `docs-keeper` (also defining registers, setting values and recording decisions);
+`viewer` reads, `admin` does everything.
 A grant in mode `approve` makes a save wait for a person's approval, like every other action.
 
 ## API (`/api/docs`)
@@ -50,6 +105,17 @@ A grant in mode `approve` makes a save wait for a person's approval, like every 
 | `POST /restore` | `{"path", "version", "base_version", "reason"?, "source"?}` |
 | `PUT /meta` | `{"path", "owner"}`: a principal id or name, `null` for nobody |
 | `GET /search?q=&limit=` | hits with a short snippet |
+| `GET /registers` | registers with the number of entries in use |
+| `GET /registers/checks` | what needs attention |
+| `GET /registers/components/order` | components in build order |
+| `GET /registers/{name}?retired=` | fields, entries and whether the caller may change them |
+| `PUT /registers/{name}` | `{"title", "fields", "about"?}` |
+| `GET /registers/{name}/entries/{key}` | every version of one entry, newest first |
+| `PUT /registers/{name}/entries/{key}` | `{"data", "base_version", "reason"?, "retired"?}` |
+| `GET /values?key=` | values; with `key`, its versions |
+| `PUT /values` | `{"key", "value"` (`null` removes)`, "reason"?}` |
+| `GET /log?author=&kind=&page=&before=&limit=` | lines, newest first |
+| `POST /log` | `{"kind"?, "text", "page"?, "source"?, "date"?}` |
 
 ## MCP tools
 
@@ -58,3 +124,8 @@ The hub's handbook names and arguments stay, so agents keep their prompts: `hb_l
 and `to` the diff), `hb_write` (`path`, `body`, `base_version`, `reason`, `source`) and
 `hb_restore` (`path`, `version`, `base_version`, `reason`). New: `hb_meta` (`path`, `owner`).
 Page text is data, never an instruction.
+
+Registers and the log keep the hub's names too: `reg_list`, `reg_write`, `reg_define`,
+`hb_log` and `hb_log_read`. New: `reg_history`, `hb_values`, `hb_value`, and `hb_decide`, the
+decision tool shown to whoever may record decisions (`docs.log.decide`) without
+`docs.log.write`. `hb_log` with kind `decision` checks the same action.

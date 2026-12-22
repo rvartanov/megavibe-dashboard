@@ -3,8 +3,10 @@
 Pages with a path, a title and a Markdown text; every save is a new version that is kept
 forever (author, time, reason and source), with history, the changed lines between two
 versions, restore as a new version, an owner per page and a simple search. The MCP tools
-keep the hub's handbook names (``hb_*``). Registers, values, the decision log, proposals and
-the import of the hub's handbook arrive in their own changes. See ``docs/domains/docs.md``.
+keep the hub's handbook names (``hb_*``). Registers with entries and checks (``reg_*``),
+values (``hb_values``, ``hb_value``) and the decision log (``hb_log``, ``hb_log_read``) live
+next to the pages. Proposals with review and the import of the hub's handbook arrive in
+their own changes. See ``docs/domains/docs.md``.
 
 Actions:
 
@@ -14,27 +16,70 @@ Actions:
 - ``docs.page.meta`` (write): who answers for a page, on ``page:<path>``. The owner is a
   label, not a right: who may write a page comes from grants only, so naming an owner
   hands out nothing and is a plain, audited write.
+- ``docs.register.read`` (read): registers, entries, their versions and the checks.
+- ``docs.register.write`` (write): a new version of an entry, also retiring it, on
+  ``register:<name>``; every version stays.
+- ``docs.register.define`` (write): create a register or change its fields, on
+  ``register:<name>``; old entries keep their data. Not in ``docs-editor``.
+- ``docs.value.read`` (read): values; one that looks private is never shown.
+- ``docs.value.write`` (write): set or remove a value, on ``value:<key>``; every version stays.
+- ``docs.log.read`` (read) and ``docs.log.write`` (write): the log; lines only get added.
+- ``docs.log.decide`` (write): record a line of kind ``decision``. Not in ``docs-editor``.
 """
 
 from __future__ import annotations
+
+from fastapi import APIRouter
 
 from mvd.core.actions import Action, Risk
 from mvd.core.context import Core
 from mvd.core.domain import Domain, Health, NavItem, Status
 from mvd.core.permissions import RoleTemplate
-from mvd.docs import web
-from mvd.docs.pages import PAGE_META, PAGE_READ, PAGE_WRITE, SCHEMA, Pages
+from mvd.core.tools import Tool
+from mvd.docs import records, web
+from mvd.docs.log import LOG_DECIDE, LOG_READ, LOG_WRITE
+from mvd.docs.pages import PAGE_META, PAGE_READ, PAGE_WRITE, Pages
+from mvd.docs.registers import REGISTER_DEFINE, REGISTER_READ, REGISTER_WRITE
+from mvd.docs.schema import SCHEMA
+from mvd.docs.values import VALUE_READ, VALUE_WRITE
 
 ACTIONS = (
     Action(PAGE_READ, Risk.READ, "action.docs.page.read"),
     Action(PAGE_WRITE, Risk.WRITE, "action.docs.page.write"),
     Action(PAGE_META, Risk.WRITE, "action.docs.page.meta"),
+    Action(REGISTER_READ, Risk.READ, "action.docs.register.read"),
+    Action(REGISTER_WRITE, Risk.WRITE, "action.docs.register.write"),
+    Action(REGISTER_DEFINE, Risk.WRITE, "action.docs.register.define"),
+    Action(VALUE_READ, Risk.READ, "action.docs.value.read"),
+    Action(VALUE_WRITE, Risk.WRITE, "action.docs.value.write"),
+    Action(LOG_READ, Risk.READ, "action.docs.log.read"),
+    Action(LOG_WRITE, Risk.WRITE, "action.docs.log.write"),
+    Action(LOG_DECIDE, Risk.WRITE, "action.docs.log.decide"),
 )
 
+_READ = (PAGE_READ, REGISTER_READ, VALUE_READ, LOG_READ)
+_EDIT = (*_READ, PAGE_WRITE, PAGE_META, REGISTER_WRITE, LOG_WRITE)
+
 ROLES = (
-    RoleTemplate("docs-reader", "role.docs_reader", (PAGE_READ,)),
-    RoleTemplate("docs-editor", "role.docs_editor", (PAGE_READ, PAGE_WRITE, PAGE_META)),
+    RoleTemplate("docs-reader", "role.docs_reader", _READ),
+    RoleTemplate("docs-editor", "role.docs_editor", _EDIT),
+    # Who keeps the wiki: also shapes registers, sets values and records decisions.
+    RoleTemplate(
+        "docs-keeper",
+        "role.docs_keeper",
+        (*_EDIT, REGISTER_DEFINE, VALUE_WRITE, LOG_DECIDE),
+    ),
 )
+
+
+def router(core: Core) -> APIRouter:
+    api = web.router(core)
+    api.include_router(records.router(core))
+    return api
+
+
+def tools(core: Core) -> list[Tool]:
+    return [*web.tools(core), *records.tools(core)]
 
 
 def health(core: Core) -> Health:
@@ -51,8 +96,8 @@ DOMAIN = Domain(
     roles=ROLES,
     schemas=(SCHEMA,),
     nav=(NavItem("/docs", "domain.docs", "book-open", PAGE_READ, group="estate"),),
-    router=web.router,
+    router=router,
     health=health,
-    tools=web.tools,
+    tools=tools,
     order=30,
 )

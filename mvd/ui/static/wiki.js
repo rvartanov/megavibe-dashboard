@@ -1,7 +1,8 @@
 // The Wiki page (ADR 0013 decision 10): the list of pages with a search, one page rendered
 // safely (markdown.js escapes every character; no raw HTML), its history with the changed
 // lines and restore, and a plain editor with an explicit Save. Who may change a page is the
-// server's answer: a refused save says so.
+// server's answer: a refused save says so. Tabs lead to the registers (with their checks and
+// the values) and the decision log, where a line can be added.
 // Plain ES module, no build step. Every text goes through ctx.t, every interpolation through esc().
 import { esc } from "/static/ds/js/nav.js";
 import { formatDateTime, formatDay } from "/static/ds/js/i18n.js";
@@ -12,6 +13,21 @@ const PATH = /^[a-z0-9][a-z0-9-]*(?:\/[a-z0-9][a-z0-9-]*){0,5}$/;
 
 function params() {
   return new URLSearchParams(location.hash.split("?")[1] || "");
+}
+
+const KINDS = ["note", "change", "incident", "decision"];
+const KEY = /^[a-z][a-z0-9-]{0,39}$/;
+
+// "2026-03-04" → "04-03-2026", without a detour through a time zone.
+function formatDate(day) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(day || ""));
+  return m ? `${m[3]}-${m[2]}-${m[1]}` : String(day || "");
+}
+
+function tabs(ctx, current) {
+  const t = ctx.t;
+  const tab = (view, key) => `<a href="#/docs${view ? `?view=${view}` : ""}"${current === view ? ' aria-current="page"' : ""}>${esc(t(key))}</a>`;
+  return `<nav class="ds-tabs" aria-label="${esc(t("domain.docs"))}">${tab("", "docs.pages")}${tab("registers", "docs.registers")}${tab("log", "docs.log")}</nav>`;
 }
 
 const pageHref = (path, view) => `#/docs?page=${esc(path)}${view ? `&view=${esc(view)}` : ""}`;
@@ -27,10 +43,16 @@ function errorKey(error) {
 
 // A short status line under a form; a refused text names its reason by code, from the
 // catalogues.
-const REASONS = ["path", "not_text", "too_long", "empty", "private", "no_words", "unchanged", "owner"];
+const REASONS = [
+  "path", "not_text", "too_long", "empty", "private", "no_words", "unchanged", "owner",
+  "register_name", "entry_key", "fields", "field", "required", "title", "principal", "kind", "date",
+];
 function say(ctx, box, error) {
-  const code = error?.status === 400 ? error?.detail?.code : null;
-  box.textContent = REASONS.includes(code) ? ctx.t(`docs.invalid.${code}`) : ctx.t(errorKey(error));
+  const detail = error?.status === 400 ? error?.detail : null;
+  const code = detail?.code;
+  box.textContent = REASONS.includes(code)
+    ? ctx.t(`docs.invalid.${code}`, { field: String(detail.field || "") })
+    : ctx.t(errorKey(error));
 }
 
 function editorHtml(ctx, { path = "", body = "", base = 0, isNew = false }) {
@@ -109,7 +131,7 @@ async function showList(ctx, query) {
     ? `<section aria-labelledby="wiki-hits"><h2 id="wiki-hits">${esc(t("docs.search.results", { query }))}</h2>
       ${found.hits.length ? `<ul class="mvd-routes">${found.hits.map(hit).join("")}</ul>` : `<p class="ds-muted">${esc(t("docs.search.none"))}</p>`}</section>`
     : "";
-  ctx.main.innerHTML = `<h1>${esc(t("domain.docs"))}</h1><p>${esc(t("docs.intro"))}</p>
+  ctx.main.innerHTML = `<h1>${esc(t("domain.docs"))}</h1>${tabs(ctx, "")}<p>${esc(t("docs.intro"))}</p>
     <form class="ds-search mvd-vault-search" role="search" data-wiki-search>
       <label class="ds-field"><span class="ds-label">${esc(t("docs.search.label"))}</span>
       <input class="ds-input" type="search" name="q" maxlength="200" value="${esc(query)}"></label>
@@ -206,8 +228,164 @@ async function showHistory(ctx, path) {
   }
 }
 
+function cell(value) {
+  return esc(Array.isArray(value) ? value.join(", ") : value == null ? "" : String(value));
+}
+
+async function showRegisters(ctx) {
+  const t = ctx.t;
+  const [{ registers }, { checks }, { values }] = await Promise.all([
+    ctx.json(`${API}/registers`),
+    ctx.json(`${API}/registers/checks`),
+    ctx.json(`${API}/values`).catch((error) => {
+      if (error.signin) throw error;
+      return { values: null };
+    }),
+  ]);
+  const row = (r) => `<li class="ds-card mvd-route"><span class="mvd-route__body">
+    <a href="#/docs?view=register&amp;name=${esc(r.name)}"><strong>${esc(r.title)}</strong></a> <code>${esc(r.name)}</code>
+    <span class="ds-muted">${esc(t("docs.registers.count", { count: r.entries }))}</span>
+    ${r.about ? `<span>${esc(r.about)}</span>` : ""}</span></li>`;
+  // Checks and hidden values are worded from the catalogues; ISO days show as dd-mm-yyyy.
+  const day = (iso) => String(iso || "").split("-").reverse().join("-");
+  const check = (c) => {
+    const args = { ...(c.args || {}) };
+    if (args.day) args.day = day(args.day);
+    return `<li><code>${esc(c.register)}/${esc(c.key)}</code> ${esc(t(`docs.check.${c.code}`, args))}</li>`;
+  };
+  const hidden = (v) => (v.looks_like_codes || []).map((code) => t(`docs.looks.${code}`)).join(", ");
+  const value = (v) => `<tr><td><code>${esc(v.key)}</code></td>
+    <td>${v.hidden ? `<span class="ds-muted">${esc(t("docs.values.hidden", { what: hidden(v) }))}</span>` : esc(v.value)}</td>
+    <td>${esc(t("docs.updated", { date: formatDateTime(v.updated_at), name: v.author_name }))}</td></tr>`;
+  const valuesHtml = values === null ? "" : `<section aria-labelledby="wiki-values"><h2 id="wiki-values">${esc(t("docs.values"))}</h2>
+    <p class="ds-muted">${esc(t("docs.values.about"))}</p>
+    ${values.length ? `<div class="ds-table-wrap"><table class="ds-table"><thead><tr>
+      <th scope="col">${esc(t("docs.values.key"))}</th><th scope="col">${esc(t("docs.values.value"))}</th><th scope="col">${esc(t("docs.values.updated"))}</th>
+      </tr></thead><tbody>${values.map(value).join("")}</tbody></table></div>` : `<p class="ds-muted">${esc(t("docs.values.none"))}</p>`}</section>`;
+  ctx.main.innerHTML = `<h1>${esc(t("domain.docs"))}</h1>${tabs(ctx, "registers")}
+    <p>${esc(t("docs.registers.intro"))}</p>
+    <section aria-labelledby="wiki-checks"><h2 id="wiki-checks">${esc(t("docs.checks"))}</h2>
+    ${checks.length ? `<div class="ds-callout ds-callout--warning"><ul>${checks.map(check).join("")}</ul></div>` : `<p class="ds-muted">${esc(t("docs.checks.none"))}</p>`}</section>
+    <section aria-labelledby="wiki-registers"><h2 id="wiki-registers">${esc(t("docs.registers"))}</h2>
+    ${registers.length ? `<ul class="mvd-routes">${registers.map(row).join("")}</ul>` : `<p class="ds-muted">${esc(t("docs.registers.none"))}</p>`}</section>
+    ${valuesHtml}`;
+}
+
+async function showRegister(ctx, name, retired) {
+  const t = ctx.t;
+  const reg = await ctx.json(`${API}/registers/${encodeURIComponent(name)}${retired ? "?retired=true" : ""}`);
+  const head = reg.fields.map((f) => `<th scope="col">${esc(f.name)}${f.required ? ` <span class="ds-muted">${esc(t("docs.register.required"))}</span>` : ""}</th>`).join("");
+  const row = (e) => `<tr><th scope="row"><code>${esc(e.key)}</code>${e.retired ? ` <span class="ds-badge ds-badge--neutral">${esc(t("docs.register.retired"))}</span>` : ""}</th>
+    ${reg.fields.map((f) => `<td>${f.type === "date" ? esc(formatDate(e.data[f.name])) : cell(e.data[f.name])}</td>`).join("")}
+    <td>${esc(t("docs.version", { version: e.version }))}<br><span class="ds-muted">${esc(t("docs.updated", { date: formatDateTime(e.updated_at), name: e.author_name }))}</span></td></tr>`;
+  const toggle = retired
+    ? `<a href="#/docs?view=register&amp;name=${esc(name)}">${esc(t("docs.register.hide_retired"))}</a>`
+    : `<a href="#/docs?view=register&amp;name=${esc(name)}&amp;retired=1">${esc(t("docs.register.show_retired"))}</a>`;
+  ctx.main.innerHTML = `<p><a href="#/docs?view=registers">${esc(t("docs.registers.back"))}</a></p>
+    <h1>${esc(reg.title)}</h1><p class="ds-muted"><code>${esc(reg.name)}</code></p>
+    ${reg.about ? `<p>${esc(reg.about)}</p>` : ""}
+    <p>${toggle}</p>
+    ${reg.entries.length ? `<div class="ds-table-wrap"><table class="ds-table"><thead><tr><th scope="col">${esc(t("docs.register.key"))}</th>${head}<th scope="col">${esc(t("docs.values.updated"))}</th></tr></thead>
+      <tbody>${reg.entries.map(row).join("")}</tbody></table></div>` : `<p class="ds-muted">${esc(t("docs.register.empty"))}</p>`}
+    <p class="ds-hint">${esc(t("docs.register.how"))}</p>`;
+}
+
+async function showLog(ctx, kind, before) {
+  const t = ctx.t;
+  const q = new URLSearchParams({ limit: "50" });
+  if (kind) q.set("kind", kind);
+  if (before) q.set("before", String(before));
+  const { lines } = await ctx.json(`${API}/log?${q}`);
+  const line = (l) => `<li class="ds-card mvd-route"><span class="mvd-route__body">
+    <strong>${esc(formatDate(l.date))} · ${esc(t(`docs.log.kind.${l.kind}`))}</strong>
+    <span>${esc(l.text)}</span>
+    ${l.page ? `<a href="${pageHref(l.page)}"><code>${esc(l.page)}</code></a>` : ""}
+    ${l.source ? `<span class="ds-muted">${esc(t("docs.history.source", { text: l.source }))}</span>` : ""}
+    <span class="ds-muted">${esc(t("docs.updated", { date: formatDateTime(l.created_at), name: l.author_name }))}</span></span></li>`;
+  const option = (k, chosen) => `<option value="${esc(k)}"${k === chosen ? " selected" : ""}>${esc(k ? t(`docs.log.kind.${k}`) : t("docs.log.all"))}</option>`;
+  const older = lines.length === 50
+    ? `<p><a href="#/docs?view=log${kind ? `&amp;kind=${esc(kind)}` : ""}&amp;before=${esc(String(lines[lines.length - 1].seq))}">${esc(t("docs.log.older"))}</a></p>`
+    : "";
+  ctx.main.innerHTML = `<h1>${esc(t("domain.docs"))}</h1>${tabs(ctx, "log")}
+    <p>${esc(t("docs.log.intro"))}</p>
+    <form class="ds-search mvd-vault-search" data-log-filter>
+      <label class="ds-field"><span class="ds-label">${esc(t("docs.log.kind"))}</span>
+      <select class="ds-select" name="kind">${["", ...KINDS].map((k) => option(k, kind)).join("")}</select></label>
+      <button class="ds-btn" type="submit">${esc(t("docs.log.filter"))}</button></form>
+    ${lines.length ? `<ul class="mvd-routes">${lines.map(line).join("")}</ul>` : `<p class="ds-muted">${esc(t("docs.log.none"))}</p>`}
+    ${older}
+    <details><summary>${esc(t("docs.log.new"))}</summary>
+    <form class="mvd-route-form" data-log-add>
+      <label class="ds-field"><span class="ds-label">${esc(t("docs.log.kind"))}</span>
+        <select class="ds-select" name="kind">${KINDS.map((k) => option(k, "note")).join("")}</select>
+        <span class="ds-hint">${esc(t("docs.log.kind_hint"))}</span></label>
+      <label class="ds-field"><span class="ds-label">${esc(t("docs.log.text"))}</span>
+        <textarea class="ds-textarea" name="text" rows="4" required maxlength="4000"></textarea>
+        <span class="ds-hint">${esc(t("docs.edit.body_hint"))}</span></label>
+      <label class="ds-field"><span class="ds-label">${esc(t("docs.log.date"))}</span>
+        <input class="ds-input" type="date" name="date"><span class="ds-hint">${esc(t("docs.log.date_hint"))}</span></label>
+      <label class="ds-field"><span class="ds-label">${esc(t("docs.log.page"))}</span>
+        <input class="ds-input" name="page" maxlength="200" autocapitalize="off" spellcheck="false"></label>
+      <label class="ds-field"><span class="ds-label">${esc(t("docs.edit.source"))}</span>
+        <input class="ds-input" name="source" maxlength="500"><span class="ds-hint">${esc(t("docs.log.source_hint"))}</span></label>
+      <span class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("docs.log.add"))}</button></span>
+      <p role="status"></p></form></details>`;
+  ctx.main.querySelector("form[data-log-filter]").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const k = String(new FormData(event.target).get("kind") || "");
+    location.hash = KINDS.includes(k) ? `#/docs?view=log&kind=${k}` : "#/docs?view=log";
+  });
+  const form = ctx.main.querySelector("form[data-log-add]");
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (form.dataset.busy) return;
+    const data = new FormData(form);
+    const page = String(data.get("page") || "").trim();
+    const box = form.querySelector("[role=status]");
+    if (page && !PATH.test(page)) {
+      box.textContent = ctx.t("docs.edit.path_hint");
+      return;
+    }
+    form.dataset.busy = "1";
+    try {
+      await ctx.json(`${API}/log`, {
+        method: "POST",
+        body: JSON.stringify({
+          kind: String(data.get("kind") || "note"),
+          text: String(data.get("text") || "").trim(),
+          date: String(data.get("date") || "") || null,
+          page: page || null,
+          source: String(data.get("source") || "").trim(),
+        }),
+      });
+      await showLog(ctx, kind, 0);
+      ctx.main.querySelector("form[data-log-add] [role=status]").textContent = t("docs.log.added");
+    } catch (error) {
+      if (error.signin) return ctx.signin?.();
+      if (error?.status === 403) box.textContent = t("docs.log.forbidden");
+      else say(ctx, box, error);
+    } finally {
+      delete form.dataset.busy;
+    }
+  });
+}
+
 export async function showWiki(ctx) {
   const query = params();
+  const view = query.get("view") || "";
+  if (view === "registers") return showRegisters(ctx);
+  if (view === "register" && KEY.test(query.get("name") || "")) {
+    try {
+      return await showRegister(ctx, query.get("name"), query.get("retired") === "1");
+    } catch (error) {
+      if (error.signin || error.status !== 404) throw error;
+      return showRegisters(ctx);
+    }
+  }
+  if (view === "log") {
+    const kind = KINDS.includes(query.get("kind")) ? query.get("kind") : "";
+    return showLog(ctx, kind, Number(query.get("before")) || 0);
+  }
   const path = query.get("page") || "";
   if (path && PATH.test(path)) {
     try {
