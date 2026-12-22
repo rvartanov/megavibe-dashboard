@@ -2,6 +2,8 @@
 
 ## Unreleased / Niet uitgebracht
 
+- `mvd-agent` can judge the health of disks (SMART: failing, bad sectors, wear) without being root: a separate program `mvd-agent-facts`, started as root by a timer, without input or network, writes the few values the agent may read (#159, second part). Example units are in `examples/systemd/`.
+- `mvd-agent` kan de gezondheid van schijven beoordelen (SMART: gaat stuk, slechte sectoren, slijtage) zonder root te zijn: een apart programma `mvd-agent-facts`, door een timer als root gestart, zonder invoer of netwerk, schrijft de paar waarden die de agent mag lezen (#159, tweede deel). Voorbeeldunits staan in `examples/systemd/`.
 - `mvd-agent` can measure the health of its machine, read only: timers that did not run on time, load, temperature, and the age of the last good backup and restore test from marker files (#159, first part). A machine without a sensor gives "not available", not a problem. The registry types follow with the agent's own checks (#54).
 - `mvd-agent` kan de gezondheid van zijn machine meten, alleen lezen: timers die niet op tijd liepen, belasting, temperatuur, en de ouderdom van de laatste geslaagde back-up en hersteltest uit markerbestanden (#159, eerste deel). Een machine zonder sensor geeft "niet beschikbaar", geen probleem. De registertypen volgen met de eigen checks van de agent (#54).
 - Tasks over MCP (ADR 0015 step 3): tools `board_list`, `task_list` (yours by default, with your roles and groups), `task_get`, `task_create`, `task_update` (refused on an old `version`), `task_move`, `task_close`, `task_reopen`, `task_comment` and `task_undo`, with the same rights, modes and audit as the API. An agent gets them with the role template `task-editor` on `board:estate`.

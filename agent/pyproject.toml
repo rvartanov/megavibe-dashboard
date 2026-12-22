@@ -9,6 +9,7 @@ dependencies = []
 
 [project.scripts]
 mvd-agent = "mvd_agent.cli:main"
+mvd-agent-facts = "mvd_agent.facts:main"
 
 [build-system]
 requires = ["hatchling==1.33.0"]

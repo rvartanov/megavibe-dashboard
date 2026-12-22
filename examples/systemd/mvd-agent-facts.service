@@ -1,0 +1,34 @@
+# What only root can read on this machine, written to a file for mvd-agent (made-up paths).
+# It takes no input, has no network and changes nothing but its own file.
+# The program and everything above it must belong to root: root runs it.
+[Unit]
+Description=Facts for mvd-agent
+
+[Service]
+Type=oneshot
+ExecStart=/opt/mvd-agent/bin/mvd-agent-facts
+# Runs as root; the agent's group may read the result.
+Group=mvd-agent
+RuntimeDirectory=mvd-agent-facts
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=yes
+UMask=0027
+TimeoutStartSec=6min
+
+PrivateNetwork=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX
+MemoryDenyWriteExecute=yes
+# Asking a disk about its health needs these two.
+CapabilityBoundingSet=CAP_SYS_RAWIO CAP_SYS_ADMIN
+# Only disks. smartctl opens a SATA disk for writing to be able to ask it anything.
+DevicePolicy=closed
+DeviceAllow=block-sd rw
+DeviceAllow=block-blkext r
+DeviceAllow=char-nvme r

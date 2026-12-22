@@ -1,0 +1,9 @@
+[Unit]
+Description=Facts for mvd-agent, every quarter of an hour
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=15min
+
+[Install]
+WantedBy=timers.target

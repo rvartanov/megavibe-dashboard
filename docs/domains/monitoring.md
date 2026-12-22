@@ -94,6 +94,7 @@ the registry yet. Each is a fixed measurement with limits; there is never a free
 | `load` | `warn_per_cpu` (1.5), `fail_per_cpu` (4) | The 15-minute load average per processor reaches a limit; a short peak does not count. |
 | `temperature` | `sensors` (the processor), `warn_celsius` (80), `fail_celsius` (95) | The hottest of these sensors reaches a limit. `sensors` holds kernel driver names, for example `["nvme"]`. |
 | `backup` | `marker`, `max_age_hours` (26), `restore_marker`, `restore_max_age_days` (35) | `failed`: no good backup, or too old. `degraded`: the restore test is too old or was never done. |
+| `disk_health` | `disks` (none), `max_bad_sectors` (0), `warn_wear_percent` (90) | What the disks say themselves (SMART). `failed`: a disk says it is failing, or a disk named in `disks` is gone. `degraded`: more bad sectors than allowed, or nearly worn out. A sleeping disk is not woken. |
 
 - **Not there is not a problem.** A machine without such a sensor is `healthy`, with "not
   available" as its summary and the fact `available` false. Something that is there but cannot be
@@ -102,6 +103,20 @@ the registry yet. Each is a fixed measurement with limits; there is never a free
   one. The time of the file counts; the agent never reads its content. The registry holds only the
   name of a marker; the path that belongs to it is in the agent's configuration on the machine, so
   MVD cannot point the agent at another file.
+
+### What only root can read
+
+The agent is not root and cannot ask root for anything: there is no sudo rule. A timer starts
+`mvd-agent-facts` as root every quarter of an hour. That program takes no input from the agent or
+MVD, has no network, runs a fixed list of reading programs (now only `smartctl`) and writes one
+file, `/run/mvd-agent-facts/facts.json`, that the agent's group may read. It holds picked fields
+only: no serial numbers, no models, no raw output. A file older than an hour, or none, makes the
+checks that need it `unknown`.
+
+Units with a tight sandbox are in [`examples/systemd/`](../../examples/systemd). Because root runs
+the program, its files and every folder above them must belong to root: install the agent in a
+folder like `/opt/mvd-agent`, never one the agent's own user can write. A machine without disks
+of its own (a virtual server) does not need it.
 
 ## Notices
 
