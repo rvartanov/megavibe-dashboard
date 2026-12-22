@@ -374,7 +374,8 @@ reports, the desired routes per machine and the agent's apply step are in.
 
 ### Running the agent
 
-`mvd-agent` is standard library only and runs as its own unprivileged system user. It changes
+`mvd-agent` is standard library only (reading network devices over SNMPv3 is an opt-in extra, see
+[monitoring](monitoring.md#network-devices-over-snmpv3)) and runs as its own unprivileged system user. It changes
 nothing on the machine yet; it reads and reports.
 
 ```bash

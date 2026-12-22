@@ -4,8 +4,15 @@ version = "0.0.1.dev0"
 description = "MegaVibe Dashboard agent: the small program on each machine (checks, tunnel, estate peers)"
 license = "MIT"
 requires-python = ">=3.11"
-# Standard library only, so it installs on any machine. Pin every dependency exactly.
+# Standard library only, so it installs on any machine; the extras below are opt-in. Pin every dependency exactly.
 dependencies = []
+
+[project.optional-dependencies]
+# Only for a machine that reads network devices over SNMPv3 (mvd_agent.checks.snmp).
+snmp = [
+    "cryptography==51.0.1",
+    "pysnmp==7.1.35; python_full_version >= '3.11.5'",
+]
 
 [project.scripts]
 mvd-agent = "mvd_agent.cli:main"
