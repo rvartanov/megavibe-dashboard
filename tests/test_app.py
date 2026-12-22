@@ -389,3 +389,14 @@ def test_a_domain_listens_once_per_core_and_hears_events(tmp_path: Path) -> None
         assert [e.data["n"] for e in heard] == [1]
     finally:
         core.store.close()
+
+
+def test_wide_blocks_can_be_scrolled_with_the_keyboard() -> None:
+    """A table or a diff that scrolls sideways takes focus and has a name (WCAG 2.1.1)."""
+    import re
+
+    pages = Path(__file__).parents[1] / "mvd" / "ui" / "static"
+    for page in pages.glob("*.js"):
+        text = page.read_text(encoding="utf-8")
+        for tag in re.findall(r'<[a-z]+ class="(?:ds-table-wrap|mvd-diff)"[^>]*>', text):
+            assert 'tabindex="0" role="group" aria-label' in tag, (page.name, tag)

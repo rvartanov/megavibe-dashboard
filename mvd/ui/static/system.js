@@ -119,7 +119,7 @@ function planCard(ctx, plan, can) {
     <p>${esc(ctx.t("system.preview.summary", { changed: plan.changed.length, removed: plan.removed.length }))}</p>
     ${planRoutes(ctx, [...plan.changed, ...plan.removed])}
     <ul class="mvd-plan__notes">${notes}</ul>
-    <details><summary>${esc(ctx.t("system.preview.details"))}</summary><pre class="mvd-diff">${esc(plan.diff)}</pre></details>
+    <details><summary>${esc(ctx.t("system.preview.details"))}</summary><pre class="mvd-diff" tabindex="0" role="group" aria-label="${esc(ctx.t("system.preview.details"))}">${esc(plan.diff)}</pre></details>
     ${publicBlock}
     <p class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="button" id="system-apply"${plan.public ? " disabled" : ""}>${esc(ctx.t("system.preview.apply"))}</button>
       <button class="ds-btn" type="button" id="system-discard">${esc(ctx.t("system.preview.discard"))}</button></p>

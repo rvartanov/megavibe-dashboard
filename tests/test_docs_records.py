@@ -44,6 +44,7 @@ COMPONENT_FIELDS = [
     {"name": "owner", "type": "participant"},
     {"name": "checked_at", "type": "date", "max_age_days": 30},
 ]
+PEOPLE_FIELD = {"name": "helpers", "type": "list", "of": "participant"}
 TODAY = date.fromisoformat("2026-06-15")
 # Built from parts so the repository holds no real-looking identifier.
 DOC_IP = ".".join(["203", "0", "113", "7"])
@@ -344,6 +345,22 @@ def test_registers_over_the_api_follow_the_grants(core: Core, client: TestClient
     assert client.get(f"{API}/registers/nothing", headers=_auth(reader)).status_code == 404
     nobody = _holder(core, "nobody")
     assert client.get(f"{API}/registers", headers=_auth(nobody)).status_code == 403
+
+
+def test_names_of_people_in_a_register_follow_the_right_to_see_people(
+    core: Core, client: TestClient
+) -> None:
+    keeper = _holder(core, "keeper-a", KEEPER, {"pattern": "core.principal.read"})
+    reader = _holder(core, "reader-a", READER)
+    _define(client, keeper, "components", [*COMPONENT_FIELDS, PEOPLE_FIELD])
+    data = {"purpose": "disk", "owner": "keeper-a", "helpers": ["reader-a", "keeper-a"]}
+    put = {"data": data, "base_version": 0}
+    url = f"{API}/registers/components"
+    assert client.put(f"{url}/entries/store", json=put, headers=_auth(keeper)).status_code == 200
+    got = client.get(url, headers=_auth(keeper)).json()
+    ids = got["entries"][0]["data"]
+    assert got["names"] == {ids["helpers"][0]: "reader-a", ids["owner"]: "keeper-a"}
+    assert client.get(url, headers=_auth(reader)).json()["names"] == {}
 
 
 def test_a_grant_on_one_register_covers_only_that_register(core: Core, client: TestClient) -> None:
