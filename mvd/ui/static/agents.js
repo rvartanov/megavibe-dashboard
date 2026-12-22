@@ -246,7 +246,7 @@ async function showAgent(ctx, id) {
     ctx.json(`${API}/oauth/connections?principal=${at}`),
     ctx.json(`${API}/principals/${at}/tokens`),
     loadWakes(ctx, may),
-    may(MANAGE) && may("core.role.read") ? ctx.json(`${API}/estate/roles`) : [],
+    may(MANAGE) && may("core.role.read") ? optional(ctx.json(`${API}/estate/roles`), []) : [],
     may("core.audit.read") ? recentPart(ctx, "agent", agent.name) : "",
   ]);
   const made = agent.created_by

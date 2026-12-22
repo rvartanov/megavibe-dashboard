@@ -137,7 +137,7 @@ export function credentialEntry(ctx, answer, name, role, by) {
 // One handler for every change on a page: do it, draw the page again, say what happened.
 export function changer(ctx, me, status, again) {
   let busy = false;
-  return async (call, doneKey) => {
+  return async (call, doneKey, focusOn = "") => {
     if (busy) return false;
     busy = true;
     const say = (text) => { const el = document.getElementById(status); if (el) el.textContent = text; };
@@ -158,8 +158,10 @@ export function changer(ctx, me, status, again) {
         return true;
       }
       say(ctx.t(doneKey));
-      const el = document.getElementById(status);
-      if (el && !document.activeElement?.closest("[data-once]")) {
+      // Back to the control that was used, when it is still there; otherwise to the result.
+      const el = focusOn ? document.querySelector(focusOn) : document.getElementById(status);
+      if (el && focusOn) el.focus();
+      else if (el && !document.activeElement?.closest("[data-once]")) {
         el.tabIndex = -1;
         el.focus();
       }
@@ -216,7 +218,9 @@ export async function loadRights(ctx, may) {
   return { templates, actions };
 }
 
-const areaText = (ctx, area) => ctx.t("access.right.area", { name: labelled(ctx, `domain.${area}`, area) });
+const areaText = (ctx, area) => area === "core"
+  ? ctx.t("access.right.area_core")
+  : ctx.t("access.right.area", { name: labelled(ctx, `domain.${area}`, area) });
 
 function rightText(ctx, grant, rights) {
   if (grant.role) {
@@ -243,7 +247,7 @@ function rightRow(ctx, grant, rights, can) {
       `<button class="ds-btn" type="button" data-grant="${esc(grant.id)}" data-mode="${m}" aria-pressed="${m === grant.mode}">${esc(t(`access.mode.${m}`))}</button>`).join("")}</span>`
     : `<span class="ds-muted">${esc(t(`access.mode.${grant.mode}`))}</span>`;
   const remove = can
-    ? confirmPart(ctx, { label: t("access.right.remove"), named: t("access.right.remove_named", { name: what }), text: t("access.right.remove_text"), attr: `data-remove-grant="${esc(grant.id)}"` })
+    ? confirmPart(ctx, { label: t("access.right.remove"), named: t("access.right.remove_named", { name: what }), text: t(grant.mode === "free" ? "access.right.remove_text" : "access.right.remove_stricter"), attr: `data-remove-grant="${esc(grant.id)}"` })
     : "";
   return `<li class="mvd-right"><span class="mvd-route__body"><strong>${esc(what)}</strong>${facts ? `<span class="ds-muted">${esc(facts)}</span>` : ""}</span>${mode}${remove}</li>`;
 }
@@ -251,10 +255,23 @@ function rightRow(ctx, grant, rights, can) {
 function rightForm(ctx, rights) {
   const { t } = ctx;
   const option = (value, text) => `<option value="${esc(value)}">${esc(text)}</option>`;
-  const areas = [...new Set(rights.actions.map((a) => a.name.split(".")[0]))];
+  // Every beginning that more than one action shares: monitoring, monitoring.check...
+  const count = new Map();
+  for (const a of rights.actions) {
+    const parts = a.name.split(".");
+    for (let n = 1; n < parts.length; n += 1) {
+      const start = parts.slice(0, n).join(".");
+      count.set(start, (count.get(start) || 0) + 1);
+    }
+  }
+  const areas = [...count].filter(([start, n]) => n > 1 || !start.includes(".")).map(([start]) => start).sort();
+  const actionText = (a) => {
+    const name = a.risk === "risky" ? t("access.right.risky", { name: t(a.label) }) : t(a.label);
+    return a.held ? name : t("access.right.not_held", { name });
+  };
   const groups = [
     [t("access.right.templates"), rights.templates.map((r) => option(`role:${r.name}`, t(r.label)))],
-    [t("access.right.actions"), rights.actions.map((a) => option(`pattern:${a.name}`, a.held ? t(a.label) : t("access.right.not_held", { name: t(a.label) })))],
+    [t("access.right.actions"), rights.actions.map((a) => option(`pattern:${a.name}`, actionText(a)))],
     [t("access.right.areas"), areas.map((a) => option(`pattern:${a}.*`, areaText(ctx, a)))],
   ].filter(([, options]) => options.length);
   return `<details class="mvd-mon-more"><summary>${esc(t("access.right.add"))}</summary><form class="mvd-route-form" data-add-grant>
@@ -279,7 +296,8 @@ export function bindRights(ctx, change, url) {
   const on = onEach(ctx.main);
   on("[data-mode]", "click", (el) => {
     if (el.getAttribute("aria-pressed") === "true") return;
-    change(() => send(ctx, `${API}/grants/${encodeURIComponent(el.dataset.grant)}/mode`, "PUT", { mode: el.dataset.mode }), "access.saved");
+    change(() => send(ctx, `${API}/grants/${encodeURIComponent(el.dataset.grant)}/mode`, "PUT", { mode: el.dataset.mode }), "access.saved",
+      `[data-grant="${CSS.escape(el.dataset.grant)}"][data-mode="${el.dataset.mode}"]`);
   });
   on("[data-remove-grant]", "click", (el) =>
     change(() => send(ctx, `${API}/grants/${encodeURIComponent(el.dataset.removeGrant)}`, "DELETE"), "access.right.removed"));

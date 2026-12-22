@@ -586,3 +586,27 @@ def test_the_list_says_how_each_person_can_sign_in(core: Core, client: TestClien
     found = {r["name"]: r["methods"] for r in rows}
     none = {"password": False, "totp": False, "email_confirmed": False}
     assert found == {"admin": {"passkeys": 1, **none}, "person-a": {"passkeys": 0, **none}}
+    assert {r["name"]: (r["has_sign_in"], r["added_by_you"]) for r in rows} == {
+        "admin": (True, False),
+        "person-a": (False, False),
+    }
+
+
+def test_a_revoked_passkey_still_counts_as_a_way_in(core: Core, client: TestClient) -> None:
+    admin = _admin(core)
+    person = core.identities.add("person-a", Kind.PERSON, created_by=admin.id)
+    core.identities.revoke_token(_passkey(core, person))
+    row = _detail(client, person, _bearer(core, admin))
+    assert row["methods"]["passkeys"] == 0
+    assert row["has_sign_in"] is True
+    rows = client.get("/api/core/principals", headers=_bearer(core, admin)).json()
+    assert next(r["added_by_you"] for r in rows if r["id"] == person.id) is True
+
+
+def test_the_pages_are_in_the_menu_and_served(core: Core, client: TestClient) -> None:
+    headers = _bearer(core, _admin(core))
+    menu = client.get("/api/core/nav", headers=headers).json()
+    paths = [item["path"] for domain in menu for item in domain["items"]]
+    assert paths.index("/agents") < paths.index("/people") < paths.index("/roles")
+    for name in ("access", "agents", "people", "roles"):
+        assert client.get(f"/static/{name}.js").status_code == 200

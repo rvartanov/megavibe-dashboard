@@ -13,7 +13,7 @@ const MANAGE = "core.role.manage";
 const PRESETS = ["", "concierge", "viewer"];
 
 const open = (role) => role.assignments.filter((a) => !a.ended_at && (!a.ends_at || Date.parse(a.ends_at) > Date.now()));
-const holderName = (a) => a.principal_name || a.group || a.principal;
+const holderName = (a) => a.principal_name || a.group_name || a.group || a.principal;
 
 function roleRow(ctx, role) {
   const { t } = ctx;
@@ -67,8 +67,8 @@ function filledPart(ctx, role, people, may, me) {
       : "";
     return `<li class="mvd-route"><span class="mvd-route__body">${linked}${until}</span>${end}</li>`;
   }).join("");
-  // Nobody gives themselves a role, so the reader is not in the list.
-  const free = people.filter((p) => p.kind === "person" && p.active && p.id !== me.id && !filled.some((a) => a.principal === p.id));
+  // Nobody gives a role to themselves or to a person they added, so those are not in the list.
+  const free = people.filter((p) => p.kind === "person" && p.active && p.id !== me.id && !p.added_by_you && !filled.some((a) => a.principal === p.id));
   const add = may(MANAGE) && role.active
     ? `${free.length ? `<details class="mvd-mon-more"><summary>${esc(t("roles.assign"))}</summary><form class="mvd-route-form" data-assign>
       <label class="ds-field"><span class="ds-label">${esc(t("roles.assign.person"))}</span>
@@ -94,6 +94,9 @@ async function showRole(ctx, id) {
     main.innerHTML = `${back}<h1>${esc(t("roles.title"))}</h1><p>${esc(t("roles.unknown"))}</p>`;
     return;
   }
+  // Nobody changes the rights of a role they fill.
+  const mine = open(role).some((a) => a.principal === me.id);
+  const can = may("core.grant.manage") && !mine;
   const state = t(role.active ? "roles.active" : "roles.paused");
   const toggle = !may(MANAGE)
     ? ""
@@ -103,7 +106,8 @@ async function showRole(ctx, id) {
   main.innerHTML = `${back}<h1>${esc(role.name)}</h1><p id="roles-status" role="status"></p>
     <p class="mvd-mon-head">${quietIcon(ctx, role.active ? "circle-check" : "clock", state, role.active ? "healthy" : "unknown")} ${esc(state)}</p>
     ${role.description ? `<p>${esc(role.description)}</p>` : ""}
-    ${rightsPart(ctx, { title: t("roles.grants"), grants: role.grants, rights: choice, can: may("core.grant.manage"), empty: t("roles.grants.empty") })}
+    ${rightsPart(ctx, { title: t("roles.grants"), grants: role.grants, rights: choice, can, empty: t("roles.grants.empty") })}
+    ${mine && may("core.grant.manage") ? `<p class="ds-muted">${esc(t("roles.own"))}</p>` : ""}
     ${filledPart(ctx, role, people, may, me)}
     ${toggle ? `<section class="mvd-mon-section">${toggle}</section>` : ""}`;
 

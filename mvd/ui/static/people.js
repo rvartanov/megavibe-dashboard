@@ -5,7 +5,7 @@ import { esc } from "/static/ds/js/nav.js";
 import { formatDay } from "/static/ds/js/i18n.js";
 import {
   ACCESS_ICONS, API, NAME_PATTERN, bindOnce, bindRights, changer, confirmPart, errorText, idFromHash, keepOnce, loadRights, onEach, onceBoxes,
-  quietIcon, recentPart, rights, rightsPart, rolesText, seenText, send,
+  optional, quietIcon, recentPart, rights, rightsPart, rolesText, seenText, send,
 } from "/static/access.js";
 
 const PAGE = "#/people";
@@ -23,8 +23,6 @@ function methodsText(ctx, methods) {
     methods.email_confirmed ? t("people.method.mail") : "",
   ].filter(Boolean).join(", ");
 }
-
-const hasWayIn = (m) => Boolean(m.passkeys || m.password || m.totp || m.email_confirmed);
 
 function personRow(ctx, person, me) {
   const { t } = ctx;
@@ -115,11 +113,12 @@ function signInPart(ctx, person, may, me) {
   const { t } = ctx;
   const ways = methodsText(ctx, person.methods);
   const own = person.id === me.id;
-  const link = !own && person.active && !hasWayIn(person.methods) && may(LINK)
+  const link = !own && person.active && !person.has_sign_in && may(LINK)
     ? `<p>${esc(t("people.link.text"))}</p><button class="ds-btn" type="button" data-link>${esc(t("people.link.make"))}</button>`
     : "";
+  const stuck = !ways && person.has_sign_in ? `<p>${esc(t("access.error.has_sign_in"))}</p>` : "";
   const change = own ? `<p><a href="#/passkeys">${esc(t("people.own_methods"))}</a></p>` : "";
-  return `<section class="mvd-mon-section"><h2>${esc(t("people.sign_in"))}</h2><p>${esc(ways || t("people.method.none"))}</p>${link}${change}</section>`;
+  return `<section class="mvd-mon-section"><h2>${esc(t("people.sign_in"))}</h2><p>${esc(ways || t("people.method.none"))}</p>${stuck}${link}${change}</section>`;
 }
 
 function tokensPart(ctx, tokens, may) {
@@ -157,7 +156,7 @@ async function showPerson(ctx, id) {
   const [grants, tokens, roles, choice, recent] = await Promise.all([
     ctx.json(`${API}/principals/${at}/grants`),
     ctx.json(`${API}/principals/${at}/tokens`),
-    may("core.role.manage") && may("core.role.read") ? ctx.json(`${API}/estate/roles`) : [],
+    may("core.role.manage") && may("core.role.read") ? optional(ctx.json(`${API}/estate/roles`), []) : [],
     loadRights(ctx, may),
     may("core.audit.read") ? recentPart(ctx, "person", person.name) : "",
   ]);
