@@ -262,3 +262,31 @@ def test_a_field_called_key_or_version_keeps_the_entry_s_own(core: Core, tmp_pat
         {"key": "entry-a", "version": 1, "data": {"key": "display", "version": "label"}}
     ]
     assert "| entry-a | display | label |" in (out / "registers/odd.md").read_text()
+
+
+def test_a_link_in_the_directory_never_leads_a_write_outside(core: Core, tmp_path: Path) -> None:
+    fill_wiki(core)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    out = tmp_path / "copy"
+    out.mkdir()
+    (out / "services").symlink_to(elsewhere, target_is_directory=True)
+    with pytest.raises(ExportProblem):
+        export(core, out)
+    assert list(elsewhere.iterdir()) == []
+    assert not (out / "start.md").exists()
+
+
+def test_a_left_temporary_name_is_neither_followed_nor_truncated(
+    core: Core, tmp_path: Path
+) -> None:
+    fill_wiki(core)
+    victim = tmp_path / "victim.txt"
+    victim.write_text("intact")
+    out = tmp_path / "copy"
+    out.mkdir()
+    (out / ".README.md.tmp").symlink_to(victim)
+    export(core, out)
+    assert victim.read_text() == "intact"
+    assert (out / ".README.md.tmp").is_symlink()
+    assert not (out / "README.md").is_symlink()

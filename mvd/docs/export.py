@@ -24,6 +24,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import tempfile
 from collections.abc import Callable
 from datetime import date
 from pathlib import Path, PurePosixPath
@@ -189,10 +190,17 @@ def _write(path: Path, text: str) -> bool:
     except FileNotFoundError:
         pass
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(f".{path.name}.tmp")
-    temporary.write_bytes(data)
-    os.chmod(temporary, 0o640)
-    os.replace(temporary, path)
+    # A fresh, exclusively created name next to the target: an existing file or link by
+    # that name is never followed or truncated.
+    handle, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(handle, "wb") as temporary:
+            temporary.write(data)
+        os.chmod(name, 0o640)
+        os.replace(name, path)
+    except BaseException:
+        Path(name).unlink(missing_ok=True)
+        raise
     return True
 
 
@@ -280,6 +288,20 @@ def export(
                 before = []
         except (FileNotFoundError, ValueError, AttributeError):
             before = []
+        # Every file lands inside the directory: no folder on the way may lead out of it,
+        # and no target may be a link. Checked for all before writing any.
+        root = out.resolve()
+        outside = [
+            name
+            for name in [*files, MANIFEST]
+            if (target := out.joinpath(*PurePosixPath(name).parts)).is_symlink()
+            or not target.parent.resolve().is_relative_to(root)
+        ]
+        if outside:
+            raise ExportProblem(
+                f"{len(outside)} files would be written through a link or outside the"
+                " directory; remove the link first"
+            )
         # A file MVD did not write is never replaced: check them all before writing any.
         ours = {str(name) for name in before}
         foreign = [
