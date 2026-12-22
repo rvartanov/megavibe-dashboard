@@ -21,12 +21,14 @@ SATA = {
     "smart_status": {"passed": True},
     "ata_smart_attributes": {
         "table": [
-            {"id": 5, "raw": {"value": 2}},
+            {"id": 5, "name": "Reallocated_Sector_Ct", "raw": {"value": 0x07D000000002}},
             {"id": 9, "raw": {"value": 40000}},
-            {"id": 197, "raw": {"value": 1}},
+            {"id": 197, "name": "Current_Pending_Sector", "raw": {"value": 1}},
+            {"id": 198, "name": "Offline_Uncorrectable", "raw": {"value": 1}},
         ]
     },
 }
+HOST_READS = {"id": 198, "name": "Host_Reads_GiB", "raw": {"value": 9}}
 NVME = {
     "smart_status": {"passed": True},
     "nvme_smart_health_information_log": {
@@ -35,6 +37,10 @@ NVME = {
         "media_errors": 0,
     },
 }
+
+
+def message(words: str) -> dict[str, Any]:
+    return {"smartctl": {"messages": [{"string": words, "severity": "information"}]}}
 
 
 def test_only_real_fixed_disks_count(tmp_path: Path) -> None:
@@ -50,6 +56,8 @@ def test_only_real_fixed_disks_count(tmp_path: Path) -> None:
         (tmp_path / name / "removable").write_text(removable + "\n")
         if device:
             (tmp_path / name / "device").mkdir()
+    (tmp_path / "nvme0c0n1" / "device").mkdir(parents=True)
+    (tmp_path / "nvme0c0n1" / "hidden").write_text("1\n")
     assert facts.disk_names(tmp_path) == ["nvme0n1", "sda"]
 
 
@@ -69,8 +77,13 @@ def test_only_real_fixed_disks_count(tmp_path: Path) -> None:
             },
         ),
         (8, {"smart_status": {"passed": False}}, {"state": "ok", "passed": False}),
-        (0, {}, {"state": "asleep"}),
-        (1, {}, {"state": "unsupported"}),
+        (16, SATA, {"state": "ok", "passed": False, "bad_sectors": 3}),
+        (4, {"smart_status": {"passed": True}}, {"state": "ok", "passed": True, "partial": True}),
+        (0, message("Device is in STANDBY mode, exit(0)"), {"state": "asleep"}),
+        (0, {"smart_support": {"available": True, "enabled": False}}, {"state": "disabled"}),
+        (0, {}, {"state": "error"}),
+        (1, message("/dev/vda: Unable to detect device type"), {"state": "unsupported"}),
+        (1, message("UNRECOGNIZED OPTION"), {"state": "error"}),
         (4, {"smart_support": {"available": False}}, {"state": "unsupported"}),
         (2, {}, {"state": "error"}),
         (0, [], {"state": "error"}),
@@ -83,7 +96,7 @@ def test_smartctl_output(code: int, data: Any, found: dict[str, Any]) -> None:
 def test_odd_values_are_left_out() -> None:
     odd = {
         "smart_status": {"passed": True},
-        "ata_smart_attributes": {"table": ["x", {"id": 5}, {"id": 5, "raw": {"value": "1"}}]},
+        "ata_smart_attributes": {"table": ["x", {"id": 5}, HOST_READS]},
         "nvme_smart_health_information_log": {"percentage_used": -1, "media_errors": True},
     }
     assert facts.disk(0, json.dumps(odd)) == {"state": "ok", "passed": True}
@@ -97,13 +110,46 @@ def test_collect_starts_only_the_fixed_program() -> None:
         asked.append(argv)
         return 0, json.dumps(SATA)
 
-    found = facts.collect(NOW.timestamp(), ["sda"], runner)
+    found = facts.collect(NOW.timestamp(), {}, ["sda"], runner)
     assert [a[0] for a in asked] == ["smartctl"]
     assert asked[0][-1] == "/dev/sda"
-    assert "--nocheck=standby,0" in asked[0]
     assert "MADE-UP" not in json.dumps(found)
     assert "Made up" not in json.dumps(found)
-    assert facts.collect(0, ["sda"], lambda argv: None)["disks"] is None
+    assert facts.collect(0, {}, ["sda"], lambda argv: None)["disks"] is None
+
+
+def test_a_sleeping_disk_keeps_its_last_verdict_for_a_week() -> None:
+    asked: list[list[str]] = []
+    answers = [SATA, message("Device is in STANDBY mode, exit(0)"), SATA]
+
+    def runner(argv: list[str]) -> tuple[int, str]:
+        asked.append(argv)
+        return 0, json.dumps(answers[len(asked) - 1])
+
+    first = facts.collect(1000, {}, ["sda"], runner)
+    second = facts.collect(2000, first, ["sda"], runner)
+    assert second["disks"] == first["disks"]
+    assert second["disks"]["sda"]["checked_at"] == 1000
+    third = facts.collect(1000 + facts.ASLEEP_MAX, second, ["sda"], runner)
+    assert third["disks"]["sda"]["checked_at"] == 1000 + facts.ASLEEP_MAX
+    assert ["--nocheck=standby,0" in argv for argv in asked] == [False, True, False]
+
+
+def test_a_program_that_hangs_is_left_behind(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(facts, "TIMEOUT", 0.1)
+    assert facts.run(["sleep", "5"]) == facts.FAILED
+    assert facts.run(["true"]) == (0, "")
+
+
+def test_root_does_not_run_what_others_can_change(tmp_path: Path) -> None:
+    tmp_path.chmod(0o777)
+    own = tmp_path / "facts.py"
+    own.touch()
+    assert facts.untrusted([own]) is not None
+    link = tmp_path / "python"
+    link.symlink_to("/usr/bin/env")
+    assert facts.untrusted([link]) is not None
+    assert facts.untrusted([Path("/usr/bin/env")]) is None
 
 
 def test_a_program_in_the_environment_is_not_started(
@@ -116,7 +162,9 @@ def test_a_program_in_the_environment_is_not_started(
     assert facts.run(["made-up-tool"]) is None
 
 
-def test_the_file_is_replaced_and_private(tmp_path: Path) -> None:
+def test_the_file_is_replaced_and_private(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(facts, "disk_names", list)
+    monkeypatch.setattr(facts, "untrusted", lambda paths: None)
     out = tmp_path / "facts.json"
     victim = tmp_path / "victim"
     victim.write_text("keep")
@@ -147,7 +195,10 @@ GOOD = {"state": "ok", "passed": True, "bad_sectors": 0, "wear_percent": 10}
     ("disk", "status"),
     [
         (GOOD, "healthy"),
-        ({"state": "asleep"}, "healthy"),
+        ({"state": "asleep"}, "unknown"),
+        ({"state": "disabled"}, "unknown"),
+        ({**GOOD, "bad_sectors": "3"}, "healthy"),
+        ({**GOOD, "passed": False, "critical_warning": 2}, "degraded"),
         ({**GOOD, "bad_sectors": 1}, "degraded"),
         ({**GOOD, "wear_percent": 90}, "degraded"),
         ({**GOOD, "passed": False}, "failed"),

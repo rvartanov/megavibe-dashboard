@@ -31,11 +31,15 @@ VERSION = 1
 DEFAULT_OUT = Path("/run/mvd-agent-facts/facts.json")
 MAX_DISKS = 16
 TIMEOUT = 20
+# A disk that sleeps is left alone for at most this long; then it is asked anyway.
+ASLEEP_MAX = 7 * 86400
 # Fixed, so nothing in the environment chooses which program root starts.
 PATH = "/usr/sbin:/usr/bin:/sbin:/bin"
 DISK = re.compile(r"[a-z][a-z0-9]{1,31}")
-# Reallocated, pending and uncorrectable sectors.
-BAD_SECTORS = (5, 197, 198)
+# Bits of the exit code of smartctl.
+NOT_ALL_READ, FAILING, BELOW_LIMIT = 4, 8, 16
+
+FAILED = (255, "")
 
 Run = Callable[[list[str]], "tuple[int, str] | None"]
 
@@ -46,20 +50,26 @@ def run(argv: list[str]) -> tuple[int, str] | None:
     if program is None:
         return None
     try:
-        done = subprocess.run(  # noqa: S603 - fixed argument lists, no shell
+        child = subprocess.Popen(  # noqa: S603 - fixed argument lists, no shell
             [program, *argv[1:]],
             stdin=subprocess.DEVNULL,
-            capture_output=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
             text=True,
             errors="replace",
-            timeout=TIMEOUT,
-            check=False,
             env={"PATH": PATH, "LC_ALL": "C"},
             cwd="/",
         )
-    except (OSError, subprocess.TimeoutExpired):
-        return 255, ""
-    return done.returncode, done.stdout
+    except OSError:
+        return FAILED
+    try:
+        output, _ = child.communicate(timeout=TIMEOUT)
+    except subprocess.TimeoutExpired:
+        # A dying disk can hold the program so that even kill waits: do not wait with it, the
+        # other disks still have to be read.
+        child.kill()
+        return FAILED
+    return child.returncode, output
 
 
 # -- disks --------------------------------------------------------------------------------
@@ -71,13 +81,19 @@ def disk_names(sys_block: Path = Path("/sys/block")) -> list[str]:
     for entry in sorted(sys_block.glob("*")):
         if not DISK.fullmatch(entry.name) or not (entry / "device").exists():
             continue
-        try:
-            removable = (entry / "removable").read_text(encoding="ascii").strip()
-        except (OSError, ValueError):
-            removable = "0"
-        if removable == "0" and not entry.name.startswith("sr"):
+        # ``hidden``: a path to an NVMe disk without a device of its own.
+        if not entry.name.startswith("sr") and not any(
+            _flag(entry / name) for name in ("removable", "hidden")
+        ):
             found.append(entry.name)
     return found[:MAX_DISKS]
+
+
+def _flag(path: Path) -> bool:
+    try:
+        return path.read_text(encoding="ascii").strip() == "1"
+    except (OSError, ValueError):
+        return False
 
 
 def _whole(value: Any) -> int | None:
@@ -91,9 +107,19 @@ def _part(data: Any, *keys: str) -> Any:
     return data
 
 
+def _says(data: dict[str, Any], words: str) -> bool:
+    messages = _part(data, "smartctl", "messages")
+    return isinstance(messages, list) and any(
+        words in str(_part(message, "string")) for message in messages
+    )
+
+
 def disk(code: int, output: str) -> dict[str, Any]:
-    """What counts from ``smartctl --json``. The exit code is a set of bits; bit 0 says that
-    smartctl does not know this kind of device."""
+    """What counts from ``smartctl --json`` and its exit code (a set of bits).
+
+    ``asleep`` and ``unsupported`` only when smartctl says so; anything else without a verdict
+    is ``error`` (or ``disabled``), so a disk nobody could judge never looks healthy.
+    """
     try:
         data = json.loads(output)
     except ValueError:
@@ -102,21 +128,22 @@ def disk(code: int, output: str) -> dict[str, Any]:
         return {"state": "error"}
     passed = _part(data, "smart_status", "passed")
     if not isinstance(passed, bool):
-        if code & 1 or _part(data, "smart_support", "available") is False:
+        if _says(data, "Device is in "):  # ``... STANDBY mode, exit(0)``
+            return {"state": "asleep"}
+        if _part(data, "smart_support", "available") is False or _says(
+            data, "Unable to detect device type"
+        ):
             return {"state": "unsupported"}
-        # ``--nocheck=standby,0`` ends with 0 and without a verdict for a disk that sleeps.
-        return {"state": "asleep" if code == 0 else "error"}
+        disabled = _part(data, "smart_support", "enabled") is False
+        return {"state": "disabled" if disabled else "error"}
     found: dict[str, Any] = {"state": "ok", "passed": passed}
-    table = _part(data, "ata_smart_attributes", "table")
-    if isinstance(table, list):
-        raw = [
-            _whole(_part(row, "raw", "value")) for row in table if _part(row, "id") in BAD_SECTORS
-        ]
-        known = [value for value in raw if value is not None]
-        if known:
-            found["bad_sectors"] = sum(known)
+    if code & (FAILING | BELOW_LIMIT):
+        found["passed"] = False
+    if code & NOT_ALL_READ:
+        found["partial"] = True
     log = _part(data, "nvme_smart_health_information_log")
     for name, value in (
+        ("bad_sectors", _bad_sectors(_part(data, "ata_smart_attributes", "table"))),
         ("critical_warning", _whole(_part(log, "critical_warning"))),
         ("wear_percent", _whole(_part(log, "percentage_used"))),
         ("bad_sectors", _whole(_part(log, "media_errors"))),
@@ -126,35 +153,93 @@ def disk(code: int, output: str) -> dict[str, Any]:
     return found
 
 
-def disks(names: Sequence[str], runner: Run = run) -> dict[str, Any] | None:
-    found = {}
+def _bad_sectors(table: Any) -> int | None:
+    """Replaced sectors plus those waiting or unreadable.
+
+    The same number means something else on some disks, so the name must fit too. Pending and
+    uncorrectable are often the same sectors: the larger counts, not both.
+    """
+    replaced: list[int] = []
+    unreadable: list[int] = []
+    for row in table if isinstance(table, list) else ():
+        value = _whole(_part(row, "raw", "value"))
+        number, name = _part(row, "id"), str(_part(row, "name"))
+        if value is None:
+            continue
+        if number == 5 and name.startswith("Realloc"):
+            replaced.append(value & 0xFFFF)  # the higher bytes hold something else
+        elif (number == 197 and "Pending" in name) or (number == 198 and "Uncorrect" in name):
+            unreadable.append(value)
+    if not replaced and not unreadable:
+        return None
+    return max(replaced, default=0) + max(unreadable, default=0)
+
+
+def disks(
+    names: Sequence[str], now: float, before: dict[str, Any], runner: Run = run
+) -> dict[str, Any] | None:
+    """Every disk with its last verdict and when that was (``checked_at``)."""
+    found: dict[str, Any] = {}
     for name in names:
-        answer = runner(
-            [
-                "smartctl",
-                "--json=c",
-                "--nocheck=standby,0",  # never wake a sleeping disk
-                "--info",
-                "--health",
-                "--attributes",
-                f"/dev/{name}",
-            ]
-        )
+        last = before.get(name)
+        checked = _whole(_part(last, "checked_at"))
+        may_sleep = checked is not None and 0 <= now - checked < ASLEEP_MAX
+        argv = ["smartctl", "--json=c", "--info", "--health", "--attributes", f"/dev/{name}"]
+        if may_sleep:
+            argv.insert(2, "--nocheck=standby,0")  # do not wake a sleeping disk
+        answer = runner(argv)
         if answer is None:
             return None
-        found[name] = disk(*answer)
+        facts = disk(*answer)
+        if facts["state"] == "asleep" and isinstance(last, dict):
+            facts = last
+        elif facts["state"] == "ok":
+            facts["checked_at"] = int(now)
+        found[name] = facts
     return found
 
 
 # -- the file -----------------------------------------------------------------------------
 
 
-def collect(now: float, names: Sequence[str] | None = None, runner: Run = run) -> dict[str, Any]:
+def collect(
+    now: float,
+    before: dict[str, Any],
+    names: Sequence[str] | None = None,
+    runner: Run = run,
+) -> dict[str, Any]:
+    """The facts now. ``before`` is the previous file, for the disks that sleep."""
+    known = before.get("disks")
     return {
         "version": VERSION,
         "taken_at": int(now),
-        "disks": disks(disk_names() if names is None else names, runner),
+        "disks": disks(
+            disk_names() if names is None else names,
+            now,
+            known if isinstance(known, dict) else {},
+            runner,
+        ),
     }
+
+
+def earlier(path: Path) -> dict[str, Any]:
+    try:
+        data = json.loads(path.read_text(encoding="ascii"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) and data.get("version") == VERSION else {}
+
+
+def untrusted(paths: Sequence[Path]) -> Path | None:
+    """The first of these files, or folders above them, that someone other than root can
+    change; None when there is none."""
+    for start in paths:
+        for path in (start.absolute(), start.resolve()):
+            for part in (path, *path.parents):
+                info = part.stat()
+                if info.st_uid != 0 or info.st_mode & 0o022:
+                    return part
+    return None
 
 
 def write(path: Path, facts: dict[str, Any]) -> None:
@@ -177,7 +262,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT, help=text("facts.out.help"))
     args = parser.parse_args(argv)
     try:
-        write(args.out, collect(time.time()))
+        if os.geteuid() == 0:
+            wrong = untrusted([Path(__file__), Path(sys.executable)])
+            if wrong is not None:
+                print(text("facts.untrusted", path=wrong), file=sys.stderr)
+                return 1
+        write(args.out, collect(time.time(), earlier(args.out)))
     except OSError as exc:
         print(text("facts.error", path=args.out, kind=type(exc).__name__), file=sys.stderr)
         return 1

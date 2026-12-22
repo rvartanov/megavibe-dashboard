@@ -2,8 +2,8 @@
 
 Only root can ask a disk, so this reads the file of ``mvd-agent-facts``. ``failed`` when a disk
 says it is failing or an expected disk is gone, ``degraded`` when it has bad sectors or is
-nearly worn out. A disk that sleeps is left asleep and counts as fine. When no disk can report its
-health (a virtual machine) that is "not available", not a problem.
+nearly worn out. A disk that sleeps is judged by its last answer, at most a week
+old. When no disk can report its health (a virtual machine) that is "not available", not a problem.
 """
 
 from __future__ import annotations
@@ -18,7 +18,15 @@ from mvd_agent.checks import facts_file
 from mvd_agent.checks.result import Fact, Previous, Result, not_available, only, positive
 from mvd_agent.facts import DEFAULT_OUT, DISK, MAX_DISKS
 
-STATES = ("ok", "asleep", "unsupported")
+STATES = ("ok", "unsupported")
+TOO_HOT = 2  # the bit of an NVMe disk's warning that is only about its temperature
+
+
+NUMBERS = ("bad_sectors", "wear_percent", "critical_warning")
+
+
+def _number(value: Any) -> int:
+    return value if isinstance(value, int) else 0
 
 
 def _expected(raw: Mapping[str, Any]) -> list[str]:
@@ -65,21 +73,29 @@ class DiskHealthCheck:
         facts.update({f"{name}.state": "missing" for name in failing})
         worn: list[str] = []
         unclear: list[str] = []
+        hot: list[str] = []
         for name, found in list(disks.items())[:MAX_DISKS]:
+            if not DISK.fullmatch(name):
+                continue
             state = found.get("state") if isinstance(found, dict) else None
-            facts[f"{name}.state"] = state if state in STATES else "error"
+            facts[f"{name}.state"] = state if state in (*STATES, "disabled") else "error"
             # A disk the registry names should answer; another one may be of a silent kind.
             if state not in STATES or (state == "unsupported" and name in expected):
                 unclear.append(name)
             if state != "ok":
                 continue
+            numbers = {key: _number(found.get(key)) for key in NUMBERS}
             for key in ("bad_sectors", "wear_percent"):
                 if key in found:
-                    metrics[f"{name}.{key}"] = found[key]
-            if found.get("passed") is not True or found.get("critical_warning", 0):
+                    metrics[f"{name}.{key}"] = numbers[key]
+            warning = numbers["critical_warning"]
+            # smartctl calls an NVMe disk with any warning failing; hot is not broken.
+            if (found.get("passed") is not True and warning != TOO_HOT) or warning & ~TOO_HOT:
                 failing.append(name)
-            elif found.get("bad_sectors", 0) > max_bad or found.get("wear_percent", 0) >= max_wear:
+            elif numbers["bad_sectors"] > max_bad or numbers["wear_percent"] >= max_wear:
                 worn.append(name)
+            elif warning:
+                hot.append(name)
         if failing:
             names = ", ".join(failing[:3])
             return Result(
@@ -93,8 +109,8 @@ class DiskHealthCheck:
             names = ", ".join(unclear[:3])
             return Result(
                 "unknown",
-                f"Disk does not answer: {names}",
-                f"Schijf geeft geen antwoord: {names}",
+                f"Health of the disk is not known: {names}",
+                f"Gezondheid van de schijf is niet bekend: {names}",
                 metrics,
                 facts,
             )
@@ -104,6 +120,15 @@ class DiskHealthCheck:
                 "degraded",
                 f"Disk is wearing out: {names}",
                 f"Schijf raakt versleten: {names}",
+                metrics,
+                facts,
+            )
+        if hot:
+            names = ", ".join(hot[:3])
+            return Result(
+                "degraded",
+                f"Disk is too hot: {names}",
+                f"Schijf is te warm: {names}",
                 metrics,
                 facts,
             )

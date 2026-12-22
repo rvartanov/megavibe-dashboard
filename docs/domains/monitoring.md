@@ -94,7 +94,7 @@ the registry yet. Each is a fixed measurement with limits; there is never a free
 | `load` | `warn_per_cpu` (1.5), `fail_per_cpu` (4) | The 15-minute load average per processor reaches a limit; a short peak does not count. |
 | `temperature` | `sensors` (the processor), `warn_celsius` (80), `fail_celsius` (95) | The hottest of these sensors reaches a limit. `sensors` holds kernel driver names, for example `["nvme"]`. |
 | `backup` | `marker`, `max_age_hours` (26), `restore_marker`, `restore_max_age_days` (35) | `failed`: no good backup, or too old. `degraded`: the restore test is too old or was never done. |
-| `disk_health` | `disks` (none), `max_bad_sectors` (0), `warn_wear_percent` (90) | What the disks say themselves (SMART). `failed`: a disk says it is failing, or a disk named in `disks` is gone. `degraded`: more bad sectors than allowed, or nearly worn out. A sleeping disk is not woken. |
+| `disk_health` | `disks` (none), `max_bad_sectors` (0), `warn_wear_percent` (90) | What the disks say themselves (SMART). `failed`: a disk says it is failing, or a disk named in `disks` is gone. `degraded`: more bad sectors than allowed, or nearly worn out. A sleeping disk keeps its last verdict; it is woken once a week to ask again. A disk with SMART switched off is `unknown`. |
 
 - **Not there is not a problem.** A machine without such a sensor is `healthy`, with "not
   available" as its summary and the fact `available` false. Something that is there but cannot be
@@ -115,7 +115,8 @@ checks that need it `unknown`.
 
 Units with a tight sandbox are in [`examples/systemd/`](../../examples/systemd). Because root runs
 the program, its files and every folder above them must belong to root: install the agent in a
-folder like `/opt/mvd-agent`, never one the agent's own user can write. A machine without disks
+folder like `/opt/mvd-agent`, never one the agent's own user can write. The program checks this
+itself and refuses to run as root otherwise. A machine without disks
 of its own (a virtual server) does not need it.
 
 ## Notices
