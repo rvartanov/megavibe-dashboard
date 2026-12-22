@@ -31,7 +31,7 @@ the estate, and the dashboard gives the overview of it.
    - Roles and grants with approvals: risky steps wait for a person, and everything is audited.
    - Watching machines and services, with alerts (monitoring).
    - The mvd-agent on each machine: it reports the machine's state, applies its Caddy routes
-     (ADR 0006) and carries Aria, the tunnel to the machine; more modules follow.
+     (ADR 0006) and carries the tunnel to the machine; more modules follow.
    - An overview for the maintainer of the services, the machines and DNS (read only; records
      change only when the Concierge is asked, ADR 0006 decision 6, never from a page).
    - A task list (kanban).

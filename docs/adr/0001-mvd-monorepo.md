@@ -58,7 +58,7 @@ maintainer wants one dashboard for the whole estate.
    only through security actions and grants; inside one process that is an application rule,
    not an operating-system boundary, and the tests check it.
 10. **mvd-agent.** The only part installed separately, because it runs on other machines: one
-    small program per machine (checks, the Aria tunnel, estate peers). It lives in the same
+    small program per machine (checks, the tunnel to the machine, estate peers). It lives in the same
     repository as a uv workspace member (`agent/`) and ships in the same release. It reaches MVD
     over HTTPS with its own token.
 11. **Existing code is reviewed and rewritten, not copied.** Each source repository is ported

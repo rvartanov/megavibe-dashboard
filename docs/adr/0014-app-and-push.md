@@ -1,14 +1,14 @@
 # ADR 0014: MVD as an app on the phone, with push messages
 
-- Status: proposed, 21-12-2026
+- Status: proposed, 21-12-2026; built (see [push.md](../push.md))
 - Builds on: [ADR 0003](0003-roles-and-entities.md), [ADR 0009](0009-concierge-watches.md),
   [ADR 0011](0011-one-product.md), [ADR 0013](0013-entrances-hub-and-wiki.md)
 - Nederlands: [0014-app-and-push.nl.md](0014-app-and-push.nl.md)
 
 ## Context
 
-The maintainer wants MVD on his phone as an app, and wants an AI (ONE or another) to reach
-him through MVD with an @mention. The ping must arrive on the phone even when a chat app is
+The maintainer wants MVD on a phone as an app, and wants an AI to reach
+them through MVD with an @mention. The ping must arrive on the phone even when a chat app is
 open on another computer, which today keeps its own notifications on that computer. Mail
 alone is not a ping.
 

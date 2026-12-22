@@ -31,7 +31,7 @@ half and the rest not at all.
 - **The first thing he sees is arithmetic.** Five tiles, one of them "Verminderd 0". And
   "Mislukt 6" + "Onbekend 2" = "Open storingen 8" reads as three different facts.
 - **Healthy takes as much room as broken.** He scrolls past "Foto's: In orde" to find trouble.
-- **The grouping follows the registry, not his head.** "Thuisnetwerk" and "Internet" as the
+- **The grouping follows the registry, not the reader's head.** "Thuisnetwerk" and "Internet" as the
   top level, then machines, and inside "Internet" suddenly groups by kind ("Domeinen",
   "Extern"). A domain is filed under a network; a machine is a heading and also a tile
   called "Alles op Server B (thuis)" that shows "4 controles" while the machine has 1.
@@ -216,7 +216,7 @@ duration; "Ouder tonen" loads more. Empty: "Geen storingen. De laatste was op 14
 The same three sections, every thing listed (nothing collapsed), each with its checks as
 plain rows ("Website bereikbaar · app.example.test · elke minuut · Dringend"). Buttons:
 "Iets toevoegen om te bewaken" at the top (EN "Add something to watch") and per thing
-"Controle toevoegen". Adding asks in his words, not in types:
+"Controle toevoegen". Adding asks in plain words, not in types:
 "Wat wil je bewaken?" → Een website of dienst (http) · Een certificaat (tls) · Een domeinnaam
 (domain) · Waar een naam naar wijst (dns) · Iets dat zichzelf meldt, zoals een back-up (push)
 → typed form with defaults → "Nu testen" → "Opslaan". Urgency is a choice of three with the
@@ -270,7 +270,7 @@ All texts in both catalogues; old keys `monitoring.kpi.*`, `monitoring.group.all
 5. `GET /incidents/{id}`: one incident with its course (first bad measurement, opened,
    notices, closed) so the problem view has an address that also works for closed ones.
 6. History: `first_measured_at`, so a young system shows "te kort" instead of 0,00%.
-7. Optional `label` on a check (plan 3.4 tables) for a name of his own; without it the page
+7. Optional `label` on a check (plan 3.4 tables) for an own name; without it the page
    uses type + target.
 8. Plain summaries in the runner for network errors instead of the raw exception text
    ("Geen antwoord van de server", "Deze naam bestaat niet", "Verbinding geweigerd").

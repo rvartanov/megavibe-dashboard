@@ -46,7 +46,7 @@ export function formatDate(locale, value, options) {
   return new Intl.DateTimeFormat(locale, options).format(date);
 }
 
-/* House date and time rule (Robert 31-10-2026 and 1-11-2026), the same in nl and en:
+/* House date and time rule (31-10-2026 and 1-11-2026), the same in nl and en:
    dates dd-mm-yyyy (day and month always two digits, rule 21), clock times HH:mm (24 h). Sport times always carry seconds: durations,
    laps, splits, pace, race times and recorded timestamps ({ seconds: true } gives HH:mm:ss).
    A planned start time is a plain clock time. `timeZone` is optional; the default is the device zone. */

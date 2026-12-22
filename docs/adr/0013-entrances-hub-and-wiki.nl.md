@@ -1,6 +1,6 @@
 # ADR 0013: Ingangen, en de hub en het estate-wiki in MVD
 
-- Status: voorgesteld, 21-12-2026
+- Status: voorgesteld, 21-12-2026; gebouwd: ingangen, gesprekken met de `/v0`-listener, de wiki met registers, en de import
 - Bouwt op: [ADR 0001](0001-mvd-monorepo.md) (migratiepoort), [ADR 0003](0003-roles-and-entities.md),
   [ADR 0004](0004-concierge.md), [ADR 0007](0007-agent-identity.md),
   [ADR 0008](0008-focus.md) (hub en estate-wiki horen bij de kern), [ADR 0010](0010-password-and-mail-recovery.md),
@@ -21,7 +21,7 @@ antwoordt kan een eigen voordeur nodig hebben.
 
 Nu is elke `--origin` gelijk: elke manier van inloggen, elke pagina, elke API. De hub draait op
 een eigen openbaar adres met eigen tokens, OAuth-clients, passkeys en `/v0`-API, die agents
-(MoMo, ONE, Codex) elke dag gebruiken.
+elke dag gebruiken.
 
 ## Besluit
 
