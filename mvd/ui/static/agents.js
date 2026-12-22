@@ -1,0 +1,310 @@
+// The Agents page (docs/design/product.md 2.8): which AI services are connected, as which role,
+// how, and whether they are alive. #/agents is the list, #/agents/<id> one agent and
+// #/agents/connect the steps to connect a service. Plain ES module, no build step.
+import { esc } from "/static/ds/js/nav.js";
+import { formatDay } from "/static/ds/js/i18n.js";
+import {
+  ACCESS_ICONS, API, NAME_PATTERN, bindOnce, changer, confirmPart, credentialEntry, errorText, idFromHash, keepOnce, onceBoxes, quietIcon,
+  recentPart, rights, rolesText, seenText, send,
+} from "/static/access.js";
+
+const PAGE = "#/agents";
+const MANAGE = "core.role.manage";
+const WAKE_KINDS = ["none", "webhook", "schedule"];
+const CONCIERGE = "concierge";
+
+const optional = (promise, fallback) =>
+  promise.catch((error) => {
+    if (error.signin) throw error;
+    return fallback;
+  });
+
+const loadWakes = async (ctx, may) => {
+  if (!may("core.wake.read")) return null;
+  // A grant scoped to one agent cannot list them all: leave waking out instead of failing.
+  const answer = await optional(ctx.json(`${API}/wake`), null);
+  return answer && new Map(answer.options.map((o) => [o.principal, o]));
+};
+
+function wakeText(ctx, option) {
+  if (!option) return ctx.t("agents.wake.state.none");
+  if (option.kind === "schedule") return ctx.t("agents.wake.state.schedule", { minutes: option.every_minutes });
+  return ctx.t("agents.wake.state.webhook");
+}
+
+function connectsText(ctx, agent) {
+  const ways = agent.connects || [];
+  return ways.length ? ways.map((w) => ctx.t(`agents.via.${w}`)).join(", ") : ctx.t("agents.via.none");
+}
+
+// -- the list --------------------------------------------------------------------------------
+
+function agentRow(ctx, agent, wakes) {
+  const wake = wakes?.get(agent.id);
+  const failing = Boolean(wake?.failures);
+  const [icon, word, tone] = !agent.active
+    ? ["clock", "agents.state.paused", "unknown"]
+    : failing
+      ? ["triangle-alert", "agents.state.wake_failing", "degraded"]
+      : (agent.connects || []).length
+        ? ["circle-check", "agents.state.connected", "healthy"]
+        : ["circle-help", "agents.state.no_connection", "unknown"];
+  const facts = [connectsText(ctx, agent), seenText(ctx, agent), wakes ? wakeText(ctx, wake) : ""].filter(Boolean);
+  return `<li><a class="mvd-mon-row" href="${PAGE}/${esc(agent.id)}">${quietIcon(ctx, icon, ctx.t(word), tone)}
+    <span class="mvd-mon-row__body"><strong>${esc(agent.name)}</strong>
+    ${agent.roles ? `<span>${esc(rolesText(ctx, agent))}</span>` : ""}
+    <span class="ds-muted">${esc(facts.join(" · "))}</span></span></a></li>`;
+}
+
+async function showList(ctx) {
+  const { t, main } = ctx;
+  const { me, may } = await rights(ctx);
+  const [people, wakes] = await Promise.all([ctx.json(`${API}/principals`), loadWakes(ctx, may)]);
+  const agents = people.filter((p) => p.kind === "agent");
+  const active = agents.filter((a) => a.active);
+  const paused = agents.filter((a) => !a.active);
+  const rows = (list) => `<ul class="mvd-mon-list">${list.map((a) => agentRow(ctx, a, wakes)).join("")}</ul>`;
+  const nobody = people.every((p) => p.roles) && !people.some((p) => p.active && p.roles.some((r) => r.name === CONCIERGE));
+  main.innerHTML = `<h1>${esc(t("agents.title"))}</h1><p>${esc(t("agents.intro"))}</p>
+    ${onceBoxes(ctx, me)}
+    ${may(MANAGE) ? `<p><a class="ds-btn ds-btn--primary" href="${PAGE}/connect">${esc(t("agents.connect"))}</a></p>` : ""}
+    ${agents.length ? "" : `<p>${esc(t("agents.empty"))}</p>`}
+    ${nobody ? `<p class="ds-muted">${esc(t("agents.no_concierge"))}</p>` : ""}
+    ${active.length ? rows(active) : ""}
+    ${paused.length ? `<details class="mvd-mon-more"><summary>${esc(t("agents.paused", { count: paused.length }))}</summary>${rows(paused)}</details>` : ""}`;
+  bindOnce(ctx, main);
+}
+
+// -- connecting a service --------------------------------------------------------------------
+
+async function showConnect(ctx) {
+  const { t, main } = ctx;
+  const { me, may } = await rights(ctx);
+  if (!may(MANAGE)) {
+    main.innerHTML = `<p><a href="${PAGE}">${esc(t("agents.back"))}</a></p><h1>${esc(t("agents.connect"))}</h1><p>${esc(t("access.error.forbidden"))}</p>`;
+    return;
+  }
+  const roles = (await ctx.json(`${API}/estate/roles`)).filter((r) => r.active);
+  const wanted = new URLSearchParams(location.hash.split("?")[1] || "").get("role");
+  const address = `${location.origin}/mcp`;
+  const noConcierge = !roles.some((r) => r.name === CONCIERGE) && may("core.grant.manage");
+  main.innerHTML = `<p><a href="${PAGE}">${esc(t("agents.back"))}</a></p><h1>${esc(t("agents.connect"))}</h1>
+    <p id="agents-status" role="status"></p>
+    ${noConcierge ? `<section class="ds-card"><h2>${esc(t("agents.concierge.title"))}</h2><p>${esc(t("agents.concierge.text"))}</p>
+      <button class="ds-btn" type="button" data-concierge>${esc(t("agents.concierge.make"))}</button></section>` : ""}
+    <section class="ds-card"><h2>${esc(t("agents.oauth.title"))}</h2>
+      <ol><li>${esc(t("agents.oauth.step_add"))}</li><li>${esc(t("agents.oauth.step_sign_in"))}</li><li>${esc(t("agents.oauth.step_choose"))}</li></ol>
+      <label class="ds-field"><span class="ds-label">${esc(t("agents.credential.address"))}</span><input class="ds-input" readonly value="${esc(address)}"></label>
+      <button class="ds-btn" type="button" data-copy>${esc(t("access.copy"))}</button></section>
+    <details class="mvd-mon-more"${wanted ? " open" : ""}><summary>${esc(t("agents.key.title"))}</summary>
+    ${roles.length ? `<form class="mvd-route-form" data-connect>
+      <label class="ds-field"><span class="ds-label">${esc(t("agents.key.name"))}</span>
+      <input class="ds-input" name="name" required maxlength="48" pattern="${NAME_PATTERN}" autocomplete="off" autocapitalize="none" spellcheck="false"><span class="ds-hint">${esc(t("agents.key.name_hint"))}</span></label>
+      <label class="ds-field"><span class="ds-label">${esc(t("agents.key.role"))}</span>
+      <select class="ds-select" name="role">${roles.map((r) => `<option value="${esc(r.id)}"${r.id === wanted ? " selected" : ""}>${esc(r.name)}</option>`).join("")}</select>
+      <span class="ds-hint">${esc(t("agents.key.role_hint"))}</span></label>
+      <fieldset class="ds-field"><legend class="ds-label">${esc(t("agents.key.via"))}</legend>
+      <label class="ds-check"><input type="radio" name="via" value="bearer" checked> ${esc(t("agents.key.via_bearer"))}</label>
+      <label class="ds-check"><input type="radio" name="via" value="url"> ${esc(t("agents.key.via_url"))}</label></fieldset>
+      <label class="ds-field"><span class="ds-label">${esc(t("agents.key.days"))}</span>
+      <input class="ds-input" name="days" type="number" min="1" max="365" value="90" required></label>
+      <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("agents.key.submit"))}</button></div></form>`
+    : `<p>${esc(t("agents.key.no_roles"))} <a href="#/roles">${esc(t("roles.title"))}</a></p>`}</details>`;
+  bindOnce(ctx, main);
+  const say = (text) => { document.getElementById("agents-status").textContent = text; };
+  const fail = (error) => (error.signin ? ctx.signin() : say(errorText(ctx, error)));
+  main.querySelector("[data-concierge]")?.addEventListener("click", async (event) => {
+    event.target.disabled = true;
+    try {
+      await send(ctx, `${API}/estate/roles`, "POST", { name: CONCIERGE, description: t("agents.concierge.description"), preset: "concierge" });
+      await showConnect(ctx);
+      say(t("agents.concierge.made"));
+    } catch (error) {
+      event.target.disabled = false;
+      fail(error);
+    }
+  });
+  main.querySelector("form[data-connect]")?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const button = event.target.querySelector("button[type=submit]");
+    const data = new FormData(event.target);
+    const name = data.get("name").trim();
+    button.disabled = true;
+    try {
+      const answer = await send(ctx, `${API}/estate/roles/${encodeURIComponent(data.get("role"))}/connections`, "POST", { name, via: data.get("via"), days: Number(data.get("days")) });
+      keepOnce(answer.assignment, credentialEntry(ctx, answer, name, me.id));
+      location.hash = `${PAGE}/${answer.principal}`;
+    } catch (error) {
+      button.disabled = false;
+      fail(error);
+    }
+  });
+}
+
+// -- one agent -------------------------------------------------------------------------------
+
+function rolesPart(ctx, agent, roles, may) {
+  const { t } = ctx;
+  if (!agent.roles) return "";
+  const rows = agent.roles.map((r) => {
+    const facts = [r.group ? t("access.role.through_group") : "", r.ends_at ? t("access.role.until", { date: formatDay(r.ends_at) }) : ""].filter(Boolean).join(" · ");
+    const end = may(MANAGE) && !r.group
+      ? confirmPart(ctx, { label: t("agents.role.end"), named: t("agents.role.end_named", { name: r.name }), text: t("agents.role.end_text", { name: r.name }), attr: `data-end-role="${esc(r.assignment)}"` })
+      : "";
+    return `<li class="mvd-route"><span class="mvd-route__body"><a href="#/roles"><strong>${esc(r.name)}</strong></a>${facts ? `<span class="ds-muted">${esc(facts)}</span>` : ""}</span>${end}</li>`;
+  }).join("");
+  const free = roles.filter((r) => r.active && !agent.roles.some((own) => own.id === r.id));
+  const add = may(MANAGE) && agent.active && free.length
+    ? `<details class="mvd-mon-more"><summary>${esc(t("agents.role.add"))}</summary><form class="mvd-route-form" data-add-role>
+      <label class="ds-field"><span class="ds-label">${esc(t("agents.key.role"))}</span>
+      <select class="ds-select" name="role">${free.map((r) => `<option value="${esc(r.id)}">${esc(r.name)}</option>`).join("")}</select>
+      <span class="ds-hint">${esc(t("agents.role.add_hint"))}</span></label>
+      <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("agents.role.give"))}</button></div></form></details>`
+    : "";
+  return `<section class="mvd-mon-section"><h2>${esc(t("agents.roles"))}</h2>
+    ${rows ? `<ul class="mvd-role__list">${rows}</ul>` : `<p class="ds-muted">${esc(t("access.no_role"))}</p>`}${add}</section>`;
+}
+
+function connectionsPart(ctx, agent, clients, tokens, may) {
+  const { t } = ctx;
+  const now = Date.now();
+  const roleOf = (assignment) => agent.roles?.find((r) => r.assignment === assignment)?.name;
+  const live = tokens.filter((k) => !k.revoked_at && (!k.expires_at || Date.parse(k.expires_at) > now));
+  const line = (title, facts, buttons) => `<li class="mvd-route"><span class="mvd-route__body"><strong>${esc(title)}</strong>
+    <span class="ds-muted">${esc(facts.filter(Boolean).join(" · "))}</span></span><span class="mvd-route__actions">${buttons}</span></li>`;
+  const made = (d) => t("agents.connection.made", { date: formatDay(d) });
+  const until = (d) => (d ? t("agents.connection.until", { date: formatDay(d) }) : "");
+  const clientRows = clients.map((c) => line(
+    t("agents.connection.oauth", { client: c.client || t("agents.connection.unknown_client") }),
+    [c.host, c.role ? t("agents.connection.as", { role: c.role }) : "", made(c.created_at), until(c.expires_at), c.used ? "" : t("agents.connection.never_used"), c.live ? "" : t("agents.connection.not_live")],
+    may("core.token.revoke")
+      ? confirmPart(ctx, { label: t("agents.connection.end"), named: t("agents.connection.end_named", { name: c.client }), text: t("agents.connection.end_text"), attr: `data-end-client="${esc(c.id)}"` })
+      : "",
+  ));
+  const keyRows = live.map((k) => {
+    const role = roleOf(k.assignment);
+    const renew = may(MANAGE) && role
+      ? `<details class="mvd-confirm-step"><summary>${esc(t("agents.connection.renew"))}</summary><form class="mvd-route-form" data-renew="${esc(k.assignment)}">
+        <label class="ds-field"><span class="ds-label">${esc(t("agents.key.days"))}</span><input class="ds-input" name="days" type="number" min="1" max="365" value="90" required></label>
+        <label class="ds-field"><span class="ds-label">${esc(t("agents.connection.grace"))}</span><select class="ds-select" name="grace"><option value="24">${esc(t("agents.connection.grace_day"))}</option><option value="0">${esc(t("agents.connection.grace_now"))}</option></select></label>
+        <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("agents.connection.renew"))}</button></div></form></details>`
+      : "";
+    const revoke = may("core.token.revoke")
+      ? confirmPart(ctx, { label: t("agents.connection.revoke"), named: t("agents.connection.revoke_named", { name: k.label }), text: t("agents.connection.revoke_text"), attr: `data-revoke="${esc(k.id)}"` })
+      : "";
+    return line(t(`agents.via.${k.via}`), [role ? t("agents.connection.as", { role }) : k.label, made(k.created_at), until(k.expires_at)], renew + revoke);
+  });
+  const rows = [...clientRows, ...keyRows];
+  return `<section class="mvd-mon-section"><h2>${esc(t("agents.connections"))}</h2>
+    ${rows.length ? `<ul class="mvd-role__list">${rows.join("")}</ul>` : `<p class="ds-muted">${esc(t("agents.connections.empty"))}</p>`}</section>`;
+}
+
+// How an agent is woken (ADR 0009 decision 5): a quiet line, and for whoever may set it a
+// small form. A webhook's secret is shown once, after saving.
+function wakePart(ctx, option, may) {
+  const { t } = ctx;
+  const failing = option?.failures
+    ? `<p>${quietIcon(ctx, "triangle-alert", t("agents.state.wake_failing"), "degraded")} ${esc(t("agents.wake.failing", { error: option.last_error || "" }))}</p>`
+    : "";
+  const current = option?.kind || "none";
+  const form = may("core.wake.manage")
+    ? `<details class="mvd-mon-more"><summary>${esc(t("agents.wake.change"))}</summary><form class="mvd-route-form" data-wake>
+      <label class="ds-field"><span class="ds-label">${esc(t("agents.wake.title"))}</span><select class="ds-select" name="kind">
+      ${WAKE_KINDS.map((k) => `<option value="${k}"${k === current ? " selected" : ""}>${esc(t(`agents.wake.${k}`))}</option>`).join("")}</select></label>
+      <label class="ds-field" data-for="webhook"><span class="ds-label">${esc(t("agents.wake.url"))}</span>
+      <input class="ds-input" name="url" type="url" maxlength="500" placeholder="https://" value="${esc(option?.url || "")}" autocomplete="off" spellcheck="false"><span class="ds-hint">${esc(t("agents.wake.url_hint"))}</span></label>
+      <label class="ds-field" data-for="schedule"><span class="ds-label">${esc(t("agents.wake.minutes"))}</span>
+      <input class="ds-input" name="minutes" type="number" min="5" max="1440" value="${esc(String(option?.every_minutes || 30))}"></label>
+      <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("access.save"))}</button></div></form></details>`
+    : "";
+  return `<section class="mvd-mon-section"><h2>${esc(t("agents.wake.title"))}</h2><p>${esc(wakeText(ctx, option))}</p>${failing}${form}</section>`;
+}
+
+async function showAgent(ctx, id) {
+  const { t, main } = ctx;
+  const { me, may } = await rights(ctx);
+  const back = `<p><a href="${PAGE}">${esc(t("agents.back"))}</a></p>`;
+  let agent;
+  try {
+    agent = await ctx.json(`${API}/principals/${encodeURIComponent(id)}`);
+  } catch (error) {
+    if (error.status !== 404) throw error;
+  }
+  if (agent?.kind !== "agent") {
+    main.innerHTML = `${back}<h1>${esc(t("agents.title"))}</h1><p>${esc(t("agents.unknown"))}</p>`;
+    return;
+  }
+  const at = encodeURIComponent(id);
+  const [clients, tokens, wakes, roles, recent] = await Promise.all([
+    ctx.json(`${API}/oauth/connections?principal=${at}`),
+    ctx.json(`${API}/principals/${at}/tokens`),
+    loadWakes(ctx, may),
+    may(MANAGE) && may("core.role.read") ? ctx.json(`${API}/estate/roles`) : [],
+    may("core.audit.read") ? recentPart(ctx, "agent", agent.name) : "",
+  ]);
+  const made = agent.created_by
+    ? t("access.made_by", { date: formatDay(agent.created_at), name: agent.created_by })
+    : t("access.made", { date: formatDay(agent.created_at) });
+  const pause = !may("core.principal.manage")
+    ? ""
+    : agent.active
+      ? confirmPart(ctx, { label: t("agents.pause"), text: t("agents.pause_text"), attr: 'data-active="0"' })
+      : `<button class="ds-btn" type="button" data-active="1">${esc(t("agents.resume"))}</button>`;
+  main.innerHTML = `${back}<h1>${esc(agent.name)}</h1><p id="agents-status" role="status"></p>${onceBoxes(ctx, me)}
+    <p class="mvd-mon-head">${quietIcon(ctx, agent.active ? "circle-check" : "clock", t(agent.active ? "agents.state.active" : "agents.state.paused"), agent.active ? "healthy" : "unknown")} ${esc(t(agent.active ? "agents.state.active" : "agents.state.paused"))}</p>
+    <p>${esc(seenText(ctx, agent))}<br><span class="ds-muted">${esc(made)}</span></p>
+    ${rolesPart(ctx, agent, roles, may)}${connectionsPart(ctx, agent, clients, tokens, may)}
+    ${wakes ? wakePart(ctx, wakes.get(id), may) : ""}${recent}
+    ${pause ? `<section class="mvd-mon-section">${pause}</section>` : ""}`;
+  bindOnce(ctx, main);
+
+  const change = changer(ctx, "agents-status", () => showAgent(ctx, id));
+  const on = (selector, event, handler) => {
+    for (const el of main.querySelectorAll(selector)) {
+      el.addEventListener(event, (e) => {
+        e.preventDefault();
+        handler(el, event === "submit" ? new FormData(el) : null);
+      });
+    }
+  };
+  on("[data-end-role]", "click", (el) =>
+    change(() => send(ctx, `${API}/estate/assignments/${encodeURIComponent(el.dataset.endRole)}`, "DELETE"), "agents.role.ended"));
+  on("form[data-add-role]", "submit", (el, data) =>
+    change(() => send(ctx, `${API}/estate/roles/${encodeURIComponent(data.get("role"))}/assignments`, "POST", { principal: id }), "agents.role.given"));
+  on("[data-end-client]", "click", (el) =>
+    change(() => send(ctx, `${API}/oauth/connections/${encodeURIComponent(el.dataset.endClient)}`, "DELETE"), "agents.connection.ended"));
+  on("[data-revoke]", "click", (el) =>
+    change(() => send(ctx, `${API}/tokens/${encodeURIComponent(el.dataset.revoke)}`, "DELETE"), "agents.connection.revoked"));
+  on("form[data-renew]", "submit", (el, data) =>
+    change(async () => {
+      const answer = await send(ctx, `${API}/estate/assignments/${encodeURIComponent(el.dataset.renew)}/token`, "POST", { days: Number(data.get("days")), grace_hours: Number(data.get("grace")) });
+      keepOnce(`renew:${el.dataset.renew}`, credentialEntry(ctx, answer, agent.name, me.id));
+    }, "agents.connection.renewed"));
+  on("[data-active]", "click", (el) =>
+    change(() => send(ctx, `${API}/principals/${at}/active`, "PUT", { active: el.dataset.active === "1" }), "access.saved"));
+  const wakeForm = main.querySelector("form[data-wake]");
+  if (wakeForm) {
+    const fit = () => {
+      for (const part of wakeForm.querySelectorAll("[data-for]")) part.hidden = part.dataset.for !== wakeForm.elements.kind.value;
+    };
+    wakeForm.elements.kind.addEventListener("change", fit);
+    fit();
+  }
+  on("form[data-wake]", "submit", (el, data) =>
+    change(async () => {
+      const url = `${API}/wake/${at}`;
+      const kind = data.get("kind");
+      if (kind === "none") return void (await send(ctx, url, "DELETE"));
+      const answer = await send(ctx, url, "PUT", kind === "webhook" ? { kind, url: data.get("url").trim() } : { kind, every_minutes: Number(data.get("minutes")) });
+      if (answer.secret) {
+        keepOnce(`wake:${id}`, { by: me.id, title: t("agents.wake.secret_for", { name: agent.name }), text: t("agents.wake.secret_once"), fields: [{ label: t("agents.wake.secret"), value: answer.secret }] });
+      }
+    }, "agents.wake.saved"));
+}
+
+export async function showAgents(ctx) {
+  await Promise.all(ACCESS_ICONS.map(ctx.loadIcon));
+  if (/^#\/agents\/connect(\?|$)/.test(location.hash)) return showConnect(ctx);
+  const id = idFromHash();
+  return id ? showAgent(ctx, id) : showList(ctx);
+}

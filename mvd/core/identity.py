@@ -628,6 +628,26 @@ class Identities:
         keys = ("id", "label", "created_at", "expires_at", "revoked_at")
         return dict(zip(keys, row, strict=True))
 
+    def token_via(self, token_id: str) -> str:
+        """How a token is presented: ``bearer`` or ``url``."""
+        with self._store.reading() as conn:
+            row = conn.execute("SELECT via FROM token WHERE id = ?", (token_id,)).fetchone()
+        return str(row[0]) if row else VIAS[0]
+
+    def token_kinds(self) -> dict[str, set[str]]:
+        """``{principal id: ways}``: how each principal's tokens that did not end are
+        presented (``bearer``, ``url``)."""
+        with self._store.reading() as conn:
+            rows = conn.execute(
+                "SELECT DISTINCT principal, via FROM token WHERE revoked_at IS NULL"
+                " AND (expires_at IS NULL OR expires_at > ?)",
+                (utc_now(),),
+            ).fetchall()
+        found: dict[str, set[str]] = {}
+        for principal, via in rows:
+            found.setdefault(str(principal), set()).add(str(via))
+        return found
+
     def token_owner(self, token_id: str) -> str | None:
         with self._store.reading() as conn:
             row = conn.execute("SELECT principal FROM token WHERE id = ?", (token_id,)).fetchone()

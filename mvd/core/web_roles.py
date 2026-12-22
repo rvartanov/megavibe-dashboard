@@ -13,14 +13,14 @@ credential is shown once.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Request, status
 from pydantic import BaseModel, Field
 
 from mvd.core.context import Core
-from mvd.core.identity import DEFAULT_TOKEN_DAYS, MAX_TOKEN_DAYS, Principal
+from mvd.core.identity import DEFAULT_TOKEN_DAYS, MAX_TOKEN_DAYS, IdentityError, Principal
 from mvd.core.mcp import URL_PATH
 from mvd.core.permissions import GrantError, Mode
 from mvd.core.roles import Role, RoleError
@@ -30,9 +30,24 @@ READ = "core.role.read"
 MANAGE = "core.role.manage"
 
 
+# What a preset gives a new role, as ``(template, mode)``. The Concierge as in
+# ``docs/domains/concierge.md``: it reads the estate freely and proposes every change.
+PRESETS: dict[str, tuple[tuple[str, Mode], ...]] = {
+    "concierge": (
+        ("concierge-keeper", Mode.FREE),
+        ("monitoring-watcher", Mode.FREE),
+        ("system-viewer", Mode.FREE),
+        ("monitoring-operator", Mode.APPROVE),
+        ("system-operator", Mode.APPROVE),
+    ),
+    "viewer": (("viewer", Mode.FREE),),
+}
+
+
 class NewRole(BaseModel):
     name: str = Field(min_length=1, max_length=64)
     description: str = Field(default="", max_length=500)
+    preset: Literal["concierge", "viewer"] | None = None
 
 
 class RoleActive(BaseModel):
@@ -55,6 +70,19 @@ class NewConnection(BaseModel):
     name: str = Field(min_length=1, max_length=64)
     via: Literal["bearer", "url"] = "bearer"
     days: int = Field(default=DEFAULT_TOKEN_DAYS, ge=1, le=MAX_TOKEN_DAYS)
+
+
+class Renewal(BaseModel):
+    days: int = Field(default=DEFAULT_TOKEN_DAYS, ge=1, le=MAX_TOKEN_DAYS)
+    # How long the old key keeps working, so the service can switch without a gap.
+    grace_hours: int = Field(default=24, ge=0, le=24 * 7)
+
+
+def _credential(token: str, via: str) -> dict[str, str]:
+    """A credential to show once: a token for the header, or a secret MCP address."""
+    if via == "url":
+        return {"via": via, "path": URL_PATH.replace("{secret}", token)}
+    return {"via": via, "token": token}
 
 
 def _name(core: Core, principal_id: str | None) -> str | None:
@@ -110,15 +138,43 @@ def routes(api: APIRouter, core: Core) -> None:
 
     @api.post("/estate/roles", status_code=201)
     def create_role(body: NewRole, who: CallerDep) -> dict[str, Any]:
+        grants = PRESETS[body.preset] if body.preset else ()
+        grant_mode = Mode.FREE
+        if grants:
+            # Making a role and giving it rights is two actions in one change; an approval
+            # records one action, so with a preset neither may need one (as for separate
+            # rights on an OAuth connection).
+            held = core.permissions.mode(who, "core.grant.manage", None)
+            if held is None:
+                perform(core, who, "core.grant.manage", lambda: None)  # records it, 403
+            if Mode.APPROVE in (held, core.permissions.mode(who, MANAGE, None)):
+                core.audit.append(
+                    who.actor, "core.grant.manage", f"create name={body.name} preset", "denied"
+                )
+                raise HTTPException(
+                    status.HTTP_403_FORBIDDEN,
+                    {
+                        "code": "preset_needs_approval",
+                        "message": "a preset needs an approval here: make an empty role and"
+                        " add its rights one by one",
+                    },
+                )
+            grant_mode = held or Mode.FREE
+
+        def run() -> Role:
+            made = core.roles.create_role(body.name, by=who, description=body.description)
+            for template, mode in grants:
+                core.permissions.grant_holder(made.holder, by=who, role=template, mode=mode)
+            return made
+
         role = perform(
             core,
             who,
             MANAGE,
-            checked(
-                lambda: core.roles.create_role(body.name, by=who, description=body.description)
-            ),
-            detail=f"create name={body.name}",
+            checked(run),
+            detail=f"create name={body.name}" + (f" preset={body.preset}" if grants else ""),
             outcome_detail=lambda r: f"role={r.id}",
+            at_least=grant_mode,
         )
         return _role_json(core, role)
 
@@ -202,6 +258,38 @@ def routes(api: APIRouter, core: Core) -> None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "no open assignment")
         return {"ended": True}
 
+    @api.post("/estate/assignments/{assignment_id}/token", status_code=201)
+    def renew(assignment_id: str, body: Renewal, who: BrowserDep) -> dict[str, Any]:
+        """Renew the key of a connection (issue #101): a new one with the same reach, shown
+        once; the old one stops after ``grace_hours``. By the same rule as connecting."""
+        found = core.roles.assignment(assignment_id)
+
+        def run() -> tuple[str, str]:
+            if found is None:
+                raise HTTPException(status.HTTP_404_NOT_FOUND, "unknown assignment")
+            core.roles.check_credential(found.role, by=who, assignment_id=found.id)
+            current = core.identities.renewable_token(found.id)
+            if current is None:
+                raise RoleError("this connection has no valid key to renew: connect it again")
+            try:
+                new_id, token, _ = core.identities.rotate_token(
+                    current, grace=timedelta(hours=body.grace_hours), days=body.days
+                )
+            except IdentityError as exc:
+                raise RoleError(str(exc)) from None
+            return new_id, token
+
+        new_id, token = perform(
+            core,
+            who,
+            MANAGE,
+            checked(run),
+            scope=f"role:{found.role}" if found else None,
+            detail=f"renew assignment={assignment_id} days={body.days} grace={body.grace_hours}h",
+            outcome_detail=lambda r: f"token={r[0]}",
+        )
+        return _credential(token, core.identities.token_via(new_id))
+
     @api.post("/estate/roles/{role_id}/connections", status_code=201)
     def connect(role_id: str, body: NewConnection, who: BrowserDep) -> dict[str, Any]:
         """Connect an AI service as this role; the credential is shown once."""
@@ -220,13 +308,8 @@ def routes(api: APIRouter, core: Core) -> None:
             detail=f"connect name={body.name} via={body.via} days={body.days}",
             outcome_detail=lambda r: f"principal={r[0].id} assignment={r[1].id}",
         )
-        answer: dict[str, Any] = {
+        return {
             "principal": entity.id,
             "assignment": assignment.id,
-            "via": body.via,
+            **_credential(str(token), body.via),
         }
-        if body.via == "url":
-            answer["path"] = URL_PATH.replace("{secret}", str(token))
-        else:
-            answer["token"] = token
-        return answer

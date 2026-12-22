@@ -73,7 +73,21 @@ def routes(api: APIRouter, core: Core) -> None:
     def principals(who: CallerDep) -> list[dict[str, Any]]:
         def run() -> list[dict[str, Any]]:
             times = core.identities.times()
-            return [_view(core, who, p, times) for p in core.identities.all()]
+            tokens = core.identities.token_kinds()
+            clients = {c.principal for c in core.oauth.connections()}
+            return [
+                _view(core, who, p, times)
+                | (
+                    # How an agent connects: with a person's own sign-in, a key, a secret URL.
+                    {
+                        "connects": (["oauth"] if p.id in clients else [])
+                        + sorted(tokens.get(p.id, ()))
+                    }
+                    if p.kind is Kind.AGENT
+                    else {}
+                )
+                for p in core.identities.all()
+            ]
 
         return perform(core, who, READ, run)
 
