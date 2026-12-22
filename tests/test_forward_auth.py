@@ -19,6 +19,7 @@ from mvd.app import build_core, create_app
 from mvd.core.context import Core
 from mvd.core.identity import Kind, Principal
 from mvd.core.oauth import digest
+from mvd.core.oidc import ServiceError
 from mvd.core.sessions import COOKIE
 from mvd.core.web_oidc import BROWSER_COOKIE, FORWARD_AUTH, FORWARD_COOKIE
 
@@ -348,6 +349,17 @@ def test_a_disabled_row_does_not_hide_the_same_host_stored_with_its_port(
         )
         conn.execute("UPDATE oidc_service SET forward_host = ? WHERE name = ?", (HOST, "svc"))
     assert _ask(client).status_code == 302
+
+
+def test_another_service_cannot_change_to_a_host_stored_with_its_port(
+    core: Core, client: TestClient
+) -> None:
+    _register(client, core)
+    with core.store.transaction() as conn:
+        conn.execute("UPDATE oidc_service SET forward_host = ?", (f"{HOST}:443",))
+    _register(client, core, name="svc-other", host="other.example.test")
+    with pytest.raises(ServiceError, match="exists"):
+        core.oidc.update("svc-other", {"redirect_uris": [f"https://{HOST}/_mvd/callback"]})
 
 
 def test_a_service_on_another_port_is_not_reached_through_the_default_one(
