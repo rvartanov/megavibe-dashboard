@@ -699,8 +699,8 @@ class OIDC:
             forward_host = forward_host_of(uris) if forward and uris else None
             if forward_host is not None and forward_host != old.forward_host:
                 taken = conn.execute(
-                    "SELECT 1 FROM oidc_service WHERE forward_host = ? AND name <> ?",
-                    (forward_host, name),
+                    "SELECT 1 FROM oidc_service WHERE forward_host IN (?, ?) AND name <> ?",
+                    (forward_host, f"{forward_host}:443", name),
                 ).fetchone()
                 if taken is not None:
                     raise ServiceError(f"a forward service for {forward_host} exists")
