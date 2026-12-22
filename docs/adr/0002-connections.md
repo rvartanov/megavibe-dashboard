@@ -77,42 +77,61 @@ outside provider described, and how does a person, agent or service get a token 
 
 ## First connection: GitHub
 
-Accepted 22-12-2026 (issue #103). Decisions 3, 4, 5, 6 and 8 apply to it in the form below;
+Accepted 22-12-2026 (issue #103). Decisions 3 to 6 and 8 apply to it in the form below;
 decisions 1, 2 and 7 are not needed for it.
 
-1. **One GitHub App, kept as settings.** The connection is one GitHub App of the installation:
-   its App ID and its private key, on a GitHub card in Settings (ADR 0011 decisions 7 and 8).
-   The key is write only and lives in the vault folder `mvd/`, which nobody can read through
-   MVD; on the server it can be a file or a systemd credential instead. There is no connection
-   table until a second provider needs one.
+1. **One GitHub App, kept as settings.** The connection is one GitHub App: its App ID and its
+   private key, on a GitHub card in Settings (ADR 0011 decisions 7 and 8). The key is write
+   only and lives in the vault folder `mvd/`, which nobody can read through MVD; on the server
+   it can be a file or a systemd credential instead. Where the App is installed is asked at
+   GitHub for each request and not stored. There is no connection table until a second
+   provider needs one.
 2. **MVD hands out installation tokens only.** The security domain signs a short App
    assertion with the key and asks GitHub for an installation token for **one repository**
    and one **level of access**. GitHub itself enforces the scope and ends the token after one
    hour, so decision 4 allows handing it out. The key and the assertion never leave MVD.
    MVD checks GitHub's answer against what was asked (that repository, no permission beyond
-   the level, no longer than an hour) and otherwise revokes the token and refuses.
+   the level, no longer than an hour) and otherwise revokes the token and refuses. A
+   repository that moved to another name or owner is refused, never followed.
 3. **Three levels, each its own action**, all `risky`, so no wildcard ever gives them:
-   - `security.github.read`: read code, issues, pull requests, checks, statuses and Actions runs;
-   - `security.github.write`: also change code, issues and pull requests;
-   - `security.github.workflows`: also change the workflow files of GitHub Actions, which
-     run with the repository's own secrets.
 
-   A level never gives more than the App itself has at GitHub. Administration, secrets,
-   members and everything else are in no level; adding a permission to a level is a change to
-   this ADR.
+   | Action | GitHub permissions |
+   | --- | --- |
+   | `security.github.read` | read on `metadata`, `contents`, `issues`, `pull_requests`, `actions`, `checks`, `statuses` |
+   | `security.github.write` | the same, with write on `contents`, `issues` and `pull_requests` |
+   | `security.github.workflows` | the same as write, with write on `workflows` (the workflow files of GitHub Actions) |
+
+   A level never gives more than the App itself has at GitHub: what the App lacks is left out
+   and named in the answer. Everything else is in no level; adding a permission to a level is
+   a change to this ADR. Each level is asked and granted by itself: a grant for `write` does
+   not cover a request for `read`.
+
+   **`write` is not a wall around a repository's secrets.** Whoever changes code can change a
+   script that an existing workflow runs, and can merge where GitHub lets them. For a
+   repository with secrets or automatic deploys, protect its branches at GitHub, or give the
+   grant in mode `approve`.
 4. **The grant is the consent.** There is no second permission path: a role (or a person or
    agent) holds a grant for a level on the scope `github:<owner>/<repository>`, or
-   `github:<owner>` for every repository of that owner the App can reach. The consents of
-   decision 4 map onto what exists: `standing` is a grant in mode `free` or `report`,
-   `temporary` is an assignment with an end, `once` is mode `approve`. Core's rules decide
-   who may give such a grant, so an agent never gives one to itself.
+   `github:<owner>` for every repository of that owner the App can reach. GitHub does not
+   tell capitals apart, so MVD checks the lower-case name, percent-encoded like every scope
+   (`github:acme/%2Egithub`); a grant or an exception is written in that form too. The
+   consents of decision 4 map onto what exists:
+   - `standing` is a grant in mode `free` or `report`;
+   - `temporary` is an assignment to a role with an end;
+   - `once` is mode `approve`: one approval gives one token, which then works for its hour.
+
+   Core's rules decide who may give such a grant, so an agent never gives one to itself. A
+   token is never proposed (ADR 0003 decision 15): a role without the grant asks for the grant.
 5. **Audit.** Every request is audited with the level, the repository and the outcome, never
    the token. What is done with the token is in GitHub's own log, under the App's name; MVD
-   does not see it.
+   does not see it. Who holds which grant is on the Roles page, and when it was used is in the
+   audit log; there is no separate list.
 6. **Ending it.** Ending the assignment or the grant stops new tokens at once. A token already
-   handed out keeps working until its hour is over: MVD keeps no copy, so it cannot take it
-   back. The holder can revoke it at GitHub. In an emergency the maintainer suspends the App's
-   installation at GitHub, which blocks its access, or uninstalls it, which ends every token.
+   handed out keeps working until its hour is over, a deliberate exception to decision 8: MVD
+   keeps no copy, so it cannot take it back. The holder can revoke it at GitHub. In an
+   emergency the maintainer suspends the App's installation at GitHub, which blocks its access,
+   or uninstalls it, which ends every token; when the key leaked, the maintainer deletes it at
+   GitHub and sets a new one.
 7. **Without GitHub or without the App** MVD works as before; only a request for a token fails,
    with a clear reason.
 
