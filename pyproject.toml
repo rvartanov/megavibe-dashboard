@@ -26,7 +26,7 @@ mvd = "mvd.cli:main"
 
 [dependency-groups]
 dev = [
-    "mvd-agent",
+    "mvd-agent[snmp]",
     "mvd-verify",
     "mypy==2.4.1",
     "pip-audit==2.10.1",
@@ -77,3 +77,8 @@ warn_unused_configs = true
 [[tool.mypy.overrides]]
 module = ["mvd", "mvd.*", "mvd_agent", "mvd_agent.*"]
 strict = true
+
+# pysnmp and pyasn1 ship no type information.
+[[tool.mypy.overrides]]
+module = ["pysnmp.*", "pyasn1.*"]
+ignore_missing_imports = true

@@ -830,7 +830,7 @@
   "passkeys.remove": "Remove",
   "passkeys.remove_named": "Remove passkey {name}",
   "passkeys.removed": "Passkey removed. Sessions it started have ended.",
-  "passkeys.sign_in_again": "Sign in again to manage passkeys. This needs a full sign-in from the last 15 minutes, not a restricted token.",
+  "passkeys.sign_in_again": "Sign in again to manage passkeys. This needs a sign-in from the last 15 minutes with a passkey, your password or a one-time link. A token is only enough to set up your first passkey or password.",
   "passkeys.sign_in_again_button": "Sign in again",
   "passkeys.title": "Passkeys",
   "passkeys.unavailable": "Passkeys are not set up on this address.",
