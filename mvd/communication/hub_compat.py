@@ -80,6 +80,8 @@ FREE_TEXT = frozenset(
         "diff",
         "snippet",
         "value",
+        # Register entry data: translated by its declared field types (Ids.entry_out).
+        "data",
     }
 )
 
@@ -219,16 +221,26 @@ class Ids:
         fields (and lists of them) only; every other value stays exactly as given."""
         if not isinstance(data, dict):
             return data
-        people = {
-            f.get("name")
-            for f in fields
-            if f.get("type") == "participant"
-            or (f.get("type") == "list" and f.get("of") == "participant")
-        }
+        people = _people_fields(fields)
         return {
             k: (self.principals(v) if isinstance(v, list) else self.principal(v))
             if k in people
             else v
+            for k, v in data.items()
+        }
+
+    def entry_out(self, data: Any, fields: list[dict[str, Any]]) -> Any:
+        """A register entry's data with the hub's participant ids, in its ``participant``
+        fields (and lists of them) only; every other value stays exactly as stored."""
+        if not isinstance(data, dict):
+            return data
+        people = _people_fields(fields)
+
+        def hub(v: Any) -> Any:
+            return self.to_hub.get(v, v) if isinstance(v, str) else v
+
+        return {
+            k: ([hub(x) for x in v] if isinstance(v, list) else hub(v)) if k in people else v
             for k, v in data.items()
         }
 
@@ -245,6 +257,19 @@ class Ids:
                 return "conv:c_" + value[8:]
             return self.to_hub.get(value, value)
         return value
+
+
+def _people_fields(fields: list[dict[str, Any]]) -> set[Any]:
+    """The names of a register's fields that hold participants."""
+    return {
+        f.get("name")
+        for f in fields
+        if isinstance(f, dict)
+        and (
+            f.get("type") == "participant"
+            or (f.get("type") == "list" and f.get("of") == "participant")
+        )
+    }
 
 
 def conversation_id(ref: str) -> str:
@@ -540,7 +565,11 @@ def compat_app(core: Core) -> FastAPI:
     @route("GET", "/registers/{}")
     def reg_read(who: Principal, body: Any, q: dict[str, str], a: tuple[str, ...], ids: Ids) -> Any:
         retired = _query(q, "retired", required=False) == "1"
-        return tool("reg_list", who, {"name": a[0], "retired": retired})
+        found = tool("reg_list", who, {"name": a[0], "retired": retired})
+        fields = found.get("fields") or []
+        for entry in found.get("entries") or []:
+            entry["data"] = ids.entry_out(entry.get("data"), fields)
+        return found
 
     @route("PUT", "/registers/{}")
     def reg_define(
@@ -556,7 +585,11 @@ def compat_app(core: Core) -> FastAPI:
 
     @route("GET", "/registers/{}/entries/{key}")
     def reg_history(who: Principal, body: Any, q: Any, a: tuple[str, ...], ids: Ids) -> Any:
-        return tool("reg_history", who, {"name": a[0], "key": a[1]})
+        found = tool("reg_history", who, {"name": a[0], "key": a[1]})
+        fields = register_fields(who, a[0])
+        for version in found.get("versions") or []:
+            version["data"] = ids.entry_out(version.get("data"), fields)
+        return found
 
     @route("PUT", "/registers/{}/entries/{key}")
     def reg_write(

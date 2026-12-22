@@ -449,6 +449,30 @@ def test_the_handbook_log_and_registers(core: Core, client: TestClient, admin: P
     kept = {e.key: e.data for e in Registers(core.store).entries("waiting")}["review"]
     assert kept["note"] == ALEX
     assert kept["owner"] == principal(core, "alex-example").id
+    # On the way out too: only the participant field is translated back.
+    alex_id = principal(core, "alex-example").id
+    odd = call(
+        client,
+        "PUT",
+        "/registers/waiting/entries/odd",
+        BOT_TOKEN,
+        json={"data": {"owner": ALEX, "note": alex_id + " cv_00000000000000c1"}, "base_version": 0},
+    )
+    assert odd.status_code == 200
+    plain = call(
+        client,
+        "PUT",
+        "/registers/waiting/entries/plain",
+        BOT_TOKEN,
+        json={"data": {"note": alex_id}, "base_version": 0},
+    )
+    assert plain.status_code == 200
+    shown = call(client, "GET", "/registers/waiting", BOT_TOKEN).json()
+    by_key = {e["key"]: e["data"] for e in shown["entries"]}
+    assert by_key["plain"]["note"] == alex_id
+    assert by_key["odd"]["owner"] == ALEX
+    again = call(client, "GET", "/registers/waiting/entries/plain", BOT_TOKEN).json()
+    assert again["versions"][0]["data"]["note"] == alex_id
     long_key = "k" + "-x" * 39  # 79 characters: longer than other ids on these routes
     longer = call(
         client,
