@@ -19,6 +19,10 @@ The detailed design behind [ADR 0011](../adr/0011-one-product.md). Route names a
    (otherwise absent). Risky steps ask for a fresh sign-in at the moment of the step.
 7. Dense lists mark status with the design-system status icon plus accessible name; dates
    `dd-mm-yyyy`, times 24 h, relative ("4 min ago") only next to the absolute value.
+8. Above every page stand Refresh and "Updated hh:mm", and Compact where sections stand next to
+   each other (`page_tools.js`). Refresh keeps open what was open and warns before typed text is
+   lost. Compact keeps one section open at a time; the choice is remembered per page on the
+   device. A new group of sections takes `groupAttr`. Consent pages have none of this.
 
 ## 1. Information architecture
 

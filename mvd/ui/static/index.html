@@ -44,7 +44,10 @@
 <div id="route-status" class="ds-visually-hidden" role="status" aria-live="polite" aria-atomic="true"></div>
 <div class="ds-frame">
   <nav class="ds-domains" aria-label="Pages" data-i18n-aria-label="shell.pages"></nav>
-  <main class="ds-main" id="main" tabindex="-1"></main>
+  <div class="mvd-page">
+    <div class="mvd-page-tools" id="page-tools" hidden></div>
+    <main class="ds-main" id="main" tabindex="-1"></main>
+  </div>
   <template id="boot-failed"><section class="ds-card" role="alert">
     <p lang="nl">{{boot.failed:nl}}</p>
     <p lang="en">{{boot.failed:en}}</p>

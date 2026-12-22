@@ -6,6 +6,7 @@
 // A card has one explicit Save, which sends only what was changed, all or nothing; a value set
 // on the server is read only; a secret has its own form, is write only (Set / Replace / Remove)
 // and is never shown back.
+import { groupAttr } from "/static/ds/js/sections.js";
 import { esc } from "/static/ds/js/nav.js";
 import { figure, partOf } from "/static/brand.js";
 import { formatDateTime } from "/static/ds/js/i18n.js";
@@ -302,7 +303,7 @@ function cardHtml(ctx, topic, rows, line, byKey, may, secrets, mayDns, clearing,
   }
   const said = ["mail", "dns", "github"].includes(topic) ? '<p class="mvd-settings__said" role="status" aria-live="polite"></p>' : "";
   return `<section class="ds-card mvd-settings__card" data-topic="${esc(topic)}" aria-labelledby="settings-${topic}">${head}${intro}${status}
-    <details class="mvd-mon-more" data-fold${open ? " open" : ""}><summary aria-describedby="settings-${topic}">${esc(t(fields ? "settings.unfold" : "settings.unfold_view"))}</summary>
+    <details class="mvd-mon-more" ${groupAttr("settings", "settings")} data-fold${open ? " open" : ""}><summary aria-describedby="settings-${topic}">${esc(t(fields ? "settings.unfold" : "settings.unfold_view"))}</summary>
     <div class="mvd-settings__body">${fields}${extra}</div></details>${said}</section>`;
 }
 

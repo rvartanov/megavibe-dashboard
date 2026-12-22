@@ -98,8 +98,15 @@ async function walk(browser, view, texts) {
     if (answer.status() >= 400) say(`${answer.status()} ${answer.request().method()} ${answer.url().replace(base, "")}`);
   });
   const settled = quiet(page);
+  // Between two requests a slow machine can be busy with scripts for longer than the moment that
+  // settled() allows, with nothing on the page yet. One that stays empty is still a problem.
+  const drawn = async () => {
+    const quietNow = await settled();
+    await page.waitForFunction(() => document.querySelector("main")?.innerText.trim(), null, { timeout: 5_000 }).catch(() => null);
+    return quietNow && settled();
+  };
   await page.goto(`${base}/`);
-  await settled();
+  await drawn();
   const seen = new Set();
   const todo = (await page.evaluate(look, texts)).links;
   if (todo.length < 5) say("the menu is missing");
@@ -112,7 +119,7 @@ async function walk(browser, view, texts) {
     // From the menu's own page each time, so one page never hides behind the one before it.
     await page.goto("about:blank");
     await page.goto(`${base}/${next}`);
-    if (!(await settled())) say("still loading after 10 seconds");
+    if (!(await drawn())) say("still loading after 10 seconds");
     const found = await page.evaluate(look, texts);
     found.wrong.forEach(say);
     if (name === "chromium") {

@@ -1,6 +1,7 @@
 // What a machine's agent told: its checks, what is new there, errors per service and what runs
 // (#159 to #163), on the overview of the machine's page.
 // Plain ES module, no build step. Every text goes through ctx.t, every interpolation through esc().
+import { groupAttr } from "/static/ds/js/sections.js";
 import { esc } from "/static/ds/js/nav.js";
 import { formatDateTime } from "/static/ds/js/i18n.js";
 
@@ -42,7 +43,7 @@ function inventoryHtml(ctx, inventory) {
       : items.length
         ? `<ul class="mvd-machine__list">${items.map((i) => `<li>${esc(i.name)}${note(i)}</li>`).join("")}</ul>`
         : `<p class="ds-muted">${esc(t("system.machine.none"))}</p>`;
-    return `<details><summary>${esc(t(`system.inventory.${key}`))}${items ? ` (${items.length})` : ""}</summary>${body}</details>`;
+    return `<details ${groupAttr("machine-inventory", "machines")}><summary>${esc(t(`system.inventory.${key}`))}${items ? ` (${items.length})` : ""}</summary>${body}</details>`;
   };
   return `<h2>${esc(t("system.inventory.title"))}</h2>${["apps", "containers", "services", "timers"].map(part).join("")}`;
 }

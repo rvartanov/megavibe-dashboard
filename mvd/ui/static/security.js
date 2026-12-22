@@ -4,6 +4,7 @@
 // offers that confirmation in place and then repeats the step. A shown value is set with
 // .value / textContent only, never kept after the page changes, and hides itself after a
 // minute. Plain ES module, no build step; every text goes through ctx.t and esc().
+import { groupAttr } from "/static/ds/js/sections.js";
 import { esc } from "/static/ds/js/nav.js";
 import { figurePage } from "/static/brand.js";
 import { rights } from "/static/access.js";
@@ -92,7 +93,7 @@ function folderBody(ctx, folder, items, { more, reach }) {
 
 function folderCard(ctx, folder, reserved) {
   const lock = reserved ? ` ${quietIcon(ctx, "shield", ctx.t("vault.reserved"))}<span class="ds-muted">${esc(ctx.t("vault.reserved"))}</span>` : "";
-  return `<li><details class="mvd-folder" data-folder="${esc(folder)}"${reserved ? " data-reserved" : ""}><summary>${quietIcon(ctx, "layout-grid", ctx.t("vault.folder"))}<strong>${esc(folder)}</strong>${lock}</summary>
+  return `<li><details class="mvd-folder" ${groupAttr("vault-folders", "vault")} data-folder="${esc(folder)}"${reserved ? " data-reserved" : ""}><summary>${quietIcon(ctx, "layout-grid", ctx.t("vault.folder"))}<strong>${esc(folder)}</strong>${lock}</summary>
     <div class="mvd-folder__body" aria-live="polite"></div></details></li>`;
 }
 
