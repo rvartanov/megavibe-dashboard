@@ -2,7 +2,7 @@
 
 ## Unreleased / Niet uitgebracht
 
-## 0.0.1-alpha.1 - 22-12-2026
+## 0.0.1-alpha.1 - 23-12-2026
 - MVD has version numbers from now on, and release steps: `docs/releases.md` (#236). The first is 0.0.1-alpha.1, shown in Settings > About.
 - MVD heeft voortaan versienummers, met releasestappen: `docs/releases.nl.md` (#236). De eerste is 0.0.1-alpha.1, te zien bij Instellingen > Over.
 - Every page has Refresh and "Updated hh:mm" at the top. Refresh keeps open what was open and warns before typed text is lost. In the vault, Settings, Services and a machine's inventory one section is open at a time; the Compact button lets more be open, remembered per page on the device (#236).
