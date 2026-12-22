@@ -2,6 +2,8 @@
 
 ## Unreleased / Niet uitgebracht
 
+- `mvd-agent` can measure the health of its machine, read only: timers that did not run on time, load, temperature, and the age of the last good backup and restore test from marker files (#159, first part). A machine without a sensor gives "not available", not a problem. The registry types follow with the agent's own checks (#54).
+- `mvd-agent` kan de gezondheid van zijn machine meten, alleen lezen: timers die niet op tijd liepen, belasting, temperatuur, en de ouderdom van de laatste geslaagde back-up en hersteltest uit markerbestanden (#159, eerste deel). Een machine zonder sensor geeft "niet beschikbaar", geen probleem. De registertypen volgen met de eigen checks van de agent (#54).
 - `mvd hub import` accepts handbook rows written with the hub's own command line (its `local-operator`, which is not in the hub's participant table): the first administrator stands in, and the import says how many.
 - `mvd hub import` accepteert handboekregels die met de opdrachtregel van de hub zelf zijn geschreven (zijn `local-operator`, die niet in de deelnemerstabel van de hub staat): de eerste beheerder staat ervoor in de plaats, en de import zegt hoeveel.
 - ADR 0015 (accepted): tasks, one list and board for people, services and agents: a small `tasks` domain with four fixed statuses, boards as scopes, typed links instead of copies, `task_*` MCP tools, a ping on assignment, and conversation tasks and the `waiting` register moving in. Design only.
