@@ -21,7 +21,7 @@ import logging
 import re
 import secrets
 import sqlite3
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 
@@ -216,6 +216,10 @@ class Principal:
     # Set when a role acts for this person under the person's standing order (plan step 0b):
     # only the order's actions, each in mode ``report`` at least, never touching the agent.
     standing: Standing | None = None
+    # The token the principal came in with (its id, never the token), so that work that waits
+    # can end when that token is taken back (:meth:`Identities.token_revoked`). None for
+    # another sign-in, such as an OAuth connection, whose revocation ends its assignment.
+    token: str | None = field(default=None, compare=False)
 
     @property
     def actor(self) -> str:
@@ -633,6 +637,13 @@ class Identities:
             row = conn.execute("SELECT principal FROM token WHERE id = ?", (token_id,)).fetchone()
         return str(row[0]) if row else None
 
+    def token_revoked(self, token_id: str) -> bool:
+        """Whether a token was taken back (or is gone). One that only ran out, or was renewed,
+        was not."""
+        with self._store.reading() as conn:
+            row = conn.execute("SELECT revoked_at FROM token WHERE id = ?", (token_id,)).fetchone()
+        return row is None or row[0] is not None
+
     def revoke_token(self, token_id: str) -> bool:
         with self._store.transaction() as conn:
             changed = conn.execute(
@@ -696,7 +707,7 @@ def _live(
         return None
     if expires is not None and not _not_past(expires):
         return None
-    principal = _row(row)
+    principal = replace(_row(row), token=token_id)
     if not principal.active:
         return None
     if row[8] is not None:
