@@ -128,7 +128,8 @@ hieronder; besluiten 1, 2 en 7 zijn er niet voor nodig.
 
    De regels van core bepalen wie zo'n recht mag geven, dus een agent geeft het nooit aan
    zichzelf. Een token wordt nooit voorgesteld (ADR 0003 besluit 15): een rol zonder het recht
-   vraagt om het recht.
+   vraagt om het recht. Ook met een instructie van een persoon (ADR 0004 besluit 6) krijgt een
+   agent er geen.
 5. **Audit.** Elk verzoek komt in de audit met het niveau, de repository en de uitkomst, nooit het
    token. Wat er met het token gebeurt staat in het eigen logboek van GitHub, onder de naam van
    de App; MVD ziet dat niet. Wie welk recht heeft staat op de pagina Rollen, en wanneer het

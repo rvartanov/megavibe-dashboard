@@ -8,16 +8,17 @@ from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, Field
 
 from mvd.core.context import Core
-from mvd.core.identity import Principal
+from mvd.core.identity import Kind, Principal
 from mvd.core.tools import Tool, ToolError
-from mvd.core.web import CallerDep, bad_request, perform
+from mvd.core.web import CallerDep, bad_request, browser_session, perform
 from mvd.monitoring import actions
+from mvd.monitoring.catalog import AlreadyInDatabase, OtherList
 from mvd.monitoring.model import MAX_BODY_BYTES, ObservationError
-from mvd.monitoring.registry import ID_RE, RegistryError
+from mvd.monitoring.registry import ID_RE, RegistryError, dump
 from mvd.monitoring.runner import Outcome
 from mvd.monitoring.service import (
     AlreadyClosed,
@@ -92,6 +93,12 @@ def _errors() -> Iterator[None]:
         yield
     except NotConfigured:
         raise HTTPException(status.HTTP_409_CONFLICT, "no registry is configured") from None
+    except AlreadyInDatabase as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
+    except OtherList as exc:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, {"code": "other_list", "message": str(exc)}
+        ) from None
     except Busy:
         raise HTTPException(status.HTTP_409_CONFLICT, "a run is already going") from None
     except TooSoon as exc:
@@ -112,6 +119,20 @@ def _errors() -> Iterator[None]:
         raise HTTPException(status.HTTP_409_CONFLICT, "the incident is closed already") from None
     except (NotPushCheck, ObservationError, ValueError, OverflowError) as exc:
         raise bad_request(exc) from None
+
+
+def _own_session(core: Core, who: Principal, request: Request) -> None:
+    """A person changes what is watched in a fresh browser session, never with a bearer
+    token; a refusal is audited. Someone acting for a person, and a role, follow the mode of
+    their grant."""
+    if who.kind is not Kind.PERSON or who.via is not None or who.standing is not None:
+        return
+    try:
+        if browser_session(request).id != who.id:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "sign in again")
+    except HTTPException:
+        core.audit.append(who.actor, actions.REGISTRY_MANAGE, "monitoring session", "denied")
+        raise
 
 
 def router(core: Core, settings: Settings | None = None) -> APIRouter:
@@ -212,6 +233,45 @@ def router(core: Core, settings: Settings | None = None) -> APIRouter:
             )
         delivery = svc.deliver(seen[0], [outcome], who.actor)
         return {**_outcome_json(outcome), "mail": delivery.mail}
+
+    @api.get("/registry")
+    def read_registry(who: CallerDep) -> dict[str, Any]:
+        with _errors():
+            return perform(core, who, actions.REGISTRY_READ, service().registry_state)
+
+    @api.get("/registry/export")
+    def export_registry(who: CallerDep) -> Response:
+        with _errors():
+            # Without sign-ins and keys in addresses: ``*.read`` covers this action. The whole
+            # file comes from ``mvd monitoring export`` on the server.
+            text = perform(
+                core,
+                who,
+                actions.REGISTRY_READ,
+                lambda: dump(service().require_registry(), hide_keys=True),
+            )
+        return Response(
+            text,
+            media_type="application/toml",
+            headers={"Content-Disposition": 'attachment; filename="monitoring.toml"'},
+        )
+
+    @api.post("/registry/import")
+    def import_registry(who: CallerDep, request: Request, preview: bool = False) -> dict[str, Any]:
+        svc = service()
+        with _errors():
+            if preview:
+                return perform(core, who, actions.REGISTRY_READ, svc.preview_import).to_json()
+            _own_session(core, who, request)
+            report = perform(
+                core,
+                who,
+                actions.REGISTRY_MANAGE,
+                lambda: svc.import_registry(who.actor),
+                detail="import",
+                outcome_detail=lambda r: f"systems={r.systems} checks={r.checks}",
+            )
+        return report.to_json()
 
     @api.post("/incidents/{incident_id}/close")
     def close_incident(incident_id: int, body: CloseBody, who: CallerDep) -> dict[str, Any]:

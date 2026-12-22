@@ -134,6 +134,7 @@ def exchange(
     if requested_token_type not in (None, "", ACCESS_TOKEN_TYPE):
         raise OAuthError("invalid_request", "only an access token can be requested", 400)
     credential, who = _principal(core, subject_token, issuer)
+    core.identities.seen(who.id)
     scope, salt = _audience(core, audience)
     signing = core.oidc.keys.current()
 

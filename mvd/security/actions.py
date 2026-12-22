@@ -18,6 +18,10 @@ FOLDER_CREATE = "security.folder.create"
 SECRET_READ = "security.secret.read"  # noqa: S105 (an action name)
 SECRET_WRITE = "security.secret.write"  # noqa: S105 (an action name)
 TOKEN_MANAGE = "security.token.manage"  # noqa: S105 (an action name)
+# A GitHub token for one repository (ADR 0002, first connection), one action per level.
+GITHUB_READ = "security.github.read"
+GITHUB_WRITE = "security.github.write"
+GITHUB_WORKFLOWS = "security.github.workflows"
 
 ACTIONS = (
     Action(OVERVIEW_READ, Risk.READ, "action.security.overview.read"),
@@ -27,6 +31,10 @@ ACTIONS = (
     Action(SECRET_WRITE, Risk.RISKY, "action.security.secret.write"),
     # Issuing vault tokens checks the caller's own reach, so it is never proposed.
     Action(TOKEN_MANAGE, Risk.RISKY, "action.security.token.manage", proposable=False),
+    # A token leaves MVD, so it is never proposed: a role without the grant asks for it.
+    Action(GITHUB_READ, Risk.RISKY, "action.security.github.read", proposable=False),
+    Action(GITHUB_WRITE, Risk.RISKY, "action.security.github.write", proposable=False),
+    Action(GITHUB_WORKFLOWS, Risk.RISKY, "action.security.github.workflows", proposable=False),
 )
 
 ROLES = (RoleTemplate("security-viewer", "role.security_viewer", (OVERVIEW_READ, FOLDER_READ)),)

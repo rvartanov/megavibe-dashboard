@@ -41,6 +41,7 @@ from mvd.core.actions import Action, Risk
 from mvd.core.context import Core
 from mvd.core.domain import Domain, NavItem
 from mvd.core.identity import Kind, Principal
+from mvd.core.links import LinkResolver, Target
 from mvd.core.permissions import RoleTemplate
 from mvd.core.proposals import CONCIERGE, is_concierge
 from mvd.core.push import SEND as PUSH_SEND
@@ -603,6 +604,23 @@ def wake_case_watchers(core: Core) -> None:
         core.wakes.wake_role(name)
 
 
+def links(core: Core) -> dict[str, LinkResolver]:
+    """What a reference to a case shows, to who may read cases."""
+    cases = Cases(core.store)
+
+    def case(who: Principal, ref: str) -> Target | None:
+        if not core.permissions.allowed(who, CASE_READ):
+            return None
+        try:
+            found = cases.get(ref)
+        except CaseNotFound:
+            return None
+        state = "open" if found.closed_at is None else "closed"
+        return Target(found.subject, "#/concierge", f"case.kind.{found.kind}", state)
+
+    return {"case": case}
+
+
 DOMAIN = Domain(
     name="concierge",
     label="domain.concierge",
@@ -622,5 +640,6 @@ DOMAIN = Domain(
         core.events.subscribe,
     ),
     instructions=instructions,
+    links=links,
     order=900,
 )

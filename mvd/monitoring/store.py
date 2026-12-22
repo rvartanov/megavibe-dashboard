@@ -127,6 +127,44 @@ SCHEMA = Schema(
                 "ALTER TABLE monitoring_incident ADD COLUMN bad_nl TEXT",
             ),
         ),
+        Migration(
+            5,
+            "the registry: systems and checks",
+            (
+                # The same fields as the registry file. A file may name a child before its
+                # parent, so the parent is checked when the transaction ends.
+                """CREATE TABLE monitoring_system (
+                    id     TEXT PRIMARY KEY,
+                    kind   TEXT NOT NULL,
+                    name   TEXT NOT NULL,
+                    parent TEXT REFERENCES monitoring_system (id)
+                           DEFERRABLE INITIALLY DEFERRED
+                ) STRICT""",
+                # ``settings`` is a JSON object: the settings of the monitor type, so a new
+                # type needs no migration. ``via`` is the machine that measures (#54);
+                # ``paused_until`` is not used yet.
+                """CREATE TABLE monitoring_check (
+                    id               TEXT PRIMARY KEY,
+                    system           TEXT NOT NULL REFERENCES monitoring_system (id),
+                    type             TEXT NOT NULL,
+                    interval_seconds INTEGER NOT NULL,
+                    severity         INTEGER NOT NULL,
+                    settings         TEXT NOT NULL,
+                    via              TEXT,
+                    paused_until     TEXT
+                ) STRICT""",
+                "CREATE INDEX monitoring_check_system ON monitoring_check (system)",
+                # One row once the database decides what is watched, instead of the file.
+                """CREATE TABLE monitoring_registry (
+                    id    INTEGER PRIMARY KEY CHECK (id = 1),
+                    since TEXT NOT NULL,
+                    by    TEXT NOT NULL
+                ) STRICT""",
+                # The digest of the registry that the last scheduled run used, so an import
+                # of another file is noticed. Empty for a run of an older version.
+                "ALTER TABLE monitoring_runner ADD COLUMN registry TEXT",
+            ),
+        ),
     ),
 )
 
@@ -552,19 +590,27 @@ class Ledger:
                         (notice_id,),
                     )
 
-    def beat(self, at: datetime) -> None:
-        """The scheduled run went through at ``at``."""
+    def beat(self, at: datetime, registry: str) -> None:
+        """The scheduled run went through at ``at``, with the registry of this digest."""
         with self._store.transaction() as conn:
             conn.execute(
-                "INSERT INTO monitoring_runner (id, beat_at) VALUES (1, ?)"
-                " ON CONFLICT (id) DO UPDATE SET beat_at = excluded.beat_at",
-                (ts(at),),
+                "INSERT INTO monitoring_runner (id, beat_at, registry) VALUES (1, ?, ?)"
+                " ON CONFLICT (id) DO UPDATE SET beat_at = excluded.beat_at,"
+                " registry = excluded.registry",
+                (ts(at), registry),
             )
 
     def last_beat(self) -> datetime | None:
         with self._store.reading() as conn:
             row = conn.execute("SELECT beat_at FROM monitoring_runner WHERE id = 1").fetchone()
         return datetime.fromisoformat(row[0]) if row else None
+
+    def last_registry(self) -> str | None:
+        """The digest of the registry of the last scheduled run; empty when an older version
+        ran it, None before the first run."""
+        with self._store.reading() as conn:
+            row = conn.execute("SELECT registry FROM monitoring_runner WHERE id = 1").fetchone()
+        return None if row is None else str(row[0] or "")
 
     def last_generated(self) -> datetime | None:
         """When the domain last measured something itself (not a pushed report)."""

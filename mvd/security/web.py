@@ -1,5 +1,5 @@
 """The API under ``/api/security`` and the vault tools on the MCP server: folders, item
-names, values and search.
+names, values and search, and GitHub tokens for a role (``mvd.security.github``).
 
 Every route goes through ``perform`` with a ``vault:<folder>`` scope, so who may do what is
 decided by core grants only. A value is read or changed by a program with a bearer token
@@ -16,7 +16,7 @@ import time
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
@@ -26,10 +26,11 @@ from mvd.core.identity import Principal
 from mvd.core.mcp import RESERVED
 from mvd.core.paths import InsecurePathError
 from mvd.core.sessions import COOKIE
+from mvd.core.settings import READ as SETTINGS_READ
 from mvd.core.settings import SECRET_FOLDER
 from mvd.core.tools import Tool, ToolError
 from mvd.core.web import CallerDep, bad_request, perform
-from mvd.security import actions
+from mvd.security import actions, github
 from mvd.security.actions import folder_scope
 from mvd.security.secrets import RESERVED_MESSAGE, reserved
 from mvd.security.service import NotConfigured, Service, Settings
@@ -57,6 +58,64 @@ def _refuse_reserved(core: Core, who: Principal, action: str, folder: str) -> No
         raise HTTPException(
             status.HTTP_409_CONFLICT, {"code": "reserved_folder", "message": RESERVED_MESSAGE}
         )
+
+
+class TokenRequest(BaseModel):
+    repository: str = Field(min_length=3, max_length=201)
+    access: Literal["read", "write", "workflows"]
+
+
+@contextmanager
+def _github_errors() -> Iterator[None]:
+    try:
+        yield
+    except github.GithubError as exc:
+        # What the maintainer sets right (409), else GitHub itself (502); never GitHub's text.
+        codes = (github.NOT_SET_UP[0], github.UNUSABLE[0])
+        raise HTTPException(
+            status.HTTP_409_CONFLICT if exc.code in codes else status.HTTP_502_BAD_GATEWAY,
+            {"code": exc.code, "message": str(exc)},
+        ) from None
+
+
+def github_token(core: Core, who: Principal, repository: str, access: str) -> dict[str, Any]:
+    """A short-lived GitHub token for one repository, for the API and the MCP tool. The right
+    and the settings are checked and audited as the action; GitHub is asked after it, so the
+    store is not held during the calls, and the outcome is audited too, never the token."""
+    try:
+        owner, name = github.repository(repository)
+    except ValueError as exc:
+        raise bad_request(exc) from None
+    action, scope = github.ACTION_OF[access], github.scope_of(owner, name)
+    if who.via is not None:
+        # An agent carrying out a person's instruction has that person's rights, but the
+        # token would stay with the agent: only the grant of the one who asks counts.
+        core.audit.append(who.actor, action, f"{scope} on an instruction", "denied")
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, "a GitHub token is never given on an instruction"
+        )
+    with _github_errors():
+        app = perform(
+            core,
+            who,
+            action,
+            lambda: github.app_from(core.settings),
+            scope,
+            detail="token asked",
+        )
+        asking = github.Github(app, transport=github.TRANSPORT)
+        try:
+            issued = asking.issue(owner, name, access)
+        except github.GithubError as exc:
+            core.audit.append(who.actor, action, f"{scope} token {exc.code}", "failed")
+            raise
+    try:
+        core.audit.append(who.actor, action, f"{scope} token until={issued.expires_at}", "ok")
+    except BaseException:
+        # Not recorded, so not handed out.
+        asking.revoke(issued.token)
+        raise
+    return issued.to_json()
 
 
 class ItemRef(BaseModel):
@@ -145,6 +204,7 @@ def _person_check(core: Core, request: Request, who: Principal, reveals: _Reveal
 def router(core: Core, settings: Settings | None = None) -> APIRouter:
     api = APIRouter()
     reveals = _Reveals()
+    checks = _Reveals()  # each check asks GitHub
 
     def service() -> Service:
         return Service(settings)
@@ -222,6 +282,24 @@ def router(core: Core, settings: Settings | None = None) -> APIRouter:
             )
             return {"saved": True}
 
+    @api.post("/github/token")
+    def issue_github_token(body: TokenRequest, who: CallerDep, request: Request) -> dict[str, Any]:
+        _person_check(core, request, who, reveals)
+        return github_token(core, who, body.repository, body.access)
+
+    @api.get("/github/check")
+    def check_github(who: CallerDep) -> dict[str, Any]:
+        """Settings, GitHub, "Check the App": its name and the accounts it is installed on."""
+        with _github_errors():
+            if not checks.take(who.id):
+                raise HTTPException(
+                    status.HTTP_429_TOO_MANY_REQUESTS,
+                    "too many checks in a minute",
+                    headers={"Retry-After": "60"},
+                )
+            app = perform(core, who, SETTINGS_READ, lambda: github.app_from(core.settings))
+            return github.Github(app, transport=github.TRANSPORT).installed()
+
     @api.get("/search")
     def search(who: CallerDep, q: str = Query(min_length=1, max_length=200)) -> dict[str, Any]:
         """Folder and item names that hold ``q``, in folders the caller may list. Values
@@ -238,6 +316,13 @@ def router(core: Core, settings: Settings | None = None) -> APIRouter:
 
 
 # -- MCP tools ---------------------------------------------------------------------------------
+
+
+_LEVEL_TEXT = {
+    "read": "reads code, issues, pull requests and checks",
+    "write": "also changes code, issues and pull requests",
+    "workflows": "as write, and also changes the workflow files of GitHub Actions",
+}
 
 
 def _text(args: Mapping[str, Any], key: str, limit: int = 128) -> str:
@@ -334,6 +419,30 @@ def tools(core: Core, settings: Settings | None = None) -> list[Tool]:
             "truncated": more,
         }
 
+    def token_tool(access: str, action: str, what: str) -> Tool:
+        return Tool(
+            f"github_token_{access}",
+            f"A GitHub token for one repository, for at most an hour: {what}. Use it as the"
+            " password for git (user name x-access-token) or as a bearer token on GitHub's API;"
+            " never write it down. Every request is in the audit log.",
+            lambda who, args: github_token(core, who, _text(args, "repository", 201), access),
+            action=action,
+            read_only=False,
+            schema={
+                "type": "object",
+                "properties": {
+                    "repository": {
+                        "type": "string",
+                        "minLength": 3,
+                        "maxLength": 201,
+                        "description": "owner/name",
+                    }
+                },
+                "required": ["repository"],
+                "additionalProperties": False,
+            },
+        )
+
     ref = {
         "folder": {"type": "string", "minLength": 1, "maxLength": 128},
         "name": {"type": "string", "minLength": 1, "maxLength": 128},
@@ -400,4 +509,5 @@ def tools(core: Core, settings: Settings | None = None) -> list[Tool]:
                 "additionalProperties": False,
             },
         ),
+        *(token_tool(level, github.ACTION_OF[level], what) for level, what in _LEVEL_TEXT.items()),
     ]

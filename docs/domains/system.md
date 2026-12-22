@@ -268,7 +268,7 @@ A problem is `{"detail": {"code", "message", "reason"}}`; the interface translat
 | `GET /machines`, `GET /machines/{name}` | `system.machine.read` |
 | `POST /machines` `{name}`, `POST /machines/{name}/code`, `DELETE /machines/{name}` | `system.machine.manage` |
 | `POST /agent/enrol` `{machine, code, version}` | none: the one-time code is the credential |
-| `GET /agent/desired`, `POST /agent/report`, `POST /agent/applied` `{revision, ok, code}` | `system.agent.poll`, `system.agent.report` (the agent's own machine) |
+| `GET /agent/desired`, `POST /agent/report`, `POST /agent/applied` `{revision, ok, code}`, `POST /agent/checks` `{results}` (results of [monitoring checks](monitoring.md#checks-measured-on-the-machine)) | `system.agent.poll`, `system.agent.report` (the agent's own machine) |
 | `GET /machines/{name}/routes` | `system.route.read` |
 | `POST /machines/{name}/routes/preview` `{action, route, route_id, revision}` | `system.route.preview` |
 | `POST /machines/{name}/routes/apply` (+ `plan_id`, `acknowledge_public`) | `system.route.apply`, or `system.route.rollback`; plus `system.route.publish` for a public change |

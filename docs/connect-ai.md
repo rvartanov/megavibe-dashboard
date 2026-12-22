@@ -18,6 +18,9 @@ and second step) and choose what the connection gets:
 
 The service then gets an access key for 15 minutes at a time and renews it itself for the
 number of days you chose. Ending the assignment under Roles ends the connection at once.
+`GET /api/core/oauth/connections` lists the open connections (service, agent, role, end; never
+a token) and `DELETE /api/core/oauth/connections/{id}` ends one, with `core.token.revoke`: its
+keys stop at once and its role ends, as when the service disconnects itself.
 
 ## Several roles on one connection
 

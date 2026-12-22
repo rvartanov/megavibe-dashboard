@@ -44,7 +44,7 @@ from mvd.core.web import CallerDep, perform, require_same_origin
 
 STRONG = {
     "code": "strong_sign_in",
-    "message": "changing server settings needs a fresh sign-in with a passkey (or a password"
+    "message": "this needs a fresh sign-in with a passkey (or a password"
     " with a second step) in this browser",
 }
 
@@ -53,7 +53,9 @@ class NewValue(BaseModel):
     value: Any
 
 
-def strong_session(core: Core, request: Request, who: Principal, what: str) -> None:
+def strong_session(
+    core: Core, request: Request, who: Principal, what: str, action: str = MANAGE
+) -> None:
     """Refuse (403, audited) unless the caller is a person in a fresh browser session of a
     strong sign-in, without a narrowed token. A bearer token never changes a setting."""
     live = None
@@ -69,7 +71,7 @@ def strong_session(core: Core, request: Request, who: Principal, what: str) -> N
         or who.restriction is not None
         or who.assignment is not None
     ):
-        core.audit.append(who.actor, MANAGE, f"core {what}", "denied")
+        core.audit.append(who.actor, action, f"core {what}", "denied")
         raise HTTPException(status.HTTP_403_FORBIDDEN, STRONG)
     require_same_origin(request)
 

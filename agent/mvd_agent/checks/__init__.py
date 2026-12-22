@@ -1,1 +1,158 @@
-"""Named checks the agent measures on its machine or its network; never a free-form command."""
+"""The checks MVD asks this machine to measure (issue #54).
+
+MVD's monitoring registry names a check, its type and its settings; this package measures it
+with the type of that name and MVD judges the result over time (incidents, notices). A type is
+a function in :data:`TYPES`: ``measure(settings, now, previous)`` gives a :class:`Result`.
+``previous`` is the last measurement of the same check in this process, or None, for types
+that compare two readings. There are no free-form commands: an unknown type is reported as
+``unknown``.
+
+One check never holds up the agent: each is measured in a thread of its own with a time limit
+(a dead network mount can block for ever), and a check whose last measurement still hangs is
+not started again.
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+from collections.abc import Callable, Mapping
+from datetime import UTC, datetime
+from typing import Any
+
+from mvd_agent.checks import host
+from mvd_agent.checks.result import Previous, Result
+
+TIME_LIMIT = 20.0
+MAX_CHECKS = 100
+MAX_TEXT = 500
+
+Measure = Callable[[Mapping[str, Any], datetime, Previous | None], Result]
+
+TYPES: dict[str, Measure] = {
+    "disk": host.disk,
+    "memory": host.memory,
+    "units": host.units,
+    "reboot": host.reboot,
+}
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _clean(text: str) -> str:
+    """A summary without control characters, at most :data:`MAX_TEXT` long."""
+    return "".join(c if c.isprintable() else " " for c in text)[:MAX_TEXT]
+
+
+class Rounds:
+    """Which checks are due, and their last results, for as long as the agent runs."""
+
+    def __init__(
+        self,
+        types: Mapping[str, Measure] | None = None,
+        clock: Callable[[], float] = time.monotonic,
+        limit: float = TIME_LIMIT,
+        now: Callable[[], datetime] = _now,
+    ) -> None:
+        self._types = TYPES if types is None else types
+        self._clock = clock
+        self._limit = limit
+        self._now = now
+        self._done: dict[str, float] = {}
+        self._last: dict[str, tuple[str, Previous]] = {}
+        self._hanging: dict[str, threading.Thread] = {}
+        self._started: dict[str, float] = {}
+
+    def run(self, wanted: object) -> list[dict[str, Any]]:
+        """Measure the checks that are due; the results in the shape MVD takes. A check stays
+        due until :meth:`delivered` says MVD has the result."""
+        checks = [c for c in wanted if _usable(c)] if isinstance(wanted, list) else []
+        checks = checks[:MAX_CHECKS]
+        ids = {c["id"] for c in checks}
+        for kept in (self._done, self._last):
+            for gone in set(kept) - ids:
+                del kept[gone]
+        self._started = {}
+        results = []
+        for check in checks:
+            now = self._clock()
+            last = self._done.get(check["id"])
+            if last is not None and now - last < check["interval_seconds"]:
+                continue
+            self._started[check["id"]] = now
+            found = self._measure(check)
+            results.append(
+                {
+                    "check": check["id"],
+                    "status": found.status,
+                    "summary_en": _clean(found.summary_en),
+                    "summary_nl": _clean(found.summary_nl),
+                    "metrics": found.metrics,
+                    "facts": found.facts,
+                }
+            )
+        return results
+
+    def delivered(self, answers: object = None) -> None:
+        """MVD answered, with a code per check. One it called ``too_soon`` stays due."""
+        codes = answers if isinstance(answers, dict) else {}
+        for cid, at in self._started.items():
+            if codes.get(cid) != "too_soon":
+                self._done[cid] = at
+        self._started = {}
+
+    def _measure(self, check: dict[str, Any]) -> Result:
+        cid, kind = check["id"], check["type"]
+        measure = self._types.get(kind)
+        if measure is None:
+            return Result(
+                "unknown",
+                f"This agent does not know checks of type {kind}; update it",
+                f"Deze agent kent geen controles van het type {kind}; werk hem bij",
+            )
+        busy = self._hanging.get(cid)
+        if busy is not None and busy.is_alive():
+            return _timed_out()
+        self._hanging.pop(cid, None)
+        kept = self._last.get(cid)
+        previous = kept[1] if kept is not None and kept[0] == kind else None
+        now = self._now()
+        box: list[Result] = []
+
+        def work() -> None:
+            try:
+                box.append(measure(check["settings"], now, previous))
+            except Exception as exc:  # noqa: BLE001 - one check never stops the agent
+                name = type(exc).__name__
+                box.append(
+                    Result(
+                        "unknown",
+                        f"The check could not run ({name})",
+                        f"De controle kon niet draaien ({name})",
+                    )
+                )
+
+        thread = threading.Thread(target=work, name=f"check {cid}", daemon=True)
+        thread.start()
+        thread.join(self._limit)
+        if not box:
+            self._hanging[cid] = thread
+            return _timed_out()
+        self._last[cid] = (kind, Previous(now, box[0].metrics))
+        return box[0]
+
+
+def _timed_out() -> Result:
+    return Result("unknown", "No answer in time", "Geen antwoord op tijd")
+
+
+def _usable(check: object) -> bool:
+    return (
+        isinstance(check, dict)
+        and isinstance(check.get("id"), str)
+        and isinstance(check.get("type"), str)
+        and isinstance(check.get("interval_seconds"), int)
+        and isinstance(check.get("settings"), dict)
+    )

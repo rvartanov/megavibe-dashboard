@@ -146,3 +146,33 @@ def test_the_agent_applies_the_routes_and_mvd_records_it(
     shown = client.get(base, headers=auth).json()
     assert shown["applied_revision"] == 1
     assert shown["paused"] is False
+
+
+def test_the_agent_measures_the_checks_of_its_machine(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    registry = tmp_path / "monitoring.toml"
+    registry.write_text(
+        '[[system]]\nid = "server-a"\nkind = "machine"\n'
+        '[[check]]\nid = "server-a.disk"\nsystem = "server-a"\ntype = "disk"\nvia = "server-a"\n'
+    )
+    core = build_core(tmp_path / "data", monitoring_registry=registry)
+    client = TestClient(create_app(core))
+
+    def call(base: str, method: str, path: str, body: Any = None, token: str | None = None) -> Any:
+        headers = {} if token is None else {"Authorization": f"Bearer {token}"}
+        answer = client.request(method, path, json=body, headers=headers)
+        assert answer.status_code < 400, answer.text
+        return answer.json()
+
+    monkeypatch.setattr(cli, "call", call)
+    monkeypatch.setattr(collect, "caddy_config", lambda admin: None)
+    token_file = tmp_path / "agent-token"
+    monkeypatch.setattr("sys.stdin", io.StringIO(code_for(core, client) + "\n"))
+    url = "https://mvd.example.test"
+    cli.main(["enrol", "--url", url, "--machine", "server-a", "--token-file", str(token_file)])
+    assert cli.main(["report", "--url", url, "--token-file", str(token_file), "--once"]) == 0
+    with core.store.reading() as conn:
+        (stored,) = conn.execute("SELECT body FROM monitoring_observation").fetchone()
+    assert "agent.disk" in stored
+    core.store.close()
