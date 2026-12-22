@@ -724,9 +724,7 @@ def test_a_merge_names_what_would_be_measured_twice(world: World, tmp_path: Path
     row = '[[check]]\nid = "{}"\nsystem = "web-app"\ntype = "{}"\n{}\n'
     file = tmp_path / "more.toml"
     file.write_text(
-        row.format(
-            "again", "http", f'url = "{whole.replace("app.", "APP.")}?key=made-up"\nhealth = true'
-        )
+        row.format("again", "http", f'url = "{whole.replace("app.", "APP.")}"\nhealth = true')
         + row.format("other", "http", 'url = "https://other.example.test/"')
         + row.format("other.site", "site", 'url = "https://other.example.test/"')
         + row.format("tls", "tls", 'host = "other.example.test"')
