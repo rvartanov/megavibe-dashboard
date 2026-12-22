@@ -128,6 +128,19 @@ level holds but the App does not have. A person in the browser needs a passkey s
 last five minutes, as for a vault value. A token is a secret: use it, never write it down. The
 API keeps it out of an AI's context, so prefer it over the MCP tool where a program can ask.
 
+**For git**, [`examples/github/git-credential-mvd`](../../examples/github/git-credential-mvd) is
+a credential helper: git asks it for a password, and it asks MVD for a token for that one
+repository. It needs `curl` and `jq`, keeps nothing, and works only with a grant in mode
+`free` or `report`, because git cannot wait for a person. In the git settings of the agent's
+user (the empty `helper` first drops any helper that would store the token):
+
+```ini
+[credential "https://github.com"]
+    helper =
+    helper = /usr/local/bin/git-credential-mvd https://mvd.example.test /var/lib/example-agent/agent-a.token write
+    useHttpPath = true
+```
+
 | Answer | Code | Meaning |
 | --- | --- | --- |
 | 409 | `github_not_set_up`, `github_settings_invalid` | the App ID or key is missing or cannot be used |

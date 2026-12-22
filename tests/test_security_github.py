@@ -479,6 +479,8 @@ def test_without_the_app_only_a_token_request_fails(tmp_path: Path, hub: FakeGit
         "app": "example-app",
         "accounts": ["acme"],
     }
+    seen = [client.get("/api/security/github/check", headers=auth).status_code for _ in range(12)]
+    assert seen[-1] == 429  # each check asks GitHub, so only a few a minute
     nobody = agent(core, "b")
     assert client.get("/api/security/github/check", headers=nobody).status_code == 403
     core.store.close()
