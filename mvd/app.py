@@ -774,6 +774,10 @@ def create_app(core: Core, public_listener: bool = False) -> FastAPI:
             response.headers.setdefault(name, value)
         if request.url.path.startswith("/api/") or request.url.path == public.API_DESCRIPTION:
             response.headers.setdefault("Cache-Control", "no-store")
+        elif request.url.path == "/" or request.url.path.startswith("/static/"):
+            # Ask every time whether it changed (a 304 when not). Without this a browser keeps
+            # some modules after an update; an old one next to new ones is an empty page.
+            response.headers.setdefault("Cache-Control", "no-cache")
         return response
 
     @app.get("/health")

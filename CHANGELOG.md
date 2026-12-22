@@ -3,6 +3,8 @@
 ## Unreleased / Niet uitgebracht
 - Two first uses of a new key file at the same moment (orders, sign-in) no longer refuse one of them.
 - Twee keer tegelijk een nieuw sleutelbestand voor het eerst gebruiken (opdrachten, aanmelden) geeft geen weigering meer.
+- After an update of MVD a link from a mail or a bookmark could open an empty page, because the browser mixed kept old scripts with new ones. The browser now asks every time whether a page file changed (`Cache-Control: no-cache`); an unchanged file is not downloaded again.
+- Na een update van MVD kon een link uit een mail of een bladwijzer een lege pagina openen, omdat de browser bewaarde oude scripts mengde met nieuwe. De browser vraagt nu elke keer of een bestand van de pagina is gewijzigd (`Cache-Control: no-cache`); een ongewijzigd bestand wordt niet opnieuw opgehaald.
 - Runbook for the emergency door of a connected service (ADR 0005 decision 9): which door fits, how to open, close and try it, and a card per service (`docs/emergency-door.md`).
 - Draaiboek voor de nooddeur van een gekoppelde dienst (ADR 0005 besluit 9): welke deur past, hoe je hem opent, sluit en probeert, en een kaart per dienst (`docs/emergency-door.nl.md`).
 - Docs: ADR 0022 (proposed) describes voice in MVD, taken from RelaySynergy: speak and listen at the Concierge, speech models in a separate process, keys in the vault (#53). Nothing is built yet. / Documentatie: ADR 0022 (voorgesteld) beschrijft spraak in MVD, overgenomen uit RelaySynergy: praten en luisteren bij de Concierge, spraakmodellen in een apart proces, sleutels in de kluis (#53). Er is nog niets gebouwd.
