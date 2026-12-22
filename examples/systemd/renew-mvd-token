@@ -1,0 +1,45 @@
+#!/bin/sh
+# renew-mvd-token URL FILE: renew the agent token in FILE in its last 30 days (issue #101).
+#
+# Exits 0 when the token was renewed or is not due yet; any other outcome fails, so the
+# systemd unit shows as failed. The token never appears on a command line or in the output.
+set -eu
+usage='usage: renew-mvd-token URL FILE'
+url=${1:?$usage}
+file=${2:?$usage}
+case $url in
+  https://*) url=${url%/} ;;
+  *) echo "renew-mvd-token: the address must start with https://" >&2; exit 2 ;;
+esac
+for tool in curl jq; do
+  command -v "$tool" >/dev/null || { echo "renew-mvd-token: needs $tool" >&2; exit 1; }
+done
+[ -f "$file" ] && [ -r "$file" ] || { echo "renew-mvd-token: cannot read the token file" >&2; exit 1; }
+
+umask 077
+answer=$(mktemp)
+trap 'rm -f -- "$answer" "$file.new"' EXIT
+
+# call METHOD PATH: the HTTP status; the body goes to $answer. The header comes from stdin.
+call() {
+  printf 'Authorization: Bearer %s\n' "$(tr -d '\r\n' < "$file")" |
+    curl -sS --max-time 30 --proto '=https' -o "$answer" -w '%{http_code}' \
+      -X "$1" -H @- "$url$2" || { echo "renew-mvd-token: MVD cannot be reached" >&2; exit 1; }
+}
+
+status=$(call GET /api/core/token)
+[ "$status" = 200 ] || { echo "renew-mvd-token: MVD answered $status" >&2; exit 1; }
+# Not due yet (or a token without an end): nothing to do.
+if jq -e '.renewable_from == null
+          or ((.renewable_from | sub("\\+00:00$"; "Z") | fromdateiso8601) > now)' \
+     "$answer" >/dev/null; then
+  exit 0
+fi
+
+status=$(call POST /api/core/token/rotate)
+[ "$status" = 201 ] || { echo "renew-mvd-token: renewal refused ($status)" >&2; exit 1; }
+token=$(jq -er '.token | select(type == "string" and length > 0)' "$answer") ||
+  { echo "renew-mvd-token: no token in the answer" >&2; exit 1; }
+printf '%s\n' "$token" > "$file.new"
+mv -f -- "$file.new" "$file"
+echo "renew-mvd-token: renewed, the new token ends $(jq -r .expires_at "$answer")"

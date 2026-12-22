@@ -168,23 +168,31 @@ other tokens, such as ones carried over from an earlier service, are not.
 
 ### Renewing from a timer
 
-On the machine that keeps the agent's token in a file, a daily timer can renew it; it does
-nothing until the last 30 days, and writes the new token atomically:
+On the machine that keeps the agent's token in a file, a daily systemd timer renews it. The
+examples are in [`examples/systemd/`](../examples/systemd/):
+
+- `renew-mvd-token URL FILE` (needs `curl` and `jq`): asks `GET /api/core/token` whether the
+  token is in its last 30 days; if not, it does nothing. If it is, it calls
+  `POST /api/core/token/rotate` and writes the new token next to the old file with mode 0600,
+  then renames it over the old one. It hands the token to `curl` on standard input, so it
+  never shows on a command line, and never prints it. Any other answer (MVD unreachable, 401,
+  a refused renewal, an answer without a token) leaves the file alone and fails.
+- `mvd-token-renew@.service`: a oneshot unit, one instance per agent (`%i`), run as the user
+  that owns the token file, with only its own state directory writable.
+- `mvd-token-renew@.timer`: daily with up to an hour of random delay, and catches up after
+  the machine was off.
 
 ```bash
-#!/bin/sh
-# renew-mvd-token FILE: renew the token in FILE when MVD allows it (last 30 days).
-set -eu
-file=$1
-command -v curl >/dev/null && command -v jq >/dev/null || { echo "needs curl and jq" >&2; exit 1; }
-new=$(curl -fsS -X POST -H "Authorization: Bearer $(cat "$file")" \
-  https://mvd.example.test/api/core/token/rotate 2>/dev/null) || exit 0  # 409: not yet
-token=$(printf '%s' "$new" | jq -er .token)  # fails on a missing or empty token
-[ -n "$token" ] || exit 1
-umask 077
-printf '%s\n' "$token" > "$file.new"
-mv "$file.new" "$file"
+install -m 0755 examples/systemd/renew-mvd-token /usr/local/bin/renew-mvd-token
+install -m 0644 examples/systemd/mvd-token-renew@.service examples/systemd/mvd-token-renew@.timer \
+  /etc/systemd/system/
+# edit the address, the user and the token path in the service first
+systemctl daemon-reload
+systemctl enable --now mvd-token-renew@agent-a.timer
 ```
+
+A failed renewal shows in `systemctl --failed` and the unit's journal, and the next day's
+run tries again.
 
 The old token keeps working for an hour after a renewal, so a failed write can be fixed in
 that hour with `mvd operator renew` on the MVD machine.
