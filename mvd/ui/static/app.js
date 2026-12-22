@@ -2,6 +2,8 @@
 // Plain ES module, no build step, no eval (AGENTS.md).
 import { registerWorker, showPush } from "/static/push.js";
 import { boot, esc, markCurrent, pageFromHash } from "/static/ds/js/nav.js";
+import { menuIcons, menuModel } from "/static/menu.js";
+import { applyStoredTheme, bindAccountMenu, remembered } from "/static/account_menu.js";
 import { createI18n, formatDay } from "/static/ds/js/i18n.js";
 import { CASE_ICONS, casesSection, loadCases } from "/static/cases.js";
 import { showMonitoring } from "/static/monitoring.js";
@@ -20,6 +22,7 @@ import { approvalsBlock, showApprovals } from "/static/approvals.js";
 const OLD_TOKEN_KEY = "mvd.token";
 sessionStorage.removeItem(OLD_TOKEN_KEY);
 const icons = new Map();
+applyStoredTheme();
 
 async function json(url, options = {}) {
   const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
@@ -142,17 +145,20 @@ const methods = await fetch("/api/core/session/methods")
   .catch(() => null) || { passkey: true, password: true, token: true, link: true };
 const t = i18n.t;
 const main = document.getElementById("main");
-const header = document.querySelector(".ds-top");
 
-function setSignedIn(signedIn) {
-  for (const el of document.querySelectorAll(".mvd-account")) el.hidden = !signedIn;
+// person: GET /api/core/me, or null when nobody is signed in. menu: GET /api/core/nav.
+function setSignedIn(person, menu = []) {
+  const signedIn = Boolean(person);
+  account.show(person);
+  concierge.allow(signedIn && menu.some((d) => d.items.some((i) => i.path === "/concierge")));
+  document.querySelector(".ds-domains").hidden = !signedIn;
   // The service worker only shows push messages (ADR 0014); registering it again is harmless.
   if (signedIn) registerWorker();
 }
 
 // problem: "token", "passkey", "password", "code", "link", "throttled" or "" (nothing failed yet)
 function showSignin(problem = "") {
-  setSignedIn(false);
+  setSignedIn(null);
   const message = {
     token: "signin.failed", passkey: "signin.passkey_failed", password: "signin.password_failed",
     code: "signin.code_failed", link: "signin.link_failed", throttled: "signin.too_many",
@@ -402,28 +408,29 @@ function showTotpSetup(box, setup) {
 }
 
 async function renderNav(menu) {
-  const names = new Set(["ellipsis", ...menu.flatMap((d) => [d.icon, ...d.items.map((i) => i.icon)])]);
-  await Promise.all([...names].map(loadIcon));
-  const reception = menu.find((d) => d.domain === "ui");
-  const rest = menu.filter((d) => d.domain !== "ui");
-  const asDomain = (d) => ({ id: d.items[0].path.slice(1), label: d.label, icon: d.icon, href: `#${d.items[0].path}` });
-  const model = {
-    reception: reception ? asDomain(reception) : { id: "reception", label: "domain.reception", icon: "house", href: "#/reception" },
-    groups: [{ id: "estate", label: "domain.group.estate", domains: rest.filter((d) => d.domain !== "core").map(asDomain) }],
-    pinned: ["monitoring", "docs", "ai"],
-    // Core's entries (Roles, Settings) each get their own place in the manage group.
-    manage: {
-      id: "manage",
-      label: "domain.group.manage",
-      domains: rest.filter((d) => d.domain === "core").flatMap((d) => d.items.map((i) => ({ id: i.path.slice(1), label: i.label, icon: i.icon, href: `#${i.path}` }))),
-    },
-    more: { label: "shell.more", title: "shell.more.title", icon: "ellipsis" },
-  };
+  await Promise.all(menuIcons(menu).map(loadIcon));
+  const model = menuModel(menu);
   // A fresh, empty nav element: the design system binds each nav element once, so a second
   // start() (sign in again, or a sign-in link in an open tab) needs a new one to bind.
   const old = document.querySelector(".ds-domains");
   old.replaceWith(old.cloneNode(false));
   boot({ domains: model, t, icon: (name) => icons.get(name) || "" });
+}
+
+// How much waits for you, on the Reception entry of the menu: approvals and proposals to
+// decide and open cases. A list you may not read counts as nothing.
+async function countWaiting() {
+  const list = (url, pick) => json(url).then(pick, () => []);
+  const [approvals, proposals, cases] = await Promise.all([
+    list("/api/core/approvals", (a) => a.to_decide),
+    list("/api/core/proposals", (p) => p.to_decide),
+    loadCases(json).then((found) => found || [], () => []),
+  ]);
+  const count = approvals.length + proposals.length + cases.length;
+  for (const link of document.querySelectorAll('.ds-domains a[data-page="reception"]')) {
+    link.querySelector(".mvd-count")?.remove();
+    if (count) link.insertAdjacentHTML("beforeend", `<span class="mvd-count"><span aria-hidden="true">${count > 99 ? "99+" : count}</span><span class="ds-visually-hidden">${esc(t("nav.waiting", { count }))}</span></span>`);
+  }
 }
 
 async function showReception() {
@@ -435,12 +442,11 @@ async function showReception() {
   main.innerHTML = `<h1>${esc(t("reception.title"))}</h1><p>${esc(t("reception.intro"))}</p>${waiting}${open}
     <ul class="mvd-health">${rows.map((r) => `<li class="ds-card">${icons.get(r.icon) || ""}
       <span>${esc(t(r.label))}</span>
-      <span class="ds-status ds-status--${r.moved && Object.hasOwn(state, r.status) ? state[r.status] : "info"}">${esc(t(r.moved ? `status.${r.status}` : "status.not_moved"))}</span></li>`).join("")}</ul>`;
+      <span class="ds-status ds-status--${Object.hasOwn(state, r.status) ? state[r.status] : "info"}">${esc(t(`status.${r.status}`))}</span></li>`).join("")}</ul>`;
 }
 
-function showDomain(name) {
-  main.innerHTML = `<h1>${esc(t(`domain.${name}`))}</h1><p>${esc(t(`domain.${name}.about`))}</p>
-    <p class="ds-callout ds-callout--info">${esc(t("domain.not_moved"))}</p>`;
+function showUnknown() {
+  main.innerHTML = `<h1>${esc(t("page.unknown"))}</h1><p><a href="#/reception">${esc(t("page.unknown.back"))}</a></p>`;
 }
 
 async function route() {
@@ -448,7 +454,7 @@ async function route() {
   markCurrent(document.querySelector(".ds-domains"), page);
   try {
     if (page === "reception") await showReception();
-    else if (page === "passkeys") await showPasskeys();
+    else if (page === "account" || page === "passkeys") await showPasskeys();
     else if (page === "approvals") await showApprovals({ main, t, i18n, json });
     else if (page === "push") await showPush({ main, t, json });
     else if (page === "monitoring") await showMonitoring({ main, t, i18n, json, icons, loadIcon });
@@ -461,12 +467,13 @@ async function route() {
     else if (page === "concierge") await showConcierge({ main, t, i18n, json, icons, loadIcon, signin: () => showSignin() });
     else if (page === "settings") await showSettings({ main, t, json, signin: () => showSignin() });
     else if (page === "security") await showSecurity({ main, t, i18n, json, icons, loadIcon, passkey: passkeysSupported() ? signInWithPasskey : null });
-    else showDomain(page);
+    else showUnknown();
   } catch (error) {
     if (error.signin) return showSignin();
     main.innerHTML = `<p class="ds-callout ds-callout--danger" role="alert">${esc(t("error.load"))}</p>`;
   }
   document.getElementById("route-status").textContent = main.querySelector("h1")?.textContent || "";
+  countWaiting();
 }
 
 // The panel shows your latest open thread with the Concierge (ADR 0004 decision 4). What you
@@ -478,11 +485,11 @@ function bindConcierge() {
   const API = "/api/concierge/threads";
   let current = null;
   let loading = null;
-  loadIcon("concierge-bell").then((svg) => { openButton.innerHTML = svg; });
+  loadIcon("concierge-bell").then((svg) => { openButton.querySelector(".mvd-concierge-open__icon").innerHTML = svg; });
   const line = (m) => `<li class="${m.from_concierge ? "" : "mvd-mine"}">${esc(m.text)}</li>`;
   const footer = () => `<li class="ds-muted"><a href="#/concierge${current ? `?thread=${esc(current)}` : ""}">${esc(t("concierge.panel.all"))}</a></li>`;
-  // Wide screens show the panel without opening it, so it loads after every sign-in too, and
-  // again before every message, so a message goes into the thread that is open now.
+  // Loads when the panel opens and again before every message, so a message goes into the
+  // thread that is open now.
   function load() {
     loading = fill();
     return loading;
@@ -497,23 +504,29 @@ function bindConcierge() {
       log.innerHTML = `<li role="alert">${esc(t(error.signin ? "signin.failed" : "error.load"))}</li>`;
     }
   }
+  // Next to the page on a wide screen, over the page on a narrower one, never on a phone
+  // (there Concierge is a tab). Closed until asked for; a wide screen remembers it.
+  const wide = matchMedia("(min-width:1101px)");
+  const OPEN_KEY = "mvd.concierge.open";
   const setOpen = (open) => {
-    panel.classList.toggle("mvd-open", open);
+    panel.hidden = !open;
+    panel.parentElement.classList.toggle("mvd-with-concierge", open);
     openButton.setAttribute("aria-expanded", String(open));
-    if (open) {
-      load();
-      panel.querySelector("textarea").focus();
-    } else openButton.focus();
+    if (open) load();
   };
-  openButton.addEventListener("click", () => setOpen(true));
-  panel.querySelector(".mvd-concierge-close").addEventListener("click", () => setOpen(false));
-  panel.addEventListener("keydown", (event) => { if (event.key === "Escape" && panel.classList.contains("mvd-open")) setOpen(false); });
-  // On a phone the open panel covers the page, so following its link closes it first.
+  const choose = (open) => {
+    setOpen(open);
+    remembered.set(OPEN_KEY, open ? "1" : "0");
+    (open ? panel.querySelector("textarea") : openButton).focus();
+  };
+  openButton.addEventListener("click", () => choose(panel.hidden));
+  panel.querySelector(".mvd-concierge-close").addEventListener("click", () => choose(false));
+  panel.addEventListener("keydown", (event) => { if (event.key === "Escape") choose(false); });
+  // Over the page the open panel hides it, so following its link closes the panel first.
   log.addEventListener("click", (event) => {
-    if (!event.target.closest("a")) return;
-    panel.classList.remove("mvd-open");
-    openButton.setAttribute("aria-expanded", "false");
+    if (event.target.closest("a") && !wide.matches) setOpen(false);
   });
+  wide.addEventListener("change", () => { if (!wide.matches && !panel.hidden) setOpen(false); });
   panel.querySelector("form").addEventListener("submit", async (event) => {
     event.preventDefault();
     const form = event.target;
@@ -547,15 +560,23 @@ function bindConcierge() {
       if (button) button.disabled = false;
     }
   });
-  return { load };
+  return {
+    /** Whether this person may use the Concierge; false (or signed out) hides button and panel. */
+    allow(may) {
+      openButton.hidden = !may;
+      if (!may) setOpen(false);
+      else if (panel.hidden && wide.matches && remembered.get(OPEN_KEY) === "1") setOpen(true);
+    },
+    /** Draw the open panel again, in the language of now. */
+    refresh() { if (!panel.hidden) load(); },
+  };
 }
 
 async function start() {
-  const menu = await json("/api/core/nav");
-  setSignedIn(true);
+  const [person, menu] = await Promise.all([json("/api/core/me"), json("/api/core/nav")]);
   await renderNav(menu);
+  setSignedIn(person, menu);
   i18n.apply(document);
-  concierge.load();
   await route();
 }
 
@@ -576,7 +597,15 @@ async function redeemLink() {
 }
 
 const concierge = bindConcierge();
-document.getElementById("signout").addEventListener("click", signOut);
+const account = bindAccountMenu({
+  i18n,
+  onLanguage(code) {
+    i18n.setLocale(code); // the shell's own texts; the page and the panel are drawn again
+    concierge.refresh();
+    route();
+  },
+  onSignOut: signOut,
+});
 const begin = () => start().catch((error) => (error.signin ? showSignin() : null));
 // A link opened in a tab where MVD is already open changes only the fragment, so the
 // hashchange handler redeems it too before drawing the page.
