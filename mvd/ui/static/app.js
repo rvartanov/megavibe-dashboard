@@ -20,6 +20,7 @@ import { showConversations } from "/static/conversations.js";
 import { showTasks, tasksBlock } from "/static/tasks.js";
 import { approvalsBlock, showApprovals } from "/static/approvals.js";
 import { bindRequests, requestsBlock } from "/static/requests.js";
+import { showLog } from "/static/log.js";
 
 // Signed-in browsers hold an HttpOnly session cookie; script never sees a secret.
 const OLD_TOKEN_KEY = "mvd.token";
@@ -547,6 +548,7 @@ async function route() {
     else if (page === "conversations") await showConversations({ main, t, json, icons, loadIcon, signin: () => showSignin() });
     else if (page === "tasks") await showTasks({ main, t, json, icons, loadIcon, signin: () => showSignin() });
     else if (page === "concierge") await showConcierge({ main, t, i18n, json, icons, loadIcon, signin: () => showSignin() });
+    else if (page === "log") await showLog({ main, t, json, icons, loadIcon });
     else if (page === "settings") await showSettings({ main, t, json, signin: () => showSignin() });
     else if (page === "security") await showSecurity({ main, t, i18n, json, icons, loadIcon, passkey: passkeysSupported() ? signInWithPasskey : null });
     else showUnknown();
