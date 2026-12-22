@@ -78,7 +78,11 @@ def read_token(path: Path) -> str:
         raise AgentError("error.token_unreadable", kind=type(exc).__name__) from None
     if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077 or info.st_uid != os.getuid():
         raise AgentError("error.token_mode")
-    token = path.read_text(encoding="ascii").strip()
+    try:
+        token = path.read_text(encoding="ascii").strip()
+    except (OSError, ValueError) as exc:
+        # Not chained: a decoding error holds the whole file, token included.
+        raise AgentError("error.token_unreadable", kind=type(exc).__name__) from None
     if not token:
         raise AgentError("error.token_empty")
     return token

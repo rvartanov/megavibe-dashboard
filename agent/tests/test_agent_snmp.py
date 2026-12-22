@@ -8,6 +8,7 @@ import json
 import logging
 import sys
 import threading
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
@@ -18,7 +19,7 @@ from typing import Any
 import pytest
 from mvd_agent import vault
 from mvd_agent.checks import snmp
-from mvd_agent.client import AgentError
+from mvd_agent.client import AgentError, read_token
 from pysnmp.carrier.asyncio.dgram import udp
 from pysnmp.entity import config, engine
 from pysnmp.entity.rfc3413 import cmdrsp, context
@@ -237,6 +238,40 @@ def test_without_the_extra_the_check_says_so(monkeypatch: pytest.MonkeyPatch) ->
     assert error.value.code == "not_installed"
 
 
+@pytest.mark.parametrize(
+    ("oid", "value"),
+    [
+        (f"{NAME}.1", rfc1902.Counter64(2**62)),  # would ask for that many bytes
+        (f"{NAME}.1", rfc1902.Integer32(-1)),
+        (UPTIME, rfc1902.Integer32(-100)),
+        (UPTIME, rfc1902.OctetString("soon")),
+        (f"{IN_ERRORS}.2", rfc1902.Integer32(-5)),
+    ],
+)
+def test_odd_values_are_not_understood(oid: str, value: Any) -> None:
+    with running(router() | {oid: value}) as device, pytest.raises(snmp.SnmpError) as error:
+        snmp.read_device(settings(device.port), GOOD)
+    assert error.value.code == "bad_answer"
+
+
+def test_a_slow_name_lookup_stays_within_the_time_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    release = threading.Event()
+    monkeypatch.setattr(snmp.socket, "getaddrinfo", lambda *_, **__: [][: release.wait(20)])
+    started = time.monotonic()
+    with pytest.raises(snmp.SnmpError) as error:
+        snmp.read_device(settings(host="router.example.test", timeout_seconds=0.3), GOOD)
+    release.set()
+    assert error.value.code == "name_unknown"
+    assert time.monotonic() - started < 5
+
+
+@pytest.mark.parametrize("host", ["a" * 253, "xn--\u00e9"])
+def test_a_host_that_is_not_a_name_is_not_found(host: str) -> None:
+    with pytest.raises(snmp.SnmpError) as error:
+        snmp.read_device(settings(host=host), GOOD)
+    assert error.value.code == "name_unknown"
+
+
 # -- judging ------------------------------------------------------------------------------
 
 
@@ -310,6 +345,17 @@ def test_a_restart_never_looks_like_errors_or_traffic() -> None:
     assert "wan.errors_per_minute" not in result.metrics
 
 
+def test_a_restart_shows_from_the_uptime_even_when_the_clock_is_off() -> None:
+    result = after(60, reading(5000), reading(61, in_errors=500))
+    assert (result.status, result.facts["restarted"]) == ("healthy", True)
+
+
+def test_two_readings_close_together_give_no_rate() -> None:
+    result = after(2, reading(), reading(in_errors=1))
+    assert result.status == "healthy"
+    assert "wan.errors_per_minute" not in result.metrics
+
+
 def test_a_counter_that_went_back_gives_no_number() -> None:
     result = after(60, reading(in_octets=5000), reading(in_octets=10))
     assert "wan.in_bps" not in result.metrics
@@ -367,6 +413,7 @@ ITEM = {"user": USER, "auth_password": AUTH, "priv_password": PRIV}
         json.dumps(ITEM | {"auth_password": "short"}),
         json.dumps(ITEM | {"priv_password": None}),
         json.dumps({"user": USER, "auth_password": AUTH}),
+        json.dumps(ITEM | {"auth_password": "synthetic-\u20ac"}),
     ],
 )
 def test_an_incomplete_vault_item_is_unknown_and_not_repeated(item: str) -> None:
@@ -400,6 +447,14 @@ def test_only_a_refused_sign_in_reads_the_vault_again(code: str, status: str, ag
     assert bool(forgotten) is again
 
 
+def test_an_unexpected_fault_is_a_result_too() -> None:
+    def explode(*_: Any) -> snmp.Reading:
+        raise MemoryError
+
+    result = snmp.SnmpCheck(lambda _: json.dumps(ITEM), read=explode).measure(raw(), T0, None)
+    assert (result.status, result.facts["error"]) == ("unknown", "bad_answer")
+
+
 def test_measures_a_device_from_reference_to_result() -> None:
     with running(router()) as device:
         check = snmp.SnmpCheck(lambda _: json.dumps(ITEM))
@@ -410,6 +465,16 @@ def test_measures_a_device_from_reference_to_result() -> None:
         )
     assert (first.status, second.status) == ("healthy", "failed")
     assert second.summary_nl == "Geen verbinding op wan"
+
+
+def test_a_token_file_that_is_not_text_never_shows_the_token(tmp_path: Path) -> None:
+    path = tmp_path / "token"
+    path.write_bytes(b"\xef\xbb\xbfsynthetic-token")
+    path.chmod(0o600)
+    with pytest.raises(AgentError) as error:
+        read_token(path)
+    assert "synthetic" not in repr(error.value)
+    assert error.value.__suppress_context__
 
 
 # -- the vault ----------------------------------------------------------------------------
@@ -449,6 +514,10 @@ def test_the_vault_is_read_with_its_own_token_and_kept_for_an_hour(
     now[0] = vault.KEEP_SECONDS
     reader.read("shared/network/router")
     assert len(asked) == 2
+    reader.forget("shared/network/router")  # just read: a lasting mismatch does not hammer
+    reader.read("shared/network/router")
+    assert len(asked) == 2
+    now[0] += vault.REFUSED_SECONDS
     reader.forget("shared/network/router")
     reader.read("shared/network/router")
     assert len(asked) == 3

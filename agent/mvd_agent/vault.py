@@ -2,9 +2,10 @@
 
 The machine's own token never reads the vault (ADR 0006 decision 2). A check that needs a
 secret uses a second token, from its own private file: a token of a role that may read that
-one vault folder (ADR 0012), so ending the assignment ends the access. Every read passes the
-normal permission check and is audited by MVD. A secret stays in memory for at most
-:data:`KEEP_SECONDS`, is never written to disk and never appears in an error or a log.
+one vault folder (ADR 0012), so ending the assignment stops the next read. Every read passes
+the normal permission check and is audited by MVD. A secret is used for at most
+:data:`KEEP_SECONDS` after it was read, is never written to disk and never appears in an error
+or a log.
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ from pathlib import Path
 from mvd_agent.client import AgentError, call, check_url, read_token
 
 KEEP_SECONDS = 3600.0
+REFUSED_SECONDS = 300.0  # a sign-in that stays refused is read again this often at most
 MAX_PART = 128
 
 
@@ -43,10 +45,10 @@ class VaultReader:
         """The value; :class:`ValueError` for a bad reference, :class:`AgentError` when MVD
         does not give it."""
         folder, name = split_reference(reference)
-        kept = self._kept.get(reference)
-        if kept is not None and self._clock() - kept[0] < KEEP_SECONDS:
-            return kept[1]
-        self._kept.pop(reference, None)
+        now = self._clock()
+        self._kept = {r: k for r, k in self._kept.items() if now - k[0] < KEEP_SECONDS}
+        if reference in self._kept:
+            return self._kept[reference][1]
         answer = call(
             self._base,
             "POST",
@@ -61,5 +63,9 @@ class VaultReader:
         return value
 
     def forget(self, reference: str) -> None:
-        """Read it again next time: the device refused it, so it may have been changed."""
-        self._kept.pop(reference, None)
+        """Read it again next time: the device refused it, so it may have been changed. One
+        read less than :data:`REFUSED_SECONDS` ago stays, so a lasting mismatch does not read
+        the vault at every measurement."""
+        kept = self._kept.get(reference)
+        if kept is not None and self._clock() - kept[0] >= REFUSED_SECONDS:
+            del self._kept[reference]

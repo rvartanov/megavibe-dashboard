@@ -11,6 +11,7 @@ dependencies = []
 # Only for a machine that reads network devices over SNMPv3 (mvd_agent.checks.snmp).
 snmp = [
     "cryptography==51.0.1",
+    "pyasn1==0.6.5",
     "pysnmp==7.1.35; python_full_version >= '3.11.5'",
 ]
 

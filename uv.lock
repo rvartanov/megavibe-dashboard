@@ -1120,12 +1120,14 @@ source = { editable = "agent" }
 [package.optional-dependencies]
 snmp = [
     { name = "cryptography" },
+    { name = "pyasn1" },
     { name = "pysnmp", marker = "python_full_version >= '3.11.5'" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "cryptography", marker = "extra == 'snmp'", specifier = "==51.0.1" },
+    { name = "pyasn1", marker = "extra == 'snmp'", specifier = "==0.6.5" },
     { name = "pysnmp", marker = "python_full_version >= '3.11.5' and extra == 'snmp'", specifier = "==7.1.35" },
 ]
 provides-extras = ["snmp"]

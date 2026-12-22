@@ -23,7 +23,11 @@ from __future__ import annotations
 
 import asyncio
 import json
+import queue
 import re
+import socket
+import threading
+import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -56,8 +60,10 @@ OPER_STATUS = {
 MAX_PORTS = 6  # an observation holds at most 50 metrics
 MAX_DEVICE_PORTS = 1024  # a device that keeps naming ports is cut off here
 MAX_TIMEOUT = 60.0
+MIN_RATE_SECONDS = 10.0  # shorter than this, one error would look like many a minute
 TRY_SECONDS = 2.0
 RETRIES = 2
+NO_ACCESS = (6, 16)  # noAccess and authorizationError (RFC 3416)
 MIN_PASSWORD = 8  # RFC 3414 section 11.2
 AUTH = ("sha", "sha256", "sha512")
 PORT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._:/@-]{0,63}")
@@ -160,10 +166,11 @@ class Credentials:
             user, auth, priv = (raw.get(k) for k in ("user", "auth_password", "priv_password"))
             if (
                 isinstance(user, str)
-                and 1 <= len(user.encode()) <= 32
+                and 1 <= len(user) <= 32
                 and isinstance(auth, str)
                 and isinstance(priv, str)
                 and min(len(auth), len(priv)) >= MIN_PASSWORD
+                and (user + auth + priv).isascii()
             ):
                 return cls(user, auth, priv)
         raise SnmpError("credential_invalid")
@@ -202,14 +209,19 @@ Reader = Callable[[Settings, Credentials], Reading]
 
 
 def read_device(settings: Settings, credentials: Credentials) -> Reading:
-    """One reading, within ``timeout_seconds`` in all; :class:`SnmpError` when it fails."""
+    """One reading, within ``timeout_seconds`` in all; :class:`SnmpError` when it fails.
+    Call it from a thread without a running event loop."""
+    end = time.monotonic() + settings.timeout_seconds
     try:
         import pysnmp.hlapi.v3arch.asyncio  # noqa: F401
     except ImportError:
         raise SnmpError("not_installed") from None
 
+    address = resolve(settings.host, settings.port, settings.timeout_seconds)
+
     async def limited() -> Reading:
-        return await asyncio.wait_for(_read(settings, credentials), settings.timeout_seconds)
+        left = max(0.0, end - time.monotonic())
+        return await asyncio.wait_for(_read(settings, credentials, address), left)
 
     try:
         return asyncio.run(limited())
@@ -217,9 +229,32 @@ def read_device(settings: Settings, credentials: Credentials) -> Reading:
         raise SnmpError("no_answer") from None
 
 
-async def _read(settings: Settings, credentials: Credentials) -> Reading:
+def resolve(host: str, port: int, seconds: float) -> str:
+    """The first address of a name. The system's lookup cannot be cut off, so it runs in a
+    thread that is left behind when it takes too long."""
+    answer: queue.Queue[str | None] = queue.Queue()
+
+    def look_up() -> None:
+        try:
+            found = socket.getaddrinfo(host, port, type=socket.SOCK_DGRAM)
+            answer.put(str(found[0][4][0]))
+        except (OSError, ValueError, IndexError):  # ValueError: not a name at all
+            answer.put(None)
+
+    threading.Thread(target=look_up, daemon=True).start()
+    try:
+        address = answer.get(timeout=seconds)
+    except queue.Empty:
+        address = None
+    if address is None:
+        raise SnmpError("name_unknown")
+    return address
+
+
+async def _read(settings: Settings, credentials: Credentials, address: str) -> Reading:
     from pysnmp.error import PySnmpError
     from pysnmp.hlapi.v3arch import asyncio as snmp
+    from pysnmp.proto.rfc1902 import OctetString
 
     protocols = {
         "sha": snmp.USM_AUTH_HMAC96_SHA,
@@ -233,14 +268,14 @@ async def _read(settings: Settings, credentials: Credentials) -> Reading:
         authProtocol=protocols[settings.auth_protocol],
         privProtocol=snmp.USM_PRIV_CFB128_AES,
     )
-    family = snmp.Udp6TransportTarget if ":" in settings.host else snmp.UdpTransportTarget
+    family = snmp.Udp6TransportTarget if ":" in address else snmp.UdpTransportTarget
     engine = snmp.SnmpEngine()
     try:
         try:
             target = await family.create(
-                (settings.host, settings.port), timeout=TRY_SECONDS, retries=RETRIES
+                (address, settings.port), timeout=TRY_SECONDS, retries=RETRIES
             )
-        except (PySnmpError, OSError):
+        except (PySnmpError, OSError, ValueError):
             raise SnmpError("name_unknown") from None
 
         def wanted(oids: list[str]) -> list[Any]:
@@ -276,7 +311,9 @@ async def _read(settings: Settings, credentials: Credentials) -> Reading:
                         raise SnmpError("bad_answer")  # going round in circles
                     last = oid
                     seen += 1
-                    name = bytes(value).decode("utf-8", "replace")
+                    if not isinstance(value, OctetString):
+                        raise SnmpError("bad_answer")
+                    name = value.asOctets().decode("utf-8", "replace")
                     if name in settings.interfaces:
                         found.setdefault(name, oid[len(IF_NAME) + 1 :])
                 if not rows:
@@ -307,7 +344,12 @@ def _order(oid: str) -> tuple[int, ...]:
 
 
 def _number(value: Any) -> int | None:
-    return None if value is None else int(value)
+    if value is None:
+        return None
+    number = int(value)
+    if number < 0:
+        raise SnmpError("bad_answer")
+    return number
 
 
 def _checked(answer: Any) -> list[tuple[str, Any]]:
@@ -331,7 +373,7 @@ def _checked(answer: Any) -> list[tuple[str, Any]]:
         )
         raise SnmpError("refused" if isinstance(indication, refused) else "bad_answer")
     if status:
-        raise SnmpError("not_allowed")
+        raise SnmpError("not_allowed" if int(status) in NO_ACCESS else "bad_answer")
     missing = (rfc1905.NoSuchObject, rfc1905.NoSuchInstance, rfc1905.EndOfMibView)
     return [(str(oid), None if isinstance(value, missing) else value) for oid, value in rows]
 
@@ -394,10 +436,14 @@ def judge(settings: Settings, reading: Reading, now: datetime, previous: Previou
     facts: dict[str, str | int | float | bool] = {}
     elapsed = 0.0 if previous is None else (now - previous.at).total_seconds()
     # Counters start at zero again when the device restarts: then there is no difference.
-    restarted = previous is not None and reading.uptime_seconds < elapsed
+    restarted = previous is not None and (
+        reading.uptime_seconds < elapsed
+        or reading.uptime_seconds < previous.metrics.get("uptime_seconds", 0)
+    )
     if restarted:
         facts["restarted"] = True
     down: list[str] = []
+    missing: list[str] = []
     unclear: list[str] = []
     errors: list[tuple[str, float]] = []
     for name in settings.interfaces:
@@ -405,7 +451,7 @@ def judge(settings: Settings, reading: Reading, now: datetime, previous: Previou
         if values is None:
             # A dialled connection (PPPoE) leaves the list when it is down.
             facts[f"{name}.state"] = "missing"
-            down.append(name)
+            missing.append(name)
             continue
         state = values.get("oper_status")
         facts[f"{name}.state"] = OPER_STATUS.get(state or 0, "unknown")
@@ -416,7 +462,7 @@ def judge(settings: Settings, reading: Reading, now: datetime, previous: Previou
         for key in ("in_octets", "out_octets", "in_errors", "out_errors"):
             if key in values:
                 metrics[f"{name}.{key}"] = values[key]
-        if previous is None or restarted or elapsed < 1:
+        if previous is None or restarted or elapsed < MIN_RATE_SECONDS:
             continue
         for way in ("in", "out"):
             octets = _grown(metrics, previous.metrics, f"{name}.{way}_octets")
@@ -433,6 +479,15 @@ def judge(settings: Settings, reading: Reading, now: datetime, previous: Previou
         names = ", ".join(down)
         return Result(
             "failed", f"No connection on {names}", f"Geen verbinding op {names}", metrics, facts
+        )
+    if missing:
+        names = ", ".join(missing)
+        return Result(
+            "failed",
+            f"Not found on the device: {names} (down, or the name is different)",
+            f"Niet gevonden op het apparaat: {names} (geen verbinding, of de naam is anders)",
+            metrics,
+            facts,
         )
     if unclear:
         names = ", ".join(unclear)
@@ -489,4 +544,6 @@ class SnmpCheck:
                 # a reason to, so a long outage does not read the secret every minute.
                 self.forget(settings.credential)
             return failure(exc.code)
+        except Exception:  # noqa: BLE001 - one check never stops the agent; nothing is repeated
+            return failure("bad_answer")
         return judge(settings, reading, now, previous)

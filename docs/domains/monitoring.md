@@ -122,16 +122,19 @@ registry yet.
 4. If the device can limit what a user sees (a view), allow only `1.3.6.1.2.1.1.3`,
    `1.3.6.1.2.1.2.2` and `1.3.6.1.2.1.31.1.1`.
 5. Put the sign-in in the vault as one item, for example `shared/network/router`, with the value
-   `{"user": "...", "auth_password": "...", "priv_password": "..."}`.
+   `{"user": "...", "auth_password": "...", "priv_password": "..."}` (plain ASCII, passwords of
+   at least 8 characters).
 6. Make a role that may read that folder only (`security.secret.read` on
-   `vault:shared/network`), let an agent of its own fill it, and store that agent's token in a
+   `vault:shared/network`, in the mode free or report: with approve every reading would wait for
+   a person), let an agent of its own fill it, and store that agent's token in a
    private file (mode 0600) of the agent user on the measuring machine. The machine's own token
    never reads the vault ([ADR 0006](../adr/0006-central-routes-dns-certificates.md)).
 7. Install the agent there with its extra: `mvd-agent[snmp]` (Python 3.11.5 or newer).
 
-The agent keeps the sign-in in memory for at most an hour, reads it again after the device refused
-it, and never writes it to disk, a log or an observation. To change the passwords: change the vault
-item first, then the device; the check is `unknown` until both match.
+The agent uses the sign-in for at most an hour after it read it, also when the role has ended by
+then. When the device refuses it, the agent reads the vault again, at most every five minutes. It
+never writes the sign-in to disk, a log or an observation. To change the passwords: change the
+vault item first, then the device; the check is `unknown` until both match.
 
 ## Notices
 
