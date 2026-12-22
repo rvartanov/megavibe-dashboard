@@ -67,6 +67,9 @@ class Report:
     log: int = 0
     # Registers the hub made itself, naming nobody: the first administrator stands in.
     unnamed: int = 0
+    # Rows written with the hub's own command line on the machine (its participant
+    # ``local-operator``, never in the participant table): the first administrator stands in.
+    operator: int = 0
     # Kept versions that the privacy check would refuse as new text.
     flagged: int = 0
     proposals: int = 0
@@ -84,6 +87,10 @@ class Rows:
     people_fields: dict[str, dict[str, bool]] = field(default_factory=dict)
 
 
+# The participant the hub's command line acts as (hub ``service.LOCAL_OPERATOR``).
+LOCAL_OPERATOR = "local-operator"
+
+
 def _flag(*texts: str) -> int:
     return int(any(findings(t) for t in texts if t))
 
@@ -94,6 +101,9 @@ def read(conn: sqlite3.Connection, known: Mapping[str, str]) -> tuple[Rows, Repo
     rows, report = Rows(), Report()
 
     def who(hub_id: object, what: str) -> str:
+        if str(hub_id) == LOCAL_OPERATOR:
+            report.operator += 1
+            return LOCAL_OPERATOR
         if str(hub_id) not in known:
             raise HubImportError(f"a {what} names a participant that is not imported")
         return str(hub_id)
@@ -264,7 +274,15 @@ def write(
     stand_in: str | None = None,
 ) -> None:
     """Write the rows inside the caller's transaction, hub ids turned into MVD ids.
-    ``stand_in`` is the MVD principal for a register that names nobody."""
+    ``stand_in`` is the MVD principal for a register that names nobody and for what the
+    hub's command line wrote."""
+
+    def pid(hub_id: str) -> str | None:
+        return stand_in if hub_id == LOCAL_OPERATOR else ids[hub_id]
+
+    def act(hub_id: str) -> str:
+        return "operator:hub-cli (hub)" if hub_id == LOCAL_OPERATOR else actors[hub_id]
+
     db.executemany(
         "INSERT INTO docs_page (path, version, owner, created_at, updated_at)"
         " VALUES (?, ?, ?, ?, ?)",
@@ -273,7 +291,7 @@ def write(
     db.executemany(
         "INSERT INTO docs_version (path, version, title, body, reason, source, author, actor,"
         " restored_from, created_at) VALUES (?, ?, ?, ?, ?, '', ?, ?, ?, ?)",
-        [(*v[:5], ids[v[5]], actors[v[5]], v[6], v[7]) for v in rows.versions],
+        [(*v[:5], pid(v[5]), act(v[5]), v[6], v[7]) for v in rows.versions],
     )
     db.executemany(
         "INSERT INTO docs_register (name, title, about, fields, updated_by, created_at,"
@@ -291,8 +309,8 @@ def write(
                 _people(e[3], rows.people_fields.get(e[0], {}), ids),
                 e[4],
                 e[5],
-                ids[e[6]],
-                actors[e[6]],
+                pid(e[6]),
+                act(e[6]),
                 e[7],
             )
             for e in rows.entries
@@ -301,10 +319,10 @@ def write(
     db.executemany(
         "INSERT INTO docs_value (key, version, value, reason, author, actor, created_at)"
         " VALUES (?, 1, ?, '', ?, ?, ?)",
-        [(v[0], v[1], ids[v[2]], actors[v[2]], v[3]) for v in rows.values],
+        [(v[0], v[1], pid(v[2]), act(v[2]), v[3]) for v in rows.values],
     )
     db.executemany(
         "INSERT INTO docs_log (seq, kind, day, text, page, source, author, actor, created_at)"
         " VALUES (?, ?, ?, ?, ?, '', ?, ?, ?)",
-        [(*line[:5], ids[line[5]], actors[line[5]], line[6]) for line in rows.log],
+        [(*line[:5], pid(line[5]), act(line[5]), line[6]) for line in rows.log],
     )
