@@ -179,7 +179,9 @@ def build(
         return None
     items = []
     for o in chosen:
-        system = registry.systems[o.check.system].name
+        # A notice may be about something that was removed since.
+        found = registry.systems.get(o.check.system)
+        system = o.check.system if found is None else found.name
         lines = [
             o.observation.summary(language),
             t("mail.line.check", check=o.check.id, type=o.check.type),

@@ -654,7 +654,8 @@ def _monitoring_merge(args: argparse.Namespace, lang: str) -> int:
                     core.audit.append(
                         "operator:cli",
                         "monitoring.registry.manage",
-                        f"monitoring merge added={len(done.added)} changed={len(done.changed)}",
+                        "monitoring merge"
+                        f" added={','.join(done.added)} changed={','.join(done.changed)}",
                         "ok",
                     )
         except MONITORING_ERRORS as exc:

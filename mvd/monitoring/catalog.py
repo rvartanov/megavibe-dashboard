@@ -52,7 +52,7 @@ class ImportReport:
         return asdict(self)
 
 
-def _settings_text(check: Check) -> str:
+def settings_text(check: Check) -> str:
     try:
         return json.dumps(check.settings, ensure_ascii=False, allow_nan=False)
     except (TypeError, ValueError) as exc:
@@ -143,7 +143,7 @@ class Catalog:
                     check.type,
                     check.interval_seconds,
                     check.severity,
-                    _settings_text(check),
+                    settings_text(check),
                     None if until is None else ts(until),
                 ),
             )

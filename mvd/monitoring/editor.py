@@ -14,16 +14,27 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Collection, Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any
 
-from mvd.monitoring.catalog import Catalog
+from mvd.monitoring.catalog import Catalog, settings_text
 from mvd.monitoring.model import has_control
 from mvd.monitoring.monitors import PUSH, PullType
 from mvd.monitoring.monitors.common import Field
-from mvd.monitoring.registry import Check, Registry, System, parse, raw_tables, to_tables
+from mvd.monitoring.registry import (
+    ADDRESSES,
+    Check,
+    Registry,
+    System,
+    digest,
+    parse,
+    raw_tables,
+    to_tables,
+    without_keys,
+)
+from mvd.monitoring.runner import changed_note
 from mvd.monitoring.store import Ledger
 
 DEFAULT_INTERVAL = 300
@@ -77,7 +88,14 @@ def _fits(field: Field, value: object) -> bool:
 
 
 def _plain(text: str) -> bool:
-    return len(text) <= MAX_VALUE and not has_control(text)
+    lone = any(unicodedata.category(c) == "Cs" for c in text)
+    return len(text) <= MAX_VALUE and not lone and not has_control(text)
+
+
+def _name(text: str) -> str:
+    if not text.strip() or not _plain(text):
+        raise EditError("invalid", "the name does not fit", "thing")
+    return text.strip()
 
 
 def settings_of(
@@ -90,6 +108,10 @@ def settings_of(
     for name, value in given.items():
         if name in old and value == old[name] and type(value) is type(old[name]):
             result[name] = value
+            continue
+        if name in ADDRESSES and name in old and value == without_keys(old[name]):
+            # Who may not see the keys in an address sends back what was shown.
+            result[name] = old[name]
             continue
         field = fields.get(name)
         if field is None:
@@ -123,12 +145,12 @@ def _slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", plain).strip("-")
 
 
-def _free(wanted: str, taken: Collection[str]) -> str:
+def _free(wanted: str, taken: Callable[[str], bool]) -> str:
     base = wanted[: MAX_ID - 5].rstrip("-.") or "item"
-    if base not in taken:
+    if not taken(base):
         return base
     number = 2
-    while f"{base}-{number}" in taken:
+    while taken(f"{base}-{number}"):
         number += 1
     return f"{base}-{number}"
 
@@ -148,9 +170,14 @@ class Editor:
         found = self.catalog.read()
         if found is not None:
             return found
-        if self.has_file:
+        empty = Registry({}, {})
+        # The scheduled run may read a file that this process does not know of. Starting an
+        # empty registry would then end every one of its checks without anyone noticing.
+        used = self.ledger.last_registry()
+        ran = used != digest(empty) if used is not None else self.ledger.last_generated()
+        if self.has_file or ran:
             raise EditError("import_first", "move the registry file into the database first")
-        return Registry({}, {})
+        return empty
 
     def _system(self, registry: Registry, system_id: str) -> System:
         found = registry.systems.get(system_id)
@@ -185,7 +212,8 @@ class Editor:
         self, *, name: str, kind: str, parent: str | None, by: str, at: datetime
     ) -> System:
         registry = self._current()
-        system = System(_free(_slug(name), registry.systems), kind, name.strip(), parent)
+        name = _name(name)
+        system = System(_free(_slug(name), registry.systems.__contains__), kind, name, parent)
         self._validated(Registry({**registry.systems, system.id: system}, registry.checks))
         self._start(by, at)
         self.catalog.save_system(system)
@@ -194,6 +222,8 @@ class Editor:
     def change_system(self, system_id: str, changes: Mapping[str, Any]) -> System:
         """``changes`` holds ``name``, ``kind`` or ``parent``; what is not in it stays."""
         registry = self._current()
+        if "name" in changes:
+            changes = {**changes, "name": _name(changes["name"])}
         system = replace(self._system(registry, system_id), **changes)
         self._validated(Registry({**registry.systems, system_id: system}, registry.checks))
         self.catalog.save_system(system)
@@ -246,7 +276,8 @@ class Editor:
         registry = self._current()
         found = settings_of(self._kind(type_), settings or {}, {})
         check = Check(
-            _free(f"{system}.{type_}", registry.checks),
+            # Not the id of a removed check: its measurements are not about this one.
+            _free(f"{system}.{type_}", lambda i: i in registry.checks or self.ledger.knows(i)),
             system,
             type_,
             DEFAULT_INTERVAL if interval_seconds is None else interval_seconds,
@@ -262,6 +293,7 @@ class Editor:
         interval_seconds: int | None = None,
         severity: int | None = None,
         settings: Mapping[str, Any] | None = None,
+        at: datetime,
     ) -> Check:
         """What is None stays; ``settings`` replaces every setting that may be edited here."""
         registry = self._current()
@@ -274,7 +306,9 @@ class Editor:
             if settings is None
             else settings_of(self.pull.get(old.type), settings, old.settings),
         )
-        return self._save(registry, check, old)
+        self._save(registry, check, old)
+        self._measure_again(check, old, at)
+        return check
 
     def _save(self, registry: Registry, check: Check, old: Check | None) -> Check:
         if check.interval_seconds > MAX_INTERVAL and (
@@ -286,6 +320,13 @@ class Editor:
         self._validated(Registry(registry.systems, {**registry.checks, check.id: check}), check)
         self.catalog.save_check(check)
         return check
+
+    def _measure_again(self, check: Check, old: Check, at: datetime) -> None:
+        """The last reading is about the old settings: note that, and the check is due."""
+        if check.settings == old.settings or check.type in PUSH:
+            return
+        if self.ledger.latest(check.id) is not None:
+            self.ledger.add_observation(check.id, changed_note(check, at))
 
     def pause(self, check_id: str, until: datetime | None, now: datetime) -> Check:
         """No measuring and no alarms until then; None ends a pause."""
@@ -306,14 +347,22 @@ class Editor:
 
     def merge(self, data: dict[str, Any], *, by: str, at: datetime, apply: bool) -> Merge:
         """Add the systems and checks of a parsed file, and replace those with the same id.
-        Nothing is removed; a check keeps its type, system and pause. The file may hang new
-        things on systems that are there already."""
+        Nothing is removed; a check keeps its type, system and pause, and how often and how
+        urgent unless the file says so. The file may hang new things on systems that are there
+        already."""
         registry = self._current()
         tables = to_tables(registry)
         for key in ("system", "check"):
             extra = raw_tables(data, key)
+            ids = [str(r.get("id")) for r in extra]
+            if len(set(ids)) != len(ids):
+                raise EditError("invalid", f"the file names the same {key} twice")
             rows = {row["id"]: row for row in tables[key]}
-            tables[key] = [*({**rows, **{str(r.get("id")): r for r in extra}}).values()]
+            for row in extra:
+                kept = rows.get(str(row.get("id")), {})
+                keep = {k: kept[k] for k in ("interval_seconds", "severity") if k in kept}
+                rows[str(row.get("id"))] = {**keep, **row}
+            tables[key] = [*rows.values()]
         known = frozenset(set(self.pull) | PUSH | {c.type for c in registry.checks.values()})
         whole = parse({**data, **tables}, known)
         result = Merge([], [])
@@ -335,6 +384,7 @@ class Editor:
                     self.pull[check.type].validate(check)
                 except ValueError as exc:
                     raise EditError("invalid", str(exc)) from None
+            settings_text(check)  # what cannot be stored fails in the dry run too
             (result.added if old is None else result.changed).append(check.id)
             checks.append(check)
         if apply:
@@ -343,4 +393,6 @@ class Editor:
                 self.catalog.save_system(system)
             for check in checks:
                 self.catalog.save_check(check)
+                if check.id in registry.checks:
+                    self._measure_again(check, registry.checks[check.id], at)
         return result

@@ -25,6 +25,8 @@ from mvd.monitoring.store import Incident, Ledger
 log = logging.getLogger(__name__)
 
 SILENCE = "monitoring.silence"
+# A pull check whose settings were changed: due at once. Nobody can report for a pull check.
+CHANGED = "monitoring.changed"
 # Argos named its silence observations this way; imported rows keep working.
 SILENCE_SOURCES = frozenset({SILENCE, "argos.silence"})
 KEEP_DAYS = 30
@@ -70,8 +72,14 @@ def _unknown(check: Check, now: datetime, en: str, nl: str) -> Observation:
     )
 
 
+def changed_note(check: Check, now: datetime) -> Observation:
+    """Stands in for the last reading after a change of settings, until the next pass."""
+    note = _unknown(check, now, "Changed, not measured since", "Gewijzigd, daarna nog niet gemeten")
+    return replace(note, source=CHANGED, generated=False)
+
+
 def is_due(last: Observation | None, check: Check, now: datetime) -> bool:
-    if last is None:
+    if last is None or (last.source == CHANGED and check.type not in PUSH):
         return True
     return now - last.observed_at >= timedelta(seconds=check.interval_seconds)
 

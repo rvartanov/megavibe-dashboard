@@ -304,6 +304,17 @@ class Ledger:
             return None
         return replace(Observation.from_dict(json.loads(row[0])), generated=bool(row[1]))
 
+    def knows(self, check_id: str) -> bool:
+        """Whether anything is kept about a check, also one that is no longer there."""
+        with self._store.reading() as conn:
+            row = conn.execute(
+                "SELECT EXISTS (SELECT 1 FROM monitoring_daily WHERE check_id = :id)"
+                " OR EXISTS (SELECT 1 FROM monitoring_observation WHERE check_id = :id)"
+                " OR EXISTS (SELECT 1 FROM monitoring_incident WHERE check_id = :id)",
+                {"id": check_id},
+            ).fetchone()
+        return bool(row[0])
+
     def last_received(self, check_id: str) -> datetime | None:
         """When the domain last received a pushed (not generated) observation of a check."""
         with self._store.reading() as conn:
