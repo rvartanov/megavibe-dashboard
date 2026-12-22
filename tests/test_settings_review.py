@@ -397,3 +397,60 @@ def test_the_page_learns_which_settings_a_saved_password_goes_with(core: Core) -
     listed = client.get("/api/core/settings").json()
     assert by_key(listed, mail.PASSWORD)["tied"] == [mail.HOST, mail.PORT, mail.SECURITY, mail.USER]
     assert by_key(listed, mail.HOST)["tied"] == []
+
+
+# -- 7. a deploy-time setting and people set on the server show status only ---------------
+
+
+def test_deploy_time_and_server_people_show_no_value(tmp_path: Path) -> None:
+    core = make(
+        tmp_path,
+        environ={"MVD_TEST_PORT": "8123", "MVD_TEST_WATCHERS": "someone@example.test"},
+    )
+    core.settings.register(
+        [
+            Setting(
+                "core.server.port",
+                SettingKind.NUMBER,
+                "x",
+                "server",
+                default=8000,
+                env=("MVD_TEST_PORT",),
+                editable=False,
+            ),
+            Setting("core.server.unset", SettingKind.TEXT, "x", "server", editable=False),
+            Setting(
+                "core.notices.watchers",
+                SettingKind.PEOPLE,
+                "x",
+                "notices",
+                env=("MVD_TEST_WATCHERS",),
+            ),
+            Setting("core.notices.others", SettingKind.PEOPLE, "x", "notices"),
+        ],
+        domain="core",
+    )
+    client = TestClient(create_app(core), base_url=ORIGIN)
+    who = admin(core, client)
+    core.settings.save("core.notices.others", [who.id], by=who.id)
+    listed = client.get("/api/core/settings").json()
+    text = str(listed)
+    assert "8123" not in text
+    assert "someone@example.test" not in text
+    port = by_key(listed, "core.server.port")
+    assert (port["value"], port["present"], port["source"]) == (None, True, "environment")
+    assert (port["editable"], port["locked"], port["default"]) == (False, "deploy-time", 8000)
+    unset = by_key(listed, "core.server.unset")
+    assert (unset["value"], unset["present"]) == (None, False)
+    watchers = by_key(listed, "core.notices.watchers")
+    assert (watchers["value"], watchers["present"], watchers["source"]) == (
+        None,
+        True,
+        "environment",
+    )
+    assert watchers["locked"] == "environment"
+    # People picked on the page are still shown (their ids, for the picker).
+    assert by_key(listed, "core.notices.others")["value"] == [who.id]
+    # Readers in code still get the server value.
+    assert core.settings.value("core.server.port") == 8123
+    core.store.close()

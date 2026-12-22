@@ -1,7 +1,8 @@
 """Server settings under ``/api/core/settings`` (ADR 0011 decisions 7 and 8; design section 3).
 
 - ``GET /settings``: every declared setting with its ``source`` (``default``, ``saved`` or
-  ``environment``); a secret or a path only says ``present``. Needs ``core.settings.read``.
+  ``environment``); a secret, a path, a deploy-time setting or a list of people set on the
+  server only says ``present``. Needs ``core.settings.read``.
 - ``PUT /settings/{key}`` and ``DELETE /settings/{key}`` (back to the default): need
   ``core.settings.manage`` (risky, never proposed) from a fresh browser session of a strong
   sign-in (a passkey, or a password with a second step). A setting set in the environment is
@@ -76,6 +77,13 @@ def strong_session(core: Core, request: Request, who: Principal, what: str) -> N
 def _setting_json(core: Core, found: Resolved) -> dict[str, Any]:
     setting = found.setting
     hidden = setting.kind in (Kind.SECRET, Kind.PATH)
+    # A deploy-time setting is status only, and a list of people set on the server is an
+    # older form (a mail address): neither value is shown, only that it is present.
+    status_only = (
+        hidden
+        or not setting.editable
+        or (setting.kind is Kind.PEOPLE and found.source is Source.ENVIRONMENT)
+    )
     by = core.identities.get(found.set_by) if found.set_by else None
     found_json = {
         "key": setting.key,
@@ -91,7 +99,7 @@ def _setting_json(core: Core, found: Resolved) -> dict[str, Any]:
         # when it is saved on the page (the page shows that before the change).
         "tied": list(setting.tied),
         "default": None if hidden else setting.default,
-        "value": None if hidden else found.value,
+        "value": None if status_only else found.value,
         "present": found.present,
         "source": found.source.value,
         "legacy": found.legacy,
