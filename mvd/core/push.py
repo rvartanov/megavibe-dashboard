@@ -190,7 +190,8 @@ def _clean(text: str, limit: int, what: str) -> str:
 def quiet_end(
     moment: datetime, quiet_from: str | None, quiet_to: str | None, zone: str
 ) -> datetime | None:
-    """When the quiet hours around ``moment`` end, or None when ``moment`` is not in them."""
+    """When the quiet hours around ``moment`` end, always later than ``moment``; None when
+    ``moment`` is not in them."""
     if not quiet_from or not quiet_to or quiet_from == quiet_to:
         return None
     local = moment.astimezone(ZoneInfo(zone))
@@ -200,7 +201,12 @@ def quiet_end(
     if not inside:
         return None
     day = local.date() if now < end else local.date() + timedelta(days=1)
-    return datetime.combine(day, end, tzinfo=local.tzinfo).astimezone(UTC)
+    ends = [
+        # The hour the clock repeats in autumn has every time twice: take the first to come.
+        datetime.combine(day, end.replace(fold=fold), tzinfo=local.tzinfo).astimezone(UTC)
+        for fold in (0, 1)
+    ]
+    return min((e for e in ends if e > moment), default=None)
 
 
 def quiet_until(conn: sqlite3.Connection, principal: str, moment: datetime) -> datetime | None:

@@ -8,6 +8,8 @@
 - The person's **quiet hours** (:mod:`mvd.core.push`) hold a mail until they end, unless it
   is urgent (``core.push.urgent``).
 - **Limit**: :data:`PER_HOUR` mails per sender per person per hour; more are refused.
+- When it is sent, the sender must still be active and still hold the right; otherwise the
+  mail is dropped, so blocking an agent also stops what it left in the queue.
 - The server's loop sends what is due (:meth:`Outbox.deliver_due`). A mail is claimed first
   and sent outside any store transaction; a failed one is tried again with growing pauses, up
   to :data:`MAX_TRIES` times. Once it is sent or dropped its words are blanked.
@@ -15,31 +17,40 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 import secrets
 import sqlite3
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
+from time import monotonic
 from urllib.parse import urlsplit
 
 from mvd.core import i18n
 from mvd.core.credentials import Credentials
-from mvd.core.identity import Identities, Kind, Principal
-from mvd.core.push import MAX_PAUSE, quiet_until
+from mvd.core.identity import Identities, Kind, Principal, Restriction
+from mvd.core.permissions import Permissions
+from mvd.core.push import MAX_PAUSE, URGENT, quiet_until
 from mvd.core.sessions import iso
+from mvd.core.standing import StandingOrders
 from mvd.core.storage import Migration, Schema, Store
 
 SEND = "core.mail.send"
 
 PER_HOUR = 10
 MAX_TRIES = 8
+# A round stops starting new mails after this long: the loop also sends wakes and push.
+ROUND = timedelta(seconds=20)
+# How long the ids of a closed mail are kept (the limit needs an hour).
+KEEP = timedelta(days=7)
 # Longer than one SMTP session takes with its timeouts, so no second round sends it too.
 LEASE = timedelta(minutes=10)
 MAX_SUBJECT, MAX_TEXT, MAX_LINK = 150, 5000, 500
 _LINK = re.compile(r"https://[A-Za-z0-9.-]+(:\d+)?([/?#][A-Za-z0-9._~!$&'()*+,;=:@/?#%-]*)?")
 # Characters that change the reading order: what a decider reads would not be what is sent.
+_ACTOR = re.compile(r"\b(?:agent|person):([a-z0-9._-]+)")
 _REORDER = re.compile("[\u200e\u200f\u061c\u202a-\u202e\u2066-\u2069]")
 
 log = logging.getLogger(__name__)
@@ -56,6 +67,7 @@ SCHEMA = Schema(
                     principal     TEXT NOT NULL REFERENCES principal(id),
                     sender        TEXT NOT NULL,
                     sender_name   TEXT NOT NULL,
+                    authority     TEXT NOT NULL,
                     subject       TEXT NOT NULL,
                     body          TEXT NOT NULL,
                     link          TEXT NOT NULL,
@@ -84,11 +96,14 @@ class TooManyMails(MailRefused):
 
 
 def _printable(text: str, what: str) -> str:
-    """``text`` without control characters (but with its line ends)."""
-    if _REORDER.search(text) or any(unicodedata.category(c) == "Cs" for c in text):
+    """``text`` with plain line ends; refused when it has other control characters, so what a
+    decider reads is what is sent."""
+    lines = text.replace("\r\n", "\n").replace("\r", "\n")
+    if _REORDER.search(lines) or any(
+        c not in "\n\t" and unicodedata.category(c) in ("Cc", "Cs", "Zl", "Zp") for c in lines
+    ):
         raise MailRefused(f"the {what} has characters that hide or reorder text")
-    lines = re.sub("\r\n|[\r\x85\u2028\u2029]", "\n", text)
-    return "".join(c for c in lines if c in "\n\t" or unicodedata.category(c) != "Cc")
+    return lines
 
 
 def clean(subject: str, text: str, link: str) -> tuple[str, str, str]:
@@ -111,6 +126,25 @@ def clean(subject: str, text: str, link: str) -> tuple[str, str, str]:
     return subject, text, link
 
 
+def _authority(sender: Principal) -> str:
+    """What the sender acts with, to check it again at delivery (never a credential)."""
+    limit, standing = sender.restriction, sender.standing
+    acting = _ACTOR.search(sender.via) if sender.via is not None else None
+    return json.dumps(
+        {
+            "assignment": sender.assignment,
+            "role": sender.role,
+            "roles": sender.roles,
+            "patterns": None if limit is None else limit.patterns,
+            "scope": None if limit is None else limit.scope,
+            "order": standing.order if standing else None,
+            # Who acts for the sender: on an instruction, or under a standing order.
+            "agent": standing.agent if standing else acting[1] if acting else None,
+            "acts_for": standing is not None or sender.via is not None,
+        }
+    )
+
+
 @dataclass(frozen=True)
 class _Claim:
     id: str
@@ -121,6 +155,9 @@ class _Claim:
     link: str
     tries: int  # this one included
     until: str
+    sender: str
+    authority: str
+    urgent: bool
 
     def mail(self) -> tuple[str, str]:
         """The subject and text of the mail. The first word of an actor is who acts."""
@@ -134,9 +171,18 @@ class _Claim:
 class Outbox:
     """The queue of mail to people."""
 
-    def __init__(self, store: Store, identities: Identities, credentials: Credentials) -> None:
+    def __init__(
+        self,
+        store: Store,
+        identities: Identities,
+        permissions: Permissions,
+        standing: StandingOrders,
+        credentials: Credentials,
+    ) -> None:
         self._store = store
         self._identities = identities
+        self._permissions = permissions
+        self._standing = standing
         self._credentials = credentials
 
     def check(self, to: Principal, mail_works: bool) -> None:
@@ -173,14 +219,15 @@ class Outbox:
                 raise TooManyMails(f"at most {PER_HOUR} mails per hour to one person")
             due = moment if urgent else (quiet_until(conn, to.id, moment) or moment)
             conn.execute(
-                "INSERT INTO mail_message (id, principal, sender, sender_name, subject, body,"
-                " link, urgent, created_at, due_at, state)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'waiting')",
+                "INSERT INTO mail_message (id, principal, sender, sender_name, authority,"
+                " subject, body, link, urgent, created_at, due_at, state)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'waiting')",
                 (
                     message_id,
                     to.id,
                     sender.id,
                     sender.actor,
+                    _authority(sender),
                     subject,
                     text,
                     link,
@@ -198,7 +245,8 @@ class Outbox:
         with self._store.transaction() as conn:
             while True:
                 row = conn.execute(
-                    "SELECT id, principal, sender_name, subject, body, link, tries, urgent"
+                    "SELECT id, principal, sender_name, subject, body, link, tries, urgent,"
+                    " sender, authority"
                     " FROM mail_message WHERE state = 'waiting' AND due_at <= ?"
                     " AND (claimed_until IS NULL OR claimed_until < ?) ORDER BY due_at LIMIT 1",
                     (stamp, stamp),
@@ -221,7 +269,19 @@ class Outbox:
                 "UPDATE mail_message SET claimed_until = ?, tries = tries + 1 WHERE id = ?",
                 (until, row[0]),
             )
-        return _Claim(row[0], row[1], row[2], row[3], row[4], row[5], row[6] + 1, until)
+        return _Claim(
+            row[0],
+            row[1],
+            row[2],
+            row[3],
+            row[4],
+            row[5],
+            row[6] + 1,
+            until,
+            row[8],
+            row[9],
+            bool(row[7]),
+        )
 
     def _close(self, conn: sqlite3.Connection, message_id: str, state: str) -> None:
         """A mail that is sent or dropped keeps no words."""
@@ -246,11 +306,51 @@ class Outbox:
                 (iso(moment + pause), claim.id, claim.until),
             )
 
+    def _still_allowed(self, claim: _Claim) -> bool:
+        """Whether the sender, as it acted when it sent this, may still send it."""
+        sender = self._identities.get(claim.sender)
+        if sender is None or not sender.active:
+            return False
+        had = json.loads(claim.authority)
+        if had["acts_for"]:
+            name = had["agent"] or ""
+            agent = self._identities.get(name) or self._identities.by_name(name)
+            if agent is None or not agent.active:
+                return False
+        if had["order"] is not None:
+            order = self._standing.get(had["order"])
+            if order is None or not order.live:
+                return False
+        limit = None
+        if had["patterns"] is not None:
+            limit = Restriction(tuple(had["patterns"]), had["scope"])
+        sender = replace(
+            sender,
+            restriction=limit,
+            assignment=had["assignment"],
+            role=had["role"],
+            roles=tuple(had["roles"]),
+        )
+        scope = f"principal:{claim.principal}"
+        needed = (SEND, URGENT) if claim.urgent else (SEND,)
+        return all(self._permissions.allowed(sender, action, scope) for action in needed)
+
+    def _forget(self, moment: datetime) -> None:
+        with self._store.transaction() as conn:
+            conn.execute(
+                "DELETE FROM mail_message WHERE state != 'waiting' AND done_at < ?",
+                (iso(moment - KEEP),),
+            )
+
     def deliver_due(self, now: datetime | None = None, limit: int = 100) -> int:
         """Send what is due; returns how many mails went out. The first failure ends the
         round: a mail server that is down must not hold up the server's loop."""
         done = 0
+        started = monotonic()
+        self._forget(now or datetime.now(UTC))
         for _ in range(limit):
+            if monotonic() - started > ROUND.total_seconds():
+                break
             moment = now or datetime.now(UTC)
             claim = self._claim(moment)
             if claim is None:
@@ -258,7 +358,7 @@ class Outbox:
             person = self._identities.get(claim.principal)
             active = person is not None and person.active
             address = self._credentials.confirmed_address(claim.principal) if active else None
-            if address is None:
+            if address is None or not self._still_allowed(claim):
                 self._finish(claim, "dropped")
                 continue
             try:

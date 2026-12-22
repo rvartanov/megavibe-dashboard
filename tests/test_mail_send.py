@@ -15,11 +15,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 from mvd.app import build_core, create_app
-from mvd.core import mail, mcp
+from mvd.core import mail, mcp, push
 from mvd.core import web as core_web
 from mvd.core.context import Core
 from mvd.core.identity import Kind, Principal
-from mvd.core.outbox import LEASE, MAX_SUBJECT, MAX_TEXT, MAX_TRIES, PER_HOUR, MailRefused
+from mvd.core.outbox import KEEP, LEASE, MAX_SUBJECT, MAX_TEXT, MAX_TRIES, PER_HOUR, MailRefused
 from mvd.core.permissions import Mode
 
 MVD = "https://mvd.example.test"
@@ -148,6 +148,7 @@ def test_the_mail_goes_to_the_confirmed_address_and_names_the_sender(
 
 def test_a_mail_on_someone_s_instruction_names_who_acts(core: Core, smtp: Smtp) -> None:
     person(core)
+    agent(core)
     owner = person(core, "person-b", "person-b@example.test")
     core.permissions.grant(owner, by=owner, bootstrap=True, pattern="core.mail.send")
     acting = core.on_behalf(owner.id, "agent:agent-a instruction=concierge:th_1#1")
@@ -245,7 +246,7 @@ def test_without_a_mail_server_the_sender_hears_so(core: Core) -> None:
 
 
 def _queue(core: Core, now: datetime = NOON, **more: Any) -> tuple[Principal, Principal]:
-    who, sender = person(core), agent(core)
+    who, sender = person(core), agent(core, send="free", urgent="free")
     core.outbox.send(sender, who, "Report", "It is ready.", "https://a.test/", now=now, **more)
     return who, sender
 
@@ -277,13 +278,11 @@ def test_a_person_who_can_no_longer_get_it_does_not(core: Core, smtp: Smtp, chan
 
 
 def test_a_subject_cannot_add_headers(core: Core, smtp: Smtp) -> None:
-    who, sender = person(core), agent(core)
-    core.outbox.send(
-        sender, who, "Hi\r\nBcc: x@example.test\n\nbody\x00\x1b[0m\u2028end", "text", now=NOON
-    )
+    who, sender = person(core), agent(core, send="free", urgent="free")
+    core.outbox.send(sender, who, "Hi\r\nBcc: x@example.test\n\nbody end", "text", now=NOON)
     core.outbox.deliver_due(now=NOON)
     to, subject, text = smtp.sent[-1]
-    assert subject == "agent:agent-a via MVD: Hi Bcc: x@example.test body[0m end"
+    assert subject == "agent:agent-a via MVD: Hi Bcc: x@example.test body end"
     message = EmailMessage()  # as mail.smtp_sender builds it
     message["Subject"] = subject
     message["To"] = to
@@ -321,12 +320,14 @@ def test_a_link_is_a_plain_https_link(core: Core, link: str) -> None:
         {"text": "x" * (MAX_TEXT + 1)},
         {"text": "looks \u202egnorw"},  # reorders what a decider reads
         {"text": "half \ud800"},
+        {"text": "colour \x1b[31m"},
+        {"text": "line\u2028end"},
     ],
 )
 def test_a_mail_that_cannot_be_sent_as_written_is_refused(
     core: Core, fields: dict[str, str]
 ) -> None:
-    who, sender = person(core), agent(core)
+    who, sender = person(core), agent(core, send="free", urgent="free")
     with pytest.raises(MailRefused):
         core.outbox.send(sender, who, fields.get("subject", "s"), fields.get("text", "t"))
 
@@ -498,6 +499,78 @@ def test_the_mcp_tool_mails_as_the_agent(core: Core) -> None:
     assert "private" not in long.content[0].text
 
 
-def test_the_concierge_template_can_mail_like_it_can_push(core: Core) -> None:
-    keeper = next(r for r in core.permissions.roles() if r.name == "concierge-keeper")
-    assert {"core.push.send", "core.mail.send"} <= set(keeper.patterns)
+def test_no_role_template_gains_the_right(core: Core) -> None:
+    named = {p for r in core.permissions.roles() for p in r.patterns}
+    assert "core.mail.send" not in named
+
+
+# -- review: the clock change, and a sender that is stopped --------------------------------
+
+
+def test_quiet_hours_end_in_the_repeated_hour(core: Core, smtp: Smtp) -> None:
+    """02:30 comes twice on 25-10-2026 in Amsterdam; the end is never in the past."""
+    who, _ = _queue(core, now=datetime(2026, 10, 24, 12, 0, tzinfo=UTC))
+    core.push.set_quiet(who, "23:00", "02:30", "Europe/Amsterdam")
+    second = datetime(2026, 10, 25, 1, 10, tzinfo=UTC)  # 02:10, the second time
+    end = push.quiet_end(second, "23:00", "02:30", "Europe/Amsterdam")
+    assert end == datetime(2026, 10, 25, 1, 30, tzinfo=UTC)
+    smtp.sent.clear()
+    assert core.outbox.deliver_due(now=second) == 0
+    assert core.outbox.deliver_due(now=end) == 1
+
+
+@pytest.mark.parametrize("change", ["blocked", "right taken", "urgent right taken"])
+def test_mail_of_a_stopped_sender_is_dropped(core: Core, smtp: Smtp, change: str) -> None:
+    _, sender = _queue(core, urgent=change.startswith("urgent"))
+    smtp.sent.clear()
+    if change == "blocked":
+        core.identities.set_active(sender.id, False)
+    else:
+        lost = "core.push.urgent" if change.startswith("urgent") else "core.mail.send"
+        with core.store.transaction() as conn:
+            conn.execute(
+                "DELETE FROM grant_entry WHERE principal = ? AND pattern = ?", (sender.id, lost)
+            )
+    assert core.outbox.deliver_due(now=NOON) == 0
+    assert smtp.sent == []
+    assert rows(core)[0]["state"] == "dropped"
+
+
+@pytest.mark.parametrize("stopped", [False, True])
+def test_a_role_s_mail_goes_only_while_it_holds_the_role(
+    core: Core, smtp: Smtp, stopped: bool
+) -> None:
+    who, maker = person(core), boss(core)
+    core.permissions.grant(maker, by=maker, bootstrap=True, role="admin")
+    entity = core.identities.add("agent-r", Kind.AGENT)
+    role = core.roles.create_role("mailer", by=maker)
+    core.permissions.grant_holder(role.holder, by=maker, pattern="core.mail.send")
+    given = core.roles.assign(role.id, principal=entity, by=maker)
+    token = core.identities.issue_token(entity.id, "t", assignment=given.id)[1]
+    acting = core.identities.authenticate(token)
+    assert acting is not None
+    core.outbox.send(acting, who, "s", "t", now=NOON)
+    smtp.sent.clear()
+    if stopped:
+        core.roles.end_assignment(given.id, by=maker)
+    assert core.outbox.deliver_due(now=NOON) == (0 if stopped else 1)
+
+
+def test_mail_on_an_instruction_stops_with_the_agent(core: Core, smtp: Smtp) -> None:
+    who, acting_agent = person(core), agent(core)
+    owner = person(core, "person-b", "person-b@example.test")
+    core.permissions.grant(owner, by=owner, bootstrap=True, pattern="core.mail.send")
+    acting = core.on_behalf(owner.id, "role:one via agent:agent-a instruction=concierge:th_1#1")
+    assert acting is not None
+    core.outbox.send(acting, who, "s", "t", now=NOON)
+    core.identities.set_active(acting_agent.id, False)
+    smtp.sent.clear()
+    assert core.outbox.deliver_due(now=NOON) == 0
+    assert rows(core)[0]["state"] == "dropped"
+
+
+def test_closed_mails_are_forgotten(core: Core) -> None:
+    _queue(core)
+    core.outbox.deliver_due(now=NOON)
+    core.outbox.deliver_due(now=datetime.now(UTC) + KEEP + timedelta(days=1))
+    assert rows(core) == []

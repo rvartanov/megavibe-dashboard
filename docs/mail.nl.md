@@ -12,7 +12,7 @@ Een agent of een persoon kan iemand met een MVD-account mailen zonder het adres 
 - `POST /api/core/mail/send` met dezelfde velden.
 - Vraagt `core.mail.send` op `principal:<id>` (of zonder scope); `urgent` vraagt ook
   `core.push.urgent` voor die persoon. In modus `approve` ziet degene die beslist de hele
-  mail. Het Concierge-rolsjabloon heeft `core.mail.send`.
+  mail. Geen rolsjabloon heeft het: geef het bij naam.
 - Hoogstens 10 mails per afzender per persoon per uur; daarna een weigering met `429`.
 - Geweigerd met `422`: iemand die geen actieve persoon is, een persoon zonder bevestigd
   mailadres, of een server zonder mail (Instellingen › Mail). Het antwoord noemt nooit een
@@ -25,6 +25,7 @@ Een agent of een persoon kan iemand met een MVD-account mailen zonder het adres 
 - Het onderwerp begint met wie hem stuurde (`agent:agent-a via MVD: ...`). De mail opent met
   een vaste regel in het Nederlands en Engels die de afzender noemt; alles onder de streep is
   van de afzender.
+- Is de afzender geblokkeerd of het recht kwijt voordat de mail weg is, dan vervalt hij.
 - Tijdens de stille uren van **Meldingen** wacht een mail tot ze voorbij zijn, tenzij hij
   dringend is.
 

@@ -25,7 +25,18 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.routing import Route
 
-from mvd import __version__, ai, communication, concierge, docs, monitoring, security, system, ui
+from mvd import (
+    __version__,
+    ai,
+    communication,
+    concierge,
+    docs,
+    monitoring,
+    security,
+    system,
+    tasks,
+    ui,
+)
 from mvd.communication import hub_compat as communication_hub_compat
 from mvd.communication import hub_import as communication_hub
 from mvd.core import (
@@ -88,6 +99,7 @@ DOMAINS: tuple[Domain, ...] = tuple(
             ui.DOMAIN,
             communication.DOMAIN,
             docs.DOMAIN,
+            tasks.DOMAIN,
             security.DOMAIN,
             monitoring.DOMAIN,
             system.DOMAIN,
@@ -170,6 +182,7 @@ def build_core(
     perms = Permissions(store, actions)
     for domain in domains:
         perms.add_roles(domain.roles)
+        perms.add_scope_checks(domain.scope_checks)
     server_settings = core_settings.Settings(store, (), environ)
     for domain in domains:
         server_settings.register(domain.settings, domain=domain.name)
@@ -192,6 +205,7 @@ def build_core(
         sender=mail_sender,
         mail_source=mail_source,
     )
+    standing = StandingOrders(store, identities, perms, roles)
     core = Core(
         store=store,
         actions=actions,
@@ -208,14 +222,14 @@ def build_core(
         oauth=OAuth(store, identities, oauth_fetch),
         oidc=provider,
         wakes=wake.Wakes(store, provider.keys.derived),
-        standing=StandingOrders(store, identities, perms, roles),
+        standing=standing,
         push=push.Push(
             store,
             identities,
             provider.keys.derived(b"web push server key"),
             allowed.consent or next(iter(allowed.all()), None),
         ),
-        outbox=outbox.Outbox(store, identities, sign_in),
+        outbox=outbox.Outbox(store, identities, perms, standing, sign_in),
         settings=server_settings,
         domains=tuple(domains),
         origins=allowed,
@@ -421,6 +435,11 @@ def hub_import(core: Core, source: Path, *, apply: bool) -> HubImportReport:
             f"{handbook.unnamed} registers name nobody who changed them and MVD has no active"
             " first administrator (made by mvd init) to stand in"
         )
+    if handbook.operator and stand_in is None:
+        raise communication_hub.HubImportError(
+            f"{handbook.operator} handbook rows were written with the hub's command line and MVD"
+            " has no active first administrator (made by mvd init) to stand in"
+        )
     if conversations.public_unread and stand_in is None:
         raise communication_hub.HubImportError(
             f"{conversations.public_unread} public conversations have no reader left and MVD"
@@ -440,6 +459,7 @@ def hub_import(core: Core, source: Path, *, apply: bool) -> HubImportReport:
             f" pages={handbook.pages} versions={handbook.versions}"
             f" registers={handbook.registers} entry_versions={handbook.entry_versions}"
             f" values={handbook.values} log={handbook.log} flagged={handbook.flagged}"
+            f" unnamed={handbook.unnamed} operator={handbook.operator}"
             f" conversations={conversations.conversations} members={conversations.members}"
             f" messages={conversations.messages} tasks={conversations.tasks}"
             f" hub_tokens={conversations.tokens}",
