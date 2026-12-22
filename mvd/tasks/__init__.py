@@ -25,7 +25,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from mvd.core.actions import Action, Risk
 from mvd.core.context import Core
-from mvd.core.domain import Domain
+from mvd.core.domain import Domain, Health, NavItem, Status
 from mvd.core.identity import Principal
 from mvd.core.permissions import Holder, Mode, RoleTemplate, strictest
 from mvd.core.tools import Tool
@@ -285,7 +285,40 @@ class Service:
 
     def boards(self, who: Principal) -> list[dict[str, Any]]:
         self._require_some(who)
-        return [b.to_json() for b in self.store.boards() if self._reads(who, b.name)]
+        return [
+            {**b.to_json(), "may": self.may(who, b.name)}
+            for b in self.store.boards()
+            if self._reads(who, b.name)
+        ]
+
+    def may(self, who: Principal, board: str) -> list[str]:
+        """The changes the caller may make on a board, by the last word of their action, so
+        a page offers no button that is always refused."""
+        allowed = self._core.permissions.allowed
+        verbs = (CREATE, UPDATE, MOVE, CLOSE, COMMENT)
+        return [a.rpartition(".")[2] for a in verbs if allowed(who, a, board_scope(board))]
+
+    def owners(self, who: Principal, board: object) -> list[dict[str, str]]:
+        """Who can own a task on a board, as a name to give as ``owner``: for who may set
+        one there."""
+        found = self._visible_board(who, board).name
+        if not {"create", "update"} & set(self.may(who, found)):
+            self._perform(who, UPDATE, lambda: None, scope=board_scope(found))
+        core = self._core
+        names = [
+            *(("principal", p.kind.value, p.id, p.name) for p in core.identities.all()),
+            *(("role", "role", r.id, r.name) for r in core.roles.roles() if r.active),
+            *(("group", "group", g.id, g.name) for g in core.roles.groups()),
+        ]
+        return [
+            {
+                "kind": kind,
+                "name": name,
+                "owner": name if holder == "principal" else f"{kind}:{name}",
+            }
+            for holder, kind, ref, name in names
+            if self.owner_reads(holder, ref, found)
+        ]
 
     def find(
         self,
@@ -332,8 +365,12 @@ class Service:
 
     def read(self, who: Principal, task_id: object) -> dict[str, Any]:
         task = self._visible(who, task_id)
+        show = self._core.links.show
         return {
             "task": self.show(task),
+            # What the links point at, as far as the caller may see it (decision 4).
+            "links": [show(who, link["kind"], link["ref"]) for link in task.links],
+            "may": self.may(who, task.board),
             "comments": self.comments(who, task),
             "versions": self.versions(who, task),
         }
@@ -676,6 +713,11 @@ def router(core: Core) -> APIRouter:
             given = body.model_dump(exclude_unset=True)
             return {"board": service.change_board(who, name, given)}
 
+    @api.get("/boards/{name}/owners")
+    def owners(name: str, who: CallerDep) -> dict[str, Any]:
+        with _errors():
+            return {"owners": service.owners(who, name)}
+
     @api.get("/tasks")
     def find(
         who: CallerDep,
@@ -769,14 +811,22 @@ def tools(core: Core) -> list[Tool]:
     )
 
 
+def health(core: Core) -> Health:
+    """The tables answer."""
+    Tasks(core.store).boards()
+    return Health(Status.OK)
+
+
 DOMAIN = Domain(
     name="tasks",
     label="domain.tasks",
-    icon="check",
+    icon="circle-check",
     actions=ACTIONS,
     roles=ROLES,
     schemas=(SCHEMA,),
+    nav=(NavItem("/tasks", "domain.tasks", "circle-check", READ, group="ai"),),
     router=router,
+    health=health,
     tools=tools,
     order=25,
 )
