@@ -296,6 +296,27 @@ def test_the_agent_records_who_made_the_machine(world: tuple[Core, TestClient]) 
     assert core.identities.created_by(agent.id) == who.id
 
 
+def test_a_right_on_one_machine_shows_that_machine_only(world: tuple[Core, TestClient]) -> None:
+    core, client = world
+    for machine in ("server-a", "server-b"):
+        enrolled(core, client, machine)
+    read = {"pattern": "system.machine.read"}
+    one = person(core, "one-machine", {**read, "scope": "machine:server-a"})
+    none = person(core, "none", {"pattern": "system.route.read"})
+    every = person(core, "every", read)
+
+    def names(auth: dict[str, str]) -> list[str]:
+        return [m["name"] for m in client.get(f"{BASE}/machines", headers=auth).json()]
+
+    assert names(one) == ["server-a"]
+    assert names(every) == ["server-a", "server-b"]
+    assert client.get(f"{BASE}/machines", headers=none).status_code == 403
+    assert client.get(f"{BASE}/machines/server-a", headers=one).json()["name"] == "server-a"
+    # Refused in the same way whether the machine exists or not.
+    for other in ("server-b", "server-z"):
+        assert client.get(f"{BASE}/machines/{other}", headers=one).status_code == 403
+
+
 def test_unknown_machines_are_told(world: tuple[Core, TestClient]) -> None:
     core, client = world
     auth = admin(core)

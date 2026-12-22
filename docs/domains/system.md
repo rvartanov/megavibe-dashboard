@@ -233,7 +233,7 @@ audited. A change that makes a route public needs `--confirm-public` and is audi
 | `system.domain.read` | read | The list of domains. |
 | `system.domain.manage` | write | Save and remove domains in the list. |
 | `system.certificate.read` | read | Certificates and expiry. |
-| `system.machine.read` | read | The machines and the last report of their agents. |
+| `system.machine.read` | read | The machines and the last report of their agents. With the scope `machine:<name>` only that machine. |
 | `system.machine.manage` | **risky** | Add or remove a machine and hand out its enrolment code. Exact grant only. |
 | `system.inventory.expect` | write | Say that something new on a machine (a service, timer, container or open port) belongs there, or that a kind of error is known. |
 | `system.agent.poll` | read | The agent of one machine asks for its changes. Granted only scoped to `machine:<name>`. |
