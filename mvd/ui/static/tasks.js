@@ -11,6 +11,8 @@ const PAGE = "#/tasks";
 const TASK_ID = /^T-[1-9][0-9]{0,11}$/;
 const BOARD_NAME = /^[a-z0-9][a-z0-9_-]{0,39}$/;
 const STATUSES = ["todo", "doing", "waiting", "done"];
+// The most tasks one answer holds.
+const LIST_LIMIT = 500;
 const OUTCOMES = ["done", "refused", "dropped"];
 const STATUS_ICONS = { todo: "flag", doing: "activity", waiting: "clock", done: "circle-check" };
 const ICONS = [...Object.values(STATUS_ICONS), "triangle-alert"];
@@ -117,23 +119,66 @@ async function oneAtATime(el, work) {
 const post = (ctx, path, body, method = "POST") => ctx.json(`${API}${path}`, { method, body: JSON.stringify(body) });
 const taskPath = (id) => `/tasks/${encodeURIComponent(id)}`;
 
-function say(ctx, text) {
+// ``focus``: after the page was drawn again the button that was used is gone, so the focus
+// goes to the line that says what happened.
+function say(ctx, text, focus = false) {
   const line = ctx.main.querySelector("#task-status");
-  if (line) line.textContent = text;
+  if (!line) return;
+  line.textContent = text;
+  if (focus) line.focus({ preventScroll: true });
 }
 
-// Runs a change, shows the page again and says what happened. A refused change keeps the
-// page, so nothing typed is lost.
+// Text as typed: a form may hand out line ends as CRLF.
+const typed = (data, name) => String(data.get(name) || "").replace(/\r\n?/g, "\n").trim();
+
+// What was typed and not yet sent, per form (``data-form``), except in the form just sent.
+function drafts(main, sent) {
+  const out = [];
+  for (const form of main.querySelectorAll("form[data-form]")) {
+    if (form === sent) continue;
+    for (const el of form.querySelectorAll("input, textarea")) {
+      const box = el.type === "checkbox";
+      if (box ? el.checked !== el.defaultChecked : el.value !== el.defaultValue) {
+        out.push({ form: form.dataset.form, name: el.name, box, value: box ? el.checked : el.value });
+      }
+    }
+  }
+  return out;
+}
+
+function putBack(main, kept) {
+  for (const { form, name, box, value } of kept) {
+    const found = [...main.querySelectorAll("form[data-form]")].find((f) => f.dataset.form === form);
+    const el = found?.elements[name];
+    if (!el) continue;
+    if (box) el.checked = value;
+    else el.value = value;
+    const fold = found.closest("details");
+    if (fold) fold.open = true;
+    if (found.hidden) main.querySelector("[data-add]").click();
+  }
+}
+
+// Runs a change, shows the page again and says what happened. What is typed in other forms
+// stays. When the task changed meanwhile the page shows it as it is now, with everything
+// typed still there, so sending again works. Any other refusal leaves the page as it is.
 async function change(ctx, el, work, done) {
   const shown = location.hash;
+  const again = async (sent, text) => {
+    if (!still(shown)) return;
+    const kept = drafts(ctx.main, sent);
+    await showTasks(ctx);
+    if (!still(shown)) return;
+    putBack(ctx.main, kept);
+    say(ctx, text, true);
+  };
   try {
     await oneAtATime(el, work);
-    if (!still(shown)) return;
-    await showTasks(ctx);
-    say(ctx, done);
+    await again(el, done);
   } catch (error) {
     if (error.signin) return ctx.signin();
-    if (still(shown)) say(ctx, errorText(ctx, error));
+    if (error.status !== 409) return still(shown) ? say(ctx, errorText(ctx, error)) : undefined;
+    await again(null, errorText(ctx, error)).catch(() => say(ctx, errorText(ctx, error)));
   }
 }
 
@@ -151,20 +196,21 @@ const field = (label, input, hint = "") =>
 const ownerOptions = (ctx, owners, chosen) =>
   options([["", ctx.t("tasks.unowned")], ...owners.map((o) => [o.owner, o.kind === "role" || o.kind === "group" ? ctx.t(`tasks.owner.${o.kind}`, { name: o.name }) : o.name])], chosen);
 
-const ownerRef = (owner) => (!owner ? "" : owner.kind === "principal" ? owner.name : `${owner.kind}:${owner.name}`);
+const ownerRef = (owner) => (!owner ? "" : owner.kind === "principal" ? owner.id : `${owner.kind}:${owner.name}`);
 
 // "Add a task": only the title; the rest sits behind "More".
-function addForm(ctx, boards, board) {
+// Added from Mine it is yours, or it would vanish from the list it was added to.
+function addForm(ctx, boards, board, mine) {
   const open = boards.filter((b) => !b.archived && b.may.includes("create"));
   if (!open.length) return "";
   const { t } = ctx;
   const chosen = open.some((b) => b.name === board) ? board : (open.find((b) => b.name === "estate") || open[0]).name;
   return `<p><button class="ds-btn ds-btn--primary" type="button" data-add aria-expanded="false" aria-controls="task-add">${esc(t("tasks.add"))}</button></p>
-    <form class="mvd-route-form ds-card" id="task-add" hidden>
+    <form class="mvd-route-form ds-card" id="task-add" data-form="add" hidden>
       ${field(t("tasks.field.title"), `<input class="ds-input" name="title" maxlength="200" required autocomplete="off">`)}
       <details class="mvd-mon-more"><summary>${esc(t("tasks.more"))}</summary><div class="mvd-route-form">
       ${field(t("tasks.field.text"), `<textarea class="ds-textarea" name="text" rows="3" maxlength="8000"></textarea>`)}
-      ${field(t("tasks.field.owner"), `<select class="ds-input" name="owner">${ownerOptions(ctx, [], "")}</select>`)}
+      ${field(t("tasks.field.owner"), `<select class="ds-input" name="owner">${options([["", t("tasks.unowned")], ["me", t("tasks.owner.me")]], mine ? "me" : "")}</select>`)}
       ${field(t("tasks.field.due"), `<input class="ds-input" name="due" type="date">`)}
       ${field(t("tasks.field.board"), `<select class="ds-input" name="board">${options(open.map((b) => [b.name, b.title]), chosen)}</select>`)}
       <label class="ds-check"><input type="checkbox" name="high"> ${esc(t("tasks.priority.high"))}</label></div></details>
@@ -175,7 +221,7 @@ function addForm(ctx, boards, board) {
 const loadOwners = async (ctx, board) => (await ctx.json(`${API}/boards/${encodeURIComponent(board)}/owners`)).owners;
 
 function bindAdd(ctx) {
-  const { main } = ctx;
+  const { main, t } = ctx;
   const button = main.querySelector("[data-add]");
   if (!button) return;
   const form = main.querySelector("#task-add");
@@ -183,7 +229,8 @@ function bindAdd(ctx) {
   const fillOwners = async () => {
     const select = form.elements.owner;
     try {
-      select.innerHTML = ownerOptions(ctx, await loadOwners(ctx, form.elements.board.value), select.value);
+      const owners = await loadOwners(ctx, form.elements.board.value);
+      select.innerHTML = ownerOptions(ctx, [{ kind: "me", name: t("tasks.owner.me"), owner: "me" }, ...owners], select.value);
     } catch (error) {
       if (error.signin) return ctx.signin();
       say(ctx, errorText(ctx, error));
@@ -200,8 +247,8 @@ function bindAdd(ctx) {
     event.preventDefault();
     const data = new FormData(form);
     const body = {
-      title: String(data.get("title")).trim(),
-      text: String(data.get("text") || ""),
+      title: typed(data, "title"),
+      text: typed(data, "text"),
       owner: String(data.get("owner") || "") || null,
       due: String(data.get("due") || "") || null,
       board: String(data.get("board")),
@@ -213,7 +260,7 @@ function bindAdd(ctx) {
 
 function frame(ctx, view, boards, board, body) {
   ctx.main.innerHTML = `<h1>${esc(ctx.t("domain.tasks"))}</h1>${tabs(ctx, view)}
-    <p id="task-status" role="status"></p>${addForm(ctx, boards, board)}${body}`;
+    <p id="task-status" role="status" tabindex="-1"></p>${addForm(ctx, boards, board, view === "mine")}${body}`;
   bindAdd(ctx);
 }
 
@@ -230,8 +277,11 @@ async function showBoard(ctx, boards, route) {
   const shown = location.hash;
   const board = boards.find((b) => b.name === route.board) || boards.find((b) => b.name === "estate") || boards[0];
   if (!board) return frame(ctx, "board", boards, "", `<p class="ds-muted">${esc(t("tasks.no_boards"))}</p>`);
-  const { tasks } = await ctx.json(`${API}/tasks?board=${encodeURIComponent(board.name)}`);
+  // Per column, so a long one never pushes another off the board.
+  const answers = await Promise.all(STATUSES.map((s) => ctx.json(`${API}/tasks?board=${encodeURIComponent(board.name)}&status=${s}`)));
   if (!still(shown)) return;
+  const tasks = answers.flatMap((answer) => answer.tasks);
+  const count = (s) => (of(s).length < LIST_LIMIT ? of(s).length : `${LIST_LIMIT}+`);
   const here = `${PAGE}?view=board&amp;board=${esc(board.name)}`;
   const current = route.status || "todo";
   const of = (status) => tasks.filter((task) => task.status === status);
@@ -241,9 +291,9 @@ async function showBoard(ctx, boards, route) {
   const drag = board.may.includes("move");
   // On a phone one column at a time: these tabs choose it. Wide screens show all four.
   const columns = `<nav class="mvd-tabs mvd-board-tabs" aria-label="${esc(t("tasks.columns"))}">${STATUSES.map((s) =>
-    `<a class="mvd-tab" href="${here}&amp;status=${s}"${s === current ? ' aria-current="true"' : ""}>${esc(columnName(ctx, board, s))} (${of(s).length})</a>`).join("")}</nav>
+    `<a class="mvd-tab" href="${here}&amp;status=${s}"${s === current ? ' aria-current="true"' : ""}>${esc(columnName(ctx, board, s))} (${count(s)})</a>`).join("")}</nav>
     <div class="mvd-board">${STATUSES.map((s) => `<section class="mvd-column${s === current ? " mvd-column--current" : ""}" data-column="${s}" aria-labelledby="column-${s}">
-      <h2 id="column-${s}">${esc(columnName(ctx, board, s))} <span class="ds-muted">${of(s).length}</span></h2>
+      <h2 id="column-${s}">${esc(columnName(ctx, board, s))} <span class="ds-muted">${count(s)}</span></h2>
       ${of(s).length ? rows(ctx, of(s), { drag: drag && s !== "done" }) : `<p class="ds-muted">${esc(t("tasks.none_column"))}</p>`}</section>`).join("")}</div>
     <p class="ds-muted">${esc(t("tasks.closed_hint"))}</p>`;
   frame(ctx, "board", boards, board.name, chooser + columns);
@@ -359,12 +409,12 @@ function moveButtons(ctx, task, board, may) {
     ? `<div class="mvd-form-actions">${["todo", "doing"].filter((s) => s !== task.status).map(to).join("")}
       <button class="ds-btn" type="button" data-top>${esc(t("tasks.to_top"))}</button></div>
       <details class="mvd-mon-more"><summary>${esc(t(task.status === "waiting" ? "tasks.wait_change" : "tasks.move_to", { column: columnName(ctx, board, "waiting") }))}</summary>
-      <form class="mvd-route-form" data-wait>${field(t("tasks.field.waiting_on"), `<input class="ds-input" name="waiting_on" maxlength="200" value="${esc(task.waiting_on)}">`)}
+      <form class="mvd-route-form" data-form="wait">${field(t("tasks.field.waiting_on"), `<input class="ds-input" name="waiting_on" maxlength="200" value="${esc(task.waiting_on)}">`)}
       <div class="mvd-form-actions"><button class="ds-btn" type="submit">${esc(t("tasks.save"))}</button></div></form></details>`
     : "";
   const close = may.has("close")
     ? `<details class="mvd-mon-more"><summary>${esc(t("tasks.close"))}</summary>
-      <form class="mvd-route-form" data-close>${field(t("tasks.field.outcome"), `<select class="ds-input" name="outcome">${options(OUTCOMES.map((o) => [o, t(`tasks.outcome.${o}`)]), "done")}</select>`)}
+      <form class="mvd-route-form" data-form="close">${field(t("tasks.field.outcome"), `<select class="ds-input" name="outcome">${options(OUTCOMES.map((o) => [o, t(`tasks.outcome.${o}`)]), "done")}</select>`)}
       ${field(t("tasks.field.note"), `<textarea class="ds-textarea" name="note" rows="2" maxlength="1000"></textarea>`)}
       <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("tasks.close_now"))}</button></div></form></details>`
     : "";
@@ -375,10 +425,10 @@ function editForms(ctx, task, boards) {
   const { t } = ctx;
   const to = boards.filter((b) => b.name === task.board || (!b.archived && b.may.includes("update")));
   return `<details class="mvd-mon-more" data-assign-box><summary>${esc(t("tasks.assign"))}</summary>
-    <form class="mvd-route-form" data-assign>${field(t("tasks.field.owner"), `<select class="ds-input" name="owner"></select>`)}
-    <div class="mvd-form-actions"><button class="ds-btn" type="submit">${esc(t("tasks.save"))}</button></div></form></details>
+    <form class="mvd-route-form" data-form="assign">${field(t("tasks.field.owner"), `<select class="ds-input" name="owner"></select>`)}
+    <div class="mvd-form-actions"><button class="ds-btn" type="submit" disabled>${esc(t("tasks.save"))}</button></div></form></details>
     <details class="mvd-mon-more"><summary>${esc(t("tasks.edit"))}</summary>
-    <form class="mvd-route-form" data-edit>
+    <form class="mvd-route-form" data-form="edit">
       ${field(t("tasks.field.title"), `<input class="ds-input" name="title" maxlength="200" required value="${esc(task.title)}">`)}
       ${field(t("tasks.field.text"), `<textarea class="ds-textarea" name="text" rows="6" maxlength="8000">${esc(task.text)}</textarea>`)}
       ${field(t("tasks.field.due"), `<input class="ds-input" name="due" type="date" value="${esc(task.due || "")}">`)}
@@ -403,14 +453,13 @@ async function showTask(ctx, boards, id) {
   const { task, links, comments, versions } = read;
   const may = new Set(read.may);
   const board = boards.find((b) => b.name === task.board);
-  const draft = main.querySelector("[data-comment] textarea")?.value || "";
   const fact = (label, value) => (value ? `<dt>${esc(label)}</dt><dd>${esc(value)}</dd>` : "");
   const status = task.status === "done" ? t("tasks.closed_as", { outcome: t(`tasks.outcome.${task.outcome}`), date: formatDay(task.closed_at) }) : columnName(ctx, board, task.status);
   const update = may.has("update");
   main.innerHTML = `<p><a href="${PAGE}">${esc(t("tasks.back"))}</a></p>
     <h1>${esc(task.title)}</h1>
     <p class="mvd-mon-row__title">${statusIcon(ctx, task)} ${esc(status)} <span class="ds-muted">${esc(task.id)} · ${esc(board?.title || task.board)}</span></p>
-    <p id="task-status" role="status"></p>
+    <p id="task-status" role="status" tabindex="-1"></p>
     ${task.text ? `<p class="mvd-conv-text">${esc(task.text)}</p>` : ""}
     <dl class="mvd-mon-facts">${fact(t("tasks.field.owner"), ownerText(ctx, task.owner))}${fact(t("tasks.field.due"), dueText(ctx, task))}
       ${fact(t("tasks.field.waiting_on"), task.status === "waiting" ? task.waiting_on : "")}${fact(t("tasks.field.priority"), task.priority === "high" ? t("tasks.priority.high") : "")}
@@ -419,17 +468,17 @@ async function showTask(ctx, boards, id) {
     ${moveButtons(ctx, task, board, may)}${update ? editForms(ctx, task, boards) : ""}
     ${links.length || update ? `<section class="mvd-mon-section" aria-labelledby="task-links"><h2 id="task-links">${esc(t("tasks.field.links"))}</h2>
       ${links.length ? `<ul class="mvd-routes">${links.map((l, at) => linkRow(ctx, l, at, update)).join("")}</ul>` : ""}
-      ${update ? `<form class="mvd-route-form" data-link>${field(t("tasks.link.add"), `<input class="ds-input" name="url" type="url" maxlength="500" placeholder="https://" required>`)}
+      ${update ? `<form class="mvd-route-form" data-form="link">${field(t("tasks.link.add"), `<input class="ds-input" name="url" type="url" maxlength="500" placeholder="https://" required>`)}
       <div class="mvd-form-actions"><button class="ds-btn" type="submit">${esc(t("tasks.link.add_now"))}</button></div></form>` : ""}</section>` : ""}
     <section class="mvd-mon-section" aria-labelledby="task-comments"><h2 id="task-comments">${esc(t("tasks.comments"))}</h2>
       ${comments.length ? `<ol class="mvd-concierge__log mvd-thread">${comments.map((c) => commentRow(ctx, c)).join("")}</ol>` : `<p class="ds-muted">${esc(t("tasks.no_comments"))}</p>`}
-      ${may.has("comment") ? `<form class="mvd-route-form" data-comment>${field(t("tasks.comment.add"), `<textarea class="ds-textarea" name="text" rows="3" maxlength="4000" required></textarea>`)}
+      ${may.has("comment") ? `<form class="mvd-route-form" data-form="comment">${field(t("tasks.comment.add"), `<textarea class="ds-textarea" name="text" rows="3" maxlength="4000" required></textarea>`)}
       <div class="mvd-form-actions"><button class="ds-btn" type="submit">${esc(t("tasks.comment.send"))}</button></div></form>` : ""}</section>
-    <details class="mvd-mon-more"><summary>${esc(t("tasks.history"))}</summary><ul class="mvd-routes">${versions.map((v) => versionRow(ctx, v, task, update)).join("")}</ul></details>`;
-  bindTask(ctx, task, draft);
+    <details class="mvd-mon-more"><summary>${esc(t("tasks.history"))}</summary><ul class="mvd-routes">${versions.map((v) => versionRow(ctx, v, task, update || may.has("move") || may.has("close"))).join("")}</ul></details>`;
+  bindTask(ctx, task);
 }
 
-function bindTask(ctx, task, draft) {
+function bindTask(ctx, task) {
   const { main, t } = ctx;
   const path = taskPath(task.id);
   const version = task.version;
@@ -442,9 +491,6 @@ function bindTask(ctx, task, draft) {
     event.preventDefault();
     handler(event.target, new FormData(event.target));
   });
-  const text = (data, name) => String(data.get(name) || "").trim();
-  const box = main.querySelector("[data-comment] textarea");
-  if (box) box.value = draft;
 
   click("[data-move]", (el) => run(el, "/move", { status: el.dataset.move, version }, "tasks.saved"));
   click("[data-reopen]", (el) => run(el, "/reopen", { version }, "tasks.reopened"));
@@ -454,17 +500,17 @@ function bindTask(ctx, task, draft) {
     const { tasks } = await ctx.json(`${API}/tasks?board=${encodeURIComponent(task.board)}&status=${task.status}&limit=1`);
     if (tasks.length && tasks[0].id !== task.id) await post(ctx, `${path}/move`, { status: task.status, before: tasks[0].id, version });
   }, t("tasks.topped")));
-  submit("[data-wait]", (el, data) => run(el, "/move", { status: "waiting", waiting_on: text(data, "waiting_on"), version }, "tasks.saved"));
-  submit("[data-close]", (el, data) => run(el, "/close", { outcome: data.get("outcome"), note: text(data, "note"), version }, "tasks.closed"));
-  submit("[data-assign]", (el, data) => update(el, { owner: text(data, "owner") || null }));
-  submit("[data-link]", (el, data) => update(el, { links: [...task.links, { kind: "url", ref: text(data, "url") }] }));
-  submit("[data-edit]", (el, data) => {
+  submit("[data-form=wait]", (el, data) => run(el, "/move", { status: "waiting", waiting_on: typed(data, "waiting_on"), version }, "tasks.saved"));
+  submit("[data-form=close]", (el, data) => run(el, "/close", { outcome: data.get("outcome"), note: typed(data, "note"), version }, "tasks.closed"));
+  submit("[data-form=assign]", (el, data) => update(el, { owner: typed(data, "owner") || null }));
+  submit("[data-form=link]", (el, data) => update(el, { links: [...task.links, { kind: "url", ref: typed(data, "url") }] }));
+  submit("[data-form=edit]", (el, data) => {
     // Only what changed goes along: the history names the fields, and a new board needs its own right.
     const wanted = {
-      title: text(data, "title"),
-      text: String(data.get("text") || "").replace(/\r\n/g, "\n"),
-      due: text(data, "due") || null,
-      labels: text(data, "labels").split(",").map((l) => l.trim()).filter(Boolean),
+      title: typed(data, "title"),
+      text: typed(data, "text"),
+      due: typed(data, "due") || null,
+      labels: typed(data, "labels").split(",").map((l) => l.trim()).filter(Boolean),
       priority: data.get("high") ? "high" : "normal",
       board: data.get("board") || task.board,
     };
@@ -472,12 +518,8 @@ function bindTask(ctx, task, draft) {
     if (!Object.keys(given).length) return say(ctx, t("tasks.nothing_changed"));
     update(el, given);
   });
-  submit("[data-comment]", (el, data) => {
-    if (!text(data, "text")) return;
-    change(ctx, el, async () => {
-      await post(ctx, `${path}/comments`, { text: text(data, "text") });
-      box.value = "";
-    }, t("tasks.commented"));
+  submit("[data-form=comment]", (el, data) => {
+    if (typed(data, "text")) run(el, "/comments", { text: typed(data, "text") }, "tasks.commented");
   });
   main.querySelector("[data-assign-box]")?.addEventListener("toggle", async (event) => {
     if (!event.target.open) return;
@@ -487,6 +529,8 @@ function bindTask(ctx, task, draft) {
       const chosen = ownerRef(task.owner);
       if (chosen && !owners.some((o) => o.owner === chosen)) owners.unshift({ kind: task.owner.kind, name: task.owner.name, owner: chosen });
       select.innerHTML = ownerOptions(ctx, owners, chosen);
+      // Only now is there a choice to save; an empty list would take the owner away.
+      event.target.querySelector("button").disabled = false;
     } catch (error) {
       if (error.signin) return ctx.signin();
       say(ctx, errorText(ctx, error));
