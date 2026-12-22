@@ -1,6 +1,7 @@
 # Changelog / Wijzigingen
 
 ## Unreleased / Niet uitgebracht
+- The daily wiki copy (`mvd docs export`) works with a wiki page named `readme`: that page is the readme of the copy and the generated `README.md` is left out. / De dagelijkse wikikopie (`mvd docs export`) werkt met een wikipagina `readme`: die pagina is dan de readme van de kopie en de gemaakte `README.md` vervalt.
 
 - Tasks (ADR 0015 step 7): "Make a task of this" on an open case, on the Concierge page and under Tasks > Mine, opens the add form with the case's name as a title you can change; the task links to the case. Mine has a folded block "From elsewhere" with the open cases and the approvals and proposals you may decide.
 - Taken (ADR 0015 stap 7): "Maak hier een taak van" bij een open zaak, op de pagina Concierge en onder Taken > Van mij, opent het formulier met de naam van de zaak als titel die je kunt aanpassen; de taak verwijst naar de zaak. Van mij heeft een ingeklapt blok "Van elders" met de open zaken en de goedkeuringen en voorstellen waarover jij mag beslissen.
