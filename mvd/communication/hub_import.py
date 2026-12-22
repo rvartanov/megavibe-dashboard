@@ -16,7 +16,13 @@ the hub database (schema version :data:`HUB_SCHEMA`), read-only, and carries ove
 - **messages** with their ``seq`` (so the order and the read markers stay), id, author,
   time, kind, text, ``reply_to``, ``@mentions`` and, for a task, its assignee and status.
 
-Not imported here: hub tokens, web sessions, passkeys, OAuth clients and codes, wake routes,
+- the hub's **bearer tokens** as it kept them: the SHA-256 of each token (never a token),
+  its label, times and revoked mark, for the ``/v0`` compatibility listener
+  (:mod:`mvd.communication.hub_compat`), and each participant's hub id. Only tokens handed
+  out to a participant come along: OAuth access tokens (a row with a parent) and the rows
+  behind passkeys and MVD links are left out and counted.
+
+Not imported here: OAuth clients, web sessions, passkeys, OAuth clients and codes, wake routes,
 webhook secrets, beacons, MVD links, profiles, "later" marks, domain rights, the hub's audit
 log, the archive mark of a conversation, the log of moved messages and the hub's
 member/admin/trusted level of a message's author (MVD keeps the role a message was written
@@ -39,7 +45,14 @@ from mvd.communication.conversations import CONVERSATION_ID, KINDS, MESSAGE_ID, 
 from mvd.core.identity import NAME, Identities, Kind
 
 HUB_SCHEMA = 18
-TABLES = ("comm_conversation", "comm_member", "comm_message")
+TABLES = (
+    "comm_conversation",
+    "comm_member",
+    "comm_message",
+    "comm_hub_token",
+    "comm_hub_participant",
+)
+_TOKEN_HASH = re.compile(r"[0-9a-f]{64}")
 _HUB_CONVERSATION = re.compile(r"c_([0-9a-f]{16})")
 _HUB_KIND = {"human": Kind.PERSON, "agent": Kind.AGENT}
 
@@ -194,6 +207,11 @@ class Report:
     archived: int = 0
     moves: int = 0
     markers_of_non_members: int = 0
+    # Hub tokens: imported (of which revoked or expired now), and rows left out.
+    tokens: int = 0
+    tokens_revoked: int = 0
+    tokens_expired: int = 0
+    tokens_left_out: int = 0
 
 
 @dataclass
@@ -201,6 +219,7 @@ class Rows:
     conversations: list[tuple[Any, ...]] = field(default_factory=list)
     members: list[list[Any]] = field(default_factory=list)
     messages: list[tuple[Any, ...]] = field(default_factory=list)
+    tokens: list[tuple[Any, ...]] = field(default_factory=list)
 
 
 def conversation_id(hub_id: object) -> str:
@@ -322,7 +341,42 @@ def read(conn: sqlite3.Connection, people: People) -> tuple[Rows, Report]:
         )
     report.messages = len(rows.messages)
     report.moves = int(conn.execute("SELECT count(*) FROM message_move").fetchone()[0])
+    read_tokens(conn, rows, report)
     return rows, report
+
+
+def read_tokens(conn: sqlite3.Connection, rows: Rows, report: Report) -> None:
+    """The hub's handed-out bearer tokens (hashes only) and their counts."""
+    behind = {
+        str(r[0])
+        for r in conn.execute("SELECT token FROM passkey UNION SELECT token FROM mvd_link")
+    }
+    now = datetime.now(UTC).isoformat(timespec="microseconds")
+    for tid, participant, digest, label, created_at, expires_at, revoked_at, parent in conn.execute(
+        "SELECT id, participant, hash, label, created_at, expires_at, revoked_at, parent"
+        " FROM token ORDER BY created_at, id"
+    ):
+        if parent is not None or str(tid) in behind:
+            report.tokens_left_out += 1
+            continue
+        if not _TOKEN_HASH.fullmatch(str(digest)):
+            raise HubImportError("the hub database holds a token hash of another form")
+        expires = None if expires_at is None else utc_time(expires_at)
+        revoked = None if revoked_at is None else utc_time(revoked_at)
+        report.tokens += 1
+        report.tokens_revoked += int(revoked is not None)
+        report.tokens_expired += int(revoked is None and expires is not None and expires <= now)
+        rows.tokens.append(
+            (
+                str(tid),
+                str(digest),
+                str(participant),
+                str(label)[:200],
+                utc_time(created_at),
+                expires,
+                revoked,
+            )
+        )
 
 
 def write(db: sqlite3.Connection, rows: Rows, ids: Mapping[str, str]) -> None:
@@ -363,6 +417,15 @@ def write(db: sqlite3.Connection, rows: Rows, ids: Mapping[str, str]) -> None:
             )
             for m in rows.messages
         ],
+    )
+    db.executemany(
+        "INSERT INTO comm_hub_participant (hub_id, principal) VALUES (?, ?)",
+        sorted(ids.items()),
+    )
+    db.executemany(
+        "INSERT INTO comm_hub_token (id, hash, principal, label, created_at, expires_at,"
+        " revoked_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        [(t[0], t[1], pid(t[2]), t[3], t[4], t[5], t[6]) for t in rows.tokens],
     )
     # The markers last: they name messages that are now there.
     db.executemany(

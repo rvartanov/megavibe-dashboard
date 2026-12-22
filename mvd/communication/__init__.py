@@ -6,9 +6,10 @@ the scope ``conversation:<space>``, and every action is registered with a risk l
 through :meth:`Core.perform`. Being a member of a conversation is needed in addition to the
 grant. The MCP tools keep the hub's names (``hub_*``) and argument shapes where they map.
 
-Not here yet (later changes): the ``/v0`` compatibility listener, ``mvd hub import``, hub
-tokens and OAuth clients, beacons and wake routes (core wake is used instead), file sharing,
-public conversations, ``hub_wait`` and the "Waits on you" page.
+The hub's ``/v0`` API for old hub tokens is :mod:`mvd.communication.hub_compat`
+(``docs/migration/hub.md``). Not here yet (later changes): OAuth clients, beacons and wake
+routes (core wake is used instead), file sharing, public conversations, ``hub_wait`` and
+the "Waits on you" page.
 """
 
 from __future__ import annotations

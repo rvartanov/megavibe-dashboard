@@ -102,3 +102,6 @@ transaction, one audit entry, counts only) and how participants become principal
 - Not imported: the archive mark of a conversation and the record of moved messages
   (counted), "later" marks, profiles, wake routes and beacons. Members get no grants: give
   them the role templates above after the import.
+- **Hub tokens** come along as their SHA-256 hashes only, for the `/v0` compatibility
+  listener (`mvd serve --hub-compat HOST:PORT`); a hub token acts only with its principal's
+  MVD grants. See `docs/migration/hub.md`.

@@ -26,6 +26,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.routing import Route
 
 from mvd import __version__, ai, communication, concierge, docs, monitoring, security, system, ui
+from mvd.communication import hub_compat as communication_hub_compat
 from mvd.communication import hub_import as communication_hub
 from mvd.core import (
     audit,
@@ -364,10 +365,21 @@ def hub_import(core: Core, source: Path, *, apply: bool) -> HubImportReport:
             f" registers={handbook.registers} entry_versions={handbook.entry_versions}"
             f" values={handbook.values} log={handbook.log} flagged={handbook.flagged}"
             f" conversations={conversations.conversations} members={conversations.members}"
-            f" messages={conversations.messages} tasks={conversations.tasks}",
+            f" messages={conversations.messages} tasks={conversations.tasks}"
+            f" hub_tokens={conversations.tokens}",
             "ok",
         )
     return report
+
+
+def hub_compat_app(core: Core) -> FastAPI:
+    """The hub's ``/v0`` on its old address (``mvd serve --hub-compat``, ADR 0013 d.12)."""
+    return communication_hub_compat.compat_app(core)
+
+
+def hub_token_revoke(core: Core, token_id: str) -> bool:
+    """End one imported hub token (``mvd hub token revoke``); False when there is none."""
+    return communication_hub_compat.revoke(core, token_id, "operator:cli")
 
 
 APPROVABLE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
