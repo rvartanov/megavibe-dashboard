@@ -40,6 +40,7 @@ from mvd.core.settings import (
     TopicStatus,
 )
 from mvd.monitoring import engine, notify, runner
+from mvd.monitoring.catalog import AlreadyInDatabase, Catalog, ChecksLeftOut, ImportReport
 from mvd.monitoring.model import Observation, ObservationError, Status, worst
 from mvd.monitoring.monitors import PULL, PUSH, PullType, known_types, validate
 from mvd.monitoring.monitors.common import setting_int
@@ -188,6 +189,7 @@ class Service:
         self.core = core
         self.settings = settings or Settings()
         self.ledger = Ledger(core.store)
+        self.catalog = Catalog(core.store)
 
     # -- configuration ------------------------------------------------------------
 
@@ -201,10 +203,63 @@ class Service:
         value = self.environ.get(ENV_REGISTRY)
         return Path(value) if value else None
 
-    def registry(self) -> Registry | None:
-        """The registry, read afresh; None when none is configured."""
+    def file_registry(self) -> Registry | None:
+        """The registry file, read afresh; None when none is configured."""
         path = self.registry_path()
         return None if path is None else load_registry(path)
+
+    def registry(self) -> Registry | None:
+        """What is watched: the database once the file was imported, until then the file
+        (read afresh); None when there is neither."""
+        found = self.catalog.read()
+        return self.file_registry() if found is None else found
+
+    def registry_source(self) -> str:
+        """``database``, ``file`` or ``none``."""
+        if self.catalog.active():
+            return "database"
+        return "none" if self.registry_path() is None else "file"
+
+    def registry_state(self) -> dict[str, Any]:
+        """Where the registry is, whether a file is (still) configured, and its size."""
+        registry = self.registry()
+        return {
+            "source": self.registry_source(),
+            "file": self.registry_path() is not None,
+            "systems": 0 if registry is None else len(registry.systems),
+            "checks": 0 if registry is None else len(registry.checks),
+        }
+
+    def preview_import(self) -> ImportReport:
+        """What :meth:`import_registry` would do; changes nothing."""
+        return self._import_report(self._file_to_import(), applied=False)
+
+    def import_registry(self, by: str, *, leave_out: bool = False) -> ImportReport:
+        """Move the registry file into the database, once and whole. Run inside one
+        transaction. Refused (:class:`ChecksLeftOut`) when a check that is measured now is
+        not in the file, unless ``leave_out`` says that it may stop."""
+        registry = self._file_to_import()
+        report = self._import_report(registry, applied=True)
+        if report.left_out and not leave_out:
+            raise ChecksLeftOut(report.left_out)
+        self.catalog.fill(registry, by, self.now())
+        return report
+
+    def _file_to_import(self) -> Registry:
+        if self.catalog.active():
+            raise AlreadyInDatabase
+        registry = self.file_registry()
+        if registry is None:
+            raise NotConfigured("no registry is configured")
+        return registry
+
+    def _import_report(self, registry: Registry, *, applied: bool) -> ImportReport:
+        return ImportReport(
+            applied,
+            len(registry.systems),
+            len(registry.checks),
+            self.catalog.left_out(registry, self.now()),
+        )
 
     def require_registry(self) -> Registry:
         registry = self.registry()

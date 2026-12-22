@@ -127,6 +127,41 @@ SCHEMA = Schema(
                 "ALTER TABLE monitoring_incident ADD COLUMN bad_nl TEXT",
             ),
         ),
+        Migration(
+            5,
+            "the registry: systems and checks",
+            (
+                # The same fields as the registry file. A file may name a child before its
+                # parent, so the parent is checked when the transaction ends.
+                """CREATE TABLE monitoring_system (
+                    id     TEXT PRIMARY KEY,
+                    kind   TEXT NOT NULL,
+                    name   TEXT NOT NULL,
+                    parent TEXT REFERENCES monitoring_system (id)
+                           DEFERRABLE INITIALLY DEFERRED
+                ) STRICT""",
+                # ``settings`` is a JSON object: the settings of the monitor type, so a new
+                # type needs no migration. ``via`` (the machine that measures, #54) and
+                # ``paused_until`` are not used yet.
+                """CREATE TABLE monitoring_check (
+                    id               TEXT PRIMARY KEY,
+                    system           TEXT NOT NULL REFERENCES monitoring_system (id),
+                    type             TEXT NOT NULL,
+                    interval_seconds INTEGER NOT NULL,
+                    severity         INTEGER NOT NULL,
+                    settings         TEXT NOT NULL,
+                    via              TEXT,
+                    paused_until     TEXT
+                ) STRICT""",
+                "CREATE INDEX monitoring_check_system ON monitoring_check (system)",
+                # One row once the database decides what is watched, instead of the file.
+                """CREATE TABLE monitoring_registry (
+                    id    INTEGER PRIMARY KEY CHECK (id = 1),
+                    since TEXT NOT NULL,
+                    by    TEXT NOT NULL
+                ) STRICT""",
+            ),
+        ),
     ),
 )
 

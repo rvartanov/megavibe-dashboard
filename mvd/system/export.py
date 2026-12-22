@@ -7,6 +7,7 @@ depends on MVD alone. ``mvd system export --data DIR --out DIR`` writes, without
 - ``machines/<name>.caddy``: the exact import file its agent writes;
 - ``dns.json``: the DNS records MVD manages and their revision;
 - ``README.md``: what the directory is;
+- ``monitoring.toml``: added by the app when the database holds the monitoring registry;
 - ``.mvd-export.json``: the machine files this export wrote, so the next one removes only
   its own files.
 
@@ -39,7 +40,7 @@ records, and the next export overwrites this directory.
 """
 
 
-def _write(path: Path, text: str) -> bool:
+def write(path: Path, text: str) -> bool:
     """Write ``text`` to ``path`` when it differs; True when the file changed."""
     try:
         if path.read_text(encoding="utf-8") == text:
@@ -88,7 +89,7 @@ def export(core: Core, out: Path) -> dict[str, int]:
         }
         for file, text in ((f"{name}.json", _json(state)), (f"{name}.caddy", desired["file"])):
             keep.add(file)
-            changed += _write(machines_dir / file, text)
+            changed += write(machines_dir / file, text)
     # Only files an earlier export wrote (its manifest) are ever removed.
     manifest = out / MANIFEST
     try:
@@ -105,7 +106,7 @@ def export(core: Core, out: Path) -> dict[str, int]:
         if path.is_file() and not path.is_symlink():
             path.unlink()
             changed += 1
-    changed += _write(out / "dns.json", _json(_dns(core)))
-    changed += _write(out / "README.md", README)
-    changed += _write(manifest, _json({"machine_files": sorted(keep)}))
+    changed += write(out / "dns.json", _json(_dns(core)))
+    changed += write(out / "README.md", README)
+    changed += write(manifest, _json({"machine_files": sorted(keep)}))
     return {"machines": len(names), "changed": changed}

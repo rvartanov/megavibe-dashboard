@@ -17,6 +17,7 @@ from mvd.core.settings import Kind, Setting, TopicStatus
 from mvd.core.tools import Tool
 from mvd.monitoring import web
 from mvd.monitoring.actions import ACTIONS, ROLES, STATUS_READ
+from mvd.monitoring.catalog import AlreadyInDatabase, ChecksLeftOut
 from mvd.monitoring.model import ObservationError
 from mvd.monitoring.registry import Registry, RegistryError
 from mvd.monitoring.service import (
@@ -46,9 +47,12 @@ USER_ERRORS = (
     TooSoon,
     BadTimezone,
     ObservationError,
+    AlreadyInDatabase,
+    ChecksLeftOut,
 )
 
-# The registry file is deploy-time until checks move into the database (design 3.4).
+# The registry file is deploy-time and only counts until it is imported into the database
+# (design 3.4).
 # Who gets the notices is a list of people (default: the maintainer); the older address set
 # on the server still wins. The mail itself goes through Settings > Mail.
 SETTINGS = (
@@ -66,6 +70,7 @@ SETTINGS = (
         "settings.monitoring.registry",
         "server",
         env=("MVD_MONITORING_REGISTRY",),
+        hint="settings.monitoring.registry.hint",
         editable=False,
     ),
 )
@@ -108,7 +113,7 @@ def domain(settings: Settings | None = None) -> Domain:
             "settings.job.monitoring_run",
             "mvd monitoring run",
             RUNNER_STOPPED,
-            in_use=lambda core: Service(core, settings).registry_path() is not None,
+            in_use=lambda core: Service(core, settings).registry_source() != "none",
             last_run=lambda core: Ledger(core.store).last_beat(),
         ),
     )
