@@ -8,10 +8,12 @@ notifications are on their own pages (Passkeys, Notifications), never here.
 
 ## For a person
 
-- The page has one card per topic: General, Mail, Notices, DNS, Vault, This server, Background
+- The page has one card per topic: General, Mail, Monitoring alerts, DNS, Vault, This server, Background
   work, About. Each card starts with a status line: an icon and a word (Works, Not set up,
   Problem, Not used), and what is missing.
-- Every typed field has its own **Save**; **Back to the default** removes a saved value.
+- Every typed field has its own **Save**; **Back to the default** removes a saved value. The
+  result shows next to the field, and an empty field names its default. Times are 24-hour
+  `HH:MM`.
 - A value set on the server shows as read only, "Set on the server" ("older setting" for a
   variable that is still honoured from before). Clear it on the server to change it here.
   A value on the server that does not fit shows "The value on the server is not valid" next
@@ -20,12 +22,12 @@ notifications are on their own pages (Passkeys, Notifications), never here.
   shown back. Without a vault the field is greyed: "Needs the vault, or a credential on the
   server".
 - Mail has **Send a test mail to me**: it goes to your own confirmed mail address.
-- Notices has **Who gets notices**: a tick per person, with one Save. A person without a
+- Monitoring alerts has **Who gets alerts**: a tick per person, with one Save. A person without a
   confirmed mail address is greyed with that reason. Nobody picked: the maintainer (the first
   administrator). When nobody picked can be reached any more (left, or no confirmed mail
-  address), the notices go to the maintainer too and the card shows a problem until the list
+  address), the alerts go to the maintainer too and the card shows a problem until the list
   is fixed. An older address set on the server shows only "Set on the server", never the
-  address. Monitoring sends its notices through Mail, one mail per person.
+  address. Monitoring sends its alerts through Mail, one mail per person.
 - DNS has the provider login, the zones and the key (write only, paste the PEM key), and
   **Read the zones now**: it reads every zone afresh and says how many zones and records it
   read, or what went wrong. MVD never changes a record from a page; these settings only feed
@@ -34,7 +36,9 @@ notifications are on their own pages (Passkeys, Notifications), never here.
   DNS at all, so an invalid zone list never widens to every zone on the account.
 - Background work lists each job (monitoring round, watching machines, waking agents, the
   daily exports) with its state, last run, and, when it is late or never ran, the command
-  the timer on the server should run.
+  the timer on the server should run, in the order of the table under Background work. An
+  optional job that never ran shows "Not used", not a warning. Each item has `required`
+  (`true` or `false`) in `GET /settings/status`.
 - Changing anything asks for a fresh sign-in with a passkey (or a password with a second
   step), at most 15 minutes old, in the browser.
 
@@ -104,21 +108,21 @@ the mail test:
 | `core.mail.smtp_user` | Mail | `MVD_MAIL_SMTP_USER` | none |
 | `core.mail.smtp_password` (secret) | Mail | `MVD_MAIL_SMTP_PASSWORD_FILE`, credential `smtp-password` | none |
 | `core.mail.sender` | Mail | `MVD_MAIL_SENDER` | none |
-| `monitoring.notices.recipients` (people) | Notices | `MVD_MONITORING_MAIL_RECIPIENT` (older, an address) | the maintainer |
+| `monitoring.notices.recipients` (people) | Monitoring alerts | `MVD_MONITORING_MAIL_RECIPIENT` (older, an address) | the maintainer |
 | `system.dns.login` | DNS | `MVD_DNS_TRANSIP_LOGIN` | none |
 | `system.dns.zones` | DNS | `MVD_DNS_ZONES` | every zone on the account |
 | `system.dns.transip_key` (secret) | DNS | `MVD_DNS_TRANSIP_KEY_FILE`, credential `dns-transip-key` | none |
 | `security.vault.directory`, `security.vault.key` | Vault | `MVD_VAULT_DIR`, `MVD_VAULT_KEY_FILE` | status only |
 | `system.server.*`, `monitoring.server.registry` | This server | `MVD_SYSTEM_*`, `MVD_MONITORING_REGISTRY` | status only |
 
-The server time zone and quiet hours are used by monitoring for its notices. Mail and DNS
+The server time zone and quiet hours are used by monitoring for its alerts. Mail and DNS
 settings are read at each use, so a change works without a restart.
 
-Monitoring's notices go through Mail (in the server language, with a link to the Monitoring
+Monitoring's alerts go through Mail (in the server language, with a link to the Monitoring
 page at the address of this MVD). Monitoring's own older mail settings
 (`MVD_MONITORING_SMTP_*`, `MVD_MONITORING_MAIL_SENDER`, `MVD_MONITORING_SMTP_PASSWORD_FILE`,
 `MVD_MONITORING_MAIL_FILE`) still win when set, so a running install keeps sending as before;
-the Notices card then says so. Remove them on the server to use Mail and the list.
+the Monitoring alerts card then says so. Remove them on the server to use Mail and the list.
 
 ## Background work
 

@@ -23,7 +23,13 @@ const STATE = {
   not_used: { tone: "info", icon: "info", word: "settings.state.not_used" },
 };
 
-const INPUT_TYPE = { number: "number", time: "time", url: "url", email: "email" };
+// A time is a text field with a 24-hour HH:MM pattern: type=time hides the default and shows
+// AM/PM in some browser languages.
+const INPUT_TYPE = { number: "number", url: "url", email: "email" };
+const TIME_PATTERN = "([01][0-9]|2[0-3]):[0-5][0-9]";
+
+// Background work in the order of docs/settings.md; an unknown job goes last.
+const JOB_ORDER = ["monitoring.run", "system.watch", "core.wake", "system.export", "docs.export"];
 
 // Any domain's reason key renders as it is; the keys it lists are named "missing", or
 // "not valid" when every one of them is a value on the server that does not fit.
@@ -55,13 +61,21 @@ function sourceText(ctx, s) {
     return s.set_by ? t("settings.source.saved_by", { when, name: s.set_by }) : t("settings.source.saved", { when });
   }
   if (!s.editable) return t("settings.source.deploy");
+  // The default shown in words, also when the field is empty (a placeholder is easy to miss).
+  const fallback = s.default;
+  if (fallback !== null && fallback !== undefined && fallback !== "" && s.kind !== "people") {
+    return t("settings.source.default_value", { value: s.kind === "choice" ? t(`settings.choice.${fallback}`) : String(fallback) });
+  }
   return t("settings.source.default");
 }
 
 function peopleNames(s) {
   const names = Object.fromEntries((s.people || []).map((p) => [p.id, p.name]));
   if (Array.isArray(s.value)) return s.value.map((id) => names[id] || id).join(", ");
-  return (s.default_people || []).map((p) => p.name).join(", ");
+  // The default only names who can be reached: the maintainer without a confirmed address
+  // gets nothing, so the page does not promise otherwise.
+  const reachable = new Set((s.people || []).filter((p) => p.address).map((p) => p.id));
+  return (s.default_people || []).filter((p) => reachable.has(p.id)).map((p) => p.name).join(", ");
 }
 
 // A deploy-time setting, or a list of people set on the server (an older single address):
@@ -81,7 +95,10 @@ function shownValue(ctx, s) {
     return s.source === "saved" ? names : t("settings.people.default", { names });
   }
   if (s.invalid) return t("settings.value.invalid");
-  if (s.kind === "secret" || s.kind === "path") return t(s.present ? "settings.value.set" : "settings.value.not_set");
+  if (s.kind === "secret" || s.kind === "path") {
+    if (s.present && s.source === "environment") return t("settings.source.environment");
+    return t(s.present ? "settings.value.set" : "settings.value.not_set");
+  }
   if (s.value === null || s.value === undefined || s.value === "") return t("settings.value.not_set");
   if (s.kind === "choice") return t(`settings.choice.${s.value}`);
   return String(s.value);
@@ -99,7 +116,12 @@ function inputHtml(ctx, s, id, describedBy = "") {
       .join("")}</select>`;
   }
   const type = INPUT_TYPE[s.kind] || "text";
-  const limits = s.kind === "number" ? `${s.minimum !== null ? ` min="${esc(s.minimum)}"` : ""}${s.maximum !== null ? ` max="${esc(s.maximum)}"` : ""} inputmode="numeric"` : ' maxlength="500"';
+  let limits = ' maxlength="500"';
+  if (s.kind === "number") {
+    limits = `${s.minimum !== null ? ` min="${esc(s.minimum)}"` : ""}${s.maximum !== null ? ` max="${esc(s.maximum)}"` : ""} inputmode="numeric"`;
+  } else if (s.kind === "time") {
+    limits = ` maxlength="5" pattern="${TIME_PATTERN}" title="${esc(t("settings.time.format"))}"`;
+  }
   return `<input class="ds-input" id="${id}" name="value" type="${type}"${limits} autocomplete="off" spellcheck="false"${described} value="${esc(value ?? "")}" placeholder="${esc(placeholder)}">`;
 }
 
@@ -107,7 +129,11 @@ function inputHtml(ctx, s, id, describedBy = "") {
 // greyed with that reason (never hidden). One Save for the list.
 function peopleHtml(ctx, s, id) {
   const { t } = ctx;
-  const chosen = new Set(Array.isArray(s.value) ? s.value : (s.default_people || []).map((p) => p.id));
+  // Saved: the list as saved (one who lost their address stays ticked, so it can be
+  // unticked). Not saved: the default, but only who can be reached, so that saving the list
+  // as shown always works.
+  const reachable = new Set((s.people || []).filter((p) => p.address).map((p) => p.id));
+  const chosen = new Set(Array.isArray(s.value) ? s.value : (s.default_people || []).map((p) => p.id).filter((id) => reachable.has(id)));
   const rows = (s.people || []).map((p, i) => {
     const box = `${id}-${i}`;
     const off = !p.address && !chosen.has(p.id);
@@ -131,6 +157,8 @@ function fieldHtml(ctx, s, may, secrets, clears) {
   const id = `setting-${s.key.replace(/[^a-z0-9]/g, "-")}`;
   const hint = s.hint ? `<span class="ds-hint">${esc(t(s.hint))}</span>` : "";
   const source = `<span class="ds-muted">${esc(sourceText(ctx, s))}</span>`;
+  // The result of a save or reset, next to the field it is about.
+  const said = '<p class="mvd-settings__said" role="status" aria-live="polite"></p>';
   // Read only: set on the server, set when installing, or no right to change it.
   if (!s.editable || !may) {
     const shown = shownValue(ctx, s);
@@ -150,14 +178,14 @@ function fieldHtml(ctx, s, may, secrets, clears) {
       <input class="ds-input" id="${id}" name="value" type="password" autocomplete="new-password" maxlength="16384" required>
       <span class="ds-hint">${esc(t(s.present ? "settings.secret.is_set" : "settings.secret.not_set"))}${s.present ? ` ${esc(sourceText(ctx, s))}` : ""}</span></label>
       <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t(s.present ? "settings.secret.replace" : "settings.secret.set"))}</button>
-      ${s.present ? `<button class="ds-btn" type="button" data-clear>${esc(t("settings.secret.remove"))}</button>` : ""}</div></form>`;
+      ${s.present ? `<button class="ds-btn" type="button" data-clear>${esc(t("settings.secret.remove"))}</button>` : ""}</div>${said}</form>`;
   }
   if (s.kind === "people") {
     return `<form class="mvd-settings__field" data-key="${esc(s.key)}" data-kind="people">
       ${peopleHtml(ctx, s, id)}${hint}
-      <p><span class="ds-muted">${esc(shownValue(ctx, s))}</span> ${source}</p>
+      <p><span class="ds-muted">${esc(shownValue(ctx, s))}</span>${s.source === "default" ? "" : ` ${source}`}</p>
       <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("settings.save"))}</button>
-      ${s.source === "saved" ? `<button class="ds-btn" type="button" data-clear>${esc(t("settings.reset"))}</button>` : ""}</div></form>`;
+      ${s.source === "saved" ? `<button class="ds-btn" type="button" data-clear>${esc(t("settings.reset"))}</button>` : ""}</div>${said}</form>`;
   }
   // Preview of the consequence before the change: a saved password goes with this value.
   const preview = clears
@@ -168,7 +196,7 @@ function fieldHtml(ctx, s, may, secrets, clears) {
     <label class="ds-field" for="${id}"><span class="ds-label">${esc(t(s.label))}</span>${inputHtml(ctx, s, id, clears ? `${id}-clears` : "")}${hint}</label>
     ${preview}<p>${source}</p>
     <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("settings.save"))}</button>
-    ${s.source === "saved" ? `<button class="ds-btn" type="button" data-clear>${esc(t("settings.reset"))}</button>` : ""}</div></form>`;
+    ${s.source === "saved" ? `<button class="ds-btn" type="button" data-clear>${esc(t("settings.reset"))}</button>` : ""}</div>${said}</form>`;
 }
 
 function aboutHtml(ctx, line) {
@@ -183,9 +211,16 @@ function aboutHtml(ctx, line) {
 // command that should run when it is late or never ran.
 function jobsHtml(ctx, line) {
   const { t } = ctx;
-  const items = (line && line.items) || [];
+  const rank = (job) => (JOB_ORDER.includes(job.job) ? JOB_ORDER.indexOf(job.job) : JOB_ORDER.length);
+  const items = [...((line && line.items) || [])].sort((a, b) => rank(a) - rank(b));
   if (!items.length) return "";
   return `<ul class="mvd-settings__jobs">${items.map((job) => {
+    // An optional job that never ran is neutral, not a warning.
+    if (job.state === "not_set_up" && job.required === "false") {
+      return `<li><span class="ds-status ds-status--info">${iconSvg(STATE.not_used.icon, { size: 16 })}${esc(t(STATE.not_used.word))}</span>
+      <strong>${esc(t(job.label))}</strong> <span class="ds-muted">${esc(t("settings.job.optional"))}</span>
+      <span class="ds-hint">${esc(t("settings.job.optional_how"))} <code>${esc(job.command)}</code></span></li>`;
+    }
     const def = STATE[job.state] || STATE.not_used;
     const when = job.last_run_at
       ? t("settings.job.last_run", { when: formatDateTime(job.last_run_at) })
@@ -215,7 +250,8 @@ function cardHtml(ctx, topic, rows, line, byKey, may, secrets, mayDns, clearing)
   } else if (topic === "about") {
     extra = aboutHtml(ctx, line);
   }
-  return `<section class="ds-card mvd-settings__card" aria-labelledby="settings-${topic}">${head}${status}${intro}${fields}${extra}</section>`;
+  const said = topic === "mail" || topic === "dns" ? '<p class="mvd-settings__said" role="status" aria-live="polite"></p>' : "";
+  return `<section class="ds-card mvd-settings__card" data-topic="${esc(topic)}" aria-labelledby="settings-${topic}">${head}${status}${intro}${fields}${extra}${said}</section>`;
 }
 
 function problemKey(error) {
@@ -233,6 +269,15 @@ function problemKey(error) {
   if (error.status === 400) return "settings.error.invalid";
   if (error.status === 403) return "settings.error.forbidden";
   return "error.load";
+}
+
+// The status line that belongs to an element: its field's, else its card's.
+function saidFor(root, el) {
+  const field = el && el.closest("[data-key]");
+  const own = field && field.querySelector(":scope > .mvd-settings__said");
+  if (own) return own;
+  const card = el && el.closest(".mvd-settings__card");
+  return (card && card.querySelector(":scope > .mvd-settings__said")) || root.querySelector("#settings-status");
 }
 
 export async function showSettings(ctx) {
@@ -260,20 +305,39 @@ export async function showSettings(ctx) {
     ${may ? `<p class="ds-muted">${esc(t("settings.strong_note"))}</p>` : ""}
     <p id="settings-status" role="status" aria-live="polite"></p>${cards}</div>`;
   const root = main.querySelector(".mvd-settings");
-  const say = (key, vars) => { root.querySelector("#settings-status").textContent = t(key, vars); };
+  // Every message goes next to what it is about: the field, or the card for a test.
+  const say = (near, key, vars) => { saidFor(root, near).textContent = t(key, vars); };
+  const hush = (near) => { saidFor(root, near).textContent = ""; };
 
-  // Redraw after a change, keeping the message; the page reads everything afresh. When the
-  // change removed a saved password, say plainly that it must be entered again.
-  const after = async (key, label, changed) => {
+  // Redraw after a change; the page reads everything afresh. The message stays next to the
+  // field, the scroll position stays, and focus goes back to the button (or the field when
+  // that button is gone). When the change removed a saved password, say plainly that it
+  // must be entered again.
+  const after = async (near, key, label, changed) => {
+    const fieldKey = near.closest("[data-key]").dataset.key;
+    const which = near.hasAttribute("data-clear") ? "[data-clear]" : near.type === "submit" ? '[type="submit"]' : "";
+    const top = window.scrollY;
     await showSettings(ctx);
+    const field = main.querySelector(`[data-key="${CSS.escape(fieldKey)}"]`);
     const cleared = changed && Array.isArray(changed.cleared) && changed.cleared.length;
     const text = t(key, { name: label });
-    main.querySelector("#settings-status").textContent = cleared ? `${text} ${t("settings.secret.cleared_again")}` : text;
+    if (field) {
+      const back = (which && field.querySelector(which)) || field.querySelector("input, select, button");
+      if (back) back.focus({ preventScroll: true });
+      saidFor(main, field).textContent = cleared ? `${text} ${t("settings.secret.cleared_again")}` : text;
+    }
+    window.scrollTo(0, top);
+    // The message below the buttons can sit just under the fold: bring it in, no further.
+    if (field) saidFor(main, field).scrollIntoView({ block: "nearest" });
   };
-  const fail = (error) => {
+  const fail = (near, error, key) => {
     if (error.signin) return ctx.signin();
-    say(problemKey(error));
+    say(near, key || problemKey(error));
   };
+
+  // A new edit, or a value the browser refuses, makes an earlier result stale.
+  root.addEventListener("input", (event) => hush(event.target));
+  root.addEventListener("invalid", (event) => hush(event.target), true);
 
   root.addEventListener("submit", async (event) => {
     const form = event.target.closest("form[data-key]");
@@ -281,27 +345,30 @@ export async function showSettings(ctx) {
     event.preventDefault();
     const key = form.dataset.key;
     const field = form.elements.value;
+    const button = event.submitter || form.querySelector('[type="submit"]');
     let value;
     if (form.dataset.kind === "people") {
       value = [...form.querySelectorAll('input[name="person"]:checked')].map((box) => box.value);
       if (!value.length) {
-        say("settings.people.pick");
+        say(form, "settings.people.pick");
         return;
       }
     } else {
       value = field.value;
       if (form.dataset.kind === "number") value = value.trim() === "" ? "" : Number(value);
       if (value === "") {
-        say("settings.error.empty");
+        say(form, "settings.error.empty");
         return;
       }
     }
     try {
       const changed = await json(`${API}/${encodeURIComponent(key)}`, { method: "PUT", body: JSON.stringify({ value }) });
       if (field) field.value = "";
-      await after(form.dataset.kind === "secret" ? "settings.secret.saved" : "settings.saved", t(labels[key]), changed);
+      await after(button, form.dataset.kind === "secret" ? "settings.secret.saved" : "settings.saved", t(labels[key]), changed);
     } catch (error) {
-      fail(error);
+      // The server refuses a list with someone it cannot reach: say that, not "does not fit".
+      const people = form.dataset.kind === "people" && error.status === 400 ? "settings.people.refused" : "";
+      fail(form, error, people);
     }
   });
 
@@ -311,33 +378,40 @@ export async function showSettings(ctx) {
       const key = clear.closest("[data-key]").dataset.key;
       try {
         const changed = await json(`${API}/${encodeURIComponent(key)}`, { method: "DELETE" });
-        await after("settings.cleared", t(labels[key]), changed);
+        await after(clear, "settings.cleared", t(labels[key]), changed);
       } catch (error) {
-        fail(error);
+        fail(clear, error);
       }
       return;
     }
-    if (event.target.closest("button[data-dns-test]")) {
-      say("settings.dns.reading");
+    const dns = event.target.closest("button[data-dns-test]");
+    if (dns) {
+      say(dns, "settings.dns.reading");
       try {
         const found = await json(DNS_API);
         if (!found.configured) {
-          say("settings.dns.not_set_up");
+          say(dns, "settings.dns.not_set_up");
           return;
         }
         const records = found.zones.reduce((sum, z) => sum + z.records.length, 0);
-        say("settings.dns.read", { zones: found.zones.length, records });
+        say(dns, "settings.dns.read", { zones: found.zones.length, records });
       } catch (error) {
-        fail(error);
+        fail(dns, error);
       }
       return;
     }
-    if (event.target.closest("button[data-mail-test]")) {
+    const test = event.target.closest("button[data-mail-test]");
+    if (test) {
+      hush(test);
       try {
         await json(`${API}/mail/test`, { method: "POST" });
-        say("settings.mail.sent");
+        say(test, "settings.mail.sent");
       } catch (error) {
-        fail(error);
+        // "Not set up" from the server also covers a value on the server that does not
+        // fit; the Mail card's own status line tells the two apart.
+        const code = error.detail && typeof error.detail === "object" ? error.detail.code : "";
+        const invalid = code === "mail_not_set_up" && lines.mail && lines.mail.state === "problem";
+        fail(test, error, invalid ? "settings.mail.server_invalid" : "");
       }
     }
   });

@@ -360,6 +360,8 @@ def test_background_work_lists_each_job(core: Core) -> None:
     assert jobs["core.wake"]["state"] == "works"
     # The daily exports are optional: never run is not set up for them, the card works.
     assert jobs["docs.export"]["state"] == "not_set_up"
+    assert jobs["docs.export"]["required"] == "false"  # the page shows it as not used
+    assert jobs["system.watch"]["required"] == "true"
     assert now["state"] == "works"
 
 

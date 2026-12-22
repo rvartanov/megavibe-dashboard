@@ -8,11 +8,12 @@ mailadres en meldingen staan op je eigen pagina's (Passkeys, Meldingen), nooit h
 
 ## Voor een persoon
 
-- De pagina heeft één kaart per onderwerp: Algemeen, Mail, Meldingen, DNS, Kluis, Deze server,
+- De pagina heeft één kaart per onderwerp: Algemeen, Mail, Waarschuwingen van bewaking, DNS, Kluis, Deze server,
   Achtergrondwerk, Over. Elke kaart begint met een statusregel: een icoon en een woord (Werkt,
   Niet ingesteld, Probleem, Niet in gebruik), en wat er ontbreekt.
 - Elk invulveld heeft een eigen **Opslaan**; **Terug naar standaard** haalt een opgeslagen
-  waarde weg.
+  waarde weg. De uitkomst staat naast het veld, en een leeg veld noemt zijn standaard. Tijden
+  zijn in 24 uur, `UU:MM`.
 - Een waarde die op de server staat, is alleen te lezen: "Ingesteld op de server" ("oudere
   instelling" voor een variabele die van vroeger nog werkt). Haal hem op de server weg om hem
   hier te wijzigen. Een waarde op de server die niet past, toont "De waarde op de server is
@@ -21,12 +22,12 @@ mailadres en meldingen staan op je eigen pagina's (Passkeys, Meldingen), nooit h
   **Weghalen**. Het wordt nooit teruggetoond. Zonder kluis is het veld grijs: "Heeft de kluis
   nodig, of een credential op de server".
 - Mail heeft **Stuur mij een testmail**: die gaat naar je eigen bevestigde mailadres.
-- Meldingen heeft **Wie krijgt meldingen**: een vinkje per persoon, met één Opslaan. Iemand
+- Waarschuwingen van bewaking heeft **Wie krijgt waarschuwingen**: een vinkje per persoon, met één Opslaan. Iemand
   zonder bevestigd mailadres staat grijs met die reden. Niemand gekozen: de beheerder (de
   eerste beheerder). Is niemand van wie gekozen is nog bereikbaar (vertrokken, of geen
-  bevestigd mailadres), dan gaan de meldingen ook naar de beheerder en toont de kaart een
+  bevestigd mailadres), dan gaan de waarschuwingen ook naar de beheerder en toont de kaart een
   probleem tot de lijst is hersteld. Een ouder adres op de server toont alleen "Ingesteld op
-  de server", nooit het adres. Bewaking stuurt zijn meldingen via Mail, één mail per persoon.
+  de server", nooit het adres. Bewaking stuurt zijn waarschuwingen via Mail, één mail per persoon.
 - DNS heeft de login bij de provider, de zones en de sleutel (alleen te schrijven, plak de
   PEM-sleutel), en **Lees de zones nu**: dat leest elke zone opnieuw en zegt hoeveel zones en
   records het las, of wat er misging. MVD wijzigt nooit een record vanaf een pagina; deze
@@ -36,7 +37,9 @@ mailadres en meldingen staan op je eigen pagina's (Passkeys, Meldingen), nooit h
   tot elke zone van het account.
 - Achtergrondwerk toont elke taak (bewakingsronde, machines in de gaten houden, agents wekken,
   de dagelijkse exports) met de status, de laatste keer, en, als hij te laat is of nooit
-  draaide, het commando dat de timer op de server moet draaien.
+  draaide, het commando dat de timer op de server moet draaien, in de volgorde van de tabel
+  onder Achtergrondwerk. Een optionele taak die nooit draaide, toont "Niet in gebruik", geen
+  waarschuwing. Elk item heeft `required` (`true` of `false`) in `GET /settings/status`.
 - Iets wijzigen vraagt om een verse inlog met een passkey (of een wachtwoord met een tweede
   stap), hooguit 15 minuten oud, in de browser.
 
@@ -101,14 +104,14 @@ eigen server kan sturen en het met de testmail kan uitlezen:
 Zie de tabel in [settings.md](settings.md#the-settings): dezelfde sleutels, omgevings-
 variabelen en standaarden. `core.general.address` heeft geen omgevingsvariabele.
 
-De tijdzone en stille uren van de server gebruikt monitoring voor zijn meldingen. Mail- en
+De tijdzone en stille uren van de server gebruikt monitoring voor zijn waarschuwingen. Mail- en
 DNS-instellingen worden bij elk gebruik gelezen, dus een wijziging werkt zonder herstart.
 
-De meldingen van bewaking gaan via Mail (in de servertaal, met een link naar de pagina
+De waarschuwingen van bewaking gaan via Mail (in de servertaal, met een link naar de pagina
 Bewaking op het adres van deze MVD). De eigen, oudere mailinstellingen van bewaking
 (`MVD_MONITORING_SMTP_*`, `MVD_MONITORING_MAIL_SENDER`, `MVD_MONITORING_SMTP_PASSWORD_FILE`,
 `MVD_MONITORING_MAIL_FILE`) winnen nog als ze gezet zijn, zodat een draaiende installatie
-blijft sturen zoals voorheen; de kaart Meldingen zegt dat dan. Haal ze op de server weg om
+blijft sturen zoals voorheen; de kaart Waarschuwingen van bewaking zegt dat dan. Haal ze op de server weg om
 Mail en de lijst te gebruiken. `MVD_MONITORING_MAIL_RECIPIENT` werkt nog als ontvanger en
 vergrendelt de lijst.
 
