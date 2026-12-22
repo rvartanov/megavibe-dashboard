@@ -35,3 +35,14 @@ jobs:
           done < <(git diff --name-only --diff-filter=AM "${BASE}...HEAD")
           [ "$bad" = 0 ] && echo "No private identifiers in added lines."
           exit "$bad"
+      # The words (people, agents, own machines) live in the repository secret NEUTRAL_NAMES,
+      # one per line. The log shows the file and the line, never the word.
+      - name: Neutral names, and docs that move with the code
+        if: ${{ !cancelled() }}
+        env:
+          NEUTRAL_NAMES: ${{ secrets.NEUTRAL_NAMES }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+        run: >-
+          python3 tools/check_names.py --base "$BASE" --labels="$LABELS"
+          --source mvd/ --source agent/mvd_agent/
