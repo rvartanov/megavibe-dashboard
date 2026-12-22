@@ -1,7 +1,7 @@
 # ADR 0016: Machinetoegang per rol, uitgevoerd door de eigen agent van de machine
 
-- Status: voorgesteld, 22-12-2026 (alleen ontwerp; de beheerder beslist wie waar beheerder mag
-  zijn, zie [De keuze van de beheerder](#de-keuze-van-de-beheerder))
+- Status: aanvaard, 22-12-2026 (de beheerder koos 2, "Overal vrij", zie
+  [De keuze van de beheerder](#de-keuze-van-de-beheerder); gebouwd in de volgorde hieronder)
 - Issues: [#102](https://github.com/rvartanov/megavibe-dashboard/issues/102),
   [#54](https://github.com/rvartanov/megavibe-dashboard/issues/54) (het deel over de tunnel)
 - Bouwt op: [ADR 0003](0003-roles-and-entities.nl.md),
@@ -53,8 +53,8 @@ doelwit van de estate. Daarom zegt deze ADR eerlijk wat er nog geldt als een ond
    Ed25519-sleutel die nergens anders voor dient; de publieke helft wordt bij de installatie op de
    machine vastgezet en alleen daar met de hand gewijzigd. De uitvoerder voert een opdracht alleen
    uit als dit allemaal klopt: de handtekening is goed; de opdracht noemt deze machine; ze is
-   hooguit 60 seconden geleden getekend, met 5 seconden speling voor de klok; haar nummer is niet
-   eerder gezien (bewaard in een lokaal bestand, geschreven voordat het commando start); ze noemt de
+   hooguit 60 seconden geleden getekend, met 5 seconden speling voor de klok; haar nummer is hoger
+   dan het vorige (bewaard in een lokaal bestand, geschreven voordat het commando start); ze noemt de
    controlesom van het huidige beleid van de machine en, bij een actie, van het actiebestand; en het
    beleid staat het toe. Al het andere wordt geweigerd en gemeld.
    Een gestolen agenttoken of een gekraakte koerier kan geen opdracht maken of wijzigen. Wel kan hij
@@ -101,7 +101,7 @@ doelwit van de estate. Daarom zegt deze ADR eerlijk wat er nog geldt als een ond
    machine.
 6. **Acties zijn bestanden op de machine, geen tekst uit MVD.**
    `/etc/mvd-agent/actions.d/<naam>.toml` (van root) geeft: het vaste programma met argumenten, de
-   parameters met elk een patroon of een lijst toegestane waarden, het account waaronder de actie
+   parameters met elk de toegestane tekens of een lijst toegestane waarden, het account waaronder de actie
    draait, het recht dat ze vraagt (`actions` of `sudo`) en een tijdslimiet. Er is geen shell en de
    omgeving ligt vast. Een parameter wordt in zijn geheel vergeleken en begint nooit met `-`. Een
    opdracht noemt een actie en haar parameters; wat niet past wordt geweigerd. MVD toont de lijst per
@@ -133,7 +133,8 @@ doelwit van de estate. Daarom zegt deze ADR eerlijk wat er nog geldt als een ond
     ene transactie controleert MVD opnieuw of entiteit, toewijzing, toekenning en sessie nog gelden,
     markeert de opdracht als gebruikt, schrijft de auditregel en tekent dan pas. Een recht dat een
     seconde geleden eindigde geeft dus geen opdracht, en niets draait zonder dat het eerst is
-    vastgelegd.
+    vastgelegd. Opdrachten van één machine worden één voor één opgeëist, zodat hun nummers op volgorde
+    aankomen.
 11. **Beëindigen.** Een toekenning, toewijzing, entiteit of sessie beëindigen geeft vanaf dat moment
     geen nieuwe opdrachten, en stopt een lopend commando bij het volgende contact van de agent
     (normaal binnen een halve minuut). Heeft de agent geen contact, dan loopt een commando door tot
@@ -162,19 +163,21 @@ doelwit van de estate. Daarom zegt deze ADR eerlijk wat er nog geldt als een ond
 
 ## De keuze van de beheerder
 
-Wat de rol directeur waar mag. De rest van deze ADR blijft bij elke keuze gelijk, en het is later per
-machine te wijzigen.
+Wat de rol directeur waar mag. **Gekozen op 22-12-2026: 2, "Overal vrij".** De rest van deze ADR
+blijft bij elke keuze gelijk, en het is later per machine te wijzigen.
 
 | | Ontwikkelmachine | Thuisserver en productie |
 |---|---|---|
-| **1. Tik waar het telt** (voorstel) | alles, ook root: `report` | acties en `ssh`: `free`; `sudo`: `report`; root: `approve`, één tik per sessie van hooguit 60 minuten |
-| **2. Overal vrij** | alles: `report` | alles: `report`, ook root |
+| **1. Tik waar het telt** | alles, ook root: `report` | acties en `ssh`: `free`; `sudo`: `report`; root: `approve`, één tik per sessie van hooguit 60 minuten |
+| **2. Overal vrij** (gekozen) | alles: `report` | alles: `report`, ook root |
 | **3. Overal een tik voor root** | als 1, maar root: `approve` | als 1 |
 
-Het voorstel is 1: op de ontwikkelmachine staat niets dat niet weg mag, op de andere twee staan
+Het voorstel was 1: op de ontwikkelmachine staat niets dat niet weg mag, op de andere twee staan
 productie en de onvervangbare gegevens. Het verschil tussen 1 en 2: bij 2 is wie de verbinding van de
 directeur overneemt root op productie, zoals nu; bij 1 heeft die nog de tik van de beheerder nodig.
-Andere rollen krijgen niets tot de beheerder het toekent.
+De beheerder koos 2 en wist dit. Wat er bij 2 overblijft: `report` meldt de beheerder elke
+root-sessie en elke actie, "Alles stoppen" beëindigt ze, en het beleid op een machine kan `root`
+weglaten. Andere rollen krijgen niets tot de beheerder het toekent.
 
 ## Waar dit niet tegen beschermt
 
@@ -217,8 +220,8 @@ Andere rollen krijgen niets tot de beheerder het toekent.
 - De uitvoerder is de gevoeligste code van het project: klein, getest, bij elke wijziging onafhankelijk
   beoordeeld, met de hand geïnstalleerd uit een release.
 - `mvd-agent` gebruikt alleen de standaardbibliotheek; de uitvoerder heeft één bibliotheek nodig om
-  handtekeningen te controleren (`cryptography`, net als MVD), uit de pakketten van het
-  besturingssysteem.
+  handtekeningen te controleren (`cryptography`, net als MVD), vastgezet in een extra die alleen
+  een machine met een uitvoerder installeert.
 
 ## Bouwvolgorde
 

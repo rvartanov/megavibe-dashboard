@@ -1,7 +1,7 @@
 # ADR 0016: Machine access per role, carried out by the machine's own agent
 
-- Status: proposed, 22-12-2026 (design only; the maintainer decides who may be administrator
-  where, see [The maintainer's choice](#the-maintainers-choice))
+- Status: accepted, 22-12-2026 (the maintainer chose 2, "Free everywhere", see
+  [The maintainer's choice](#the-maintainers-choice); built in the order below)
 - Issues: [#102](https://github.com/rvartanov/megavibe-dashboard/issues/102),
   [#54](https://github.com/rvartanov/megavibe-dashboard/issues/54) (the tunnel part)
 - Builds on: [ADR 0003](0003-roles-and-entities.md), [ADR 0006](0006-central-routes-dns-certificates.md)
@@ -49,8 +49,8 @@ the estate, so this ADR says plainly what still holds when a part is broken into
    used for nothing else; its public half is pinned on the machine at installation and changed
    only by hand there. The runner carries out an order only when all of this is true: the
    signature is good; the order names this machine; it was signed at most 60 seconds ago, with 5
-   seconds of clock difference allowed; its number was not seen before (kept in a local file,
-   written before the command starts); it names the digest of the machine's current policy and,
+   seconds of clock difference allowed; its number is higher than the last one (kept in a local
+   file, written before the command starts); it names the digest of the machine's current policy and,
    for an action, of the action file; and the policy allows it. Anything else is refused and
    reported.
    A stolen agent token or a broken-into courier cannot make or change an order. It can delay or
@@ -94,7 +94,7 @@ the estate, so this ADR says plainly what still holds when a part is broken into
    entity acting through an assignment gets orders; a person acting as themselves does not, so a
    stolen session or token of the maintainer opens no machine by itself.
 6. **Actions are files on the machine, not text from MVD.** `/etc/mvd-agent/actions.d/<name>.toml`
-   (root-owned) gives: the fixed program and arguments, the parameters with a pattern or a list of
+   (root-owned) gives: the fixed program and arguments, the parameters with the allowed characters or a list of
    allowed values each, the account it runs as, the right it asks for (`actions` or `sudo`) and a
    time limit. There is no shell and the environment is fixed. A parameter is matched as a whole
    and never starts with `-`. An order names an action and its parameters; anything that does not
@@ -126,7 +126,8 @@ the estate, so this ADR says plainly what still holds when a part is broken into
 10. **Checked at the last moment.** The agent claims an order just before it is carried out. In that
     one transaction MVD checks again that the entity, assignment, grant and session still stand,
     marks the order used, writes the audit entry and only then signs it. So a right that ended a
-    second ago gives no order, and nothing runs without having been recorded first.
+    second ago gives no order, and nothing runs without having been recorded first. Orders of one
+    machine are claimed one by one, so that their numbers arrive in order.
 11. **Ending.** Ending a grant, an assignment, an entity or a session gives no new orders from that
     moment, and stops a running command at the agent's next contact (normally within half a
     minute). When the agent has no contact, a running command goes on to its own time limit (10
@@ -154,19 +155,21 @@ the estate, so this ADR says plainly what still holds when a part is broken into
 
 ## The maintainer's choice
 
-What the director role may do where. The rest of this ADR stays the same whichever is chosen, and
-it can be changed later per machine.
+What the director role may do where. **Chosen on 22-12-2026: 2, "Free everywhere".** The rest of
+this ADR stays the same whichever is chosen, and it can be changed later per machine.
 
 | | Development machine | Home server and production |
 |---|---|---|
-| **1. Tap where it matters** (proposed) | everything, root included: `report` | actions and `ssh`: `free`; `sudo`: `report`; root: `approve`, one tap per session of at most 60 minutes |
-| **2. Free everywhere** | everything: `report` | everything: `report`, root included |
+| **1. Tap where it matters** | everything, root included: `report` | actions and `ssh`: `free`; `sudo`: `report`; root: `approve`, one tap per session of at most 60 minutes |
+| **2. Free everywhere** (chosen) | everything: `report` | everything: `report`, root included |
 | **3. Tap for root everywhere** | as 1, but root: `approve` | as 1 |
 
-Proposed is 1: the development machine holds nothing that cannot be lost, the other two hold
+The proposal was 1: the development machine holds nothing that cannot be lost, the other two hold
 production and the irreplaceable data. The difference between 1 and 2: with 2, whoever takes over
 the director's connection is root on production, as today; with 1 they still need the
-maintainer's tap. Other roles get nothing until the maintainer grants it.
+maintainer's tap. The maintainer chose 2 knowing this. What remains with 2: `report` tells the
+maintainer about every root session and every action, "Stop all" ends them, and the policy on a
+machine can leave `root` out. Other roles get nothing until the maintainer grants it.
 
 ## What this does not protect against
 
@@ -209,7 +212,7 @@ maintainer's tap. Other roles get nothing until the maintainer grants it.
 - The runner is the most sensitive code in the project: small, tested, independently reviewed for
   every change, installed by hand from a release.
 - `mvd-agent` uses the standard library only; the runner needs one library to check signatures
-  (`cryptography`, as MVD itself), taken from the operating system's packages.
+  (`cryptography`, as MVD itself), pinned in an extra that only a machine with a runner installs.
 
 ## Build order
 
