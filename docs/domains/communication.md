@@ -40,9 +40,10 @@ answer wakes the asker and the one who does the work. A request ends after 7 day
 and is decided once. Agents look at the status (`request_get`), never at a message that says
 "approved". A yes gives no rights: grants and approvals stay as they are.
 
-While approving, the person can choose "do not ask again" for that asker, worker and kind, in
-one conversation or all, with an end and a limit per 24 hours. The next request like it is
-approved at once and names its `rule`. Deleting, access and money always ask. The rules stand
+While approving, the person can choose "do not ask again" for exactly that request (the same
+summary and action letter for letter, kind, asker and worker), in one conversation or all, with an end and a limit per 24 hours. The next request like it is
+approved at once and names its `rule`; the person gets a
+message afterwards. Deleting, access and money always ask. The rules stand
 on the Approvals page with Pause and End. The one who does the work hands a request back with
 `request_return` when the kind is not honest or it goes too far; then the person decides and the
 rule pauses.

@@ -359,8 +359,7 @@ class Service:
                 ),
                 principal=self._core.identities.get,
             )
-            if not made.by_rule:
-                self._ping(who, made)
+            self._ping(who, made)
             return made
 
         result: Request = self._perform(
@@ -381,12 +380,14 @@ class Service:
         person = self._core.identities.get(request.person)
         if person is None:
             return
+        by_rule = request.by_rule
         try:
-            # The sender's own hourly limit counts.
+            # The sender's own hourly limit counts. A yes by the person's rule is told in their
+            # own name, so an agent cannot use up its limit first to keep it quiet.
             self._core.push.send(
-                sender,
+                person if by_rule else sender,
                 person,
-                both("push.message.request"),
+                both("push.message.request_by_rule" if by_rule else "push.message.request"),
                 f"{request.asker_name}: {request.summary}",
                 f"#/conversations?c={request.conversation}&r={request.id}",
             )
@@ -744,7 +745,7 @@ def router(core: Core) -> APIRouter:
         request_id: str, body: Decision, who: CallerDep, http: HttpRequest
     ) -> dict[str, Any]:
         """The person decides, in a browser with a strong sign-in; with ``standing`` later
-        requests like this one are approved at once."""
+        exactly the same request is approved at once when it is asked again."""
         require_person(who, http)
         standing = Standing(**body.standing.model_dump()) if body.standing else None
         with _errors():
@@ -1131,7 +1132,9 @@ def tools(core: Core) -> list[Tool]:
             " never put a secret in either. kind says honestly what it touches: delete"
             " (permanent), access (rights, sign-in), money, publish (public or production),"
             " on_name (sending in the person's name), otherwise work. The person may have given"
-            " a standing permission: then status is approved at once and rule is set.",
+            " a standing permission for exactly this text: then status is approved at once and"
+            " rule is set. So for work that comes back use the same summary and action every"
+            " time, and make them complete by themselves; one other letter asks the person.",
             request_create,
             action=ASK,
             read_only=False,

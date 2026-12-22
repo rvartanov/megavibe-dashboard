@@ -1,14 +1,15 @@
-"""Standing permission for requests (ADR 0019 part B): a person's rule that a kind of request
-from one asker to one worker is approved at once.
+"""Standing permission for requests (ADR 0019 part B): a person's rule that exactly the request
+they approved is approved at once when it is asked again.
 
-A person makes a rule only while approving a request, in the same strong browser session, so a
-rule repeats a yes that was given to a real request. It names the asker, the one who does the
-work, one kind, one conversation or all of them, an end and a limit per 24 hours. Deleting,
-access and money are never covered: the store refuses them too.
+The asker writes the text and names the kind, and MVD can check neither. So a rule never covers
+"requests of this kind": it covers one text, letter for letter, with the kind, the asker and the
+one who does the work of the request the person had in front of them. Anything else asks.
 
-A rule never changes; it can be paused and ended. As for any request, a yes by a rule gives no
-rights. The kind is what the asker says it is, so the one who does the work can hand a request
-back to the person.
+A person makes a rule only while approving that request, in the same strong browser session. It
+holds in one conversation or all of them, until an end, with a limit per 24 hours. Deleting,
+access and money are never covered: the store refuses them too. A rule never changes; it can be
+paused and ended. As for any request, a yes by a rule gives no rights, and the person hears of
+every use afterwards.
 """
 
 from __future__ import annotations
@@ -39,6 +40,8 @@ MIGRATION = Migration(
             asker        TEXT NOT NULL REFERENCES principal(id),
             worker       TEXT NOT NULL REFERENCES principal(id),
             kind         TEXT NOT NULL CHECK (kind IN ('work', 'publish', 'on_name')),
+            summary      TEXT NOT NULL,
+            action       TEXT NOT NULL,
             conversation TEXT REFERENCES comm_conversation(id),
             per_day      INTEGER NOT NULL CHECK (per_day BETWEEN 1 AND 100),
             request      TEXT NOT NULL REFERENCES comm_request(id),
@@ -52,14 +55,16 @@ MIGRATION = Migration(
         """CREATE TRIGGER comm_request_rule_kept BEFORE DELETE ON comm_request_rule
         BEGIN SELECT RAISE(ABORT, 'rules are kept'); END""",
         """CREATE TRIGGER comm_request_rule_fixed BEFORE UPDATE OF
-            id, person, asker, worker, kind, conversation, per_day, request, created_at, ends_at
+            id, person, asker, worker, kind, summary, action, conversation, per_day, request,
+            created_at, ends_at
             ON comm_request_rule
         BEGIN SELECT RAISE(ABORT, 'a rule is fixed'); END""",
         # One rule at most covers a request, or their limits would add up.
         """CREATE TRIGGER comm_request_rule_one BEFORE INSERT ON comm_request_rule
         WHEN EXISTS (
             SELECT 1 FROM comm_request_rule u WHERE u.person = NEW.person AND u.asker = NEW.asker
-                AND u.worker = NEW.worker AND u.kind = NEW.kind AND u.ended_at IS NULL
+                AND u.worker = NEW.worker AND u.kind = NEW.kind AND u.summary = NEW.summary
+                AND u.action = NEW.action AND u.ended_at IS NULL
                 AND (u.conversation IS NULL OR NEW.conversation IS NULL
                      OR u.conversation = NEW.conversation))
         BEGIN SELECT RAISE(ABORT, 'one rule covers a request'); END""",
@@ -75,6 +80,7 @@ MIGRATION = Migration(
         WHEN NEW.rule IS NOT NULL AND NOT EXISTS (
             SELECT 1 FROM comm_request_rule u WHERE u.id = NEW.rule AND u.person = NEW.person
                 AND u.asker = NEW.asker AND u.worker = NEW.worker AND u.kind = NEW.kind
+                AND u.summary = NEW.summary AND u.action = NEW.action
                 AND (u.conversation IS NULL OR u.conversation = NEW.conversation)
                 AND u.ended_at IS NULL AND u.paused_at IS NULL AND u.ends_at > NEW.created_at)
         BEGIN SELECT RAISE(ABORT, 'the rule does not cover this request'); END""",
@@ -104,6 +110,8 @@ class Rule:
     worker: str
     worker_name: str
     kind: str
+    summary: str
+    action: str
     conversation: str | None
     title: str | None
     per_day: int
@@ -118,7 +126,8 @@ class Rule:
         return dict(self.__dict__)
 
 
-_SELECT = """SELECT u.id, u.person, u.asker, a.name, u.worker, w.name, u.kind, u.conversation,
+_SELECT = """SELECT u.id, u.person, u.asker, a.name, u.worker, w.name, u.kind, u.summary, u.action,
+        u.conversation,
         c.title, u.per_day, u.created_at, u.ends_at, u.paused_at, u.ended_at,
         (SELECT COUNT(*) FROM comm_request r WHERE r.rule = u.id),
         (SELECT MAX(r.created_at) FROM comm_request r WHERE r.rule = u.id)
@@ -151,6 +160,8 @@ class RequestRules:
         asker: str,
         worker: str,
         kind: str,
+        summary: str,
+        action: str,
         conversation: str | None,
         request: str,
         days: object = DEFAULT_RULE_DAYS,
@@ -167,19 +178,32 @@ class RequestRules:
         # place of the same one, of a wider one, and of the narrower ones it includes.
         conn.execute(
             "UPDATE comm_request_rule SET ended_at = ? WHERE person = ? AND asker = ?"
-            " AND worker = ? AND kind = ? AND ended_at IS NULL"
+            " AND worker = ? AND kind = ? AND summary = ? AND action = ? AND ended_at IS NULL"
             " AND (? IS NULL OR conversation IS NULL OR conversation = ?)",
-            (_iso(now), person, asker, worker, kind, conversation, conversation),
+            (
+                _iso(now),
+                person,
+                asker,
+                worker,
+                kind,
+                summary,
+                action,
+                conversation,
+                conversation,
+            ),
         )
         conn.execute(
-            "INSERT INTO comm_request_rule (id, person, asker, worker, kind, conversation,"
-            " per_day, request, created_at, ends_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO comm_request_rule (id, person, asker, worker, kind, summary, action,"
+            " conversation, per_day, request, created_at, ends_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 rule_id,
                 person,
                 asker,
                 worker,
                 kind,
+                summary,
+                action,
                 conversation,
                 most,
                 request,
@@ -197,6 +221,8 @@ class RequestRules:
         asker: str,
         worker: str,
         kind: str,
+        summary: str,
+        action: str,
         conversation: str,
         now: datetime,
     ) -> str | None:
@@ -205,13 +231,38 @@ class RequestRules:
             return None
         row = conn.execute(
             "SELECT u.id FROM comm_request_rule u WHERE u.person = ? AND u.asker = ?"
-            " AND u.worker = ? AND u.kind = ? AND (u.conversation IS NULL OR u.conversation = ?)"
+            " AND u.worker = ? AND u.kind = ? AND u.summary = ? AND u.action = ?"
+            " AND (u.conversation IS NULL OR u.conversation = ?)"
             " AND u.ended_at IS NULL AND u.paused_at IS NULL AND u.ends_at > ?"
             " AND (SELECT COUNT(*) FROM comm_request r WHERE r.rule = u.id AND r.created_at > ?)"
             " < u.per_day",
-            (person, asker, worker, kind, conversation, _iso(now), _iso(now - timedelta(days=1))),
+            (
+                person,
+                asker,
+                worker,
+                kind,
+                summary,
+                action,
+                conversation,
+                _iso(now),
+                _iso(now - timedelta(days=1)),
+            ),
         ).fetchone()
         return None if row is None else str(row[0])
+
+    def known(
+        self, conn: sqlite3.Connection, *, person: str, asker: str, worker: str, action: str
+    ) -> bool:
+        """Whether the person has a rule for this text, also one that is paused or used up:
+        then asking it again is no loop, and the person is asked as usual."""
+        return (
+            conn.execute(
+                "SELECT 1 FROM comm_request_rule WHERE person = ? AND asker = ? AND worker = ?"
+                " AND action = ? AND ended_at IS NULL AND ends_at > ?",
+                (person, asker, worker, action, _iso(datetime.now(UTC))),
+            ).fetchone()
+            is not None
+        )
 
     def pause_pair(
         self, conn: sqlite3.Connection, *, person: str, asker: str, worker: str, now: str

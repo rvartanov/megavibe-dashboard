@@ -246,6 +246,8 @@ def test_deciding_needs_the_grant(core: Core, estate: Estate) -> None:
         ({"action": "1\ufe0f00"}, "invisible"),
         ({"action": "`\ufe0f"}, "invisible"),
         ({"action": "live\u3000nu"}, "invisible"),
+        ({"action": "Post it." + "\n \n" * 9 + "Pay the bill."}, "gaps"),
+        ({"action": "Post it." + " " * 200 + "Pay the bill."}, "gaps"),
         ({"action": "x" * 4001}, "longer"),
     ],
 )

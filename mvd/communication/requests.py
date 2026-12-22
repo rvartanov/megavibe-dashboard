@@ -17,6 +17,7 @@ service checks the grants, this module that everyone is a member and who may dec
 
 from __future__ import annotations
 
+import re
 import secrets
 import sqlite3
 import unicodedata
@@ -193,6 +194,10 @@ def _picture(char: str) -> bool:
     return category == "So" or (category == "Cn" and "\U0001f300" <= char <= "\U0001faff")
 
 
+# White space that can push the rest of the text out of view.
+_GAP = re.compile(r"(?:[^\S\n]*\n){5}|[^\S\n]{40}")
+
+
 def _misleading(text: str) -> bool:
     around = f"\0{text}\0"
     return any(_hidden(c, around[i], around[i + 2]) for i, c in enumerate(text))
@@ -301,6 +306,8 @@ class Requests:
         what = clean_text(action, "action", MAX_ACTION)
         if _misleading(line) or _misleading(what):
             raise ConversationError(MISLEADING)
+        if _GAP.search(line) or _GAP.search(what):
+            raise ConversationError("no large gaps in the text: the person must see all of it")
         by = {m.principal: m.principal for m in conversation.members}
         by |= {m.name: m.principal for m in conversation.members if m.name not in by}
 
@@ -334,11 +341,27 @@ class Requests:
                 asker=who.id,
                 worker=does.id,
                 kind=kind,
+                summary=line,
+                action=what,
                 conversation=conversation.id,
                 now=now,
             )
             if rule is None and count >= PENDING_LIMIT:
                 raise TooMany("open requests")
+            again = rule is not None or self.rules.known(
+                conn, person=decider.id, asker=who.id, worker=does.id, action=what
+            )
+            if (
+                again
+                and rule is None
+                and conn.execute(
+                    "SELECT 1 FROM comm_request WHERE asker = ? AND worker = ? AND person = ?"
+                    " AND action = ? AND status = 'pending' AND expires_at > ?"
+                    " AND (rule IS NULL OR returned_at IS NOT NULL)",
+                    (who.id, does.id, decider.id, what, _iso(now)),
+                ).fetchone()
+            ):
+                raise Conflict("the same request waits for the person already")
             # With a rule nobody has to answer: the message only wakes the one who does it.
             message = self._conversations.post(
                 who,
@@ -346,6 +369,8 @@ class Requests:
                 f"{line}\n\n{what}",
                 kind="question" if rule is None else "normal",
                 mentions=[decider.id] if rule is None else [does.id] if does.id != who.id else [],
+                # The same text again is the point of a rule, which has its own limit.
+                generated=again,
             )
             conn.execute(
                 "INSERT INTO comm_request (id, message, conversation, asker, asker_role, worker,"
@@ -382,7 +407,7 @@ class Requests:
     ) -> tuple[Request, Message]:
         """``who`` decides on a request made for them. The answer also goes into the
         conversation as their message, which wakes the asker and the one who does it. With
-        ``standing`` a yes also covers later requests like this one."""
+        ``standing`` a yes also covers exactly this request when it is asked again."""
         if (
             who.kind is not Kind.PERSON
             or who.assignment is not None
@@ -418,6 +443,8 @@ class Requests:
                     asker=found.asker,
                     worker=found.worker,
                     kind=found.kind,
+                    summary=found.summary,
+                    action=found.action,
                     conversation=None if standing.everywhere else conversation.id,
                     request=found.id,
                     days=standing.days,

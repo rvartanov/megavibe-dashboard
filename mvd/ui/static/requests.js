@@ -33,15 +33,14 @@ function stateLine(ctx, r) {
   return `<p class="ds-muted mvd-request__line"><span class="mvd-state" aria-hidden="true">${ctx.icons.get(icon) || ""}</span> <span>${esc(text)}</span></p>`;
 }
 
-// "Do not ask again": goes with Approve, for this asker, worker and kind only.
+// "Do not ask again": goes with Approve, for exactly this text, asker, worker and kind.
 function standingChoice(ctx, r) {
   const { t } = ctx;
   if (!COVERED.includes(r.kind)) return "";
   const id = esc(r.id);
-  const what = t("communication.rule.what", { asker: r.asker_name, worker: r.worker_name, kind: t(`communication.request.kind.${r.kind}`) });
   return `<details><summary>${esc(t("communication.rule.add"))}</summary>
       <label class="ds-check"><input type="checkbox" name="standing" data-standing aria-describedby="${id}-rule"> <span>${esc(t("communication.rule.tick"))}</span></label>
-      <p class="ds-hint" id="${id}-rule">${esc(what)} ${esc(t("communication.rule.hint"))}</p>
+      <p class="ds-hint" id="${id}-rule">${esc(t("communication.rule.hint"))}</p>
       <label class="ds-field"><span class="ds-label">${esc(t("communication.rule.where"))}</span>
         <select class="ds-select" name="everywhere"><option value="0">${esc(t("communication.rule.here"))}</option><option value="1">${esc(t("communication.rule.everywhere"))}</option></select></label>
       <label class="ds-field"><span class="ds-label">${esc(t("communication.rule.days"))}</span>
@@ -156,7 +155,9 @@ export async function showRequestRules(ctx, box) {
     return;
   }
   const row = (r) => `<li class="ds-card" data-rule="${esc(r.id)}">
-    <p><strong>${esc(t("communication.rule.what", { asker: r.asker_name, worker: r.worker_name, kind: t(`communication.request.kind.${r.kind}`) }))}</strong></p>
+    <p><strong>${esc(t("communication.rule.what", { asker: r.asker_name, worker: r.worker_name, summary: r.summary }))}</strong></p>
+    <p class="mvd-conv-text">${esc(r.action)}</p>
+    <p>${esc(t(`communication.request.kind.${r.kind}`))}</p>
     <p class="ds-muted">${esc(r.conversation ? t("communication.rule.in", { title: r.title }) : t("communication.rule.everywhere"))} · ${esc(t("communication.rule.until", { when: formatDateTime(r.ends_at), count: r.per_day }))}</p>
     <p class="ds-muted">${esc(r.used ? t("communication.rule.used", { count: r.used, when: formatDateTime(r.last_used_at) }) : t("communication.rule.unused"))}${r.paused_at ? ` · ${esc(t("communication.rule.paused"))}` : ""}</p>
     <div class="mvd-form-actions"><button type="button" class="ds-btn" data-change="${r.paused_at ? "resume" : "pause"}">${esc(t(r.paused_at ? "communication.rule.resume" : "communication.rule.pause"))}</button>
