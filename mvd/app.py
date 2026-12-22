@@ -286,6 +286,7 @@ def build_core(
         if domain.secret_store is not None:
             # The vault keeps the secrets set on the Settings page (ADR 0011 decision 8).
             server_settings.secrets = domain.secret_store(core)
+            core.wakes.secrets = server_settings.secrets
         if domain.machine_checks is not None:
             core.machine_checks = domain.machine_checks(core)
     for domain in domains:
@@ -773,6 +774,10 @@ def create_app(core: Core, public_listener: bool = False) -> FastAPI:
             response.headers.setdefault(name, value)
         if request.url.path.startswith("/api/") or request.url.path == public.API_DESCRIPTION:
             response.headers.setdefault("Cache-Control", "no-store")
+        elif request.url.path == "/" or request.url.path.startswith("/static/"):
+            # Ask every time whether it changed (a 304 when not). Without this a browser keeps
+            # some modules after an update; an old one next to new ones is an empty page.
+            response.headers.setdefault("Cache-Control", "no-cache")
         return response
 
     @app.get("/health")

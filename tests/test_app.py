@@ -377,6 +377,18 @@ def test_the_consent_page_is_served(client: TestClient) -> None:
     assert "location.assign(answer.redirect)" in page.text
 
 
+@pytest.mark.parametrize("path", ["/", "/static/app.js", "/static/ds/js/nav.js"])
+def test_the_browser_asks_for_every_page_file_again(client: TestClient, path: str) -> None:
+    """After an update no browser may put an old module next to new ones: the page stays empty."""
+    first = client.get(path)
+    assert first.status_code == 200
+    assert first.headers["cache-control"] == "no-cache"
+    again = client.get(path, headers={"If-None-Match": first.headers["etag"]})
+    assert again.headers["cache-control"] == "no-cache"
+    if path != "/":  # an unchanged file costs no download
+        assert again.status_code == 304
+
+
 def test_the_vault_has_its_own_address_and_the_old_one_goes_there(
     client: TestClient, core: Core
 ) -> None:

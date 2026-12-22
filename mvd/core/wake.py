@@ -8,6 +8,12 @@ person set for that entity.
   v1,<base64 HMAC-SHA256>``). The secret is not stored: it is derived from MVD's private
   wrapping key and a per-option salt, shown once when the option is set, and a new salt
   (setting the option again) replaces it.
+- ``claude``: the call address of a Claude Code scheduled task (an API trigger) with the
+  task's own key as bearer. The key is kept in the vault folder ``mvd/``, never in this table;
+  the address is only ever Anthropic's, so the key goes nowhere else (stored as a webhook with
+  that address, which is what tells them apart). The call has no content and always starts a
+  new session. At most one call per five minutes per entity, retries and tests included: a
+  task takes 30 calls an hour.
 - ``schedule``: the entity looks by itself every so many minutes; MVD sends nothing and only
   shows the round.
 - no option: the entity looks when it is opened.
@@ -27,6 +33,7 @@ import base64
 import hashlib
 import hmac
 import json
+import re
 import secrets
 import sqlite3
 import threading
@@ -39,6 +46,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from mvd.core.identity import Kind, Principal
+from mvd.core.settings import SecretStore
 from mvd.core.storage import Migration, Schema, Store, utc_now
 
 MANAGE = "core.wake.manage"
@@ -46,7 +54,8 @@ READ = "core.wake.read"
 
 WEBHOOK = "webhook"
 SCHEDULE = "schedule"
-KINDS = (WEBHOOK, SCHEDULE)
+CLAUDE = "claude"
+KINDS = (WEBHOOK, CLAUDE, SCHEDULE)
 
 MAX_URL = 500
 MIN_EVERY, MAX_EVERY = 5, 1440
@@ -54,6 +63,13 @@ SPACING = timedelta(minutes=1)
 REMIND_AFTER = timedelta(hours=1)
 MAX_BACKOFF = timedelta(hours=1)
 TIMEOUT = 5.0
+CLAUDE_SPACING = timedelta(minutes=5)
+CLAUDE_TIMEOUT = 15.0  # it answers after the session is found or made
+CLAUDE_VERSION = "2023-06-01"
+_CLAUDE_URL = re.compile(
+    r"https://api\.anthropic\.com/v1/claude_code/routines/[A-Za-z0-9_-]{1,100}/fire", re.ASCII
+)
+_CLAUDE_KEY = re.compile(r"sk-ant-[A-Za-z0-9_-]{16,500}", re.ASCII)
 # A claimed delivery that was neither done nor failed after this long (the process stopped)
 # may be claimed again.
 LEASE = timedelta(minutes=2)
@@ -128,6 +144,10 @@ class WakeError(ValueError):
     """A wake option that cannot be set as asked."""
 
 
+class WakeNoVault(WakeError):
+    """A key cannot be kept or removed: the vault is not available."""
+
+
 class WakeTooSoon(WakeError):
     """The same webhook was tried a moment ago."""
 
@@ -139,6 +159,10 @@ class Hook:
     principal: str
     url: str
     salt: str = field(repr=False)
+
+    @property
+    def claude(self) -> bool:
+        return is_claude(self.url)
 
 
 @dataclass(frozen=True)
@@ -183,7 +207,7 @@ def _option(row: sqlite3.Row | tuple[object, ...]) -> WakeOption:
 
     return WakeOption(
         str(row[0]),
-        str(row[1]),
+        CLAUDE if is_claude(row[2]) else str(row[1]),
         text(row[2]),
         None if row[3] is None else int(str(row[3])),
         str(row[4]),
@@ -194,6 +218,11 @@ def _option(row: sqlite3.Row | tuple[object, ...]) -> WakeOption:
         int(str(row[9])),
         text(row[10]),
     )
+
+
+def is_claude(url: object) -> bool:
+    """Whether this is the call address of a Claude Code scheduled task."""
+    return isinstance(url, str) and _CLAUDE_URL.fullmatch(url) is not None
 
 
 def check_url(url: object) -> str:
@@ -207,7 +236,26 @@ def check_url(url: object) -> str:
         raise WakeError("a webhook address carries no user, password or fragment")
     if any(c.isspace() or ord(c) < 0x21 for c in url):
         raise WakeError("a webhook address has no spaces or control characters")
+    if is_claude(url):
+        raise WakeError("this is a scheduled task at Claude: choose that option and give its key")
     return url
+
+
+def check_claude(url: object, key: object) -> tuple[str, str]:
+    """The call address of a Claude Code scheduled task and its key. The refusal never
+    repeats the key."""
+    if not isinstance(url, str) or not is_claude(url):
+        raise WakeError(
+            "the address is https://api.anthropic.com/v1/claude_code/routines/<task>/fire"
+        )
+    if not isinstance(key, str) or not _CLAUDE_KEY.fullmatch(key):
+        raise WakeError("the key is the one Claude shows for the task (sk-ant-...)")
+    return url, key
+
+
+def key_name(principal_id: str) -> str:
+    """The item in the vault folder ``mvd/`` with the key of an entity's Claude task."""
+    return f"wake-{principal_id}"
 
 
 def signature(secret: bytes, message_id: str, timestamp: int, body: bytes) -> str:
@@ -223,8 +271,9 @@ Sender = Callable[[str, Mapping[str, str], bytes], None]
 
 def http_send(url: str, headers: Mapping[str, str], body: bytes) -> None:
     """POST without following redirects; anything but 2xx is a failure."""
+    timeout = CLAUDE_TIMEOUT if is_claude(url) else TIMEOUT
     response = httpx.post(
-        url, content=body, headers=dict(headers), timeout=TIMEOUT, follow_redirects=False
+        url, content=body, headers=dict(headers), timeout=timeout, follow_redirects=False
     )
     if not 200 <= response.status_code < 300:
         raise WakeError(f"HTTP {response.status_code}")
@@ -247,6 +296,36 @@ class Wakes:
         self._derive = derive
         self._lock = threading.Lock()
         self._tried: dict[str, float] = {}
+        # The vault, for the keys of Claude tasks; ``mvd.app`` wires it.
+        self.secrets: SecretStore | None = None
+
+    def _vault(self) -> SecretStore:
+        if self.secrets is None or not self.secrets.available():
+            raise WakeNoVault("the vault is not available")
+        return self.secrets
+
+    def key_names(self) -> set[str]:
+        """The vault items in ``mvd/`` that belong to wake options."""
+        return {key_name(o.principal) for o in self.all() if o.kind == CLAUDE}
+
+    def _keep_key(self, principal_id: str, value: str) -> None:
+        try:
+            self._vault().write(key_name(principal_id), value)
+        except WakeNoVault:
+            raise
+        except Exception:  # noqa: BLE001 (the store's own errors are not known here)
+            raise WakeNoVault("the vault did not take the key") from None
+
+    def _drop_key(self, conn: sqlite3.Connection, principal_id: str) -> None:
+        """Before an option is replaced or removed: its key leaves the vault. Refused when
+        that does not work, or the key would stay behind."""
+        row = conn.execute(
+            "SELECT url FROM wake_option WHERE principal = ?", (principal_id,)
+        ).fetchone()
+        if row is not None and is_claude(row[0]):
+            # Removing does not say whether it worked; writing over the key does.
+            self._keep_key(principal_id, "removed")
+            self._vault().remove(key_name(principal_id))
 
     def _secret(self, principal_id: str, salt: str) -> bytes:
         return self._derive(b"wake webhook " + principal_id.encode() + b" " + salt.encode())
@@ -282,17 +361,40 @@ class Wakes:
         salt = secrets.token_hex(16)
         with self._store.unit() as conn:
             self._agent(conn, principal_id)
-            conn.execute(
-                "INSERT INTO wake_option (principal, kind, url, salt, every_minutes, set_by,"
-                " set_at) VALUES (?, 'webhook', ?, ?, NULL, ?, ?)"
-                " ON CONFLICT (principal) DO UPDATE SET kind = 'webhook', url = excluded.url,"
-                " salt = excluded.salt, every_minutes = NULL, set_by = excluded.set_by,"
-                " set_at = excluded.set_at, failures = 0, last_error = NULL,"
-                # A delivery in flight to the old webhook no longer counts for this one.
-                " claimed_at = NULL, tried_at = NULL",
-                (principal_id, url, salt, by.actor, utc_now()),
-            )
+            self._drop_key(conn, principal_id)
+            self._put_address(conn, principal_id, url, salt, by)
         return self._show(self._secret(principal_id, salt))
+
+    def set_claude(self, principal_id: str, url: object, key: object, by: Principal) -> None:
+        """Set (or replace) a Claude Code scheduled task; its key goes into the vault, with the
+        salt of this option: a key never goes to the address of another one."""
+        address, secret = check_claude(url, key)
+        with self._store.unit() as conn:
+            self._agent(conn, principal_id)
+            salt = secrets.token_hex(16)
+            self._put_address(conn, principal_id, address, salt, by)
+            self._keep_key(principal_id, f"{salt}:{secret}")
+
+    @staticmethod
+    def _put_address(
+        conn: sqlite3.Connection,
+        principal_id: str,
+        url: str,
+        salt: str,
+        by: Principal,
+    ) -> None:
+        conn.execute(
+            "INSERT INTO wake_option (principal, kind, url, salt, every_minutes, set_by, set_at)"
+            " VALUES (?, 'webhook', ?, ?, NULL, ?, ?)"
+            " ON CONFLICT (principal) DO UPDATE SET kind = 'webhook', url = excluded.url,"
+            " salt = excluded.salt, every_minutes = NULL,"
+            " set_by = excluded.set_by, set_at = excluded.set_at, failures = 0,"
+            # A delivery in flight to the old address no longer counts for this one.
+            " last_error = NULL, claimed_at = NULL,"
+            # Saving the same Claude task again does not make room for another call.
+            " tried_at = CASE WHEN ? AND url = excluded.url THEN tried_at END",
+            (principal_id, url, salt, by.actor, utc_now(), is_claude(url)),
+        )
 
     def set_schedule(self, principal_id: str, every_minutes: object, by: Principal) -> None:
         if (
@@ -303,11 +405,13 @@ class Wakes:
             raise WakeError(f"a round is every {MIN_EVERY} to {MAX_EVERY} minutes")
         with self._store.unit() as conn:
             self._agent(conn, principal_id)
+            self._drop_key(conn, principal_id)
             conn.execute(
                 "INSERT INTO wake_option (principal, kind, url, salt, every_minutes, set_by,"
                 " set_at) VALUES (?, 'schedule', NULL, NULL, ?, ?, ?)"
                 " ON CONFLICT (principal) DO UPDATE SET kind = 'schedule', url = NULL,"
-                " salt = NULL, every_minutes = excluded.every_minutes, set_by = excluded.set_by,"
+                " salt = NULL, every_minutes = excluded.every_minutes,"
+                " set_by = excluded.set_by,"
                 " set_at = excluded.set_at, pending_since = NULL, failures = 0,"
                 # No webhook delivery state carries over to a later webhook.
                 " last_error = NULL, sent_at = NULL, reminded = 0, seen_at = NULL,"
@@ -317,6 +421,7 @@ class Wakes:
 
     def clear(self, principal_id: str) -> bool:
         with self._store.unit() as conn:
+            self._drop_key(conn, principal_id)
             return (
                 conn.execute(
                     "DELETE FROM wake_option WHERE principal = ?", (principal_id,)
@@ -369,10 +474,8 @@ class Wakes:
         pause: timedelta = SPACING * (2 ** min(failures, 10))
         return min(pause, MAX_BACKOFF)
 
-    def _claim(
-        self, now: datetime, skip: Iterable[str] = ()
-    ) -> tuple[str, str, str, str, str] | None:
-        """Claim one delivery due now: (principal, url, salt, kind, claim time).
+    def _claim(self, now: datetime, skip: Iterable[str] = ()) -> tuple[Hook, str, str] | None:
+        """Claim one delivery due now: (where to, kind, claim time).
 
         One at a time, right before it is sent, so a long batch cannot outlast its lease.
         """
@@ -401,6 +504,12 @@ class Wakes:
                     continue
                 if claimed_at is not None and now - datetime.fromisoformat(str(claimed_at)) < LEASE:
                     continue  # another process is delivering it
+                if (
+                    is_claude(url)
+                    and tried is not None
+                    and now - datetime.fromisoformat(str(tried)) < CLAUDE_SPACING
+                ):
+                    continue  # every call counts, also a test or one that failed
                 last = datetime.fromisoformat(str(sent)) if sent is not None else None
                 retry_ok = tried is None or now - datetime.fromisoformat(
                     str(tried)
@@ -436,13 +545,25 @@ class Wakes:
                     (stamp, stamp, kind, principal, claimed_at, salt),
                 ).rowcount
                 if taken:
-                    return (str(principal), str(url), str(salt), kind, stamp)
+                    return Hook(str(principal), str(url), str(salt)), kind, stamp
         return None
 
     def _message(
-        self, principal: str, salt: str, moment: datetime, *, reminder: bool, test: bool = False
+        self, hook: Hook, moment: datetime, *, reminder: bool, test: bool = False
     ) -> tuple[dict[str, str], bytes]:
-        """The signed headers and body of one delivery."""
+        """The headers and body of one delivery: signed, or with the key of a Claude task."""
+        if hook.claude:
+            kept = self._vault().read(key_name(hook.principal)) or ""
+            salt, _, key = kept.partition(":")
+            if not key or salt != hook.salt:
+                raise WakeError("the key is not in the vault")
+            # What the task does stands in the task itself; nothing from MVD goes along.
+            return {
+                "content-type": "application/json",
+                "authorization": f"Bearer {key}",
+                "anthropic-version": CLAUDE_VERSION,
+            }, b"{}"
+        principal = hook.principal
         message_id = "msg_" + secrets.token_hex(12)
         timestamp = int(moment.timestamp())
         told: dict[str, object] = {
@@ -459,37 +580,51 @@ class Wakes:
             "webhook-id": message_id,
             "webhook-timestamp": str(timestamp),
             "webhook-signature": signature(
-                self._secret(principal, salt), message_id, timestamp, body
+                self._secret(principal, hook.salt), message_id, timestamp, body
             ),
         }
         return headers, body
 
     def hook(self, principal_id: str) -> Hook:
-        """The webhook of an entity, for one :meth:`attempt`: at most one per
-        ``TEST_SPACING`` seconds."""
-        with self._store.reading() as conn:
+        """The address of an entity, for one :meth:`attempt`: at most one per
+        ``TEST_SPACING`` seconds. A Claude task really starts, so there a test counts as a
+        call and waits ``CLAUDE_SPACING`` after the last one."""
+        with self._store.unit() as conn:
             row = conn.execute(
-                "SELECT url, salt FROM wake_option WHERE principal = ? AND kind = 'webhook'",
+                "SELECT url, salt, tried_at FROM wake_option"
+                " WHERE principal = ? AND kind = 'webhook'",
                 (principal_id,),
             ).fetchone()
-        if row is None:
-            raise WakeError("this agent has no webhook to try")
+            if row is None:
+                raise WakeError("this agent has no webhook to try")
+            hook = Hook(principal_id, str(row[0]), str(row[1]))
+            if hook.claude:
+                moment = datetime.now(UTC)
+                tried = row[2]
+                if (
+                    tried is not None
+                    and moment - datetime.fromisoformat(str(tried)) < CLAUDE_SPACING
+                ):
+                    raise WakeTooSoon("this task was called less than five minutes ago")
+                conn.execute(
+                    "UPDATE wake_option SET tried_at = ? WHERE principal = ?",
+                    (_iso(moment), principal_id),
+                )
+                return hook
         now = time.monotonic()
         with self._lock:
             last = self._tried.get(principal_id)
             if last is not None and now - last < TEST_SPACING:
                 raise WakeTooSoon("this webhook was tried a moment ago")
             self._tried[principal_id] = now
-        return Hook(principal_id, str(row[0]), str(row[1]))
+        return hook
 
     def attempt(self, hook: Hook, send: Sender | None = None) -> str | None:
         """Send one wake marked as a test, now; returns why it failed, or None. It changes
         nothing about what waits, the reminder or the failures. Never call it inside a
         transaction: the other side may take seconds to answer."""
-        headers, body = self._message(
-            hook.principal, hook.salt, datetime.now(UTC), reminder=False, test=True
-        )
         try:
+            headers, body = self._message(hook, datetime.now(UTC), reminder=False, test=True)
             (send or http_send)(hook.url, headers, body)
         except Exception as exc:  # noqa: BLE001 (whatever went wrong is the answer)
             return _reason(exc)
@@ -504,12 +639,13 @@ class Wakes:
             claim = self._claim(moment, handled)
             if claim is None:
                 break
-            principal, url, salt, kind, stamp = claim
+            hook, kind, stamp = claim
+            principal, salt = hook.principal, hook.salt
             handled.add(principal)
             reminder = kind == "reminder"
-            headers, body = self._message(principal, salt, moment, reminder=reminder)
             try:
-                send(url, headers, body)
+                headers, body = self._message(hook, moment, reminder=reminder)
+                send(hook.url, headers, body)
             except Exception as exc:  # noqa: BLE001 (any failure is recorded and retried)
                 reason = _reason(exc)
                 with self._store.unit() as conn:

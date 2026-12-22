@@ -9,6 +9,8 @@ and forward sign-in for services without OpenID Connect.
 Sign-in for services works on the configured public origins (`mvd serve --origin`), as
 passkeys do; without one the endpoints answer 404.
 
+When MVD is down, each service has an [emergency door](emergency-door.md) for the maintainer.
+
 ## Register a service
 
 A service is registered by someone with `core.service.manage` (risky: only given by name);

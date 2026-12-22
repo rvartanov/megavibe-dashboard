@@ -332,6 +332,26 @@ def test_a_loose_wrapping_key_file_is_refused(core: Core, tmp_path: Path) -> Non
         read_or_make_wrap_key(path)
 
 
+def test_two_first_users_of_a_key_file_get_the_same_key(tmp_path: Path) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from mvd.core.oidc import read_or_make_wrap_key
+
+    together = Barrier(8)
+
+    def first_use(path: Path) -> bytes:
+        together.wait(timeout=30)
+        return read_or_make_wrap_key(path)
+
+    with ThreadPoolExecutor(8) as pool:
+        for turn in range(50):
+            path = tmp_path / f"{turn}.key"
+            assert len(set(pool.map(first_use, [path] * 8))) == 1
+            assert path.stat().st_mode & 0o777 == 0o600
+    assert len(list(tmp_path.glob("*.key"))) == len(list(tmp_path.iterdir()))
+
+
 # -- the code flow ---------------------------------------------------------------
 
 
