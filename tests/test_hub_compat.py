@@ -24,7 +24,7 @@ from mvd.core.context import Core
 from mvd.core.identity import Kind, Principal
 from mvd.docs.log import LOG_READ, LOG_WRITE
 from mvd.docs.pages import PAGE_READ, PAGE_WRITE
-from mvd.docs.registers import REGISTER_DEFINE, REGISTER_READ, REGISTER_WRITE
+from mvd.docs.registers import REGISTER_DEFINE, REGISTER_READ, REGISTER_WRITE, Registers
 
 SCHEMA = (Path(__file__).parent / "fixtures" / "hub_schema_v18.sql").read_text()
 T0 = "2026-11-01T08:00:00.000000Z"
@@ -172,7 +172,7 @@ def test_the_cli_prints_token_counts_only(
     code = cli.main(["hub", "import", "--data", str(tmp_path / "d"), "--hub-db", str(source)])
     out = capsys.readouterr().out
     assert code == 0
-    assert "Hub tokens: 5 for the /v0 compatibility listener (1 revoked, 1 expired)" in out
+    assert "Hub tokens: 5 for the /v0 compatibility listener (2 revoked, 1 expired)" in out
     assert "1 OAuth, passkey and link rows left out" in out
     assert "t_bot" not in out
     assert digest(BOT_TOKEN) not in out
@@ -195,6 +195,19 @@ def test_unknown_revoked_expired_inactive_and_other_tokens_are_refused(
     answer = call(client, "GET", "/me", value)
     assert answer.status_code == 401
     assert answer.json()["error"] == "unauthorized"
+
+
+def test_a_switched_off_participant_stays_off_on_a_reused_principal(tmp_path: Path) -> None:
+    # An active MVD principal of the same name is reused for the hub's switched-off one:
+    # its old token comes in revoked and does not authenticate.
+    built = build_core(tmp_path / "data")
+    built.identities.add("old-helper", Kind.AGENT)
+    hub_import(built, hub_db(tmp_path / "hub.sqlite3"), apply=True)
+    reused = principal(built, "old-helper")
+    assert reused.active
+    compat = TestClient(hub_compat_app(built), client=("127.0.0.1", 50000))
+    assert call(compat, "GET", "/me", OLD_TOKEN).status_code == 401
+    built.store.close()
 
 
 def test_other_credentials_are_refused(client: TestClient) -> None:
@@ -417,7 +430,7 @@ def test_the_handbook_log_and_registers(core: Core, client: TestClient, admin: P
     lines = call(client, "GET", "/handbook/log?limit=5", BOT_TOKEN).json()["lines"]
     assert [entry["text"] for entry in lines] == ["ok"]
 
-    fields = [{"name": "owner", "type": "participant"}]
+    fields = [{"name": "owner", "type": "participant"}, {"name": "note", "type": "text"}]
     defined = call(
         client, "PUT", "/registers/waiting", BOT_TOKEN, json={"title": "Waiting", "fields": fields}
     )
@@ -427,11 +440,24 @@ def test_the_handbook_log_and_registers(core: Core, client: TestClient, admin: P
         "PUT",
         "/registers/waiting/entries/review",
         BOT_TOKEN,
-        json={"data": {"owner": ALEX}, "base_version": 0},
+        json={"data": {"owner": ALEX, "note": ALEX}, "base_version": 0},
     )
     assert put.status_code == 200
     history = call(client, "GET", "/registers/waiting/entries/review", BOT_TOKEN).json()
     assert history["versions"][0]["data"]["owner"] == ALEX
+    # Only a participant field is translated: text that looks like an id stays as given.
+    kept = {e.key: e.data for e in Registers(core.store).entries("waiting")}["review"]
+    assert kept["note"] == ALEX
+    assert kept["owner"] == principal(core, "alex-example").id
+    long_key = "k" + "-x" * 39  # 79 characters: longer than other ids on these routes
+    longer = call(
+        client,
+        "PUT",
+        f"/registers/waiting/entries/{long_key}",
+        BOT_TOKEN,
+        json={"data": {"owner": ALEX}, "base_version": 0},
+    )
+    assert longer.status_code == 200
     assert call(client, "GET", "/registers", BOT_TOKEN).status_code == 200
     assert call(client, "GET", "/registers/checks", BOT_TOKEN).status_code == 200
     assert call(client, "GET", "/registers/nothing", BOT_TOKEN).status_code == 404

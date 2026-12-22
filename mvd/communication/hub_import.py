@@ -341,12 +341,14 @@ def read(conn: sqlite3.Connection, people: People) -> tuple[Rows, Report]:
         )
     report.messages = len(rows.messages)
     report.moves = int(conn.execute("SELECT count(*) FROM message_move").fetchone()[0])
-    read_tokens(conn, rows, report)
+    read_tokens(conn, rows, report, people)
     return rows, report
 
 
-def read_tokens(conn: sqlite3.Connection, rows: Rows, report: Report) -> None:
-    """The hub's handed-out bearer tokens (hashes only) and their counts."""
+def read_tokens(conn: sqlite3.Connection, rows: Rows, report: Report, people: People) -> None:
+    """The hub's handed-out bearer tokens (hashes only) and their counts. A token of a
+    participant the hub had switched off comes in revoked: its MVD principal may be an
+    active one reused by name, and an old credential must not wake up through it."""
     behind = {
         str(r[0])
         for r in conn.execute("SELECT token FROM passkey UNION SELECT token FROM mvd_link")
@@ -363,6 +365,9 @@ def read_tokens(conn: sqlite3.Connection, rows: Rows, report: Report) -> None:
             raise HubImportError("the hub database holds a token hash of another form")
         expires = None if expires_at is None else utc_time(expires_at)
         revoked = None if revoked_at is None else utc_time(revoked_at)
+        owner = people.participants.get(str(participant))
+        if revoked is None and (owner is None or not owner.active):
+            revoked = now
         report.tokens += 1
         report.tokens_revoked += int(revoked is not None)
         report.tokens_expired += int(revoked is None and expires is not None and expires <= now)

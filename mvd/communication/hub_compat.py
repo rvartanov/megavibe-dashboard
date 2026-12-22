@@ -214,13 +214,23 @@ class Ids:
     def principals(self, refs: object) -> object:
         return [self.principal(r) for r in refs] if isinstance(refs, list) else refs
 
-    def inward(self, value: Any) -> Any:
-        """Hub participant ids in free-form data (register entries) as principal ids."""
-        if isinstance(value, dict):
-            return {k: self.inward(v) for k, v in value.items()}
-        if isinstance(value, list):
-            return [self.inward(v) for v in value]
-        return self.principal(value)
+    def inward(self, data: Any, fields: list[dict[str, Any]]) -> Any:
+        """Hub participant ids as principal ids in a register entry, in its ``participant``
+        fields (and lists of them) only; every other value stays exactly as given."""
+        if not isinstance(data, dict):
+            return data
+        people = {
+            f.get("name")
+            for f in fields
+            if f.get("type") == "participant"
+            or (f.get("type") == "list" and f.get("of") == "participant")
+        }
+        return {
+            k: (self.principals(v) if isinstance(v, list) else self.principal(v))
+            if k in people
+            else v
+            for k, v in data.items()
+        }
 
     def outward(self, value: Any) -> Any:
         """An MVD answer with the hub's ids: ``c_<hex>`` and participant ids."""
@@ -294,6 +304,8 @@ async def _body(request: Request) -> dict[str, Any]:
 
 Handler = Callable[[Principal, dict[str, Any], dict[str, str], tuple[str, ...], Ids], Any]
 _ID = r"([A-Za-z0-9_\-]{1,64})"
+# A register entry key may be longer (mvd.docs.registers accepts up to 80 characters).
+_KEY = r"([A-Za-z0-9_\-]{1,80})"
 
 
 def compat_app(core: Core) -> FastAPI:
@@ -310,7 +322,13 @@ def compat_app(core: Core) -> FastAPI:
 
     def route(method: str, pattern: str) -> Callable[[Handler], Handler]:
         def register(fn: Handler) -> Handler:
-            routes.append((method, re.compile(f"^{PREFIX}{pattern.replace('{}', _ID)}$"), fn))
+            routes.append(
+                (
+                    method,
+                    re.compile(f"^{PREFIX}{pattern.replace('{key}', _KEY).replace('{}', _ID)}$"),
+                    fn,
+                )
+            )
             return fn
 
         return register
@@ -531,18 +549,23 @@ def compat_app(core: Core) -> FastAPI:
         args = {k: body.get(k) for k in ("title", "fields", "about")}
         return tool("reg_define", who, {**args, "name": a[0]})
 
-    @route("GET", "/registers/{}/entries/{}")
+    def register_fields(who: Principal, name: str) -> list[dict[str, Any]]:
+        found = tool("reg_list", who, {"name": name})
+        fields = found.get("fields") if isinstance(found, dict) else None
+        return [f for f in fields if isinstance(f, dict)] if isinstance(fields, list) else []
+
+    @route("GET", "/registers/{}/entries/{key}")
     def reg_history(who: Principal, body: Any, q: Any, a: tuple[str, ...], ids: Ids) -> Any:
         return tool("reg_history", who, {"name": a[0], "key": a[1]})
 
-    @route("PUT", "/registers/{}/entries/{}")
+    @route("PUT", "/registers/{}/entries/{key}")
     def reg_write(
         who: Principal, body: dict[str, Any], q: Any, a: tuple[str, ...], ids: Ids
     ) -> Any:
         args = {
             "name": a[0],
             "key": a[1],
-            "data": ids.inward(body.get("data")),
+            "data": ids.inward(body.get("data"), register_fields(who, a[0])),
             "base_version": body.get("base_version", 0),
             "reason": body.get("reason"),
             "retired": body.get("retired") is True,
