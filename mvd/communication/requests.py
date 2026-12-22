@@ -56,7 +56,7 @@ DEFAULT_DAYS = 7
 MAX_DAYS = 30
 PENDING_LIMIT = 20  # open requests per asker
 LIST_LIMIT = 100
-MISLEADING = "no invisible characters or characters that change the order"
+MISLEADING = "no invisible characters or characters that change the order, and no large gaps"
 
 # What a request is about. Everything but ``work`` is marked on the card.
 KINDS = ("work", "delete", "access", "money", "publish", "on_name")
@@ -219,9 +219,8 @@ def _request(row: sqlite3.Row | tuple[Any, ...], now: str) -> Request:
 
 @dataclass(frozen=True)
 class Standing:
-    """What the person chose with "do not ask again": where, how long and how often."""
+    """What the person chose with "do not ask again": how long and how often."""
 
-    everywhere: bool = False
     days: int = DEFAULT_RULE_DAYS
     per_day: int = DEFAULT_PER_DAY
 
@@ -278,6 +277,44 @@ class Requests:
                         break
         return found
 
+    def unseen(self, person: str) -> list[tuple[Request, int]]:
+        """What each rule of ``person`` approved that they have not seen yet: its last request
+        and how many. Read from the requests themselves and grouped by rule, so no asker can
+        hide a use or bury it under others."""
+        now = _iso(datetime.now(UTC))
+        with self._store.reading() as conn:
+            uses = conn.execute(
+                "SELECT rule, COUNT(*), MAX(created_at) FROM comm_request WHERE person = ?"
+                " AND rule IS NOT NULL AND returned_at IS NULL AND created_at > COALESCE("
+                "(SELECT upto FROM comm_request_rule_seen WHERE person = ?), '')"
+                " GROUP BY rule ORDER BY MAX(created_at) DESC",
+                (person, person),
+            ).fetchall()
+            return [
+                (
+                    _request(
+                        conn.execute(
+                            _SELECT + " WHERE r.rule = ? AND r.created_at = ?", (rule, last)
+                        ).fetchone(),
+                        now,
+                    ),
+                    int(count),
+                )
+                for rule, count, last in uses
+            ]
+
+    def recent(self, request: Request) -> bool:
+        """Whether the rule of ``request`` was also used in the hour before it."""
+        moment = datetime.fromisoformat(request.created_at)
+        with self._store.reading() as conn:
+            return (
+                conn.execute(
+                    "SELECT 1 FROM comm_request WHERE rule = ? AND id <> ? AND created_at > ?",
+                    (request.rule, request.id, _iso(moment - timedelta(hours=1))),
+                ).fetchone()
+                is not None
+            )
+
     def ask(
         self,
         who: Principal,
@@ -304,10 +341,8 @@ class Requests:
         if any(unicodedata.category(c) in ("Cc", "Zl", "Zp") for c in line):
             raise ConversationError("summary is one line")
         what = clean_text(action, "action", MAX_ACTION)
-        if _misleading(line) or _misleading(what):
+        if any(_misleading(t) or _GAP.search(t) for t in (line, what)):
             raise ConversationError(MISLEADING)
-        if _GAP.search(line) or _GAP.search(what):
-            raise ConversationError("no large gaps in the text: the person must see all of it")
         by = {m.principal: m.principal for m in conversation.members}
         by |= {m.name: m.principal for m in conversation.members if m.name not in by}
 
@@ -349,16 +384,33 @@ class Requests:
             if rule is None and count >= PENDING_LIMIT:
                 raise TooMany("open requests")
             again = rule is not None or self.rules.known(
-                conn, person=decider.id, asker=who.id, worker=does.id, action=what
+                conn,
+                person=decider.id,
+                asker=who.id,
+                worker=does.id,
+                kind=kind,
+                summary=line,
+                action=what,
+                conversation=conversation.id,
             )
             if (
                 again
                 and rule is None
                 and conn.execute(
                     "SELECT 1 FROM comm_request WHERE asker = ? AND worker = ? AND person = ?"
-                    " AND action = ? AND status = 'pending' AND expires_at > ?"
+                    " AND kind = ? AND summary = ? AND action = ? AND conversation = ?"
+                    " AND status = 'pending' AND expires_at > ?"
                     " AND (rule IS NULL OR returned_at IS NOT NULL)",
-                    (who.id, does.id, decider.id, what, _iso(now)),
+                    (
+                        who.id,
+                        does.id,
+                        decider.id,
+                        kind,
+                        line,
+                        what,
+                        conversation.id,
+                        _iso(now),
+                    ),
                 ).fetchone()
             ):
                 raise Conflict("the same request waits for the person already")
@@ -445,7 +497,7 @@ class Requests:
                     kind=found.kind,
                     summary=found.summary,
                     action=found.action,
-                    conversation=None if standing.everywhere else conversation.id,
+                    conversation=conversation.id,
                     request=found.id,
                     days=standing.days,
                     per_day=standing.per_day,
@@ -470,7 +522,7 @@ class Requests:
         who then decides on it as usual. The person's rules for this asker and worker
         pause: the asker cannot simply ask again, and only the person lets them go on."""
         why = clean_text(reason, "reason", MAX_NOTE)
-        if _misleading(why):
+        if _misleading(why) or _GAP.search(why):
             raise ConversationError(MISLEADING)
         now = _iso(datetime.now(UTC))
         with self._store.unit() as conn:

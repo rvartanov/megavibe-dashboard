@@ -6,10 +6,10 @@ The asker writes the text and names the kind, and MVD can check neither. So a ru
 one who does the work of the request the person had in front of them. Anything else asks.
 
 A person makes a rule only while approving that request, in the same strong browser session. It
-holds in one conversation or all of them, until an end, with a limit per 24 hours. Deleting,
+holds in the conversation of that request, until an end, with a limit per 24 hours. Deleting,
 access and money are never covered: the store refuses them too. A rule never changes; it can be
-paused and ended. As for any request, a yes by a rule gives no rights, and the person hears of
-every use afterwards.
+paused and ended. As for any request, a yes by a rule gives no rights, and every use
+stays in view on the Reception until the person has seen it.
 """
 
 from __future__ import annotations
@@ -42,7 +42,7 @@ MIGRATION = Migration(
             kind         TEXT NOT NULL CHECK (kind IN ('work', 'publish', 'on_name')),
             summary      TEXT NOT NULL,
             action       TEXT NOT NULL,
-            conversation TEXT REFERENCES comm_conversation(id),
+            conversation TEXT NOT NULL REFERENCES comm_conversation(id),
             per_day      INTEGER NOT NULL CHECK (per_day BETWEEN 1 AND 100),
             request      TEXT NOT NULL REFERENCES comm_request(id),
             created_at   TEXT NOT NULL,
@@ -64,13 +64,17 @@ MIGRATION = Migration(
         WHEN EXISTS (
             SELECT 1 FROM comm_request_rule u WHERE u.person = NEW.person AND u.asker = NEW.asker
                 AND u.worker = NEW.worker AND u.kind = NEW.kind AND u.summary = NEW.summary
-                AND u.action = NEW.action AND u.ended_at IS NULL
-                AND (u.conversation IS NULL OR NEW.conversation IS NULL
-                     OR u.conversation = NEW.conversation))
+                AND u.action = NEW.action AND u.conversation = NEW.conversation
+                AND u.ended_at IS NULL)
         BEGIN SELECT RAISE(ABORT, 'one rule covers a request'); END""",
         """CREATE TRIGGER comm_request_rule_ended BEFORE UPDATE ON comm_request_rule
         WHEN OLD.ended_at IS NOT NULL
         BEGIN SELECT RAISE(ABORT, 'a rule ends once'); END""",
+        # Up to where a person has seen what their rules approved.
+        """CREATE TABLE comm_request_rule_seen (
+            person TEXT PRIMARY KEY REFERENCES principal(id),
+            upto   TEXT NOT NULL
+        ) STRICT""",
         "ALTER TABLE comm_request ADD COLUMN rule TEXT REFERENCES comm_request_rule(id)",
         "ALTER TABLE comm_request ADD COLUMN returned_at TEXT",
         "ALTER TABLE comm_request ADD COLUMN returned_note TEXT",
@@ -81,7 +85,7 @@ MIGRATION = Migration(
             SELECT 1 FROM comm_request_rule u WHERE u.id = NEW.rule AND u.person = NEW.person
                 AND u.asker = NEW.asker AND u.worker = NEW.worker AND u.kind = NEW.kind
                 AND u.summary = NEW.summary AND u.action = NEW.action
-                AND (u.conversation IS NULL OR u.conversation = NEW.conversation)
+                AND u.conversation = NEW.conversation
                 AND u.ended_at IS NULL AND u.paused_at IS NULL AND u.ends_at > NEW.created_at)
         BEGIN SELECT RAISE(ABORT, 'the rule does not cover this request'); END""",
         """CREATE TRIGGER comm_request_rule_once BEFORE UPDATE OF rule ON comm_request
@@ -112,8 +116,8 @@ class Rule:
     kind: str
     summary: str
     action: str
-    conversation: str | None
-    title: str | None
+    conversation: str
+    title: str
     per_day: int
     created_at: str
     ends_at: str
@@ -133,7 +137,7 @@ _SELECT = """SELECT u.id, u.person, u.asker, a.name, u.worker, w.name, u.kind, u
         (SELECT MAX(r.created_at) FROM comm_request r WHERE r.rule = u.id)
     FROM comm_request_rule u JOIN principal a ON a.id = u.asker
         JOIN principal w ON w.id = u.worker
-        LEFT JOIN comm_conversation c ON c.id = u.conversation"""
+        JOIN comm_conversation c ON c.id = u.conversation"""
 
 
 def _iso(moment: datetime) -> str:
@@ -162,7 +166,7 @@ class RequestRules:
         kind: str,
         summary: str,
         action: str,
-        conversation: str | None,
+        conversation: str,
         request: str,
         days: object = DEFAULT_RULE_DAYS,
         per_day: object = DEFAULT_PER_DAY,
@@ -174,12 +178,11 @@ class RequestRules:
         most = _whole(per_day, "per_day", MAX_PER_DAY)
         now = datetime.now(UTC)
         rule_id = "rr_" + secrets.token_hex(8)
-        # One rule at most covers a request, or their limits would add up: the new one takes the
-        # place of the same one, of a wider one, and of the narrower ones it includes.
+        # One rule at most covers a request, or their limits would add up.
         conn.execute(
             "UPDATE comm_request_rule SET ended_at = ? WHERE person = ? AND asker = ?"
             " AND worker = ? AND kind = ? AND summary = ? AND action = ? AND ended_at IS NULL"
-            " AND (? IS NULL OR conversation IS NULL OR conversation = ?)",
+            " AND conversation = ?",
             (
                 _iso(now),
                 person,
@@ -188,7 +191,6 @@ class RequestRules:
                 kind,
                 summary,
                 action,
-                conversation,
                 conversation,
             ),
         )
@@ -232,7 +234,7 @@ class RequestRules:
         row = conn.execute(
             "SELECT u.id FROM comm_request_rule u WHERE u.person = ? AND u.asker = ?"
             " AND u.worker = ? AND u.kind = ? AND u.summary = ? AND u.action = ?"
-            " AND (u.conversation IS NULL OR u.conversation = ?)"
+            " AND u.conversation = ?"
             " AND u.ended_at IS NULL AND u.paused_at IS NULL AND u.ends_at > ?"
             " AND (SELECT COUNT(*) FROM comm_request r WHERE r.rule = u.id AND r.created_at > ?)"
             " < u.per_day",
@@ -251,15 +253,34 @@ class RequestRules:
         return None if row is None else str(row[0])
 
     def known(
-        self, conn: sqlite3.Connection, *, person: str, asker: str, worker: str, action: str
+        self,
+        conn: sqlite3.Connection,
+        *,
+        person: str,
+        asker: str,
+        worker: str,
+        kind: str,
+        summary: str,
+        action: str,
+        conversation: str,
     ) -> bool:
-        """Whether the person has a rule for this text, also one that is paused or used up:
+        """Whether the person has a rule for this request, also one that is paused or used up:
         then asking it again is no loop, and the person is asked as usual."""
         return (
             conn.execute(
                 "SELECT 1 FROM comm_request_rule WHERE person = ? AND asker = ? AND worker = ?"
-                " AND action = ? AND ended_at IS NULL AND ends_at > ?",
-                (person, asker, worker, action, _iso(datetime.now(UTC))),
+                " AND kind = ? AND summary = ? AND action = ? AND conversation = ?"
+                " AND ended_at IS NULL AND ends_at > ?",
+                (
+                    person,
+                    asker,
+                    worker,
+                    kind,
+                    summary,
+                    action,
+                    conversation,
+                    _iso(datetime.now(UTC)),
+                ),
             ).fetchone()
             is not None
         )
@@ -274,6 +295,22 @@ class RequestRules:
             " AND worker = ? AND paused_at IS NULL AND ended_at IS NULL",
             (now, person, asker, worker),
         )
+
+    def seen(self, person: str, upto: object) -> None:
+        """The person has seen what their rules approved up to this moment (never later than
+        now, and never back)."""
+        try:
+            moment = datetime.fromisoformat(str(upto))
+        except ValueError:
+            raise ConversationError("upto is a moment") from None
+        if moment.tzinfo is None:
+            raise ConversationError("upto is a moment with a time zone")
+        with self._store.unit() as conn:
+            conn.execute(
+                "INSERT INTO comm_request_rule_seen (person, upto) VALUES (?, ?)"
+                " ON CONFLICT (person) DO UPDATE SET upto = MAX(upto, excluded.upto)",
+                (person, _iso(min(moment, datetime.now(UTC)))),
+            )
 
     def of(self, person: str) -> list[Rule]:
         """The rules of ``person`` that have not ended, newest first."""

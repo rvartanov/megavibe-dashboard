@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from test_requests import API, MVD, ORIGIN, Estate, _browser, core, estate
 
 from mvd.app import create_app
+from mvd.communication import conversations
 from mvd.communication.conversations import READ
 from mvd.communication.requests import DECIDE
 from mvd.core.context import Core
@@ -125,13 +126,19 @@ def test_a_rule_approves_exactly_the_same_request(core: Core, estate: Estate) ->
         {"action": TEXT.replace("a", "\u0430", 1)},
     ],
 )
-def test_anything_else_is_asked(estate: Estate, other: dict[str, Any]) -> None:
+def test_anything_else_is_asked(
+    estate: Estate, other: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Also when the asker calls something else by the same kind: the text decides."""
-    give(estate, everywhere=True)
+    monkeypatch.setattr(conversations, "DUPLICATE_WINDOW", 0)  # that guard comes first else
+    give(estate)
     made = estate.call(
         estate.asker, "hub_start", title="Blog", members=["person-a", "person-b", "agent-b"]
     )
-    other = {"conversation": made["conversation"]["id"], **other}
+    cid = made["conversation"]["id"]
+    rid = str(ask(estate, conversation=cid)["id"])
+    assert _decide(estate, rid, {}).status_code == 200
+    other = {"conversation": cid, **other}
     args = {k: v for k, v in other.items() if v is not None}
     if "worker" in other:
         args["worker"] = "agent-a"
@@ -163,8 +170,9 @@ def test_some_kinds_always_ask(core: Core, estate: Estate, kind: str) -> None:
     with pytest.raises(sqlite3.IntegrityError), core.store.transaction() as conn:
         conn.execute(
             "INSERT INTO comm_request_rule (id, person, asker, worker, kind, summary, action,"
-            " per_day, request, created_at, ends_at) SELECT 'rr_1', person, asker, worker, kind,"
-            " summary, action, 1, id, '2026', '2027' FROM comm_request WHERE id = ?",
+            " conversation, per_day, request, created_at, ends_at) SELECT 'rr_1', person, asker,"
+            " worker, kind, summary, action, conversation, 1, id,"
+            " '2026', '2027' FROM comm_request WHERE id = ?",
             (rid,),
         )
 
@@ -172,7 +180,7 @@ def test_some_kinds_always_ask(core: Core, estate: Estate, kind: str) -> None:
 def test_the_store_refuses_a_yes_by_a_rule_that_does_not_fit(core: Core, estate: Estate) -> None:
     rid = give(estate)
     rule = rules(estate)[0]["id"]
-    message = ask(estate, kind="money")["message"]
+    message = ask(estate, kind="money", action="Pay the bill.")["message"]
     copy = (
         "INSERT INTO comm_request (id, message, conversation, asker, worker, person, kind,"
         " summary, action, created_at, expires_at, rule) SELECT 'rq_x', message || 'x',"
@@ -199,19 +207,17 @@ def test_the_store_refuses_a_yes_by_a_rule_that_does_not_fit(core: Core, estate:
             conn.execute(statement, (rule,))
 
 
-def test_one_conversation_or_all(core: Core, estate: Estate) -> None:
+def test_a_rule_holds_in_its_own_conversation_only(core: Core, estate: Estate) -> None:
+    """Also one the asker starts later, where it could give the same words another meaning."""
+    give(estate)
     other = estate.call(estate.asker, "hub_start", title="Blog", members=["person-a", "agent-b"])
     cid = other["conversation"]["id"]
-    give(estate)
     rid = ask(estate, conversation=cid)["id"]
     assert estate.state(rid) == "pending"
-    assert _decide(estate, rid, {"everywhere": True}).status_code == 200
-    assert approved(estate, conversation=cid)
-    # One rule covers a request at most, so the wider one took its place.
-    assert [r["conversation"] for r in rules(estate)] == [None]
-    rid = str(ask(estate, kind="work")["id"])
     assert _decide(estate, rid, {}).status_code == 200
-    assert len(rules(estate)) == 2
+    assert approved(estate, conversation=cid)
+    assert approved(estate)
+    assert {r["conversation"] for r in rules(estate)} == {estate.cid, cid}
 
 
 def test_the_limit_and_the_end(core: Core, estate: Estate) -> None:
@@ -290,20 +296,6 @@ def test_a_rule_needs_a_strong_sign_in_and_a_yes(estate: Estate) -> None:
     assert _decide(estate, rid, {}, approve=False).status_code == 400
     assert estate.state(rid) == "pending"
     assert rules(estate) == []
-
-
-def _narrow(estate: Estate, cid: str) -> None:
-    rid = str(ask(estate, conversation=cid)["id"])
-    assert _decide(estate, rid, {"per_day": 1}).status_code == 200
-
-
-def test_a_narrower_rule_ends_the_wider_one(estate: Estate) -> None:
-    give(estate, everywhere=True, per_day=1)
-    assert approved(estate)
-    _narrow(estate, estate.cid)
-    assert [(r["conversation"], r["per_day"]) for r in rules(estate)] == [(estate.cid, 1)]
-    assert approved(estate)
-    assert not approved(estate)
 
 
 def test_a_rule_does_not_stand_in_for_a_right_to_decide(core: Core, estate: Estate) -> None:
@@ -402,7 +394,10 @@ def test_a_new_rule_takes_the_place_of_the_old(estate: Estate) -> None:
     assert approved(estate)
 
 
-def test_handing_back_also_pauses_a_newer_rule_and_other_kinds(estate: Estate) -> None:
+def test_handing_back_also_pauses_a_newer_rule_and_other_kinds(
+    estate: Estate, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(conversations, "DUPLICATE_WINDOW", 0)  # the same words, another kind
     give(estate, per_day=1)
     first = ask(estate)["id"]
     newer = str(ask(estate)["id"])
@@ -413,6 +408,61 @@ def test_handing_back_also_pauses_a_newer_rule_and_other_kinds(estate: Estate) -
     assert [bool(r["paused_at"]) for r in rules(estate)] == [True, True]
     assert not approved(estate)
     assert not approved(estate, kind="work")
+
+
+def _unseen(estate: Estate) -> list[tuple[str, int]]:
+    page = _browser(estate.core, estate.person.id).get(f"{API}/request-rules")
+    return [(r["kind"], r["uses"]) for r in page.json()["unseen"]]
+
+
+def test_a_use_cannot_be_buried(core: Core, estate: Estate) -> None:
+    """A busy rule uses up the hourly messages; the other use still shows until it is seen."""
+    give(estate, per_day=100)
+    other = {"kind": "on_name", "action": "Send the weekly mail to all readers."}
+    assert _decide(estate, str(ask(estate, **other)["id"]), {}).status_code == 200
+    before = _pings(core)
+    for _ in range(12):
+        assert approved(estate)
+    # A busy rule is told once an hour, so it leaves the other its message.
+    assert _pings(core) == before + 1
+    assert approved(estate, **other)
+    assert _pings(core) == before + 2
+    assert sorted(_unseen(estate)) == [("on_name", 1), ("publish", 12)]
+
+
+def test_seen_is_said_by_the_person_only(core: Core, estate: Estate) -> None:
+    give(estate)
+    last = ask(estate)["created_at"]
+    url = f"{API}/request-rules/seen"
+    weak = _browser(core, estate.person.id, strong=False)
+    assert weak.post(url, json={"upto": last}, headers=ORIGIN).status_code == 403
+    assert _unseen(estate) == [("publish", 1)]
+    page = _browser(core, estate.person.id)
+    assert page.post(url, json={"upto": "soon"}, headers=ORIGIN).status_code == 400
+    assert page.post(url, json={"upto": last}, headers=ORIGIN).status_code == 200
+    assert _unseen(estate) == []
+    # A later use shows again, also when someone said "seen" for a moment far ahead.
+    far = {"upto": "2999-01-01T00:00:00+00:00"}
+    assert page.post(url, json=far, headers=ORIGIN).status_code == 200
+    ask(estate)
+    assert _unseen(estate) == [("publish", 1)]
+    # Going back does not count.
+    old = {"upto": "2020-01-01T00:00:00+00:00"}
+    assert page.post(url, json=old, headers=ORIGIN).status_code == 200
+    assert _unseen(estate) == [("publish", 1)]
+
+
+def test_a_rule_needs_a_fresh_sign_in(core: Core, estate: Estate) -> None:
+    rid = str(ask(estate)["id"])
+    page = _browser(core, estate.person.id)
+    old = (datetime.now(UTC) - timedelta(minutes=16)).isoformat(timespec="seconds")
+    with core.store.transaction() as conn:
+        conn.execute("UPDATE web_session SET created_at = ?", (old,))
+    url = f"{API}/requests/{rid}/decision"
+    refused = page.post(url, json={"approve": True, "standing": {}}, headers=ORIGIN)
+    assert refused.status_code == 403
+    # A plain yes stays one tap.
+    assert page.post(url, json={"approve": True}, headers=ORIGIN).status_code == 200
 
 
 def test_the_store_refuses_another_text_under_a_rule(core: Core, estate: Estate) -> None:
@@ -440,7 +490,8 @@ def test_the_store_keeps_one_rule_per_request(core: Core, estate: Estate) -> Non
     ):
         conn.execute(
             "INSERT INTO comm_request_rule (id, person, asker, worker, kind, summary, action,"
-            " per_day, request, created_at, ends_at) SELECT 'rr_1', person, asker, worker, kind,"
-            " summary, action, 1, id, '2026', '2027' FROM comm_request WHERE id = ?",
+            " conversation, per_day, request, created_at, ends_at) SELECT 'rr_1', person, asker,"
+            " worker, kind, summary, action, conversation, 1, id,"
+            " '2026', '2027' FROM comm_request WHERE id = ?",
             (rid,),
         )

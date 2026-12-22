@@ -59,31 +59,35 @@ Twee dingen lijken erop maar passen niet:
 
 9. **Een persoon geeft een regel bij het toestaan van een verzoek**: "voortaan niet meer vragen".
    Die herhaalt dat ja voor **precies hetzelfde verzoek**: dezelfde samenvatting en actie, letter
-   voor letter, dezelfde soort, vrager en uitvoerder; in dit gesprek of in alle gesprekken, voor
-   30, 90 (standaard) of 365 dagen, hooguit 10 keer per 24 uur (1 tot 100). Het is meteen
-   goedgekeurd, noemt de regel en wekt de uitvoerder. De persoon krijgt na elk gebruik een
-   melding. Bij één andere letter, of boven het maximum, komt de vraag gewoon bij de persoon.
+   voor letter, dezelfde soort, vrager en uitvoerder; in hetzelfde gesprek, voor 30, 90
+   (standaard) of 365 dagen, hooguit 10 keer per 24 uur (1 tot 100). Het is meteen goedgekeurd,
+   noemt de regel en wekt de uitvoerder. Bij één andere letter, of boven het maximum, komt de
+   vraag gewoon bij de persoon.
 10. **Nooit gedekt: `delete`, `access` en `money`** (keuze van de beheerder, 22-12-2026). Ook de
     opslag weigert zo'n regel. `publish`, `on_name` en `work` kunnen wel.
-11. **Een regel geven en hervatten na een pauze** vragen wat besluit 3 vraagt. Een reactie als "dit
-    mag voortaan altijd" maakt geen regel. Pauzeren en beëindigen werken meteen, vanuit elke sessie
-    van de persoon; ze nemen alleen weg. Een regel verandert nooit. Hooguit één regel dekt een
-    verzoek: een nieuwe vervangt dezelfde, een ruimere of een smallere, dus maxima tellen niet op.
-12. **Een regel doet niets** zolang de persoon, de vrager of de uitvoerder is uitgeschakeld of niet
-    in het gesprek zit, of zolang de persoon daar niet mag beslissen.
+11. **Een regel geven en hervatten na een pauze** vragen wat besluit 3 vraagt, van hooguit 15
+    minuten oud. Een reactie als "dit mag voortaan altijd" maakt geen regel. Pauzeren en
+    beëindigen werken meteen, vanuit elke sessie van de persoon; ze nemen alleen weg. Een regel
+    verandert nooit. Hooguit één regel dekt een verzoek: een nieuwe vervangt de oude, dus maxima
+    tellen niet op.
+12. **Een regel doet niets** zolang de persoon, de vrager of de uitvoerder is uitgeschakeld of
+    niet in het gesprek zit, of zolang de persoon daar niet mag beslissen.
 13. **MVD kan de tekst en de soort niet beoordelen**, en de vrager schrijft beide, vaak voor werk
     dat die zelf doet. Met een regel voor een hele soort kan die iets over geld als `work`
-    indienen. Daarom hoort een regel bij één tekst die de persoon heeft gelezen, zonder iets dat de
-    vrager later invult. Wat overblijft is een tekst die ergens anders naar verwijst ("doe wat we
-    afspraken"): de pagina zegt dat je alleen een regel geeft als de tekst zelf alles zegt. Acties
-    die MVD zelf uitvoert gaan nooit via een verzoek: die houden hun eigen rechten en goedkeuringen
-    (ADR 0003), en die noemen de echte actie.
-14. De uitvoerder kan een verzoek dat een regel goedkeurde teruggeven (`request_return`): de persoon
-    beslist toch zelf, ziet de reden, en de regels voor die vrager en uitvoerder pauzeren tot de
-    persoon ze hervat. Een ja door een regel geeft nog steeds geen rechten (besluit 4).
+    indienen. Daarom hoort een regel bij één tekst die de persoon heeft gelezen, zonder iets dat
+    de vrager later invult. Wat overblijft is een tekst die ergens anders naar verwijst ("doe wat
+    we afspraken"): de pagina zegt dat je alleen een regel geeft als de tekst zelf alles zegt.
+    Acties die MVD zelf uitvoert gaan nooit via een verzoek: die houden hun eigen rechten en
+    goedkeuringen (ADR 0003), en die noemen de echte actie.
+14. De uitvoerder kan een verzoek dat een regel goedkeurde teruggeven (`request_return`): de
+    persoon beslist toch zelf, ziet de reden, en de regels voor die vrager en uitvoerder pauzeren
+    tot de persoon ze hervat. Een ja door een regel geeft nog steeds geen rechten (besluit 4).
 15. De pagina Goedkeuringen toont de regels van de persoon met de hele tekst, hoe vaak die is
-    gebruikt en Pauzeren en Beëindigen. Het auditlogboek noemt de regel bij elk verzoek dat die
-    goedkeurde.
+    gebruikt en Pauzeren en Beëindigen. De Receptie toont wat zonder vragen is toegestaan, één
+    regel per toestemming, tot de persoon met een sterke aanmelding "Gezien" zegt; dat komt uit de
+    verzoeken zelf, dus geen vrager kan een gebruik verbergen of bedelven. Een pushbericht meldt
+    het eerste gebruik van een toestemming in een uur. Het auditlogboek noemt de regel bij elk
+    verzoek dat die goedkeurde.
 
 ## Niet gekozen
 

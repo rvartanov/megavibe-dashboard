@@ -41,9 +41,9 @@ and is decided once. Agents look at the status (`request_get`), never at a messa
 "approved". A yes gives no rights: grants and approvals stay as they are.
 
 While approving, the person can choose "do not ask again" for exactly that request (the same
-summary and action letter for letter, kind, asker and worker), in one conversation or all, with an end and a limit per 24 hours. The next request like it is
-approved at once and names its `rule`; the person gets a
-message afterwards. Deleting, access and money always ask. The rules stand
+summary and action letter for letter, kind, asker and worker), in that conversation, with an end and a limit per 24 hours. The next request like it is
+approved at once and names its `rule`; the Reception
+shows it until the person says "Seen". Deleting, access and money always ask. The rules stand
 on the Approvals page with Pause and End. The one who does the work hands a request back with
 `request_return` when the kind is not honest or it goes too far; then the person decides and the
 rule pauses.
@@ -97,9 +97,10 @@ Under `/api/communication`:
 - `POST /messages/{id}/status` `{"status": "accepted" | "done" | "refused"}`
 - `POST /conversations/{id}/requests` `{"person", "worker"?, "kind", "summary", "action",
   "days"?}`, `GET /requests?state=&for_me=`, `GET /requests/{id}`, `POST /requests/{id}/decision`
-  `{"approve", "note"?, "standing"?: {"everywhere"?, "days"?, "per_day"?}}` (browser only),
+  `{"approve", "note"?, "standing"?: {"days"?, "per_day"?}}` (browser only),
   `POST /requests/{id}/return` `{"reason"}`
-- `GET /request-rules` (your own), `POST /request-rules/{id}/pause | resume | end` (`resume`
+- `GET /request-rules` (your own, and what they approved that you have not seen),
+  `POST /request-rules/seen` `{"upto"}` (browser only), `POST /request-rules/{id}/pause | resume | end` (`resume`
   browser only)
 - `GET /inbox`, `POST /inbox/seen` `{"up_to"}`, `GET /attention`
 

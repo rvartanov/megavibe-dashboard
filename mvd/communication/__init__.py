@@ -381,18 +381,26 @@ class Service:
         if person is None:
             return
         by_rule = request.by_rule
+        if by_rule and self.requests.recent(request):
+            return  # told within the hour; the Reception shows every use until it is seen
         try:
             # The sender's own hourly limit counts. A yes by the person's rule is told in their
-            # own name, so an agent cannot use up its limit first to keep it quiet.
-            self._core.push.send(
+            # own name, so an asker cannot use up its limit first to keep it quiet.
+            sent = self._core.push.send(
                 person if by_rule else sender,
                 person,
                 both("push.message.request_by_rule" if by_rule else "push.message.request"),
                 f"{request.asker_name}: {request.summary}",
-                f"#/conversations?c={request.conversation}&r={request.id}",
+                "#/reception"
+                if by_rule
+                else f"#/conversations?c={request.conversation}&r={request.id}",
             )
         except PushError as exc:  # the request stands; a ping is extra
             log.warning("request ping not queued: %s", type(exc).__name__)
+            return
+        if by_rule and sent["outcome"] != "queued":
+            detail = f"request={request.id} rule={request.rule} message {sent['outcome']}"
+            self._core.audit.append(sender.actor, DECIDE, detail, "failed")
 
     def hand_back(self, who: Principal, request_id: str, reason: object) -> dict[str, Any]:
         """The one who does the work lets the person decide after all (it posts a message)."""
@@ -414,12 +422,15 @@ class Service:
         )
         return result.to_json()
 
-    def rules(self, who: Principal) -> list[dict[str, Any]]:
+    def rules(self, who: Principal) -> dict[str, Any]:
         """The caller's own standing permissions. They are the caller's, so no grant; a
         narrowed token does not see them."""
         if who.restriction is not None or who.assignment is not None:
-            return []
-        return [r.to_json() for r in self.requests.rules.of(who.id)]
+            return {"rules": [], "unseen": []}
+        return {
+            "rules": [r.to_json() for r in self.requests.rules.of(who.id)],
+            "unseen": [r.to_json() | {"uses": n} for r, n in self.requests.unseen(who.id)],
+        }
 
     def change_rule(self, who: Principal, rule_id: str, change: Change) -> dict[str, Any]:
         """Stopping needs no grant (it only takes away); going on again does."""
@@ -475,7 +486,6 @@ class Service:
             detail=f"request={found.id} {'approve' if approve else 'refuse'} note={len(note)}"
             + (
                 f" standing={found.asker}>{found.worker} {found.kind}"
-                f" {'everywhere' if standing.everywhere else conversation.id}"
                 f" days={standing.days} per_day={standing.per_day}"
                 if standing
                 else ""
@@ -609,7 +619,6 @@ class Ask(BaseModel):
 
 
 class StandingChoice(BaseModel):
-    everywhere: StrictBool = False
     days: StrictInt = Field(default=DEFAULT_RULE_DAYS, ge=1, le=MAX_RULE_DAYS)
     per_day: StrictInt = Field(default=DEFAULT_PER_DAY, ge=1, le=MAX_PER_DAY)
 
@@ -618,6 +627,10 @@ class Decision(BaseModel):
     approve: StrictBool
     note: str = Field(default="", max_length=MAX_NOTE)
     standing: StandingChoice | None = None
+
+
+class SeenUses(BaseModel):
+    upto: str = Field(max_length=40)
 
 
 class HandBack(BaseModel):
@@ -648,10 +661,11 @@ def router(core: Core) -> APIRouter:
     api = APIRouter()
     service = Service(core, functools.partial(web_perform, core))
 
-    def require_person(who: Principal, http: HttpRequest) -> None:
+    def require_person(who: Principal, http: HttpRequest, *, fresh: bool = False) -> None:
         """A browser signed in with a passkey (or a password with a second step). A bearer
         token, also the person's own, and a session made from one or from a link never
-        decide: an agent may hold those."""
+        decide: an agent may hold those. ``fresh``: signed in at most 15 minutes ago, for a
+        yes that counts later on."""
         sid = http.cookies.get(COOKIE)
         live = core.sessions.lookup(sid) if sid else None
         if (
@@ -659,6 +673,7 @@ def router(core: Core) -> APIRouter:
             or live is None
             or not live.by_passkey
             or live.principal.id != who.id
+            or (fresh and not live.fresh())
         ):
             core.audit.append(who.actor, DECIDE, "not a strong browser sign-in", "denied")
             raise HTTPException(
@@ -746,7 +761,7 @@ def router(core: Core) -> APIRouter:
     ) -> dict[str, Any]:
         """The person decides, in a browser with a strong sign-in; with ``standing`` later
         exactly the same request is approved at once when it is asked again."""
-        require_person(who, http)
+        require_person(who, http, fresh=body.standing is not None)
         standing = Standing(**body.standing.model_dump()) if body.standing else None
         with _errors():
             return {
@@ -762,8 +777,17 @@ def router(core: Core) -> APIRouter:
 
     @api.get("/request-rules")
     def rules(who: CallerDep) -> dict[str, Any]:
-        """The caller's own standing permissions."""
-        return {"rules": service.rules(who)}
+        """The caller's own standing permissions, and what they approved that the caller has
+        not seen yet."""
+        return service.rules(who)
+
+    @api.post("/request-rules/seen")
+    def rules_seen(body: SeenUses, who: CallerDep, http: HttpRequest) -> dict[str, Any]:
+        """Only the person's own browser says so: a token could hide a use."""
+        require_person(who, http)
+        with _errors():
+            service.requests.rules.seen(who.id, body.upto)
+        return {"ok": True}
 
     @api.post("/request-rules/{rule_id}/{change}")
     def change_rule(
@@ -775,7 +799,7 @@ def router(core: Core) -> APIRouter:
         """Stopping works from any session of the person; going on again asks what giving
         the permission asked."""
         if change == "resume":
-            require_person(who, http)
+            require_person(who, http, fresh=True)
         with _errors():
             return {"rule": service.change_rule(who, rule_id, change)}
 

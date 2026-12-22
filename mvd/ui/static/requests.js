@@ -41,8 +41,6 @@ function standingChoice(ctx, r) {
   return `<details><summary>${esc(t("communication.rule.add"))}</summary>
       <label class="ds-check"><input type="checkbox" name="standing" data-standing aria-describedby="${id}-rule"> <span>${esc(t("communication.rule.tick"))}</span></label>
       <p class="ds-hint" id="${id}-rule">${esc(t("communication.rule.hint"))}</p>
-      <label class="ds-field"><span class="ds-label">${esc(t("communication.rule.where"))}</span>
-        <select class="ds-select" name="everywhere"><option value="0">${esc(t("communication.rule.here"))}</option><option value="1">${esc(t("communication.rule.everywhere"))}</option></select></label>
       <label class="ds-field"><span class="ds-label">${esc(t("communication.rule.days"))}</span>
         <select class="ds-select" name="days">${[30, 90, 365].map((n) => `<option value="${n}"${n === 90 ? " selected" : ""}>${esc(t("communication.rule.days_n", { count: n }))}</option>`).join("")}</select></label>
       <label class="ds-field"><span class="ds-label">${esc(t("communication.rule.per_day"))}</span>
@@ -98,7 +96,6 @@ export function bindRequests(ctx, root, after) {
         const answer = { approve, note: card.querySelector("[name=note]").value.trim() };
         if (standing) {
           answer.standing = {
-            everywhere: card.querySelector("[name=everywhere]").value === "1",
             days: Number(card.querySelector("[name=days]").value),
             per_day: Number(perDay.value),
           };
@@ -158,7 +155,7 @@ export async function showRequestRules(ctx, box) {
     <p><strong>${esc(t("communication.rule.what", { asker: r.asker_name, worker: r.worker_name, summary: r.summary }))}</strong></p>
     <p class="mvd-conv-text">${esc(r.action)}</p>
     <p>${esc(t(`communication.request.kind.${r.kind}`))}</p>
-    <p class="ds-muted">${esc(r.conversation ? t("communication.rule.in", { title: r.title }) : t("communication.rule.everywhere"))} · ${esc(t("communication.rule.until", { when: formatDateTime(r.ends_at), count: r.per_day }))}</p>
+    <p class="ds-muted">${esc(t("communication.rule.in", { title: r.title }))} · ${esc(t("communication.rule.until", { when: formatDateTime(r.ends_at), count: r.per_day }))}</p>
     <p class="ds-muted">${esc(r.used ? t("communication.rule.used", { count: r.used, when: formatDateTime(r.last_used_at) }) : t("communication.rule.unused"))}${r.paused_at ? ` · ${esc(t("communication.rule.paused"))}` : ""}</p>
     <div class="mvd-form-actions"><button type="button" class="ds-btn" data-change="${r.paused_at ? "resume" : "pause"}">${esc(t(r.paused_at ? "communication.rule.resume" : "communication.rule.pause"))}</button>
     <button type="button" class="ds-btn" data-change="end">${esc(t("communication.rule.end"))}</button></div></li>`;
@@ -186,4 +183,40 @@ export async function showRequestRules(ctx, box) {
       }
     });
   }
+}
+
+// For the Reception: what the person's standing permissions approved since they last looked.
+// It comes from the requests themselves and stays until the person says so.
+export async function usedRulesBlock(ctx) {
+  const { t, json } = ctx;
+  let unseen;
+  try {
+    ({ unseen } = await json(`${API}/request-rules`));
+  } catch (error) {
+    if (error.signin) throw error;
+    return "";
+  }
+  if (!unseen.length) return "";
+  // One line per permission, so a busy one does not push another out of view.
+  const row = (r) => `<li><a href="#/conversations?c=${esc(r.conversation)}&amp;r=${esc(r.id)}">${esc(r.asker_name)}: ${esc(r.summary)}</a>
+    <span class="ds-muted">${esc(formatDateTime(r.created_at))}${r.uses > 1 ? ` · ${esc(t("communication.rule.times", { count: r.uses }))}` : ""}</span></li>`;
+  const count = unseen.reduce((sum, r) => sum + r.uses, 0);
+  return `<section class="mvd-waits" aria-labelledby="reception-used" data-used-rules="${esc(unseen[0].created_at)}"><h2 id="reception-used">${esc(t("communication.rule.unseen", { count }))}</h2>
+    <ul>${unseen.map(row).join("")}</ul>
+    <div class="mvd-form-actions"><button type="button" class="ds-btn" data-rules-seen>${esc(t("communication.rule.seen"))}</button><a class="ds-btn" href="#/approvals">${esc(t("communication.rule.manage"))}</a></div>
+    <p role="status" data-used-said></p></section>`;
+}
+
+export function bindUsedRules(ctx, root) {
+  const { t, json } = ctx;
+  const block = root.querySelector("[data-used-rules]");
+  block?.querySelector("[data-rules-seen]").addEventListener("click", async () => {
+    try {
+      await json(`${API}/request-rules/seen`, { method: "POST", body: JSON.stringify({ upto: block.dataset.usedRules }) });
+      block.remove();
+    } catch (error) {
+      if (error.signin) return ctx.signin();
+      block.querySelector("[data-used-said]").textContent = t(error?.detail?.code === "strong_sign_in" ? "communication.request.strong" : "communication.request.failed");
+    }
+  });
 }

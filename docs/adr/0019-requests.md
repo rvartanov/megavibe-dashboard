@@ -57,16 +57,15 @@ person agreed. Two things look alike but do not fit:
 
 9. **A person gives a rule while approving a request**: "do not ask again". It repeats that yes
    for **exactly the same request**: the same summary and action letter for letter, kind, asker
-   and one who does the work; in this conversation or in all of them, for 30, 90 (default) or 365
-   days, at most 10 times in 24 hours (1 to 100). It is approved at once, names the rule and
-   wakes the one who does the work. The person gets a message after every use. One other letter,
-   or a use above the limit, asks the person as usual.
+   and one who does the work; in the same conversation, for 30, 90 (default) or 365 days, at most
+   10 times in 24 hours (1 to 100). It is approved at once, names the rule and wakes the one who
+   does the work. One other letter, or a use above the limit, asks the person as usual.
 10. **Never covered: `delete`, `access` and `money`** (the maintainer's choice, 22-12-2026). The
     store refuses such a rule too. `publish`, `on_name` and `work` can be covered.
-11. **Giving a rule and going on after a pause** ask what decision 3 asks. A reply such as "always
-    allowed from now on" makes no rule. Pausing and ending work at once, from any session of the
-    person; they only take away. A rule never changes. At most one rule covers a request: a new one
-    takes the place of the same, a wider or a narrower one, so limits never add up.
+11. **Giving a rule and going on after a pause** ask what decision 3 asks, from the last 15
+    minutes. A reply such as "always allowed from now on" makes no rule. Pausing and ending work
+    at once, from any session of the person; they only take away. A rule never changes. At most
+    one rule covers a request: a new one takes the place of the old, so limits never add up.
 12. **A rule does nothing** while the person, the asker or the one who does the work is switched
     off or not in the conversation, or while the person has no right to decide there.
 13. **MVD cannot judge the text or the kind**, and the asker writes both, often for work it does
@@ -76,10 +75,13 @@ person agreed. Two things look alike but do not fit:
     only when the text itself says all that happens. Actions that MVD does itself never go by a
     request: they keep their own grants and approvals (ADR 0003), which name the real action.
 14. The one who does the work can hand back a request that a rule approved (`request_return`): the
-    person decides after all, sees the reason, and their rules for that asker and worker pause until
-    they let them go on. A yes by a rule still gives no rights (decision 4).
+    person decides after all, sees the reason, and their rules for that asker and worker pause
+    until they let them go on. A yes by a rule still gives no rights (decision 4).
 15. The Approvals page lists the person's rules with the whole text, how often each was used, and
-    Pause and End. The audit log names the rule at every request it approved.
+    Pause and End. The Reception shows what was approved without asking, one line per rule, until
+    the person says "Seen" in a strong sign-in; it is read from the requests, so no asker can hide
+    or bury a use. A push message tells the first use of a rule in an hour. The audit log names
+    the rule at every request it approved.
 
 ## Not chosen
 
