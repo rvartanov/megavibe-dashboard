@@ -389,3 +389,11 @@ def test_moving_a_saved_password_needs_the_vault(core: Core) -> None:
     assert moved.json()["detail"]["code"] == "needs_vault"
     assert core.settings.value(mail.HOST) == "smtp.example.test"
     assert vault.items  # nothing half-removed
+
+
+def test_the_page_learns_which_settings_a_saved_password_goes_with(core: Core) -> None:
+    client = TestClient(create_app(core), base_url=ORIGIN)
+    admin(core, client)
+    listed = client.get("/api/core/settings").json()
+    assert by_key(listed, mail.PASSWORD)["tied"] == [mail.HOST, mail.PORT, mail.SECURITY, mail.USER]
+    assert by_key(listed, mail.HOST)["tied"] == []

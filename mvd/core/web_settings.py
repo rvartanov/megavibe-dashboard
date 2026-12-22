@@ -87,6 +87,9 @@ def _setting_json(core: Core, found: Resolved) -> dict[str, Any]:
         "minimum": setting.minimum,
         "maximum": setting.maximum,
         "required": setting.required,
+        # On a secret: the settings that decide where it goes; changing one removes it
+        # when it is saved on the page (the page shows that before the change).
+        "tied": list(setting.tied),
         "default": None if hidden else setting.default,
         "value": None if hidden else found.value,
         "present": found.present,
