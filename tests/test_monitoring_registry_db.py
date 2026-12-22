@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from strong import make_strong
 
 from mvd import cli, monitoring
 from mvd.app import DOMAINS, build_core, create_app, system_export
@@ -21,7 +22,7 @@ from mvd.core.permissions import Mode
 from mvd.core.sessions import COOKIE
 from mvd.monitoring.catalog import AlreadyInDatabase, Catalog, OtherList
 from mvd.monitoring.model import Observation, Status
-from mvd.monitoring.monitors import PullType, known_types
+from mvd.monitoring.monitors import PULL, PullType, known_types
 from mvd.monitoring.registry import Check, Registry, RegistryError, System, dump, parse
 from mvd.monitoring.service import Service
 
@@ -77,10 +78,15 @@ class World:
         self.file = root / "monitoring.toml"
         if registry is not None:
             self.file.write_text(registry, encoding="utf-8")
-        pull = PullType(self.measure, lambda check: None)
         self.settings = monitoring.Settings(
             registry=self.file if registry is not None else None,
-            pull={"http": pull, "dns": pull},
+            pull={
+                **PULL,
+                **{
+                    name: PullType(self.measure, PULL[name].validate, PULL[name].fields)
+                    for name in ("http", "dns")
+                },
+            },
             clock=lambda: self.now,
             environ={},
         )
@@ -118,11 +124,13 @@ def bearer(core: Core, who: Principal) -> dict[str, str]:
     return {"Authorization": f"Bearer {core.identities.issue_token(who.id, 't')[1]}"}
 
 
-def signed_in(core: Core, who: Principal) -> TestClient:
-    """A client in a fresh browser session of this person."""
+def signed_in(core: Core, who: Principal, *, strong: bool = True) -> TestClient:
+    """A client in a fresh browser session of this person, started with a passkey."""
     client = TestClient(create_app(core), headers={"Origin": "http://testserver"})
     sid, _, _ = core.sessions.start(core.identities.issue_token(who.id, "session")[0])
     client.cookies.set(COOKIE, sid)
+    if strong:
+        make_strong(core, client)
     return client
 
 
@@ -289,7 +297,7 @@ def test_the_daily_export_holds_the_checks_without_keys_in_addresses(
     text = (out / "monitoring.toml").read_text(encoding="utf-8")
     assert "made-up" not in text
     found = parse(tomllib.loads(text), known_types())
-    assert found.checks["web-app.http"].settings["url"] == "https://app.example.test/h?removed"
+    assert found.checks["web-app.http"].settings["url"] == "https://app.example.test/removed"
     assert len(found.checks) == 3
 
 
@@ -435,9 +443,9 @@ def test_the_command_line_imports_and_exports(
     assert "No registry file" in capsys.readouterr().err
     move += ["--registry", str(EXAMPLE)]
     assert cli.main(move, NL) == cli.EXIT_OK
-    assert "Proefdraai: 3 systemen en 10 controles" in capsys.readouterr().out
+    assert "Proefdraai: 4 systemen en 12 controles" in capsys.readouterr().out
     assert cli.main([*move, "--apply"], EN) == cli.EXIT_OK
-    assert "3 systems and 10 checks" in capsys.readouterr().out
+    assert "4 systems and 12 checks" in capsys.readouterr().out
     assert cli.main([*move, "--apply"], EN) == cli.EXIT_PROBLEMS
     capsys.readouterr()
     # Without the file: the database decides now.

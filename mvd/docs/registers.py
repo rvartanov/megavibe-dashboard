@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 from typing import Any
@@ -286,6 +287,18 @@ class Registers:
                 (name, int(retired)),
             ).fetchall()
         return [_entry(r) for r in rows]
+
+    def names(self, register: Register, entries: Sequence[Entry]) -> dict[str, str]:
+        """The names of the people and agents these entries refer to, by principal id."""
+        ids: set[str] = set()
+        for f in register.fields:
+            if "participant" in (f["type"], f.get("of")):
+                for entry in entries:
+                    value = entry.data.get(f["name"])
+                    ids.update(str(v) for v in (value if isinstance(value, list) else [value]) if v)
+        with self._store.reading() as conn:
+            rows = conn.execute("SELECT id, name FROM principal").fetchall() if ids else []
+        return {str(row[0]): str(row[1]) for row in rows if str(row[0]) in ids}
 
     def history(self, name: str, key: str) -> list[Entry]:
         """Every version of one entry, newest first."""

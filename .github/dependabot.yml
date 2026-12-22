@@ -1,4 +1,5 @@
-# Weekly updates for the Python packages in uv.lock and the actions in the workflows, grouped:
+# Weekly updates for the Python packages in uv.lock, the actions in the workflows and the
+# script linter in tools/lint-js, grouped:
 # at most one pull request per week for each. Actions stay pinned to a full commit SHA
 # (tests/test_workflows.py); Dependabot updates the SHA and the version comment together.
 version: 2
@@ -18,4 +19,12 @@ updates:
       day: "monday"
     groups:
       actions:
+        patterns: ["*"]
+  - package-ecosystem: "npm"
+    directory: "/tools/lint-js"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    groups:
+      lint-js:
         patterns: ["*"]

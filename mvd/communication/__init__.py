@@ -23,7 +23,7 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, status
 from fastapi import Request as HttpRequest
-from pydantic import BaseModel, Field, StrictBool
+from pydantic import BaseModel, Field, StrictBool, StrictInt
 
 from mvd.communication.conversations import (
     CREATE,
@@ -57,6 +57,14 @@ from mvd.communication.conversations import (
     scope_of,
     snippet,
 )
+from mvd.communication.request_rules import (
+    DEFAULT_PER_DAY,
+    DEFAULT_RULE_DAYS,
+    MAX_PER_DAY,
+    MAX_RULE_DAYS,
+    Change,
+    Rule,
+)
 from mvd.communication.requests import (
     ASK,
     DECIDE,
@@ -68,9 +76,11 @@ from mvd.communication.requests import (
     STATES,
     Request,
     Requests,
+    Standing,
 )
 from mvd.communication.requests import KINDS as REQUEST_KINDS
 from mvd.communication.requests import SCHEMA as REQUEST_SCHEMA
+from mvd.communication.search import conversations_source
 from mvd.core.actions import Action, Risk
 from mvd.core.context import Core
 from mvd.core.domain import Domain, NavItem
@@ -79,6 +89,7 @@ from mvd.core.links import LinkResolver, Target
 from mvd.core.mcp import credential_still_valid
 from mvd.core.permissions import Mode, RoleTemplate
 from mvd.core.push import PushError, both
+from mvd.core.search import Source
 from mvd.core.sessions import COOKIE
 from mvd.core.taskport import MESSAGE
 from mvd.core.tools import Tool, ToolError
@@ -368,19 +379,7 @@ class Service:
                 ),
                 principal=self._core.identities.get,
             )
-            person = self._core.identities.get(made.person)
-            if person is not None:
-                try:
-                    # The asker is the sender, so its own hourly limit counts.
-                    self._core.push.send(
-                        who,
-                        person,
-                        both("push.message.request"),
-                        f"{made.asker_name}: {made.summary}",
-                        f"#/conversations?c={made.conversation}&r={made.id}",
-                    )
-                except PushError as exc:  # the request stands; a ping is extra
-                    log.warning("request ping not queued: %s", type(exc).__name__)
+            self._ping(who, made)
             return made
 
         result: Request = self._perform(
@@ -391,10 +390,79 @@ class Service:
             detail=detail,
             outcome_detail=lambda r: (
                 f"request={r.id} person={r.person} worker={r.worker} kind={r.kind}"
+                + (f" rule={r.rule}" if r.rule else "")
             ),
             at_least=permissions.mode(who, WRITE, scope) or Mode.FREE,
         )
         return result.to_json()
+
+    def _ping(self, sender: Principal, request: Request) -> None:
+        person = self._core.identities.get(request.person)
+        if person is None:
+            return
+        by_rule = request.by_rule
+        if by_rule and self.requests.recent(request):
+            return  # told this hour; the Reception shows every use until it is seen
+        try:
+            # The sender's own hourly limit counts. What a rule of the person approved, also when it
+            # is handed back, is told in their own name, so no agent can use up its limit first to
+            # keep it quiet.
+            sent = self._core.push.send(
+                person if request.rule else sender,
+                person,
+                both("push.message.request_by_rule" if by_rule else "push.message.request"),
+                f"{request.asker_name}: {request.summary}",
+                "#/reception"
+                if by_rule
+                else f"#/conversations?c={request.conversation}&r={request.id}",
+            )
+        except PushError as exc:  # the request stands; a ping is extra
+            log.warning("request ping not queued: %s", type(exc).__name__)
+            return
+        if request.rule and sent["outcome"] != "queued":
+            detail = f"request={request.id} rule={request.rule} message {sent['outcome']}"
+            self._core.audit.append(sender.actor, DECIDE, detail, "failed")
+
+    def hand_back(self, who: Principal, request_id: str, reason: object) -> dict[str, Any]:
+        """The one who does the work lets the person decide after all (it posts a message)."""
+        found = self.requests.get(request_id)
+        conversation = self.store.visible(who, found.conversation)
+
+        def run() -> Request:
+            returned = self.requests.hand_back(who, conversation, found.id, reason)
+            self._ping(who, returned)
+            return returned
+
+        size = len(reason) if isinstance(reason, str) else 0
+        result: Request = self._perform(
+            who,
+            WRITE,
+            run,
+            scope=conversation.scope,
+            detail=f"request={found.id} hand back len={size}",
+        )
+        return result.to_json()
+
+    def rules(self, who: Principal) -> dict[str, Any]:
+        """The caller's own standing permissions. They are the caller's, so no grant; a
+        narrowed token does not see them."""
+        if who.restriction is not None or who.assignment is not None:
+            return {"rules": [], "unseen": []}
+        return {
+            "rules": [r.to_json() for r in self.requests.rules.of(who.id)],
+            "unseen": [r.to_json() | {"uses": n} for r, n in self.requests.unseen(who.id)],
+        }
+
+    def change_rule(self, who: Principal, rule_id: str, change: Change) -> dict[str, Any]:
+        """Stopping needs no grant (it only takes away); going on again does."""
+        if who.restriction is not None or who.assignment is not None:
+            raise NotFound(rule_id)
+        if change == "resume":
+            self._require_some(who, DECIDE)
+        with self._core.store.atomic():
+            rule: Rule = self.requests.rules.change(who.id, rule_id, change)
+            self._core.audit.append(who.actor, DECIDE, f"rule={rule.id} {change}", "ok")
+        return rule.to_json()
 
     def request(self, who: Principal, request_id: object) -> dict[str, Any]:
         """One request, for the members of its conversation."""
@@ -413,7 +481,13 @@ class Service:
         return [r.to_json() for r in self.requests.involving(who, readable, state, for_me=for_me)]
 
     def decide(
-        self, who: Principal, request_id: str, *, approve: bool, note: str
+        self,
+        who: Principal,
+        request_id: str,
+        *,
+        approve: bool,
+        note: str,
+        standing: Standing | None = None,
     ) -> dict[str, Any]:
         found = self.requests.get(request_id)
         conversation = self.store.visible(who, found.conversation)
@@ -427,9 +501,16 @@ class Service:
                 approve=approve,
                 note=note,
                 principal=self._core.identities.get,
+                standing=standing,
             ),
             scope=conversation.scope,
-            detail=f"request={found.id} {'approve' if approve else 'refuse'} note={len(note)}",
+            detail=f"request={found.id} {'approve' if approve else 'refuse'} note={len(note)}"
+            + (
+                f" standing={found.asker}>{found.worker} {found.kind}"
+                f" days={standing.days} per_day={standing.per_day}"
+                if standing
+                else ""
+            ),
         )
         result: dict[str, Any] = decided.to_json()
         return result
@@ -558,9 +639,23 @@ class Ask(BaseModel):
     days: int = Field(default=DEFAULT_DAYS, ge=1, le=MAX_DAYS)
 
 
+class StandingChoice(BaseModel):
+    days: StrictInt = Field(default=DEFAULT_RULE_DAYS, ge=1, le=MAX_RULE_DAYS)
+    per_day: StrictInt = Field(default=DEFAULT_PER_DAY, ge=1, le=MAX_PER_DAY)
+
+
 class Decision(BaseModel):
     approve: StrictBool
     note: str = Field(default="", max_length=MAX_NOTE)
+    standing: StandingChoice | None = None
+
+
+class SeenUses(BaseModel):
+    upto: str = Field(max_length=40)
+
+
+class HandBack(BaseModel):
+    reason: str = Field(min_length=1, max_length=MAX_NOTE)
 
 
 class UpTo(BaseModel):
@@ -586,6 +681,26 @@ def _errors() -> Iterator[None]:
 def router(core: Core) -> APIRouter:
     api = APIRouter()
     service = Service(core, functools.partial(web_perform, core))
+
+    def require_person(who: Principal, http: HttpRequest, *, fresh: bool = False) -> None:
+        """A browser signed in with a passkey (or a password with a second step). A bearer
+        token, also the person's own, and a session made from one or from a link never
+        decide: an agent may hold those. ``fresh``: signed in at most 15 minutes ago, for a
+        yes that counts later on."""
+        sid = http.cookies.get(COOKIE)
+        live = core.sessions.lookup(sid) if sid else None
+        if (
+            http.headers.get("authorization") is not None
+            or live is None
+            or not live.strong
+            or live.principal.id != who.id
+            or (fresh and not live.fresh())
+        ):
+            core.audit.append(who.actor, DECIDE, "not a strong browser sign-in", "denied")
+            raise HTTPException(
+                status.HTTP_403_FORBIDDEN,
+                {"code": "strong_sign_in", "message": "sign in with a passkey first"},
+            )
 
     @api.get("/conversations")
     def list_conversations(who: CallerDep) -> dict[str, Any]:
@@ -665,26 +780,49 @@ def router(core: Core) -> APIRouter:
     def decide(
         request_id: str, body: Decision, who: CallerDep, http: HttpRequest
     ) -> dict[str, Any]:
-        """The person decides, in a browser signed in with a passkey (or a password with a
-        second step). A bearer token, also the person's own, and a session made from one or
-        from a link never decide: an agent may hold those."""
-        sid = http.cookies.get(COOKIE)
-        live = core.sessions.lookup(sid) if sid else None
-        if (
-            http.headers.get("authorization") is not None
-            or live is None
-            or not live.strong
-            or live.principal.id != who.id
-        ):
-            core.audit.append(who.actor, DECIDE, "not a strong browser sign-in", "denied")
-            raise HTTPException(
-                status.HTTP_403_FORBIDDEN,
-                {"code": "strong_sign_in", "message": "sign in with a passkey first"},
-            )
+        """The person decides, in a browser with a strong sign-in; with ``standing`` later
+        exactly the same request is approved at once when it is asked again."""
+        require_person(who, http, fresh=body.standing is not None)
+        standing = Standing(**body.standing.model_dump()) if body.standing else None
         with _errors():
             return {
-                "request": service.decide(who, request_id, approve=body.approve, note=body.note)
+                "request": service.decide(
+                    who, request_id, approve=body.approve, note=body.note, standing=standing
+                )
             }
+
+    @api.post("/requests/{request_id}/return")
+    def hand_back(request_id: str, body: HandBack, who: CallerDep) -> dict[str, Any]:
+        with _errors():
+            return {"request": service.hand_back(who, request_id, body.reason)}
+
+    @api.get("/request-rules")
+    def rules(who: CallerDep) -> dict[str, Any]:
+        """The caller's own standing permissions, and what they approved that the caller has
+        not seen yet."""
+        return service.rules(who)
+
+    @api.post("/request-rules/seen")
+    def rules_seen(body: SeenUses, who: CallerDep, http: HttpRequest) -> dict[str, Any]:
+        """Only the person's own browser says so: a token could hide a use."""
+        require_person(who, http)
+        with _errors():
+            service.requests.rules.seen(who.id, body.upto)
+        return {"ok": True}
+
+    @api.post("/request-rules/{rule_id}/{change}")
+    def change_rule(
+        rule_id: str,
+        change: Change,
+        who: CallerDep,
+        http: HttpRequest,
+    ) -> dict[str, Any]:
+        """Stopping works from any session of the person; going on again asks what giving
+        the permission asked."""
+        if change == "resume":
+            require_person(who, http, fresh=True)
+        with _errors():
+            return {"rule": service.change_rule(who, rule_id, change)}
 
     @api.get("/inbox")
     def inbox(who: CallerDep) -> dict[str, Any]:
@@ -854,6 +992,10 @@ def tools(core: Core) -> list[Tool]:
 
     def request_get(who: Principal, args: Mapping[str, Any]) -> dict[str, Any]:
         return {"request": call(lambda: service.request(who, _string(args, "request")))}
+
+    def request_return(who: Principal, args: Mapping[str, Any]) -> dict[str, Any]:
+        request = _string(args, "request") or ""
+        return {"request": call(lambda: service.hand_back(who, request, args.get("reason")))}
 
     def request_list(who: Principal, args: Mapping[str, Any]) -> dict[str, Any]:
         state = _string(args, "status", required=False)
@@ -1034,7 +1176,10 @@ def tools(core: Core) -> list[Tool]:
             " and goes into a push message or mail, action says exactly what will be done:"
             " never put a secret in either. kind says honestly what it touches: delete"
             " (permanent), access (rights, sign-in), money, publish (public or production),"
-            " on_name (sending in the person's name), otherwise work.",
+            " on_name (sending in the person's name), otherwise work. The person may have given"
+            " a standing permission for exactly this text: then status is approved at once and"
+            " rule is set. So for work that comes back use the same summary and action every"
+            " time, and make them complete by themselves; one other letter asks the person.",
             request_create,
             action=ASK,
             read_only=False,
@@ -1059,6 +1204,23 @@ def tools(core: Core) -> list[Tool]:
             request_get,
             action=READ,
             schema=schema({"request": text}, ["request"]),
+        ),
+        Tool(
+            "request_return",
+            "Hand a request that a standing permission approved (its rule is set) back to the"
+            " person, before you do the work: when its kind is not honest, or it goes further"
+            " than you think they meant. reason says why. It waits for their answer again, and the"
+            " permission pauses.",
+            request_return,
+            action=WRITE,
+            read_only=False,
+            schema=schema(
+                {
+                    "request": text,
+                    "reason": {"type": "string", "minLength": 1, "maxLength": MAX_NOTE},
+                },
+                ["request", "reason"],
+            ),
         ),
         Tool(
             "request_list",
@@ -1095,6 +1257,10 @@ def links(core: Core) -> dict[str, LinkResolver]:
     return {"conversation": conversation, "message": message}
 
 
+def sources(core: Core) -> list[Source]:
+    return [conversations_source(core, Service(core, core.perform).readable)]
+
+
 DOMAIN = Domain(
     name="communication",
     label="domain.communication",
@@ -1106,6 +1272,7 @@ DOMAIN = Domain(
     router=router,
     tools=tools,
     links=links,
+    search=sources,
     task_mirrors=lambda core: {MESSAGE: Conversations(core.store).mirror_status},
     order=20,
 )

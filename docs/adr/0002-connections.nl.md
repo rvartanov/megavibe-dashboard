@@ -115,6 +115,12 @@ hieronder; besluiten 1, 2 en 7 zijn er niet voor nodig.
    wijzigen dat een bestaande workflow draait, en kan mergen waar GitHub dat toelaat. Bescherm
    bij een repository met geheimen of automatische deploys de branches bij GitHub, of geef het
    recht in modus `approve`.
+   **De eigen bewaking van MVD** (issue #164). Om een repository te bewaken gebruikt MVD zelf
+   een token met lezen op `metadata`, `actions`, `checks`, `pull_requests`,
+   `vulnerability_alerts` en `secret_scanning_alerts`: geen code en niets schrijven. Het is
+   geen niveau: niemand kan erom vragen, het wordt nooit uitgegeven en MVD trekt het na elke
+   keer kijken in. De beheerder kiest de repositories in het bewakingsregister; de ronde staat
+   in de audit, niet elk token.
 4. **Het recht is de toestemming.** Er komt geen tweede weg voor rechten: een rol (of een persoon
    of agent) heeft een recht voor een niveau op de scope `github:<eigenaar>/<repository>`, of
    `github:<eigenaar>` voor elke repository van die eigenaar waar de App bij kan. GitHub maakt
@@ -146,6 +152,16 @@ hieronder; besluiten 1, 2 en 7 zijn er niet voor nodig.
 
 Hoort er niet bij: handelen op GitHub binnen MVD (issues of pull requests als eigen acties),
 tokens voor meer dan één repository, en een GitHub-inlog per persoon.
+
+## Het verbruik van AI-diensten lezen
+
+Toegevoegd 22-12-2026 (issue #167). Bewaking leest het verbruik of tegoed van OpenRouter,
+ElevenLabs en DeepSeek met een sleutel per aanbieder. Dat zijn gewone instellingen met een
+geheim dat alleen te schrijven is, zoals bij de eerste koppeling: MVD doet het ene verzoek zelf
+(besluit 4: de aanroeper krijgt nooit een langlevende sleutel), stuurt de sleutel alleen naar
+het eigen adres van die aanbieder en biedt geen actie om hem te gebruiken of te lezen. Er is
+nog steeds geen tabel met koppelingen. Een aanbieder die voor kosten een sleutel van de hele
+organisatie vraagt, wordt niet bevraagd; een agent of script kan het dan zelf melden.
 
 ## Wat deze ADR nog niet beslist
 

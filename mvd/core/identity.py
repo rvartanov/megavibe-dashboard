@@ -21,7 +21,7 @@ import logging
 import re
 import secrets
 import sqlite3
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 
@@ -216,6 +216,10 @@ class Principal:
     # Set when a role acts for this person under the person's standing order (plan step 0b):
     # only the order's actions, each in mode ``report`` at least, never touching the agent.
     standing: Standing | None = None
+    # The token the principal came in with (its id, never the token), so that work that waits
+    # can end when that token is taken back (:meth:`Identities.token_revoked`). None for
+    # another sign-in, such as an OAuth connection, whose revocation ends its assignment.
+    token: str | None = field(default=None, compare=False)
 
     @property
     def actor(self) -> str:
@@ -505,11 +509,20 @@ class Identities:
         """The tokens of a principal, without their digests."""
         with self._store.reading() as conn:
             rows = conn.execute(
-                "SELECT id, label, created_at, expires_at, revoked_at, via, assignment FROM token"
-                " WHERE principal = ? ORDER BY created_at",
+                "SELECT id, label, created_at, expires_at, revoked_at, via, assignment,"
+                " replaced_by FROM token WHERE principal = ? ORDER BY created_at",
                 (principal_id,),
             ).fetchall()
-        keys = ("id", "label", "created_at", "expires_at", "revoked_at", "via", "assignment")
+        keys = (
+            "id",
+            "label",
+            "created_at",
+            "expires_at",
+            "revoked_at",
+            "via",
+            "assignment",
+            "replaced_by",
+        )
         return [dict(zip(keys, row, strict=True)) for row in rows]
 
     def rotate_token(
@@ -628,10 +641,41 @@ class Identities:
         keys = ("id", "label", "created_at", "expires_at", "revoked_at")
         return dict(zip(keys, row, strict=True))
 
+    def token_via(self, token_id: str) -> str:
+        """How a token is presented: ``bearer`` or ``url``."""
+        with self._store.reading() as conn:
+            row = conn.execute("SELECT via FROM token WHERE id = ?", (token_id,)).fetchone()
+        return str(row[0]) if row else VIAS[0]
+
+    def token_kinds(self) -> dict[str, set[str]]:
+        """``{principal id: ways}``: how each principal's working tokens are presented
+        (``bearer``, ``url``). A token bound to an ended assignment does not work."""
+        now = utc_now()
+        with self._store.reading() as conn:
+            rows = conn.execute(
+                "SELECT DISTINCT t.principal, t.via FROM token t"
+                " LEFT JOIN assignment a ON a.id = t.assignment"
+                " WHERE t.revoked_at IS NULL AND (t.expires_at IS NULL OR t.expires_at > ?)"
+                " AND (t.assignment IS NULL OR (a.ended_at IS NULL"
+                " AND (a.ends_at IS NULL OR a.ends_at > ?)))",
+                (now, now),
+            ).fetchall()
+        found: dict[str, set[str]] = {}
+        for principal, via in rows:
+            found.setdefault(str(principal), set()).add(str(via))
+        return found
+
     def token_owner(self, token_id: str) -> str | None:
         with self._store.reading() as conn:
             row = conn.execute("SELECT principal FROM token WHERE id = ?", (token_id,)).fetchone()
         return str(row[0]) if row else None
+
+    def token_revoked(self, token_id: str) -> bool:
+        """Whether a token was taken back (or is gone). One that only ran out, or was renewed,
+        was not."""
+        with self._store.reading() as conn:
+            row = conn.execute("SELECT revoked_at FROM token WHERE id = ?", (token_id,)).fetchone()
+        return row is None or row[0] is not None
 
     def revoke_token(self, token_id: str) -> bool:
         with self._store.transaction() as conn:
@@ -696,7 +740,7 @@ def _live(
         return None
     if expires is not None and not _not_past(expires):
         return None
-    principal = _row(row)
+    principal = replace(_row(row), token=token_id)
     if not principal.active:
         return None
     if row[8] is not None:

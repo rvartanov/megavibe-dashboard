@@ -1,0 +1,10 @@
+[Unit]
+Description=Errors per service for mvd-agent, every five minutes
+
+[Timer]
+OnCalendar=*:0/5
+RandomizedDelaySec=30
+OnBootSec=2min
+
+[Install]
+WantedBy=timers.target

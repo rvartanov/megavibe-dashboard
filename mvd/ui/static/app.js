@@ -1,13 +1,17 @@
 // MVD shell: sign-in (passkey, password with a second step, token or one-time link), the domain menu from /api/core/nav, the Reception and the Concierge panel.
 // Plain ES module, no build step, no eval (AGENTS.md).
 import { registerWorker, showPush } from "/static/push.js";
+import { figure, figurePage } from "/static/brand.js";
 import { boot, esc, markCurrent, pageFromHash } from "/static/ds/js/nav.js";
 import { menuIcons, menuModel } from "/static/menu.js";
 import { applyStoredTheme, bindAccountMenu, remembered } from "/static/account_menu.js";
 import { createI18n, formatDateTime, formatDay, resolveLocale } from "/static/ds/js/i18n.js";
-import { CASE_ICONS, casesSection, loadCases } from "/static/cases.js";
 import { showMonitoring } from "/static/monitoring.js";
-import { showSystem } from "/static/system.js";
+import { showAgents } from "/static/agents.js";
+import { showPeople } from "/static/people.js";
+import { showMachines } from "/static/machines.js";
+import { showDomains } from "/static/domains.js";
+import { showSearch } from "/static/search.js";
 import { showServices } from "/static/services.js";
 import { showRoles } from "/static/roles.js";
 import { showOAuth } from "/static/oauth.js";
@@ -17,10 +21,11 @@ import { showSettings } from "/static/settings.js";
 import { showConcierge } from "/static/concierge.js";
 import { showWiki } from "/static/wiki.js";
 import { showConversations } from "/static/conversations.js";
-import { showTasks, tasksBlock } from "/static/tasks.js";
-import { approvalsBlock, showApprovals } from "/static/approvals.js";
-import { bindRequests, requestsBlock } from "/static/requests.js";
 import { showLog } from "/static/log.js";
+import { showTasks } from "/static/tasks.js";
+import { showApprovals } from "/static/approvals.js";
+import { showReception } from "/static/reception.js";
+import { loadWaiting, waitingCount } from "/static/waiting.js";
 
 // Signed-in browsers hold an HttpOnly session cookie; script never sees a secret.
 const OLD_TOKEN_KEY = "mvd.token";
@@ -168,7 +173,7 @@ function showSignin(problem = "") {
     token: "signin.failed", passkey: "signin.passkey_failed", password: "signin.password_failed",
     code: "signin.code_failed", link: "signin.link_failed", throttled: "signin.too_many",
   }[problem];
-  main.innerHTML = `<section class="mvd-signin ds-card">
+  main.innerHTML = `<section class="mvd-signin ds-card">${figure()}
     <h1>${esc(t("signin.title"))}</h1>
     <p>${esc(t("signin.intro"))}</p>
     ${message ? `<p class="ds-callout ds-callout--danger" role="alert">${esc(t(message))}</p>` : ""}
@@ -223,7 +228,7 @@ function showSecondStep(answer, problem = "", method = "") {
   const methods = answer.second_step || [];
   method ||= methods.includes("totp") ? "totp" : "mail";
   const other = method === "totp" && methods.includes("mail");
-  main.innerHTML = `<section class="mvd-signin ds-card">
+  main.innerHTML = `<section class="mvd-signin ds-card">${figure()}
     <h1>${esc(t("signin.second_title"))}</h1>
     ${problem ? `<p class="ds-callout ds-callout--danger" role="alert">${esc(t(problem))}</p>` : ""}
     <form><label class="ds-field"><span class="ds-label">${esc(t("signin.code"))}</span>
@@ -278,7 +283,7 @@ async function showPasskeys() {
         <span><strong>${esc(p.name)}</strong><br><span class="ds-muted">${esc(p.last_used_at ? t("passkeys.last_used", { date: formatDay(p.last_used_at) }) : t("passkeys.never_used"))}</span></span>
         <button class="ds-btn" type="button" data-id="${esc(p.id)}" aria-label="${esc(t("passkeys.remove_named", { name: p.name }))}"${p.last_method ? ` disabled aria-describedby="passkeys-last"` : ""}>${esc(t("passkeys.remove"))}</button></li>`).join("")}</ul>
       ${last ? `<p id="passkeys-last" class="ds-hint">${esc(t("passkeys.last_method"))}</p>` : ""}`
-    : `<p>${esc(t("passkeys.empty"))}</p>`;
+    : figurePage(`<p>${esc(t("passkeys.empty"))}</p>`);
   main.innerHTML = `<h1>${esc(t("account.page"))}</h1><h2>${esc(t("passkeys.title"))}</h2><p>${esc(t("passkeys.intro"))}</p>
     <p class="ds-muted">${esc(t("passkeys.no_platform"))}</p>
     <p id="passkeys-status" role="status"></p>${list}
@@ -492,72 +497,73 @@ async function renderNav(menu) {
   boot({ domains: model, t, icon: (name) => icons.get(name) || "" });
 }
 
-// How much waits for you, on the Reception entry of the menu: approvals and proposals to
-// decide and open cases. A list you may not read counts as nothing.
-async function countWaiting() {
-  const list = (url, pick) => json(url).then(pick, () => []);
-  const [approvals, proposals, cases] = await Promise.all([
-    list("/api/core/approvals", (a) => a.to_decide),
-    list("/api/core/proposals", (p) => p.to_decide),
-    loadCases(json).then((found) => found || [], () => []),
-  ]);
-  const count = approvals.length + proposals.length + cases.length;
+// How much waits for you, on the Reception entry of the menu (waiting.js says what counts).
+// A count that was still being read when a newer one came is dropped.
+let counted = 0;
+
+function showCount(count) {
+  counted += 1;
   for (const link of document.querySelectorAll('.ds-domains a[data-page="reception"]')) {
     link.querySelector(".mvd-count")?.remove();
     if (count) link.insertAdjacentHTML("beforeend", `<span class="mvd-count"><span aria-hidden="true">${count > 99 ? "99+" : count}</span><span class="ds-visually-hidden">${esc(t("nav.waiting", { count }))}</span></span>`);
   }
 }
 
-async function showReception() {
-  const ctx = { t, json, icons, loadIcon, signin: () => showSignin() };
-  const [rows, cases, waiting, asked, tasks] = await Promise.all([json("/api/ui/reception"), loadCases(json), approvalsBlock({ t, json }), requestsBlock(ctx), tasksBlock(ctx)]);
-  await Promise.all(CASE_ICONS.map(loadIcon));
-  const state = { ok: "success", warning: "warning", down: "danger" };
-  // What needs attention comes first (ADR 0009 decision 6); closing is on the Concierge page.
-  const open = casesSection({ t, i18n, icons }, cases, { id: "reception-cases" });
-  main.innerHTML = `<h1>${esc(t("reception.title"))}</h1><p>${esc(t("reception.intro"))}</p><p id="reception-said" role="status"></p>${asked}${waiting}${tasks}${open}
-    <ul class="mvd-health">${rows.map((r) => `<li class="ds-card">${icons.get(r.icon) || ""}
-      <span>${esc(t(r.label))}</span>
-      <span class="ds-status ds-status--${Object.hasOwn(state, r.status) ? state[r.status] : "info"}">${esc(t(`status.${r.status}`))}</span></li>`).join("")}</ul>`;
-  bindRequests(ctx, main, async (said) => {
-    if (!["dashboard", "reception"].includes(pageFromHash(location.hash))) return;
-    await showReception();
-    main.querySelector("#reception-said").textContent = said;
-  });
+async function countWaiting() {
+  counted += 1;
+  const mine = counted;
+  const me = await json("/api/core/me");
+  const lists = await loadWaiting(json, me);
+  if (mine === counted) showCount(waitingCount(lists));
 }
 
 function showUnknown() {
   main.innerHTML = `<h1>${esc(t("page.unknown"))}</h1><p><a href="#/reception">${esc(t("page.unknown.back"))}</a></p>`;
 }
 
+// The address last drawn: another one starts at its top, the same one drawn again keeps its
+// place.
+let drawn = null;
+
 async function route() {
+  if (location.hash !== drawn) window.scrollTo(0, 0);
+  drawn = location.hash;
+  // Pages that got another address keep their old one working (docs/design/product.md 2.6).
+  // Replace, so Back does not return to the old address; the hashchange draws the page.
+  const moved = { system: "#/machines", security: "#/vault" }[pageFromHash(location.hash)];
+  if (moved) return location.replace(moved);
   const page = pageFromHash(location.hash) === "dashboard" ? "reception" : pageFromHash(location.hash);
   markCurrent(document.querySelector(".ds-domains"), page);
   try {
-    if (page === "reception") await showReception();
+    if (page === "reception") await showReception({ main, t, i18n, json, icons, loadIcon, signin: () => showSignin() }, showCount);
     else if (page === "account" || page === "passkeys") await showPasskeys();
-    else if (page === "approvals") await showApprovals({ main, t, i18n, json });
+    else if (page === "approvals") await showApprovals({ main, t, i18n, json, signin: () => showSignin() });
     else if (page === "push") await showPush({ main, t, json });
     else if (page === "monitoring") await showMonitoring({ main, t, i18n, json, icons, loadIcon });
-    else if (page === "system") await showSystem({ main, t, i18n, json, icons, loadIcon });
-    else if (page === "services") await showServices({ main, t, json, icons, loadIcon, signin: () => showSignin() });
-    else if (page === "roles") await showRoles({ main, t, i18n, json, icons, loadIcon });
+    else if (page === "agents") await showAgents({ main, t, i18n, json, icons, loadIcon, signin: () => showSignin() });
+    else if (page === "people") await showPeople({ main, t, i18n, json, icons, loadIcon, signin: () => showSignin() });
+    else if (page === "roles") await showRoles({ main, t, i18n, json, icons, loadIcon, signin: () => showSignin() });
+    else if (page === "machines") await showMachines({ main, t, i18n, json, icons, loadIcon, signin: () => showSignin() });
+    else if (page === "domains") await showDomains({ main, t, i18n, json, icons, loadIcon, signin: () => showSignin() });
+    else if (page === "services") await showServices({ main, t, i18n, json, icons, loadIcon, signin: () => showSignin() });
     else if (page === "oauth") await showOAuth({ main, t, i18n, json, icons, loadIcon });
     else if (page === "oidc") await showOidc({ main, t, json, passkey: passkeysSupported() ? signInWithPasskey : null });
     else if (page === "docs") await showWiki({ main, t, i18n, json, signin: () => showSignin() });
-    else if (page === "conversations") await showConversations({ main, t, json, icons, loadIcon, signin: () => showSignin() });
-    else if (page === "tasks") await showTasks({ main, t, json, icons, loadIcon, signin: () => showSignin() });
+    else if (page === "search") await showSearch({ main, t, json });
+    else if (page === "conversations") await showConversations({ main, t, i18n, json, icons, loadIcon, signin: () => showSignin() });
+    else if (page === "tasks") await showTasks({ main, t, i18n, json, icons, loadIcon, signin: () => showSignin() });
     else if (page === "concierge") await showConcierge({ main, t, i18n, json, icons, loadIcon, signin: () => showSignin() });
-    else if (page === "log") await showLog({ main, t, json, icons, loadIcon });
+    else if (page === "log") await showLog({ main, t, i18n, json, icons, loadIcon });
     else if (page === "settings") await showSettings({ main, t, json, signin: () => showSignin() });
-    else if (page === "security") await showSecurity({ main, t, i18n, json, icons, loadIcon, passkey: passkeysSupported() ? signInWithPasskey : null });
+    else if (page === "vault") await showSecurity({ main, t, i18n, json, icons, loadIcon, passkey: passkeysSupported() ? signInWithPasskey : null });
     else showUnknown();
   } catch (error) {
     if (error.signin) return showSignin();
-    main.innerHTML = `<p class="ds-callout ds-callout--danger" role="alert">${esc(t("error.load"))}</p>`;
+    main.innerHTML = figurePage(`<p class="ds-callout ds-callout--danger" role="alert">${esc(t("error.load"))}</p>`);
   }
   document.getElementById("route-status").textContent = main.querySelector("h1")?.textContent || "";
-  countWaiting();
+  // The Reception has just read the same lists.
+  if (page !== "reception") countWaiting().catch(() => null);
 }
 
 // The panel shows your latest open thread with the Concierge (ADR 0004 decision 4). What you
@@ -682,13 +688,20 @@ async function redeemLink() {
   }
 }
 
+// The header and the footer are on the sign-in page too, so they get their texts first.
+i18n.apply(document);
 const concierge = bindConcierge();
 const account = bindAccountMenu({
   i18n,
   onLanguage: chooseLanguage,
   onSignOut: signOut,
 });
-const begin = () => start().catch((error) => (error.signin ? showSignin() : null));
+const begin = () => start().catch((error) => {
+  if (error.signin) return showSignin();
+  // Never an empty page: say that it failed, and leave the reason in the console.
+  console.error(error);
+  main.innerHTML = figurePage(`<p class="ds-callout ds-callout--danger" role="alert">${esc(t("error.load"))}</p>`);
+});
 // A link opened in a tab where MVD is already open changes only the fragment, so the
 // hashchange handler redeems it too before drawing the page.
 window.addEventListener("hashchange", async () => {

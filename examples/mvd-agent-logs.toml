@@ -1,0 +1,14 @@
+# What counts as an error in the logs, for mvd-agent-logs (/etc/mvd-agent/logs.toml).
+# Without this file: everything the journal marks as an error, and lines with ERROR, CRITICAL,
+# FATAL or the name of an exception. Patterns are Python regular expressions.
+
+[every]
+ignore = ["Connection reset by peer"]
+
+[service."app-a.service"]
+error = ["payment .* refused"]
+ignore = ["ERROR .* client went away"]
+
+# sshd is skipped by itself, because anyone on the internet can make it log errors.
+[service."noisy.service"]
+skip = true

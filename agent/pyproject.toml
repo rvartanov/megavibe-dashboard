@@ -15,8 +15,15 @@ snmp = [
     "pysnmp==7.1.38; python_full_version >= '3.11.5'",
 ]
 
+# Only for a machine that carries out orders from MVD (mvd_agent.runner).
+runner = [
+    "cryptography==51.0.1",
+]
+
 [project.scripts]
 mvd-agent = "mvd_agent.cli:main"
+mvd-agent-logs = "mvd_agent.logs:main"
+mvd-agent-runner = "mvd_agent.runner.service:main"
 
 [build-system]
 requires = ["hatchling==1.33.0"]

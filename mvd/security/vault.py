@@ -71,7 +71,7 @@ _KEY_TABLE_DDL = (
     "       created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,"
     " revoked_at INTEGER, auth BLOB NOT NULL)"
 )
-_SCHEMA = (
+DDL = (
     "CREATE TABLE settings (id INTEGER PRIMARY KEY CHECK(id=1), proof BLOB NOT NULL)",
     "CREATE TABLE folders (idx BLOB PRIMARY KEY NOT NULL, name BLOB NOT NULL)",
     """CREATE TABLE entries (
@@ -182,17 +182,22 @@ class Vault:
         create: bool = False,
         clock: Callable[[], float] = time.time,
     ) -> None:
-        if type(master_key) is not bytes or len(master_key) != 32:
-            raise VaultError("the master key must be exactly 32 bytes")
+        self._derive(master_key)
         self.directory = ensure_private_dir(Path(directory))
         self.path = self.directory / DB_NAME
         self._clock = clock
+        self._open_file(create)
+
+    def _derive(self, master_key: bytes) -> None:
+        if type(master_key) is not bytes or len(master_key) != 32:
+            raise VaultError("the master key must be exactly 32 bytes")
         self._envelope = AESGCM(
             hmac.digest(master_key, b"secrets-service:v2:envelope-key", "sha256")
         )
         self._index = hmac.digest(master_key, b"secrets-service:v2:index-key", "sha256")
         self._seal = hmac.digest(master_key, b"secrets-service:v2:token-auth-key", "sha256")
-        self._open_file(create)
+        # MVD's own, not in the Secrets Service: item marks for the audit log.
+        self._mark = hmac.digest(master_key, b"mvd:v1:item-mark-key", "sha256")
 
     # -- file and connection ------------------------------------------------
 
@@ -215,7 +220,7 @@ class Vault:
                 ).fetchone()[0]
                 if tables or not create:
                     raise VaultError("not a vault file; refusing to touch it")
-                for ddl in _SCHEMA:
+                for ddl in DDL:
                     conn.execute(ddl)
                 conn.execute(
                     "INSERT INTO settings (id, proof) VALUES (1, ?)",
@@ -289,6 +294,13 @@ class Vault:
             b"entry:" + folder + check_name(name, segments=True).encode("utf-8"),
             "sha256",
         )
+
+    def item_mark(self, folder: str, name: str) -> str:
+        """A short keyed hash that stands for one item in the audit log and the read counts:
+        the same item always has the same mark, and without the vault key it says nothing
+        about the name, also not by trying names."""
+        index = self._entry_index(self._folder_index(folder), name)
+        return hmac.digest(self._mark, index, "sha256")[:8].hex()
 
     @staticmethod
     def _existing(conn: sqlite3.Connection, index: bytes) -> None:

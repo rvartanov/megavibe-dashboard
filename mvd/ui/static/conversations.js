@@ -4,6 +4,7 @@
 // every interpolation goes through esc(), every text through ctx.t.
 // Plain ES module, no build step.
 import { esc } from "/static/ds/js/nav.js";
+import { figurePage } from "/static/brand.js";
 import { formatDateTime } from "/static/ds/js/i18n.js";
 import { firstWaiting, foldRuns, groupConversations } from "/static/conversations_view.js";
 import { REQUEST_ICONS, bindRequests, loadRequest, requestCard, requestFromHash } from "/static/requests.js";
@@ -51,7 +52,7 @@ function conversationRow(ctx, c) {
   const lock = c.private ? ` · ${esc(ctx.t("communication.private"))}` : "";
   const names = c.members.map((m) => m.name).join(", ");
   return `<li class="mvd-route">${state}<span class="mvd-route__body"><a href="#/conversations?c=${esc(c.id)}">${esc(c.title)}</a>
-    <span class="ds-muted">${esc(c.space)}${lock} · ${esc(names)}</span></span></li>`;
+    <span class="ds-muted">${c.space === "general" ? "" : `${esc(c.space)} · `}${esc(names)}${lock}</span></span></li>`;
 }
 
 function taskLine(ctx, m, me) {
@@ -107,8 +108,8 @@ async function showList(ctx) {
   if (!onView("")) return;
   main.innerHTML = `<h1>${esc(t("communication.title"))}</h1><p>${esc(t("communication.intro"))}</p>
     <p id="conv-status" role="status"></p>
-    ${conversations.length ? listGroups(ctx, groupConversations(conversations, items)) : `<p class="ds-muted">${esc(t("communication.empty"))}</p>`}
-    <section aria-labelledby="conv-new"><h2 id="conv-new">${esc(t("communication.new"))}</h2>
+    ${conversations.length ? listGroups(ctx, groupConversations(conversations, items)) : figurePage(`<p class="ds-muted">${esc(t("communication.empty"))}</p>`)}
+    <details class="mvd-mon-more"${conversations.length ? "" : " open"}><summary>${esc(t("communication.new"))}</summary>
     <form class="mvd-route-form mvd-conv-new">
       <label class="ds-field"><span class="ds-label">${esc(t("communication.new.title"))}</span>
       <input class="ds-input" name="title" maxlength="200" required></label>
@@ -117,7 +118,7 @@ async function showList(ctx) {
       <span class="ds-muted" id="conv-members-hint">${esc(t("communication.new.members_hint"))}</span></label>
       <label class="ds-check"><input type="checkbox" name="private"> ${esc(t("communication.new.private"))}</label>
       <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("communication.new.start"))}</button></div>
-    </form></section>`;
+    </form></details>`;
   const status = (text) => { if (onView("")) main.querySelector("#conv-status").textContent = text; };
   main.querySelector(".mvd-conv-new").addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -177,7 +178,7 @@ async function showConversation(ctx, id, again = false) {
       <textarea class="ds-textarea" name="text" rows="3" maxlength="16000" required aria-describedby="conv-reply-hint"></textarea>
       <span class="ds-muted" id="conv-reply-hint">${esc(t("communication.reply_hint"))}</span></label>
       <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("communication.send"))}</button></div>
-    </form>${addForm}`;
+    </form>${addForm ? `<details class="mvd-mon-more"><summary>${esc(t("communication.member.add"))}</summary>${addForm}</details>` : ""}`;
   for (const run of main.querySelectorAll("[data-run]")) run.open = open.has(run.dataset.run);
   // Open on what waits on me, so it is in view without scrolling.
   const unread = items.find((i) => i.kind === "mention" && i.conversation === id)?.count || 0;

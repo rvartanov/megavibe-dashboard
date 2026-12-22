@@ -17,6 +17,7 @@ import json
 import re
 import tomllib
 from dataclasses import asdict, dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
@@ -55,6 +56,11 @@ class Check:
     settings: dict[str, Any] = field(default_factory=dict)
     # The machine whose agent measures this check; None: MVD measures it, or it is pushed.
     via: str | None = None
+    # Not measured and no alarms until then. Set in the database only, never in a file.
+    paused_until: datetime | None = None
+
+    def paused(self, now: datetime) -> bool:
+        return self.paused_until is not None and now < self.paused_until
 
 
 @dataclass(frozen=True)
@@ -78,7 +84,8 @@ def _id(value: object, where: str) -> str:
     return value
 
 
-def _tables(data: dict[str, Any], key: str) -> list[dict[str, Any]]:
+def raw_tables(data: dict[str, Any], key: str) -> list[dict[str, Any]]:
+    """The ``[[system]]`` or ``[[check]]`` entries of a file, not checked yet."""
     items = data.get(key, [])
     if not isinstance(items, list) or not all(isinstance(i, dict) for i in items):
         raise RegistryError(f"[[{key}]] must be a list of tables")
@@ -94,7 +101,7 @@ def parse(data: dict[str, Any], known_types: frozenset[str]) -> Registry:
             + (hint if "notify" in unknown else "")
         )
     systems: dict[str, System] = {}
-    for i, raw in enumerate(_tables(data, "system")):
+    for i, raw in enumerate(raw_tables(data, "system")):
         where = f"system[{i}]"
         sid = _id(raw.get("id"), where)
         if sid in systems:
@@ -126,7 +133,7 @@ def parse(data: dict[str, Any], known_types: frozenset[str]) -> Registry:
             current = systems[current].parent
 
     checks: dict[str, Check] = {}
-    for i, raw in enumerate(_tables(data, "check")):
+    for i, raw in enumerate(raw_tables(data, "check")):
         where = f"check[{i}]"
         cid = _id(raw.get("id"), where)
         if cid in checks:
@@ -158,15 +165,18 @@ def parse(data: dict[str, Any], known_types: frozenset[str]) -> Registry:
     return Registry(systems=systems, checks=checks)
 
 
-def load(path: Path, known_types: frozenset[str]) -> Registry:
+def read_file(path: Path) -> dict[str, Any]:
     try:
         with path.open("rb") as fh:
-            data = tomllib.load(fh)
+            return tomllib.load(fh)
     except OSError as exc:
         raise RegistryError(f"{path.name}: cannot read the file ({type(exc).__name__})") from exc
     except tomllib.TOMLDecodeError as exc:
         raise RegistryError(f"{path.name}: {exc}") from exc
-    return parse(data, known_types)
+
+
+def load(path: Path, known_types: frozenset[str]) -> Registry:
+    return parse(read_file(path), known_types)
 
 
 # -- writing the file format -----------------------------------------------------------------
@@ -199,8 +209,8 @@ def _value(value: object) -> str:
     raise RegistryError(f"a setting of type {type(value).__name__} cannot be written")
 
 
-def _without_keys(url: object) -> str:
-    """A web address without a sign-in and without the values after ``?``."""
+def without_keys(url: object) -> str:
+    """A web address without its sign-in, path and query: each may hold a key."""
     try:
         parts = urlsplit(url if isinstance(url, str) else "")
     except ValueError:
@@ -208,12 +218,34 @@ def _without_keys(url: object) -> str:
     if not parts.netloc:
         return "removed"
     host = parts.netloc.rpartition("@")[2]
-    return urlunsplit((parts.scheme, host, parts.path, "removed" if parts.query else "", ""))
+    rest = "/removed" if parts.path not in ("", "/") or parts.query else parts.path
+    return urlunsplit((parts.scheme, host, rest, "", ""))
+
+
+def to_tables(registry: Registry) -> dict[str, Any]:
+    """The registry as :func:`parse` takes it (a pause is not part of a file)."""
+    systems = [
+        {k: v for k, v in asdict(s).items() if v is not None} for s in registry.systems.values()
+    ]
+    checks = [
+        {
+            **c.settings,
+            "id": c.id,
+            "system": c.system,
+            "type": c.type,
+            "interval_seconds": c.interval_seconds,
+            "severity": c.severity,
+            **({} if c.via is None else {"via": c.via}),
+        }
+        for c in registry.checks.values()
+    ]
+    return {"system": systems, "check": checks}
 
 
 def dump(registry: Registry, *, hide_keys: bool = False) -> str:
     """The registry in the file format; :func:`parse` gives the same registry back.
-    ``hide_keys`` leaves a sign-in and the query out of web addresses, for a copy kept elsewhere."""
+    ``hide_keys`` leaves the sign-in, path and query out of web addresses, for a
+    copy kept elsewhere."""
     lines = ["# Monitoring registry, written by MVD."]
     for system in registry.systems.values():
         lines += ["", "[[system]]", f"id = {_text(system.id)}", f"kind = {_text(system.kind)}"]
@@ -228,7 +260,7 @@ def dump(registry: Registry, *, hide_keys: bool = False) -> str:
         if check.via is not None:
             lines.append(f"via = {_text(check.via)}")
         for name, value in check.settings.items():
-            shown = _without_keys(value) if hide_keys and name in ADDRESSES else value
+            shown = without_keys(value) if hide_keys and name in ADDRESSES else value
             lines.append(f"{_key(name)} = {_value(shown)}")
     return "\n".join(lines) + "\n"
 

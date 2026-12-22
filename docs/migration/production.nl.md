@@ -2,7 +2,8 @@
 
 [English](production.md)
 
-Status: aangenomen. MVD draait nu als testinstallatie op een privémachine, alleen bereikbaar
+Status: aangenomen en uitgevoerd op 19-12-2026. Een latere verhuizing naar de thuisserver
+staat in [een eigen plan](home-server.nl.md). MVD draait nu als testinstallatie op een privémachine, alleen bereikbaar
 over het privénetwerk. Dit plan zet MVD op de productieserver, nog steeds alleen bereikbaar
 over het privénetwerk (keuze van de beheerder, 19-12-2026), zodat de bewaking vanaf de
 productieserver meet en niet vanaf een thuislijn.

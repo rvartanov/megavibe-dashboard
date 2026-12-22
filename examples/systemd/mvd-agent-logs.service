@@ -1,0 +1,43 @@
+# Counts errors per service in the journal, for mvd-agent (made-up paths).
+# Its own user: reading every log is a right the agent itself does not get.
+#   useradd --system --no-create-home --shell /usr/sbin/nologin mvd-agent-logs
+[Unit]
+Description=Errors per service for mvd-agent
+
+[Service]
+Type=oneshot
+ExecStart=/opt/mvd-agent/bin/python -I -m mvd_agent.logs
+User=mvd-agent-logs
+# The agent's group may read the counts; the key and the state are for this user alone.
+Group=mvd-agent
+SupplementaryGroups=systemd-journal
+StateDirectory=mvd-agent-logs
+StateDirectoryMode=0750
+UMask=0027
+TimeoutStartSec=5min
+Nice=10
+IOSchedulingClass=idle
+
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+ProtectProc=invisible
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX
+IPAddressDeny=any
+MemoryDenyWriteExecute=yes
+MemoryMax=512M
+LockPersonality=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+CapabilityBoundingSet=

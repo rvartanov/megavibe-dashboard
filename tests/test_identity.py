@@ -73,6 +73,22 @@ def test_revoked_or_inactive_means_no_access(ids: Identities) -> None:
     assert ids.authenticate(token) is None
 
 
+def test_a_token_taken_back_is_told_apart_from_one_that_ran_out(ids: Identities) -> None:
+    agent = ids.add("agent-a", Kind.AGENT)
+    ran_out = ids.import_token_hash(
+        agent.id, token_hash("mvd_old"), "old", datetime.now(UTC) - timedelta(days=1)
+    )
+    token_id, token = ids.issue_token(agent.id, "t")
+    who = ids.authenticate(token)
+    assert who is not None
+    assert who.token == token_id
+    assert not ids.token_revoked(token_id)
+    assert not ids.token_revoked(ran_out)
+    ids.revoke_token(token_id)
+    assert ids.token_revoked(token_id)
+    assert ids.token_revoked("t_unknown")
+
+
 @pytest.mark.parametrize("name", ["", "Upper", "a b", "x" * 49, "../etc"])
 def test_names_are_plain(ids: Identities, name: str) -> None:
     with pytest.raises(IdentityError):

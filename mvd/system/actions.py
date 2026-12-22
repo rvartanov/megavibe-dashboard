@@ -26,11 +26,17 @@ DOMAIN_MANAGE = "system.domain.manage"
 CERTIFICATE_READ = "system.certificate.read"
 MACHINE_READ = "system.machine.read"
 MACHINE_MANAGE = "system.machine.manage"
+INVENTORY_EXPECT = "system.inventory.expect"
 AGENT_POLL = "system.agent.poll"
 DNS_READ = "system.dns.read"
 DNS_MANAGE = "system.dns.manage"
 DNS_PUBLISH = "system.dns.publish"
 AGENT_REPORT = "system.agent.report"
+MACHINE_ACTIONS = "system.machine.actions"
+MACHINE_SUDO = "system.machine.sudo"
+MACHINE_STOP = "system.machine.stop"
+MACHINE_RESUME = "system.machine.resume"
+SESSION_READ = "system.session.read"
 
 ACTIONS = (
     # Route changes run in several audited steps under more than one action name, so
@@ -49,8 +55,24 @@ ACTIONS = (
     # token, so it is risky; the agent's own actions are granted only scoped to its machine.
     Action(MACHINE_READ, Risk.READ, "action.system.machine.read"),
     Action(MACHINE_MANAGE, Risk.RISKY, "action.system.machine.manage", proposable=False),
+    # Saying that something new on a machine belongs there changes nothing on the machine.
+    Action(INVENTORY_EXPECT, Risk.WRITE, "action.system.inventory.expect"),
     Action(AGENT_POLL, Risk.READ, "action.system.agent.poll", proposable=False),
     Action(AGENT_REPORT, Risk.WRITE, "action.system.agent.report", proposable=False),
+    # Orders for a machine (ADR 0016). Each right is granted by its exact name and works only
+    # for a role, with a grant on that one machine (``orders.py`` checks both).
+    Action(MACHINE_ACTIONS, Risk.RISKY, "action.system.machine.actions", proposable=False),
+    Action(MACHINE_SUDO, Risk.RISKY, "action.system.machine.sudo", proposable=False),
+    # Stopping is for everyone who sees the machines; starting again is a person's decision.
+    Action(MACHINE_STOP, Risk.WRITE, "action.system.machine.stop", proposable=False),
+    Action(
+        MACHINE_RESUME,
+        Risk.RISKY,
+        "action.system.machine.resume",
+        person_decides=True,
+        proposable=False,
+    ),
+    Action(SESSION_READ, Risk.READ, "action.system.session.read"),
     # DNS at the provider (ADR 0006 decision 6). A change that touches a record resolving
     # for the public is recorded under publish (exact grant) and needs manage too.
     Action(DNS_READ, Risk.READ, "action.system.dns.read"),
@@ -61,18 +83,20 @@ ACTIONS = (
 READ_ACTIONS = (ROUTE_READ, DOMAIN_READ, CERTIFICATE_READ, MACHINE_READ, DNS_READ)
 
 ROLES = (
-    RoleTemplate("system-viewer", "role.system_viewer", READ_ACTIONS),
+    RoleTemplate("system-viewer", "role.system_viewer", (*READ_ACTIONS, MACHINE_STOP)),
     RoleTemplate(
         "system-operator",
         "role.system_operator",
         (
             *READ_ACTIONS,
+            MACHINE_STOP,
             ROUTE_PREVIEW,
             ROUTE_APPLY,
             ROUTE_ROLLBACK,
             ROUTE_RECHECK,
             DOMAIN_MANAGE,
             DNS_MANAGE,
+            INVENTORY_EXPECT,
         ),
     ),
 )

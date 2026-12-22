@@ -7,7 +7,7 @@ const GROUPS = ["estate", "ai", "access"];
 
 // The order inside the groups. A page that is not listed comes after the listed ones.
 const ORDER = [
-  "monitoring", "machines", "system", "domains", "services", "security", "vault", "docs",
+  "search", "monitoring", "machines", "domains", "services", "security", "vault", "docs",
   "concierge", "agents", "conversations", "tasks",
   "people", "roles", "log",
 ];
@@ -26,10 +26,6 @@ export function menuModel(menu) {
     }));
   const reception = entries.find((e) => e.id === "reception") || null;
   const rest = entries.filter((e) => e !== reception);
-  const has = (id) => rest.some((e) => e.id === id);
-  // Until Machines has its own page, it is part of the system page.
-  const machines = has("machines") ? "machines" : "system";
-  for (const entry of rest) if (entry.id === "system") entry.short = "nav.system.short";
   return {
     reception,
     groups: GROUPS.map((group) => ({
@@ -37,7 +33,7 @@ export function menuModel(menu) {
       label: `nav.group.${group}`,
       domains: rest.filter((e) => e.group === group).sort((a, b) => place(a.id) - place(b.id)),
     })),
-    pinned: ["monitoring", machines, "concierge"],
+    pinned: ["monitoring", "machines", "concierge"],
     manage: { id: "manage", label: "nav.group.manage", domains: rest.filter((e) => !GROUPS.includes(e.group)) },
     more: { label: "shell.more", title: "nav.more_title", icon: "ellipsis" },
   };

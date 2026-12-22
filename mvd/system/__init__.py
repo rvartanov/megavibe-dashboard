@@ -18,7 +18,15 @@ from mvd.core.heartbeat import Job
 from mvd.core.settings import Kind, Setting, TopicStatus
 from mvd.core.tools import Tool
 from mvd.system import web
-from mvd.system.actions import ACTIONS, DNS_READ, MACHINE_READ, ROLES, ROUTE_READ
+from mvd.system.actions import (
+    ACTIONS,
+    CERTIFICATE_READ,
+    DNS_READ,
+    DOMAIN_READ,
+    MACHINE_READ,
+    ROLES,
+    ROUTE_READ,
+)
 from mvd.system.dns import CREDENTIAL as DNS_CREDENTIAL
 from mvd.system.dns import KEY as DNS_KEY
 from mvd.system.dns import LOGIN as DNS_LOGIN
@@ -26,6 +34,7 @@ from mvd.system.dns import ZONES as DNS_ZONES
 from mvd.system.dns import SharedDns
 from mvd.system.dns import check_key as check_dns_key
 from mvd.system.errors import RouteError, RuntimeFailure, StateError, SystemProblem
+from mvd.system.orders import SharedOrders
 from mvd.system.runtime import CaddyRuntime
 from mvd.system.service import (
     ENV_CADDY,
@@ -168,12 +177,14 @@ def domain(settings: Settings | None = None) -> Domain:
     shared = SharedService(settings)
     # One DNS reader per core, shared by the page and the Concierge's tools.
     dns = SharedDns()
+    # One set of orders per core: what commands wrote is kept in memory only.
+    orders = SharedOrders()
 
     def router(core: Core) -> APIRouter:
-        return web.router(core, settings, shared, dns)
+        return web.router(core, settings, shared, dns, orders)
 
     def tools(core: Core) -> list[Tool]:
-        return web.tools(core, dns)
+        return web.tools(core, dns, orders)
 
     def health(core: Core) -> Health:
         try:
@@ -214,14 +225,22 @@ def domain(settings: Settings | None = None) -> Domain:
         actions=ACTIONS,
         roles=ROLES,
         schemas=(SCHEMA,),
-        # Machines and DNS have their own read actions: either also opens the page.
         nav=(
             NavItem(
-                "/system",
-                "domain.system",
+                "/machines",
+                "domain.machines",
                 "server",
-                ROUTE_READ,
-                also=(MACHINE_READ, DNS_READ),
+                MACHINE_READ,
+                # This server's own routes are on the same page.
+                also=(ROUTE_READ,),
+                group="estate",
+            ),
+            NavItem(
+                "/domains",
+                "domain.domains",
+                "flag",
+                DOMAIN_READ,
+                also=(DNS_READ, CERTIFICATE_READ),
                 group="estate",
             ),
         ),

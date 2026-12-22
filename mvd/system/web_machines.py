@@ -21,14 +21,16 @@ from mvd.core.context import Core
 from mvd.core.identity import Principal
 from mvd.core.machine_checks import Recorded
 from mvd.core.permissions import Mode, strictest
-from mvd.core.web import CallerDep, perform, person_strong
-from mvd.system import actions, model
+from mvd.core.web import CallerDep, perform, person_strong, require
+from mvd.system import actions, inventory, model
 from mvd.system.errors import StateError, SystemProblem
 from mvd.system.machine_routes import MachineRoutes
 from mvd.system.machines import Machines, counts, machine_name, principal_name, scope
 
 MAX_REPORT_BYTES = 256 * 1024
 MAX_ITEMS = 500
+MAX_LATE_SECONDS = 7 * 24 * 3600
+MAX_TIME = 253_402_300_799  # the last second of the year 9999
 Text = Field(max_length=253)
 
 
@@ -77,12 +79,63 @@ class Serve(Strict):
     funnel: StrictBool = False
 
 
+class Running(Strict):
+    name: str = Text
+    state: str = Field(max_length=40)
+
+
+class Container(Running):
+    image: str = Field(max_length=200)
+
+
+class App(Strict):
+    name: str = Field(max_length=63)
+    version: str | None = Field(default=None, max_length=64)
+
+
+class Inventory(Strict):
+    """Names, states and versions; None for a part the agent could not read."""
+
+    services: list[Running] | None = Field(default=None, max_length=MAX_ITEMS)
+    timers: list[Running] | None = Field(default=None, max_length=MAX_ITEMS)
+    containers: list[Container] | None = Field(default=None, max_length=MAX_ITEMS)
+    apps: list[App] = Field(default_factory=list, max_length=MAX_ITEMS)
+
+
+class ErrorKind(Strict):
+    """A kind of error: a fingerprint, never the text."""
+
+    id: str = Field(pattern=r"^([0-9a-f]{12}|other)$")
+    first: StrictInt = Field(ge=0, le=MAX_TIME)
+    last: StrictInt = Field(ge=0, le=MAX_TIME)
+    count: StrictInt = Field(ge=0)
+
+
+class Errors(Strict):
+    service: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9:_.@\\-]{0,130}$")
+    day: StrictInt = Field(ge=0)
+    week: StrictInt = Field(ge=0)
+    jump_at: StrictInt | None = Field(default=None, ge=0, le=MAX_TIME)
+    kinds: list[ErrorKind] = Field(default_factory=list, max_length=50)
+
+
+class Seen(Strict):
+    kind: str = Field(pattern=r"^(service|timer|container|port|error)$")
+    name: str = Field(min_length=1, max_length=253)
+
+
+class Expected(Strict):
+    items: list[Seen] = Field(min_length=1, max_length=MAX_ITEMS)
+
+
 class Report(Strict):
     version: str = Field(max_length=40)
     caddy: Caddy | None = None
     listeners: list[Listener] = Field(default_factory=list, max_length=MAX_ITEMS)
     certificates: list[Certificate] = Field(default_factory=list, max_length=MAX_ITEMS)
     tailscale: list[Serve] = Field(default_factory=list, max_length=MAX_ITEMS)
+    inventory: Inventory | None = None  # an older agent does not send it
+    errors: list[Errors] | None = Field(default=None, max_length=MAX_ITEMS)
 
 
 class RouteFields(Strict):
@@ -128,6 +181,14 @@ class CheckResults(Strict):
     results: list[CheckResult] = Field(min_length=1, max_length=100)
 
 
+class LateResult(CheckResult):
+    age_seconds: StrictInt = Field(ge=0, le=MAX_LATE_SECONDS)
+
+
+class LateResults(Strict):
+    results: list[LateResult] = Field(min_length=1, max_length=100)
+
+
 def _change(body: MachineChange) -> model.Change:
     route = None if body.route is None else body.route.model_dump()
     return model.Change(body.action, route, body.route_id)
@@ -137,6 +198,7 @@ def routes(api: APIRouter, core: Core, errors: Any) -> None:
     """Add the machine routes to the system router; ``errors`` turns problems into HTTP."""
     machines = Machines(core)
     wanted = MachineRoutes(core)
+    seen_before = inventory.Inventory(core)
 
     def own_machine(who: Principal) -> str:
         name = machines.by_principal(who.id)
@@ -155,7 +217,31 @@ def routes(api: APIRouter, core: Core, errors: Any) -> None:
     @api.get("/machines/{name}")
     def read_machine(name: str, who: CallerDep) -> dict[str, Any]:
         with errors():
-            return perform(core, who, actions.MACHINE_READ, lambda: machines.get(name))
+            return perform(
+                core,
+                who,
+                actions.MACHINE_READ,
+                lambda: {**machines.get(name), "new": seen_before.new(name)},
+            )
+
+    @api.post("/machines/{name}/expected")
+    def expect(name: str, body: Expected, request: Request, who: CallerDep) -> dict[str, Any]:
+        with errors():
+            valid = machine_name(name)
+            person_strong(request, who, actions.INVENTORY_EXPECT, f"expected {valid}")
+            items = [(item.kind, item.name) for item in body.items]
+            done: dict[str, Any] = perform(
+                core,
+                who,
+                actions.INVENTORY_EXPECT,
+                lambda: seen_before.expect(machines.get(valid)["name"], items),
+                scope=scope(valid),
+                detail=f"machine={valid} items={len(items)}",
+                outcome_detail=lambda d: f"machine={valid} marked={d['marked']}",
+            )
+        for topic in done.pop("settled"):
+            core.events.publish(f"system.{topic}.settled", who.actor, {"machine": valid})
+        return done
 
     @api.post("/machines", status_code=status.HTTP_201_CREATED)
     def create_machine(body: NewMachine, who: CallerDep, request: Request) -> dict[str, str]:
@@ -303,9 +389,10 @@ def routes(api: APIRouter, core: Core, errors: Any) -> None:
             )
 
     @api.post("/machines/{name}/routes/resume")
-    def resume_machine(name: str, who: CallerDep) -> dict[str, Any]:
+    def resume_machine(name: str, request: Request, who: CallerDep) -> dict[str, Any]:
         with errors():
             valid = machine_name(name)
+            person_strong(request, who, actions.ROUTE_APPLY, f"resume {valid}")
             done: dict[str, Any] = perform(
                 core,
                 who,
@@ -356,6 +443,37 @@ def routes(api: APIRouter, core: Core, errors: Any) -> None:
         # In a worker thread: event handlers may take a moment.
         return await run_in_threadpool(store_checks, who, name, body)
 
+    @api.post("/agent/checks/late")
+    async def late_checks(request: Request, who: CallerDep) -> dict[str, int]:
+        """What the agent measured while MVD could not be reached: history, no incidents."""
+        name = own_machine(who)
+        try:
+            body = LateResults.model_validate_json(await _limited(request))
+        except ValueError:
+            raise _invalid() from None
+
+        def run() -> int:
+            port = core.machine_checks
+            if port is None:
+                return 0
+            with core.store.unit():
+                return port.record_late(name, [r.model_dump() for r in body.results])
+
+        def store_late() -> int:
+            with errors():
+                stored: int = perform(
+                    core,
+                    who,
+                    actions.AGENT_REPORT,
+                    run,
+                    scope=scope(name),
+                    detail=f"late_checks={len(body.results)}",
+                    outcome_detail=lambda stored: f"stored={stored}",
+                )
+                return stored
+
+        return {"stored": await run_in_threadpool(store_late)}
+
     @api.post("/agent/report")
     async def report(request: Request, who: CallerDep) -> dict[str, Any]:
         name = own_machine(who)
@@ -366,29 +484,44 @@ def routes(api: APIRouter, core: Core, errors: Any) -> None:
             raise _invalid() from None
         data = body.model_dump()
         seen = counts(data)
-        if machines.unchanged(name, data):
-            # The same as last time: a sign of life, not a change, so it is not audited.
-            def alive() -> dict[str, Any]:
-                machines.seen(name, data["version"])
-                return {"stored": True, "changed": False}
+        found: dict[str, dict[str, Any]] = {}
 
-            with errors():
-                return perform(core, who, actions.AGENT_POLL, alive, scope=scope(name))
-
-        def run() -> dict[str, Any]:
+        def store() -> dict[str, Any]:
             changed = machines.report(name, data)
+            found.update(seen_before.update(name, data))
             return {"stored": True, "changed": changed}
 
         with errors():
-            return perform(
-                core,
-                who,
-                actions.AGENT_REPORT,
-                run,
-                scope=scope(name),
-                detail=" ".join(f"{k}={v}" for k, v in seen.items()),
-                outcome_detail=lambda done: f"changed={done['changed']}",
-            )
+            if machines.unchanged(name, data):
+                # Nothing but counts and states differ: a sign of life, so it is not audited.
+                # It needs the right to report all the same.
+                require(core, who, actions.AGENT_REPORT, scope(name))
+                done: dict[str, Any] = perform(
+                    core,
+                    who,
+                    actions.AGENT_POLL,
+                    lambda: {**store(), "changed": False},
+                    scope=scope(name),
+                )
+            else:
+                done = perform(
+                    core,
+                    who,
+                    actions.AGENT_REPORT,
+                    store,
+                    scope=scope(name),
+                    detail=" ".join(f"{k}={v}" for k, v in seen.items()),
+                    outcome_detail=lambda done: f"changed={done['changed']}",
+                )
+        # For whoever watches the estate (the Concierge's cases, ADR 0009).
+        for topic, part in found.items():
+            if part["untold"]:
+                news = {"machine": name, **part["untold"][0], "count": part["new"]}
+                core.events.publish(f"system.{topic}.new", who.actor, news)
+                seen_before.told(name, part["untold"])
+            elif part["cleared"]:
+                core.events.publish(f"system.{topic}.settled", who.actor, {"machine": name})
+        return done
 
 
 def _stored(done: Recorded) -> str:

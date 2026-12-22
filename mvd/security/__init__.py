@@ -19,14 +19,20 @@ from mvd.core.tools import Tool
 from mvd.security import github, web
 from mvd.security.actions import ACTIONS, OVERVIEW_READ, ROLES
 from mvd.security.importer import SCHEMA
+from mvd.security.reads import (
+    DEFAULT_ITEMS_PER_DAY,
+    DEFAULT_PER_MINUTE,
+    ITEMS_PER_DAY,
+    PER_MINUTE,
+)
 from mvd.security.secrets import VaultSecrets, secret_names, vault_status, warn_foreign_items
 from mvd.security.service import CREDENTIAL, ENV_DIR, ENV_KEY_FILE, NotConfigured, Service, Settings
 from mvd.security.vault import VaultError
 
 __all__ = ["DOMAIN", "Settings", "domain"]
 
-# The vault: deploy-time, status only (design section 3.3): never a value, never a path to the key.
 SETTINGS = (
+    # Deploy-time, status only (design section 3.3): never a value or a path to the key.
     Setting(
         "security.vault.directory",
         Kind.PATH,
@@ -46,6 +52,28 @@ SETTINGS = (
     ),
     # GitHub as a connection (ADR 0002): the App ID, and its key write only in the vault.
     *github.SETTINGS,
+    # How fast a credential may read values, and from when many different ones are unusual
+    # (:mod:`mvd.security.reads`).
+    Setting(
+        PER_MINUTE,
+        Kind.NUMBER,
+        "settings.vault.reads_per_minute",
+        "vault",
+        default=DEFAULT_PER_MINUTE,
+        minimum=1,
+        maximum=1000,
+        hint="settings.vault.reads_per_minute.hint",
+    ),
+    Setting(
+        ITEMS_PER_DAY,
+        Kind.NUMBER,
+        "settings.vault.items_per_day",
+        "vault",
+        default=DEFAULT_ITEMS_PER_DAY,
+        minimum=1,
+        maximum=1000,
+        hint="settings.vault.items_per_day.hint",
+    ),
 )
 
 
@@ -85,7 +113,7 @@ def domain(settings: Settings | None = None) -> Domain:
         icon="shield",
         actions=ACTIONS,
         roles=ROLES,
-        nav=(NavItem("/security", "domain.security", "shield", OVERVIEW_READ, group="estate"),),
+        nav=(NavItem("/vault", "domain.security", "shield", OVERVIEW_READ, group="estate"),),
         router=router,
         tools=tools,
         health=health,

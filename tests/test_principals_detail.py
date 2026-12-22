@@ -415,3 +415,237 @@ def test_a_maintainer_whose_link_right_waits_for_approval_does_not_get_one(
     person = core.identities.add("person-a", Kind.PERSON)
     _strong(core, client, helper)
     assert _link(client, person).status_code == 202
+
+
+# -- what the Agents page needs (plan step 8) -----------------------------------------------
+
+
+def _session(core: Core, client: TestClient, who: Principal) -> None:
+    _strong(core, client, who)
+
+
+def test_the_list_says_how_an_agent_connects(core: Core, client: TestClient) -> None:
+    admin = _admin(core)
+    _grant(core, admin)
+    role = core.roles.role_by_name("watcher")
+    assert role is not None
+    core.roles.connect(role.id, "agent-b", by=admin, days=30, via="url")
+    rows = client.get("/api/core/principals", headers=_bearer(core, admin)).json()
+    assert {r["name"]: r.get("connects") for r in rows} == {
+        "admin": None,
+        "agent-a": ["oauth"],
+        "agent-b": ["url"],
+    }
+
+
+def test_the_concierge_preset_reads_freely_and_proposes_changes(
+    core: Core, client: TestClient
+) -> None:
+    admin = _admin(core)
+    _session(core, client, admin)
+    made = client.post(
+        "/api/core/estate/roles", json={"name": "concierge", "preset": "concierge"}, headers=ORIGIN
+    )
+    assert made.status_code == 201, made.text
+    modes = {g["role"]: g["mode"] for g in made.json()["grants"]}
+    assert modes == {
+        "concierge-keeper": "free",
+        "monitoring-watcher": "free",
+        "system-viewer": "free",
+        "monitoring-operator": "approve",
+        "system-operator": "approve",
+    }
+
+
+def test_a_token_makes_no_role_with_rights(core: Core, client: TestClient) -> None:
+    """The rights of a preset ask the same strong sign-in as rights given one by one."""
+    refused = client.post(
+        "/api/core/estate/roles",
+        json={"name": "reader", "preset": "viewer"},
+        headers=_bearer(core, _admin(core)),
+    )
+    assert (refused.status_code, refused.json()["detail"]["code"]) == (403, "strong_sign_in")
+    assert core.roles.role_by_name("reader") is None
+
+
+def test_a_preset_gives_nothing_the_maker_may_not_give(core: Core, client: TestClient) -> None:
+    helper = _admin(core, "helper", ("core.role.manage",))
+    _session(core, client, helper)
+    body = {"name": "reader", "preset": "viewer"}
+    assert client.post("/api/core/estate/roles", json=body, headers=ORIGIN).status_code == 403
+    admin = _admin(core)
+    core.permissions.grant(helper, by=admin, pattern="core.grant.manage", mode=Mode.APPROVE)
+    refused = client.post("/api/core/estate/roles", json=body, headers=ORIGIN)
+    assert refused.json()["detail"]["code"] == "preset_needs_approval"
+    # Neither attempt leaves a role behind.
+    assert core.roles.role_by_name("reader") is None
+
+
+def test_a_preset_wider_than_the_maker_leaves_no_role(core: Core, client: TestClient) -> None:
+    small = core.identities.add("person-a", Kind.PERSON)
+    for action in ("core.role.manage", "core.grant.manage"):
+        core.permissions.grant(small, by=small, bootstrap=True, pattern=action)
+    _session(core, client, small)
+    body = {"name": "reader", "preset": "viewer"}
+    assert client.post("/api/core/estate/roles", json=body, headers=ORIGIN).status_code == 400
+    assert core.roles.role_by_name("reader") is None
+
+
+@pytest.mark.parametrize("via", ["bearer", "url"])
+def test_a_connection_s_key_is_renewed(core: Core, client: TestClient, via: str) -> None:
+    admin = _admin(core)
+    role = core.roles.create_role("watcher", by=admin)
+    _, assignment, old = core.roles.connect(role.id, "agent-a", by=admin, days=30, via=via)
+    assert old is not None
+    _session(core, client, admin)
+    url = f"/api/core/estate/assignments/{assignment.id}/token"
+    answer = client.post(url, json={"days": 60, "grace_hours": 0}, headers=ORIGIN)
+    assert answer.status_code == 201, answer.text
+    made = answer.json()
+    assert made["via"] == via
+    new = made["path"].rsplit("/", 1)[1] if via == "url" else made["token"]
+    assert core.identities.authenticate(new, via=via) is not None
+    assert core.identities.authenticate(old, via=via) is None
+
+
+def test_renewing_asks_what_connecting_asks(core: Core, client: TestClient) -> None:
+    admin = _admin(core)
+    role = core.roles.create_role("issuer", by=admin)
+    core.permissions.grant_holder(role.holder, by=admin, pattern="core.token.issue")
+    _, assignment, _ = core.roles.connect(role.id, "agent-a", by=admin, days=30)
+    url = f"/api/core/estate/assignments/{assignment.id}/token"
+    # Never with a bearer token.
+    assert client.post(url, json={}, headers=_bearer(core, admin)).status_code == 403
+    # Never by someone who does not hold what the role holds.
+    helper = _admin(core, "helper", ("core.role.manage",))
+    _session(core, client, helper)
+    assert client.post(url, json={}, headers=ORIGIN).status_code == 400
+    _session(core, client, admin)
+    missing = "/api/core/estate/assignments/a_none/token"
+    assert client.post(missing, json={}, headers=ORIGIN).status_code == 404
+    core.roles.end_assignment(assignment.id, by=admin)
+    assert client.post(url, json={}, headers=ORIGIN).status_code == 400
+
+
+def test_a_key_of_an_ended_role_is_no_way_in(core: Core, client: TestClient) -> None:
+    admin = _admin(core)
+    role = core.roles.create_role("watcher", by=admin)
+    core.permissions.grant_holder(role.holder, by=admin, pattern="core.role.read")
+    agent, assignment, _ = core.roles.connect(role.id, "agent-a", by=admin, days=30)
+    assert core.identities.token_kinds()[agent.id] == {"bearer"}
+    core.roles.end_assignment(assignment.id, by=admin)
+    assert agent.id not in core.identities.token_kinds()
+
+
+@pytest.mark.parametrize("paused", [False, True])
+def test_renewing_a_key_takes_every_role_the_agent_has(
+    core: Core, client: TestClient, paused: bool
+) -> None:
+    admin = _admin(core)
+    small = core.roles.create_role("small", by=admin)
+    core.permissions.grant_holder(small.holder, by=admin, pattern="core.role.read")
+    big = core.roles.create_role("big", by=admin)
+    core.permissions.grant_holder(big.holder, by=admin, pattern="core.principal.manage")
+    agent, assignment, old = core.roles.connect(small.id, "agent-a", by=admin, days=30)
+    core.roles.assign(big.id, by=admin, principal=agent)
+    helper = core.identities.add("helper", Kind.PERSON)
+    for action in ("core.role.manage", "core.role.read"):
+        core.permissions.grant(helper, by=admin, pattern=action)
+    core.roles.set_role_active(big.id, not paused, by=admin)
+    url = f"/api/core/estate/assignments/{assignment.id}/token"
+    _session(core, client, helper)
+    assert client.post(url, json={"grace_hours": 0}, headers=ORIGIN).status_code == 400
+    assert old is not None
+    assert core.identities.authenticate(old) is not None
+    _session(core, client, admin)
+    assert client.post(url, json={"grace_hours": 0}, headers=ORIGIN).status_code == 201
+    assert core.identities.authenticate(old) is None
+
+
+def test_an_oauth_connection_whose_role_ended_is_no_way_in(core: Core, client: TestClient) -> None:
+    admin = _admin(core)
+    entity = _grant(core, admin)[0]
+    core.roles.end_assignment(core.roles.live_roles(entity)[0][0].id, by=admin)
+    rows = client.get("/api/core/principals", headers=_bearer(core, admin)).json()
+    assert next(r["connects"] for r in rows if r["id"] == entity.id) == []
+
+
+def test_renewing_a_key_asks_a_strong_sign_in(core: Core, client: TestClient) -> None:
+    admin = _admin(core)
+    role = core.roles.create_role("watcher", by=admin)
+    core.permissions.grant_holder(role.holder, by=admin, pattern="core.role.read")
+    _, assignment, _ = core.roles.connect(role.id, "agent-a", by=admin, days=30)
+    sid, _, _ = core.sessions.start(core.identities.issue_token(admin.id, "browser")[0])
+    client.cookies.clear()
+    client.cookies.set(COOKIE, sid)
+    url = f"/api/core/estate/assignments/{assignment.id}/token"
+    answer = client.post(url, json={}, headers=ORIGIN)
+    assert answer.status_code == 403
+    assert answer.json()["detail"]["code"] == "strong_sign_in"
+
+
+def test_only_the_person_who_connected_an_agent_renews_its_key(
+    core: Core, client: TestClient
+) -> None:
+    admin = _admin(core)
+    role = core.roles.create_role("watcher", by=admin)
+    core.permissions.grant_holder(role.holder, by=admin, pattern="core.role.read")
+    _, assignment, _ = core.roles.connect(role.id, "agent-a", by=admin, days=30)
+    other = _admin(core, "helper")
+    url = f"/api/core/estate/assignments/{assignment.id}/token"
+    _session(core, client, other)
+    answer = client.post(url, json={}, headers=ORIGIN)
+    assert answer.status_code == 400
+    assert "connected this agent" in answer.text
+    _session(core, client, admin)
+    assert client.post(url, json={}, headers=ORIGIN).status_code == 201
+
+
+def test_the_list_says_how_each_person_can_sign_in(core: Core, client: TestClient) -> None:
+    admin = _admin(core)
+    _passkey(core, admin)
+    core.identities.add("person-a", Kind.PERSON)
+    rows = client.get("/api/core/principals", headers=_bearer(core, admin)).json()
+    found = {r["name"]: r["methods"] for r in rows}
+    none = {"password": False, "totp": False, "email_confirmed": False}
+    assert found == {"admin": {"passkeys": 1, **none}, "person-a": {"passkeys": 0, **none}}
+    assert {r["name"]: (r["has_sign_in"], r["added_by_you"]) for r in rows} == {
+        "admin": (True, False),
+        "person-a": (False, False),
+    }
+
+
+def test_a_revoked_passkey_still_counts_as_a_way_in(core: Core, client: TestClient) -> None:
+    admin = _admin(core)
+    person = core.identities.add("person-a", Kind.PERSON, created_by=admin.id)
+    core.identities.revoke_token(_passkey(core, person))
+    row = _detail(client, person, _bearer(core, admin))
+    assert row["methods"]["passkeys"] == 0
+    assert row["has_sign_in"] is True
+    rows = client.get("/api/core/principals", headers=_bearer(core, admin)).json()
+    assert next(r["added_by_you"] for r in rows if r["id"] == person.id) is True
+
+
+def test_the_pages_are_in_the_menu_and_served(core: Core, client: TestClient) -> None:
+    headers = _bearer(core, _admin(core))
+    menu = client.get("/api/core/nav", headers=headers).json()
+    paths = [item["path"] for domain in menu for item in domain["items"]]
+    assert paths.index("/agents") < paths.index("/people") < paths.index("/roles")
+    for name in ("access", "agents", "people", "roles"):
+        assert client.get(f"/static/{name}.js").status_code == 200
+
+
+def test_a_token_only_to_look_changes_nothing(core: Core, client: TestClient) -> None:
+    admin = _admin(core)
+    _session(core, client, admin)
+    made = client.post(
+        f"/api/core/principals/{admin.id}/tokens",
+        json={"label": "backup", "days": 30, "patterns": ["*.read"]},
+        headers=ORIGIN,
+    )
+    assert made.status_code == 201
+    client.cookies.clear()
+    headers = {"Authorization": f"Bearer {made.json()['token']}"}
+    assert client.get("/api/core/principals", headers=headers).status_code == 200
+    body = {"name": "person-a", "kind": "person"}
+    assert client.post("/api/core/principals", json=body, headers=headers).status_code == 403

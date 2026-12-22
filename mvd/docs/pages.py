@@ -150,6 +150,15 @@ def title_of(path: str, body: str) -> str:
     return (match.group(1) if match else path.rsplit("/", 1)[-1])[:MAX_TITLE]
 
 
+def diff_text(old: str, new: str, old_name: str, new_name: str) -> str:
+    """The changed lines between two texts, as a unified diff."""
+    return "\n".join(
+        difflib.unified_diff(
+            old.splitlines(), new.splitlines(), fromfile=old_name, tofile=new_name, lineterm=""
+        )
+    )
+
+
 def check_text(body: object, reason: object = "", source: object = "") -> tuple[str, str, str]:
     """A page text and its notes, cleaned; refuses an empty text and private data."""
     body = clean(body, MAX_BODY, "body")
@@ -280,15 +289,7 @@ class Pages:
     def diff(self, path: str, old: int, new: int) -> str:
         """The changed lines between two versions, as a unified diff."""
         a, b = self.version(path, old), self.version(path, new)
-        return "\n".join(
-            difflib.unified_diff(
-                a.body.splitlines(),
-                b.body.splitlines(),
-                fromfile=f"{path} v{old}",
-                tofile=f"{path} v{new}",
-                lineterm="",
-            )
-        )
+        return diff_text(a.body, b.body, f"{path} v{old}", f"{path} v{new}")
 
     def search(self, text: str, limit: int = 20) -> list[dict[str, object]]:
         """Pages whose current title, path or text holds every word; title hits first."""
@@ -332,9 +333,11 @@ class Pages:
         reason: str = "",
         source: str = "",
         restored_from: int | None = None,
+        actor: str | None = None,
     ) -> Version:
         """Save a new version. ``base_version`` is the version the text builds on (None or 0
-        for a new page); a page that moved on is a :class:`Conflict`."""
+        for a new page); a page that moved on is a :class:`Conflict`. ``actor`` is who saved it
+        when that is not the author (an accepted proposal)."""
         check_path(path)
         body, reason, source = check_text(body, reason, source)
         now = utc_now()
@@ -374,7 +377,7 @@ class Pages:
                     reason,
                     source,
                     who.id,
-                    who.actor[:900],
+                    (actor or who.actor)[:900],
                     restored_from,
                     now,
                 ),

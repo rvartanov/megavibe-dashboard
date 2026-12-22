@@ -21,12 +21,15 @@ from mvd.monitoring import web
 from mvd.monitoring.actions import ACTIONS, ROLES, STATUS_READ
 from mvd.monitoring.agents import AgentChecks
 from mvd.monitoring.catalog import AlreadyInDatabase, OtherList
+from mvd.monitoring.editor import EditError
 from mvd.monitoring.model import ObservationError
+from mvd.monitoring.monitors.repository import Connection, NoConnection
 from mvd.monitoring.registry import Registry, RegistryError
 from mvd.monitoring.service import (
     ENV_RECIPIENT,
     RECIPIENTS,
     RUNNER_STOPPED,
+    USAGE_KEYS,
     BadTimezone,
     Busy,
     NotConfigured,
@@ -52,6 +55,7 @@ USER_ERRORS = (
     ObservationError,
     AlreadyInDatabase,
     OtherList,
+    EditError,
 )
 
 # The registry file is deploy-time and only counts until it is imported into the database
@@ -76,6 +80,17 @@ SETTINGS = (
         hint="settings.monitoring.registry.hint",
         editable=False,
     ),
+    *(
+        Setting(
+            key,
+            Kind.SECRET,
+            f"settings.ai.{provider}_key",
+            "ai",
+            env=(f"MVD_AI_{provider.upper()}_KEY_FILE",),
+            hint=f"settings.ai.{provider}_key.hint",
+        )
+        for provider, key in USAGE_KEYS.items()
+    ),
 )
 
 JOB_RUN = "monitoring.run"
@@ -83,6 +98,8 @@ JOB_RUN = "monitoring.run"
 __all__ = [
     "DOMAIN",
     "USER_ERRORS",
+    "Connection",
+    "NoConnection",
     "Registry",
     "RegistryError",
     "Service",

@@ -8,10 +8,11 @@ without AI. It replaces Argos (see [How Argos maps to MVD](#how-argos-maps-to-mv
 ## What it does
 
 - **Monitor types, not custom jobs.** A *pull* type is measured by MVD itself: `http`, `tls`,
-  `site` (is a public website set up safely), `domain` (registration, over RDAP), `dns` and
-  `tcp` (a port answers). A *push* type (`push`) is reported by a service or a script. An
-  *agent* type (`disk`, `memory`, `units`, `reboot`) is measured by `mvd-agent` on the machine
-  itself. A new kind of watching is a new monitor type in code, with tests; the registry
+  `site` (is a public website set up safely), `domain` (registration, over RDAP), `dns`,
+  `tcp` (a port answers), `github` (a repository) and `usage` (an AI service). A *push* type
+  (`push`, `usage_push`) is reported by a service or a script. An *agent* type (`disk`,
+  `memory`, `units`, `reboot` and more) is measured by `mvd-agent` on the machine itself, or
+  (`snmp`) near it. A new kind of watching is a new monitor type in code, with tests; the registry
   never holds a free-form command.
 - **The observation contract (LED, schema version 2).** Statuses are `healthy`, `degraded`,
   `failed` and `unknown`. Every observation has a freshness window; a stale observation counts
@@ -56,6 +57,39 @@ What is watched lives in the database, or, until it is moved there, in a file.
 (`GET /registry/export`) and, once the database decides, `mvd system export` (as
 `monitoring.toml`) give the same with sign-ins and the part after `?` left out of each `url` and `rdap_base`; a key in a path stays, so keep the export private.
 
+### Changing what is watched
+
+Once the database decides (without a file that is from the first system you add), systems and
+checks change one at a time, over the API or the MCP tools. Every change is judged as part of the
+whole list, with the rules of the file format and of the type.
+
+- An id, and the type and system of a check, never change: the history hangs on them. MVD makes
+  the id of something new.
+- **Try first.** `POST /checks/test` measures a check once and stores nothing. It waits at most 30
+  seconds, and at most three run at a time (429 above that).
+- **Pause.** Until a moment at most a year ahead a check is not measured, not counted in the
+  status, and opens, closes and mails nothing. Reports for a push check, and what a machine's
+  agent measures, are kept to look back at but do not count in the uptime. It goes on by
+  itself. An open incident stays open.
+- **Remove.** A check with an open incident cannot be removed, nor a system with checks or other
+  systems on it. The measurements and incidents of a removed check stay as long as others do.
+- After a change of its settings a check is due at once; until then it shows no reading.
+- **Before the import** nothing can be added: as long as the scheduled run has used a file, also one
+  that this server does not know of, a change is refused (`import_first`, or `file_elsewhere` when
+  this process has no file). Then give this server the same file and import it. Is the file gone for
+  good, then point the registry setting at an empty file, let the scheduled run pass once, and import
+  that. A timer that never ran yet cannot be noticed: import before adding the first thing.
+- A check that is changed, paused or removed while it is being measured: that measurement is dropped.
+- **Only on the server.** Some settings are the server operator's (now `rdap_base`), and so is
+  a type without fields for the editor. They are shown, kept when the rest changes, and set with
+  `mvd monitoring merge FILE --data DIR` (a dry run unless `--apply`): the systems and checks
+  of a small file in the same format are added, or replace those with the same id (how often and
+  how urgent stay unless the file says so). It never removes anything. It also says when a new
+  check measures the same as one that is there under another id.
+
+A new monitor type lists its settings as `FIELDS` (`mvd/monitoring/monitors/common.py`); the
+editor and the server's checks follow from that.
+
 **Going back.** An older MVD refuses the newer database. Take a snapshot before the upgrade and
 run `mvd monitoring export` before going back; the older version uses that file again.
 
@@ -76,7 +110,8 @@ parent = "home-net"      # optional; the tree must not loop
 [[check]]
 id = "web-app.http"
 system = "web-app"
-type = "http"            # http, tls, site, domain, dns, tcp, push, disk, memory, units or reboot
+type = "http"            # http, tls, site, domain, dns, tcp, github, usage, push, usage_push,
+                         # disk, memory, units, reboot, snmp or one of the health types
 interval_seconds = 60    # at least 30; default 300
 severity = 1             # 1 is the most urgent; default 2
 url = "https://app.example.test/health"
@@ -92,15 +127,19 @@ Settings per type (`site` refuses a setting it does not know):
 | `domain` | `name`, `warn_days`, `fail_days`, `timeout_seconds` (20). Some registries publish no expiry date; then only the status counts. An answer that is not an RDAP domain object (empty, wrong shape, bad date) is `unknown`. |
 | `dns` | `host`, `expect` (a list of addresses; the answer must be exactly this set). |
 | `tcp` | `host`, `port` (required), `slow_ms` (1000), `timeout_seconds`. Opens and closes a connection, sends nothing: for a NAS, router, printer, file share or SSH. |
+| `github` | `repository` (`owner/name`), `stale_days` (14), `timeout_seconds` (30). At most every 300 seconds. See [Repositories](#repositories). |
+| `usage` | `provider` (`openrouter`, `elevenlabs` or `deepseek`), `warn_percent` (80), or for `deepseek` `minimum` (5, in its currency), `timeout_seconds` (15). At most every 300 seconds. See [AI services](#ai-services). |
+| `usage_push` | `warn_percent` (80). Reported like `push`, with the metrics `used` and `limit`. |
 | `push` | none. Reported with `mvd monitoring record` or `monitoring.observation.record`. |
 | `disk` | `path` (`/`), `warn_percent` (80), `fail_percent` (90), `mount` (false; true: failed when nothing is mounted there). Counts space and inodes. |
 | `memory` | `warn_percent` (90), `fail_percent` (97) of the memory in use. |
 | `units` | `require` (systemd units that must run, else failed), `ignore`. Any other failed unit is degraded. |
-| `reboot` | none. Degraded when an update asked for a restart. Reads `/run/reboot-required`, which Debian and Ubuntu write only with `unattended-upgrades` or `update-notifier-common` installed; without them it is always healthy. |
+| `reboot` | none. Degraded when an update asked for a restart. Reads `/run/reboot-required`, which Debian and Ubuntu write only with `unattended-upgrades` or `update-notifier-common` installed; without them it is always healthy. It says how many days the restart waits. |
+| `snmp` | A router or switch near the machine; see [network devices](#network-devices-over-snmpv3). |
 
 ### Checks measured on the machine
 
-The last four types need `via = "server-a"`: the name of a machine with an enrolled `mvd-agent` (see
+The last five types and those under [Health of a machine](#health-of-a-machine) need `via = "server-a"`: the name of a machine with an enrolled `mvd-agent` (see
 [system.md](system.md#machines-and-their-agents)); the other types take no `via`. The agent gets
 the type and the settings of its own machine's checks with `GET /api/system/agent/desired`,
 measures the ones that are due and reports to `POST /api/system/agent/checks`, with the token it
@@ -113,6 +152,14 @@ checks ignores them, so they stay silent until it is updated. Notices go out wit
 scheduled `mvd monitoring run`. Results that change nothing are not
 audited; a changed status, and results that may open or close an incident, are. "Check now" does not
 reach these checks.
+
+**While MVD cannot be reached** the agent goes on measuring the checks it last got, one result per
+interval, and keeps them in memory: at most 5000 results and a week, and not over a restart of the
+agent. When MVD is back it first sends new results and then the ones MVD missed, to
+`POST /api/system/agent/checks/late`, each with its age (so a wrong clock on the machine does not
+matter). Those are history only: they fill the timeline, but open or close no incident and send no
+notice afterwards. MVD's own `unknown` notes about the silence stay next to them. A late result that
+is not older than the last one MVD received, or that lies too close to another one, is left out.
 
 `timeout_seconds` is the total time of one check: resolving, connecting and the whole answer
 (a server that answers one byte at a time is cut off at the limit; name resolution runs in a
@@ -198,16 +245,103 @@ unspecified address, IPv4-mapped forms included), at most three redirects are fo
 hand, and the connection goes to the address that was checked. Only an `rdap_base` that the
 operator wrote down is used as written.
 
+### Repositories
+
+The `github` type says in one line how a repository at GitHub is doing, with a link; the rest
+is on GitHub's own screens. Make the repository a system (kind `external`) with one check:
+
+```toml
+[[system]]
+id = "repo-app"
+kind = "external"
+name = "Repository app"
+
+[[check]]
+id = "repo-app.github"
+system = "repo-app"
+type = "github"
+interval_seconds = 900
+severity = 3
+repository = "acme/app"
+```
+
+| Status | When |
+|---|---|
+| failed | the last finished run of an active GitHub Actions workflow on a push to the default branch failed, or a secret alert is open |
+| degraded | a dependency alert is open, or a pull request stays behind: untouched for a day with a failing check or a conflict, or untouched for `stale_days` |
+| unknown | GitHub or the App gave no answer; the text says what to do |
+
+A run that is going, was cancelled or was skipped does not count; the one before it does. The default
+branch counts GitHub Actions only; a pull request counts every check run, but not a build that
+reports the older commit status. Of the pull requests
+untouched for a day, the twenty that waited longest are looked at in one run; the line says how many were not.
+
+Alerts are shown as open or not, never which or how many: that is for who may read the
+repository, at GitHub. Alerts that are off at GitHub, or that the App may not read, are named
+and change nothing else.
+
+It uses the GitHub App of Settings › GitHub ([security.md](security.md#github-tokens-per-role)),
+installed on the repository, with read on Actions, Checks, Pull requests, Dependabot alerts
+and Secret scanning alerts. MVD asks a token for that one repository with only those rights
+and ends it after the look. `mvd monitoring run` therefore needs the same vault settings (or
+the same App key file) as `mvd serve`.
+
+### AI services
+
+The `usage` type shows how much of an AI service is used up, so a warning comes before the
+work stops. It asks only what a provider officially reports, with a key set in Settings › AI
+services; nothing is read from a web page.
+
+| Provider | What it reports | Checked against its documentation |
+|---|---|---|
+| OpenRouter | the budget that blocks the key first: limit, what is left, when it starts again. Not the credit of the account: that needs a management key. A key without a limit is healthy and says so | 22-12-2026 |
+| ElevenLabs | characters used, the limit, when it starts again. Past the limit it is degraded, not failed, when the plan goes on at a price | 22-12-2026 |
+| DeepSeek | the balance left; there is no limit, so `minimum` is the threshold | 22-12-2026 |
+
+For Anthropic and OpenAI no official request for the remaining credit was found (22-12-2026),
+only reports of the costs, which need a key that manages the whole organization. MVD does not
+ask for such a key. Use a `usage_push` check for these, and for subscriptions: an agent or
+script that knows the numbers reports them.
+
+```toml
+[[check]]
+id = "assistant.usage"
+system = "assistant"
+type = "usage_push"
+interval_seconds = 3600
+warn_percent = 80
+```
+
+The report is the usual observation with `metrics` `used` and `limit`, and if known the fact
+`resets_at` (ISO time). MVD holds the threshold: at `warn_percent` the check is degraded, at
+the limit failed; a `limit` of 0 means there is none. The reporter can say it is worse, never better. When the reports stop the
+check turns unknown, like any push check. A key that is refused, or a provider that gives no
+usable answer, is unknown too.
+
 Mail settings are not part of the registry; a `[notify]` table is refused with a hint.
 
 ## Network devices over SNMPv3
 
 A router or switch can tell more than "a port answers": whether its internet connection is up,
 how much traffic passes and whether a cable gives errors. `mvd-agent` reads that on a machine in
-the same network (`agent/mvd_agent/checks/snmp.py`). The reader and its judgement are in; the
-registry type `snmp` follows with the agent's own checks
-([#54](https://github.com/rvartanov/megavibe-dashboard/issues/54)), so it cannot be used from the
-registry yet.
+the same network (`agent/mvd_agent/checks/snmp.py`), for a check of type `snmp`:
+
+```toml
+[[check]]
+id = "router.wan"
+system = "home-net"
+type = "snmp"
+via = "server-a"                       # the machine whose agent measures
+host = "router.example.test"
+interfaces = ["wan"]
+credential = "shared/network/router"   # the vault item; never the secret itself
+interval_seconds = 60
+severity = 1
+```
+
+Two bad results in a row open an incident and send a notice, like any other check. When MVD runs
+outside this network, its agent cannot report while the internet connection is down: then the check
+turns `unknown` because the results stop, and the notice says that instead of "No connection".
 
 - **SNMPv3 with `authPriv` only**: every message is signed (SHA-1, or SHA-256 or SHA-512 with
   `auth_protocol`) and encrypted (AES-128). There is no v1 or v2c and there are no community
@@ -227,7 +361,7 @@ registry yet.
 | `credential` | - | The vault item with the sign-in, as `folder/name`. Never the secret itself. |
 | `auth_protocol` | `sha` | `sha`, `sha256` or `sha512`; take the strongest the device has. |
 | `max_errors_per_minute` | 10 | In and out together, per port. |
-| `timeout_seconds` | 10 | For the whole reading, at most 60. |
+| `timeout_seconds` | 10 | For the whole reading, at most 15. |
 
 ### Setting up the device safely
 
@@ -246,7 +380,9 @@ registry yet.
 6. Make a role that may read that folder only (`security.secret.read` on
    `vault:shared/network`, in the mode free or report: with approve every reading would wait for
    a person), let an agent of its own fill it, and store that agent's token in a
-   private file (mode 0600) of the agent user on the measuring machine. The machine's own token
+   private file (mode 0600) of the agent user on the measuring machine. Give `mvd-agent report`
+   that file with `--vault-token-file`, and keep it running with `--interval`: with `--once` there
+   is no previous measurement, so no traffic and no errors a minute. The machine's own token
    never reads the vault ([ADR 0006](../adr/0006-central-routes-dns-certificates.md)).
 7. Install the agent there with its extra: `mvd-agent[snmp]` (Python 3.11.5 or newer).
 
@@ -257,10 +393,10 @@ vault item first, then the device; the check is `unknown` until both match.
 
 ## Health of a machine
 
-`mvd-agent` measures these on its own machine, read only (`agent/mvd_agent/checks/`). The
-measuring is in; the registry types follow with the agent's own checks
-([#54](https://github.com/rvartanov/megavibe-dashboard/issues/54)), so they cannot be used from
-the registry yet. Each is a fixed measurement with limits; there is never a free-form command.
+`mvd-agent` measures these on its own machine, read only (`agent/mvd_agent/checks/`), like the
+[other checks measured there](#checks-measured-on-the-machine): with `via`, and never a free-form
+command. The page of the machine under System shows them in one list, with per jail of fail2ban how
+many addresses are blocked now and in 7 days (`monitoring.status.read`).
 
 | Type | Settings (default) | Wrong when |
 |---|---|---|
@@ -269,30 +405,40 @@ the registry yet. Each is a fixed measurement with limits; there is never a free
 | `temperature` | `sensors` (the processor), `warn_celsius` (80), `fail_celsius` (95) | The hottest of these sensors reaches a limit. `sensors` holds kernel driver names, for example `["nvme"]`. |
 | `backup` | `marker`, `max_age_hours` (26), `restore_marker`, `restore_max_age_days` (35) | `failed`: no good backup, or too old. `degraded`: the restore test is too old or was never done. |
 | `disk_health` | `disks` (none), `max_bad_sectors` (0), `warn_wear_percent` (90) | What the disks say themselves (SMART). `failed`: a disk says it is failing, or a disk named in `disks` is gone. `degraded`: more bad sectors than allowed, or nearly worn out. A sleeping disk keeps its last verdict; it is woken once a week to ask again. A disk with SMART switched off is `unknown`. |
+| `security_updates` | `warn_days` (2), `fail_days` (7), `max_list_age_days` (3) | A security update waits that long, counted from when it was first seen; nobody looked for updates for days; or no archive with security updates is set up. Held packages count. Debian and Ubuntu, from their own archives; other archives do not mark security updates and count only in the number of other updates. |
+| `firewall` | `trusted_interfaces` (none) | `failed`: what no rule allows still comes in, over IPv4 or over IPv6 when the machine has it. Read from the rules in the kernel (nftables), whichever program made them. `degraded`: everything comes in over an interface that is not in `trusted_interfaces`. A wide rule for some addresses or ports is not judged, nor are ports that Docker publishes, which go around this. |
+| `ssh` | `allow_password_for_some` (false), `allow_root_key` (false) | `failed`: the SSH server accepts a password. `degraded`: it does so in a `Match` block, or lets root sign in. The two settings allow a declared exception. |
+| `fail2ban` | `jails` (required), `jump_least` (20), `jump_factor` (3), `max_log_quiet_hours` (48) | `failed`: fail2ban does not run or an expected jail is missing. `degraded`: a log file it reads stopped growing (a jail that reads the journal has no such test), or a day has at least `jump_least` bans and `jump_factor` times the average day of the week before. |
 
 - **Not there is not a problem.** A machine without such a sensor is `healthy`, with "not
   available" as its summary and the fact `available` false. Something that is there but cannot be
   read is `unknown`.
 - **Backup markers.** The backup script touches a file after a success, the restore test another
   one. The time of the file counts; the agent never reads its content. The registry holds only the
-  name of a marker; the path that belongs to it is in the agent's configuration on the machine, so
+  name of a marker; the path that belongs to it is in the agent's configuration on the machine
+  (`mvd-agent report --backup-marker nightly=/var/lib/backup/last-success`, repeat per marker), so
   MVD cannot point the agent at another file.
 
 ### What only root can read
 
 The agent is not root and cannot ask root for anything: there is no sudo rule. A timer starts
 `mvd-agent-facts` as root every hour. That program takes no input from the agent or
-MVD, has no network, runs a fixed list of reading programs (now only `smartctl`) and writes one
-file, `/run/mvd-agent-facts/facts.json`, that the agent's group may read. It holds picked fields
-only: no serial numbers, no models, no raw output. A file older than three hours, or none, makes the
+MVD, has no internet access, runs a fixed list of reading programs (`smartctl`, `apt-get --simulate`,
+`nft list`, `sshd -T`, `fail2ban-client status` and `docker ps` or `podman ps`) and writes one file,
+`/var/lib/mvd-agent-facts/facts.json`, that the agent's group may read. It holds picked fields
+only: counts, dates and yes or no, the names of disks, jails and waiting packages, and the
+name, image and state of containers. No serial
+numbers, no addresses of blocked clients, no users, no firewall rules, no raw output. A file older than three hours, or none, makes the
 checks that need it `unknown`.
 
 Units with a tight sandbox are in [`examples/systemd/`](../../examples/systemd). Because root runs
 the program, its files and every folder above them must belong to root: install the agent in a
 folder like `/opt/mvd-agent`, never one the agent's own user can write. The program checks this
-itself and refuses to run as root otherwise. Make its virtual environment with the Python of the system
-(`uv venv --python /usr/bin/python3 /opt/mvd-agent`): the unit cannot see one in a home folder. A machine without disks
-of its own (a virtual server) does not need it.
+itself and refuses to run as root otherwise.
+
+Asking disks and reading the firewall takes heavy rights (`CAP_SYS_ADMIN`, `CAP_NET_ADMIN`), so
+treat the program as root: it only reads, but a fault in it would not be harmless. Leave the unit
+out on a machine where these checks are not wanted; the other checks work without it.
 
 ## Notices
 
@@ -340,6 +486,7 @@ notice.
 ```bash
 mvd monitoring validate [--registry FILE]
 mvd monitoring import-registry --data DIR [--registry FILE] [--apply]
+mvd monitoring merge --data DIR FILE [--apply]               # add or replace from a small file
 mvd monitoring export --data DIR                             # the registry as TOML
 mvd monitoring run    --data DIR [--registry FILE] [CHECK]   # due checks, or one check now
 mvd monitoring status --data DIR [--registry FILE]
@@ -390,7 +537,7 @@ registry stays, is a `warning` too: to stop monitoring for good, take the regist
 | `monitoring.check.run` | write | Run the due checks, or one check now (scope `check:<id>`). |
 | `monitoring.observation.record` | write | Report for a push check (scope `check:<id>`). |
 | `monitoring.incident.close` | write | Close an incident by hand, with a reason. |
-| `monitoring.registry.read` | read | Every system and check with its settings, without sign-ins and query values in addresses. |
+| `monitoring.registry.read` | read | Every system and check with its settings, with only the host of a web address. |
 | `monitoring.registry.manage` | risky | Change what is watched. |
 
 `monitoring.registry.manage` is risky because a check makes the server call the address it
@@ -415,11 +562,19 @@ All routes are under `/api/monitoring` and go through `perform`, so each is chec
 | `GET /incidents?state=open\|closed\|all&limit=50` | `monitoring.incident.read` |
 | `POST /checks/run` with `{"check": "<id>"}` or no check | `monitoring.check.run` |
 | `POST /checks/{check}/observations` with an observation (schema version 2) | `monitoring.observation.record` |
+| `GET /checks` (systems, checks with settings, the fields per type; whole addresses only for who may change them now, without an approval; for a person in a fresh session) | `monitoring.registry.read` |
+| `POST /systems` with `name`, `kind`, `parent`; `PUT`, `DELETE /systems/{system}` | `monitoring.registry.manage` |
+| `POST /checks` with `system`, `type`, `interval_seconds`, `severity`, `settings`; `PUT` (without the first two), `DELETE /checks/{check}` | `monitoring.registry.manage` |
+| `POST /checks/test` with `type`, `settings` and, for a change, `id` | `monitoring.registry.manage` |
+| `PUT /checks/{check}/pause` with `until` (with a time zone, or null) | `monitoring.registry.manage` |
 | `GET /registry` (`source`: `database`, `file` or `none`; whether a file is configured; the counts) | `monitoring.registry.read` |
 | `GET /registry/export` (TOML) | `monitoring.registry.read` |
 | `POST /registry/import?preview=true` (changes nothing) | `monitoring.registry.read` |
 | `POST /registry/import` | `monitoring.registry.manage` |
 | `POST /incidents/{id}/close` with `{"reason": "..."}` | `monitoring.incident.close` |
+
+A refused change answers 422, or 409 when only the present state is in the way, with a `code`
+(`required`, `out_of_range`, `server_only`, `open_incident`, `import_first`, ...) and the `field`.
 
 A caller who may not run checks never makes the server touch the network (the refusal is
 audited). A run leaves two audit entries: the permitted attempt (`started`), then its outcome
@@ -440,6 +595,11 @@ observation (source, summaries, fact and metric names, fact values) and system n
 registry hold no control characters or line breaks. A push observation must
 belong to a push check and carry the check's system as `resource_id`; a pull check cannot be
 reported for.
+
+The tab All checks lists everything that is watched. Who holds `monitoring.registry.manage` adds,
+changes, tries, pauses and removes there; a link such as
+`#/monitoring/new?type=tls&host=example.test` opens the form filled in, and nothing happens
+until Save. A person signs in again when the last sign-in is longer than 15 minutes ago.
 
 The page `#/monitoring` shows the same: a status tree (problems start open), the open
 incidents and, only for people who may run checks, a "Run checks now" button.

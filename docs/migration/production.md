@@ -2,7 +2,8 @@
 
 [Nederlands](production.nl.md)
 
-Status: accepted. MVD runs today as a test install on a private machine, reachable over the
+Status: accepted, and done on 19-12-2026. A later move to the home server is in
+[its own plan](home-server.md). MVD runs today as a test install on a private machine, reachable over the
 private network only. This plan moves it to the production server, still reachable over
 the private network only (the maintainer's choice, 19-12-2026), so that monitoring measures
 from the production server and not from a home line. Names are

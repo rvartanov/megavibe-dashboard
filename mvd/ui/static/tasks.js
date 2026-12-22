@@ -4,6 +4,7 @@
 // Task text is someone else's data: every interpolation goes through esc(), every text
 // through ctx.t. Plain ES module, no build step.
 import { esc } from "/static/ds/js/nav.js";
+import { actorName } from "/static/actor.js";
 import { formatDateTime, formatDay } from "/static/ds/js/i18n.js";
 import { CASE_ICONS, caseTitle, casesSection, loadCases } from "/static/cases.js";
 
@@ -17,7 +18,7 @@ const STATUSES = ["todo", "doing", "waiting", "done"];
 const LIST_LIMIT = 500;
 const OUTCOMES = ["done", "refused", "dropped"];
 const STATUS_ICONS = { todo: "flag", doing: "activity", waiting: "clock", done: "circle-check" };
-const ICONS = [...Object.values(STATUS_ICONS), "triangle-alert"];
+export const TASK_ICONS = [...Object.values(STATUS_ICONS), "triangle-alert"];
 
 const params = () => new URLSearchParams(location.hash.split("?")[1] || "");
 
@@ -187,8 +188,8 @@ async function change(ctx, el, work, done) {
 }
 
 function tabs(ctx, view) {
-  const tab = (name, href) => `<a class="mvd-tab" href="${href}"${view === name ? ' aria-current="page"' : ""}>${esc(ctx.t(`tasks.view.${name}`))}</a>`;
-  return `<nav class="mvd-tabs" aria-label="${esc(ctx.t("tasks.views"))}">${tab("mine", PAGE)}${tab("board", `${PAGE}?view=board`)}${tab("all", `${PAGE}?view=all`)}</nav>`;
+  const tab = (name, href) => `<a href="${href}"${view === name ? ' aria-current="page"' : ""}>${esc(ctx.t(`tasks.view.${name}`))}</a>`;
+  return `<nav class="ds-tabs" aria-label="${esc(ctx.t("tasks.views"))}">${tab("mine", PAGE)}${tab("board", `${PAGE}?view=board`)}${tab("all", `${PAGE}?view=all`)}</nav>`;
 }
 
 const options = (list, chosen) =>
@@ -293,7 +294,7 @@ async function elsewhere(ctx, taskable) {
   ]);
   const count = (cases?.length || 0) + approvals.length + proposals.length;
   if (!count) return "";
-  const line = (a, href) => `<li><a href="${esc(href)}">${esc(t("approvals.line", { who: a.actor, what: t(`action.${a.action}`) }))}</a></li>`;
+  const line = (a, href) => `<li><a href="${esc(href)}">${esc(t("approvals.line", { who: actorName(ctx, a.actor), what: t(`action.${a.action}`) }))}</a></li>`;
   const list = (title, items) => (items.length ? `<h2>${esc(title)}</h2><ul>${items.join("")}</ul>` : "");
   return `<details class="mvd-mon-more" id="task-elsewhere"><summary>${esc(t("tasks.elsewhere", { count }))}</summary>
     ${list(t("tasks.elsewhere.approvals"), approvals.map((a) => line(a, `#/approvals?id=${a.id}`)))}
@@ -347,8 +348,8 @@ async function showBoard(ctx, boards, route) {
     : "";
   const drag = board.may.includes("move");
   // On a phone one column at a time: these tabs choose it. Wide screens show all four.
-  const columns = `<nav class="mvd-tabs mvd-board-tabs" aria-label="${esc(t("tasks.columns"))}">${STATUSES.map((s) =>
-    `<a class="mvd-tab" href="${here}&amp;status=${s}"${s === current ? ' aria-current="true"' : ""}>${esc(columnName(ctx, board, s))} (${count(s)})</a>`).join("")}</nav>
+  const columns = `<nav class="ds-tabs mvd-board-tabs" aria-label="${esc(t("tasks.columns"))}">${STATUSES.map((s) =>
+    `<a href="${here}&amp;status=${s}"${s === current ? ' aria-current="true"' : ""}>${esc(columnName(ctx, board, s))} (${count(s)})</a>`).join("")}</nav>
     <div class="mvd-board">${STATUSES.map((s) => `<section class="mvd-column${s === current ? " mvd-column--current" : ""}" data-column="${s}" aria-labelledby="column-${s}">
       <h2 id="column-${s}">${esc(columnName(ctx, board, s))} <span class="ds-muted">${count(s)}</span></h2>
       ${of(s).length ? rows(ctx, of(s), { drag: drag && s !== "done" }) : `<p class="ds-muted">${esc(t("tasks.none_column"))}</p>`}</section>`).join("")}</div>
@@ -598,7 +599,7 @@ function bindTask(ctx, task) {
 
 export async function showTasks(ctx) {
   const shown = location.hash;
-  const [{ boards }] = await Promise.all([ctx.json(`${API}/boards`), ...ICONS.map(ctx.loadIcon)]);
+  const [{ boards }] = await Promise.all([ctx.json(`${API}/boards`), ...TASK_ICONS.map(ctx.loadIcon)]);
   if (!still(shown)) return;
   const route = parseRoute();
   if (route.view === "task") return showTask(ctx, boards, route.id);
@@ -608,17 +609,11 @@ export async function showTasks(ctx) {
 }
 
 // For the Reception: what waits on this person, new, due today or overdue, as a short block.
-export async function tasksBlock(ctx) {
-  const { t, json, loadIcon } = ctx;
-  let tasks;
-  try {
-    [{ tasks }] = await Promise.all([json(`${API}/tasks?owner=me`), ...ICONS.map(loadIcon)]);
-  } catch (error) {
-    if (error.signin) throw error;
-    return "";
-  }
-  const waiting = sortMine(tasks.map((x) => named(ctx, x))).filter((task) => task.status === "todo" || isDue(task));
-  if (!waiting.length) return "";
-  return `<section class="ds-card mvd-waits" aria-labelledby="reception-tasks"><h2 id="reception-tasks">${esc(t("tasks.waits", { count: waiting.length }))}</h2>
-    ${rows(ctx, waiting.slice(0, 5))}<p><a href="${PAGE}">${esc(t("tasks.all_mine"))}</a></p></section>`;
+export async function waitingTasks(json) {
+  const { tasks } = await json(`${API}/tasks?owner=me`);
+  return sortMine(tasks).filter((task) => task.status === "todo" || isDue(task));
 }
+
+// The first few of them; the Tasks page has the rest.
+export const waitingTaskRows = (ctx, tasks) => `${rows(ctx, tasks.slice(0, 5).map((x) => named(ctx, x)))}
+  <p><a href="${PAGE}">${esc(ctx.t("tasks.all_mine"))}</a></p>`;

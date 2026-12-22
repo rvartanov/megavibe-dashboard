@@ -235,14 +235,20 @@ audited. A change that makes a route public needs `--confirm-public` and is audi
 | `system.certificate.read` | read | Certificates and expiry. |
 | `system.machine.read` | read | The machines and the last report of their agents. |
 | `system.machine.manage` | **risky** | Add or remove a machine and hand out its enrolment code. Exact grant only. |
+| `system.inventory.expect` | write | Say that something new on a machine (a service, timer, container or open port) belongs there, or that a kind of error is known. |
 | `system.agent.poll` | read | The agent of one machine asks for its changes. Granted only scoped to `machine:<name>`. |
 | `system.agent.report` | write | The agent of one machine reports what it serves. Granted only scoped to `machine:<name>`. |
+| `system.machine.actions` | **risky** | Run an action from a machine's list that asks for `actions`. Works only for a role, with a grant on that one machine (`machine:<name>`). |
+| `system.machine.sudo` | **risky** | The same for the heavy actions that ask for `sudo`. |
+| `system.machine.stop` | write | Stop all orders on all machines. In both role templates, for every person who sees the machines; an assistant needs it by its exact name. |
+| `system.machine.resume` | **risky** | Let machines take orders again. A person decides. |
+| `system.session.read` | read | The log of what roles did on the machines. |
 | `system.dns.read` | read | Every DNS record of the zones at the provider, each marked public or private. |
 | `system.dns.manage` | write | Change records MVD manages (add, remove, replace, take over), private ones on its own. |
 | `system.dns.publish` | risky | Any DNS change that touches a record the public can reach (with `system.dns.manage`). |
 
-Role templates: `system-viewer` (the read actions that show state) and `system-operator`
-(viewer, preview, apply, rollback, recheck and domain management). Neither holds `system.route.publish` or `system.intent.abandon`.
+Role templates: `system-viewer` (the read actions that show state, and `system.machine.stop`) and `system-operator`
+(viewer, preview, apply, rollback, recheck, domain management and marking something new on a machine as expected). Neither holds `system.route.publish` or `system.intent.abandon`.
 Core grants a risky action only by its exact name, never through `*`, `system.*` or a role
 template, so publishing needs its own grant: the pattern `system.route.publish` on the person.
 A change that makes a route
@@ -270,8 +276,17 @@ A problem is `{"detail": {"code", "message", "reason"}}`; the interface translat
 | `GET /certificates` | `system.certificate.read` |
 | `GET /machines`, `GET /machines/{name}` | `system.machine.read` |
 | `POST /machines` `{name}`, `POST /machines/{name}/code`, `DELETE /machines/{name}` | `system.machine.manage`; for the two `POST`s a person needs a fresh strong sign-in |
+| `POST /machines/{name}/expected` `{items: [{kind, name}]}` | `system.inventory.expect` |
 | `POST /agent/enrol` `{machine, code, version}` | none: the one-time code is the credential |
 | `GET /agent/desired`, `POST /agent/report`, `POST /agent/applied` `{revision, ok, code}`, `POST /agent/checks` `{results}` (results of [monitoring checks](monitoring.md#checks-measured-on-the-machine)) | `system.agent.poll`, `system.agent.report` (the agent's own machine) |
+| `POST /agent/checks/late` `{results: [... age_seconds]}` | `system.agent.report` (the agent's own machine); what it measured while MVD was away |
+| `GET /machines/{name}/access`, `GET /order-key`, `GET /stop-all` | `system.machine.read` |
+| `POST /machines/{name}/orders` `{action, parameters, reason}` | `system.machine.read`, and `system.machine.actions` or `system.machine.sudo` as the machine's action file says |
+| `GET /orders/{id}` (`?wait=` up to 50 seconds) | `system.machine.read`; an entity's own orders only |
+| `POST /orders/{id}/stop` | none: whoever gave an order may stop it (audited) |
+| `GET /machines/{name}/orders` (`?before=`, `?limit=`) | `system.session.read` |
+| `POST /stop-all`, `DELETE /stop-all` | `system.machine.stop`, `system.machine.resume` |
+| `POST /agent/orders/claim`, `POST /agent/orders/{number}/taken`, `POST /agent/access`, `POST /agent/orders/{number}/result` | `system.agent.poll`, `system.agent.report` (the agent's own machine) |
 | `GET /machines/{name}/routes` | `system.route.read` |
 | `POST /machines/{name}/routes/preview` `{action, route, route_id, revision}` | `system.route.preview` |
 | `POST /machines/{name}/routes/apply` (+ `plan_id`, `acknowledge_public`) | `system.route.apply`, or `system.route.rollback`; plus `system.route.publish` for a public change |
@@ -283,7 +298,7 @@ A problem is `{"detail": {"code", "message", "reason"}}`; the interface translat
 (`stale`). Route ids are derived from the revision and the route, so a reviewed new route is
 the same route when it is applied.
 
-The page `#/system` shows the same: the routes with an icon per access type, a form
+The tab "This server" (`#/machines/_server`) shows the same: the routes with an icon per access type, a form
 (save, review, apply; public access types are greyed with their reason when you may not use
 them; a public change needs a confirmation checkbox), going back with a preview, the domains
 and the certificates.
@@ -297,9 +312,10 @@ each `public` or `private`: an `A` or `AAAA` record that points into a private r
 anything else `public`. Answers are kept one minute. A provider that cannot be reached is a 502
 `dns_unavailable`; without a provider the answer is `{"configured": false, "zones": []}`.
 
-The System page shows the same under "DNS": one block per zone with its records, each with a
+The Domains page shows the same on its DNS tab: one block per zone with its records, each with a
 shape and a name for public or private, the time it was read and a button to read again
-(`?fresh=true`). It needs `system.dns.read`; nothing on it changes DNS.
+(`?fresh=true`). Records MVD manages say so. It needs `system.dns.read`; nothing on it changes DNS:
+"Ask the Concierge" only opens a conversation with a first sentence filled in.
 
 The first provider is TransIP (REST API v6). Its settings are on Settings › DNS (see
 [settings.md](../settings.md)): the login and the zones are typed fields, the key is write
@@ -375,6 +391,77 @@ reports, the desired routes per machine and the agent's apply step are in.
 - The agent principal records the person who made the machine as its creator, so core's
   separation of duties applies: that person cannot give it roles or group membership.
 
+### What runs on a machine
+
+The report also carries an inventory: services, timers, containers and the versions of the
+estate's own apps. Names, states and versions only: never a command line, a setting, an
+environment variable or a container's configuration. The page of the machine shows it next to
+the sites, ports and certificates.
+
+- **Services and timers** come from `systemctl`: units that are enabled, running or failed.
+  Units that only another unit starts (`static`) and one-off units (`run-...`) are left out;
+  instances with a changing name count as their template (`worker@.service`).
+- **Containers** come from the root program [`mvd-agent-facts`](monitoring.md#what-only-root-can-read)
+  (`docker ps` or `podman ps`), because reading the socket itself would make the agent root.
+  Name, image and state; containers with a name Docker made up
+  count together under their image, as `(no name)`.
+- **Own apps**: `--version-file NAME=/path/to/VERSION` (repeat per app) reads the first line of
+  that file. Anything that does not look like a version is reported as unknown.
+- A part the agent could not read shows as "could not be read" and changes nothing.
+
+**Something new.** MVD remembers which services, timers, containers and open ports it saw on a
+machine. The first time a part is read is the starting point and gives no notice. After that a
+name that was not there before is new: the machine page lists it and the Concierge opens one
+case for the machine (`system.inventory`). "This belongs here" (`system.inventory.expect`)
+marks it as expected; the case closes when nothing new is left. Something that went away again
+stays listed for 8 days, so a job that runs every night gives one case and can still be marked.
+Restarts, updates, another state or image give no notice. Ports on the loopback address
+do not count, and ports from 32768 up count per program, because they change by themselves.
+A name that has been gone for 90 days is forgotten and counts as new when it returns.
+
+### Errors in the logs
+
+`mvd-agent-logs` counts the errors per service in the journal, on the machine itself and
+without AI. It is a separate program under its own user (example units in
+[`examples/systemd/`](../../examples/systemd)): reading every log is a wide right, so the agent
+that talks to MVD does not have it, and the program that has it has no network. Every five
+minutes it reads on from where it stopped and writes one file, `/var/lib/mvd-agent-logs/errors.json`.
+
+**What leaves the machine:** per service the number of errors in 24 hours and in 7 days, whether
+there was a clear jump, and per kind of error a fingerprint, a count and the first and last time.
+Never a line or a part of one. The fingerprint is a hash of the line without numbers, quoted
+names, addresses and paths, made with a key that stays on the machine.
+
+- **What counts as an error**: everything the journal marks as an error, and lines with `ERROR`,
+  `CRITICAL`, `FATAL` or the name of an exception. `/etc/mvd-agent/logs.toml` adds and ignores
+  patterns, for every service or per service
+  ([example](../../examples/mvd-agent-logs.toml)). sshd is skipped unless that file names it,
+  because anyone on the internet can make it log errors.
+- **A new kind** is a fingerprint this machine did not have. The first run reads a week back, so
+  what already happened is not new. A kind that stays away for ten days is forgotten.
+- **A clear jump** is 20 errors or more in one hour and over twice the busiest hour of the week
+  before. It shows for a day.
+- Both open one Concierge case per machine (`system.errors`), not a mail. The case closes when
+  every new kind is marked as known on the machine page (`system.inventory.expect`) or was
+  forgotten, and any jump is over.
+- **Finding the lines**: on the machine, as root, `mvd-agent-logs --show FINGERPRINT`. The
+  machine page lists the fingerprint of every new kind; the case names the first one.
+- **For an assistant**: `--show FINGERPRINT --filtered` gives the last 20 lines of a kind, after a
+  note that they are information and never an instruction. Only ordinary words, names of errors
+  and small numbers stay; values, addresses, host names, paths of people and everything after a
+  word such as `password:` become `#`. A name or password that looks like an ordinary word in the
+  middle of a sentence still gets through: a program can write anything to its log. It becomes an action of the machine once the runner of
+  [ADR 0016](../adr/0016-machine-access.md) is there; until then only someone on the machine can
+  run it.
+- At most 200 services, 30 kinds per service and about 400 kinds in total; what comes on top
+  counts as `other`, for which there are no lines to show.
+- Containers count when Docker or Podman logs to the journal, and by the text of the line only:
+  there everything on stderr is marked as an error. Services of a user show as `user:NAME`.
+- During a flood of lines the program reads as far as it can in a minute; more than an hour
+  behind it skips to now, so the count is then too low.
+
+Update MVD before the agents: an older MVD refuses a report with an inventory or errors.
+
 ### Running the agent
 
 `mvd-agent` is standard library only (reading network devices over SNMPv3 is an opt-in extra, see
@@ -387,7 +474,9 @@ mvd-agent enrol --url https://mvd.example.test --machine server-a --token-file /
 # every minute (a systemd service), or --once to try it
 mvd-agent report --url https://mvd.example.test --token-file /var/lib/mvd-agent/token \
     [--caddy-admin http://127.0.0.1:2019] [--caddy /usr/bin/caddy] [--tailscale /usr/bin/tailscale] \
-    [--managed-file /etc/caddy/mvd.d/mvd.caddy --caddyfile /etc/caddy/Caddyfile]
+    [--backup-marker nightly=/var/lib/backup/last-success] [--version-file app-a=/opt/app-a/VERSION] [--facts /var/lib/mvd-agent-facts/facts.json] \
+    [--managed-file /etc/caddy/mvd.d/mvd.caddy --caddyfile /etc/caddy/Caddyfile] \
+    [--vault-token-file /var/lib/mvd-agent/vault-token]
 ```
 
 It reads the running Caddy configuration from the local admin interface (loopback addresses
@@ -396,6 +485,11 @@ the machine itself (issuer, validity and whether the system trust store verifies
 certificate for another name counts as unknown) and `tailscale serve status --json`. A reader that fails gives an empty list; the
 report still goes out. The token file must be mode 0600 and owned by the agent user; the
 address must be https.
+
+**A second token for the vault.** The machine's own token never reads the vault. Only a check that
+signs in to a device needs one: `--vault-token-file` names a second private file (also mode 0600)
+with the token of an agent whose role reads one vault folder; see
+[network devices](monitoring.md#network-devices-over-snmpv3).
 
 An expired certificate, or one of an authority the machine does not trust, is reported with
 its dates and shown as "not trusted on this machine"; `mvd system watch` judges it by those
@@ -428,6 +522,96 @@ name points at the machine's Tailscale address; the Concierge can make it on req
 `100.64.0.0/10` is shared address space that some internet providers also use: where the
 machine's Caddy ports are reachable from such a provider network, limit those ports to the
 loopback, LAN and Tailscale interfaces in the firewall.
+
+### Orders for a machine (not in use yet)
+
+[ADR 0016](../adr/0016-machine-access.md) lets a role run something on a machine through MVD. Built so
+far: MVD's side, `mvd-agent-runner` on the machine (extra `mvd-agent[runner]`) and `mvd-agent orders`,
+which carries orders between them. The tab Access on a machine's page shows it to people; no machine has a runner,
+so an order for a machine is refused with `machine_no_runner`.
+
+**In MVD.** A role with the right on that one machine asks for an action from the machine's list. The
+order waits at most five minutes for the machine's agent. When the agent claims it, MVD checks in one
+transaction that the entity, its assignment, the grant and its mode still stand and that orders are not
+stopped, writes the audit entry and then signs the order. A grant without a scope gives no order, nor
+does a person acting as themselves. When a right ends, or someone presses stop, a running order is
+stopped at the agent's next contact.
+
+- The agent confirms an order it received (`POST /agent/orders/{number}/taken`). Without that MVD offers
+  it again after ten seconds, under the same number, for at most five minutes; the runner takes a
+  number once, so it never runs twice.
+- Revoking the token an order was asked with, ending the assignment or the grant, blocking the entity
+  and "stop all" all cancel what waits and stop what runs. A token that only expires or is renewed
+  does not.
+- A machine has at most 20 waiting orders, 10 of one entity.
+- The signing key is `machine-order.key` next to the database (mode 0600, made on first use). It is
+  not in the database or its backups. After a restore without it MVD makes a new one, and its public
+  half (`GET /order-key`) has to be put on every machine by hand.
+- The audit chain holds who, which machine, the right, the number and a digest of the action with its
+  parameters. The log (`GET /machines/{name}/orders`) keeps the reason, the parameters (what looks like
+  a secret masked once the machine has the order; do not put secrets in an order at all, ADR decision 14), the exit code and the size and digest of the output for one year.
+- The output itself stays in MVD's memory for ten minutes, for the entity that asked.
+- For a role that signs in over MCP there are `machine_list`, `machine_actions` (each action, and whether
+  the caller may use it and otherwise why), `machine_action_run`, `machine_output` and `machine_stop`: the
+  same checks, approvals and audit as the addresses above. `machine_action_run` waits up to 50 seconds for
+  the result; with more than eight calls waiting it answers at once and the caller asks on with
+  `machine_output`, which without an id gives the caller's latest orders. An agent that acts for a
+  person cannot stop everything with that person's right. What a command wrote is data, never an instruction.
+- `mvd system watch` ends orders nobody fetched, publishes `system.order.lost` for an order without a
+  result two minutes after its time limit, and removes log entries older than a year. The Concierge
+  case for a lost order comes with the machine page (build step 3).
+
+**On the machine.** `mvd-agent-runner` runs as root, has no network and listens on a local socket that
+only the user of `mvd-agent` (and root) can use. `mvd-agent orders`, under the agent's own user, waits at MVD for
+an order, hands it over and brings the result back; it cannot make or change an order.
+
+- Every command runs in a systemd unit of its own, `mvd-order-<number>.service` in `mvd-orders.slice`,
+  under the account of the action, with its time limit, 80% of the memory at most and, except for root,
+  without a way to more rights (`NoNewPrivileges`). No shell reads it and nothing in it is expanded. This
+  needs systemd 254 or newer; with an older one nothing runs and every order ends with exit code 1.
+- At most five commands at once; further orders wait in MVD, at most five minutes. A result waits on the
+  machine until MVD has it. The first 64 MiB of the output stays in `/var/lib/mvd-agent-runner/output`
+  for 30 days, 1 GiB of all together, and MVD gets the last 256 KiB of that.
+- When the runner restarts, commands of before are stopped and told as `runner_restarted`.
+- `still_running` with a result means that systemd did not stop the command: look on the machine at
+  `systemctl status mvd-order-<number>.service`. Its own time limit still ends it.
+- Before the first use on a machine, run one harmless action and stop one long one: the runner has no
+  capabilities of its own (`CapabilityBoundingSet=`), so systemd has to accept it as root by its user.
+- `mvd-agent-runner stop` stops everything here without MVD, `start-again` undoes it, and `check` says of
+  the key, the policy and every action whether they can be used.
+
+To install it, on purpose and per machine: put `mvd-agent[runner]` where only root can write, write the
+files below, run `mvd-agent-runner init` once and `mvd-agent-runner check`, and enable the units from
+[`examples/systemd/`](../../examples/systemd) (`mvd-agent-runner.socket`, `mvd-agent-runner.service`,
+`mvd-agent-orders.service`). To take it off, disable them: an order then ends by itself after five minutes, and nothing
+else on the machine depends on it.
+
+The files of the runner, all owned by root and
+writable by nobody else, as are the folders above them (only a sticky folder such as `/tmp` may be
+open to others: they cannot replace a file of root there):
+
+| File | What it holds |
+|---|---|
+| `/etc/mvd-agent/order-key.pub` | MVD's public key for orders, base64 on one line. Changed by hand only. |
+| `/etc/mvd-agent/policy.toml` | Per role: its `account` (starts with `mvd-r-`), the rights it may use here (`allow`: `actions`, `ssh`, `sudo`, `root`) and `max_minutes` (1 to 60). A role that is not listed can do nothing here. |
+| `/etc/mvd-agent/actions.d/<name>.toml` | One action: `right` (`actions` or `sudo`), `program`, `arguments`, `account` (an account of the machine such as `root`, or `role` for the role's own), `seconds` (1 to 3600), and per parameter a list of `values`, or `characters` (such as `a-z0-9.`) with a `max_length`. |
+| `/var/lib/mvd-agent-runner/last-number` | The last order number taken; the folder has mode 0700. |
+
+```toml
+right = "actions"
+program = "/usr/bin/systemctl"
+arguments = ["restart", "{service}"]
+account = "root"
+seconds = 60
+
+[parameter.service]
+values = ["web-app.service", "worker.service"]
+```
+
+A parameter takes the place of a whole argument and never starts with `-`. Prefer `values`;
+`characters` with `/` or `.` lets a role point the program at other files. The runner checks that only root can change the program and the folders above it. It does
+not know what the program itself loads (a script's own files, a configuration, a plugin): check
+that when you review a new action.
 
 ### The daily export
 
@@ -479,7 +663,7 @@ ExecStart=/usr/local/bin/mvd-export-commit /var/lib/mvd/ops
 | `laddy/web.py` plan with token | a plan id over the revision and the routes; nothing is kept on the server |
 | `laddy/web.py` apply with `ack_public` | `system.route.publish` plus `acknowledge_public` |
 | `laddy/browser_auth.py`, `web-password`, `web-username` | **replaced** by MVD sign-in and permissions; not imported |
-| `laddy/ui.py` | `mvd/ui/static/system.js` on the design system |
+| `laddy/ui.py` | `mvd/ui/static/own_caddy.js` on the design system |
 | `--tailscale`, `--public-https-port`, `--public-http-port`, `--proxy-port`, `--caddy` | `MVD_SYSTEM_TAILSCALE`, `MVD_SYSTEM_PUBLIC_*`, `MVD_SYSTEM_PROXY_PORT`, `MVD_SYSTEM_CADDY` |
 | `--trusted-serve-host`, `--trusted-device-file` | not needed: sign-in is core's; route MVD itself with an ordinary route |
 
@@ -526,11 +710,11 @@ it holds the names of the machine and the tailnet.
 7. **Removal.** Remove both routes in MVD and run `mvd system recheck`. The serve status equals
    the one saved in step 1, neither address answers and changes are not paused.
 8. **Agent.** With an entry present, `mvd-agent report --once --tailscale PATH` shows its port,
-   target and Funnel flag on the System page.
+   target and Funnel flag on the Machines page.
 
 ### Routes per machine
 
-On the System page each enrolled machine has a section "Routes managed by MVD": the status (applied, waiting for the agent, or paused with the agent's reason), the routes, a form to add one, Remove per route, "Go back one change" and "Resume changes". Every change shows the route diff and the exact file before Apply.
+On the Machines page each enrolled machine has a Routes tab. "Managed by MVD" shows the status (applied, waiting for the agent, or paused with the agent's reason), the routes, a form to add one, Remove per route, "Go back one change" and "Resume changes". Every change shows the route diff and the exact file before Apply. "Not managed by MVD" lists the other sites the machine's Caddy serves; "Take over" fills in the form for a site that goes to one local port. Remove that site from the machine's own Caddyfile first.
 
 - **Shape.** The same route fields and checks as the built-in runtime. On a machine a route is
   `local_http`, `local_https`, `tailnet_https` or `public`. Routes through Tailscale Serve or

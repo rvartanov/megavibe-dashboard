@@ -105,13 +105,29 @@ def test_placeholders_cannot_reach_attributes() -> None:
 
 
 def test_every_literal_key_in_the_pages_exists() -> None:
-    """A page that asks for a text by a literal key finds it in the catalogue."""
-    en = _load(CATALOGUES / "en.json")
+    """A page that asks for a text by a literal key finds it in the catalogue, or in the one of
+    the design system, which the page merges with it."""
     static = Path(__file__).parent.parent / "mvd" / "ui" / "static"
+    en = {**_load(static / "ds" / "i18n" / "en.json"), **_load(CATALOGUES / "en.json")}
     missing = [
         f"{page.name}: {key}"
         for page in sorted(static.glob("*.js"))
         for key in sorted(set(re.findall(r'\bt\(\s*"([a-z0-9_.]+)"', page.read_text("utf-8"))))
         if key not in en
+    ]
+    assert missing == []
+
+
+def test_every_built_key_in_the_pages_has_texts() -> None:
+    """A page that builds a key (`agents.wake.state.${kind}`) finds texts under its start."""
+    en = _load(CATALOGUES / "en.json")
+    static = Path(__file__).parent.parent / "mvd" / "ui" / "static"
+    missing = [
+        f"{page.name}: {start}"
+        for page in sorted(static.glob("*.js"))
+        for start in sorted(
+            set(re.findall(r"\bt\(\s*`([a-z0-9_]+\.[a-z0-9_.]*)\$\{", page.read_text("utf-8")))
+        )
+        if not any(key.startswith(start) for key in en)
     ]
     assert missing == []

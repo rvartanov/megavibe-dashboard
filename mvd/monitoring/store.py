@@ -177,6 +177,15 @@ RECOVERY_ACTOR = "monitoring"
 """Who closes an incident when its check recovers; any other closer closed it by hand."""
 
 
+# Not a result that an agent sent afterwards: it is history, and tells nothing about an
+# incident. It has no time of receipt, while the check does have results with one.
+NOT_LATE = (
+    " AND (received_at IS NOT NULL OR generated = 1 OR NOT EXISTS (SELECT 1 FROM"
+    " monitoring_observation AS r WHERE r.check_id = monitoring_observation.check_id"
+    " AND r.received_at IS NOT NULL))"
+)
+
+
 @dataclass(frozen=True)
 class Incident:
     id: int
@@ -225,6 +234,10 @@ def _incident(row: tuple[Any, ...]) -> Incident:
     )
 
 
+# The source of a note that the settings of a pull check changed: it is due at once.
+CHANGED = "monitoring.changed"
+
+
 @dataclass(frozen=True)
 class Notice:
     """One queued notice: an incident event (``opened``, ``worsened``, ``recovered``) or a
@@ -268,8 +281,20 @@ class Ledger:
             raise ValueError("the store was opened without the monitoring schema")
         self._store = store
 
+    def note_change(self, check_id: str, note: Observation) -> None:
+        """Put a note of changed settings (source :data:`CHANGED`) over the last reading. It
+        is no measurement: it counts for no day and is left out of the history."""
+        last = self.latest(check_id)
+        if last is not None and last.source != CHANGED:
+            self.add_observation(check_id, note, count=False)
+
     def add_observation(
-        self, check_id: str, obs: Observation, received_at: datetime | None = None
+        self,
+        check_id: str,
+        obs: Observation,
+        received_at: datetime | None = None,
+        *,
+        count: bool = True,
     ) -> None:
         """Store an observation with the moment the domain received it (the sender's own
         date is only what the sender claims)."""
@@ -287,6 +312,8 @@ class Ledger:
                     None if received_at is None else ts(received_at),
                 ),
             )
+            if not count:
+                return
             conn.execute(
                 "INSERT INTO monitoring_daily (check_id, day, status, n) VALUES (?, ?, ?, 1)"
                 " ON CONFLICT (check_id, day, status) DO UPDATE SET n = n + 1",
@@ -304,6 +331,17 @@ class Ledger:
             return None
         return replace(Observation.from_dict(json.loads(row[0])), generated=bool(row[1]))
 
+    def knows(self, check_id: str) -> bool:
+        """Whether anything is kept about a check, also one that is no longer there."""
+        with self._store.reading() as conn:
+            row = conn.execute(
+                "SELECT EXISTS (SELECT 1 FROM monitoring_daily WHERE check_id = :id)"
+                " OR EXISTS (SELECT 1 FROM monitoring_observation WHERE check_id = :id)"
+                " OR EXISTS (SELECT 1 FROM monitoring_incident WHERE check_id = :id)",
+                {"id": check_id},
+            ).fetchone()
+        return bool(row[0])
+
     def last_received(self, check_id: str) -> datetime | None:
         """When the domain last received a pushed (not generated) observation of a check."""
         with self._store.reading() as conn:
@@ -313,6 +351,29 @@ class Ledger:
                 (check_id,),
             ).fetchone()
         return None if row is None else datetime.fromisoformat(row[0])
+
+    def silent_at(
+        self, check_id: str, at: datetime, silence: timedelta, distance: timedelta
+    ) -> bool:
+        """Whether ``at`` lies between two received observations more than ``silence`` apart,
+        with no measurement within ``distance`` of it."""
+        with self._store.reading() as conn:
+            before, after, near = conn.execute(
+                "SELECT MAX(CASE WHEN received_at IS NOT NULL AND observed_at <= :at"
+                " THEN observed_at END), MIN(CASE WHEN received_at IS NOT NULL"
+                " AND observed_at > :at THEN observed_at END),"
+                " COALESCE(SUM(observed_at > :from AND observed_at < :to), 0)"
+                " FROM monitoring_observation WHERE check_id = :check AND generated = 0",
+                {
+                    "check": check_id,
+                    "at": ts(at),
+                    "from": ts(at - distance),
+                    "to": ts(at + distance),
+                },
+            ).fetchone()
+        if before is None or after is None or near:
+            return False
+        return datetime.fromisoformat(after) - datetime.fromisoformat(before) > silence
 
     def state(self, check_id: str) -> CheckState:
         with self._store.reading() as conn:
@@ -488,8 +549,9 @@ class Ledger:
             rows = conn.execute(
                 "SELECT check_id, body, generated FROM monitoring_observation WHERE check_id IN"
                 " (SELECT value FROM json_each(?)) AND observed_at >= ?"
+                " AND json_extract(body, '$.source') <> ?"
                 " ORDER BY observed_at DESC, id DESC LIMIT ?",
-                (json.dumps(check_ids), ts(since), limit),
+                (json.dumps(check_ids), ts(since), CHANGED, limit),
             ).fetchall()
         return [
             (str(r[0]), replace(Observation.from_dict(json.loads(r[1])), generated=bool(r[2])))
@@ -650,10 +712,12 @@ class Ledger:
         what was wrong during an incident that has since ended."""
         with self._store.reading() as conn:
             row = conn.execute(
-                "SELECT body, generated FROM monitoring_observation WHERE check_id = ?"
+                "SELECT body, generated FROM monitoring_observation WHERE check_id = ?"  # noqa: S608 - fixed text
                 " AND observed_at <= ? AND status <> 'healthy'"
-                " ORDER BY observed_at DESC, id DESC LIMIT 1",
-                (check_id, until),
+                " AND json_extract(body, '$.source') <> ?"
+                + NOT_LATE
+                + " ORDER BY observed_at DESC, id DESC LIMIT 1",
+                (check_id, until, CHANGED),
             ).fetchone()
         if row is None:
             return None
@@ -664,15 +728,15 @@ class Ledger:
         measurement that was not healthy after the last healthy one before ``opened_at``."""
         with self._store.reading() as conn:
             good = conn.execute(
-                "SELECT MAX(observed_at) FROM monitoring_observation"
-                " WHERE check_id = ? AND observed_at <= ? AND status = 'healthy'",
+                "SELECT MAX(observed_at) FROM monitoring_observation"  # noqa: S608 - fixed text
+                " WHERE check_id = ? AND observed_at <= ? AND status = 'healthy'" + NOT_LATE,
                 (check_id, opened_at),
             ).fetchone()
             row = conn.execute(
-                "SELECT MIN(observed_at) FROM monitoring_observation"
+                "SELECT MIN(observed_at) FROM monitoring_observation"  # noqa: S608 - fixed text
                 " WHERE check_id = ? AND observed_at <= ? AND observed_at > ?"
-                " AND status <> 'healthy'",
-                (check_id, opened_at, good[0] if good and good[0] else ""),
+                " AND status <> 'healthy' AND json_extract(body, '$.source') <> ?" + NOT_LATE,
+                (check_id, opened_at, good[0] if good and good[0] else "", CHANGED),
             ).fetchone()
         return str(row[0]) if row and row[0] else None
 

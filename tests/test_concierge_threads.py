@@ -244,6 +244,9 @@ def test_mcp_tools(core: Core) -> None:
     assert run(concierge, "concierge_queue", {"unread_only": True})["threads"] == []
     reply = run(concierge, "concierge_reply", {"thread": thread, "text": "done"})
     assert reply["message"]["from_concierge"] is True
+    assert run(asker, "concierge_my_threads", {})["threads"][0]["unread_answers"] == 1
+    run(asker, "concierge_thread", {"thread": thread})
+    assert run(asker, "concierge_my_threads", {})["threads"][0]["unread_answers"] == 0
     other, _ = _asker(core, admin, "agent-b")
     with pytest.raises(ToolError):
         run(other, "concierge_thread", {"thread": thread})
@@ -322,3 +325,47 @@ def test_a_reply_keeps_an_unseen_message_unread(core: Core) -> None:
     threads.write(asker, thread.id, "two, not yet seen")
     threads.reply(concierge, thread.id, "answer to one")
     assert threads.get(thread.id).unread == 1
+
+
+def test_holders_names_who_fills_the_role_now(core: Core, client: TestClient) -> None:
+    admin = _admin(core)
+    _, asker = _asker(core, admin, "asker-a")
+    assert client.get("/api/concierge/holders", headers=_auth(asker)).json() == {"holders": []}
+    _concierge(core, admin)
+    found = client.get("/api/concierge/holders", headers=_auth(asker)).json()["holders"]
+    assert found == [{"name": "concierge-ai", "kind": "agent"}]
+    role = core.roles.role_by_name("concierge")
+    assert role is not None
+    for a in core.roles.assignments(role.id):
+        core.roles.end_assignment(a.id, by=admin)
+    assert client.get("/api/concierge/holders", headers=_auth(asker)).json() == {"holders": []}
+
+
+def test_holders_need_the_right_to_ask(core: Core, client: TestClient) -> None:
+    nobody = core.identities.add("nobody", Kind.AGENT)
+    token = core.identities.issue_token(nobody.id, "t")[1]
+    assert client.get("/api/concierge/holders", headers=_auth(token)).status_code == 403
+
+
+def test_an_answer_is_unread_until_its_own_principal_opens_the_thread(
+    core: Core, client: TestClient
+) -> None:
+    admin = _admin(core)
+    _, token = _asker(core, admin, "agent-a")
+    _, concierge = _concierge(core, admin)
+    thread = _open(client, token)["thread"]["id"]
+
+    def unread() -> int:
+        return int(client.get(THREADS, headers=_auth(token)).json()["threads"][0]["unread_answers"])
+
+    assert unread() == 0
+    said = client.post(
+        f"{THREADS}/{thread}/messages", json={"text": "answer"}, headers=_auth(concierge)
+    )
+    assert said.status_code == 201
+    assert unread() == 1
+    # The Concierge reading it does not count; the person who asked does.
+    client.get(f"{THREADS}/{thread}", headers=_auth(concierge))
+    assert unread() == 1
+    client.get(f"{THREADS}/{thread}", headers=_auth(token))
+    assert unread() == 0

@@ -1,6 +1,6 @@
 # ADR 0019: Requests on a person's behalf, decided in one tap
 
-- Status: part A proposed and built, 22-12-2026 (issue #152); part B is a proposal, not built
+- Status: proposed and built, 22-12-2026 (issue #152)
 - Builds on: [ADR 0001](0001-mvd-monorepo.md) (decision 8: text grants nothing),
   [ADR 0003](0003-roles-and-entities.md) (approvals, modes),
   [ADR 0013](0013-entrances-hub-and-wiki.md) (conversations),
@@ -53,21 +53,35 @@ person agreed. Two things look alike but do not fit:
    can be asked who could not decide. At most 20 open requests per asker. The audit log holds
    ids, kind and lengths, never the text.
 
-### B. Standing permission (proposed)
+### B. Standing permission
 
-9. A person gives a rule: who may ask whom, in which conversation, for which kinds, until when
-   (default 90 days, at most a year), with an optional maximum a day. A fitting request is
-   approved at once and names the rule.
-10. A rule is made, changed and confirmed only in the way of decision 3. A reply such as
-    "always allowed from now on" gives a draft at most.
-11. Pausing or ending a rule works at once; a rule stops when the person, the asker or the one
-    who does the work is switched off.
-12. The one who does the work can send a request approved by a rule back to the person, for
-    example when the kind the asker stated is not right. This is needed because MVD cannot
-    judge the kind itself.
-13. **Open, the maintainer's choice:** which kinds a rule can never cover. The issue names
-    `delete`, `access`, `money`, `publish` and `on_name`. Nothing of part B is built before
-    that choice.
+9. **A person gives a rule while approving a request**: "do not ask again". It repeats that yes
+   for **exactly the same request**: the same summary and action letter for letter, kind, asker
+   and one who does the work; in the same conversation, for 30, 90 (default) or 365 days, at most
+   10 times in 24 hours (1 to 100). It is approved at once, names the rule and wakes the one who
+   does the work. One other letter, or a use above the limit, asks the person as usual.
+10. **Never covered: `delete`, `access` and `money`** (the maintainer's choice, 22-12-2026). The
+    store refuses such a rule too. `publish`, `on_name` and `work` can be covered.
+11. **Giving a rule and going on after a pause** ask what decision 3 asks, from the last 15
+    minutes. A reply such as "always allowed from now on" makes no rule. Pausing and ending work
+    at once, from any session of the person; they only take away. A rule never changes. At most
+    one rule covers a request: a new one takes the place of the old, so limits never add up.
+12. **A rule does nothing** while the person, the asker or the one who does the work is switched
+    off or not in the conversation, or while the person has no right to decide there.
+13. **MVD cannot judge the text or the kind**, and the asker writes both, often for work it does
+    itself. A rule for a whole kind would let it file something about money as `work`. That is why
+    a rule holds one text that the person has read, and nothing the asker can fill in later. What
+    remains is a text that points elsewhere ("do what we agreed"): the page says to give a rule
+    only when the text itself says all that happens. Actions that MVD does itself never go by a
+    request: they keep their own grants and approvals (ADR 0003), which name the real action.
+14. The one who does the work can hand back a request that a rule approved (`request_return`): the
+    person decides after all, sees the reason, and their rules for that asker and worker pause
+    until they let them go on. A yes by a rule still gives no rights (decision 4).
+15. The Approvals page lists the person's rules with the whole text, how often each was used, and
+    Pause and End. The Reception shows what was approved without asking, one line per rule, until
+    the person says "Seen" in a strong sign-in; it is read from the requests, so no asker can hide
+    or bury a use. A push message tells the first use of a rule in each clock hour. The audit log names
+    the rule at every request it approved.
 
 ## Not chosen
 

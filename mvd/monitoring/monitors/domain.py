@@ -23,7 +23,14 @@ from typing import Any
 
 from mvd.monitoring.model import Observation, Status
 from mvd.monitoring.monitors import net
-from mvd.monitoring.monitors.common import result, setting_int, timeout
+from mvd.monitoring.monitors.common import (
+    EXPIRY_FIELDS,
+    Field,
+    result,
+    setting_int,
+    timeout,
+    timeout_field,
+)
 from mvd.monitoring.monitors.tls import judge
 from mvd.monitoring.registry import Check
 
@@ -49,6 +56,15 @@ SPACING = 2.0
 MAX_WAIT = 15.0
 _last_request = 0.0
 _sleep = time.sleep
+
+
+FIELDS = (
+    Field("name", "text", required=True),
+    *EXPIRY_FIELDS,
+    timeout_field(DEFAULT_TIMEOUT),
+    # Used as written, without the checks for a public address.
+    Field("rdap_base", "text", server_only=True),
+)
 
 
 def validate(check: Check) -> None:
