@@ -2,6 +2,8 @@
 
 ## Unreleased / Niet uitgebracht
 
+- An address with the default https port (`mvd.example.test:443`), as some proxies write it, is the same address as the one without: for OAuth, `/mcp` and single sign-on (it was a 404), for the rules of a public entrance, and for the host of a forward sign-in service (#189). Any other port stays another address.
+- Een adres met de standaardpoort van https (`mvd.example.test:443`), zoals sommige proxy's het schrijven, is hetzelfde adres als dat zonder: voor OAuth, `/mcp` en single sign-on (het was een 404), voor de regels van een openbare ingang, en voor de host van een dienst met forward-inloggen (#189). Elke andere poort blijft een ander adres.
 - DNS key (#139): the systemd credential `dns-transip-key` works directly, by the same rule as the vault key; elsewhere the key file must be the service user's own, mode 0400 or 0600, and not a symlink.
 - DNS-sleutel (#139): de systemd-credential `dns-transip-key` werkt direct, met dezelfde regel als de kluissleutel; elders moet het sleutelbestand van de servicegebruiker zelf zijn, met modus 0400 of 0600, en geen symlink.
 - `mvd-agent` can measure the health of its machine, read only: timers that did not run on time, load, temperature, and the age of the last good backup and restore test from marker files (#159, first part). A machine without a sensor gives "not available", not a problem. The registry types follow with the agent's own checks (#54).

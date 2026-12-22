@@ -292,6 +292,52 @@ def test_an_unknown_or_odd_request_is_refused(
     assert _ask(client, **change).status_code == 403
 
 
+def test_the_default_https_port_names_the_same_service(core: Core, client: TestClient) -> None:
+    _register(client, core)
+    named = _ask(client, host=f"{HOST}:443")
+    assert named.status_code == 302
+    # MVD's own address may carry it too: the request is judged (403), not unknown (404).
+    assert client.get(FORWARD_AUTH, headers={"Host": "mvd.example.test:443"}).status_code == 403
+    for host in (f"{HOST}:8443", f"{HOST}:80", f"{HOST}:443:443", ":443"):
+        assert _ask(client, host=host).status_code == 403, host
+    who = _person(core, "person-a", "svc")
+    _, done = _sign_in(client, _passkey_session(core, who.id), uri="/page")
+    assert done.headers["location"] == f"https://{HOST}/page"
+    # It is one address, so it is one service.
+    again = client.post(
+        "/api/core/services",
+        json={
+            "name": "svc-b",
+            "redirect_uris": [f"https://{HOST}:443/_mvd/callback"],
+            "forward": True,
+        },
+        headers=_admin(core),
+    )
+    assert again.status_code == 400
+
+
+def test_a_service_registered_with_the_default_port_answers_without_it(
+    core: Core, client: TestClient
+) -> None:
+    _register(client, core, host=f"{HOST}:443")
+    assert _ask(client).status_code == 302
+    assert _ask(client, host=f"{HOST}:443").status_code == 302
+    # A row from before the port was left out of the stored host.
+    with core.store.transaction() as conn:
+        conn.execute("UPDATE oidc_service SET forward_host = ?", (f"{HOST}:443",))
+    assert _ask(client).status_code == 302
+    assert _ask(client, host=f"{HOST}:443").status_code == 302
+
+
+def test_a_service_on_another_port_is_not_reached_through_the_default_one(
+    core: Core, client: TestClient
+) -> None:
+    _register(client, core, host=f"{HOST}:8443")
+    assert _ask(client, host=f"{HOST}:8443").status_code == 302
+    for host in (HOST, f"{HOST}:443", f"{HOST}:8443:443"):
+        assert _ask(client, host=host).status_code == 403, host
+
+
 def test_forward_auth_is_off_on_an_address_that_is_not_mvd(core: Core) -> None:
     with TestClient(
         create_app(core), base_url="https://svc.example.test", follow_redirects=False

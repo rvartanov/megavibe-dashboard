@@ -43,6 +43,7 @@ from mvd.core.oidc import (
     ServiceError,
     service_scope,
 )
+from mvd.core.passkeys import https_host
 from mvd.core.proposals import ProposalFiled
 from mvd.core.sessions import COOKIE
 from mvd.core.sessions import digest as session_digest
@@ -350,7 +351,7 @@ def public_router(core: Core) -> APIRouter:
         proxy hands the browser: a redirect to sign in, the callback's cookie, or 401/403."""
         issuer = _need_issuer(core, request)
         refused = Response(status_code=403, headers=NO_STORE)
-        host = (_one(request, "x-forwarded-host") or "").lower()
+        host = https_host(_one(request, "x-forwarded-host") or "")
         uri = _one(request, "x-forwarded-uri", list_value=False) or ""
         method = (_one(request, "x-forwarded-method") or "").upper()
         if (

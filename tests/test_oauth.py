@@ -201,6 +201,43 @@ def test_oauth_is_off_on_an_address_that_is_not_configured(core: Core) -> None:
         assert refused.headers["www-authenticate"] == "Bearer"
 
 
+def test_the_default_https_port_is_the_same_address(core: Core, client: TestClient) -> None:
+    server = "/.well-known/oauth-authorization-server"
+    plain = client.get(server)
+    named = client.get(server, headers={"Host": "MVD.example.test:443"})
+    assert named.status_code == 200
+    assert named.json() == plain.json()
+    assert named.json()["issuer"] == MVD
+    refused = client.post("/mcp", json={}, headers={**MCP_HEADERS, "Host": "mvd.example.test:443"})
+    assert f'resource_metadata="{MVD}/' in refused.headers["www-authenticate"]
+    # An access token keeps its audience: the same server, named with its default port.
+    token = _connected(core, client)["access_token"]
+    auth = {**MCP_HEADERS, "Authorization": f"Bearer {token}"}
+    ask = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+    for host, status in (("mvd.example.test:443", 200), ("mvd.example.test:8443", 401)):
+        answer = client.post("/mcp", json=ask, headers={**auth, "Host": host})
+        assert answer.status_code == status, host
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
+        "mvd.example.test:80",
+        "mvd.example.test:8443",
+        "mvd.example.test:0443",
+        "mvd.example.test:443:443",
+        "mvd.example.test:",
+        "mvd.example.test.:443",
+        "other.example.test:443",
+        "x@mvd.example.test:443",
+        ":443",
+    ],
+)
+def test_any_other_port_or_host_is_another_address(client: TestClient, host: str) -> None:
+    server = "/.well-known/oauth-authorization-server"
+    assert client.get(server, headers={"Host": host}).status_code == 404
+
+
 # -- the whole flow -------------------------------------------------------------------
 
 
