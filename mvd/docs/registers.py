@@ -200,6 +200,15 @@ class Entry:
         }
 
 
+def page_of(entry: Entry) -> str | None:
+    """The wiki path in an entry's ``page``, or None when it holds no path."""
+    page = entry.data.get("page")
+    try:
+        return check_path(page) if isinstance(page, str) else None
+    except PageError:
+        return None
+
+
 _ENTRY_SELECT = """SELECT e.register, e.key, e.version, e.data, e.retired, e.reason, e.author,
         p.name, e.created_at
     FROM docs_entry e JOIN principal p ON p.id = e.author"""
@@ -454,6 +463,61 @@ class Registers:
                 ),
             )
         return self.history(name, key)[0]
+
+    def open_entries(self, name: str) -> list[tuple[str, str, str, str, str | None]]:
+        """The entries in use with status ``open``, for ``mvd tasks import``: key, ``what``,
+        who raised it (else who wrote it), since when, and its page. None without the
+        register. Imported entries were never checked, so a date or page that does not fit is
+        left out here. Refuses a register whose ``status`` is not just open or done."""
+        try:
+            register = self.register(name)
+        except RegisterNotFound:
+            return []
+        status = next((f for f in register.fields if f["name"] == "status"), {})
+        if set(status.get("options", ())) != {"open", "done"}:
+            raise RegisterError(f"the status of the register {name} is not open or done")
+        with self._store.reading() as conn:
+            known = {str(r[0]) for r in conn.execute("SELECT id FROM principal")}
+        out = []
+        for e in self.entries(name):
+            what, raised = e.data.get("what"), e.data.get("raised_by")
+            if e.data.get("status") != "open" or not isinstance(what, str) or not what.strip():
+                continue
+            try:
+                day = date.fromisoformat(str(e.data.get("since"))).isoformat()
+                made = f"{day}T00:00:00.000000+00:00"
+            except ValueError:
+                made = e.created_at
+            maker = raised if isinstance(raised, str) and raised in known else e.author
+            out.append((e.key, what, maker, made, page_of(e)))
+        return out
+
+    def set_status(self, who: Principal, name: str, key: str, status: str, reason: str) -> None:
+        """A new version of an entry with only its ``status`` other: the task made from it
+        changed (ADR 0015 decision 13). An entry out of use stays so: putting it back needs
+        the right to write the register, so opening its task is refused."""
+        entry = self.history(name, key)[0]
+        if entry.retired and status == "open":
+            raise RegisterError(f"the entry {key} of the register {name} is retired; use it again")
+        if entry.retired or entry.data.get("status") == status:
+            return
+        data = {**entry.data, "status": status}
+        with self._store.unit() as conn:
+            conn.execute(
+                "INSERT INTO docs_entry (register, key, version, data, retired, reason, author,"
+                " actor, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    name,
+                    key,
+                    entry.version + 1,
+                    json.dumps(data, sort_keys=True, ensure_ascii=False),
+                    0,
+                    reason,
+                    who.id,
+                    who.actor[:900],
+                    utc_now(),
+                ),
+            )
 
     # -- what needs attention ------------------------------------------------
 

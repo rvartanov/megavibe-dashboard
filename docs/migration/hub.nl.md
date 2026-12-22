@@ -247,6 +247,9 @@ andere poort nodig (`--port`), net als de `/v0`-listener.
    3. `mvd hub import --data MAP --hub-db KOPIE` (proefdraai, alleen aantallen). Lees "op naam
       gekoppeld aan een bestaande principal": in een verse MVD moet dat 0 zijn; voor een MVD
       die al draait, zie stap 2. Daarna opnieuw met `--apply`.
+      Daarna `mvd tasks import --data MAP --waiting-owner NAAM`, eerst als proefdraai en dan
+      met `--apply`: elke gesprekstaak en elke open regel van het register `waiting` krijgt
+      zijn taak ([taken](../domains/tasks.md)). Er verandert niets aan wat de hub-import schreef.
    4. Start `mvd serve --data MAP --hub-compat 127.0.0.1:POORT`.
    5. Geef de rechten (de paragraaf hierboven).
    6. Controleer met het eerste token dat `/v0/me`, lezen, een bericht en een handboekwijziging
@@ -293,7 +296,7 @@ andere poort nodig (`--port`), net als de `/v0`-listener.
    opnieuw in op en werk de lijst bij: een token dat sinds de oefening is uitgegeven, is een
    nieuwe rij (een controletoken van zo'n deelnemer wordt mee ingetrokken en krijgt in MVD
    `401`). Dan de proefdraai, met de koppelingen op naam, `mvd hub import --data MAP --hub-db
-   KOPIE --apply`, start MVD met `--hub-compat` en geef de rechten. Controleer met de
+   KOPIE --apply`, `mvd tasks import --data MAP --waiting-owner NAAM --apply`, start MVD met `--hub-compat` en geef de rechten. Controleer met de
    controletokens, trek die daarna in beide in (`hub --db BESTAND revoke ID` en `mvd hub token
    revoke --data MAP --id ID`; bij een token dat al op de kopie is ingetrokken, meldt MVD dat
    er geen geldig token is, en dat klopt), en controleer dat het nieuwste bericht (`max(seq)`)

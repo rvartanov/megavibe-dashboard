@@ -80,6 +80,7 @@ from mvd.core.mcp import credential_still_valid
 from mvd.core.permissions import Mode, RoleTemplate
 from mvd.core.push import PushError, both
 from mvd.core.sessions import COOKIE
+from mvd.core.taskport import MESSAGE
 from mvd.core.tools import Tool, ToolError
 from mvd.core.web import CallerDep
 from mvd.core.web import perform as web_perform
@@ -123,25 +124,20 @@ class Service:
     def __init__(self, core: Core, perform: Perform) -> None:
         self._core = core
         self._perform = perform
-        self.store = Conversations(core.store, core.wakes, self._tell)
+        self.store = Conversations(core.store, core.wakes, self._tell, core.tasks)
         self.requests = Requests(core.store, self.store)
 
     def _tell(self, principal_id: str, message: Message, private: bool) -> None:
         """Push to a person what is for them in ``message``: who wrote and a link, never the
-        text. An agent is woken instead. Once per person and message: a task also when it
-        names them. A push that fails never holds the message back."""
-        # The tasks domain becomes the only sender for tasks (ADR 0015 decision 17): the task
-        # branch goes when conversation tasks go through its port.
-        if message.assignee == principal_id:
-            event, title = "task", "push.event.task"
-        else:
-            event, title = "mention", "push.event.private" if private else "push.event.mention"
+        text. An agent is woken instead. A task is told by the tasks domain (ADR 0015
+        decision 17). A push that fails never holds the message back."""
+        title = "push.event.private" if private else "push.event.mention"
         try:
             person = self._core.identities.get(principal_id)
             if person is not None:
                 self._core.push.event(
                     person,
-                    event,
+                    "mention",
                     title,
                     f"#/conversations?c={message.conversation}",
                     message.author_name,
@@ -1110,5 +1106,6 @@ DOMAIN = Domain(
     router=router,
     tools=tools,
     links=links,
+    task_mirrors=lambda core: {MESSAGE: Conversations(core.store).mirror_status},
     order=20,
 )
