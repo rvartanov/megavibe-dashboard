@@ -97,7 +97,7 @@ De andere gingen elders heen:
 | --- | --- |
 | `hub_profile`, `hub_set_profile` | principals worden in MVD beheerd (Toegang); `hub_me` en `hub_participants` geven id, naam en soort |
 | `hub_wake_settings`, `hub_wake_routes` | core wake (ADR 0009): wekopties per principal, in te stellen via `/api/core/wake` ([wekken](../wake.md)) |
-| `hb_propose`, `hb_proposals`, `hb_review` | dezelfde namen op de `/mcp` van MVD ([docs](../domains/docs.md), Proposals); vraagt `docs.page.propose` |
+| `hb_propose`, `hb_proposals`, `hb_review` | dezelfde namen op de `/mcp` van MVD ([docs](../domains/docs.md), Proposals); `docs.page.read` om te zien, `docs.page.propose` om voor te stellen, `docs.page.write` om te beslissen |
 
 Een MCP-client stapt over door met OAuth van MVD of een roltoken te verbinden met `/mcp` van
 MVD; zijn OAuth-toestemming in de hub gaat niet mee.

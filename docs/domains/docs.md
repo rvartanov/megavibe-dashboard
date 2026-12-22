@@ -34,11 +34,14 @@ note; the proposer revises, comments or withdraws. The design is in
 
 - **Rights.** Proposing, revising, commenting and withdrawing is `docs.page.propose`; a
   decision is `docs.page.write` on that page, in the mode of that grant. Nobody decides on
-  their own proposal. The role template `docs-proposer` reads pages and proposes.
+  their own proposal. Every step also needs `docs.page.read`. The role template
+  `docs-proposer` reads pages and proposes; an agent that decides over MCP needs
+  `docs.page.propose` too, or it does not see the tool `hb_review`.
 - **Newer text is safe.** A proposal builds on the page's current version. When the page moves
   on, the proposal shows as `outdated` and accepting is refused (409) until its proposer
-  revises it. A decision names the `revision` it is about, so a text revised meanwhile is not
-  accepted unseen.
+  revises it; `page_diff` shows what changed on the page. A decision names the `revision` it is
+  about, so a text revised meanwhile is not accepted unseen (over MCP it may be left out as
+  long as the text was never revised).
 - **Accepting** saves the next version with the proposer as author; `source` names the
   proposal and who accepted it.
 - **Kept.** Every text, note and decision is a step that is never changed or deleted. A text or

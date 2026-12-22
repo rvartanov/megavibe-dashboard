@@ -427,9 +427,12 @@ async function renderNav(menu) {
   boot({ domains: model, t, icon: (name) => icons.get(name) || "" });
 }
 
+// Whether the menu has the wiki: without it, asking for proposals is only a refusal in the audit.
+let readsWiki = false;
+
 async function showReception() {
   const [rows, cases, waiting, proposed] = await Promise.all([
-    json("/api/ui/reception"), loadCases(json), approvalsBlock({ t, json }), proposalsBlock({ t, json }),
+    json("/api/ui/reception"), loadCases(json), approvalsBlock({ t, json }), readsWiki ? proposalsBlock({ t, json }) : "",
   ]);
   await Promise.all(CASE_ICONS.map(loadIcon));
   const state = { ok: "success", warning: "warning", down: "danger" };
@@ -555,6 +558,7 @@ function bindConcierge() {
 
 async function start() {
   const menu = await json("/api/core/nav");
+  readsWiki = menu.some((d) => d.domain === "docs");
   setSignedIn(true);
   await renderNav(menu);
   i18n.apply(document);

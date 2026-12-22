@@ -140,6 +140,9 @@ def test_nobody_decides_on_their_own_proposal(world: World) -> None:
 
 def test_a_decision_follows_the_mode_of_the_write_grant(world: World) -> None:
     world.add("agent-w", Kind.AGENT, pattern="docs.page.write", mode=Mode.APPROVE)
+    agent = world.core.identities.by_name("agent-w")
+    assert agent is not None
+    world.core.permissions.grant(agent, by=agent, bootstrap=True, pattern="docs.page.read")
     pid = world.propose()
     world.decide("agent-w", pid, "accept", 202)
     assert world.pages.page(PATH).version == 1
@@ -149,7 +152,9 @@ def test_a_decision_follows_the_mode_of_the_write_grant(world: World) -> None:
 def test_an_older_version_is_never_saved_over_a_newer_text(world: World) -> None:
     pid = world.propose()
     world.pages.write(world.writer, PATH, "# Backups\n\nWeekly.\n", 1)
-    assert world.read("writer", pid)["outdated"] is True
+    seen = world.read("agent-a", pid)
+    assert seen["outdated"] is True
+    assert "+Weekly." in seen["page_diff"]
     world.decide("writer", pid, "accept", 409)
     assert "Weekly." in world.pages.version(PATH).body
     # A new proposal, or a revision, on the old version is refused too.
@@ -205,6 +210,22 @@ def test_a_bad_text_is_refused(world: World) -> None:
     for n in range(MAX_LIVE - 1):
         world.propose(path=f"services/new-{n}", base_version=0)
     world.propose(status=400, path="services/new", base_version=0)
+
+
+def test_without_reading_rights_nobody_learns_what_is_proposed(world: World) -> None:
+    pid = world.propose()
+    world.add("agent-n", Kind.AGENT, pattern="docs.page.propose")
+    for proposal in (pid, "wp_" + "0" * 16):
+        world.decide("agent-n", proposal, "comment", 403, note="hello")
+        world.post("agent-n", f"/{proposal}/revise", 403, body=NEW, base_version=1)
+    world.propose("agent-n", 403, base_version=7)
+    words = "some free words " * 80
+    for name in ("agent-n", "reader"):
+        answer = world.client.get(f"{API}/{words}", headers=world.auth[name])
+        assert answer.status_code == 404
+    with world.core.store.reading() as conn:
+        log = str([tuple(r) for r in conn.execute("SELECT * FROM audit_log").fetchall()])
+    assert "free words" not in log
 
 
 def test_steps_are_kept_and_the_audit_holds_no_text(world: World) -> None:
