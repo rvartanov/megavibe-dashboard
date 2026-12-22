@@ -1876,6 +1876,8 @@ DOMAIN = Domain(
     router=router,
     tools=tools,
     nav=(
+        # The estate's services: a link to each, and which ones sign in through MVD.
+        NavItem("/services", "domain.services", "layout-grid", "core.service.read", group="estate"),
         NavItem("/roles", "domain.roles", "key-round", "core.role.read", group="access"),
         # Server settings and setup status; a person's own things live on Account.
         NavItem("/settings", "domain.settings", "settings", SETTINGS_READ),
