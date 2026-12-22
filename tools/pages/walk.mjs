@@ -6,7 +6,9 @@
 // A page fails on: a script error, a message on the console's error channel, an answer of 400 or
 // higher, a text key or a placeholder instead of text, "undefined" and the like, an empty page,
 // a page that says it could not load, or one
-// wider than the screen. Nothing is recorded: no screenshots, no video.
+// wider than the screen, and on what axe finds against WCAG 2.2 AA (interface rule 29).
+// Nothing is recorded: no screenshots, no video.
+import axe from "axe-core";
 import { chromium } from "playwright";
 
 const [base, state] = process.argv.slice(2);
@@ -40,6 +42,15 @@ function look({ keys, failed }) {
   const wider = document.documentElement.scrollWidth - window.innerWidth;
   if (wider > 0) wrong.push(`${wider}px wider than the screen`);
   return { wrong, links: [...document.querySelectorAll('a[href^="#/"]')].map((a) => a.getAttribute("href")) };
+}
+
+/** What axe finds on the page as it stands. Runs in the browser, after axe itself. */
+async function accessible() {
+  const { violations } = await globalThis.axe.run(document, {
+    runOnly: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"],
+    resultTypes: ["violations"],
+  });
+  return violations.map((v) => `axe ${v.id}: ${v.help} (${v.nodes.slice(0, 3).map((n) => n.target.join(" ")).join(", ")})`);
 }
 
 /** Waits until the page has asked for nothing for a moment. The stream of live updates never
@@ -98,6 +109,8 @@ async function walk(browser, view, texts) {
     if (!(await settled())) say("still loading after 10 seconds");
     const found = await page.evaluate(look, texts);
     found.wrong.forEach(say);
+    await page.evaluate(axe.source);
+    (await page.evaluate(accessible)).forEach(say);
     todo.push(...found.links);
   }
   if (todo.some((link) => !seen.has(link))) say(`more than ${MOST} pages`);
@@ -112,7 +125,8 @@ const texts = { keys: Object.keys(english), failed: [english["error.load"], dutc
 const browser = await chromium.launch();
 const problems = [];
 try {
-  for (const view of VIEWS) problems.push(...(await walk(browser, view, texts)));
+  // Side by side: the pages are only read.
+  problems.push(...(await Promise.all(VIEWS.map((view) => walk(browser, view, texts)))).flat());
 } finally {
   await browser.close();
 }

@@ -37,7 +37,8 @@ export function bindAccountMenu({ i18n, onLanguage, onSignOut }) {
 
   function draw() {
     button.setAttribute("aria-label", i18n.t("account.menu", { name }));
-    box.querySelector(".mvd-account__initial").textContent = [...name][0]?.toUpperCase() || "";
+    // Drawn by the stylesheet: as text it would stand before the name ("DDana") for voice control.
+    box.querySelector(".mvd-account__initial").dataset.initial = [...name][0]?.toUpperCase() || "";
     for (const el of box.querySelectorAll("[data-account-name]")) el.textContent = name;
     for (const el of menu.querySelectorAll("[data-lang]")) el.setAttribute("aria-pressed", String(el.dataset.lang === i18n.locale));
     for (const el of menu.querySelectorAll("[data-theme-mode]")) el.setAttribute("aria-pressed", String(el.dataset.themeMode === themeMode()));

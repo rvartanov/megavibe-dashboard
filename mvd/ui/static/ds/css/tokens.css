@@ -1,9 +1,9 @@
-/* Luxor design system tokens v1.12.0 (2026-12-11).
+/* Luxor design system tokens v1.13.0 (2026-12-22).
    HOUSE DEFAULT is Vitality design v1 (design-tokens.css + design.css), palette "vitality"
    (the old name "luxor" is the same palette).
    Light/dark: data-theme="light|dark", or no data-theme for the system theme.
    data-mode="light|dark" is the same switch for older pages.
-   Colour themes: data-palette="volt|stroom|hartslag|led" (Vitality #57). They only redefine
+   Colour themes: data-palette="volt|stroom|hartslag|led|logboek" (Vitality #57). They only redefine
    colour roles, in light, explicit dark and system dark. Zones keep their own ramp.
    Older pages may still write data-theme="volt|stroom|hartslag" with data-mode; that
    resolves to the same values. Contrast: tests/test_contrast.py. */
@@ -173,3 +173,24 @@
   }
 }
 
+/* Logboek (MoMo's logboek, 14-12-2026): an editorial night palette for long reading.
+   Dark is the main mode: ink-violet page, a clear step to the surface, cat-eye amber as
+   --action and --accent; light is warm paper with violet. Colour roles only, like the others. */
+:root[data-palette="logboek"],
+:root[data-theme="logboek"] {
+  color-scheme: light;
+  --page: #f8f5ef; --surface: #ffffff; --ink: #1c1726; --secondary: #4f4660; --line: #7a6f8a; --subtle: #ebe5f1; --action: #6b3fb0; --on-action: #ffffff; --focus: #1f5fc4; --accent: #6b3fb0; --warning: #8a5100; --warning-bg: #fff4d9; --attention: #b5560a; --on-attention: #ffffff; --attention-bg: #fff0e5; --attention-text: #8a3f00; --error: #b3261e; --error-bg: #fff0f1; --muted: #4f4660; --z1: #536b7b; --z2: #126ead; --z3: #137c65; --z4: #966100; --z5: #9a418e; --z6: #b33e34; --z7: #5146a8;
+}
+:root[data-palette="logboek"][data-theme="dark"],
+:root[data-palette="logboek"][data-mode="dark"],
+:root[data-theme="logboek"][data-mode="dark"] {
+  color-scheme: dark;
+  --page: #0d0b14; --surface: #1a1626; --ink: #f3eefc; --secondary: #c6bcd8; --line: #75698c; --subtle: #2a2340; --action: #f5b942; --on-action: #1a1206; --focus: #9fd3ff; --accent: #f5b942; --warning: #ffd087; --warning-bg: #3e321d; --attention: #ff9a5c; --on-attention: #1a1206; --attention-bg: #3a2216; --attention-text: #ff9a5c; --error: #ffb2ba; --error-bg: #43272e; --muted: #c6bcd8; --z1: #adbfcb; --z2: #77bff0; --z3: #66d6b2; --z4: #e8b963; --z5: #e79cdb; --z6: #ffaaa0; --z7: #b9b2ff;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-palette="logboek"]:not([data-theme="light"]):not([data-mode="light"]),
+  :root[data-theme="logboek"]:not([data-mode="light"]) {
+    color-scheme: dark;
+    --page: #0d0b14; --surface: #1a1626; --ink: #f3eefc; --secondary: #c6bcd8; --line: #75698c; --subtle: #2a2340; --action: #f5b942; --on-action: #1a1206; --focus: #9fd3ff; --accent: #f5b942; --warning: #ffd087; --warning-bg: #3e321d; --attention: #ff9a5c; --on-attention: #1a1206; --attention-bg: #3a2216; --attention-text: #ff9a5c; --error: #ffb2ba; --error-bg: #43272e; --muted: #c6bcd8; --z1: #adbfcb; --z2: #77bff0; --z3: #66d6b2; --z4: #e8b963; --z5: #e79cdb; --z6: #ffaaa0; --z7: #b9b2ff;
+  }
+}
