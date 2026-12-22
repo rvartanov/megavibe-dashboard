@@ -35,7 +35,7 @@ mailadres en meldingen staan op je eigen pagina's (Passkeys, Meldingen), nooit h
   die niet past (bijvoorbeeld een zonelijst zonder geldige zone) is een probleem op de kaart:
   MVD leest en wijzigt dan helemaal geen DNS, zodat een ongeldige zonelijst nooit uitgroeit
   tot elke zone van het account.
-- Achtergrondwerk toont elke taak (bewakingsronde, machines in de gaten houden, agents wekken,
+- Achtergrondwerk toont elke taak (bewakingsronde, machines, certificaten en registerdatums in de gaten houden, agents wekken,
   de dagelijkse exports) met de status, de laatste keer, en, als hij te laat is of nooit
   draaide, het commando dat de timer op de server moet draaien, in de volgorde van de tabel
   onder Achtergrondwerk. Een optionele taak die nooit draaide, toont "Niet in gebruik", geen
