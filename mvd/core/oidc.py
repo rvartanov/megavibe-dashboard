@@ -26,6 +26,7 @@ and the previous key, so tokens signed before a rotation still verify until they
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
 import hmac
 import json
@@ -418,6 +419,25 @@ def _past(value: object) -> bool:
     return when.tzinfo is None or when <= datetime.now(UTC)
 
 
+def _make_wrap_key(path: Path) -> None:
+    """A new key under its name only once it is whole: two first users at the same moment end up
+    with the same key, and never read half a file."""
+    part = path.with_name(f".{path.name}.{secrets.token_hex(8)}")
+    made = os.open(
+        part, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600
+    )
+    try:
+        with os.fdopen(made, "wb") as handle:
+            os.fchmod(handle.fileno(), 0o600)
+            handle.write(secrets.token_bytes(32))
+            handle.flush()
+            os.fsync(handle.fileno())
+        with contextlib.suppress(FileExistsError):  # the other one was first: use that key
+            os.link(part, path)
+    finally:
+        part.unlink(missing_ok=True)
+
+
 def read_or_make_wrap_key(path: Path) -> bytes:
     """The 32-byte wrapping key from a private file, made (mode 0600) when absent. An
     existing file must be a regular 0400 or 0600 file of this user with exactly 32 bytes."""
@@ -425,14 +445,8 @@ def read_or_make_wrap_key(path: Path) -> bytes:
     try:
         fd = os.open(path, flags)
     except FileNotFoundError:
-        key = secrets.token_bytes(32)
-        made = os.open(
-            path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600
-        )
-        with os.fdopen(made, "wb") as handle:
-            os.fchmod(handle.fileno(), 0o600)
-            handle.write(key)
-        return key
+        _make_wrap_key(path)
+        fd = os.open(path, flags)
     except OSError as exc:
         raise KeyFileError(f"the signing key file cannot be opened: {exc.strerror}") from None
     with os.fdopen(fd, "rb") as handle:
