@@ -565,6 +565,58 @@ def test_health_follows_the_open_incidents(world: tuple[World, Core, TestClient]
     assert client.get("/health").json()["status"] == "warning"
 
 
+def told(service: monitoring.Service) -> tuple[Health, str]:
+    found = service.health()
+    return found.status, found.reason
+
+
+def test_health_says_when_the_scheduled_run_stopped(
+    world: tuple[World, Core, TestClient],
+) -> None:
+    w, core, client = world
+    service = monitoring.Service(core, w.settings)
+    # The timer was never started: not set up yet, which is no problem.
+    assert told(service) == (Health.OK, "the scheduled run never ran")
+    assert client.get("/health").json()["status"] == "ok"
+    service.run()
+    w.now += timedelta(minutes=10)
+    assert told(service) == (Health.OK, "")
+    w.now += timedelta(seconds=1)
+    stopped = "the scheduled run stopped"
+    assert told(service) == (Health.WARNING, stopped)
+    answer = client.get("/health")
+    assert (answer.status_code, answer.json()["status"]) == (200, "warning")
+    # Incidents keep their own weight, and the reason names both.
+    operator = person(core, "operator", {"role": "monitoring-operator"})
+    w.http = Status.FAILED
+    for _ in range(2):
+        w.now += timedelta(seconds=60)
+        client.post("/api/monitoring/checks/run", json={"check": "web-app.http"}, headers=operator)
+    found = service.health()
+    assert found.status is Health.DOWN
+    assert found.reason == f"1 incident(s) of severity 1 open; {stopped}"
+    # The next scheduled run clears it.
+    w.http = Status.HEALTHY
+    for _ in range(3):
+        w.now += timedelta(seconds=60)
+        service.run()
+    assert stopped not in service.health().reason
+
+
+def test_a_stopped_run_does_not_matter_without_checks(tmp_path: Path) -> None:
+    w, core = build(tmp_path)
+    try:
+        service = monitoring.Service(core, w.settings)
+        service.run()
+        w.now += timedelta(days=1)
+        assert service.health().status is Health.WARNING
+        # Nothing is watched any more: the registry holds no checks, or there is none.
+        (tmp_path / "monitoring.toml").write_text("")
+        assert told(monitoring.Service(core, w.settings)) == (Health.OK, "")
+    finally:
+        core.store.close()
+
+
 def test_without_a_registry_health_is_ok_and_nothing_runs(tmp_path: Path) -> None:
     _w, core = build(tmp_path, registry=None)
     client = TestClient(create_app(core))
