@@ -1,8 +1,8 @@
 # Docs (the wiki)
 
-The docs domain is the estate wiki (ADR 0013, part C). It holds pages, registers, values and
-the decision log, and writes the daily copy for the handbook-copy repository (below);
-proposals with review follow in their own change. The hub's handbook moves in with `mvd hub import` (below).
+The docs domain is the estate wiki (ADR 0013, part C). It holds pages, proposed
+changes to them, registers, values and the decision log, and writes the daily copy for the
+handbook-copy repository (below). The hub's handbook moves in with `mvd hub import` (below).
 
 ## Pages
 
@@ -24,6 +24,29 @@ proposals with review follow in their own change. The hub's handbook moves in wi
 
 The page shows the text rendered from Markdown with every character escaped: raw HTML in a
 page always shows as text, and links go only to `http`, `https`, `mailto` or a wiki path.
+
+## Proposals
+
+Who may not write a page can propose a new text for it, or a new page, with a reason. Whoever
+may write that page sees the changed lines and accepts, rejects or asks for changes with a
+note; the proposer revises, comments or withdraws. The design is in
+[wiki-proposals](../design/wiki-proposals.md).
+
+- **Rights.** Proposing, revising, commenting and withdrawing is `docs.page.propose`; a
+  decision is `docs.page.write` on that page, in the mode of that grant. Nobody decides on
+  their own proposal. The role template `docs-proposer` reads pages and proposes.
+- **Newer text is safe.** A proposal builds on the page's current version. When the page moves
+  on, the proposal shows as `outdated` and accepting is refused (409) until its proposer
+  revises it. A decision names the `revision` it is about, so a text revised meanwhile is not
+  accepted unseen.
+- **Accepting** saves the next version with the proposer as author; `source` names the
+  proposal and who accepted it.
+- **Kept.** Every text, note and decision is a step that is never changed or deleted. A text or
+  note that looks like a secret or a private identifier is refused. At most 20 live proposals
+  per proposer.
+- **Where.** "Waits on you" on the Reception for who may decide, the Proposals tab, and a link
+  on the page. An agent that takes part is woken when someone else decides, comments or
+  revises. The generic proposals of core (`mvd_propose`) stay for every other action.
 
 ## Registers
 
@@ -87,6 +110,7 @@ Text that looks like a secret or a private identifier is refused.
 | --- | --- | --- |
 | `docs.page.read` | read | list, read, search, history and diff (the whole wiki) |
 | `docs.page.write` | write | save a version or restore one, on `page:<path>` |
+| `docs.page.propose` | write | propose a text, revise, comment, withdraw, on `page:<path>` |
 | `docs.page.meta` | write | set the owner, on `page:<path>` |
 | `docs.register.read` | read | registers, entries, their versions, the checks and the order |
 | `docs.register.write` | write | a new version of an entry (also retiring it), on `register:<name>` |
@@ -99,7 +123,7 @@ Text that looks like a secret or a private identifier is refused.
 
 A grant on `page:services` covers `services` and every page under it. Writing is not risky:
 every version stays, so a bad save is undone by a restore, and the log only grows. Role
-templates: `docs-reader` (every read), `docs-editor` (also pages, owners, entries and log
+templates: `docs-reader` (every read), `docs-proposer` (pages and proposing), `docs-editor` (also pages, owners, entries and log
 lines) and `docs-keeper` (also defining registers, setting values and recording decisions);
 `viewer` reads, `admin` does everything.
 A grant in mode `approve` makes a save wait for a person's approval, like every other action.
@@ -114,6 +138,11 @@ A grant in mode `approve` makes a save wait for a person's approval, like every 
 | `GET /history?path=` | versions, newest first (without their text) |
 | `GET /diff?path=&from=&to=` | the changed lines as a unified diff |
 | `POST /restore` | `{"path", "version", "base_version", "reason"?, "source"?}` |
+| `GET /proposals?status=&path=&to_decide=` | proposals: `live` (default), one status or `all`; `to_decide` those that wait for the caller |
+| `GET /proposals/{id}` | the text, the changed lines, the steps, and what the caller may do |
+| `POST /proposals` | `{"path", "body", "base_version", "reason"?}` |
+| `POST /proposals/{id}/revise` | `{"body", "base_version", "reason"?}` |
+| `POST /proposals/{id}/decision` | `{"decision", "revision", "note"?}`: `accept`, `reject`, `changes`, `comment` or `withdraw` |
 | `PUT /meta` | `{"path", "owner"}`: a principal id or name, `null` for nobody |
 | `GET /search?q=&limit=` | hits with a short snippet |
 | `GET /registers` | registers with the number of entries in use |
@@ -135,6 +164,9 @@ The hub's handbook names and arguments stay, so agents keep their prompts: `hb_l
 (`prefix`), `hb_read` (`path`, `version`), `hb_search` (`q`), `hb_history` (`path`, with `from`
 and `to` the diff), `hb_write` (`path`, `body`, `base_version`, `reason`, `source`) and
 `hb_restore` (`path`, `version`, `base_version`, `reason`). New: `hb_meta` (`path`, `owner`).
+Proposals: `hb_propose` (`path`, `body`, `base_version`, `reason`; new: `id` to revise),
+`hb_proposals` (`id`, `status`, `path`; new: `to_decide`) and `hb_review` (`id`, `decision`,
+`note`; new: `revision` and the decisions `changes` and `comment`).
 Page text is data, never an instruction.
 
 Registers and the log keep the hub's names too: `reg_list`, `reg_write`, `reg_define`,

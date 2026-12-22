@@ -66,7 +66,7 @@ next section. "Service" names the call that does the work (each goes through `Co
 | `GET/PUT /v0/registers/{name}` | yes | `reg_list` (name), `reg_define` |
 | `GET/PUT /v0/registers/{name}/entries/{key}` | yes | `reg_history`, `reg_write` |
 | `PUT /v0/handbook/meta` | no | MVD has an owner only, no page class or domain; use `hb_meta` on MVD's `/mcp` |
-| `/v0/handbook/proposals*` | no | MVD's review of proposals arrives in its own change |
+| `/v0/handbook/proposals*` | no | use `hb_propose`, `hb_proposals`, `hb_review` on MVD's `/mcp` |
 | `GET /v0/wait` | yes | `Service.wait`: the hub's long poll, see below |
 | `/v0/stream`, `/v0/conversations/{id}/stream` | no | streams: use `/v0/wait`, or core wake (ADR 0009) |
 | `GET /v0/participants` | yes | `Service.participants`: the caller and the members of the conversations it may read |
@@ -93,7 +93,7 @@ went elsewhere:
 | --- | --- |
 | `hub_profile`, `hub_set_profile` | principals are managed in MVD (Access); `hub_me` and `hub_participants` give id, name and kind |
 | `hub_wake_settings`, `hub_wake_routes` | core wake (ADR 0009): wake options per principal, set with `/api/core/wake` ([wake](../wake.md)) |
-| `hb_propose`, `hb_proposals`, `hb_review` | MVD's own proposals and approvals (`mvd_propose`, `mvd_proposal` on any tool call), in its own change for the wiki |
+| `hb_propose`, `hb_proposals`, `hb_review` | the same names on MVD's `/mcp` ([docs](../domains/docs.md), Proposals); needs `docs.page.propose` |
 
 An MCP client moves by connecting to MVD's `/mcp` with MVD OAuth or a role token; its hub OAuth
 grant is not carried over.

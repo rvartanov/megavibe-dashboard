@@ -5,14 +5,17 @@ forever (author, time, reason and source), with history, the changed lines betwe
 versions, restore as a new version, an owner per page and a simple search. The MCP tools
 keep the hub's handbook names (``hb_*``). Registers with entries and checks (``reg_*``),
 values (``hb_values``, ``hb_value``) and the decision log (``hb_log``, ``hb_log_read``) live
-next to the pages. Proposals with review arrive in their own change; the hub's handbook
-moves in through :mod:`mvd.docs.hub_import` (``mvd hub import``). See ``docs/domains/docs.md``.
+next to the pages, and so do proposed changes with their review (``hb_propose``,
+``hb_proposals``, ``hb_review``). The hub's handbook moves in through
+:mod:`mvd.docs.hub_import` (``mvd hub import``). See ``docs/domains/docs.md``.
 
 Actions:
 
 - ``docs.page.read`` (read): the whole wiki; reading is not scoped.
 - ``docs.page.write`` (write): a new version of a page, also a restore, on ``page:<path>``.
   Nothing is lost by a write (every version stays), so it is not risky.
+- ``docs.page.propose`` (write): propose a text, revise, comment and withdraw, on
+  ``page:<path>``. It changes no page: a decision on a proposal is ``docs.page.write``.
 - ``docs.page.meta`` (write): who answers for a page, on ``page:<path>``. The owner is a
   label, not a right: who may write a page comes from grants only, so naming an owner
   hands out nothing and is a plain, audited write.
@@ -42,9 +45,10 @@ from mvd.core.identity import Principal
 from mvd.core.links import LinkResolver, Target
 from mvd.core.permissions import RoleTemplate
 from mvd.core.tools import Tool
-from mvd.docs import records, web
+from mvd.docs import records, review, web
 from mvd.docs.log import LOG_DECIDE, LOG_READ, LOG_WRITE
 from mvd.docs.pages import PAGE_META, PAGE_READ, PAGE_WRITE, PageError, PageNotFound, Pages
+from mvd.docs.proposals import PAGE_PROPOSE
 from mvd.docs.registers import REGISTER_DEFINE, REGISTER_READ, REGISTER_WRITE
 from mvd.docs.schema import SCHEMA
 from mvd.docs.values import VALUE_READ, VALUE_WRITE
@@ -52,6 +56,7 @@ from mvd.docs.values import VALUE_READ, VALUE_WRITE
 ACTIONS = (
     Action(PAGE_READ, Risk.READ, "action.docs.page.read"),
     Action(PAGE_WRITE, Risk.WRITE, "action.docs.page.write"),
+    Action(PAGE_PROPOSE, Risk.WRITE, "action.docs.page.propose"),
     Action(PAGE_META, Risk.WRITE, "action.docs.page.meta"),
     Action(REGISTER_READ, Risk.READ, "action.docs.register.read"),
     Action(REGISTER_WRITE, Risk.WRITE, "action.docs.register.write"),
@@ -64,10 +69,12 @@ ACTIONS = (
 )
 
 _READ = (PAGE_READ, REGISTER_READ, VALUE_READ, LOG_READ)
-_EDIT = (*_READ, PAGE_WRITE, PAGE_META, REGISTER_WRITE, LOG_WRITE)
+_EDIT = (*_READ, PAGE_WRITE, PAGE_PROPOSE, PAGE_META, REGISTER_WRITE, LOG_WRITE)
 
 ROLES = (
     RoleTemplate("docs-reader", "role.docs_reader", _READ),
+    # For an agent that may suggest but not write; without the values.
+    RoleTemplate("docs-proposer", "role.docs_proposer", (PAGE_READ, PAGE_PROPOSE)),
     RoleTemplate("docs-editor", "role.docs_editor", _EDIT),
     # Who keeps the wiki: also shapes registers, sets values and records decisions.
     RoleTemplate(
@@ -81,11 +88,12 @@ ROLES = (
 def router(core: Core) -> APIRouter:
     api = web.router(core)
     api.include_router(records.router(core))
+    api.include_router(review.router(core))
     return api
 
 
 def tools(core: Core) -> list[Tool]:
-    return [*web.tools(core), *records.tools(core)]
+    return [*web.tools(core), *review.tools(core), *records.tools(core)]
 
 
 def health(core: Core) -> Health:

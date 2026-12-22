@@ -7,6 +7,7 @@
 import { esc } from "/static/ds/js/nav.js";
 import { formatDateTime, formatDay } from "/static/ds/js/i18n.js";
 import { renderMarkdown } from "/static/markdown.js";
+import { showProposal, showProposals } from "/static/wiki_proposals.js";
 
 const API = "/api/docs";
 const PATH = /^[a-z0-9][a-z0-9-]*(?:\/[a-z0-9][a-z0-9-]*){0,5}$/;
@@ -27,10 +28,10 @@ function formatDate(day) {
 function tabs(ctx, current) {
   const t = ctx.t;
   const tab = (view, key) => `<a href="#/docs${view ? `?view=${view}` : ""}"${current === view ? ' aria-current="page"' : ""}>${esc(t(key))}</a>`;
-  return `<nav class="ds-tabs" aria-label="${esc(t("domain.docs"))}">${tab("", "docs.pages")}${tab("registers", "docs.registers")}${tab("log", "docs.log")}</nav>`;
+  return `<nav class="ds-tabs" aria-label="${esc(t("domain.docs"))}">${tab("", "docs.pages")}${tab("proposals", "docs.proposals")}${tab("registers", "docs.registers")}${tab("log", "docs.log")}</nav>`;
 }
 
-const pageHref = (path, view) => `#/docs?page=${esc(path)}${view ? `&view=${esc(view)}` : ""}`;
+export const pageHref = (path, view) => `#/docs?page=${esc(path)}${view ? `&view=${esc(view)}` : ""}`;
 
 function errorKey(error) {
   if (error?.status === 202) return "docs.error.approval";
@@ -46,8 +47,9 @@ function errorKey(error) {
 const REASONS = [
   "path", "not_text", "too_long", "empty", "private", "no_words", "unchanged", "owner",
   "register_name", "entry_key", "fields", "field", "required", "title", "principal", "kind", "date",
+  "note", "revision", "too_many",
 ];
-function say(ctx, box, error) {
+export function say(ctx, box, error) {
   const detail = error?.status === 400 ? error?.detail : null;
   const code = detail?.code;
   box.textContent = REASONS.includes(code)
@@ -55,8 +57,10 @@ function say(ctx, box, error) {
     : ctx.t(errorKey(error));
 }
 
-function editorHtml(ctx, { path = "", body = "", base = 0, isNew = false }) {
+// ``propose``: the text goes to whoever may write the page, instead of being saved.
+function editorHtml(ctx, { path = "", body = "", base = 0, isNew = false, propose = false }) {
   const t = ctx.t;
+  const proposeButton = `<button class="ds-btn${propose ? " ds-btn--primary" : ""}" type="submit" name="propose"${propose ? "" : " hidden"}>${esc(t("docs.edit.propose"))}</button>`;
   return `<form class="mvd-route-form" data-wiki-save data-base="${esc(String(base))}">
     ${isNew ? `<label class="ds-field"><span class="ds-label">${esc(t("docs.edit.path"))}</span>
       <input class="ds-input" name="path" required maxlength="200" pattern="[a-z0-9][a-z0-9\\-]*(/[a-z0-9][a-z0-9\\-]*){0,5}" autocapitalize="off" spellcheck="false">
@@ -67,10 +71,10 @@ function editorHtml(ctx, { path = "", body = "", base = 0, isNew = false }) {
       <span class="ds-hint">${esc(t("docs.edit.body_hint"))}</span></label>
     <label class="ds-field"><span class="ds-label">${esc(t("docs.edit.reason"))}</span>
       <input class="ds-input" name="reason" maxlength="500"></label>
-    <label class="ds-field"><span class="ds-label">${esc(t("docs.edit.source"))}</span>
+    ${propose ? "" : `<label class="ds-field"><span class="ds-label">${esc(t("docs.edit.source"))}</span>
       <input class="ds-input" name="source" maxlength="500">
-      <span class="ds-hint">${esc(t("docs.edit.source_hint"))}</span></label>
-    <span class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("docs.edit.save"))}</button></span>
+      <span class="ds-hint">${esc(t("docs.edit.source_hint"))}</span></label>`}
+    <span class="mvd-form-actions">${propose ? "" : `<button class="ds-btn ds-btn--primary" type="submit">${esc(t("docs.edit.save"))}</button>`}${proposeButton}</span>
     <p role="status"></p></form>`;
 }
 
@@ -89,6 +93,19 @@ function bindSave(ctx, root) {
     }
     form.dataset.busy = "1";
     try {
+      if (event.submitter?.name === "propose") {
+        const made = await ctx.json(`${API}/proposals`, {
+          method: "POST",
+          body: JSON.stringify({
+            path,
+            body: String(data.get("body") || ""),
+            base_version: Number(form.dataset.base) || 0,
+            reason: String(data.get("reason") || "").trim(),
+          }),
+        });
+        location.hash = `#/docs?view=proposals&id=${made.id}`;
+        return;
+      }
       await ctx.json(`${API}/page`, {
         method: "PUT",
         body: JSON.stringify({
@@ -109,6 +126,8 @@ function bindSave(ctx, root) {
       // sign-in screen directly, as the history buttons do.
       if (error.signin) return ctx.signin?.();
       say(ctx, box, error);
+      // Who may not save can still propose the same text.
+      if (error.status === 403) form.querySelector("[name=propose]").hidden = false;
     } finally {
       delete form.dataset.busy;
     }
@@ -150,7 +169,10 @@ async function showList(ctx, query) {
 
 async function showPage(ctx, path, version) {
   const t = ctx.t;
-  const answer = await ctx.json(`${API}/page?path=${encodeURIComponent(path)}${version ? `&version=${version}` : ""}`);
+  const [answer, { proposals }] = await Promise.all([
+    ctx.json(`${API}/page?path=${encodeURIComponent(path)}${version ? `&version=${version}` : ""}`),
+    ctx.json(`${API}/proposals?path=${encodeURIComponent(path)}`),
+  ]);
   const { page, version: shown } = answer;
   const old = shown.version !== page.version;
   const owner = page.owner_name ? t("docs.owner", { name: page.owner_name }) : t("docs.owner.none");
@@ -161,8 +183,9 @@ async function showPage(ctx, path, version) {
     ${old ? `<p class="ds-callout ds-callout--info">${esc(t("docs.old_version", { current: page.version }))}
       <a href="${pageHref(page.path)}">${esc(t("docs.to_current"))}</a></p>` : ""}
     <p><a href="${pageHref(page.path, "history")}">${esc(t("docs.history"))}</a></p>
+    ${proposals.length ? `<p><a href="#/docs?view=proposals&amp;path=${esc(page.path)}">${esc(t("docs.proposals.on_page", { count: proposals.length }))}</a></p>` : ""}
     <article class="ds-prose">${renderMarkdown(shown.body)}</article>
-    ${old ? "" : `<details><summary>${esc(t("docs.edit"))}</summary>${editorHtml(ctx, { path: page.path, body: shown.body, base: page.version })}</details>`}`;
+    ${old ? "" : `<details><summary>${esc(t("docs.edit"))}</summary>${editorHtml(ctx, { path: page.path, body: shown.body, base: page.version, propose: !answer.may_write })}</details>`}`;
   bindSave(ctx, ctx.main);
 }
 
@@ -400,6 +423,12 @@ export async function showWiki(ctx) {
   const query = params();
   const view = query.get("view") || "";
   if (view === "registers") return showRegisters(ctx);
+  if (view === "proposals") {
+    const id = query.get("id") || "";
+    if (id) return showProposal(ctx, id);
+    const path = query.get("path") || "";
+    return showProposals(ctx, tabs(ctx, "proposals"), { all: query.get("all") === "1", path: PATH.test(path) ? path : "" });
+  }
   if (view === "register" && KEY.test(query.get("name") || "")) {
     try {
       return await showRegister(ctx, query.get("name"), query.get("retired") === "1");
