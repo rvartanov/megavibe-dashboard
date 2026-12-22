@@ -92,10 +92,18 @@ def _setting_json(core: Core, found: Resolved) -> dict[str, Any]:
         "present": found.present,
         "source": found.source.value,
         "legacy": found.legacy,
-        "editable": setting.editable and found.source.value != "environment",
+        "editable": not found.locked,
+        # ``environment`` (set on the server, or where a secret set on the server goes),
+        # ``deploy-time``, or empty.
+        "locked": found.locked,
+        # A value set on the server that does not fit: not used (never shown back).
+        "invalid": found.invalid,
         "set_at": found.set_at,
         "set_by": by.name if by else None,
     }
+    if found.cleared:
+        # A change of where a saved secret goes cleared it: enter it again.
+        found_json["cleared"] = list(found.cleared)
     if setting.kind is Kind.PEOPLE:
         found_json.update(_people_json(core, found))
     return found_json
@@ -138,7 +146,11 @@ def core_status(core: Core) -> list[TopicStatus]:
     """The status lines core gives: general, mail and about."""
     settings = core.settings
     out = [TopicStatus("general", "works")]
-    if mail.MailSettings.from_settings(settings) is not None:
+    invalid = settings.invalid("mail")
+    if invalid:
+        # A value set on the server that does not fit: MVD sends no mail until it is fixed.
+        out.append(TopicStatus("mail", "problem", "settings.status.mail.invalid", invalid))
+    elif mail.MailSettings.from_settings(settings) is not None:
         out.append(TopicStatus("mail", "works"))
     else:
         missing = settings.missing("mail")
@@ -216,6 +228,12 @@ def routes(api: APIRouter, core: Core) -> None:
             status.HTTP_409_CONFLICT, {"code": f"locked_{where}", "message": message}
         )
 
+    def needs_vault() -> HTTPException:
+        return HTTPException(
+            status.HTTP_409_CONFLICT,
+            {"code": "needs_vault", "message": "needs the vault, or a credential on the server"},
+        )
+
     @api.put("/settings/{key}")
     def save_setting(key: str, body: NewValue, request: Request, who: CallerDep) -> dict[str, Any]:
         one(key)
@@ -235,13 +253,7 @@ def routes(api: APIRouter, core: Core) -> None:
         except SettingError as exc:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from None
         except NoSecretStore:
-            raise HTTPException(
-                status.HTTP_409_CONFLICT,
-                {
-                    "code": "needs_vault",
-                    "message": "needs the vault, or a credential on the server",
-                },
-            ) from None
+            raise needs_vault() from None
         return _setting_json(core, found)
 
     @api.delete("/settings/{key}")
@@ -249,16 +261,22 @@ def routes(api: APIRouter, core: Core) -> None:
         one(key)
         strong_session(core, request, who, f"key={key}")
         try:
-            perform(core, who, MANAGE, lambda: core.settings.clear(key), detail=f"key={key} clear")
+            found = perform(
+                core, who, MANAGE, lambda: core.settings.clear(key), detail=f"key={key} clear"
+            )
         except Locked as exc:
             raise locked(exc) from None
-        return _setting_json(core, core.settings.resolved(key))
+        except NoSecretStore:
+            raise needs_vault() from None
+        return _setting_json(core, found)
 
     @api.post("/settings/mail/test")
     def mail_test(request: Request, who: CallerDep) -> dict[str, Any]:
         strong_session(core, request, who, "mail test")
 
-        def run() -> str:
+        def check() -> tuple[mail.Sender, str]:
+            # The right, the settings and the address, inside the action's transaction;
+            # the mail itself goes after it, so the store is not held for an SMTP session.
             sender = core.credentials.sender
             if sender is None:
                 raise HTTPException(
@@ -271,17 +289,17 @@ def routes(api: APIRouter, core: Core) -> None:
                     status.HTTP_409_CONFLICT,
                     {"code": "no_address", "message": "confirm your own mail address first"},
                 )
-            subject = " / ".join(i18n.translate("mail.test.subject", lang) for lang in ("nl", "en"))
-            text = "\n\n---\n\n".join(
-                i18n.translate("mail.test.body", lang) for lang in ("nl", "en")
-            )
-            try:
-                sender(address, subject, text)
-            except mail.MailError as exc:
-                raise HTTPException(
-                    status.HTTP_502_BAD_GATEWAY, {"code": "send_failed", "message": str(exc)}
-                ) from None
-            return address
+            return sender, address
 
-        perform(core, who, MANAGE, run, detail="mail test")
+        sender, address = perform(core, who, MANAGE, check, detail="mail test")
+        subject = " / ".join(i18n.translate("mail.test.subject", lang) for lang in ("nl", "en"))
+        text = "\n\n---\n\n".join(i18n.translate("mail.test.body", lang) for lang in ("nl", "en"))
+        try:
+            sender(address, subject, text)
+        except mail.MailError as exc:
+            core.audit.append(who.actor, MANAGE, "core mail test sent", "failed")
+            raise HTTPException(
+                status.HTTP_502_BAD_GATEWAY, {"code": "send_failed", "message": str(exc)}
+            ) from None
+        core.audit.append(who.actor, MANAGE, "core mail test sent", "ok")
         return {"sent": True}

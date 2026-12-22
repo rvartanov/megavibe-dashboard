@@ -84,6 +84,9 @@ SETTINGS = (
         env=(PREFIX + "SMTP_PASSWORD_FILE",),
         credential="smtp-password",
         required=True,
+        # Where the password goes: set on the server, these are locked too; changing one
+        # clears a password saved on the page (it must be entered again for the new server).
+        tied=(HOST, PORT, SECURITY, USER),
     ),
     Setting(
         SENDER,
@@ -116,6 +119,8 @@ class MailSettings:
     def from_settings(cls, settings: Settings) -> MailSettings | None:
         """The mail settings in force (environment, saved, default), or None while one that
         is needed is missing or invalid: then MVD sends no mail and Settings says why."""
+        if settings.invalid("mail"):
+            return None
         host, user, sender = (settings.text(k) for k in (HOST, USER, SENDER))
         security = settings.text(SECURITY) or "tls"
         if not host or not user or not sender or security not in DEFAULT_PORTS:

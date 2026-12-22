@@ -327,10 +327,11 @@ class Credentials:
 
     def totp_remove(self, who: Principal, keep_sid: str | None = None) -> None:
         _person(who)
+        mail = self.mail  # read before the transaction: it reads the settings
         with self._store.transaction() as conn:
             if conn.execute(
                 "SELECT 1 FROM person_password WHERE principal = ?", (who.id,)
-            ).fetchone() and MAIL not in self._usable(conn, who.id):
+            ).fetchone() and MAIL not in self._usable(conn, who.id, mail):
                 raise CredentialError("remove the password first: it needs a second step")
             removed = conn.execute(
                 "DELETE FROM person_totp WHERE principal = ?", (who.id,)
@@ -356,8 +357,9 @@ class Credentials:
         if not PASSWORD_MIN <= len(password) <= PASSWORD_MAX:
             raise CredentialError(f"a password has {PASSWORD_MIN} to {PASSWORD_MAX} characters")
         hashed = self._hasher.hash(password)
+        mail = self.mail  # read before the transaction: it reads the settings
         with self._store.transaction() as conn:
-            if not self._usable(conn, who.id):
+            if not self._usable(conn, who.id, mail):
                 raise CredentialError(
                     "set up an authenticator or a mail address first: a password needs one"
                 )
@@ -391,11 +393,12 @@ class Credentials:
         stored = None
         methods: list[str] = []
         if person is not None and person.kind is Kind.PERSON and person.active:
+            mail = self.mail  # read before the transaction: it reads the settings
             with self._store.reading() as conn:
                 row = conn.execute(
                     "SELECT hash FROM person_password WHERE principal = ?", (person.id,)
                 ).fetchone()
-                methods = self._usable(conn, person.id)
+                methods = self._usable(conn, person.id, mail)
             stored = str(row[0]) if row and methods else None
         ok = self._verify(stored or self._dummy, password[:PASSWORD_MAX])
         if person is None or stored is None:
@@ -489,9 +492,12 @@ class Credentials:
             conn.execute("DELETE FROM mail_code WHERE ticket = ?", (key,))
         return bool(dropped)
 
-    def _usable(self, conn: sqlite3.Connection, principal_id: str) -> list[str]:
-        """The person's second steps that work now (mail only when the server sends mail)."""
-        return [m for m in _methods(conn, principal_id) if m != MAIL or self.mail]
+    @staticmethod
+    def _usable(conn: sqlite3.Connection, principal_id: str, mail: bool) -> list[str]:
+        """The person's second steps that work now (mail only when the server sends mail).
+        ``mail`` is :attr:`mail`, read by the caller before its transaction: the mail
+        settings are read from the store, and transactions do not nest."""
+        return [m for m in _methods(conn, principal_id) if m != MAIL or mail]
 
     # -- mail -------------------------------------------------------------
 

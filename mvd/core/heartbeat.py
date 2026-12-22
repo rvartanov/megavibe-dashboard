@@ -83,7 +83,13 @@ def beat(store: Store, job: str, at: datetime | None = None) -> None:
 def beats(store: Store) -> dict[str, datetime]:
     with store.reading() as conn:
         rows = conn.execute("SELECT job, beat_at FROM heartbeat").fetchall()
-    return {str(job): datetime.fromisoformat(at) for job, at in rows}
+    found: dict[str, datetime] = {}
+    for job, at in rows:
+        try:
+            found[str(job)] = datetime.fromisoformat(str(at))
+        except ValueError:
+            continue  # an unreadable row reads as "never ran", not as a broken card
+    return found
 
 
 def _state(job: Job, last: datetime | None, now: datetime, used: bool) -> str:
@@ -108,6 +114,9 @@ def status(
         try:
             used = job.in_use(core) if job.in_use is not None else True
             last = job.last_run(core) if job.last_run is not None else rows.get(job.name)
+            if last is not None:
+                # Aware UTC, so comparing with ``now`` cannot fail; a naive time is UTC.
+                last = last.replace(tzinfo=UTC) if last.tzinfo is None else last.astimezone(UTC)
         except Exception:  # noqa: BLE001 - one broken part must not hide the others
             used, last = True, None
         state = _state(job, last, now, used)
