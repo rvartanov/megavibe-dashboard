@@ -55,6 +55,7 @@ DEFAULT_DAYS = 7
 MAX_DAYS = 30
 PENDING_LIMIT = 20  # open requests per asker
 LIST_LIMIT = 100
+MISLEADING = "no invisible characters or characters that change the order"
 
 # What a request is about. Everything but ``work`` is marked on the card.
 KINDS = ("work", "delete", "access", "money", "publish", "on_name")
@@ -299,7 +300,7 @@ class Requests:
             raise ConversationError("summary is one line")
         what = clean_text(action, "action", MAX_ACTION)
         if _misleading(line) or _misleading(what):
-            raise ConversationError("no invisible characters or characters that change the order")
+            raise ConversationError(MISLEADING)
         by = {m.principal: m.principal for m in conversation.members}
         by |= {m.name: m.principal for m in conversation.members if m.name not in by}
 
@@ -439,9 +440,11 @@ class Requests:
         self, who: Principal, conversation: Conversation, request_id: str, reason: object
     ) -> Request:
         """The one who does the work gives a request that a rule approved back to the person,
-        who then decides on it as usual. The rule pauses: the asker cannot simply ask again,
-        and only the person lets it go on."""
+        who then decides on it as usual. The person's rules for this asker and worker
+        pause: the asker cannot simply ask again, and only the person lets them go on."""
         why = clean_text(reason, "reason", MAX_NOTE)
+        if _misleading(why):
+            raise ConversationError(MISLEADING)
         now = _iso(datetime.now(UTC))
         with self._store.unit() as conn:
             found = self.get(request_id)
@@ -455,7 +458,9 @@ class Requests:
                 "UPDATE comm_request SET returned_at = ?, returned_note = ? WHERE id = ?",
                 (now, why, found.id),
             )
-            self.rules.pause(conn, str(found.rule), now)
+            self.rules.pause_pair(
+                conn, person=found.person, asker=found.asker, worker=found.worker, now=now
+            )
             self._conversations.post(
                 who,
                 conversation,

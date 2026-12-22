@@ -314,6 +314,8 @@ def test_the_worker_hands_a_request_back(core: Core, estate: Estate) -> None:
     give(estate)
     before = _pings(core)
     rid = ask(estate, summary="Publish the price list")["id"]
+    hidden = estate.refused(estate.worker, "request_return", request=rid, reason="ok\u202eko")
+    assert "invisible" in hidden
     # Only the one who does the work, once, and only what a rule approved.
     estate.refused(estate.asker, "request_return", request=rid, reason="no")
     back = estate.call(
@@ -352,3 +354,29 @@ def test_a_new_rule_takes_the_place_of_the_old(estate: Estate) -> None:
     assert _decide(estate, rid, {"per_day": 5}).status_code == 200
     assert [r["per_day"] for r in rules(estate)] == [5]
     assert ask(estate)["status"] == "approved"
+
+
+def test_handing_back_also_pauses_a_newer_rule_and_other_kinds(estate: Estate) -> None:
+    give(estate, per_day=1)
+    first = ask(estate)["id"]
+    newer = str(ask(estate)["id"])
+    assert _decide(estate, newer, {}).status_code == 200
+    work = str(ask(estate, kind="work")["id"])
+    assert _decide(estate, work, {}).status_code == 200
+    estate.call(estate.worker, "request_return", request=first, reason="This is about money.")
+    assert [bool(r["paused_at"]) for r in rules(estate)] == [True, True]
+    assert ask(estate)["status"] == "pending"
+    assert ask(estate, kind="work")["status"] == "pending"
+
+
+def test_the_store_keeps_one_rule_per_request(core: Core, estate: Estate) -> None:
+    rid = give(estate)
+    with (
+        pytest.raises(sqlite3.IntegrityError, match="one rule"),
+        core.store.transaction() as conn,
+    ):
+        conn.execute(
+            "INSERT INTO comm_request_rule (id, person, asker, worker, kind, per_day, request,"
+            " created_at, ends_at) VALUES ('rr_1', ?, ?, ?, 'publish', 1, ?, '2026', '2027')",
+            (estate.person.id, estate.asker.id, estate.worker.id, rid),
+        )

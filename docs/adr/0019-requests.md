@@ -70,7 +70,7 @@ person agreed. Two things look alike but do not fit:
     off or not in the conversation, or while the person has no right to decide there.
 13. **MVD cannot judge the kind**: an asker can call something `publish` that is about money. So
     the one who does the work hands such a request back (`request_return`): the person decides
-    after all, sees the reason, and the rule pauses until they let it go on; the asker and the kind stand on the rule's list with how often it was used; and a
+    after all, sees the reason, and their rules for that asker and worker pause until they let them go on; the asker and the kind stand on the rule's list with how often it was used; and a
     yes by a rule still gives no rights (decision 4).
 14. The Approvals page lists the person's rules, with Pause and End. The audit log names the rule
     at every request it approved.

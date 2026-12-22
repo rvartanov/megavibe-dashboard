@@ -55,6 +55,14 @@ MIGRATION = Migration(
             id, person, asker, worker, kind, conversation, per_day, request, created_at, ends_at
             ON comm_request_rule
         BEGIN SELECT RAISE(ABORT, 'a rule is fixed'); END""",
+        # One rule at most covers a request, or their limits would add up.
+        """CREATE TRIGGER comm_request_rule_one BEFORE INSERT ON comm_request_rule
+        WHEN EXISTS (
+            SELECT 1 FROM comm_request_rule u WHERE u.person = NEW.person AND u.asker = NEW.asker
+                AND u.worker = NEW.worker AND u.kind = NEW.kind AND u.ended_at IS NULL
+                AND (u.conversation IS NULL OR NEW.conversation IS NULL
+                     OR u.conversation = NEW.conversation))
+        BEGIN SELECT RAISE(ABORT, 'one rule covers a request'); END""",
         """CREATE TRIGGER comm_request_rule_ended BEFORE UPDATE ON comm_request_rule
         WHEN OLD.ended_at IS NOT NULL
         BEGIN SELECT RAISE(ABORT, 'a rule ends once'); END""",
@@ -205,12 +213,15 @@ class RequestRules:
         ).fetchone()
         return None if row is None else str(row[0])
 
-    def pause(self, conn: sqlite3.Connection, rule_id: str, now: str) -> None:
-        """A request of this rule was handed back: it waits until the person lets it go on."""
+    def pause_pair(
+        self, conn: sqlite3.Connection, *, person: str, asker: str, worker: str, now: str
+    ) -> None:
+        """A request of this asker was handed back: every rule for it and this worker waits
+        until the person lets it go on, also one of another kind or one given since."""
         conn.execute(
-            "UPDATE comm_request_rule SET paused_at = COALESCE(paused_at, ?)"
-            " WHERE id = ? AND ended_at IS NULL",
-            (now, rule_id),
+            "UPDATE comm_request_rule SET paused_at = ? WHERE person = ? AND asker = ?"
+            " AND worker = ? AND paused_at IS NULL AND ended_at IS NULL",
+            (now, person, asker, worker),
         )
 
     def of(self, person: str) -> list[Rule]:

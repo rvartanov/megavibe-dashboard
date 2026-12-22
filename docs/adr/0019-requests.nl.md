@@ -72,7 +72,7 @@ Twee dingen lijken erop maar passen niet:
     in het gesprek zit, of zolang de persoon daar niet mag beslissen.
 13. **MVD kan de soort niet beoordelen**: een vrager kan iets `publish` noemen dat over geld gaat.
     Daarom geeft de uitvoerder zo'n verzoek terug (`request_return`): de persoon beslist toch
-    zelf, ziet de reden, en de regel pauzeert tot de persoon hem hervat; de vrager en de soort staan in de lijst met regels, met hoe vaak die is gebruikt; en een
+    zelf, ziet de reden, en de regels voor die vrager en uitvoerder pauzeren tot de persoon ze hervat; de vrager en de soort staan in de lijst met regels, met hoe vaak die is gebruikt; en een
     ja door een regel geeft nog steeds geen rechten (besluit 4).
 14. De pagina Goedkeuringen toont de regels van de persoon, met Pauzeren en Beëindigen. Het
     auditlogboek noemt de regel bij elk verzoek dat die goedkeurde.
