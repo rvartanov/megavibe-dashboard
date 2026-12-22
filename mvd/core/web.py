@@ -33,6 +33,7 @@ from fastapi import (
     BackgroundTasks,
     Depends,
     HTTPException,
+    Query,
     Request,
     Response,
     status,
@@ -82,6 +83,7 @@ from mvd.core.settings import MANAGE as SETTINGS_MANAGE
 from mvd.core.settings import READ as SETTINGS_READ
 from mvd.core.standing import HEADER as STANDING_HEADER
 from mvd.core.standing import MAX_DAYS, ORDERABLE, StandingError, StandingOrder, route_allowed
+from mvd.core.storage import utc_now
 from mvd.core.tools import Tool, ToolError
 from mvd.core.wake import MANAGE as WAKE_MANAGE
 from mvd.core.wake import READ as WAKE_READ
@@ -1668,13 +1670,95 @@ def router(core: Core) -> APIRouter:
     web_oidc.api_routes(api, core)
 
     @api.get("/audit")
-    def audit(who: CallerDep, limit: int = 100) -> list[dict[str, Any]]:
+    def audit(
+        who: CallerDep,
+        limit: int = 100,
+        before: int | None = None,
+        actor: str | None = None,
+        action: str | None = None,
+        since: Annotated[str | None, Query(alias="from")] = None,
+        until: Annotated[str | None, Query(alias="to")] = None,
+    ) -> list[dict[str, Any]]:
+        """Newest first. ``before`` pages back by seq; ``actor`` is part of the actor,
+        ``action`` a prefix; ``from`` (inclusive) and ``to`` (exclusive) are ISO 8601 times
+        with an offset, compared in UTC."""
+        bounds = (_audit_time(since, "from"), _audit_time(until, "to"))
+        for name, value in (("actor", actor), ("action", action)):
+            if value is not None and len(value) > 200:
+                raise HTTPException(status.HTTP_400_BAD_REQUEST, f"{name} is too long")
         entries = perform(
-            core, who, "core.audit.read", lambda: core.audit.recent(max(1, min(limit, 1000)))
+            core,
+            who,
+            "core.audit.read",
+            lambda: core.audit.search(
+                max(1, min(limit, 1000)),
+                before=before,
+                actor=actor or None,
+                action=action or None,
+                since=bounds[0],
+                until=bounds[1],
+            ),
         )
         return [e.__dict__ for e in entries]
 
+    last_verify: dict[str, Any] = {}
+    verify_lock = threading.Lock()
+
+    @api.get("/audit/verify")
+    def audit_verify_last(who: CallerDep) -> dict[str, Any]:
+        """The last check of the chain since the server started, or an empty object."""
+        return perform(core, who, "core.audit.read", lambda: dict(last_verify))
+
+    @api.post("/audit/verify")
+    def audit_verify(who: CallerDep) -> dict[str, Any]:
+        """Check the whole chain now: every hash and every link."""
+
+        def run() -> dict[str, Any]:
+            with verify_lock:
+                result = core.audit.verify()
+                found = {
+                    "ok": result.ok,
+                    "count": result.count,
+                    "problems": [p.__dict__ for p in result.problems[:20]],
+                    "checked_at": utc_now(),
+                }
+                last_verify.clear()
+                last_verify.update(found)
+                return found
+
+        return perform(core, who, "core.audit.read", run)
+
+    @api.get("/approvals/history")
+    def approvals_history(
+        who: CallerDep, limit: int = 100, before: str | None = None
+    ) -> list[dict[str, Any]]:
+        """Decided, withdrawn, used and expired approval requests, newest first."""
+        if before is not None and len(before) > 64:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "before is too long")
+        found = perform(
+            core,
+            who,
+            "core.audit.read",
+            lambda: core.approvals.history(max(1, min(limit, 500)), before or None),
+        )
+        return [a.__dict__ for a in found]
+
     return api
+
+
+def _audit_time(value: str | None, name: str) -> str | None:
+    """An ISO 8601 time with an offset, in the form the audit log writes (UTC)."""
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        parsed = None
+    if parsed is None or parsed.tzinfo is None:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST, f"{name} is an ISO 8601 time with an offset"
+        )
+    return parsed.astimezone(UTC).isoformat(timespec="microseconds")
 
 
 def tools(core: Core) -> list[Tool]:
