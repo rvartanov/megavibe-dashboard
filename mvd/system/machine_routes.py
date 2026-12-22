@@ -262,6 +262,8 @@ class MachineRoutes:
                     " AND (applied_revision IS NULL OR applied_revision < ?)",
                     (revision, utc_now(), name, revision),
                 ).rowcount
+                if changed:
+                    take_over.remember(conn, name, revision)
             else:
                 error, reason = code or "apply_failed", f"revision {revision} failed"
                 # The agent may send the same result again; that is no new failure.

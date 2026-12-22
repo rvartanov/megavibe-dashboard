@@ -18,26 +18,37 @@ CADDY_PORTS = (80, 443)  # the default listeners of the machine's own Caddy
 _HERE = ("127.0.0.1", "localhost", "")  # how a Caddyfile names a service on the machine
 
 
-def _slots(conn: sqlite3.Connection, name: str) -> dict[str, tuple[int, set[str]]]:
-    rows = conn.execute(
-        "SELECT slot, revision, body FROM system_machine_route WHERE machine = ?", (name,)
-    ).fetchall()
-    return {str(s): (int(rev), {str(r["domain"]) for r in json.loads(b)}) for s, rev, b in rows}
+def _names(body: str | None) -> set[str]:
+    return set(json.loads(body)) if body else set()
 
 
 def _served(conn: sqlite3.Connection, name: str) -> set[str]:
     """The names in the file the agent last applied."""
     row = conn.execute(
-        "SELECT applied_revision FROM system_machine WHERE name = ?", (name,)
+        "SELECT applied_names FROM system_machine WHERE name = ?", (name,)
     ).fetchone()
-    if row is None or row[0] is None:
-        return set()
-    kept = list(_slots(conn, name).values())
-    for revision, domains in kept:
-        if revision == row[0]:
-            return domains
-    # Several changes since then: the names every kept version has were there before them.
-    return set.intersection(*(domains for _, domains in kept)) if kept else set()
+    return set() if row is None else _names(row[0])
+
+
+def _wanted(conn: sqlite3.Connection, name: str) -> set[str]:
+    row = conn.execute(
+        "SELECT body FROM system_machine_route WHERE machine = ? AND slot = 'current'", (name,)
+    ).fetchone()
+    return set() if row is None else {str(r["domain"]) for r in json.loads(row[0])}
+
+
+def remember(conn: sqlite3.Connection, name: str, revision: int) -> None:
+    """Keep the names of the revision the agent just applied, for as long as it serves them."""
+    row = conn.execute(
+        "SELECT body FROM system_machine_route WHERE machine = ? AND revision = ?",
+        (name, revision),
+    ).fetchone()
+    if row is not None:  # else two newer changes are stored; the agent applies those next
+        names = sorted({str(r["domain"]) for r in json.loads(row[0])})
+        conn.execute(
+            "UPDATE system_machine SET applied_names = ? WHERE name = ?",
+            (json.dumps(names), name),
+        )
 
 
 def suggestion(host: str, upstreams: list[str]) -> dict[str, Any] | None:
@@ -64,7 +75,7 @@ def mark(conn: sqlite3.Connection, name: str, report: dict[str, Any] | None) -> 
     if not sites:
         return
     served = _served(conn, name)
-    wanted = _slots(conn, name).get("current", (0, set()))[1]
+    wanted = _wanted(conn, name)
     for site in sites:
         site["managed"] = site["host"].lower() in served
         site["take_over"] = (

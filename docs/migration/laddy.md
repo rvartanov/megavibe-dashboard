@@ -95,8 +95,11 @@ Do this on a quiet moment, with nobody else changing routes.
    and a route for one name the agent reports `caddy_invalid`, puts the previous file back and
    MVD pauses the machine. So keep a copy of the Caddyfile, remove the block **without
    reloading**, and apply the route: the agent's reload switches both at once. "Take over" on the System
-   services page fills in the route, and the review asks you to confirm that the block is gone. If the apply
-   fails, put the block back in the Caddyfile and reload before you resume changes.
+   services page fills in the route, and the review asks you to confirm that the block is gone.
+   If the apply fails, put the block back in the Caddyfile and reload before you resume changes; then go
+   back one change in MVD before you try again. A block may serve more names: take only this name
+   out. If the change needs approval, touch the Caddyfile only after the approval. After a
+   successful switch MVD holds the only route, so put the block back before you go back a change.
 6. **Direct public routes, together.** Public ports 80 and 443 go either to Laddy's Caddy or to
    the machine's, so all direct public names switch in one go. First apply all of them in MVD
    (a public change needs an explicit confirmation). Then point the port delivery at the

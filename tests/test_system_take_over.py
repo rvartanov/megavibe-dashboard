@@ -15,6 +15,7 @@ from test_system_machine_routes import BASE, change, machine, operator, save
 from mvd.app import build_core, create_app
 from mvd.core.context import Core
 from mvd.system import model
+from mvd.system.store import SCHEMA
 from mvd.system.take_over import suggestion
 
 
@@ -167,3 +168,58 @@ def test_a_route_mvd_wants_already_is_not_offered_again(world: tuple[Core, TestC
     report(client, agent, "app.example.test")
     change(client, who, save(0, access=model.LOCAL_HTTPS), acknowledge_handwritten=True)
     assert sites(client, who)["app.example.test"]["take_over"] is None
+
+
+def test_a_name_that_was_never_applied_keeps_asking_after_more_changes(
+    world: tuple[Core, TestClient],
+) -> None:
+    core, client = world
+    agent = machine(core, client)
+    who = operator(core)
+    change(client, who, save(0))
+    applied(client, agent, 1)
+    report(client, agent, "app.example.test", "old.example.test")
+    old = save(1, domain="old.example.test")
+    change(client, who, old, acknowledge_handwritten=True)
+    applied(client, agent, 2, "caddy_invalid")
+    client.post(f"{BASE}/machines/server-a/routes/resume", headers=who)
+    again = save(2, domain="old.example.test", path="/b")
+    change(client, who, again, acknowledge_handwritten=True)
+    # Neither kept version is the applied one now.
+    assert sites(client, who)["old.example.test"]["managed"] is False
+    assert sites(client, who)["app.example.test"]["managed"] is True
+    more = save(3, domain="new.example.test")
+    assert preview(client, who, more)["handwritten"] == ["old.example.test"]
+
+
+def test_a_late_answer_for_an_older_version_does_not_change_the_names(
+    world: tuple[Core, TestClient],
+) -> None:
+    core, client = world
+    agent = machine(core, client)
+    who = operator(core)
+    report(client, agent, "app.example.test", "new.example.test")
+    change(client, who, save(0), acknowledge_handwritten=True)
+    change(client, who, save(1, domain="new.example.test"), acknowledge_handwritten=True)
+    applied(client, agent, 2)
+    applied(client, agent, 1)
+    assert all(site["managed"] for site in sites(client, who).values())
+
+
+def test_the_migration_reads_the_names_from_the_applied_version(
+    world: tuple[Core, TestClient],
+) -> None:
+    core, client = world
+    agent = machine(core, client)
+    who = operator(core)
+    change(client, who, save(0))
+    applied(client, agent, 1)
+    change(client, who, save(1, domain="new.example.test"))
+    report(client, agent, "app.example.test", "new.example.test")
+    fill = next(m for m in SCHEMA.migrations if "last applied" in m.name).statements[1]
+    with core.store.transaction() as conn:
+        conn.execute("UPDATE system_machine SET applied_names = NULL")
+        conn.execute(fill)
+    shown = sites(client, who)
+    assert shown["app.example.test"]["managed"] is True
+    assert shown["new.example.test"]["managed"] is False

@@ -145,6 +145,19 @@ SCHEMA = Schema(
                 ) STRICT""",
             ),
         ),
+        Migration(
+            7,
+            "the names in the routes a machine last applied (issue 49)",
+            (
+                "ALTER TABLE system_machine ADD COLUMN applied_names TEXT",
+                """UPDATE system_machine SET applied_names = (
+                    SELECT json_group_array(DISTINCT json_extract(item.value, '$.domain'))
+                    FROM system_machine_route AS kept, json_each(kept.body) AS item
+                    WHERE kept.machine = system_machine.name
+                    AND kept.revision = system_machine.applied_revision
+                )""",
+            ),
+        ),
     ),
 )
 

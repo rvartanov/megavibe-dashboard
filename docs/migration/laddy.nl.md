@@ -103,8 +103,12 @@ Doe dit op een rustig moment, terwijl niemand anders routes wijzigt.
    vorige bestand terug en pauzeert MVD de machine. Bewaar dus een kopie van de Caddyfile, haal
    het blok weg **zonder te herladen** en pas de route toe: het herladen door de agent wisselt
    beide tegelijk. "Overnemen" op de pagina Systeemdiensten vult de route in, en de beoordeling
-   vraagt je te bevestigen dat het blok weg is. Mislukt het toepassen, zet dan het blok terug in de Caddyfile en herlaad
-   voordat je wijzigingen hervat.
+   vraagt je te bevestigen dat het blok weg is. Mislukt het toepassen, zet dan het blok terug
+   in de Caddyfile en herlaad voordat je wijzigingen hervat; ga daarna in MVD één wijziging
+   terug voordat je het opnieuw probeert. Een blok kan meer namen bedienen: haal alleen deze
+   naam eruit. Heeft de wijziging goedkeuring nodig, kom dan pas na de goedkeuring aan de
+   Caddyfile. Na een geslaagde wissel heeft MVD de enige route, dus zet het blok terug voordat
+   je een wijziging teruggaat.
 6. **Direct publieke routes, samen.** De publieke poorten 80 en 443 gaan óf naar de Caddy van
    Laddy óf naar die van de machine, dus alle direct publieke namen gaan in één keer over. Pas ze
    eerst allemaal toe in MVD (een publieke wijziging vraagt een uitdrukkelijke bevestiging). Laat

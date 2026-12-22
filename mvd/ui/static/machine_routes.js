@@ -86,7 +86,7 @@ function form(ctx, can, machine) {
   const field = (name, label, input) => `<label class="ds-field" for="${id(name)}"><span class="ds-label">${esc(ctx.t(label))}</span>${input}</label>`;
   return `<form class="mvd-route-form" data-mr-form novalidate>
     <h4>${esc(ctx.t("system.route.form_new"))}</h4>
-    <p data-mr-form-note role="status" hidden></p>
+    <p data-mr-form-note id="${id("note")}" hidden></p>
     ${field("domain", "system.field.domain", `<input class="ds-input" id="${id("domain")}" name="domain" required maxlength="253" autocomplete="off" autocapitalize="none" spellcheck="false">`)}
     ${field("path", "system.field.path", `<input class="ds-input" id="${id("path")}" name="path" value="/" maxlength="255" autocomplete="off" autocapitalize="none" spellcheck="false">`)}
     ${field("port", "system.field.port", `<input class="ds-input" id="${id("port")}" name="port" required inputmode="numeric" autocomplete="off">`)}
@@ -170,6 +170,11 @@ export async function renderMachineRoutes(ctx, box, machine, has, message = "", 
     return null;
   }
   if (stillFree && !stillFree()) return "busy";
+  // A redraw while waiting keeps the open list and the place of the keyboard.
+  const wasOpen = Boolean(box.querySelector("[data-mr-hand]")?.open);
+  const active = box.contains(document.activeElement) ? document.activeElement : null;
+  const label = active?.getAttribute("aria-label");
+  const onSummary = Boolean(active?.matches("[data-mr-hand] > summary"));
   box.innerHTML = `${message ? `<p class="ds-callout ds-callout--success" role="status">${esc(message)}</p>` : ""}
     ${statusHtml(ctx, state, can)}
     ${state.routes.length ? `<ul class="mvd-machine__list">${state.routes.map((r) => routeRow(ctx, r, can.edit)).join("")}</ul>` : `<p class="ds-muted">${esc(t("system.machine_routes.none"))}</p>`}
@@ -177,6 +182,11 @@ export async function renderMachineRoutes(ctx, box, machine, has, message = "", 
     ${handWrittenHtml(ctx, byHand, machine)}
     ${can.edit ? form(ctx, can, machine) : ""}
     <div data-mr-plan></div>`;
+
+  const hand = box.querySelector("[data-mr-hand]");
+  if (hand && wasOpen) hand.open = true;
+  if (onSummary) hand?.querySelector("summary").focus();
+  else if (label) [...box.querySelectorAll("button[aria-label]")].find((b) => b.getAttribute("aria-label") === label)?.focus();
 
   const planBox = box.querySelector("[data-mr-plan]");
   const reload = (text = "") => renderMachineRoutes(ctx, box, machine, has, text);
@@ -232,6 +242,7 @@ export async function renderMachineRoutes(ctx, box, machine, has, message = "", 
     }
     if (!f.elements.access.value) {
       errorBox.textContent = t("system.machine_routes.choose_access");
+      f.elements.access.setAttribute("aria-invalid", "true");
       f.elements.access.focus();
       return;
     }
@@ -243,6 +254,12 @@ export async function renderMachineRoutes(ctx, box, machine, has, message = "", 
       access: f.elements.access.value,
     };
     review({ action: "save_route", route }, errorBox);
+  });
+  box.querySelector("[data-mr-form] [name=domain]")?.addEventListener("input", (event) => {
+    event.currentTarget.form.querySelector("[data-mr-form-note]").hidden = true; // another name now
+  });
+  box.querySelector("[data-mr-form] [name=access]")?.addEventListener("change", (event) => {
+    event.currentTarget.removeAttribute("aria-invalid");
   });
   box.querySelectorAll("[data-mr-take]").forEach((button) => {
     button.addEventListener("click", () => {
@@ -262,6 +279,8 @@ export async function renderMachineRoutes(ctx, box, machine, has, message = "", 
       note.hidden = false;
       note.textContent = t("system.machine_routes.take_over_note", { name: found.domain });
       planBox.innerHTML = "";
+      // Read out with the field that gets the focus.
+      f.elements.access.setAttribute("aria-describedby", note.id);
       f.elements.access.focus();
     });
   });

@@ -426,9 +426,13 @@ name and the port of such a site when it is one name for one service on the mach
 report does not tell paths, headers, sign-in or who may use it: read the block first and choose
 the access yourself. A preview names in `handwritten` the names that a hand-written block still
 serves, and applying then needs `acknowledge_handwritten` (else 409 with that code), because
-Caddy refuses the same name twice: keep a copy of the Caddyfile, remove the block without
-reloading, then apply. If it fails, put the block back and reload, resume the machine and go
-back one change before you try again.
+Caddy refuses the same name twice: keep a copy of the Caddyfile, take the name out of its block
+(remove the block if it serves nothing else) without reloading, then apply. A change that needs
+approval is asked for first; change the file only after the approval. If the apply fails, put
+the block back and reload, resume the machine and go back one change before you try again. After
+a successful take-over MVD's route is the only one: put the block back before you go back a
+change or remove the route. A preview tells anyone who may make one (`system.route.preview`)
+whether the machine serves the name they typed.
 
 **Certificates for private-network routes.** A `tailnet_https` name is not reachable from the
 internet, so the HTTP challenge cannot work. The machine's own Caddyfile provides the
