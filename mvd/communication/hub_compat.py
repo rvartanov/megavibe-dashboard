@@ -49,7 +49,7 @@ from mvd.communication.conversations import (
 )
 from mvd.core.approvals import ApprovalRequired
 from mvd.core.context import Core, Forbidden
-from mvd.core.identity import Principal
+from mvd.core.identity import Kind, Principal
 from mvd.core.proposals import ProposalFiled
 from mvd.core.storage import utc_now
 from mvd.core.tools import Tool, ToolError
@@ -148,6 +148,9 @@ def authenticate(core: Core, values: list[str]) -> Principal | None:
     if who is None or not who.active:
         return None
     core.identities.seen(who.id)
+    if who.kind is Kind.AGENT:
+        # As on MVD's own API: an agent that calls in needs no reminder of its wake.
+        core.wakes.seen(who.id)
     return who
 
 

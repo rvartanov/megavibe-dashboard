@@ -702,6 +702,7 @@ async function redeemLink() {
   }
 }
 
+document.documentElement.dataset.started = "1"; // boot.js: the app runs and reports by itself
 // The header and the footer are on the sign-in page too, so they get their texts first.
 i18n.apply(document);
 const concierge = bindConcierge();

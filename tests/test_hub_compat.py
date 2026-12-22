@@ -282,6 +282,24 @@ def test_a_deactivated_principal_is_refused(core: Core, client: TestClient) -> N
     assert call(client, "GET", "/me", BOT_TOKEN).status_code == 401
 
 
+def test_a_call_with_a_hub_token_counts_as_seen_after_a_wake(
+    core: Core, client: TestClient, admin: Principal
+) -> None:
+    bot = principal(core, "ops-bot")
+    core.wakes.set_webhook(bot.id, "https://hooks.example.test/wake", admin)
+    before = core.wakes.get(bot.id)
+    assert before is not None
+    assert before.seen_at is None
+    assert call(client, "GET", "/me", "hub_" + "z" * 43).status_code == 401
+    after = core.wakes.get(bot.id)
+    assert after is not None
+    assert after.seen_at is None
+    call(client, "GET", "/me", BOT_TOKEN)
+    after = core.wakes.get(bot.id)
+    assert after is not None
+    assert after.seen_at is not None
+
+
 def test_failed_attempts_are_limited_per_address(client: TestClient) -> None:
     for _ in range(hub_compat.FAILED_LIMIT):
         assert call(client, "GET", "/me", token("z")).status_code == 401

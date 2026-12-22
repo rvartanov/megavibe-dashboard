@@ -14,6 +14,7 @@
 <link rel="stylesheet" href="/static/ds/css/base.css">
 <link rel="stylesheet" href="/static/ds/css/semantic.css">
 <link rel="stylesheet" href="/static/app.css">
+<script src="/static/boot.js"></script>
 <script type="module" src="/static/app.js"></script>
 </head>
 <body class="ds-shell ds-domain-shell">
@@ -44,6 +45,12 @@
 <div class="ds-frame">
   <nav class="ds-domains" aria-label="Pages" data-i18n-aria-label="shell.pages"></nav>
   <main class="ds-main" id="main" tabindex="-1"></main>
+  <template id="boot-failed"><section class="ds-card" role="alert">
+    <p lang="nl">{{boot.failed:nl}}</p>
+    <p lang="en">{{boot.failed:en}}</p>
+    <p><button class="ds-btn ds-btn--primary" type="button" data-boot-again><span lang="nl">{{boot.again:nl}}</span> / <span lang="en">{{boot.again:en}}</span></button></p>
+    <p class="ds-muted"><code data-boot-reason></code></p>
+  </section></template>
   <aside class="mvd-concierge" id="concierge" aria-labelledby="concierge-title" hidden>
     <div class="mvd-concierge__head">
       <h2 id="concierge-title" data-i18n="concierge.title">Concierge</h2>
