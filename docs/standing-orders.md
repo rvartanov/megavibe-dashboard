@@ -28,7 +28,7 @@ It then acts as you, for the ordered actions only:
 - only the role, assignment and grant routes (and the reads to find them): any other route with the header is refused, so none of your own shortcuts (your tokens, sessions, standing orders) are reachable.
 
 What it may change is what you could change yourself: the roles and rights of others,
-other agents you connected included (that is the point: "give MoMo the web editor role").
+other agents you connected included (that is the point: "give agent-a the web editor role").
 Each such change is reported to you. An order rests on your current state: while you, the
 role or your right are switched off it does not work, and it works again when they are back,
 within its days. End the order to stop it for good. Someone with access to the server who

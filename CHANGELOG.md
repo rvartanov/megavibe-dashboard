@@ -1,6 +1,8 @@
 # Changelog / Wijzigingen
 
 ## Unreleased / Niet uitgebracht
+- Neutral names in comments, docs and tests, and the status of three decision records brought up to date (#241). The working rules now ask for both in every pull request. Design system 1.13.1 (comments only).
+- Neutrale namen in commentaar, docs en tests, en de status van drie besluiten bijgewerkt (#241). De werkregels vragen nu beide in elke pull request. Design system 1.13.1 (alleen commentaar).
 - MVD's own orders on a machine no longer count as a new service there, so they open no case and wake nobody. A service that only has such a name is still reported.
 - MVD's eigen opdrachten op een machine tellen daar niet meer als nieuwe dienst; ze openen geen zaak en wekken niemand. Een dienst die alleen zo heet, wordt nog wel gemeld.
 - The attention list on the hub's old address also shows the open Concierge cases, to who may read cases: they wake an agent too, and an agent with only that address could not see why.

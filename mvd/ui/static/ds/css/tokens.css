@@ -1,6 +1,6 @@
-/* Luxor design system tokens v1.13.0 (2026-12-22).
+/* MegaVibe design system tokens v1.13.1 (2026-12-22).
    HOUSE DEFAULT is Vitality design v1 (design-tokens.css + design.css), palette "vitality"
-   (the old name "luxor" is the same palette).
+   (a former palette name falls back to it).
    Light/dark: data-theme="light|dark", or no data-theme for the system theme.
    data-mode="light|dark" is the same switch for older pages.
    Colour themes: data-palette="volt|stroom|hartslag|led|logboek" (Vitality #57). They only redefine
@@ -147,7 +147,7 @@
   }
 }
 
-/* LED (Luxor: Estate Dashboard, 5-12-2026). Colour roles only, like the others.
+/* LED, for dashboards (5-12-2026). Colour roles only, like the others.
    Dark: green-black page, a clear step to the surface, phosphor green as --accent (icons, active
    markers, large text) and a bright --focus; buttons and links use a calmer --action.
    --attention is the hotel sign's orange for "needs you", separate in hue from --warning
@@ -173,7 +173,7 @@
   }
 }
 
-/* Logboek (MoMo's logboek, 14-12-2026): an editorial night palette for long reading.
+/* Logboek (14-12-2026): an editorial night palette for long reading.
    Dark is the main mode: ink-violet page, a clear step to the surface, cat-eye amber as
    --action and --accent; light is warm paper with violet. Colour roles only, like the others. */
 :root[data-palette="logboek"],

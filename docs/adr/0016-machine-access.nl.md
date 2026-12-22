@@ -16,7 +16,7 @@
   - ADR 0003 besluit 10: MVD controleert een opdracht live als de agent die opeist; de uitvoerder,
     die geen netwerk heeft, controleert de handtekening van MVD van hooguit 60 seconden oud
     (besluiten 3 en 10).
-  - ADR 0008: Aria, "de tunnel naar de machine", wordt deze module.
+  - ADR 0008: "de tunnel naar de machine", wordt deze module.
 - English: [0016-machine-access.md](0016-machine-access.md)
 
 ## Context

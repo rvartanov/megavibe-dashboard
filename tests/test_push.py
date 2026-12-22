@@ -314,7 +314,7 @@ def test_sending_needs_the_right_and_reaches_every_device(core: Core) -> None:
     nobody = core.identities.add("agent-z", Kind.AGENT)
     client = TestClient(create_app(core), base_url=MVD)
     _, weak = core.identities.issue_token(nobody.id, "test")
-    message = {"to": "person-a", "title": "ONE", "text": "@person-a look", "urgent": True}
+    message = {"to": "person-a", "title": "agent-a", "text": "@person-a look", "urgent": True}
     refused = client.post(
         "/api/core/push/send", json=message, headers={"Authorization": f"Bearer {weak}"}
     )
@@ -333,7 +333,7 @@ def test_sending_needs_the_right_and_reaches_every_device(core: Core) -> None:
     assert {c[0] for c in service.calls} == {phone.endpoint, laptop.endpoint}
     shown = phone.decrypt(service.calls[0][2])
     assert shown["notification"] == {
-        "title": "ONE",
+        "title": "agent-a",
         "body": "@person-a look",
         "navigate": MVD + "/#/approvals",
     }
@@ -432,10 +432,10 @@ def test_past_the_limit_one_more_waiting_message_then_nothing(core: Core) -> Non
 def test_with_no_device_the_message_goes_by_mail(core: Core) -> None:
     who = person(core)
     agent = sender(core)
-    core.push.send(agent, who, "ONE", "look", "#/cases", now=NOON)
+    core.push.send(agent, who, "agent-a", "look", "#/cases", now=NOON)
     mail = Mail()
     assert core.push.deliver_due(mailer=mail, now=NOON) == 1
-    assert mail.sent == [(who.id, "ONE", "look", MVD + "/#/cases")]
+    assert mail.sent == [(who.id, "agent-a", "look", MVD + "/#/cases")]
 
 
 def test_failed_devices_are_tried_again_then_mail(core: Core) -> None:
@@ -467,7 +467,7 @@ def test_the_mcp_tool_sends_as_the_agent(core: Core) -> None:
     agent = sender(core, "core.push.send")
     tool = next(t for t in core_web.tools(core) if t.name == "notify_person")
     assert tool.action == "core.push.send"
-    result = tool.handler(agent, {"to": who.name, "title": "ONE", "text": "@person-a"})
+    result = tool.handler(agent, {"to": who.name, "title": "agent-a", "text": "@person-a"})
     assert result["outcome"] == "queued"
     entries = [e for e in core.audit.recent(5) if e.action == "core.push.send"]
     assert entries
@@ -506,7 +506,7 @@ def test_the_mail_fallback_really_sends(tmp_path: Path) -> None:
         _, code = built.credentials.email_begin(who, "person-a@example.test")
         built.credentials.email_confirm(who, code)
         sent.clear()
-        built.push.send(sender(built), who, "ONE", "@person-a look", "#/cases", urgent=True)
+        built.push.send(sender(built), who, "agent-a", "@person-a look", "#/cases", urgent=True)
         assert core_web.deliver_push(built) == 1
         assert len(sent) == 1
         to, subject, text = sent[0]

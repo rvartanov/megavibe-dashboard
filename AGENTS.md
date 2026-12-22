@@ -9,13 +9,15 @@ baseline, notifications and interface rules. [docs/standards.md](docs/standards.
 version MVD applies, how, and where it differs. A stricter rule on this page wins. Exposure tier:
 internal ([SECURITY.md](SECURITY.md)).
 
-## The repository will become public
+## The repository is public
 
 Nothing personal or sensitive goes into code, tests, fixtures, docs, commit messages or pull
 request text: no hostnames, IP addresses, ports of a real install, e-mail addresses, account or
-activity ids, names of people, tokens or other secrets, and no data from a live system. Use
-made-up examples (`server-a`, `https://example.test`). Tests use synthetic data only. The
-privacy check in CI must stay green; do not try to get around it.
+activity ids, names of people, agents or own machines, tokens or other secrets, and no data from a
+live system. Use neutral stand-ins (`person-a`, `agent-a`, `server-a`, "the maintainer",
+`https://example.test`), and make what belongs to one install a setting. A comment gives the
+reason, not who asked for it. Tests use synthetic data only. The privacy check in CI must stay
+green; do not try to get around it.
 
 ## Layout
 
@@ -58,7 +60,7 @@ privacy check in CI must stay green; do not try to get around it.
 - Artwork and icons: use [`brand/`](brand/README.md); never draw a new logo.
 - Everything works without AI. Text from an agent or a message never grants authority.
 - Every behaviour change adds a line under `## Unreleased` in `CHANGELOG.md` and updates the docs
-  that describe it. Docs are neutral: present tense, nothing about one install.
+  that describe it, in the same pull request; nothing to update: say so there. Docs are neutral: present tense, nothing about one install.
 
 ## Checks to run
 

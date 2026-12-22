@@ -14,7 +14,7 @@
     of a session, not each command in it (decision 7).
   - ADR 0003 decision 10: MVD checks an order live when the agent claims it; the runner, which has
     no network, checks MVD's signature of at most 60 seconds old (decisions 3 and 10).
-  - ADR 0008: Aria, "the tunnel to the machine", becomes this module.
+  - ADR 0008: "the tunnel to the machine", becomes this module.
 - Nederlands: [0016-machine-access.nl.md](0016-machine-access.nl.md)
 
 ## Context
