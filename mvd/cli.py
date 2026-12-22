@@ -3,7 +3,8 @@
 Subcommands: ``mvd --version``, ``mvd init``, ``mvd serve`` and
 ``mvd link``, ``mvd audit verify <path>``, ``mvd monitoring validate|run|status|record|import`` and
 ``mvd system routes|preview|apply|rollback|status|recheck|abandon`` and
-``mvd security import``, ``mvd hub import`` and ``mvd operator service|role|connect``.
+``mvd security import``, ``mvd hub import``, ``mvd docs export`` and
+``mvd operator service|role|connect``.
 Messages come from the i18n catalogues; the language follows ``MVD_LANG``,
 then ``LC_ALL``, ``LC_MESSAGES`` and ``LANG``.
 """
@@ -160,6 +161,7 @@ def build_parser(lang: str) -> argparse.ArgumentParser:
     send.set_defaults(func=_wake_send)
     _security_parsers(commands, t)
     _hub_parsers(commands, t)
+    _docs_parsers(commands, t)
     cli_operator.add_parsers(commands, t)
 
     link = commands.add_parser("link", help=t("cli.help.link"))
@@ -195,6 +197,18 @@ def _hub_parsers(commands: Any, t: Callable[[str], str]) -> None:
     revoke.add_argument("--data", type=Path, required=True, help=t("cli.help.data"))
     revoke.add_argument("--id", required=True, metavar="ID", help=t("cli.help.hub_token_id"))
     revoke.set_defaults(func=_hub_token_revoke)
+
+
+def _docs_parsers(commands: Any, t: Callable[[str], str]) -> None:
+    group = commands.add_parser("docs", help=t("cli.help.docs"))
+    sub = group.add_subparsers(dest="docs_command", metavar="COMMAND")
+    export = sub.add_parser("export", help=t("cli.help.docs_export"))
+    export.add_argument("--data", type=Path, required=True, help=t("cli.help.data"))
+    export.add_argument(
+        "--out", type=Path, required=True, metavar="DIR", help=t("cli.help.docs_export_out")
+    )
+    export.add_argument("--no-values", action="store_true", help=t("cli.help.docs_no_values"))
+    export.set_defaults(func=_docs_export)
 
 
 def _monitoring_parsers(commands: Any, t: Callable[[str], str]) -> None:
@@ -317,6 +331,31 @@ def _system_export(args: argparse.Namespace, lang: str) -> int:
     finally:
         core.store.close()
     print(i18n.translate("cli.system.export.done", lang, **done))
+    return EXIT_OK
+
+
+def _docs_export(args: argparse.Namespace, lang: str) -> int:
+    """Render the wiki to plain files for the daily copy; counts only."""
+    from mvd.app import DOCS_EXPORT_ERRORS, build_core, docs_export
+
+    def t(key: str, **params: object) -> str:
+        return i18n.translate(key, lang, **params)
+
+    core = build_core(args.data)
+    try:
+        done = docs_export(core, args.out, with_values=not args.no_values, lang=lang)
+    except DOCS_EXPORT_ERRORS as exc:
+        print(t("cli.docs.export.failed", reason=exc), file=sys.stderr)
+        return EXIT_PROBLEMS
+    except OSError as exc:
+        print(t("cli.docs.export.failed", reason=exc.strerror or exc), file=sys.stderr)
+        return EXIT_UNREADABLE
+    finally:
+        core.store.close()
+    shown = ("pages", "registers", "log", "filled", "changed", "removed")
+    print(t("cli.docs.export.done", **{key: done[key] for key in shown}))
+    if done["withheld"] or done["missing"]:
+        print(t("cli.docs.export.left", withheld=done["withheld"], missing=done["missing"]))
     return EXIT_OK
 
 
