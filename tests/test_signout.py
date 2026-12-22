@@ -195,9 +195,11 @@ def test_a_password_change_signs_the_other_sessions_out(
 def test_revoking_the_token_behind_a_session_signs_out(
     core: Core, client: TestClient, service: Service
 ) -> None:
-    _ready(core, client)
+    _, _, sid, _, _ = _ready(core, client)
     with core.store.reading() as conn:
-        token_id = conn.execute("SELECT token FROM web_session").fetchone()[0]
+        token_id = conn.execute(
+            "SELECT token FROM web_session WHERE hash = ?", (digest(sid),)
+        ).fetchone()[0]
     core.identities.revoke_token(str(token_id))
     assert core.signouts.run() == 1
     assert "reason=session" in _audit(core)[0].target
