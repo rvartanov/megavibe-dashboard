@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections.abc import Iterator
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -230,14 +231,14 @@ def test_waiting_is_an_ordinary_register_until_the_import(
 ) -> None:
     world.entry(register, "day", 0)
     assert world.run(register, "task_list", owner="anyone")["tasks"] == []
-    world.add("person-a", kind=Kind.PERSON)
+    world.add("person-a", *BOARD, kind=Kind.PERSON)
     tasks_import(world.core, "person-a", apply=True)
     (task,) = world.run(register, "task_list", owner="anyone")["tasks"]
     assert (task["title"], task["owner"]["name"]) == ("Pick a day", "person-a")
 
 
 def test_waiting_and_its_task_follow_each_other(world: World, register: Principal) -> None:
-    world.add("person-a", kind=Kind.PERSON)
+    world.add("person-a", *BOARD, kind=Kind.PERSON)
     tasks_import(world.core, "person-a", apply=True)
     long = "First line\n" + "word " * 60
     world.entry(register, "day", 0, what=long)
@@ -269,12 +270,16 @@ def test_waiting_and_its_task_follow_each_other(world: World, register: Principa
     world.entry(register, "day", 6, what="Shorter", retired=True)
     assert task()["outcome"] == "dropped"
     assert world.shown(register, "day")["version"] == 7
-    world.run(register, "task_reopen", id="T-1")
-    assert world.shown(register, "day")["retired"] is False
+    # Putting an entry back in use is for who may write the register, not for the board.
+    with pytest.raises(ToolError, match="retired"):
+        world.run(register, "task_reopen", id="T-1")
+    assert task()["status"] == "done"
+    world.entry(register, "day", 7, what="Shorter")
+    assert task()["status"] == "todo"
 
 
 def test_a_done_entry_makes_a_task_only_when_it_opens(world: World, register: Principal) -> None:
-    world.add("person-a", kind=Kind.PERSON)
+    world.add("person-a", *BOARD, kind=Kind.PERSON)
     tasks_import(world.core, "person-a", apply=True)
     world.entry(register, "day", 0, status="done")
     assert world.run(register, "task_list", owner="anyone")["tasks"] == []
@@ -313,7 +318,7 @@ def test_the_import_makes_a_task_of_each_and_runs_again_safely(
 ) -> None:
     ids = _before_the_import(world)
     raiser = world.add("raiser")
-    world.add("person-a", kind=Kind.PERSON)
+    world.add("person-a", *BOARD, kind=Kind.PERSON)
     world.entry(register, "day", 0, raised_by="raiser")
     world.entry(register, "over", 0, what="Long ago", status="done")
     world.entry(register, "gone", 0, what="Not needed")
@@ -363,9 +368,48 @@ def test_a_message_without_a_task_keeps_working(world: World) -> None:
     assert world.column(ids["open"]) == "done"
 
 
-def test_the_waiting_owner_is_an_active_person(world: World) -> None:
-    world.add("agent-a")
-    for name in ("agent-a", "nobody-here"):
+def test_the_import_copes_with_unchecked_entries(world: World, register: Principal) -> None:
+    """The hub import copies entry data as it was."""
+    world.add("person-a", *BOARD, kind=Kind.PERSON)
+    world.entry(register, "day", 0)
+    odd = {"what": "Two\nlines", "since": "last spring", "page": ["a", "b"], "raised_by": ["x"],
+           "status": "open"}  # fmt: skip
+    with world.core.store.transaction() as conn:
+        conn.execute(
+            "INSERT INTO docs_entry SELECT register, key, 2, ?, retired, reason, author, actor,"
+            " created_at FROM docs_entry",
+            (json.dumps(odd),),
+        )
+    tasks_import(world.core, "person-a", apply=True)
+    task = task_store.Tasks(world.core.store).get(1)
+    assert (task.title, task.text, task.links) == ("Two lines", "Two\nlines", [])
+    assert datetime.fromisoformat(task.created_at).year > 2025
+
+
+def test_the_import_refuses_a_waiting_register_of_another_shape(
+    world: World, register: Principal
+) -> None:
+    world.add("person-a", *BOARD, kind=Kind.PERSON)
+    fields = [*FIELDS[:-1], {"name": "status", "type": "enum", "options": ["open", "closed"]}]
+    world.run(register, "reg_define", name="waiting", title="Waiting", fields=fields)
+    with pytest.raises(TASKS_IMPORT_ERRORS, match="open or done"):
+        tasks_import(world.core, "person-a", apply=False)
+
+
+def test_the_import_refuses_more_than_a_board_holds(
+    world: World, register: Principal, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world.add("person-a", *BOARD, kind=Kind.PERSON)
+    world.entry(register, "day", 0)
+    monkeypatch.setattr("mvd.tasks.importer.MAX_OPEN", 0)
+    with pytest.raises(TASKS_IMPORT_ERRORS, match="open tasks"):
+        tasks_import(world.core, "person-a", apply=False)
+
+
+def test_the_waiting_owner_is_an_active_person_who_reads_the_board(world: World) -> None:
+    world.add("agent-a", *BOARD)
+    world.add("person-b", kind=Kind.PERSON)
+    for name in ("agent-a", "person-b", "nobody-here"):
         with pytest.raises(TASKS_IMPORT_ERRORS):
             tasks_import(world.core, name, apply=True)
 
@@ -375,7 +419,7 @@ def test_the_command_prints_counts_only(
 ) -> None:
     _before_the_import(world)
     world.entry(register, "day", 0)
-    world.add("person-a", kind=Kind.PERSON)
+    world.add("person-a", *BOARD, kind=Kind.PERSON)
     world.core.store.close()
     args = ["tasks", "import", "--data", str(tmp_path / "data"), "--waiting-owner"]
     assert cli.main([*args, "nobody-here"]) != 0

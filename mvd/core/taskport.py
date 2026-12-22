@@ -24,7 +24,8 @@ WAITING = "waiting"  # an entry of the register ``waiting``, by its key
 STATES = ("open", "accepted", "done", "refused")
 
 # Writes a task's new status on its source: who did it, the source's id, the status in the
-# source's words, and the task's number (``T-42``) as the reason.
+# source's words, and the task's number (``T-42``) as the reason. It raises
+# :class:`TaskPortError` when the source cannot take that status; the task then stays as it was.
 TaskMirror = Callable[[Principal, str, str, str], None]
 
 

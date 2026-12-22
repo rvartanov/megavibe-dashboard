@@ -161,17 +161,17 @@ class _Ops:
         same transaction, or neither."""
         port = self.core.tasks.port
         state, what = entry.data.get("status"), entry.data.get("what")
-        if port is None or state not in ("open", "done") or not isinstance(what, str):
+        if port is None or not isinstance(state, str) or not isinstance(what, str):
             return  # a register of this name with other fields has no tasks
         before = next(iter(self.registers.history(entry.register, entry.key)[1:2]), None)
         try:
             port.entry_written(
                 who,
                 entry.key,
-                "retired" if entry.retired else state,
+                "retired" if entry.retired else "open" if state == "open" else "done",
                 what=what,
                 new_text=before is None or before.data.get("what") != what,
-                page=entry.data.get("page"),
+                page=regs.page_of(entry),
             )
         except TaskPortError as exc:
             raise regs.RegisterError(str(exc), code="task") from None

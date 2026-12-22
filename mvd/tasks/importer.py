@@ -18,7 +18,7 @@ from mvd.core.context import Core
 from mvd.core.identity import Kind
 from mvd.core.taskport import MESSAGE, WAITING
 from mvd.tasks.port import board_for, new_fields
-from mvd.tasks.store import ESTATE, Tasks
+from mvd.tasks.store import ESTATE, MAX_OPEN, Tasks, board_scope
 
 # A message's status as status and outcome of its task (decision 12).
 STATUS = {
@@ -81,6 +81,8 @@ def run_import(
     if person is None or not person.active or person.kind is not Kind.PERSON:
         raise TasksImportError("--waiting-owner is not an active person here")
     store = Tasks(core.store)
+    if not core.permissions.allowed(person, "tasks.task.read", board_scope(ESTATE)):
+        raise TasksImportError("--waiting-owner may not read the board estate")
     with core.store.atomic() as conn:
         given, waiting = read_given(), read_waiting()
         messages = [g for g in given if store.sourced(MESSAGE, g.message) is None]
@@ -92,6 +94,8 @@ def run_import(
             waiting=len(entries),
             skipped=len(given) + len(waiting) - len(messages) - len(entries),
         )
+        if report.open_messages + report.waiting > MAX_OPEN:
+            raise TasksImportError(f"more than {MAX_OPEN} open tasks: close some first")
         if not apply:
             return report
         rows: list[tuple[str, dict[str, Any]]] = [

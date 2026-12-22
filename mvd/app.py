@@ -87,7 +87,7 @@ from mvd.docs import dates as docs_dates
 from mvd.docs import export as docs_export_module
 from mvd.docs import hub_import as docs_hub
 from mvd.docs.pages import PageError
-from mvd.docs.registers import RegisterNotFound, Registers
+from mvd.docs.registers import RegisterError, RegisterNotFound, Registers
 from mvd.monitoring import catalog as monitoring_catalog
 from mvd.monitoring import importer as monitoring_importer
 from mvd.monitoring import model as monitoring_model
@@ -517,7 +517,7 @@ def hub_import(core: Core, source: Path, *, apply: bool) -> HubImportReport:
     return report
 
 
-TASKS_IMPORT_ERRORS = (tasks_importer.TasksImportError,)
+TASKS_IMPORT_ERRORS = (tasks_importer.TasksImportError, RegisterError)
 
 
 def tasks_import(core: Core, waiting_owner: str, *, apply: bool) -> tasks_importer.Report:
