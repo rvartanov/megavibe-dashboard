@@ -111,6 +111,19 @@ def test_init_creates_one_admin_and_prints_a_working_token(
         core.store.close()
 
 
+@pytest.mark.parametrize("name", ["Alex Example", "", ".x", "a" * 49])
+def test_init_refuses_a_name_mvd_cannot_use(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], name: str
+) -> None:
+    data = tmp_path / "data"
+    assert cli.main(["init", "--data", str(data), "--admin", name], EN) == 1
+    out = capsys.readouterr()
+    assert out.out == ""
+    assert "cannot be a name" in out.err
+    assert "alex-example" in out.err
+    assert not data.exists()
+
+
 def test_init_gives_every_risky_action_of_every_domain_by_name(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
