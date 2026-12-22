@@ -24,6 +24,7 @@ EXPECTED_PACKAGES = {
     "concierge",
     "communication",
     "docs",
+    "tasks",
     "security",
     "monitoring",
     "system",
