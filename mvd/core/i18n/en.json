@@ -826,6 +826,7 @@
   "monitoring.type.push": "Reports in",
   "monitoring.type.reboot": "Restart needed",
   "monitoring.type.site": "Public site security",
+  "monitoring.type.snmp": "Network device",
   "monitoring.type.tcp": "Port answers",
   "monitoring.type.tls": "Certificate valid",
   "monitoring.type.units": "System services run",

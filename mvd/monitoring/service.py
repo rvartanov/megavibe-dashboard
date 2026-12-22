@@ -963,7 +963,7 @@ class Service:
 def target_of(check: Check) -> str | None:
     """What a check looks at, as a person names it: the host of a web address, a host or a
     domain name. Never the whole address (it may carry a path or a key)."""
-    if check.via is not None:
+    if check.via is not None and check.type != "snmp":  # that one looks at another device
         path = check.settings.get("path", "/") if check.type == "disk" else None
         return f"{check.via} {path}" if path else check.via
     url = check.settings.get("url")

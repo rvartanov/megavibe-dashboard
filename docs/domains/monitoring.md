@@ -11,7 +11,7 @@ without AI. It replaces Argos (see [How Argos maps to MVD](#how-argos-maps-to-mv
   `site` (is a public website set up safely), `domain` (registration, over RDAP), `dns` and
   `tcp` (a port answers). A *push* type (`push`) is reported by a service or a script. An
   *agent* type (`disk`, `memory`, `units`, `reboot`) is measured by `mvd-agent` on the machine
-  itself. A new kind of watching is a new monitor type in code, with tests; the registry
+  itself, or (`snmp`) near it. A new kind of watching is a new monitor type in code, with tests; the registry
   never holds a free-form command.
 - **The observation contract (LED, schema version 2).** Statuses are `healthy`, `degraded`,
   `failed` and `unknown`. Every observation has a freshness window; a stale observation counts
@@ -76,7 +76,7 @@ parent = "home-net"      # optional; the tree must not loop
 [[check]]
 id = "web-app.http"
 system = "web-app"
-type = "http"            # http, tls, site, domain, dns, tcp, push, disk, memory, units or reboot
+type = "http"            # http, tls, site, domain, dns, tcp, push, disk, memory, units, reboot or snmp
 interval_seconds = 60    # at least 30; default 300
 severity = 1             # 1 is the most urgent; default 2
 url = "https://app.example.test/health"
@@ -97,10 +97,11 @@ Settings per type (`site` refuses a setting it does not know):
 | `memory` | `warn_percent` (90), `fail_percent` (97) of the memory in use. |
 | `units` | `require` (systemd units that must run, else failed), `ignore`. Any other failed unit is degraded. |
 | `reboot` | none. Degraded when an update asked for a restart. Reads `/run/reboot-required`, which Debian and Ubuntu write only with `unattended-upgrades` or `update-notifier-common` installed; without them it is always healthy. |
+| `snmp` | A router or switch near the machine; see [network devices](#network-devices-over-snmpv3). |
 
 ### Checks measured on the machine
 
-The last four types need `via = "server-a"`: the name of a machine with an enrolled `mvd-agent` (see
+The last five types need `via = "server-a"`: the name of a machine with an enrolled `mvd-agent` (see
 [system.md](system.md#machines-and-their-agents)); the other types take no `via`. The agent gets
 the type and the settings of its own machine's checks with `GET /api/system/agent/desired`,
 measures the ones that are due and reports to `POST /api/system/agent/checks`, with the token it
@@ -204,10 +205,24 @@ Mail settings are not part of the registry; a `[notify]` table is refused with a
 
 A router or switch can tell more than "a port answers": whether its internet connection is up,
 how much traffic passes and whether a cable gives errors. `mvd-agent` reads that on a machine in
-the same network (`agent/mvd_agent/checks/snmp.py`). The reader and its judgement are in; the
-registry type `snmp` follows with the agent's own checks
-([#54](https://github.com/rvartanov/megavibe-dashboard/issues/54)), so it cannot be used from the
-registry yet.
+the same network (`agent/mvd_agent/checks/snmp.py`), for a check of type `snmp`:
+
+```toml
+[[check]]
+id = "router.wan"
+system = "home-net"
+type = "snmp"
+via = "server-a"                       # the machine whose agent measures
+host = "router.example.test"
+interfaces = ["wan"]
+credential = "shared/network/router"   # the vault item; never the secret itself
+interval_seconds = 60
+severity = 1
+```
+
+Two bad results in a row open an incident and send a notice, like any other check. When MVD runs
+outside this network, its agent cannot report while the internet connection is down: then the check
+turns `unknown` because the results stop, and the notice says that instead of "No connection".
 
 - **SNMPv3 with `authPriv` only**: every message is signed (SHA-1, or SHA-256 or SHA-512 with
   `auth_protocol`) and encrypted (AES-128). There is no v1 or v2c and there are no community
@@ -227,7 +242,7 @@ registry yet.
 | `credential` | - | The vault item with the sign-in, as `folder/name`. Never the secret itself. |
 | `auth_protocol` | `sha` | `sha`, `sha256` or `sha512`; take the strongest the device has. |
 | `max_errors_per_minute` | 10 | In and out together, per port. |
-| `timeout_seconds` | 10 | For the whole reading, at most 60. |
+| `timeout_seconds` | 10 | For the whole reading, at most 15. |
 
 ### Setting up the device safely
 
@@ -246,7 +261,9 @@ registry yet.
 6. Make a role that may read that folder only (`security.secret.read` on
    `vault:shared/network`, in the mode free or report: with approve every reading would wait for
    a person), let an agent of its own fill it, and store that agent's token in a
-   private file (mode 0600) of the agent user on the measuring machine. The machine's own token
+   private file (mode 0600) of the agent user on the measuring machine. Give `mvd-agent report`
+   that file with `--vault-token-file`, and keep it running with `--interval`: with `--once` there
+   is no previous measurement, so no traffic and no errors a minute. The machine's own token
    never reads the vault ([ADR 0006](../adr/0006-central-routes-dns-certificates.md)).
 7. Install the agent there with its extra: `mvd-agent[snmp]` (Python 3.11.5 or newer).
 

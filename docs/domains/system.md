@@ -384,7 +384,8 @@ mvd-agent enrol --url https://mvd.example.test --machine server-a --token-file /
 # every minute (a systemd service), or --once to try it
 mvd-agent report --url https://mvd.example.test --token-file /var/lib/mvd-agent/token \
     [--caddy-admin http://127.0.0.1:2019] [--caddy /usr/bin/caddy] [--tailscale /usr/bin/tailscale] \
-    [--managed-file /etc/caddy/mvd.d/mvd.caddy --caddyfile /etc/caddy/Caddyfile]
+    [--managed-file /etc/caddy/mvd.d/mvd.caddy --caddyfile /etc/caddy/Caddyfile] \
+    [--vault-token-file /var/lib/mvd-agent/vault-token]
 ```
 
 It reads the running Caddy configuration from the local admin interface (loopback addresses
@@ -393,6 +394,11 @@ the machine itself (issuer and expiry when the system trust store verifies it, o
 unknown) and `tailscale serve status --json`. A reader that fails gives an empty list; the
 report still goes out. The token file must be mode 0600 and owned by the agent user; the
 address must be https.
+
+**A second token for the vault.** The machine's own token never reads the vault. Only a check that
+signs in to a device needs one: `--vault-token-file` names a second private file (also mode 0600)
+with the token of an agent whose role reads one vault folder; see
+[network devices](monitoring.md#network-devices-over-snmpv3).
 
 **Applying routes.** With `--managed-file /etc/caddy/mvd.d/mvd.caddy` (and `--caddyfile`,
 default `/etc/caddy/Caddyfile`) the agent also applies the routes MVD wants on the machine. The

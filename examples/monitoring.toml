@@ -97,3 +97,16 @@ type = "reboot"
 via = "server-a"
 interval_seconds = 3600
 severity = 3
+
+# A router read over SNMPv3 by the agent of a machine in the same network. credential names a
+# vault item; the secret itself is never in this file (docs/domains/monitoring.md).
+[[check]]
+id = "router.wan"
+system = "home-net"
+type = "snmp"
+via = "server-a"
+host = "router.example.test"
+interfaces = ["wan"]
+credential = "shared/network/router"
+interval_seconds = 60
+severity = 1

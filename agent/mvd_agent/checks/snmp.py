@@ -59,7 +59,7 @@ OPER_STATUS = {
 }
 MAX_PORTS = 6  # an observation holds at most 50 metrics
 MAX_DEVICE_PORTS = 1024  # a device that keeps naming ports is cut off here
-MAX_TIMEOUT = 60.0
+MAX_TIMEOUT = 15.0  # below the limit of a whole check (mvd_agent.checks.TIME_LIMIT)
 MIN_RATE_SECONDS = 10.0  # shorter than this, one error would look like many a minute
 TRY_SECONDS = 2.0
 RETRIES = 2
@@ -386,6 +386,11 @@ FAILURES: dict[str, tuple[str, str, str]] = {
         "The answer of the device is not understood.",
         "Het antwoord van het apparaat is niet te begrijpen.",
     ),
+    "no_vault_token": (
+        "unknown",
+        "The measuring machine has no token for the vault.",
+        "De machine die meet heeft geen token voor de kluis.",
+    ),
     "credential_missing": (
         "unknown",
         "The sign-in for the device could not be read from the vault.",
@@ -502,15 +507,18 @@ def _grown(now: Mapping[str, float], before: Mapping[str, float], key: str) -> f
 @dataclass(frozen=True)
 class SnmpCheck:
     """Measures one device. ``secret`` gives a vault item by reference and ``forget`` drops
-    a kept copy (:class:`mvd_agent.vault.VaultReader`)."""
+    a kept copy (:class:`mvd_agent.vault.VaultReader`). Without ``secret`` this machine has no
+    access to the vault, and every measurement says so."""
 
-    secret: Callable[[str], str]
+    secret: Callable[[str], str] | None
     forget: Callable[[str], None] = lambda reference: None
     read: Reader = read_device
 
     def measure(self, raw: Mapping[str, Any], now: datetime, previous: Previous | None) -> Result:
         """One measurement; ``ValueError`` for settings that are not valid."""
         settings = Settings.parse(raw)
+        if self.secret is None:
+            return failure("no_vault_token")
         try:
             try:
                 item = self.secret(settings.credential)

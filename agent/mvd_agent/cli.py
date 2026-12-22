@@ -3,14 +3,16 @@
     mvd-agent enrol --url URL --machine NAME --token-file PATH   (code on standard input)
     mvd-agent report --url URL --token-file PATH [--caddy-admin URL] [--caddy PATH]
                      [--tailscale PATH] [--interval SECONDS] [--once]
-                     [--managed-file PATH --caddyfile PATH]
+                     [--managed-file PATH --caddyfile PATH] [--vault-token-file PATH]
 
 ``enrol`` trades a one-time code from MVD for the machine's token and stores it in a private
 file. ``report`` reads what the local Caddy serves (read only) and reports it to MVD, once or
 every ``--interval`` seconds. With ``--managed-file`` it also applies the routes MVD wants
 on this machine to that one file and reloads the local Caddy (:mod:`mvd_agent.apply`);
 without it the agent changes nothing on the machine. It also measures the checks that MVD's
-monitoring asks of this machine (:mod:`mvd_agent.checks`) and reports their results.
+monitoring asks of this machine (:mod:`mvd_agent.checks`) and reports their results. A check
+that signs in to a device reads that sign-in from the vault with the token in
+``--vault-token-file``, never with the machine's own token.
 """
 
 from __future__ import annotations
@@ -25,9 +27,11 @@ from typing import Any
 
 from mvd_agent import __version__, collect
 from mvd_agent.apply import Applier
-from mvd_agent.checks import Rounds
+from mvd_agent.checks import TYPES, Rounds
+from mvd_agent.checks.snmp import SnmpCheck
 from mvd_agent.client import AgentError, call, check_url, read_token, write_token
 from mvd_agent.messages import text
+from mvd_agent.vault import VaultReader
 
 DEFAULT_ADMIN = "http://127.0.0.1:2019"
 
@@ -108,10 +112,20 @@ def applier(args: argparse.Namespace) -> Applier | None:
     )
 
 
+def rounds_for(args: argparse.Namespace) -> Rounds:
+    """The checks this agent can measure."""
+    if args.vault_token_file is None:
+        snmp = SnmpCheck(None)
+    else:
+        vault = VaultReader(args.url, args.vault_token_file)
+        snmp = SnmpCheck(vault.read, vault.forget)
+    return Rounds({**TYPES, "snmp": snmp.measure})
+
+
 def report(args: argparse.Namespace) -> int:
     base = check_url(args.url)
     applying = applier(args)
-    rounds = Rounds()
+    rounds = rounds_for(args)
     while True:
         try:
             token = read_token(args.token_file)
@@ -185,6 +199,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         default=Path("/etc/caddy/Caddyfile"),
         help=text("cli.caddyfile.help"),
     )
+    p_report.add_argument("--vault-token-file", type=Path, help=text("cli.vault_token_file.help"))
     p_report.set_defaults(run=report)
 
     args = parser.parse_args(argv)

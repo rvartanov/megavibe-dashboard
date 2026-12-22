@@ -29,6 +29,9 @@ TEXTS: dict[str, dict[str, str]] = {
         "cli.once.help": "report once and stop",
         "cli.managed_file.help": "apply MVD's routes to this file, which the Caddyfile imports",
         "cli.caddyfile.help": "the Caddyfile to validate and reload after an apply",
+        "cli.vault_token_file.help": (
+            "the private file with a second token, for checks that need a sign-in from the vault"
+        ),
         "cli.apply.done": "applied revision {revision}",
         "cli.apply.failed": "revision {revision} not applied ({code}); the previous file is back",
         "facts.help": "write what only root can read to a file for mvd-agent",
@@ -64,6 +67,10 @@ TEXTS: dict[str, dict[str, str]] = {
             "pas de routes van MVD toe op dit bestand, dat de Caddyfile importeert"
         ),
         "cli.caddyfile.help": "de Caddyfile om na het toepassen te controleren en te herladen",
+        "cli.vault_token_file.help": (
+            "het privébestand met een tweede token, voor controles die een inlog uit de kluis"
+            " nodig hebben"
+        ),
         "cli.apply.done": "revisie {revision} toegepast",
         "cli.apply.failed": (
             "revisie {revision} niet toegepast ({code}); het vorige bestand staat terug"

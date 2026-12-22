@@ -11,12 +11,15 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from mvd_agent import vault
+from mvd_agent.checks import snmp
 
 from mvd import monitoring
 from mvd.app import DOMAINS, build_core, create_app
 from mvd.core.context import Core
 from mvd.core.events import Event
 from mvd.core.identity import Kind
+from mvd.monitoring.monitors import agent
 from mvd.monitoring.registry import RegistryError
 
 REGISTRY = """
@@ -266,6 +269,12 @@ def test_a_removed_machine_cannot_report(world: World) -> None:
     assert world.send(result()).status_code == 401
 
 
+SNMP = """type = "snmp"
+via = "server-a"
+host = "router.example.test"
+interfaces = ["wan"]
+credential = "shared/network/router"
+"""
 CHECK = '[[system]]\nid = "s"\nkind = "machine"\n[[check]]\nid = "c"\nsystem = "s"\n'
 
 
@@ -285,6 +294,18 @@ CHECK = '[[system]]\nid = "s"\nkind = "machine"\n[[check]]\nid = "c"\nsystem = "
         ('type = "units"\nvia = "server-a"\nignore = "a.service"', "unit names"),
         ('type = "units"\nvia = "server-a"\nignore = ["a.timer", "a.timer"]', "each once"),
         ('type = "reboot"\nvia = "server-a"\ndays = 1', "unknown setting"),
+        (SNMP.replace('via = "server-a"\n', ""), "needs via"),
+        (SNMP + 'community = "public"', "unknown setting 'community'"),
+        (SNMP + 'version = "2c"', "unknown setting 'version'"),
+        (SNMP.replace("router.example.test", "user@router"), "plain host name"),
+        (SNMP + "port = 0", "from 1 to 65535"),
+        (SNMP.replace('["wan"]', "[]"), "interfaces must be"),
+        (SNMP.replace('["wan"]', '["wan", "wan"]'), "each once"),
+        (SNMP.replace("shared/network/router", "synthetic-secret"), "must be a vault item"),
+        (SNMP + 'auth_protocol = "md5"', "auth_protocol must be one of"),
+        (SNMP + "max_errors_per_minute = 0", "above 0"),
+        (SNMP + "timeout_seconds = nan", "above 0"),
+        (SNMP + "timeout_seconds = 16", "at most 15"),
     ],
 )
 def test_wrong_settings_are_refused_when_the_registry_loads(
@@ -294,3 +315,20 @@ def test_wrong_settings_are_refused_when_the_registry_loads(
     file.write_text(CHECK + lines + "\n")
     with pytest.raises(RegistryError, match=problem):
         monitoring.load_registry(file)
+
+
+def test_a_wrong_vault_reference_is_not_repeated(tmp_path: Path) -> None:
+    file = tmp_path / "r.toml"
+    file.write_text(CHECK + SNMP.replace("shared/network/router", "synthetic-secret"))
+    with pytest.raises(RegistryError) as raised:
+        monitoring.load_registry(file)
+    assert "synthetic-secret" not in str(raised.value)
+
+
+def test_the_agent_and_mvd_agree_on_the_settings_of_snmp() -> None:
+    assert agent.SNMP_KEYS == snmp.KEYS
+    assert agent.SNMP_AUTH == snmp.AUTH
+    assert agent.SNMP_MAX_PORTS == snmp.MAX_PORTS
+    assert agent.SNMP_MAX_TIMEOUT == snmp.MAX_TIMEOUT
+    assert agent.PORT_NAME.pattern == snmp.PORT_NAME.pattern
+    assert agent.MAX_REFERENCE_PART == vault.MAX_PART

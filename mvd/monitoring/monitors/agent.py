@@ -1,5 +1,5 @@
-"""Checks that the machine's own agent measures (issue #54): ``disk``, ``memory``,
-``units`` and ``reboot``.
+"""Checks that a machine's agent measures (issue #54): ``disk``, ``memory``, ``units`` and
+``reboot`` of the machine itself, and ``snmp``, a network device near it (issue #19).
 
 MVD cannot see these from outside, so the registry names the machine with ``via`` and
 ``mvd-agent`` there measures them (``mvd_agent.checks``, the same type names). Here only their
@@ -9,6 +9,7 @@ command. When its results stop coming, the check turns ``unknown`` like a silent
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Callable
 from typing import Any
@@ -18,6 +19,21 @@ from mvd.monitoring.registry import Check
 
 UNIT = re.compile(r"[A-Za-z0-9_][A-Za-z0-9:_.@\\-]{0,200}\.(service|timer|mount|socket|path)")
 MAX_UNITS = 50
+# Of the snmp type; the agent (`mvd_agent.checks.snmp`) checks the same again.
+SNMP_KEYS = {
+    "host",
+    "port",
+    "interfaces",
+    "credential",
+    "auth_protocol",
+    "max_errors_per_minute",
+    "timeout_seconds",
+}
+SNMP_AUTH = ("sha", "sha256", "sha512")
+SNMP_MAX_PORTS = 6
+SNMP_MAX_TIMEOUT = 15  # the agent gives one check 20 seconds in all
+PORT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._:/@-]{0,63}")
+MAX_REFERENCE_PART = 128
 
 
 def _known(check: Check, names: set[str]) -> None:
@@ -85,9 +101,70 @@ def reboot(check: Check) -> None:
     _known(check, set())
 
 
+def snmp(check: Check) -> None:
+    """``host``, ``port`` (161), ``interfaces``, ``credential`` (a vault item, never the secret),
+    ``auth_protocol`` (``sha``), ``max_errors_per_minute`` (10), ``timeout_seconds`` (10).
+
+    SNMPv3 with sign-in and encryption is all there is: a version or a community is an unknown
+    setting."""
+    _known(check, SNMP_KEYS)
+    host = check.settings.get("host")
+    if (
+        not isinstance(host, str)
+        or not 0 < len(host) <= 253
+        or not host.isprintable()
+        or any(c in host for c in "/ @[]")
+    ):
+        raise ValueError(f"check {check.id}: host must be a plain host name or address")
+    port = check.settings.get("port", 161)
+    if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
+        raise ValueError(f"check {check.id}: port must be a whole number from 1 to 65535")
+    names = check.settings.get("interfaces")
+    if (
+        not isinstance(names, list)
+        or not 1 <= len(names) <= SNMP_MAX_PORTS
+        or not all(isinstance(n, str) and PORT_NAME.fullmatch(n) for n in names)
+        or len(set(names)) != len(names)
+    ):
+        raise ValueError(
+            f"check {check.id}: interfaces must be a list of 1 to {SNMP_MAX_PORTS} port names,"
+            " each once"
+        )
+    if not _is_reference(check.settings.get("credential")):
+        # Without the value: someone may have put the secret itself there.
+        raise ValueError(f"check {check.id}: credential must be a vault item, folder/name")
+    if check.settings.get("auth_protocol", "sha") not in SNMP_AUTH:
+        raise ValueError(f"check {check.id}: auth_protocol must be one of {', '.join(SNMP_AUTH)}")
+    _above_zero(check, "max_errors_per_minute", 10)
+    if _above_zero(check, "timeout_seconds", 10) > SNMP_MAX_TIMEOUT:
+        raise ValueError(f"check {check.id}: timeout_seconds must be at most {SNMP_MAX_TIMEOUT}")
+
+
+def _is_reference(value: Any) -> bool:
+    if not isinstance(value, str) or not value.isprintable():
+        return False
+    folder, _, name = value.rpartition("/")
+    return all(folder.split("/")) and all(
+        0 < len(part) <= MAX_REFERENCE_PART for part in (folder, name)
+    )
+
+
+def _above_zero(check: Check, name: str, default: float) -> float:
+    value: Any = check.settings.get(name, default)
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, int | float)
+        or not math.isfinite(value)
+        or value <= 0
+    ):
+        raise ValueError(f"check {check.id}: {name} must be a number above 0")
+    return float(value)
+
+
 AGENT: dict[str, Callable[[Check], None]] = {
     "disk": disk,
     "memory": memory,
     "units": units,
     "reboot": reboot,
+    "snmp": snmp,
 }
