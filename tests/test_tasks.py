@@ -501,6 +501,7 @@ def test_the_tools_do_the_same_with_the_same_rights(
         ("task_get", {"id": 1}),
         ("task_create", {"title": 5}),
         ("task_create", {"title": "x", "labels": "disk"}),
+        ("task_create", {"title": "x", "labels": ["disk, urgent"]}),
         ("task_create", {"title": "x", "board": 7}),
         ("task_update", {"id": "T-1", "title": "x"}),
         ("task_update", {"id": "T-1", "version": 1}),
@@ -710,6 +711,29 @@ def test_boards_and_tasks_say_what_the_caller_may_change(
     core.identities.add("stranger", Kind.PERSON)
     b("GET", "/boards/estate/owners", 403)
     a("GET", "/boards/nowhere/owners", 404)
-    owners = {o["owner"] for o in a("GET", "/boards/estate/owners")["owners"]}
-    assert {"agent-a", "agent-b"} <= owners
+    owners = {o["name"]: o["owner"] for o in a("GET", "/boards/estate/owners")["owners"]}
+    assert owners["agent-b"] == b.who.id
     assert "stranger" not in owners
+    # Whose changes all wait for approval does not get the list of names.
+    c = _user(core, client, admin, "agent-c", (READ,))
+    core.permissions.grant(c.who, by=admin, pattern=UPDATE, mode="approve")
+    assert [o["name"] for o in c("GET", "/boards/estate/owners")["owners"]] == ["agent-c"]
+
+
+def test_a_link_to_a_watched_thing_needs_the_right_to_see_monitoring(
+    core: Core,
+    client: TestClient,
+    admin: Principal,
+    a: User,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    registry = tmp_path / "monitoring.toml"
+    registry.write_text("[[system]]\nid = 'server-a'\nkind = 'machine'\nname = 'Server A'\n")
+    monkeypatch.setenv("MVD_MONITORING_REGISTRY", str(registry))
+    a.add(links=[{"kind": "resource", "ref": "server-a"}, {"kind": "resource", "ref": "gone"}])
+    assert [x["available"] for x in a("GET", "/tasks/T-1")["links"]] == [False, False]
+    core.permissions.grant(a.who, by=admin, pattern="monitoring.status.read")
+    seen, gone = a("GET", "/tasks/T-1")["links"]
+    assert (seen["title"], seen["href"]) == ("Server A", "#/monitoring/thing/server-a")
+    assert not gone["available"]

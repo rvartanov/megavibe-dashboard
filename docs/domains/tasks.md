@@ -64,7 +64,8 @@ Under `/api/tasks`:
 - `GET /tasks?board=&owner=&status=&label=&due_before=&query=&old=&limit=` (`owner=me`
   includes your groups and roles, `owner=nobody` finds unowned tasks), `POST /tasks`
   `{"title", "board"?, "text"?, "owner"?, "due"?, "priority"?, "labels"?, "links"?}`
-- `GET /boards/{name}/owners`: who can own a task there, for who may set an owner
+- `GET /boards/{name}/owners`: who can own a task there, for who may set an owner; whose
+  changes there all wait for approval gets only themselves
 - `GET /tasks/{id}`: the task, its links, its comments and its last 20 versions, and `may`: the
   changes you may make (`create`, `update`, `move`, `close`, `comment`)
 - `PATCH /tasks/{id}` `{"version", ...}`: 409 when `version` is not the current one

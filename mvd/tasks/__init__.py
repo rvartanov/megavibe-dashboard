@@ -299,12 +299,15 @@ class Service:
         return [a.rpartition(".")[2] for a in verbs if allowed(who, a, board_scope(board))]
 
     def owners(self, who: Principal, board: object) -> list[dict[str, str]]:
-        """Who can own a task on a board, as a name to give as ``owner``: for who may set
-        one there."""
+        """Who can own a task on a board, as what to give as ``owner``: for who may set one
+        there. When each change of the caller first waits for approval, only the caller: the
+        list of names is for who works on the board, not for who asks to."""
         found = self._visible_board(who, board).name
         if not {"create", "update"} & set(self.may(who, found)):
             self._perform(who, UPDATE, lambda: None, scope=board_scope(found))
         core = self._core
+        modes = (core.permissions.mode(who, a, board_scope(found)) for a in (CREATE, UPDATE))
+        known = any(mode in (Mode.FREE, Mode.REPORT) for mode in modes)
         names = [
             *(("principal", p.kind.value, p.id, p.name) for p in core.identities.all()),
             *(("role", "role", r.id, r.name) for r in core.roles.roles() if r.active),
@@ -314,10 +317,10 @@ class Service:
             {
                 "kind": kind,
                 "name": name,
-                "owner": name if holder == "principal" else f"{kind}:{name}",
+                "owner": ref if holder == "principal" else f"{kind}:{name}",
             }
             for holder, kind, ref, name in names
-            if self.owner_reads(holder, ref, found)
+            if (known or ref == who.id) and self.owner_reads(holder, ref, found)
         ]
 
     def find(
