@@ -1,6 +1,6 @@
 # ADR 0022: Spraak in MVD: wat er overkomt van RelaySynergy
 
-- Status: aanvaard door de beheerder, 22-12-2026. Stap 1 tot en met 3 zijn gebouwd ([ai](../domains/ai.md))
+- Status: aanvaard door de beheerder, 22-12-2026. Stap 1 tot en met 3 en stap 6 zijn gebouwd ([ai](../domains/ai.md))
 - Issue: #53
 - Bouwt voort op: [ADR 0002](0002-connections.nl.md), [ADR 0004](0004-concierge.nl.md),
   [ADR 0008](0008-focus.nl.md), [ADR 0011](0011-one-product.nl.md)

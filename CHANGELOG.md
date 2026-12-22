@@ -1,6 +1,8 @@
 # Changelog / Wijzigingen
 
 ## Unreleased / Niet uitgebracht
+- Voice in Conversations (ADR 0022, #53): "Speak" also stands under the answer field of a conversation, with the same yes, rights and limits as at the Concierge.
+- Spraak in Gesprekken (ADR 0022, #53): "Inspreken" staat ook onder het antwoordveld van een gesprek, met dezelfde vraag vooraf, rechten en grenzen als bij de Concierge.
 - Voice at the Concierge (ADR 0022, #53): with voice on in Settings, "Speak" under the text field puts your words in it; you read them and press Send yourself. The page first asks whether the sound may go to the provider. "Read aloud" reads an answer with a voice on your device. See `docs/domains/ai.md`.
 - Praten met de Concierge (ADR 0022, #53): staat spraak aan in Instellingen, dan zet "Inspreken" onder het tekstveld je woorden erin; je leest ze na en drukt zelf op Versturen. De pagina vraagt eerst of het geluid naar de aanbieder mag. "Lees voor" leest een antwoord voor met een stem op je apparaat. Zie `docs/domains/ai.md`.
 - Voice, second step (ADR 0022, #53): MVD can turn a spoken turn into text with OpenAI (Settings > Voice, off by default). Only a person in their own browser with the new right `ai.voice.use` can use it, within limits per hour and per day; MVD keeps no sound and no text. There is no microphone button yet. AI migration 1. See `docs/domains/ai.md`.

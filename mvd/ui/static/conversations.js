@@ -9,6 +9,7 @@ import { formatDateTime } from "/static/ds/js/i18n.js";
 import { firstWaiting, foldRuns, groupConversations } from "/static/conversations_view.js";
 import { bindFiles, bindPicker, fileErrorText, fileList, filePicker, loadLimits } from "/static/files.js";
 import { REQUEST_ICONS, bindRequests, loadRequest, requestCard, requestFromHash } from "/static/requests.js";
+import { bindVoice } from "/static/voice.js";
 
 const API = "/api/communication";
 const CONVERSATION_ID = /^cv_[0-9a-f]{16}$/;
@@ -224,6 +225,8 @@ async function showConversation(ctx, id, again = false) {
   const picker = bindPicker(ctx, reply, limits, reply.elements.text, pickedSoFar);
   pickers.set(reply, picker.kept);
   reply.elements.text.value = typedSoFar;
+  // A redraw after an action drops a turn that still runs; what was typed stays.
+  bindVoice(ctx, reply);
   reply.addEventListener("submit", (event) => {
     event.preventDefault();
     const typed = reply.elements.text.value.trim();

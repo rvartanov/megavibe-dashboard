@@ -1,9 +1,9 @@
-# AI: voice at the Concierge
+# AI: voice at the Concierge and in Conversations
 
 The `ai` domain does speech only ([ADR 0022](../adr/0022-voice.md)). Built so far: the
-button "Speak" at the Concierge with speech to text by OpenAI, and reading an answer aloud with a
-voice on the device. A local speech model, reading aloud by a provider and the button in
-Conversations come later. Agents, models, providers and budgets are not in this domain yet.
+button "Speak" at the Concierge and in Conversations with speech to text by OpenAI, and reading an
+answer of the Concierge aloud with a voice on the device. A local speech model and reading aloud by
+a provider come later. Agents, models, providers and budgets are not in this domain yet.
 
 ## Turning it on
 
@@ -16,8 +16,8 @@ Off is the default, and turning it off is the whole way back.
 
 ## On the page
 
-- **Speak** stands under the text field of the Concierge, in the panel and on the page, for who
-  may use it. The first time, the page says that the sound goes to the provider and asks for a
+- **Speak** stands under the text field of the Concierge, in the panel and on the page, and
+  under the answer field of a conversation, for who may use it. The first time, the page says that the sound goes to the provider and asks for a
   yes; that yes is kept in this browser, per person and per provider.
 - A tap on Stop, 2.5 seconds of silence after words, or 45 seconds end the recording. So does
   leaving the browser tab. Going to another page or closing the panel drops it.
