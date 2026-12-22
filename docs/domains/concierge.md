@@ -18,6 +18,7 @@ A case closes by itself when its signal clears, or by hand with a note.
 | `system.silent` | `machine:<name>` | `system.machine.silent` (no report for 15 minutes) | `system.machine.back` |
 | `system.certificate` | `host:<name>@<machine>` | `system.certificate.expiring` (expires within 14 days) | `system.certificate.renewed` |
 | `core.token` | `agent:<name>` | `core.token.ending` (the agent's last token runs out within 7 days) | `core.token.renewed` |
+| `docs.date` | `register:<name>.<key>.<field>` | `docs.date.due` (a due date in a register is 30, 7 or 1 days away, or the days in its `warn_days`) | `docs.dates.checked` without it (the date moved, the entry retired) |
 | `concierge.overflow` | `estate:all` | a new case while 200 are open | by hand |
 
 A signal keeps the catalogue key of its text, our own text in both languages where the
@@ -26,10 +27,11 @@ Signals and notes are data: they grant nothing. The start page shows the open ca
 Concierge page lists them with a form to close one with a note.
 
 The handlers run in the process that publishes the event, also `mvd monitoring run` from a
-timer, so a case opens when the incident does. Silent machines, certificates and agent tokens come
-from `mvd system watch --data DIR`, which looks at every enrolled machine's last report and at
-when each active agent's tokens end; run it from
-a timer (every five minutes is enough). The same state told again adds no entry to a case.
+timer, so a case opens when the incident does. Silent machines, certificates, agent tokens and
+register dates come from `mvd system watch --data DIR`, which looks at every enrolled machine's
+last report, at when each active agent's tokens end and at the due dates in the registers; run
+it from a timer (every five minutes is enough). The same state told again adds no entry to a
+case. A `docs.date` case closed by hand stays closed until the next warning for that date.
 
 ```ini
 # /etc/systemd/system/mvd-watch.timer (with an mvd-watch.service that runs the command as

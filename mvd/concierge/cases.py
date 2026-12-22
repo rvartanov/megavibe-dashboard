@@ -163,9 +163,12 @@ class Cases:
         key: str,
         text: dict[str, str] | None = None,
         data: Mapping[str, Any] | None = None,
-    ) -> str:
+        reopen: bool = True,
+    ) -> str | None:
         """Open the case for ``kind`` and ``subject``, or add the signal to the open one.
-        ``key`` names the catalogue text of the signal; ``text`` is an own text in NL and EN."""
+        ``key`` names the catalogue text of the signal; ``text`` is an own text in NL and EN.
+        With ``reopen`` false, a case someone closed by hand stays closed (None) until the
+        signal says something else than it did then."""
         if not _SUBJECT.fullmatch(subject):
             raise CaseError("subject")
         body: dict[str, Any] = {"key": key, "data": _plain(data or {})}
@@ -176,6 +179,8 @@ class Cases:
                 _OPEN_CASE,
                 (kind, subject),
             ).fetchone()
+            if row is None and not reopen and self._settled(conn, kind, subject, body):
+                return None
             if row is None:
                 count = conn.execute(
                     "SELECT count(*) FROM concierge_case WHERE closed_at IS NULL"
@@ -203,6 +208,23 @@ class Cases:
         if self._on_signal is not None:
             self._on_signal()
         return case_id
+
+    @staticmethod
+    def _settled(conn: Any, kind: str, subject: str, body: dict[str, Any]) -> bool:
+        """Whether the latest case was closed by hand on this very signal."""
+        last = conn.execute(
+            "SELECT id, closed_by FROM concierge_case WHERE kind = ? AND subject = ?"
+            " ORDER BY rowid DESC LIMIT 1",
+            (kind, subject),
+        ).fetchone()
+        if last is None or last[1] == ACTOR:
+            return False
+        newest = conn.execute(
+            "SELECT body FROM concierge_case_entry WHERE case_id = ? AND source = 'signal'"
+            " ORDER BY seq DESC LIMIT 1",
+            (last[0],),
+        ).fetchone()
+        return newest is not None and json.loads(newest[0]) == body
 
     def clear(
         self,
@@ -284,6 +306,16 @@ class Cases:
             ]
         return [self.get(i) for i in ids]
 
+    def open_subjects(self, kind: str) -> list[str]:
+        """The subjects of the open cases of one kind."""
+        with self._store.reading() as conn:
+            rows = conn.execute(
+                "SELECT subject FROM concierge_case WHERE kind = ? AND closed_at IS NULL"
+                " ORDER BY subject",
+                (kind,),
+            ).fetchall()
+        return [str(r[0]) for r in rows]
+
     def get(self, case_id: str) -> Case:
         if not CASE_ID.fullmatch(case_id):
             raise CaseNotFound(case_id)
@@ -350,6 +382,15 @@ APPLY = "system.apply"
 SILENT = "system.silent"
 CERTIFICATE = "system.certificate"
 TOKEN = "core.token"  # noqa: S105 (a case kind, not a secret)
+DATE = "docs.date"
+
+
+def _date_subject(data: object) -> str | None:
+    """One case per date field of a register entry; none of the names can hold a dot."""
+    if not isinstance(data, Mapping):
+        return None
+    names = [data.get(k) for k in ("register", "key", "field")]
+    return "register:" + ".".join(map(str, names)) if all(names) else None
 
 
 def listen(cases: Cases, subscribe: Any) -> None:
@@ -450,6 +491,33 @@ def listen(cases: Cases, subscribe: Any) -> None:
         if isinstance(agent, str):
             cases.clear(TOKEN, f"agent:{agent}", key="case.signal.token_renewed")
 
+    def date_due(event: Event) -> None:
+        subject, within = _date_subject(event.data), event.data.get("within")
+        if subject is not None and isinstance(within, int):
+            if within == 0 and subject not in cases.open_subjects(DATE):
+                return  # an old date is for the registers' own checks: only follow a warning
+            key = {0: "date_passed", 1: "date_due_1"}.get(within, "date_due")
+            cases.signal(
+                DATE,
+                subject,
+                key=f"case.signal.{key}",
+                data=event.data,
+                # The timer tells the same date every round: whoever closed the case is told
+                # again at the next warning, not five minutes later.
+                reopen=False,
+            )
+
+    def dates_checked(event: Event) -> None:
+        listed = event.data.get("coming")
+        if not isinstance(listed, list):
+            return
+        still = {_date_subject(names) for names in listed}
+        for subject in cases.open_subjects(DATE):
+            if subject not in still:
+                cases.clear(DATE, subject, key="case.signal.date_settled")
+
+    subscribe("docs.date.due", date_due)
+    subscribe("docs.dates.checked", dates_checked)
     subscribe("core.token.ending", token_ending)
     subscribe("core.token.renewed", token_renewed)
     subscribe("system.machine.silent", machine_silent)

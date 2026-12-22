@@ -26,6 +26,8 @@ export function signalVars(data) {
   for (const field of TIME_FIELDS) {
     if (typeof vars[field] === "string" && vars[field]) vars[field] = formatDateTime(vars[field]);
   }
+  // A calendar day has no time zone: only its order changes.
+  if (typeof vars.day === "string") vars.day = vars.day.split("-").reverse().join("-");
   return vars;
 }
 
