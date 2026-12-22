@@ -120,7 +120,8 @@ hieronder; besluiten 1, 2 en 7 zijn er niet voor nodig.
    `github:<eigenaar>` voor elke repository van die eigenaar waar de App bij kan. GitHub maakt
    geen verschil tussen hoofd- en kleine letters, dus MVD controleert de naam in kleine letters,
    met procentcodering zoals elke scope (`github:acme/%2Egithub`); een recht of uitzondering
-   schrijf je ook zo. De toestemmingen van besluit 4 passen op wat er al is:
+   schrijf je ook zo, en MVD weigert er een die anders geschreven is, zodat een uitzondering
+   nooit stil haar repository mist. De toestemmingen van besluit 4 passen op wat er al is:
    - `standing` is een recht in modus `free` of `report`;
    - `temporary` is een toewijzing aan een rol met een einde;
    - `once` is modus `approve`: één goedkeuring geeft één token, dat daarna zijn uur werkt.
@@ -136,8 +137,9 @@ hieronder; besluiten 1, 2 en 7 zijn er niet voor nodig.
    uitgegeven token werkt tot zijn uur om is, een bewuste uitzondering op besluit 8: MVD bewaart
    geen kopie en kan het dus niet terugnemen. De houder kan het bij GitHub intrekken. In nood
    schort de beheerder de installatie van de App bij GitHub op, wat de toegang blokkeert, of
-   verwijdert die, wat elk token beëindigt; is de sleutel gelekt, dan verwijdert de beheerder
-   hem bij GitHub en stelt een nieuwe in.
+   verwijdert die, wat elk token beëindigt. Is de sleutel gelekt, dan komt dat eerst, want wie
+   hem heeft kan tokens maken met alles wat de App mag; daarna maakt de beheerder bij GitHub een
+   nieuwe sleutel, stelt die in MVD in en verwijdert de oude.
 7. **Zonder GitHub of zonder de App** werkt MVD als voorheen; alleen een verzoek om een token
    mislukt, met een duidelijke reden.
 

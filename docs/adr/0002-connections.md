@@ -114,7 +114,8 @@ decisions 1, 2 and 7 are not needed for it.
    agent) holds a grant for a level on the scope `github:<owner>/<repository>`, or
    `github:<owner>` for every repository of that owner the App can reach. GitHub does not
    tell capitals apart, so MVD checks the lower-case name, percent-encoded like every scope
-   (`github:acme/%2Egithub`); a grant or an exception is written in that form too. The
+   (`github:acme/%2Egithub`); a grant or an exception is written in that form too, and MVD
+   refuses one that is not, so an exception never silently misses its repository. The
    consents of decision 4 map onto what exists:
    - `standing` is a grant in mode `free` or `report`;
    - `temporary` is an assignment to a role with an end;
@@ -130,8 +131,9 @@ decisions 1, 2 and 7 are not needed for it.
    handed out keeps working until its hour is over, a deliberate exception to decision 8: MVD
    keeps no copy, so it cannot take it back. The holder can revoke it at GitHub. In an
    emergency the maintainer suspends the App's installation at GitHub, which blocks its access,
-   or uninstalls it, which ends every token; when the key leaked, the maintainer deletes it at
-   GitHub and sets a new one.
+   or uninstalls it, which ends every token. When the key leaked, that comes first, because
+   whoever has it can make tokens with everything the App may do; then the maintainer makes a
+   new key at GitHub, sets it in MVD and deletes the old one.
 7. **Without GitHub or without the App** MVD works as before; only a request for a token fails,
    with a clear reason.
 
