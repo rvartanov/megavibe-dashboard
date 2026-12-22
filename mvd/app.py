@@ -382,13 +382,18 @@ def hub_import(core: Core, source: Path, *, apply: bool) -> HubImportReport:
             f"{handbook.unnamed} registers name nobody who changed them and MVD has no active"
             " first administrator (made by mvd init) to stand in"
         )
+    if conversations.public_unread and stand_in is None:
+        raise communication_hub.HubImportError(
+            f"{conversations.public_unread} public conversations have no reader left and MVD"
+            " has no active first administrator (made by mvd init) to stand in"
+        )
     report = HubImportReport(apply, people, conversations, handbook)
     if not apply:
         return report
     with core.store.atomic() as db:
         ids = people.create(core.identities)
         docs_hub.write(db, handbook_rows, ids, people.actors(), stand_in)
-        communication_hub.write(db, conversation_rows, ids)
+        communication_hub.write(db, conversation_rows, ids, stand_in)
         core.audit.append(
             "operator:cli",
             "hub.import",
