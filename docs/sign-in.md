@@ -3,7 +3,10 @@
 People sign in to MVD in one of these ways (ADR 0001, ADR 0010):
 
 - **Passkey.** The usual way: fingerprint, face or screen lock. Add one per device under
-  Account (`#/passkeys`).
+  Account (`#/passkeys`); each passkey is added and removed on its own (at most 10). On a
+  computer without a fingerprint, face or screen lock, keep the passkey in a password
+  manager's browser extension, use a security key (USB or NFC), or scan the browser's QR
+  code with a phone.
 - **Name, password and a second step.** For a device where a passkey does not work. Under
   Account, first set up a second step: an authenticator app (scan or type the key, confirm the
   first code) and/or a mail address (confirm the code that is mailed to it). Then set a password
@@ -23,6 +26,33 @@ A passkey, and a password with its second step, count as a **strong** sign-in: o
 vault values, mark Concierge messages as instructions and sign in to other services through
 MVD. A link (by mail or from `mvd link`) and a token do not.
 
+## The last way to sign in
+
+Passkeys and the password (with its second step) are the sign-in methods; a link by mail or
+from `mvd link` is a way back in, not a method. The last method stays: the only passkey
+cannot be removed while no password is set, and the password cannot be removed while there
+is no passkey (409, and the account page greys the button with the reason). Add the other
+method first. Only a method that works counts: not a passkey made for an address this server
+no longer answers for or whose token was revoked, and not a password whose only second step is
+mail while the server sends none. A passkey that no longer works may always be removed. The
+token behind your own passkey cannot be revoked by itself (409): remove the passkey.
+
+## Setting up survives a reload
+
+An authenticator setup and a mail address waiting for its code are kept on the server, so a
+reload or a switch to another app resumes them ("Continue setting up"); they expire after 15
+minutes (authenticator) or 10 minutes (mail code). A passkey is made in one step in the
+browser's own dialog, so there is nothing to resume: its challenge expires after 5 minutes and
+the person simply adds it again.
+
+## Notices
+
+Every sign-in method added or removed (passkey, password, authenticator, mail address) is
+written to the audit log (never with a secret, code, address or passkey name) and sends a
+security notice: a mail to the confirmed address (and to the old address when it changes),
+and a push message to the person's devices when they turned push on (see `docs/push.md`;
+quiet hours apply, the mail goes at once). A refused change sends nothing.
+
 ## Limits
 
 - After 5 failed passwords or codes within 15 minutes, password sign-in waits 15 minutes for
@@ -30,6 +60,7 @@ MVD. A link (by mail or from `mvd link`) and a token do not.
 - After a correct password the browser has 5 minutes and 5 tries for the code.
 - An authenticator code works once. A mail code works once, for 10 minutes and 5 tries.
 - At most 3 mails an hour per person (codes and links together).
+- Adding or removing a passkey needs a full browser sign-in from the last 15 minutes.
 - Changing or removing the password, the authenticator or the mail address needs a sign-in
   from the last 15 minutes, is audited (never with a secret or code), ends the person's other
   password sessions and sends a security notice to the mail address (and to the old address
