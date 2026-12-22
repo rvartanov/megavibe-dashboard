@@ -18,7 +18,7 @@ privacy check in CI must stay green; do not try to get around it.
 
 - `mvd/core/`: sign-in, permissions (actions, role templates, grants), storage, audit,
   events, i18n, the domain contract. Imports nothing from the domains.
-- `mvd/<domain>/`: `communication`, `docs`, `security`, `monitoring`, `system`, `ai`,
+- `mvd/<domain>/`: `communication`, `docs`, `tasks`, `security`, `monitoring`, `system`, `ai`,
   `concierge`, `ui`. A domain imports `mvd.core` and itself only (`tests/test_boundaries.py`).
 - `mvd/app.py`: the only place that imports every domain.
 - `agent/`: `mvd-agent`, the per-machine program (uv workspace member).
