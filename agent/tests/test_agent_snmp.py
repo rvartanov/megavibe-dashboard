@@ -19,6 +19,7 @@ from typing import Any
 import pytest
 from mvd_agent import vault
 from mvd_agent.checks import snmp
+from mvd_agent.checks.result import Previous, Result
 from mvd_agent.client import AgentError, read_token
 from pysnmp.carrier.asyncio.dgram import udp
 from pysnmp.entity import config, engine
@@ -281,11 +282,11 @@ def reading(uptime: float = 90_000, **changes: int) -> snmp.Reading:
     return snmp.Reading(uptime, {"wan": values | changes})
 
 
-def after(seconds: float, before: snmp.Reading, now: snmp.Reading, **changes: Any) -> snmp.Result:
+def after(seconds: float, before: snmp.Reading, now: snmp.Reading, **changes: Any) -> Result:
     chosen = settings(**changes)
     first = snmp.judge(chosen, before, T0, None)
     later = T0 + timedelta(seconds=seconds)
-    return snmp.judge(chosen, now, later, snmp.Previous(T0, first.metrics))
+    return snmp.judge(chosen, now, later, Previous(T0, first.metrics))
 
 
 def test_the_first_reading_has_no_traffic_yet() -> None:
@@ -462,7 +463,7 @@ def test_measures_a_device_from_reference_to_result() -> None:
         first = check.measure(raw(device.port), T0, None)
         device.values[f"{STATUS}.2"] = rfc1902.Integer32(2)
         second = check.measure(
-            raw(device.port), T0 + timedelta(seconds=60), snmp.Previous(T0, first.metrics)
+            raw(device.port), T0 + timedelta(seconds=60), Previous(T0, first.metrics)
         )
     assert (first.status, second.status) == ("healthy", "failed")
     assert second.summary_nl == "Geen verbinding op wan"

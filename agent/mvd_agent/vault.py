@@ -40,7 +40,7 @@ class VaultReader:
         self._token_file = token_file
         self._clock = clock
         self._kept: dict[str, tuple[float, str]] = {}
-        self._denied: dict[str, tuple[float, AgentError]] = {}
+        self._denied: dict[str, tuple[float, str, dict[str, object]]] = {}
 
     def read(self, reference: str) -> str:
         """The value; :class:`ValueError` for a bad reference, :class:`AgentError` when MVD
@@ -53,7 +53,8 @@ class VaultReader:
         denied = self._denied.pop(reference, None)
         if denied is not None and now - denied[0] < REFUSED_SECONDS:
             self._denied[reference] = denied
-            raise denied[1]  # each refusal is an audit entry in MVD: do not pile them up
+            # Each refusal is an audit entry in MVD: do not pile them up.
+            raise AgentError(denied[1], **denied[2])
         try:
             answer = call(
                 self._base,
@@ -64,7 +65,7 @@ class VaultReader:
             )
         except AgentError as exc:
             if exc.params.get("status") in (401, 403, 404):
-                self._denied[reference] = (now, exc)
+                self._denied[reference] = (now, exc.key, exc.params)
             raise
         value = answer.get("value") if isinstance(answer, dict) else None
         if not isinstance(value, str):

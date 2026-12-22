@@ -136,6 +136,28 @@ then. When the device refuses it, the agent reads the vault again, at most every
 never writes the sign-in to disk, a log or an observation. To change the passwords: change the
 vault item first, then the device; the check is `unknown` until both match.
 
+## Health of a machine
+
+`mvd-agent` measures these on its own machine, read only (`agent/mvd_agent/checks/`). The
+measuring is in; the registry types follow with the agent's own checks
+([#54](https://github.com/rvartanov/megavibe-dashboard/issues/54)), so they cannot be used from
+the registry yet. Each is a fixed measurement with limits; there is never a free-form command.
+
+| Type | Settings (default) | Wrong when |
+|---|---|---|
+| `timers` | `timers`: per systemd timer the most hours between two runs, for example `{ "nightly.timer" = 26 }`; at most 20 | `failed`: ran longer ago, is not active, does not exist. After a restart a timer whose last run systemd no longer knows gets its full time first. |
+| `load` | `warn_per_cpu` (1.5), `fail_per_cpu` (4) | The 15-minute load average per processor reaches a limit; a short peak does not count. |
+| `temperature` | `sensors` (the processor), `warn_celsius` (80), `fail_celsius` (95) | The hottest of these sensors reaches a limit. `sensors` holds kernel driver names, for example `["nvme"]`. |
+| `backup` | `marker`, `max_age_hours` (26), `restore_marker`, `restore_max_age_days` (35) | `failed`: no good backup, or too old. `degraded`: the restore test is too old or was never done. |
+
+- **Not there is not a problem.** A machine without such a sensor is `healthy`, with "not
+  available" as its summary and the fact `available` false. Something that is there but cannot be
+  read is `unknown`.
+- **Backup markers.** The backup script touches a file after a success, the restore test another
+  one. The time of the file counts; the agent never reads its content. The registry holds only the
+  name of a marker; the path that belongs to it is in the agent's configuration on the machine, so
+  MVD cannot point the agent at another file.
+
 ## Notices
 
 Notices go through MVD's own mail (Settings › Mail, see [settings.md](../settings.md)) to the

@@ -33,6 +33,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
+from mvd_agent.checks.result import Fact, Previous, Result, only, positive
 from mvd_agent.vault import split_reference
 
 SYS_UPTIME = "1.3.6.1.2.1.1.3.0"
@@ -100,9 +101,7 @@ class Settings:
     @classmethod
     def parse(cls, raw: Mapping[str, Any]) -> Settings:
         """The settings of a check, checked; ``ValueError`` says which one is wrong."""
-        unknown = sorted(set(raw) - KEYS)
-        if unknown:
-            raise ValueError(f"unknown setting {unknown[0]!r}")
+        only(raw, KEYS)
         host = raw.get("host")
         if (
             not isinstance(host, str)
@@ -136,16 +135,9 @@ class Settings:
             credential=str(credential),
             port=port,
             auth_protocol=auth,
-            max_errors_per_minute=_positive(raw, "max_errors_per_minute", 10.0),
-            timeout_seconds=min(_positive(raw, "timeout_seconds", 10.0), MAX_TIMEOUT),
+            max_errors_per_minute=positive(raw, "max_errors_per_minute", 10.0),
+            timeout_seconds=min(positive(raw, "timeout_seconds", 10.0), MAX_TIMEOUT),
         )
-
-
-def _positive(raw: Mapping[str, Any], name: str, default: float) -> float:
-    value = raw.get(name, default)
-    if isinstance(value, bool) or not isinstance(value, int | float) or not 0 < value < 1e9:
-        raise ValueError(f"{name} must be a positive number")
-    return float(value)
 
 
 @dataclass(frozen=True)
@@ -182,23 +174,6 @@ class Reading:
 
     uptime_seconds: float
     ports: dict[str, dict[str, int]]
-
-
-@dataclass(frozen=True)
-class Result:
-    status: str  # healthy, degraded, failed or unknown
-    summary_en: str
-    summary_nl: str
-    metrics: dict[str, float] = field(default_factory=dict)
-    facts: dict[str, str | int | float | bool] = field(default_factory=dict)
-
-
-@dataclass(frozen=True)
-class Previous:
-    """The measurement before this one: when it was taken and its metrics."""
-
-    at: datetime
-    metrics: Mapping[str, float]
 
 
 Reader = Callable[[Settings, Credentials], Reading]
@@ -437,7 +412,7 @@ def failure(code: str) -> Result:
 def judge(settings: Settings, reading: Reading, now: datetime, previous: Previous | None) -> Result:
     """The status of a reading. Nothing here touches the network."""
     metrics: dict[str, float] = {"uptime_seconds": reading.uptime_seconds}
-    facts: dict[str, str | int | float | bool] = {}
+    facts: dict[str, Fact] = {}
     elapsed = 0.0 if previous is None else (now - previous.at).total_seconds()
     # Counters start at zero again when the device restarts: then there is no difference.
     restarted = previous is not None and (
