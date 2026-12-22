@@ -17,6 +17,7 @@ from mvd.app import DOMAINS, build_core, create_app
 from mvd.core.context import Core
 from mvd.core.identity import Kind
 from mvd.core.sessions import COOKIE, digest
+from mvd.security import service as service_module
 from mvd.security.actions import folder_scope
 from mvd.security.service import Service, Settings, read_key
 from mvd.security.vault import Vault, VaultError
@@ -341,3 +342,95 @@ def test_the_key_file_must_be_private_and_exact(tmp_path: Path) -> None:
     )
     with pytest.raises(VaultError, match="cannot be opened"):
         service.vault()
+
+
+def _credential(tmp_path: Path, mode: int = 0o440, dir_mode: int = 0o550) -> tuple[Path, Path]:
+    """A synthetic systemd credentials directory holding ``vault-master``."""
+    creds = tmp_path / "credentials"
+    creds.mkdir()
+    key = creds / "vault-master"
+    key.write_bytes(KEY)
+    os.chmod(key, mode)
+    os.chmod(creds, dir_mode)
+    return creds, key
+
+
+@pytest.fixture
+def as_service_user(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Run as another user: the files this test makes stand for root's credential files."""
+    real = os.geteuid()
+    monkeypatch.setattr(service_module, "ROOT_UID", real)
+    monkeypatch.setattr(os, "geteuid", lambda: real + 12345)
+
+
+@pytest.mark.usefixtures("as_service_user")
+@pytest.mark.parametrize("mode", [0o440, 0o400])
+def test_the_systemd_credential_is_read_directly(tmp_path: Path, mode: int) -> None:
+    creds, key = _credential(tmp_path, mode)
+    assert read_key(key, str(creds)) == KEY
+    environ = {"CREDENTIALS_DIRECTORY": str(creds)}
+    assert Service(Settings(directory=tmp_path, environ=environ))._key() == KEY
+    # The key file named directly, but inside the credentials directory, works too.
+    environ["MVD_VAULT_KEY_FILE"] = str(key)
+    assert Service(Settings(directory=tmp_path, environ=environ))._key() == KEY
+
+
+@pytest.mark.usefixtures("as_service_user")
+def test_a_root_file_elsewhere_keeps_the_strict_rule(tmp_path: Path) -> None:
+    _, key = _credential(tmp_path)
+    with pytest.raises(VaultError, match="private") as caught:
+        read_key(key)
+    assert KEY.hex() not in str(caught.value)
+    other = tmp_path / "other"
+    other.mkdir(mode=0o700)
+    with pytest.raises(VaultError, match="private"):
+        read_key(key, str(other))
+    with pytest.raises(VaultError, match="private"):
+        read_key(key, "credentials")  # systemd always gives an absolute path
+
+
+@pytest.mark.usefixtures("as_service_user")
+@pytest.mark.parametrize("mode", [0o444, 0o460, 0o640, 0o600, 0o442, 0o4440])
+def test_a_credential_with_a_loose_mode_is_refused(tmp_path: Path, mode: int) -> None:
+    creds, key = _credential(tmp_path, mode)
+    with pytest.raises(VaultError, match="private"):
+        read_key(key, str(creds))
+
+
+def test_a_credential_of_another_user_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = os.geteuid()
+    monkeypatch.setattr(service_module, "ROOT_UID", real + 2)
+    monkeypatch.setattr(os, "geteuid", lambda: real + 1)
+    creds, key = _credential(tmp_path, dir_mode=0o700)
+    with pytest.raises(VaultError, match="private"):
+        read_key(key, str(creds))
+
+
+@pytest.mark.usefixtures("as_service_user")
+def test_a_writable_credentials_directory_keeps_the_strict_rule(tmp_path: Path) -> None:
+    creds, key = _credential(tmp_path, dir_mode=0o770)
+    with pytest.raises(VaultError, match="private"):
+        read_key(key, str(creds))
+
+
+@pytest.mark.usefixtures("as_service_user")
+def test_no_way_out_of_the_credentials_directory(tmp_path: Path) -> None:
+    creds, _ = _credential(tmp_path, dir_mode=0o750)
+    outside = tmp_path / "outside"
+    outside.write_bytes(KEY)
+    os.chmod(outside, 0o440)
+    (creds / "link").symlink_to(outside)
+    with pytest.raises(VaultError, match="cannot be opened"):
+        read_key(creds / "link", str(creds))
+    deeper = creds / "sub"
+    deeper.mkdir()
+    (deeper / "vault-master").write_bytes(KEY)
+    os.chmod(deeper / "vault-master", 0o440)
+    with pytest.raises(VaultError, match="private"):
+        read_key(deeper / "vault-master", str(creds))
+    # A symlinked credentials directory is resolved: the file is still the one inside.
+    alias = tmp_path / "alias"
+    alias.symlink_to(creds)
+    assert read_key(alias / "vault-master", str(creds)) == KEY
