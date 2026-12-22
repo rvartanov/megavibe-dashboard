@@ -694,3 +694,36 @@ def test_mvd_name_follows_mvds_spelling() -> None:
     assert communication_hub.mvd_name("Ops Bot") == "ops-bot"
     assert communication_hub.mvd_name("  Ünïcode.Agent_1 ") == "ncode.agent_1"
     assert communication_hub.mvd_name("--x") == "x"
+
+
+def test_rows_from_the_hub_command_line_go_to_the_first_administrator(
+    setup: tuple[Path, Path], capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    """A value set with the hub's command line names its ``local-operator``, a participant
+    the hub keeps out of its participant table (hub ``service.LOCAL_OPERATOR``)."""
+    _, source = setup
+    db = sqlite3.connect(source)
+    db.execute(
+        "INSERT INTO hb_value VALUES ('cli.box', 'server-b.example.test', ?, ?)",
+        ("local-operator", at(6)),
+    )
+    db.commit()
+    db.close()
+    data = tmp_path / "fresh"
+    for args in ((), ("--apply",)):
+        code, out = run(capsys, "--data", str(data), "--hub-db", str(source), *args)
+        assert code == 1
+        assert "mvd init" in out
+    assert cli.main(["init", "--data", str(data), "--admin", "admin-a"], env=EN) == 0
+    capsys.readouterr()
+    for args in ((), ("--apply",)):
+        code, out = run(capsys, "--data", str(data), "--hub-db", str(source), *args)
+        assert code == 0, out
+        assert "1 handbook rows were written with the hub's command line" in out
+    core = build_core(data)
+    admin = core.identities.by_name("admin-a")
+    assert admin
+    with core.store.reading() as db2:
+        row = db2.execute("SELECT author, actor FROM docs_value WHERE key = 'cli.box'").fetchone()
+    core.store.close()
+    assert row == (admin.id, "operator:hub-cli (hub)")
