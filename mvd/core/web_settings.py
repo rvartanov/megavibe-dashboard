@@ -1,0 +1,287 @@
+"""Server settings under ``/api/core/settings`` (ADR 0011 decisions 7 and 8; design section 3).
+
+- ``GET /settings``: every declared setting with its ``source`` (``default``, ``saved`` or
+  ``environment``); a secret or a path only says ``present``. Needs ``core.settings.read``.
+- ``PUT /settings/{key}`` and ``DELETE /settings/{key}`` (back to the default): need
+  ``core.settings.manage`` (risky, never proposed) from a fresh browser session of a strong
+  sign-in (a passkey, or a password with a second step). A setting set in the environment is
+  locked (409). The audit names the key, never the value.
+- ``POST /settings/mail/test``: a test mail to the caller's own confirmed address, with the
+  mail settings in force; same right and session as a change.
+- ``GET /settings/status``: one status line per Settings card (mail works, the vault works,
+  ...), from core and from each domain's ``setup``; the setup checklist builds on it.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi import APIRouter, HTTPException, Request, status
+from pydantic import BaseModel
+
+from mvd import __version__
+from mvd.core import heartbeat, i18n, mail
+from mvd.core.context import Core
+from mvd.core.identity import Kind as PrincipalKind
+from mvd.core.identity import Principal
+from mvd.core.sessions import COOKIE
+from mvd.core.settings import (
+    MANAGE,
+    READ,
+    TOPICS,
+    Kind,
+    Locked,
+    NoSecretStore,
+    Resolved,
+    SettingError,
+    Source,
+    TopicStatus,
+    UnknownSetting,
+    topics_of,
+)
+from mvd.core.web import CallerDep, perform, require_same_origin
+
+STRONG = {
+    "code": "strong_sign_in",
+    "message": "changing server settings needs a fresh sign-in with a passkey (or a password"
+    " with a second step) in this browser",
+}
+
+
+class NewValue(BaseModel):
+    value: Any
+
+
+def strong_session(core: Core, request: Request, who: Principal, what: str) -> None:
+    """Refuse (403, audited) unless the caller is a person in a fresh browser session of a
+    strong sign-in, without a narrowed token. A bearer token never changes a setting."""
+    live = None
+    if request.headers.get("authorization") is None:
+        sid = request.cookies.get(COOKIE)
+        live = core.sessions.lookup(sid) if sid else None
+    if (
+        live is None
+        or not live.by_passkey
+        or not live.fresh()
+        or live.principal.id != who.id
+        or who.kind is not PrincipalKind.PERSON
+        or who.restriction is not None
+        or who.assignment is not None
+    ):
+        core.audit.append(who.actor, MANAGE, f"core {what}", "denied")
+        raise HTTPException(status.HTTP_403_FORBIDDEN, STRONG)
+    require_same_origin(request)
+
+
+def _setting_json(core: Core, found: Resolved) -> dict[str, Any]:
+    setting = found.setting
+    hidden = setting.kind in (Kind.SECRET, Kind.PATH)
+    by = core.identities.get(found.set_by) if found.set_by else None
+    found_json = {
+        "key": setting.key,
+        "topic": setting.topic,
+        "kind": setting.kind.value,
+        "label": setting.label,
+        "hint": setting.hint,
+        "choices": list(setting.choices),
+        "minimum": setting.minimum,
+        "maximum": setting.maximum,
+        "required": setting.required,
+        "default": None if hidden else setting.default,
+        "value": None if hidden else found.value,
+        "present": found.present,
+        "source": found.source.value,
+        "legacy": found.legacy,
+        "editable": setting.editable and found.source.value != "environment",
+        "set_at": found.set_at,
+        "set_by": by.name if by else None,
+    }
+    if setting.kind is Kind.PEOPLE:
+        found_json.update(_people_json(core, found))
+    return found_json
+
+
+def _people_json(core: Core, found: Resolved) -> dict[str, Any]:
+    """For a list of people: who can be picked (every active person; one without a confirmed
+    mail address is greyed with that reason), and who the default is (the maintainer).
+    Names and whether an address is confirmed, never the address itself."""
+    reachable = core.credentials.with_confirmed_address()
+    people = [
+        {"id": p.id, "name": p.name, "address": p.id in reachable}
+        for p in core.identities.all()
+        if p.kind is PrincipalKind.PERSON and p.active
+    ]
+    people.sort(key=lambda p: str(p["name"]).lower())
+    maintainer = core.permissions.first_administrator()
+    named = core.identities.get(maintainer) if maintainer else None
+    return {
+        "people": people,
+        "default_people": [{"id": named.id, "name": named.name}] if named else [],
+    }
+
+
+def check_people(core: Core, ids: Any) -> None:
+    """Every picked id is an active person with a confirmed mail address, else 400."""
+    reachable = core.credentials.with_confirmed_address()
+    for item in ids if isinstance(ids, list) else []:
+        who = core.identities.get(item) if isinstance(item, str) else None
+        if (
+            who is None
+            or who.kind is not PrincipalKind.PERSON
+            or not who.active
+            or who.id not in reachable
+        ):
+            raise SettingError("pick people with a confirmed mail address")
+
+
+def core_status(core: Core) -> list[TopicStatus]:
+    """The status lines core gives: general, mail and about."""
+    settings = core.settings
+    out = [TopicStatus("general", "works")]
+    if mail.MailSettings.from_settings(settings) is not None:
+        out.append(TopicStatus("mail", "works"))
+    else:
+        missing = settings.missing("mail")
+        reason = "settings.status.mail.missing" if missing else "settings.status.mail.invalid"
+        out.append(TopicStatus("mail", "not_set_up" if missing else "problem", reason, missing))
+    with core.store.reading() as conn:
+        row = conn.execute(
+            "SELECT max(completed_at) FROM mvd_snapshot_marker WHERE completed_at IS NOT NULL"
+        ).fetchone()
+    values = {"version": __version__}
+    if row and row[0]:
+        values["backup_at"] = str(row[0])
+    out.append(TopicStatus("about", "works", values=values))
+    return out
+
+
+def jobs(core: Core) -> list[heartbeat.Job]:
+    found = [heartbeat.WAKE]
+    for domain in core.domains:
+        found.extend(domain.jobs)
+    return found
+
+
+def all_status(core: Core) -> list[TopicStatus]:
+    found = {s.topic: s for s in core_status(core)}
+    found["background"] = heartbeat.status(core, jobs(core))
+    for domain in core.domains:
+        if domain.setup is None:
+            continue
+        try:
+            lines = list(domain.setup(core))
+        except Exception:  # noqa: BLE001 - one broken part must not hide the others
+            lines = []
+        for line in lines:
+            found[line.topic] = line
+    rank = {t: i for i, t in enumerate(TOPICS)}
+    return sorted(found.values(), key=lambda s: rank.get(s.topic, len(rank)))
+
+
+def routes(api: APIRouter, core: Core) -> None:
+    def one(key: str) -> None:
+        try:
+            core.settings.get(key)
+        except UnknownSetting:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "no such setting") from None
+
+    @api.get("/settings")
+    def read_settings(who: CallerDep) -> dict[str, Any]:
+        def run() -> dict[str, Any]:
+            found = core.settings.all()
+            return {
+                "topics": topics_of(core.settings.declared()),
+                "order": list(TOPICS),
+                "settings": [_setting_json(core, r) for r in found],
+                "secrets": core.settings.secrets_available(),
+            }
+
+        return perform(core, who, READ, run)
+
+    @api.get("/settings/status")
+    def settings_status(who: CallerDep) -> dict[str, Any]:
+        def run() -> dict[str, Any]:
+            return {"topics": [s.to_json() for s in all_status(core)]}
+
+        return perform(core, who, READ, run)
+
+    def locked(exc: Locked) -> HTTPException:
+        where = str(exc)
+        message = (
+            "set on the server: clear it there to change it here"
+            if where == "environment"
+            else "this is set when the server is installed, not from a page"
+        )
+        return HTTPException(
+            status.HTTP_409_CONFLICT, {"code": f"locked_{where}", "message": message}
+        )
+
+    @api.put("/settings/{key}")
+    def save_setting(key: str, body: NewValue, request: Request, who: CallerDep) -> dict[str, Any]:
+        one(key)
+        strong_session(core, request, who, f"key={key}")
+
+        def run() -> Resolved:
+            setting = core.settings.get(key)
+            locked = core.settings.resolved(key).source is Source.ENVIRONMENT
+            if setting.kind is Kind.PEOPLE and setting.editable and not locked:
+                check_people(core, setting.normalise(body.value))
+            return core.settings.save(key, body.value, who.id)
+
+        try:
+            found = perform(core, who, MANAGE, run, detail=f"key={key}")
+        except Locked as exc:
+            raise locked(exc) from None
+        except SettingError as exc:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from None
+        except NoSecretStore:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                {
+                    "code": "needs_vault",
+                    "message": "needs the vault, or a credential on the server",
+                },
+            ) from None
+        return _setting_json(core, found)
+
+    @api.delete("/settings/{key}")
+    def clear_setting(key: str, request: Request, who: CallerDep) -> dict[str, Any]:
+        one(key)
+        strong_session(core, request, who, f"key={key}")
+        try:
+            perform(core, who, MANAGE, lambda: core.settings.clear(key), detail=f"key={key} clear")
+        except Locked as exc:
+            raise locked(exc) from None
+        return _setting_json(core, core.settings.resolved(key))
+
+    @api.post("/settings/mail/test")
+    def mail_test(request: Request, who: CallerDep) -> dict[str, Any]:
+        strong_session(core, request, who, "mail test")
+
+        def run() -> str:
+            sender = core.credentials.sender
+            if sender is None:
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT,
+                    {"code": "mail_not_set_up", "message": "mail is not set up"},
+                )
+            address = core.credentials.notice_address(who)
+            if address is None:
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT,
+                    {"code": "no_address", "message": "confirm your own mail address first"},
+                )
+            subject = " / ".join(i18n.translate("mail.test.subject", lang) for lang in ("nl", "en"))
+            text = "\n\n---\n\n".join(
+                i18n.translate("mail.test.body", lang) for lang in ("nl", "en")
+            )
+            try:
+                sender(address, subject, text)
+            except mail.MailError as exc:
+                raise HTTPException(
+                    status.HTTP_502_BAD_GATEWAY, {"code": "send_failed", "message": str(exc)}
+                ) from None
+            return address
+
+        perform(core, who, MANAGE, run, detail="mail test")
+        return {"sent": True}

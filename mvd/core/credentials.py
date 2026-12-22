@@ -194,6 +194,7 @@ class Credentials:
         derive: Callable[[bytes], bytes],
         clock: Callable[[], float] = time.time,
         sender: Sender | None = None,
+        mail_source: Callable[[], Sender | None] | None = None,
     ) -> None:
         if SCHEMA.name not in {s.name for s in store.schemas}:
             raise ValueError("the store was opened without the credentials schema")
@@ -203,11 +204,29 @@ class Credentials:
         self._derive = derive
         self._clock = clock
         # How MVD sends mail (codes, recovery, notices); None when the server sends none.
-        self.sender = sender
-        self.mail = sender is not None
+        # ``mail_source`` gives the sender of the settings in force at each use (Settings >
+        # Mail can change them while the server runs); a fixed ``sender`` wins (tests).
+        self._sender = sender
+        self._mail_source = mail_source
         self._hasher = PasswordHasher()
         # Checked when the name is unknown, so both cases take as long.
         self._dummy = self._hasher.hash(secrets.token_urlsafe(16))
+
+    @property
+    def sender(self) -> Sender | None:
+        if self._sender is not None or self._mail_source is None:
+            return self._sender
+        return self._mail_source()
+
+    @sender.setter
+    def sender(self, value: Sender | None) -> None:
+        self._sender = value
+        self._mail_source = None
+
+    @property
+    def mail(self) -> bool:
+        """Whether this server sends mail now."""
+        return self.sender is not None
 
     # -- secrets at rest --------------------------------------------------
 
@@ -628,6 +647,20 @@ class Credentials:
             return None
         with self._store.reading() as conn:
             return _confirmed_address(conn, who.id)
+
+    def confirmed_address(self, principal_id: str) -> str | None:
+        """The person's confirmed mail address, for mail MVD sends them (notices)."""
+        with self._store.reading() as conn:
+            return _confirmed_address(conn, principal_id)
+
+    def with_confirmed_address(self) -> set[str]:
+        """The ids of the people with a confirmed mail address (never the addresses)."""
+        with self._store.reading() as conn:
+            rows = conn.execute(
+                "SELECT principal FROM person_email WHERE confirmed_at IS NOT NULL"
+                " AND address IS NOT NULL AND address <> ''"
+            ).fetchall()
+        return {str(r[0]) for r in rows}
 
     def recovery(self, name: str) -> tuple[str, str] | None:
         """Recovery by mail: ``(address, sign-in link secret)`` for an active person with a

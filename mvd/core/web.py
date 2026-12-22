@@ -39,7 +39,7 @@ from fastapi import (
 )
 from pydantic import BaseModel, Field
 
-from mvd.core import i18n, public
+from mvd.core import i18n, mail, public
 from mvd.core.actions import Action, Risk
 from mvd.core.approvals import ApprovalError, ApprovalRequired
 from mvd.core.context import Core, Forbidden
@@ -76,6 +76,9 @@ from mvd.core.push import SEND as PUSH_SEND
 from mvd.core.push import URGENT as PUSH_URGENT
 from mvd.core.push import both
 from mvd.core.sessions import COOKIE, FRESH_MINUTES, SessionError
+from mvd.core.settings import GENERAL
+from mvd.core.settings import MANAGE as SETTINGS_MANAGE
+from mvd.core.settings import READ as SETTINGS_READ
 from mvd.core.standing import HEADER as STANDING_HEADER
 from mvd.core.standing import MAX_DAYS, ORDERABLE, StandingError, StandingOrder, route_allowed
 from mvd.core.tools import Tool, ToolError
@@ -500,6 +503,11 @@ ACTIONS = (
     Action(PUSH_SEND, Risk.WRITE, "action.core.push.send"),
     Action(PUSH_URGENT, Risk.WRITE, "action.core.push.urgent"),
     Action("core.push.device", Risk.WRITE, "action.core.push.device"),
+    # Server settings (ADR 0011 decision 7): changing one changes how the whole server
+    # behaves (mail, addresses), so it is risky, asked for by name and never proposed; the
+    # route also wants a fresh strong sign-in. The audit names the key, never the value.
+    Action(SETTINGS_READ, Risk.READ, "action.core.settings.read"),
+    Action(SETTINGS_MANAGE, Risk.RISKY, "action.core.settings.manage", proposable=False),
 )
 # The risky actions are never covered by a wildcard; the first administrator
 # gets them by name (``mvd init``).
@@ -1563,6 +1571,9 @@ def router(core: Core) -> APIRouter:
 
     web_push.routes(api, core)
 
+    from mvd.core import web_settings  # imports this module; only at router time
+
+    web_settings.routes(api, core)
     from mvd.core import web_roles  # imports this module; only at router time
 
     web_roles.routes(api, core)
@@ -1684,6 +1695,11 @@ DOMAIN = Domain(
     actions=ACTIONS,
     router=router,
     tools=tools,
-    nav=(NavItem("/roles", "domain.roles", "key-round", "core.role.read", group="access"),),
+    nav=(
+        NavItem("/roles", "domain.roles", "key-round", "core.role.read", group="access"),
+        # Server settings and setup status; a person's own things live on Account.
+        NavItem("/settings", "domain.settings", "settings", SETTINGS_READ),
+    ),
+    settings=(*GENERAL, *mail.SETTINGS),
     order=1000,
 )
