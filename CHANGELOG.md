@@ -2,6 +2,8 @@
 
 ## Unreleased / Niet uitgebracht
 
+- Core: the port for one search over the estate (#155): a domain offers what it can search in `Domain.search`, core asks only what the caller may read, on `GET /api/core/search` and in the MCP tool `mvd_search`. The domains and the Search page follow in their own change; until then it finds nothing.
+- Core: de poort voor één zoekveld over de hele estate (#155): een domein biedt in `Domain.search` aan wat het kan doorzoeken, core vraagt alleen wat de vrager mag lezen, op `GET /api/core/search` en in de MCP-tool `mvd_search`. De domeinen en de pagina Zoeken volgen in een eigen wijziging; tot dan vindt het niets.
 - DNS key (#139): the systemd credential `dns-transip-key` works directly, by the same rule as the vault key; elsewhere the key file must be the service user's own, mode 0400 or 0600, and not a symlink.
 - DNS-sleutel (#139): de systemd-credential `dns-transip-key` werkt direct, met dezelfde regel als de kluissleutel; elders moet het sleutelbestand van de servicegebruiker zelf zijn, met modus 0400 of 0600, en geen symlink.
 - `mvd-agent` can measure the health of its machine, read only: timers that did not run on time, load, temperature, and the age of the last good backup and restore test from marker files (#159, first part). A machine without a sensor gives "not available", not a problem. The registry types follow with the agent's own checks (#54).
