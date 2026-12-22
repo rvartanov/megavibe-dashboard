@@ -134,6 +134,15 @@ SCHEMA = Schema(
                 "CREATE INDEX mail_sent_principal ON mail_sent (principal, at)",
             ),
         ),
+        Migration(
+            3,
+            "which second step a password sign-in used",
+            # Empty for sign-ins from before this step: MVD cannot know which one it was.
+            (
+                "ALTER TABLE password_token ADD COLUMN second_step TEXT"
+                " CHECK (second_step IN ('totp', 'mail'))",
+            ),
+        ),
     ),
 )
 
@@ -516,7 +525,7 @@ class Credentials:
                 raise SignInFailed(person, self._failed(principal_id))
             if not self._drop_ticket(key):
                 raise SignInFailed(person)  # another request used this ticket first
-            return self._start(person)
+            return self._start(person, MAIL)
         with self._store.transaction() as conn:
             totp = conn.execute(
                 "SELECT secret, last_step FROM person_totp WHERE principal = ?", (principal_id,)
@@ -538,17 +547,17 @@ class Credentials:
             raise SignInFailed(person, self._failed(principal_id))
         if not self._drop_ticket(key):
             raise SignInFailed(person)  # another request used this ticket first
-        return self._start(person)
+        return self._start(person, TOTP)
 
-    def _start(self, person: Principal) -> tuple[str, Principal, datetime]:
+    def _start(self, person: Principal, second_step: str) -> tuple[str, Principal, datetime]:
         try:
             token_id, _ = self._identities.issue_token(person.id, "password sign-in", TOKEN_DAYS)
         except ValueError:
             raise SignInFailed(person) from None
         with self._store.transaction() as conn:
             conn.execute(
-                "INSERT INTO password_token (token, principal) VALUES (?, ?)",
-                (token_id, person.id),
+                "INSERT INTO password_token (token, principal, second_step) VALUES (?, ?, ?)",
+                (token_id, person.id, second_step),
             )
         try:
             return self._sessions.start(token_id)

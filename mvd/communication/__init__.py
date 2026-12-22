@@ -673,7 +673,7 @@ def router(core: Core) -> APIRouter:
         if (
             http.headers.get("authorization") is not None
             or live is None
-            or not live.by_passkey
+            or not live.strong
             or live.principal.id != who.id
         ):
             core.audit.append(who.actor, DECIDE, "not a strong browser sign-in", "denied")

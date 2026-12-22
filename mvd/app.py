@@ -50,6 +50,7 @@ from mvd.core import (
     mail,
     oauth,
     oidc,
+    outbox,
     passkeys,
     permissions,
     public,
@@ -80,6 +81,7 @@ from mvd.core.permissions import Permissions
 from mvd.core.proposals import Proposals
 from mvd.core.roles import Roles
 from mvd.core.sessions import Sessions
+from mvd.core.signout import SignOuts
 from mvd.core.standing import StandingOrders
 from mvd.core.storage import Schema, Store
 from mvd.core.taskport import WAITING
@@ -152,6 +154,7 @@ def database_schemas(domains: Sequence[Domain] = DOMAINS) -> list[Schema]:
         oidc.SCHEMA,
         wake.SCHEMA,
         push.SCHEMA,
+        outbox.SCHEMA,
         language.SCHEMA,
         core_settings.SCHEMA,
         heartbeat.SCHEMA,
@@ -207,6 +210,7 @@ def build_core(
     identities = Identities(store)
     web_sessions = Sessions(store, identities)
     provider = OIDC(store, identities, web_sessions, perms)
+    trail = AuditChain(store)
     roles = Roles(store, identities, perms)
     fixed_sender = mail_sender
     working = WorkingMethods(
@@ -214,37 +218,41 @@ def build_core(
         lambda: (mail_source() if mail_source else fixed_sender) is not None,
     )
     approvals = Approvals(store, perms)
+    sign_in = credentials.Credentials(
+        store,
+        identities,
+        web_sessions,
+        provider.keys.derived,
+        working,
+        sender=mail_sender,
+        mail_source=mail_source,
+    )
+    standing = StandingOrders(store, identities, perms, roles)
     core = Core(
         store=store,
         actions=actions,
         identities=identities,
         permissions=perms,
-        audit=AuditChain(store),
+        audit=trail,
         events=EventBus(),
         sessions=web_sessions,
         passkeys=Passkeys(store, identities, web_sessions, working),
-        credentials=credentials.Credentials(
-            store,
-            identities,
-            web_sessions,
-            provider.keys.derived,
-            working,
-            sender=mail_sender,
-            mail_source=mail_source,
-        ),
+        credentials=sign_in,
         roles=roles,
         approvals=approvals,
         proposals=Proposals(store, perms),
         oauth=OAuth(store, identities, oauth_fetch),
         oidc=provider,
+        signouts=SignOuts(store, identities, perms, provider, trail),
         wakes=wake.Wakes(store, provider.keys.derived),
-        standing=StandingOrders(store, identities, perms, roles),
+        standing=standing,
         push=push.Push(
             store,
             identities,
             provider.keys.derived(b"web push server key"),
             allowed.consent or next(iter(allowed.all()), None),
         ),
+        outbox=outbox.Outbox(store, identities, perms, standing, sign_in, trail),
         settings=server_settings,
         links=Links(approvals),
         domains=tuple(domains),
@@ -359,6 +367,11 @@ def wake_send(core: Core) -> int:
     sent = core.wakes.deliver_due()
     heartbeat.beat(core.store, heartbeat.WAKE.name)
     return sent
+
+
+def send_sign_outs(core: Core) -> int:
+    """Tell services which sign-ins ended (ADR 0005 decision 5), once."""
+    return core.signouts.run()
 
 
 def system_settings_from(
@@ -563,6 +576,7 @@ PROPOSAL_ID = re.compile(r"pr_[0-9a-f]{24}")
 
 log = logging.getLogger(__name__)
 WAKE_INTERVAL = 20.0  # seconds between looks for wakes that are due
+SIGN_OUT_INTERVAL = 20.0  # seconds between looks for sign-ins that ended
 
 
 async def _send_wakes(core: Core) -> None:
@@ -583,7 +597,23 @@ async def _send_wakes(core: Core) -> None:
             await anyio.to_thread.run_sync(core_web.deliver_push, core)
         except Exception:  # a push service hiccup must not stop the loop
             log.exception("sending push messages failed")
+        try:
+            # Mail to people that is due (core.mail.send).
+            await anyio.to_thread.run_sync(core.outbox.deliver_due)
+        except Exception:  # a store hiccup must not stop the loop
+            log.exception("sending mail to people failed")
         await anyio.sleep(WAKE_INTERVAL)
+
+
+async def _send_sign_outs(core: Core) -> None:
+    """Sign-ins that ended in MVD end at the services too (ADR 0005 decision 5). A task of its
+    own, so a slow service does not hold up the rounds above."""
+    while True:
+        try:
+            await anyio.to_thread.run_sync(send_sign_outs, core)
+        except Exception:  # a store hiccup must not stop the loop
+            log.exception("sending sign-outs failed")
+        await anyio.sleep(SIGN_OUT_INTERVAL)
 
 
 def create_app(core: Core, public_listener: bool = False) -> FastAPI:
@@ -597,6 +627,7 @@ def create_app(core: Core, public_listener: bool = False) -> FastAPI:
         async with mcp.running(), anyio.create_task_group() as tasks:
             if not public_listener:
                 tasks.start_soon(_send_wakes, core)
+                tasks.start_soon(_send_sign_outs, core)
             try:
                 yield
             finally:

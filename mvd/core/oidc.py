@@ -63,7 +63,7 @@ from mvd.core.oauth import (
 )
 from mvd.core.passkeys import https_host
 from mvd.core.permissions import Permissions, scope_segment
-from mvd.core.sessions import LiveSession, Sessions
+from mvd.core.sessions import IDLE_MINUTES, LiveSession, Method, Sessions
 from mvd.core.storage import Migration, Schema, Store, utc_now
 
 USE_ACTION = "core.service.use"
@@ -76,6 +76,8 @@ REQUEST_PREFIX = "oidr_"
 CODE_SECONDS = 60
 ACCESS_SECONDS = 60 * 60
 ID_TOKEN_SECONDS = 60 * 60
+LOGOUT_TOKEN_SECONDS = 2 * 60
+LOGOUT_EVENT = "http://schemas.openid.net/event/backchannel-logout"
 KEY_DAYS = 365
 MAX_NONCE_LENGTH = 500
 MAX_SCOPE_LENGTH = 500
@@ -91,6 +93,9 @@ FORWARD_PREFIX = "mvdfs_"
 FORWARD_SECONDS = 60 * 60
 _LABEL = r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?"
 HOST = re.compile(rf"{_LABEL}(\.{_LABEL})+(:[1-9][0-9]{{0,4}})?")
+
+_NOW = "strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now')"
+_IDLE = f"strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now', '-{IDLE_MINUTES} minutes')"
 
 SCHEMA = Schema(
     "oidc",
@@ -213,6 +218,52 @@ SCHEMA = Schema(
                 "ALTER TABLE oidc_service ADD COLUMN url TEXT",
             ),
         ),
+        Migration(
+            5,
+            "back-channel sign-out: the session id a service knows and the message queue",
+            (
+                # The ``sid`` claim of the ID token; empty when the service never got one (a
+                # sign-in from before this step, or a forward service).
+                "ALTER TABLE oidc_grant ADD COLUMN sid TEXT",
+                # When the watch on this sign-in stopped: its end was queued for the service, or
+                # there is nothing left to tell (see signout.py).
+                "ALTER TABLE oidc_grant ADD COLUMN logout_at TEXT",
+                # What ended before this step, in any way, stays ended and is not announced.
+                f"UPDATE oidc_grant SET logout_at = {_NOW},"  # noqa: S608 (constants only)
+                f" revoked_at = COALESCE(revoked_at, {_NOW})"
+                " WHERE revoked_at IS NOT NULL"
+                " OR client_id IN (SELECT client_id FROM oidc_service"
+                " WHERE disabled_at IS NOT NULL)"
+                " OR NOT EXISTS (SELECT 1 FROM web_session w JOIN token t ON t.id = w.token"
+                " JOIN principal p ON p.id = w.principal WHERE w.hash = oidc_grant.session_hash"
+                f" AND w.ended_at IS NULL AND w.expires_at > {_NOW}"
+                f" AND w.last_seen_at > {_IDLE} AND t.revoked_at IS NULL"
+                f" AND (t.expires_at IS NULL OR t.expires_at > {_NOW}) AND p.active = 1)",
+                # Rights cannot be weighed here: 1 until the first round has looked at them.
+                "ALTER TABLE oidc_grant ADD COLUMN from_before INTEGER NOT NULL DEFAULT 0",
+                "UPDATE oidc_grant SET from_before = 1 WHERE logout_at IS NULL",
+                # Grants are kept; the watch reads only the open ones.
+                "CREATE INDEX oidc_grant_open ON oidc_grant (session_hash) WHERE logout_at IS NULL",
+                "CREATE INDEX oidc_code_grant ON oidc_code (grant_id)",
+                """CREATE TABLE oidc_logout (
+                    id            TEXT PRIMARY KEY,
+                    client_id     TEXT NOT NULL,
+                    principal     TEXT NOT NULL REFERENCES principal(id),
+                    issuer        TEXT NOT NULL,
+                    sid           TEXT,
+                    reason        TEXT NOT NULL,
+                    created_at    TEXT NOT NULL,
+                    due_at        TEXT NOT NULL,
+                    tries         INTEGER NOT NULL DEFAULT 0,
+                    -- set while one process delivers it; stale once this time has passed
+                    claimed_until TEXT,
+                    last_error    TEXT,
+                    -- arrived, or given up (the audit log says which)
+                    done_at       TEXT
+                ) STRICT""",
+                "CREATE INDEX oidc_logout_due ON oidc_logout (due_at) WHERE done_at IS NULL",
+            ),
+        ),
     ),
 )
 
@@ -237,7 +288,7 @@ class Need(StrEnum):
 
     SIGN_IN = "sign_in"
     FRESH = "fresh"  # sign in again (``prompt=login``)
-    PASSKEY = "passkey"  # a recent passkey sign-in (``max_age``)
+    PASSKEY = "passkey"  # a recent strong sign-in (``max_age``)
 
 
 @dataclass(frozen=True)
@@ -290,7 +341,7 @@ class ForwardUser:
     subject: str
     name: str
     auth_time: int
-    by_passkey: bool
+    amr: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -305,6 +356,27 @@ class PendingSignIn:
     prompt: str | None
     issuer: str
     created_at: datetime
+
+
+# What a service hears about how the person signed in, with the values of RFC 8176. A passkey
+# proves possession of a key with user verification; MVD does not verify hardware
+# attestation, so it never says "hwk". A code from an authenticator app is a one-time password
+# ("otp", which names RFC 6238) and a second factor. A code by mail reached the person over a
+# second channel ("mca"); it proves no second device, so it is neither "otp" nor "mfa". A
+# token or a one-time sign-in link is a shared secret.
+AMR: dict[Method, tuple[str, ...]] = {
+    Method.PASSKEY: ("pop", "user"),
+    Method.PASSWORD_TOTP: ("pwd", "otp", "mfa"),
+    Method.PASSWORD_MAIL: ("pwd", "mca"),
+    Method.PASSWORD_STEP: ("pwd",),
+    Method.SECRET: ("pwd",),
+}
+
+
+def acr_of(method: Method) -> str:
+    if method is Method.PASSKEY:
+        return "mvd:passkey"
+    return "mvd:secret" if method is Method.SECRET else "mvd:strong"
 
 
 def service_scope(name: str) -> str:
@@ -326,7 +398,8 @@ def thumbprint(x: str) -> str:
 
 def sign_jwt(key: Ed25519PrivateKey, kid: str, claims: dict[str, Any], *, typ: str = "JWT") -> str:
     """A compact JWS (RFC 7515) with ``alg`` EdDSA (RFC 8037) over ``claims``; ``typ`` is
-    ``JWT`` for ID tokens and ``at+jwt`` for access tokens (RFC 9068)."""
+    ``JWT`` for ID tokens, ``at+jwt`` for access tokens (RFC 9068) and ``logout+jwt`` for
+    logout tokens."""
     header = b64u(_json_bytes({"alg": "EdDSA", "kid": kid, "typ": typ}))
     payload = b64u(_json_bytes(claims))
     signing_input = f"{header}.{payload}".encode("ascii")
@@ -740,6 +813,13 @@ class OIDC:
                             + (" AND used_at IS NULL" if table == "oidc_code" else ""),
                             (old.client_id, gone),
                         )
+            if logout is None and old.logout_uri is not None:
+                # What ended before a new address is set is not announced there later.
+                conn.execute(
+                    "UPDATE oidc_grant SET logout_at = ?"
+                    " WHERE client_id = ? AND revoked_at IS NOT NULL AND logout_at IS NULL",
+                    (utc_now(), old.client_id),
+                )
         found = self.service(name)
         if found is None:
             raise UnknownService(name)
@@ -750,7 +830,7 @@ class OIDC:
         for (grant_id,) in conn.execute(
             "SELECT id FROM oidc_grant WHERE client_id = ? AND revoked_at IS NULL", (client_id,)
         ).fetchall():
-            self._revoke_grant(conn, str(grant_id))
+            self.end_grant(conn, str(grant_id))
         conn.execute("DELETE FROM oidc_request WHERE client_id = ?", (client_id,))
         conn.execute("DELETE FROM oidc_forward_start WHERE client_id = ?", (client_id,))
 
@@ -840,6 +920,33 @@ class OIDC:
         with self._store.reading() as conn:
             salt = self._salt(conn, client_id)
         return b64u(hmac.new(salt, principal_id.encode("utf-8"), hashlib.sha256).digest())
+
+    def _sid(self, conn: sqlite3.Connection, service: Service, session_hash: str) -> str | None:
+        """The session id one service knows an MVD session by: opaque, and different at every
+        service. A forward service gets no ID token, so it knows none."""
+        if service.forward_host is not None:
+            return None
+        label = b"sid " + session_hash.encode("ascii")
+        return b64u(hmac.new(self._salt(conn, service.client_id), label, hashlib.sha256).digest())
+
+    def logout_token(self, client_id: str, principal_id: str, issuer: str, sid: str | None) -> str:
+        """A logout token (OpenID Connect Back-Channel Logout 1.0 section 2.4) for one try:
+        two minutes, its own ``jti``, never a ``nonce``. Without a ``sid`` it ends every
+        session the service has for this person."""
+        now = int(datetime.now(UTC).timestamp())
+        claims: dict[str, Any] = {
+            "iss": issuer,
+            "aud": client_id,
+            "sub": self.subject(client_id, principal_id),
+            "iat": now,
+            "exp": now + LOGOUT_TOKEN_SECONDS,
+            "jti": secrets.token_urlsafe(16),
+            "events": {LOGOUT_EVENT: {}},
+        }
+        if sid is not None:
+            claims["sid"] = sid
+        kid, key = self.keys.current()
+        return sign_jwt(key, kid, claims, typ="logout+jwt")
 
     # -- the authorization request -------------------------------------------------
 
@@ -975,7 +1082,7 @@ class OIDC:
             return Need.FRESH
         if found.max_age is not None:
             age = (datetime.now(UTC) - live.started_at).total_seconds()
-            if not live.by_passkey or (age > found.max_age and not after):
+            if not live.strong or (age > found.max_age and not after):
                 return Need.PASSKEY
         return None
 
@@ -1007,7 +1114,7 @@ class OIDC:
             conn.execute("DELETE FROM oidc_request WHERE id = ?", (request_id,))
             conn.execute(
                 "INSERT INTO oidc_grant (id, client_id, principal, session_hash, issuer,"
-                " auth_time, by_passkey, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                " auth_time, by_passkey, created_at, sid) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     grant_id,
                     found.service.client_id,
@@ -1015,8 +1122,10 @@ class OIDC:
                     session_hash,
                     found.issuer,
                     int(live.started_at.timestamp()),
-                    int(live.by_passkey),
+                    # For the record only: what a service hears is read from the session.
+                    int(live.method is Method.PASSKEY),
                     utc_now(),
+                    self._sid(conn, found.service, session_hash),
                 ),
             )
             conn.execute(
@@ -1054,7 +1163,7 @@ class OIDC:
         with self._store.unit() as conn:
             redeemed = self._redeem(conn, service, code, redirect_uri, verifier, issuer)
             if not isinstance(redeemed, OAuthError):
-                return self._issue(conn, redeemed[0], issuer, redeemed[1], signing)
+                return self._issue(conn, redeemed[0], redeemed[2], issuer, redeemed[1], signing)
         # Raised outside the unit, so spending the code (or ending a replayed grant) stays.
         raise redeemed
 
@@ -1074,8 +1183,8 @@ class OIDC:
         redirect_uri: str,
         verifier: str,
         issuer: str,
-    ) -> tuple[str, str | None] | OAuthError:
-        """Spend a code: ``(grant_id, nonce)`` of a grant that still stands, or the error
+    ) -> tuple[str, str | None, LiveSession] | OAuthError:
+        """Spend a code: ``(grant_id, nonce, session)`` of a grant that still stands, or the error
         to raise once the caller's unit is committed. A code used twice ends what it gave;
         a wrong detail spends it."""
         failure = OAuthError("invalid_grant", "the code is not valid")
@@ -1091,7 +1200,7 @@ class OIDC:
         grant_id = str(row[0])
         if row[5] is not None:
             # A code used twice was stolen or replayed: end what it gave.
-            self._revoke_grant(conn, grant_id)
+            self._end_reused(conn, grant_id)
             failure = OAuthError("invalid_grant", "the code was already used")
         else:
             conn.execute(
@@ -1105,10 +1214,10 @@ class OIDC:
                 or not pkce_matches(verifier, str(row[3]))
             ) or redirect_uri not in self._registered(conn, service.client_id):
                 pass
-            elif self._live_grant(conn, grant_id) is None:
+            elif (live := self._live_grant(conn, grant_id)) is None:
                 failure = OAuthError("invalid_grant", "the sign-in has ended")
             else:
-                return grant_id, (str(row[6]) if row[6] is not None else None)
+                return grant_id, (str(row[6]) if row[6] is not None else None), live
         return failure
 
     def refresh(self, service: Service, *, refresh_token: str, issuer: str) -> dict[str, object]:
@@ -1127,35 +1236,36 @@ class OIDC:
                 ).fetchone()
                 if old is not None:
                     # A refresh token used twice: someone else has a copy; end the sign-in.
-                    self._revoke_grant(conn, str(old[0]))
+                    self._end_reused(conn, str(old[0]))
                     failure = OAuthError("invalid_grant", "the refresh token was already used")
             elif not hmac.compare_digest(str(row[1]), service.client_id) or str(row[2]) != issuer:
                 # A refresh keeps the issuer of the code exchange that started the grant.
                 pass
-            elif self._live_grant(conn, str(row[0])) is None:
+            elif (live := self._live_grant(conn, str(row[0]))) is None:
                 failure = OAuthError("invalid_grant", "the sign-in has ended")
             else:
-                return self._issue(conn, str(row[0]), issuer, None, signing)
+                return self._issue(conn, str(row[0]), live, issuer, None, signing)
         raise failure
 
     def _issue(
         self,
         conn: sqlite3.Connection,
         grant_id: str,
+        live: LiveSession,
         issuer: str,
         nonce: str | None,
         signing: tuple[str, Ed25519PrivateKey],
     ) -> dict[str, object]:
         row = conn.execute(
-            "SELECT client_id, principal, auth_time, by_passkey, refresh_hash FROM oidc_grant"
+            "SELECT client_id, principal, auth_time, refresh_hash, sid FROM oidc_grant"
             " WHERE id = ?",
             (grant_id,),
         ).fetchone()
         client_id, principal_id = str(row[0]), str(row[1])
-        if row[4] is not None:
+        if row[3] is not None:
             conn.execute(
                 "INSERT OR IGNORE INTO oidc_old_refresh (hash, grant_id) VALUES (?, ?)",
-                (str(row[4]), grant_id),
+                (str(row[3]), grant_id),
             )
         access = ACCESS_PREFIX + secrets.token_urlsafe(32)
         refresh = REFRESH_PREFIX + secrets.token_urlsafe(32)
@@ -1169,7 +1279,6 @@ class OIDC:
         )
         person = self._identities.get(principal_id)
         now = int(datetime.now(UTC).timestamp())
-        passkey = bool(row[3])
         claims: dict[str, Any] = {
             "iss": issuer,
             "aud": client_id,
@@ -1183,12 +1292,11 @@ class OIDC:
             "iat": now,
             "exp": now + ID_TOKEN_SECONDS,
             "auth_time": int(row[2]),
-            # RFC 8176: a passkey proves possession of a key with user verification; MVD does
-            # not verify hardware attestation, so it never claims "hwk". A token or a one-time
-            # sign-in link is a shared secret.
-            "amr": ["pop", "user"] if passkey else ["pwd"],
-            "acr": "mvd:passkey" if passkey else "mvd:secret",
+            "amr": list(AMR[live.method]),
+            "acr": acr_of(live.method),
         }
+        if row[4] is not None:
+            claims["sid"] = str(row[4])
         if nonce is not None:
             claims["nonce"] = nonce
         kid, key = signing
@@ -1202,7 +1310,8 @@ class OIDC:
         }
 
     @staticmethod
-    def _revoke_grant(conn: sqlite3.Connection, grant_id: str) -> None:
+    def end_grant(conn: sqlite3.Connection, grant_id: str) -> None:
+        """End one sign-in to a service, inside the caller's transaction."""
         conn.execute(
             "UPDATE oidc_grant SET revoked_at = ?, refresh_hash = NULL"
             " WHERE id = ? AND revoked_at IS NULL",
@@ -1211,10 +1320,30 @@ class OIDC:
         conn.execute("DELETE FROM oidc_access WHERE grant_id = ?", (grant_id,))
         conn.execute("DELETE FROM oidc_forward_session WHERE grant_id = ?", (grant_id,))
 
-    def _live_grant(self, conn: sqlite3.Connection, grant_id: str) -> Principal | None:
-        """The person of a grant that still stands: not revoked, its service enabled, the
+    def _end_reused(self, conn: sqlite3.Connection, grant_id: str) -> None:
+        """A code or refresh token of this sign-in was used twice: end it, and every other one
+        of the same MVD session at the same service. They share a ``sid``, so the service
+        ends them all. A sign-in that had already ended takes no later one with it."""
+        row = conn.execute(
+            "SELECT session_hash, client_id FROM oidc_grant WHERE id = ? AND revoked_at IS NULL",
+            (grant_id,),
+        ).fetchone()
+        if row is None:
+            return
+        self.end_grant(conn, grant_id)
+        for (other,) in conn.execute(
+            "SELECT id FROM oidc_grant INDEXED BY oidc_grant_open"
+            " WHERE session_hash = ? AND client_id = ? AND logout_at IS NULL",
+            (str(row[0]), str(row[1])),
+        ).fetchall():
+            self.end_grant(conn, str(other))
+
+    def _live_grant(self, conn: sqlite3.Connection, grant_id: str) -> LiveSession | None:
+        """The MVD session of a grant that still stands: not revoked, its service enabled, the
         MVD session that started it alive and the person still holding
-        ``core.service.use`` on the service. Anything else ends the grant."""
+        ``core.service.use`` on the service. Anything else ends the grant, except a session
+        that only went idle or ran out: that is refused too, for good, but it is not a
+        sign-out, so nothing is ended for the service to hear about (signout.py)."""
         row = conn.execute(
             "SELECT g.principal, g.session_hash, g.revoked_at, s.name, s.disabled_at"
             " FROM oidc_grant g JOIN oidc_service s ON s.client_id = g.client_id"
@@ -1224,15 +1353,17 @@ class OIDC:
         if row is None or row[2] is not None:
             return None
         live = None if row[4] is not None else self._sessions.live_by_digest(str(row[1]))
+        if live is None and row[4] is None and self._sessions.ran_out(str(row[1])):
+            return None
         if (
             live is None
             or live.principal.id != str(row[0])
             or live.principal.kind is not Kind.PERSON
             or not self._permissions.allowed(live.principal, USE_ACTION, service_scope(str(row[3])))
         ):
-            self._revoke_grant(conn, grant_id)
+            self.end_grant(conn, grant_id)
             return None
-        return live.principal
+        return live
 
     def userinfo(self, token: str) -> dict[str, str] | None:
         """The claims for an access token, or None when it is not (or no longer) valid."""
@@ -1246,9 +1377,10 @@ class OIDC:
             ).fetchone()
             if row is None or _past(row[1]):
                 return None
-            person = self._live_grant(conn, str(row[0]))
-            if person is None:
+            live = self._live_grant(conn, str(row[0]))
+            if live is None:
                 return None
+            person = live.principal
             client_id = str(row[2])
         return {"sub": self.subject(client_id, person.id), "name": person.name}
 
@@ -1375,7 +1507,7 @@ class OIDC:
             return None
         with self._store.unit() as conn:
             row = conn.execute(
-                "SELECT f.grant_id, f.client_id, f.expires_at, g.auth_time, g.by_passkey"
+                "SELECT f.grant_id, f.client_id, f.expires_at, g.auth_time"
                 " FROM oidc_forward_session f JOIN oidc_grant g ON g.id = f.grant_id"
                 " WHERE f.hash = ?",
                 (digest(token),),
@@ -1385,9 +1517,10 @@ class OIDC:
             if _past(row[2]):
                 conn.execute("DELETE FROM oidc_forward_session WHERE hash = ?", (digest(token),))
                 return None
-            person = self._live_grant(conn, str(row[0]))
-            if person is None:
+            live = self._live_grant(conn, str(row[0]))
+            if live is None:
                 return None
+            person = live.principal
             subject = b64u(
                 hmac.new(
                     self._salt(conn, service.client_id),
@@ -1395,4 +1528,4 @@ class OIDC:
                     hashlib.sha256,
                 ).digest()
             )
-        return ForwardUser(subject, person.name, int(row[3]), bool(row[4]))
+        return ForwardUser(subject, person.name, int(row[3]), AMR[live.method])

@@ -156,6 +156,7 @@ def public_router(core: Core) -> APIRouter:
                     "nonce",
                     "amr",
                     "acr",
+                    "sid",
                 ],
                 "code_challenge_methods_supported": ["S256"],
                 "token_endpoint_auth_methods_supported": [
@@ -168,6 +169,8 @@ def public_router(core: Core) -> APIRouter:
                 "request_uri_parameter_supported": False,
                 "claims_parameter_supported": False,
                 "authorization_response_iss_parameter_supported": True,
+                "backchannel_logout_supported": True,
+                "backchannel_logout_session_supported": True,
             },
             headers=CORS,
         )
@@ -416,7 +419,7 @@ def public_router(core: Core) -> APIRouter:
                     # Percent-encoded UTF-8: a name never breaks or adds a header.
                     NAME_HEADER: quote(person.name, safe=" "),
                     AUTH_TIME_HEADER: str(person.auth_time),
-                    AMR_HEADER: "pop user" if person.by_passkey else "pwd",
+                    AMR_HEADER: " ".join(person.amr),
                 },
             )
         accept = request.headers.get("accept", "")

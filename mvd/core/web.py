@@ -38,7 +38,7 @@ from fastapi import (
     Response,
     status,
 )
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from mvd.core import i18n, mail, public
 from mvd.core.actions import Action, Risk
@@ -62,6 +62,8 @@ from mvd.core.identity import (
     Restriction,
 )
 from mvd.core.language import language_of
+from mvd.core.outbox import MAX_LINK, MAX_SUBJECT, MAX_TEXT
+from mvd.core.outbox import SEND as MAIL_SEND
 from mvd.core.passkeys import (
     CHALLENGE_MINUTES,
     PasskeyError,
@@ -364,7 +366,7 @@ def method_session(request: Request) -> Principal:
     who = browser_session(request)
     core = core_of(request)
     live = core.sessions.lookup(request.cookies.get(COOKIE) or "")
-    if live is not None and (live.by_passkey or live.by_link):
+    if live is not None and (live.strong or live.by_link):
         return who
     if core.credentials.has_method(who):
         if request.method in UNSAFE_METHODS:
@@ -387,7 +389,7 @@ def require_strong(request: Request, who: Principal, action: str, target: str) -
     core = core_of(request)
     sid = request.cookies.get(COOKIE)
     live = core.sessions.lookup(sid) if sid else None
-    if live is None or not live.by_passkey or live.principal.id != who.id:
+    if live is None or not live.strong or live.principal.id != who.id:
         audit_refusal(core, who, action, target)
         raise HTTPException(
             status.HTTP_403_FORBIDDEN,
@@ -589,6 +591,9 @@ ACTIONS = (
     Action(PUSH_SEND, Risk.WRITE, "action.core.push.send"),
     Action(PUSH_URGENT, Risk.WRITE, "action.core.push.urgent"),
     Action("core.push.device", Risk.WRITE, "action.core.push.device"),
+    # A mail to a person's confirmed address (scope ``principal:<id>``); an urgent one also
+    # needs core.push.urgent.
+    Action(MAIL_SEND, Risk.WRITE, "action.core.mail.send"),
     # Server settings (ADR 0011 decision 7): changing one changes how the whole server
     # behaves (mail, addresses), so it is risky, asked for by name and never proposed; the
     # route also wants a fresh strong sign-in. The audit names the key, never the value.
@@ -844,7 +849,7 @@ def router(core: Core) -> APIRouter:
             # None: follow the browser.
             "language": language_of(core.store, who),
             # The browser session this came in on; None for a token.
-            "session": {"started_at": live.started_at.isoformat(), "strong": live.by_passkey}
+            "session": {"started_at": live.started_at.isoformat(), "strong": live.strong}
             if live
             else None,
         }
@@ -1739,6 +1744,9 @@ def router(core: Core) -> APIRouter:
     from mvd.core import web_push  # imports this module; only at router time
 
     web_push.routes(api, core)
+    from mvd.core import web_mail  # imports this module; only at router time
+
+    web_mail.routes(api, core)
 
     from mvd.core import web_settings  # imports this module; only at router time
 
@@ -1896,6 +1904,16 @@ def tools(core: Core) -> list[Tool]:
         except PushError as exc:
             raise ToolError(str(exc)) from None
 
+    def mail_person(who: Principal, args: Mapping[str, Any]) -> dict[str, str]:
+        from mvd.core.web_mail import Mail, send_mail_to
+
+        try:
+            mail_ = Mail(**args)
+        except ValidationError as exc:
+            wrong = exc.errors()[0]  # the field and the rule, never the text itself
+            raise ToolError(f"{'.'.join(map(str, wrong['loc']))}: {wrong['msg']}") from None
+        return send_mail_to(core, who, mail_)
+
     return [
         Tool(
             "mvd_whoami",
@@ -1925,6 +1943,28 @@ def tools(core: Core) -> list[Tool]:
                     "urgent": {"type": "boolean"},
                 },
                 "required": ["to", "title", "text"],
+                "additionalProperties": False,
+            },
+            read_only=False,
+        ),
+        Tool(
+            "mail_person",
+            "Send a plain text mail to a person, to the mail address they confirmed in MVD (you"
+            " never give or see an address). Give their name, a one-line subject, the text and"
+            " optionally one https link. MVD adds a line that says you wrote it. Waits until their"
+            " quiet hours end unless urgent. For a short ping use notify_person.",
+            mail_person,
+            action=MAIL_SEND,
+            schema={
+                "type": "object",
+                "properties": {
+                    "to": {"type": "string", "minLength": 1, "maxLength": 200},
+                    "subject": {"type": "string", "minLength": 1, "maxLength": MAX_SUBJECT},
+                    "text": {"type": "string", "minLength": 1, "maxLength": MAX_TEXT},
+                    "link": {"type": "string", "maxLength": MAX_LINK},
+                    "urgent": {"type": "boolean"},
+                },
+                "required": ["to", "subject", "text"],
                 "additionalProperties": False,
             },
             read_only=False,
