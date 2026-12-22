@@ -172,7 +172,8 @@ def tools(service: Service, actions: Mapping[str, str]) -> list[Tool]:
         ),
         tool(
             "task_get",
-            "One task with its text, comments and last 20 versions." + UNTRUSTED,
+            "One task with its text, comments and last 20 versions; links says what its links"
+            " point at, as far as you may see it." + UNTRUSTED,
             lambda who, args: service.read(who, args.get("id")),
             "read",
             _schema({"id": task_id}, ("id",)),

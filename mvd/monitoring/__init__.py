@@ -13,6 +13,8 @@ from fastapi import APIRouter
 from mvd.core.context import Core
 from mvd.core.domain import Domain, Health, NavItem
 from mvd.core.heartbeat import Job
+from mvd.core.identity import Principal
+from mvd.core.links import LinkResolver, Target
 from mvd.core.settings import Kind, Setting, TopicStatus
 from mvd.core.tools import Tool
 from mvd.monitoring import web
@@ -122,6 +124,23 @@ def domain(settings: Settings | None = None) -> Domain:
         ),
     )
 
+    def links(core: Core) -> dict[str, LinkResolver]:
+        """What a reference to a watched thing (machine, service, domain) shows."""
+
+        def resource(who: Principal, ref: str) -> Target | None:
+            if not core.permissions.allowed(who, STATUS_READ):
+                return None
+            try:
+                registry = Service(core, settings).registry()
+            except RegistryError:
+                return None
+            found = registry.systems.get(ref) if registry else None
+            if found is None:
+                return None
+            return Target(found.name, f"#/monitoring/thing/{found.id}", "link.resource")
+
+        return {"resource": resource}
+
     return Domain(
         name="monitoring",
         label="domain.monitoring",
@@ -137,6 +156,7 @@ def domain(settings: Settings | None = None) -> Domain:
         setup=setup,
         machine_checks=machine_checks,
         jobs=jobs,
+        links=links,
         order=50,
     )
 

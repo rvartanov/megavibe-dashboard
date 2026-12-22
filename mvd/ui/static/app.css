@@ -230,3 +230,64 @@ a.mvd-mon-row:hover .mvd-mon-row__body strong{text-decoration:underline}
 .mvd-services__off{margin:0;padding:var(--space-2) var(--space-3);border-inline-start:3px solid var(--state-degraded);background:var(--state-degraded-bg)}
 .mvd-services__off:empty{padding:0;border:0}
 .mvd-choice{margin:0;padding:0;border:0}
+
+/* Tasks: four columns side by side; on a phone one at a time, chosen with the tabs. */
+.mvd-board {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+.mvd-column {
+  min-height: 8rem;
+  padding: var(--space-3);
+  border-radius: var(--radius-s);
+  background: var(--subtle);
+}
+.mvd-column h2 {
+  margin: 0 0 var(--space-3);
+  font-size: var(--type-h3);
+}
+.mvd-column--over {
+  outline: var(--focus-ring-width) solid var(--focus);
+}
+.mvd-column .mvd-task {
+  padding: var(--space-2);
+  border-radius: var(--radius-s);
+  background: var(--surface);
+}
+.mvd-task {
+  flex-wrap: nowrap;
+}
+.mvd-task .mvd-route__body {
+  flex: 1 1 0;
+}
+.mvd-waits ul.mvd-routes {
+  padding: 0;
+}
+.mvd-task[draggable="true"] {
+  cursor: grab;
+}
+.mvd-task a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--target-min);
+}
+.mvd-board-tabs {
+  display: none;
+}
+@media (max-width: 1400px) {
+  .mvd-board {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 600px) {
+  .mvd-board-tabs {
+    display: flex;
+  }
+  .mvd-board {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .mvd-column:not(.mvd-column--current) {
+    display: none;
+  }
+}
