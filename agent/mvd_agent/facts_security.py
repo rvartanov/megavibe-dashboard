@@ -46,11 +46,11 @@ def _table(value: Any) -> dict[str, Any]:
 # -- updates ------------------------------------------------------------------------------
 
 # When the package lists were last fetched. The first is written only after a success, but not on
-# every system; without it the newest of the others counts.
+# every system; without it the newest of the others counts. Not ``lists/partial``: that folder
+# changes when fetching fails, too.
 FETCHED = "var/lib/apt/periodic/update-success-stamp"
 FETCHED_PERHAPS = (
     "var/lib/apt/periodic/update-stamp",
-    "var/lib/apt/lists/partial",
     "var/lib/apt/lists",
 )
 
@@ -186,14 +186,14 @@ class Rules:
             if chain.get("hook") != "input" or chain.get("type") != "filter":
                 continue
             open_to: set[str] = set()
-            end = self._walk(key, open_to, 0)
+            end = self._walk(key, open_to, 0, family)
             if end == GO_ON:
                 end = FINAL.get(str(chain.get("policy")), ACCEPT)
             if end == REFUSE:
                 return open_to  # refusing is final, whatever another chain accepts
         return None
 
-    def _walk(self, key: tuple[Any, Any, Any], open_to: set[str], depth: int) -> str:
+    def _walk(self, key: tuple[Any, Any, Any], open_to: set[str], depth: int, family: str) -> str:
         """Where a packet that matches no condition ends in this chain."""
         if key not in self.chains or depth > 32:
             return UNCLEAR
@@ -204,7 +204,9 @@ class Rules:
             if not parts:
                 continue
             *conditions, last = parts
-            interfaces = [self._interface(c) for c in conditions]
+            # Almost everything: enough to be open, not enough to be closed.
+            narrow = [c for c in conditions if not _broad(c, family)]
+            interfaces = [self._interface(c) for c in narrow]
             if None in interfaces:
                 # About a port, an address or a state, not about everything. But what goes back
                 # here is not refused further on in this chain (ufw does this); an answer to
@@ -215,27 +217,34 @@ class Rules:
             for name, verdict in self._verdicts(last):
                 names = {n for n in (*interfaces, name) if n}
                 inner: set[str] = set()
-                end = self._follow(key, verdict, inner, depth)
+                end = self._follow(key, verdict, inner, depth, family)
                 open_to |= inner
                 if names:  # only what comes in there
                     if end in (ACCEPT, UNCLEAR):
                         open_to |= names - {"lo"}
                     continue
+                if len(narrow) < len(conditions) and end != ACCEPT:
+                    continue
                 if end == REFUSE and some_return:
                     return GO_ON
                 if end != GO_ON:
                     return end
-                if "goto" in verdict:
+                if "goto" in verdict or "return" in verdict:
                     return GO_ON
         return GO_ON
 
     def _follow(
-        self, key: tuple[Any, Any, Any], verdict: Mapping[str, Any], open_to: set[str], depth: int
+        self,
+        key: tuple[Any, Any, Any],
+        verdict: Mapping[str, Any],
+        open_to: set[str],
+        depth: int,
+        family: str,
     ) -> str:
         for kind in ("jump", "goto"):
             if kind in verdict:
                 target = _table(verdict[kind]).get("target")
-                return self._walk((key[0], key[1], target), open_to, depth + 1)
+                return self._walk((key[0], key[1], target), open_to, depth + 1, family)
         return next((FINAL[kind] for kind in verdict if kind in FINAL), GO_ON)
 
     @staticmethod
@@ -265,6 +274,25 @@ class Rules:
 
 def _by_interface(value: Any) -> bool:
     return _table(_table(value).get("meta")).get("key") in ("iif", "iifname")
+
+
+def _broad(condition: Mapping[str, Any], family: str) -> bool:
+    """A condition that new traffic from anywhere meets: any new connection, all of TCP or of
+    this IP version, or every address."""
+    match = _table(condition.get("match"))
+    left, right = _table(match.get("left")), match.get("right")
+    if match.get("op") not in ("==", "in"):
+        return False
+    values = right.get("set") if isinstance(right, dict) and "set" in right else right
+    values = values if isinstance(values, list) else [values]
+    if _by_state(condition):
+        return "new" in values
+    key = _table(left.get("meta")).get("key")
+    if key == "nfproto":
+        return ("ipv6" if family == "ip6" else "ipv4") in values
+    if key == "l4proto":
+        return "tcp" in values
+    return any(_table(_table(v).get("prefix")).get("len") == 0 for v in values)
 
 
 def _by_state(condition: Mapping[str, Any]) -> bool:
@@ -465,9 +493,16 @@ def _newest(files: list[str]) -> int | None:
 
 def collect(now: float, before: Any, runner: Run, root: Path = Path("/")) -> dict[str, Any]:
     known = _table(before)
-    return {
-        "updates": updates(now, known.get("updates"), runner, root),
-        "firewall": firewall(runner, root),
-        "ssh": ssh(runner, root),
-        "fail2ban": fail2ban(now, known.get("fail2ban"), runner, root),
+    parts: dict[str, Callable[[], dict[str, Any]]] = {
+        "updates": lambda: updates(now, known.get("updates"), runner, root),
+        "firewall": lambda: firewall(runner, root),
+        "ssh": lambda: ssh(runner, root),
+        "fail2ban": lambda: fail2ban(now, known.get("fail2ban"), runner, root),
     }
+    found = {}
+    for name, read in parts.items():
+        try:
+            found[name] = read()
+        except Exception:  # noqa: BLE001 - one part that fails must not lose the others
+            found[name] = {**_table(known.get(name)), **ERROR}
+    return found

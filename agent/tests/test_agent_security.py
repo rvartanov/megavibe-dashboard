@@ -111,6 +111,20 @@ SSH_PORT = {
     "match": {"op": "==", "left": {"payload": {"protocol": "tcp", "field": "dport"}}, "right": 22}
 }
 STATE = {"match": {"op": "in", "left": {"ct": {"key": "state"}}, "right": "established"}}
+NEW = {"match": {"op": "in", "left": {"ct": {"key": "state"}}, "right": ["new", "established"]}}
+ANYWHERE = {
+    "match": {
+        "op": "==",
+        "left": {"payload": {"protocol": "ip", "field": "saddr"}},
+        "right": {"prefix": {"addr": "0.0.0.0", "len": 0}},
+    }
+}
+
+
+def meta(key: str, right: Any) -> dict[str, Any]:
+    return {"match": {"op": "==", "left": {"meta": {"key": key}}, "right": right}}
+
+
 VMAP = {"vmap": {"key": {"meta": {"key": "iifname"}}, "data": {"set": [["eth1", jump("all")]]}}}
 NAMED = {"vmap": {"key": {"meta": {"key": "iifname"}}, "data": "@zones"}}
 BASE = chain("inet", "drop")
@@ -160,6 +174,18 @@ OPEN = chain("inet", "accept")
             ],
             {"eth1"},
         ),
+        ([OPEN, rule("inet", RETURN), rule("inet", DROP)], None),
+        ([OPEN, *sub("no", [RETURN], [DROP]), rule("inet", jump("no"))], None),
+        # Almost everything is accepted.
+        ([BASE, rule("inet", meta("nfproto", "ipv4"), ACCEPT)], None),
+        ([BASE, rule("inet", meta("nfproto", "ipv6"), ACCEPT)], set()),
+        ([BASE, rule("inet", meta("l4proto", {"set": ["tcp", "udp"]}), ACCEPT)], None),
+        ([BASE, rule("inet", meta("l4proto", "icmp"), ACCEPT)], set()),
+        ([BASE, rule("inet", NEW, ACCEPT)], None),
+        ([BASE, rule("inet", STATE, ACCEPT)], set()),
+        ([BASE, rule("inet", ANYWHERE, ACCEPT)], None),
+        ([BASE, rule("inet", over("eth1"), NEW, ACCEPT)], {"eth1"}),
+        ([OPEN, rule("inet", meta("l4proto", "tcp"), DROP)], None),
         ([BASE, {"table": {"family": "inet", "name": "t", "flags": "dormant"}}], None),
         (["odd", {"chain": 1}, {"rule": {"expr": 1}}, {"rule": {"expr": [1]}}], None),
     ],
@@ -332,6 +358,14 @@ def test_fail2ban_that_does_not_answer() -> None:
     stopped = facts_security.fail2ban(T, before, answers(fail2ban_client=(255, "")))
     assert stopped == {"state": "error", **before}
     assert facts_security.jail(T, {}, "nonsense") == {"state": "error"}
+
+
+def test_a_part_that_fails_does_not_lose_the_others() -> None:
+    odd = json.dumps({"nftables": [{"chain": {"family": ["odd"]}}]})
+    before = {"updates": {"waiting": {"example": T}}}
+    found = facts_security.collect(T, before, answers(nft=(0, odd)), Path("/nowhere"))
+    assert found["firewall"] == {"state": "error"}
+    assert found["ssh"] == {"state": "absent"}
 
 
 def test_everything_is_in_the_file() -> None:
