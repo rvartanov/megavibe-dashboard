@@ -17,7 +17,8 @@ import base64
 import json
 import re
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -42,7 +43,11 @@ TOPIC = "github"
 CREDENTIAL = "github-app-key"
 SCOPE_TYPE = "github"
 TIMEOUT = 10.0
+# Ending a token gets its own time, also when the rest ran out.
+REVOKE_TIMEOUT = 5.0
 MAX_ANSWER = 1024 * 1024
+# A list of a hundred pull requests or runs is a few megabytes.
+MAX_LIST = 16 * 1024 * 1024
 MAX_KEY_FILE = 16_384
 # GitHub ends an installation token after an hour; a little room for clocks that differ.
 LONGEST = timedelta(minutes=65)
@@ -72,6 +77,17 @@ ACTION_OF = {
     "write": actions.GITHUB_WRITE,
     "workflows": actions.GITHUB_WORKFLOWS,
 }
+# What MVD itself uses to watch a repository (ADR 0002): no code, no writing. Not a level:
+# nobody can ask for it and the token never leaves this module.
+_WATCH = {
+    "metadata": "read",
+    "actions": "read",
+    "checks": "read",
+    "pull_requests": "read",
+    "vulnerability_alerts": "read",
+    "secret_scanning_alerts": "read",
+}
+_WATCH_NEEDS = ("actions", "checks", "pull_requests")
 _RANK = {"read": 1, "write": 2, "admin": 3}
 
 _OWNER = re.compile(r"[a-z0-9][a-z0-9_-]{0,99}")
@@ -272,26 +288,44 @@ class Github:
         *,
         transport: httpx.BaseTransport | None = None,
         clock: Callable[[], float] = time.time,
+        seconds: float | None = None,
     ) -> None:
         self._app = app
         self._transport = transport
         self._clock = clock
+        # All calls together end by then (a look at a repository is many); None: no such limit.
+        self._end = None if seconds is None else time.monotonic() + seconds
+        # One connection for a look of many calls (:meth:`watching`); else one per call.
+        self._http: httpx.Client | None = None
+
+    def _client(self) -> httpx.Client:
+        return httpx.Client(follow_redirects=False, trust_env=False, transport=self._transport)
+
+    def _patience(self) -> float:
+        if self._end is None:
+            return TIMEOUT
+        left = self._end - time.monotonic()
+        if left <= 0:
+            raise GithubError("github_slow", "GitHub answers too slowly")
+        return min(TIMEOUT, left)
 
     def _call(
-        self, method: str, path: str, bearer: str, body: Mapping[str, Any] | None = None
+        self,
+        method: str,
+        path: str,
+        bearer: str,
+        body: Mapping[str, Any] | None = None,
+        most: int = MAX_ANSWER,
+        patience: float | None = None,
     ) -> tuple[int, Any]:
         try:
             with (
-                httpx.Client(
-                    timeout=TIMEOUT,
-                    follow_redirects=False,
-                    trust_env=False,
-                    transport=self._transport,
-                ) as http,
+                self._client() if self._http is None else nullcontext(self._http) as http,
                 http.stream(
                     method,
                     API + path,
                     json=body,
+                    timeout=self._patience() if patience is None else patience,
                     headers={
                         "Accept": "application/vnd.github+json",
                         "Authorization": f"Bearer {bearer}",
@@ -300,10 +334,12 @@ class Github:
                     },
                 ) as answer,
             ):
-                raw = b""
+                raw = bytearray()
                 for chunk in answer.iter_bytes():
                     raw += chunk
-                    if len(raw) > MAX_ANSWER:
+                    if patience is None:
+                        self._patience()  # an answer that trickles in counts too
+                    if len(raw) > most:
                         raise GithubError("github_unavailable", "GitHub's answer is too large")
                 code = answer.status_code
         except httpx.HTTPError:
@@ -342,7 +378,11 @@ class Github:
 
     def issue(self, owner: str, name: str, access: str) -> Issued:
         """An installation token for one repository and one level, or :class:`GithubError`."""
-        level = LEVELS[access]
+        return self._issue(owner, name, access, LEVELS[access], ("contents",))
+
+    def _issue(
+        self, owner: str, name: str, access: str, level: Mapping[str, str], needs: tuple[str, ...]
+    ) -> Issued:
         bearer = assertion(self._app, self._clock())
         code, found = self._call("GET", f"/repos/{owner}/{name}/installation", bearer)
         if code in (301, 302, 307, 308):
@@ -362,8 +402,9 @@ class Github:
             if has:
                 wanted[permission] = most if has >= _RANK[most] else str(holds[permission])
         left_out = tuple(sorted(p for p, most in level.items() if wanted.get(p) != most))
-        if "contents" not in wanted:
-            raise GithubError("github_no_permission", "the App may not read code at GitHub")
+        lacks = [p for p in needs if p not in wanted]
+        if lacks:
+            raise GithubError("github_no_permission", f"the App may not read {lacks[0]} at GitHub")
         code, given = self._call(
             "POST",
             f"/app/installations/{installation}/access_tokens",
@@ -417,6 +458,47 @@ class Github:
     def revoke(self, token: str) -> None:
         """Best effort: the token is refused either way and ends within its hour."""
         try:
-            self._call("DELETE", "/installation/token", token)
+            self._call("DELETE", "/installation/token", token, patience=REVOKE_TIMEOUT)
         except GithubError:
             return
+
+    @contextmanager
+    def watching(self, owner: str, name: str) -> Iterator[Watcher]:
+        """Read this repository's builds, pull requests and alerts; the token ends with it."""
+        with self._client() as self._http:
+            try:
+                issued = self._issue(owner, name, "watch", _WATCH, _WATCH_NEEDS)
+                try:
+                    yield Watcher(self, issued)
+                finally:
+                    self.revoke(issued.token)
+            finally:
+                self._http = None
+
+    def read(self, issued: Issued, path: str) -> tuple[int, Any]:
+        return self._call("GET", f"/repos/{issued.repository}{path}", issued.token, most=MAX_LIST)
+
+
+class Watcher:
+    """Reads below one repository's own address, with the watch permissions only."""
+
+    def __init__(self, hub: Github, issued: Issued) -> None:
+        self._hub = hub
+        self._issued = issued
+
+    def get(self, path: str) -> tuple[int, Any]:
+        if (path and not path.startswith("/")) or ".." in path:
+            raise ValueError("a path below the repository")
+        return self._hub.read(self._issued, path)
+
+    def permits(self, permission: str) -> bool:
+        return permission in self._issued.permissions
+
+
+@contextmanager
+def watching(server: ServerSettings, name: str, seconds: float) -> Iterator[Watcher]:
+    """Look at one repository as MVD itself (the monitoring domain, through the app); raises
+    :class:`GithubError`. No grant is involved: the operator's registry names the repository."""
+    hub = Github(app_from(server), transport=TRANSPORT, seconds=seconds)
+    with hub.watching(*repository(name)) as watcher:
+        yield watcher

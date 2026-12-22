@@ -8,8 +8,8 @@ without AI. It replaces Argos (see [How Argos maps to MVD](#how-argos-maps-to-mv
 ## What it does
 
 - **Monitor types, not custom jobs.** A *pull* type is measured by MVD itself: `http`, `tls`,
-  `site` (is a public website set up safely), `domain` (registration, over RDAP), `dns` and
-  `tcp` (a port answers). A *push* type (`push`) is reported by a service or a script. An
+  `site` (is a public website set up safely), `domain` (registration, over RDAP), `dns`,
+  `tcp` (a port answers) and `github` (a repository). A *push* type (`push`) is reported by a service or a script. An
   *agent* type (`disk`, `memory`, `units`, `reboot`) is measured by `mvd-agent` on the machine
   itself. A new kind of watching is a new monitor type in code, with tests; the registry
   never holds a free-form command.
@@ -76,7 +76,7 @@ parent = "home-net"      # optional; the tree must not loop
 [[check]]
 id = "web-app.http"
 system = "web-app"
-type = "http"            # http, tls, site, domain, dns, tcp, push, disk, memory, units or reboot
+type = "http"            # http, tls, site, domain, dns, tcp, github, push, disk, memory, units or reboot
 interval_seconds = 60    # at least 30; default 300
 severity = 1             # 1 is the most urgent; default 2
 url = "https://app.example.test/health"
@@ -92,6 +92,7 @@ Settings per type (`site` refuses a setting it does not know):
 | `domain` | `name`, `warn_days`, `fail_days`, `timeout_seconds` (20). Some registries publish no expiry date; then only the status counts. An answer that is not an RDAP domain object (empty, wrong shape, bad date) is `unknown`. |
 | `dns` | `host`, `expect` (a list of addresses; the answer must be exactly this set). |
 | `tcp` | `host`, `port` (required), `slow_ms` (1000), `timeout_seconds`. Opens and closes a connection, sends nothing: for a NAS, router, printer, file share or SSH. |
+| `github` | `repository` (`owner/name`), `stale_days` (14), `timeout_seconds` (30). At most every 300 seconds. See [Repositories](#repositories). |
 | `push` | none. Reported with `mvd monitoring record` or `monitoring.observation.record`. |
 | `disk` | `path` (`/`), `warn_percent` (80), `fail_percent` (90), `mount` (false; true: failed when nothing is mounted there). Counts space and inodes. |
 | `memory` | `warn_percent` (90), `fail_percent` (97) of the memory in use. |
@@ -163,6 +164,47 @@ resolve to public addresses only (no loopback, private, link-local, multicast, r
 unspecified address, IPv4-mapped forms included), at most three redirects are followed by
 hand, and the connection goes to the address that was checked. Only an `rdap_base` that the
 operator wrote down is used as written.
+
+### Repositories
+
+The `github` type says in one line how a repository at GitHub is doing, with a link; the rest
+is on GitHub's own screens. Make the repository a system (kind `external`) with one check:
+
+```toml
+[[system]]
+id = "repo-app"
+kind = "external"
+name = "Repository app"
+
+[[check]]
+id = "repo-app.github"
+system = "repo-app"
+type = "github"
+interval_seconds = 900
+severity = 3
+repository = "acme/app"
+```
+
+| Status | When |
+|---|---|
+| failed | the last finished run of an active GitHub Actions workflow on a push to the default branch failed, or a secret alert is open |
+| degraded | a dependency alert is open, or a pull request stays behind: untouched for a day with a failing check or a conflict, or untouched for `stale_days` |
+| unknown | GitHub or the App gave no answer; the text says what to do |
+
+A run that is going, was cancelled or was skipped does not count; the one before it does. The default
+branch counts GitHub Actions only; a pull request counts every check run, but not a build that
+reports the older commit status. Of the pull requests
+untouched for a day, the twenty that waited longest are looked at in one run; the line says how many were not.
+
+Alerts are shown as open or not, never which or how many: that is for who may read the
+repository, at GitHub. Alerts that are off at GitHub, or that the App may not read, are named
+and change nothing else.
+
+It uses the GitHub App of Settings › GitHub ([security.md](security.md#github-tokens-per-role)),
+installed on the repository, with read on Actions, Checks, Pull requests, Dependabot alerts
+and Secret scanning alerts. MVD asks a token for that one repository with only those rights
+and ends it after the look. `mvd monitoring run` therefore needs the same vault settings (or
+the same App key file) as `mvd serve`.
 
 Mail settings are not part of the registry; a `[notify]` table is refused with a hint.
 

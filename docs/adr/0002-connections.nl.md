@@ -115,6 +115,12 @@ hieronder; besluiten 1, 2 en 7 zijn er niet voor nodig.
    wijzigen dat een bestaande workflow draait, en kan mergen waar GitHub dat toelaat. Bescherm
    bij een repository met geheimen of automatische deploys de branches bij GitHub, of geef het
    recht in modus `approve`.
+   **De eigen bewaking van MVD** (issue #164). Om een repository te bewaken gebruikt MVD zelf
+   een token met lezen op `metadata`, `actions`, `checks`, `pull_requests`,
+   `vulnerability_alerts` en `secret_scanning_alerts`: geen code en niets schrijven. Het is
+   geen niveau: niemand kan erom vragen, het wordt nooit uitgegeven en MVD trekt het na elke
+   keer kijken in. De beheerder kiest de repositories in het bewakingsregister; de ronde staat
+   in de audit, niet elk token.
 4. **Het recht is de toestemming.** Er komt geen tweede weg voor rechten: een rol (of een persoon
    of agent) heeft een recht voor een niveau op de scope `github:<eigenaar>/<repository>`, of
    `github:<eigenaar>` voor elke repository van die eigenaar waar de App bij kan. GitHub maakt

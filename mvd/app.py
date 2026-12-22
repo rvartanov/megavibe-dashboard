@@ -12,8 +12,8 @@ import logging
 import os
 import re
 import sqlite3
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping, Sequence
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import unquote
@@ -91,12 +91,27 @@ from mvd.monitoring import importer as monitoring_importer
 from mvd.monitoring import model as monitoring_model
 from mvd.monitoring import registry as monitoring_registry_file
 from mvd.security import compat as security_compat
+from mvd.security import github as security_github
 from mvd.security import importer as security_importer
 from mvd.security import service as security_service
 from mvd.security import vault as security_vault
 from mvd.system import export as system_export_module
 from mvd.system import model as system_model
 from mvd.system import watch as system_watch_module
+
+
+@contextlib.contextmanager
+def _watch_repository(core: Core, name: str, seconds: float) -> Iterator[monitoring.Connection]:
+    """The monitoring domain's eyes at GitHub: the security domain's App (domains never
+    import each other)."""
+    try:
+        with security_github.watching(core.settings, name, seconds) as connection:
+            yield connection
+    except security_github.GithubError as exc:
+        raise monitoring.NoConnection(exc.code) from None
+
+
+MONITORING = monitoring.Settings(github=_watch_repository)
 
 DOMAINS: tuple[Domain, ...] = tuple(
     sorted(
@@ -106,7 +121,7 @@ DOMAINS: tuple[Domain, ...] = tuple(
             docs.DOMAIN,
             tasks.DOMAIN,
             security.DOMAIN,
-            monitoring.DOMAIN,
+            monitoring.domain(MONITORING),
             system.DOMAIN,
             ai.DOMAIN,
             concierge.DOMAIN,
@@ -180,7 +195,7 @@ def build_core(
     environment or Settings > Mail, read at each send; none while they are incomplete).
     ``environ`` replaces the process environment for the server settings (tests)."""
     if monitoring_registry is not None:
-        settings = monitoring.Settings(registry=monitoring_registry)
+        settings = replace(MONITORING, registry=monitoring_registry)
         domains = [monitoring.domain(settings) if d.name == "monitoring" else d for d in domains]
     if system_settings is not None:
         domains = [system.domain(system_settings) if d.name == "system" else d for d in domains]
@@ -264,7 +279,7 @@ def build_core(
 
 def monitoring_service(core: Core, registry: Path | None = None) -> monitoring.Service:
     """The monitoring service for the command line (``mvd monitoring``)."""
-    return monitoring.Service(core, monitoring.Settings(registry=registry))
+    return monitoring.Service(core, replace(MONITORING, registry=registry))
 
 
 SYSTEM_ERRORS = system.USER_ERRORS

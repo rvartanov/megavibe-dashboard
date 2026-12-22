@@ -15,7 +15,7 @@ import math
 import os
 import time
 from collections.abc import Callable, Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from datetime import time as day_time
@@ -42,7 +42,7 @@ from mvd.core.settings import (
 from mvd.monitoring import engine, notify, runner
 from mvd.monitoring.catalog import AlreadyInDatabase, Catalog, ImportReport, OtherList
 from mvd.monitoring.model import Observation, ObservationError, Status, worst
-from mvd.monitoring.monitors import PULL, PUSH, PullType, known_types, validate
+from mvd.monitoring.monitors import PULL, PUSH, PullType, known_types, repository, validate
 from mvd.monitoring.monitors.common import setting_int
 from mvd.monitoring.registry import Check, Registry, RegistryError, digest, load
 from mvd.monitoring.rules import Event, Policy, in_quiet_hours
@@ -130,6 +130,10 @@ class Settings:
     send: Callable[[notify.Mail, notify.MailConfig], None] = notify.send
     lock_wait: float = LOCK_WAIT_SECONDS
     batch_seconds: float = runner.BATCH_SECONDS
+    # How the `github` type reaches a repository; the app fills it in (another domain's work).
+    github: Callable[[Core, str, float], AbstractContextManager[repository.Connection]] | None = (
+        None
+    )
 
 
 @dataclass(frozen=True)
@@ -459,6 +463,7 @@ class Service:
                 "id": check.id,
                 "type": check.type,
                 "target": target_of(check),
+                "link": repository.link(check),
                 "interval_seconds": check.interval_seconds,
                 "severity": check.severity,
                 "status": status.value,
@@ -770,12 +775,19 @@ class Service:
             registry,
             self.ledger,
             now,
-            self.settings.pull,
+            self._pull(),
             only,
             self.policy().timezone,
             budget=self.settings.batch_seconds,
         )
         return Batch(registry, now, measured)
+
+    def _pull(self) -> Mapping[str, PullType]:
+        github = self.settings.github
+        if github is None:
+            return self.settings.pull
+        run = repository.monitor(lambda name, seconds: github(self.core, name, seconds))
+        return {**self.settings.pull, repository.TYPE: PullType(run, repository.validate)}
 
     def apply(self, batch: Batch) -> list[Outcome]:
         """Store the measurements and update incidents. Run inside one transaction."""
@@ -972,7 +984,7 @@ def target_of(check: Check) -> str | None:
             return urlsplit(url).hostname
         except ValueError:
             return None
-    for key in ("host", "name", "domain"):
+    for key in ("host", "name", "domain", "repository"):
         value = check.settings.get(key)
         if isinstance(value, str) and value:
             return value

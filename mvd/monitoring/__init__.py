@@ -22,6 +22,7 @@ from mvd.monitoring.actions import ACTIONS, ROLES, STATUS_READ
 from mvd.monitoring.agents import AgentChecks
 from mvd.monitoring.catalog import AlreadyInDatabase, OtherList
 from mvd.monitoring.model import ObservationError
+from mvd.monitoring.monitors.repository import Connection, NoConnection
 from mvd.monitoring.registry import Registry, RegistryError
 from mvd.monitoring.service import (
     ENV_RECIPIENT,
@@ -83,6 +84,8 @@ JOB_RUN = "monitoring.run"
 __all__ = [
     "DOMAIN",
     "USER_ERRORS",
+    "Connection",
+    "NoConnection",
     "Registry",
     "RegistryError",
     "Service",

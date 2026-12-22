@@ -353,7 +353,8 @@ function checkLine(ctx, check) {
     ? t("monitoring.check.never")
     : [textOf(ctx, check.summary), check.observed_at ? formatDateTime(check.observed_at) : ""].filter(Boolean).join(" · ");
   return `<li class="mvd-mon-check">${stateIcon(ctx, check.state)}<span class="mvd-mon-row__body"><strong>${esc(checkName(ctx, check))}</strong>
-    <span class="ds-muted">${esc(reading)}</span></span></li>`;
+    <span class="ds-muted">${esc(reading)}</span>${check.link ? `
+    <a href="${esc(check.link)}" rel="noopener noreferrer" target="_blank">${esc(t("monitoring.check.open", { thing: check.target }))}</a>` : ""}</span></li>`;
 }
 
 const dayLabel = (d) => `${d.day.slice(8, 10)}-${d.day.slice(5, 7)}-${d.day.slice(0, 4)}`;

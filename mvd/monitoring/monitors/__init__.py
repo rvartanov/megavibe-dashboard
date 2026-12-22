@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from mvd.monitoring.model import Observation
-from mvd.monitoring.monitors import dns, domain, http, site, tcp, tls
+from mvd.monitoring.monitors import dns, domain, http, repository, site, tcp, tls
 from mvd.monitoring.monitors.agent import AGENT
 from mvd.monitoring.registry import Check, Registry, RegistryError
 
@@ -33,6 +33,8 @@ PULL: dict[str, PullType] = {
     "domain": PullType(domain.run, domain.validate),
     "dns": PullType(dns.run, dns.validate),
     "tcp": PullType(tcp.run, tcp.validate),
+    # On its own it can reach nothing; the service puts the app's connection in (``Settings``).
+    repository.TYPE: PullType(repository.monitor(None), repository.validate),
 }
 PUSH: frozenset[str] = frozenset({"push"})
 
