@@ -22,6 +22,8 @@ from mvd_agent.runner.policy import ACCOUNT
 
 SYSTEMD_RUN = "/usr/bin/systemd-run"
 USERADD = "/usr/sbin/useradd"
+USERMOD = "/usr/sbin/usermod"
+SHADOW = Path("/etc/shadow")
 COMMENT = "MVD role account"
 SHELL = "/usr/sbin/nologin"
 HOMES = Path("/home")
@@ -71,8 +73,29 @@ class Accounts:
                 raise Refused("account_failed") from None
         elif uid != there.pw_uid:
             raise Refused("account_taken")  # removed by hand and made again by another
+        try:
+            if not _expired(name):
+                # ``useradd`` leaves the date out for a system account, without a word.
+                self._systemd("--expiredate=1970-01-02", name, program=USERMOD)
+            if not _expired(name):
+                raise Refused("account_failed")
+        except (OSError, subprocess.TimeoutExpired):
+            raise Refused("account_failed") from None
 
     def _add(self, name: str) -> None:
+        self._systemd(
+            "--system",
+            "--user-group",
+            "--create-home",
+            f"--home-dir={self._homes / name}",
+            "--key=HOME_MODE=0700",
+            f"--shell={SHELL}",
+            f"--comment={COMMENT}",
+            name,
+            program=USERADD,
+        )
+
+    def _systemd(self, *arguments: str, program: str) -> None:
         """Through systemd, as the runner itself can write nothing outside its own folder."""
         subprocess.run(  # noqa: S603 (fixed programs; the name passed the pattern)
             [
@@ -80,25 +103,17 @@ class Accounts:
                 "--quiet",
                 "--wait",
                 "--collect",
-                f"--description=Account {name} for MVD",
+                f"--description=Account {arguments[-1]} for MVD",
                 "--",
-                USERADD,
-                "--system",
-                "--user-group",
-                "--create-home",
-                f"--home-dir={self._homes / name}",
-                "--key=HOME_MODE=0700",
-                f"--shell={SHELL}",
-                "--expiredate=1970-01-02",
-                f"--comment={COMMENT}",
-                name,
+                program,
+                *arguments,
             ],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             env={"LC_ALL": "C.UTF-8"},
             timeout=30,
-            check=False,  # whether the account is there now says enough
+            check=False,  # what the account is now says enough
         )
 
     def _made(self, name: str) -> dict[str, int | None] | None:
@@ -131,6 +146,15 @@ def _entry(name: str) -> pwd.struct_passwd | None:
         return pwd.getpwnam(name)
     except KeyError:
         return None
+
+
+def _expired(name: str) -> bool:
+    """Whether nobody can sign in as this account, with a key it puts in its own home either."""
+    for line in SHADOW.read_text(encoding="utf-8", errors="replace").splitlines():
+        fields = line.split(":")
+        if fields[0] == name:  # the first one counts, as for the system itself
+            return len(fields) > 7 and fields[7] == "1"
+    return False
 
 
 def _owner(folder: str) -> int | None:
