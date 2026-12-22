@@ -41,6 +41,7 @@ from mvd.communication import hub_compat as communication_hub_compat
 from mvd.communication import hub_import as communication_hub
 from mvd.core import (
     audit,
+    backup,
     credentials,
     heartbeat,
     identity,
@@ -77,7 +78,7 @@ from mvd.core.proposals import Proposals
 from mvd.core.roles import Roles
 from mvd.core.sessions import Sessions
 from mvd.core.standing import StandingOrders
-from mvd.core.storage import Store
+from mvd.core.storage import Schema, Store
 from mvd.docs import export as docs_export_module
 from mvd.docs import hub_import as docs_hub
 from mvd.docs.pages import PageError
@@ -130,6 +131,27 @@ SECURITY_HEADERS = {
 }
 
 
+def database_schemas(domains: Sequence[Domain] = DOMAINS) -> list[Schema]:
+    """Every schema in MVD's database, in the order they are migrated."""
+    schemas = [
+        audit.SCHEMA,
+        identity.SCHEMA,
+        permissions.SCHEMA,
+        sessions.SCHEMA,
+        passkeys.SCHEMA,
+        credentials.SCHEMA,
+        oauth.SCHEMA,
+        oidc.SCHEMA,
+        wake.SCHEMA,
+        push.SCHEMA,
+        core_settings.SCHEMA,
+        heartbeat.SCHEMA,
+    ]
+    for domain in domains:
+        schemas.extend(domain.schemas)
+    return schemas
+
+
 def build_core(
     data_dir: Path,
     domains: Sequence[Domain] = DOMAINS,
@@ -157,23 +179,7 @@ def build_core(
     if system_settings is not None:
         domains = [system.domain(system_settings) if d.name == "system" else d for d in domains]
     allowed = Origins(origins, consent_origin, public_origins)
-    schemas = [
-        audit.SCHEMA,
-        identity.SCHEMA,
-        permissions.SCHEMA,
-        sessions.SCHEMA,
-        passkeys.SCHEMA,
-        credentials.SCHEMA,
-        oauth.SCHEMA,
-        oidc.SCHEMA,
-        wake.SCHEMA,
-        push.SCHEMA,
-        core_settings.SCHEMA,
-        heartbeat.SCHEMA,
-    ]
-    for domain in domains:
-        schemas.extend(domain.schemas)
-    store = Store(Path(data_dir) / DATABASE, schemas)
+    store = Store(Path(data_dir) / DATABASE, database_schemas(domains))
     actions = ActionRegistry()
     for domain in domains:
         actions.register(domain.actions, domain=domain.name)
@@ -273,6 +279,12 @@ def security_compat_app(
 ) -> FastAPI:
     """The Secrets Service ``/api/v1`` on its old address (``mvd serve --vault-compat``)."""
     return security_compat.compat_app(core, listen, gateway=gateway)
+
+
+def verify_database_copy(path: Path) -> backup.DatabaseReport:
+    """Check a copy of MVD's database (``mvd backup verify --database``); read only.
+    Raises ``backup.CopyError`` when it cannot be used."""
+    return backup.verify_database(path, database_schemas())
 
 
 def security_import(core: Core, *, apply: bool) -> security_importer.Report:
