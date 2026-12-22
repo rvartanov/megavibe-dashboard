@@ -2,6 +2,8 @@
 
 ## Unreleased / Niet uitgebracht
 
+- ADR 0015 (accepted): tasks, one list and board for people, services and agents: a small `tasks` domain with four fixed statuses, boards as scopes, typed links instead of copies, `task_*` MCP tools, a ping on assignment, and conversation tasks and the `waiting` register moving in. Design only.
+- ADR 0015 (aanvaard): taken, één lijst en bord voor mensen, diensten en agents: een klein domein `tasks` met vier vaste statussen, borden als scopes, getypte koppelingen in plaats van kopieën, MCP-tools `task_*`, een ping bij toewijzen, en gesprekstaken en het register `waiting` die overgaan. Alleen ontwerp.
 - `mvd hub import` makes a public hub conversation a circle of the active participants who could read it in the hub (at least "view" in its domain, or `trusted`), with their read markers; before, it had no members and nobody could read it. The output counts these conversations.
 - `mvd hub import` maakt van een openbaar hubgesprek een kring van de actieve deelnemers die het in de hub konden lezen (minstens "kijken" in het domein, of `trusted`), met hun leesmarkeringen; eerst had het geen leden en kon niemand het lezen. De uitvoer telt deze gesprekken.
 - `mvd hub import` accepts the registers the hub made itself, which name nobody who changed them (every real hub database has them): the first administrator from `mvd init` stands in, and the output counts them.
