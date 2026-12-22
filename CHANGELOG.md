@@ -2,6 +2,12 @@
 
 ## Unreleased / Niet uitgebracht
 
+- The attention list (`GET /v0/attention`, `hub_attention`, `/api/communication/attention`) has the hub's fields: `actions` and `links` per item, `counts.decide`, `counts.waiting` and `later` (always empty in MVD); a mention's `up_to` is the newest unread message of others, and a task for you no longer also counts as an unread message.
+- De aandachtslijst (`GET /v0/attention`, `hub_attention`, `/api/communication/attention`) heeft de velden van de hub: `actions` en `links` per item, `counts.decide`, `counts.waiting` en `later` (in MVD altijd leeg); de `up_to` van een vermelding is het nieuwste ongelezen bericht van anderen, en een taak voor jou telt niet meer ook als ongelezen bericht.
+- Hub `/v0` compatibility listener: setting the status of a task given to someone else answers `403 forbidden`, as the hub did, instead of `400 invalid`.
+- `/v0`-compatibiliteitslistener van de hub: de status zetten van een taak van een ander geeft `403 forbidden`, zoals de hub deed, in plaats van `400 invalid`.
+- `hub_wait` on MVD's `/mcp` ends when the caller's credential expires or is revoked during the wait.
+- `hub_wait` op de `/mcp` van MVD stopt als het inloggegeven van de aanroeper tijdens het wachten verloopt of wordt ingetrokken.
 - MCP: a long tool call can check during the call that its credential still signs in (`credential_still_valid`), so an expired or revoked token ends it.
 - MCP: een lange toolaanroep kan tijdens de aanroep nagaan of zijn inloggegeven nog geldt (`credential_still_valid`), zodat een verlopen of ingetrokken token hem beëindigt.
 - Hub cutover step 2, code part (ADR 0013, `docs/migration/hub.md`): the hub compatibility listener answers `GET /v0/wait` (the hub's long poll: `after`, `scope` `direct` or `all`, `timeout` 1 to 55 seconds; answers as soon as a message for the caller arrives in a conversation it may read, or empty after the timeout, with `up_to`), `GET /v0/participants` (the caller and the members of its readable conversations) and `POST /v0/attention/act` (`read`, `accept`, `done`, `refuse`); MVD's `/mcp` gets `hub_wait`, `hub_me`, `hub_participants` and `hub_attention_act`. A new message wakes waiters at once; at most 4 open waits per principal and 16 in all (429).
