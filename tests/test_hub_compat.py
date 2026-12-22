@@ -532,3 +532,24 @@ def test_routes_not_kept_answer_not_found(core: Core, client: TestClient) -> Non
         assert call(client, method, path, BOT_TOKEN).status_code == 404
     assert call(client, "DELETE", "/me", BOT_TOKEN).status_code == 405
     assert client.get("/mcp").status_code == 404
+
+
+def test_an_entry_write_needs_no_read_grant(
+    core: Core, client: TestClient, admin: Principal
+) -> None:
+    grant(core, admin, "ops-bot", (REGISTER_DEFINE, REGISTER_WRITE))
+    fields = [{"name": "owner", "type": "participant"}]
+    made = call(
+        client, "PUT", "/registers/waiting", BOT_TOKEN, json={"title": "W", "fields": fields}
+    )
+    assert made.status_code == 200, made.text
+    put = call(
+        client,
+        "PUT",
+        "/registers/waiting/entries/one",
+        BOT_TOKEN,
+        json={"data": {"owner": ALEX}, "base_version": 0},
+    )
+    assert put.status_code == 200, put.text
+    entry = Registers(core.store).entries("waiting")[0]
+    assert entry.data["owner"] == principal(core, "alex-example").id

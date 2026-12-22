@@ -15,7 +15,7 @@ import sqlite3
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 from urllib.parse import unquote
 
 import anyio
@@ -65,6 +65,8 @@ from mvd.core.sessions import Sessions
 from mvd.core.standing import StandingOrders
 from mvd.core.storage import Store
 from mvd.docs import hub_import as docs_hub
+from mvd.docs.pages import PageError
+from mvd.docs.registers import RegisterNotFound, Registers
 from mvd.monitoring import importer as monitoring_importer
 from mvd.monitoring import model as monitoring_model
 from mvd.security import compat as security_compat
@@ -374,7 +376,14 @@ def hub_import(core: Core, source: Path, *, apply: bool) -> HubImportReport:
 
 def hub_compat_app(core: Core) -> FastAPI:
     """The hub's ``/v0`` on its old address (``mvd serve --hub-compat``, ADR 0013 d.12)."""
-    return communication_hub_compat.compat_app(core)
+
+    def fields_of(name: str) -> list[dict[str, Any]]:
+        try:
+            return Registers(core.store).register(name).fields
+        except (RegisterNotFound, PageError):
+            return []
+
+    return communication_hub_compat.compat_app(core, fields_of)
 
 
 def hub_token_revoke(core: Core, token_id: str) -> bool:

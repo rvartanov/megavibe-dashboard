@@ -342,9 +342,14 @@ _ID = r"([A-Za-z0-9_\-]{1,64})"
 _KEY = r"([A-Za-z0-9_\-]{1,80})"
 
 
-def compat_app(core: Core) -> FastAPI:
+def compat_app(
+    core: Core, fields_of: Callable[[str], list[dict[str, Any]]] | None = None
+) -> FastAPI:
     """The ``/v0`` app. Built once per listener; the tools of every domain are looked up by
-    their MCP name on ``core.domains``, so this domain imports no other."""
+    their MCP name on ``core.domains``, so this domain imports no other. ``fields_of``
+    gives a register's field definitions without a permission check (``mvd.app`` wires it
+    to the docs domain): an entry write needs them to translate participants, and the
+    write itself is checked, so it must not also demand the read right."""
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     service = Service(core, core.perform)
     store = Conversations(core.store, core.wakes)
@@ -588,6 +593,8 @@ def compat_app(core: Core) -> FastAPI:
         return tool("reg_define", who, {**args, "name": a[0]})
 
     def register_fields(who: Principal, name: str) -> list[dict[str, Any]]:
+        if fields_of is not None:
+            return [f for f in fields_of(name) if isinstance(f, dict)]
         found = tool("reg_list", who, {"name": name})
         fields = found.get("fields") if isinstance(found, dict) else None
         return [f for f in fields if isinstance(f, dict)] if isinstance(fields, list) else []
