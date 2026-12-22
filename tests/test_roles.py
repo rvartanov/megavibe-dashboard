@@ -387,3 +387,24 @@ def test_a_token_in_its_grace_period_is_not_renewable(env: Env) -> None:
     # The old token still works for its grace period, but cannot be renewed again.
     assert env.ids.token_principal(old) is not None
     assert env.ids.renewable_token(assignment.id) is None
+
+
+def test_what_a_role_or_group_holds_is_known_while_nobody_fills_it(env: Env) -> None:
+    read, close = "monitoring.incident.read", "monitoring.incident.close"
+    role = env.roles.create_role("director", by=env.admin)
+    env.perms.grant_holder(role.holder, by=env.admin, pattern=read, scope="monitor:web-a")
+    assert env.perms.holder_allowed(role.holder, read, "monitor:web-a")
+    assert not env.perms.holder_allowed(role.holder, read, "monitor:web-b")
+    assert not env.perms.holder_allowed(role.holder, read)
+    assert not env.perms.holder_allowed(role.holder, close, "monitor:web-a")
+    assert not env.perms.holder_allowed(role.holder, "monitoring.no.such")
+    env.roles.set_role_active(role.id, False, by=env.admin)
+    assert not env.perms.holder_allowed(role.holder, read, "monitor:web-a")
+
+    group = env.roles.create_group("household", by=env.admin)
+    assert not env.perms.holder_allowed(group.holder, close)
+    umbrella = env.roles.create_group("everyone", by=env.admin, umbrella=True)
+    env.perms.grant_holder(umbrella.holder, by=env.admin, pattern=close)
+    env.roles.add_to_umbrella(umbrella.id, group.id, by=env.admin)
+    assert env.perms.holder_allowed(group.holder, close)
+    assert not env.perms.holder_allowed(Holder("role", "r_unknown"), read)

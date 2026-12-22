@@ -373,7 +373,8 @@ After PR 13 the product is one whole for daily use; 14–21 bring every setting 
   live on Agents.
 - **Estate wiki:** nav item "Wiki" in the Estate group; subject pages (machine, service)
   link to their wiki page; the Concierge's context (ADR 0004 d.8).
-- **Kanban (#20):** nav item "Tasks" in the AI group; cases and proposals show as cards.
+- **Kanban (#20):** nav item "Tasks" in the AI group; cases and proposals show in their own
+  block there, not as cards ([ADR 0015](../adr/0015-tasks.md)).
 - **Machine SSH/sudo per role (#102):** an "Access" tab on the machine detail and the ladder
   actions in the role detail's grant picker; needs its own design and Codex review.
 - **GitHub as a connection (#103):** a "Connections" card in Settings (ADR 0002) and a link
