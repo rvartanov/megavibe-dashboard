@@ -121,7 +121,11 @@ def router(core: Core) -> APIRouter:
     ) -> dict[str, Any]:
         def load() -> dict[str, Any]:
             page = pages.page(path)
-            return {"page": page.to_json(), "version": pages.version(path, version).to_json()}
+            return {
+                "page": page.to_json(),
+                "version": pages.version(path, version).to_json(),
+                "may_write": core.permissions.allowed(who, PAGE_WRITE, scope(path)),
+            }
 
         return read(who, load, detail=f"page={path}")
 

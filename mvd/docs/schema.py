@@ -1,8 +1,9 @@
 """The docs domain's tables: one schema, its migrations in order.
 
 Migration 1 holds the wiki pages and their versions, migration 2 the registers with their
-entries, the values and the decision log. Nothing in them is ever changed or deleted
-except a page's pointer to its current version and a register's definition.
+entries, the values and the decision log, migration 3 the proposed page changes with their
+steps. Nothing in them is ever changed or deleted except a page's pointer to its current
+version, a register's definition and a proposal's state.
 """
 
 from __future__ import annotations
@@ -109,6 +110,42 @@ SCHEMA = Schema(
                 " BEGIN SELECT RAISE(ABORT, 'the log is never changed'); END",
                 "CREATE TRIGGER docs_log_kept BEFORE DELETE ON docs_log"
                 " BEGIN SELECT RAISE(ABORT, 'the log is never deleted'); END",
+            ),
+        ),
+        Migration(
+            3,
+            "proposed changes to pages and their review",
+            (
+                """CREATE TABLE docs_proposal (
+                    id         TEXT PRIMARY KEY,
+                    path       TEXT NOT NULL,
+                    author     TEXT NOT NULL REFERENCES principal(id),
+                    status     TEXT NOT NULL CHECK (status IN
+                        ('open', 'changes', 'accepted', 'rejected', 'withdrawn')),
+                    version    INTEGER,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                ) STRICT""",
+                "CREATE INDEX docs_proposal_status ON docs_proposal(status, path)",
+                # Every text, comment and decision stays; a step with a body is a revision.
+                """CREATE TABLE docs_proposal_step (
+                    proposal     TEXT NOT NULL REFERENCES docs_proposal(id),
+                    seq          INTEGER NOT NULL,
+                    kind         TEXT NOT NULL,
+                    note         TEXT NOT NULL DEFAULT '',
+                    body         TEXT,
+                    base_version INTEGER,
+                    author       TEXT NOT NULL REFERENCES principal(id),
+                    actor        TEXT NOT NULL,
+                    created_at   TEXT NOT NULL,
+                    PRIMARY KEY (proposal, seq)
+                ) STRICT""",
+                "CREATE TRIGGER docs_proposal_step_fixed BEFORE UPDATE ON docs_proposal_step"
+                " BEGIN SELECT RAISE(ABORT, 'a proposal step is never changed'); END",
+                "CREATE TRIGGER docs_proposal_step_kept BEFORE DELETE ON docs_proposal_step"
+                " BEGIN SELECT RAISE(ABORT, 'a proposal step is never deleted'); END",
+                "CREATE TRIGGER docs_proposal_kept BEFORE DELETE ON docs_proposal"
+                " BEGIN SELECT RAISE(ABORT, 'a proposal is never deleted'); END",
             ),
         ),
     ),

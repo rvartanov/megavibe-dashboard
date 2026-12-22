@@ -17,6 +17,7 @@ import { showConcierge } from "/static/concierge.js";
 import { showWiki } from "/static/wiki.js";
 import { showConversations } from "/static/conversations.js";
 import { approvalsBlock, showApprovals } from "/static/approvals.js";
+import { proposalsBlock } from "/static/wiki_proposals.js";
 
 // Signed-in browsers hold an HttpOnly session cookie; script never sees a secret.
 const OLD_TOKEN_KEY = "mvd.token";
@@ -441,12 +442,14 @@ async function countWaiting() {
 }
 
 async function showReception() {
-  const [rows, cases, waiting] = await Promise.all([json("/api/ui/reception"), loadCases(json), approvalsBlock({ t, json })]);
+  const [rows, cases, waiting, proposed] = await Promise.all([
+    json("/api/ui/reception"), loadCases(json), approvalsBlock({ t, json }), proposalsBlock({ t, json }),
+  ]);
   await Promise.all(CASE_ICONS.map(loadIcon));
   const state = { ok: "success", warning: "warning", down: "danger" };
   // What needs attention comes first (ADR 0009 decision 6); closing is on the Concierge page.
   const open = casesSection({ t, i18n, icons }, cases, { id: "reception-cases" });
-  main.innerHTML = `<h1>${esc(t("reception.title"))}</h1><p>${esc(t("reception.intro"))}</p>${waiting}${open}
+  main.innerHTML = `<h1>${esc(t("reception.title"))}</h1><p>${esc(t("reception.intro"))}</p>${waiting}${proposed}${open}
     <ul class="mvd-health">${rows.map((r) => `<li class="ds-card">${icons.get(r.icon) || ""}
       <span>${esc(t(r.label))}</span>
       <span class="ds-status ds-status--${Object.hasOwn(state, r.status) ? state[r.status] : "info"}">${esc(t(`status.${r.status}`))}</span></li>`).join("")}</ul>`;
