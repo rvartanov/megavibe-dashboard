@@ -55,6 +55,11 @@ jobs:
           npm ci --ignore-scripts --no-audit --no-fund --prefix tools/lint-js
           npm run lint --prefix tools/lint-js
 
+      - name: Dependency scan of the script tools (npm audit against their locks)
+        run: |
+          npm audit --prefix tools/lint-js
+          npm audit --prefix tools/pages
+
       - name: Pytest
         # Every test, spread over the runner's processors.
         run: uv run --frozen pytest -n auto --dist worksteal
@@ -66,8 +71,8 @@ jobs:
           uv run --frozen pip-audit --disable-pip --require-hashes \
             -r "$RUNNER_TEMP/requirements.txt"
 
-  # Every page once in a browser, at phone and desktop width, on made-up data. Tests can all
-  # pass while a page stays empty. Nothing is recorded or uploaded.
+  # Every page once in a browser, at phone and desktop width, on made-up data, with an
+  # accessibility check (WCAG 2.2 AA). Tests can all pass while a page stays empty. Nothing is recorded or uploaded.
   pages:
     name: every page in a browser
     runs-on: ubuntu-latest

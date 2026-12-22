@@ -65,6 +65,11 @@ h2.ds-section-title,h3.ds-section-title{margin:var(--space-5) 0 var(--space-2)}
 .ds-stack{margin:var(--space-2) 0}
 .ds-link-btn{min-height:var(--target-min);padding:0 var(--space-1);border:0;background:none;color:var(--focus);font:inherit;text-decoration:underline;cursor:pointer}
 .ds-link-btn[aria-pressed="true"]{font-weight:600}
+/* icon button, and the page tools: Refresh and Compact on the left above the content (rule 48) */
+.ds-icon-btn{width:var(--control);padding:0;flex:none}
+.ds-icon-btn[aria-pressed="true"]{background:var(--subtle)}
+.ds-icon-btn[hidden]{display:none}
+.ds-page-tools{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-start;gap:var(--space-1);margin:0 0 var(--space-3)}
 /* collapsible */
 .ds-collapsible>summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:var(--space-2);min-height:var(--control);padding:0 var(--space-1);border-radius:var(--radius-s)}
 .ds-collapsible>summary::-webkit-details-marker{display:none}

@@ -47,6 +47,7 @@
 .mvd-account{position:relative;flex:none}
 .mvd-account__button{display:inline-flex;align-items:center;gap:var(--space-2);max-width:16rem}
 .mvd-account__initial{display:grid;place-items:center;width:24px;height:24px;border-radius:var(--radius-pill);background:var(--wash);font-size:var(--type-small);font-weight:700}
+.mvd-account__initial::before{content:attr(data-initial)}
 .mvd-account__name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .mvd-account__menu{position:absolute;inset-inline-end:0;top:calc(100% + var(--space-2));z-index:20;display:grid;gap:var(--space-1);width:min(20rem,calc(100vw - 2 * var(--space-4)));max-height:calc(100svh - 6rem);overflow:auto;padding:var(--space-2);background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow-menu)}
 .mvd-account__who{margin:0;padding:var(--space-2) var(--space-3);font-weight:600;overflow-wrap:anywhere}

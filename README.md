@@ -1,5 +1,10 @@
 # MegaVibe Dashboard (MVD)
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="brand/mark-dark.svg">
+  <img src="brand/mark-light.svg" alt="The mark of MVD: a gauge with a lime needle" width="96">
+</picture>
+
 **One dashboard for the whole estate, for people and AI agents.** A MegaVibe project.
 
 MVD brings communication between people and agents, the estate wiki, sign-in and secrets,
@@ -11,9 +16,23 @@ absorbs the hub, the Secrets Service, Laddy and Argos.
 
 ## Status
 
-Early development. Nothing here runs in production yet; existing services keep running from
-their own installations, and their repositories stay maintained, until MVD takes each one over
-through the migration gate in ADR 0001.
+Early development, in daily use on a private install. There is no release yet and no support for
+other installs: anything may still change. A service that MVD replaces keeps running from its own
+repository until it moves through the migration gate in ADR 0001.
+
+## Try it
+
+Needs Linux, [uv](https://docs.astral.sh/uv/) and Python 3.11 or newer (with OpenSSL 3.5 or newer
+for post-quantum TLS).
+
+```bash
+uv sync --locked
+uv run mvd init --data DATA --admin NAME   # prints a token once
+uv run mvd serve --data DATA --port 8080   # then open http://localhost:8080
+```
+
+Behind an HTTPS proxy, add `--origin https://<address>` and `--trusted-proxy`. Read
+[signing in](docs/sign-in.md) next. Found a security problem? See [SECURITY.md](SECURITY.md).
 
 ## Domains
 
@@ -28,7 +47,7 @@ through the migration gate in ADR 0001.
 | AI | Who works for me, with which model, at what cost? |
 
 - Decision record: [ADR 0001](docs/adr/0001-mvd-monorepo.md)
-- Working rules: [AGENTS.md](AGENTS.md)
+- Working rules: [AGENTS.md](AGENTS.md); shared standards: [docs/standards.md](docs/standards.md)
 - Domains: [monitoring](docs/domains/monitoring.md), [system](docs/domains/system.md), [docs](docs/domains/docs.md)
 - Domains: [docs/domains](docs/domains/)
 - Backups: [docs/backup.md](docs/backup.md)
