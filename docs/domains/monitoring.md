@@ -9,7 +9,8 @@ without AI. It replaces Argos (see [How Argos maps to MVD](#how-argos-maps-to-mv
 
 - **Monitor types, not custom jobs.** A *pull* type is measured by MVD itself: `http`, `tls`,
   `domain` (registration, over RDAP), `dns` and `tcp` (a port answers). A *push* type (`push`) is reported by a service
-  or a script. A new kind of watching is a new monitor type in code, with tests; the registry
+  or a script. An *agent* type (`disk`, `memory`, `units`, `reboot`) is measured by `mvd-agent` on
+  the machine itself. A new kind of watching is a new monitor type in code, with tests; the registry
   never holds a free-form command.
 - **The observation contract (LED, schema version 2).** Statuses are `healthy`, `degraded`,
   `failed` and `unknown`. Every observation has a freshness window; a stale observation counts
@@ -48,7 +49,7 @@ parent = "home-net"      # optional; the tree must not loop
 [[check]]
 id = "web-app.http"
 system = "web-app"
-type = "http"            # http, tls, domain, dns, tcp or push
+type = "http"            # http, tls, domain, dns, tcp, push, disk, memory, units or reboot
 interval_seconds = 60    # at least 30; default 300
 severity = 1             # 1 is the most urgent; default 2
 url = "https://app.example.test/health"
@@ -64,6 +65,26 @@ Settings per type (everything else is refused when the registry loads):
 | `dns` | `host`, `expect` (a list of addresses; the answer must be exactly this set). |
 | `tcp` | `host`, `port` (required), `slow_ms` (1000), `timeout_seconds`. Opens and closes a connection, sends nothing: for a NAS, router, printer, file share or SSH. |
 | `push` | none. Reported with `mvd monitoring record` or `monitoring.observation.record`. |
+| `disk` | `path` (`/`), `warn_percent` (80), `fail_percent` (90), `mount` (false; true: failed when nothing is mounted there). Counts space and inodes. |
+| `memory` | `warn_percent` (90), `fail_percent` (97) of the memory in use. |
+| `units` | `require` (systemd units that must run, else failed), `ignore`. Any other failed unit is degraded. |
+| `reboot` | none. Degraded when an update asked for a restart. Reads `/run/reboot-required`, which Debian and Ubuntu write only with `unattended-upgrades` or `update-notifier-common` installed; without them it is always healthy. |
+
+### Checks measured on the machine
+
+The last four types need `via = "server-a"`: the name of a machine with an enrolled `mvd-agent` (see
+[system.md](system.md#machines-and-their-agents)); the other types take no `via`. The agent gets
+the type and the settings of its own machine's checks with `GET /api/system/agent/desired`,
+measures the ones that are due and reports to `POST /api/system/agent/checks`, with the token it
+already has. It never gets a command. MVD sets the system, the source (`agent.<type>`), the time
+and the freshness itself. When the results stop, the check is `unknown` after two
+intervals and a minute, and one interval later it opens an incident, like a silent push check; so the agent's `--interval` must not be longer than the
+shortest `interval_seconds` of its checks. A check that hangs on the machine (a dead network mount)
+is `unknown` after 20 seconds, and is not started again while it hangs. An agent from before these
+checks ignores them, so they stay silent until it is updated. Notices go out with the next
+scheduled `mvd monitoring run`. Results that change nothing are not
+audited; a changed status, and results that may open or close an incident, are. "Check now" does not
+reach these checks.
 
 `timeout_seconds` is the total time of one check: resolving, connecting and the whole answer
 (a server that answers one byte at a time is cut off at the limit; name resolution runs in a

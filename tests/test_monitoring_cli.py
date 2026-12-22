@@ -63,9 +63,9 @@ def push_body(status: str = "healthy") -> str:
 
 def test_validate_the_example_in_both_languages(capsys: pytest.CaptureFixture[str]) -> None:
     assert cli.main(["monitoring", "validate", "--registry", str(EXAMPLE)], EN) == cli.EXIT_OK
-    assert "valid: 3 systems, 5 checks" in capsys.readouterr().out
+    assert "valid: 3 systems, 9 checks" in capsys.readouterr().out
     assert cli.main(["monitoring", "validate", "--registry", str(EXAMPLE)], NL) == cli.EXIT_OK
-    assert "geldig: 3 systemen, 5 controles" in capsys.readouterr().out
+    assert "geldig: 3 systemen, 9 controles" in capsys.readouterr().out
 
 
 def test_validate_takes_the_path_from_the_environment(

@@ -5,6 +5,8 @@ People: ``GET /machines``, ``GET /machines/{name}`` (``system.machine.read``);
 (``system.machine.manage``, risky). The agent: ``POST /agent/enrol`` with a one-time code (no
 token yet), then with its token ``GET /agent/desired`` (``system.agent.poll``) and
 ``POST /agent/report`` (``system.agent.report``), both scoped to its own machine.
+``GET /agent/desired`` also lists the checks the agent measures for monitoring, and
+``POST /agent/checks`` takes their results (through ``Core.machine_checks``).
 """
 
 from __future__ import annotations
@@ -12,10 +14,12 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request, status
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
 
 from mvd.core.context import Core
 from mvd.core.identity import Principal
+from mvd.core.machine_checks import Recorded
 from mvd.core.permissions import Mode, strictest
 from mvd.core.web import CallerDep, perform
 from mvd.system import actions, model
@@ -105,6 +109,21 @@ class Applied(Strict):
     revision: StrictInt = Field(ge=0)
     ok: StrictBool
     code: str | None = Field(default=None, pattern="^[a-z_]{1,40}$")
+
+
+class CheckResult(Strict):
+    check: str = Field(max_length=63)
+    status: str = Field(pattern="^(healthy|degraded|failed|unknown)$")
+    summary_en: str = Field(max_length=500)
+    summary_nl: str = Field(max_length=500)
+    metrics: dict[str, float] = Field(default_factory=dict, max_length=50)
+    facts: dict[str, StrictBool | StrictInt | float | str] = Field(
+        default_factory=dict, max_length=50
+    )
+
+
+class CheckResults(Strict):
+    results: list[CheckResult] = Field(min_length=1, max_length=100)
 
 
 def _change(body: MachineChange) -> model.Change:
@@ -203,7 +222,9 @@ def routes(api: APIRouter, core: Core, errors: Any) -> None:
 
         def run() -> dict[str, Any]:
             machines.seen(name, version)
-            return wanted.desired(name)
+            found = wanted.desired(name)
+            checks = core.machine_checks
+            return {**found, "checks": checks.wanted(name) if checks else []}
 
         with errors():
             return perform(core, who, actions.AGENT_POLL, run, scope=scope(name))
@@ -292,19 +313,51 @@ def routes(api: APIRouter, core: Core, errors: Any) -> None:
         core.events.publish("system.routes.resumed", who.actor, {"machine": valid})
         return done
 
+    def store_checks(who: Principal, name: str, body: CheckResults) -> dict[str, Any]:
+        port = core.machine_checks
+        if port is None:
+            return {"answers": {r.check: "unknown_check" for r in body.results}}
+        results = [r.model_dump() for r in body.results]
+
+        def run() -> Recorded:
+            with core.store.unit():
+                machines.seen(name, None)
+                return port.record(name, results)
+
+        with errors():
+            if port.news(name, results):
+                bad = sum(1 for r in body.results if r.status != "healthy")
+                done = perform(
+                    core,
+                    who,
+                    actions.AGENT_REPORT,
+                    run,
+                    scope=scope(name),
+                    detail=f"checks={len(results)} not_healthy={bad}",
+                    outcome_detail=_stored,
+                )
+            else:
+                # The same as last time: stored, but not a change, so it is not audited.
+                done = perform(core, who, actions.AGENT_POLL, run, scope=scope(name))
+        done.after(who.actor)  # events, after the commit
+        return {"answers": done.answers}
+
+    @api.post("/agent/checks")
+    async def agent_checks(request: Request, who: CallerDep) -> dict[str, Any]:
+        name = own_machine(who)
+        try:
+            body = CheckResults.model_validate_json(await _limited(request))
+        except ValueError:
+            raise _invalid() from None
+        # In a worker thread: event handlers may take a moment.
+        return await run_in_threadpool(store_checks, who, name, body)
+
     @api.post("/agent/report")
     async def report(request: Request, who: CallerDep) -> dict[str, Any]:
         name = own_machine(who)
-        declared = request.headers.get("content-length", "")
-        if declared.isdigit() and int(declared) > MAX_REPORT_BYTES:
-            raise _invalid()
-        raw = bytearray()
-        async for chunk in request.stream():
-            raw += chunk
-            if len(raw) > MAX_REPORT_BYTES:
-                raise _invalid()  # stop reading at the limit, also for a streamed body
+        raw = await _limited(request)
         try:
-            body = Report.model_validate_json(bytes(raw))
+            body = Report.model_validate_json(raw)
         except ValueError:
             raise _invalid() from None
         data = body.model_dump()
@@ -332,6 +385,24 @@ def routes(api: APIRouter, core: Core, errors: Any) -> None:
                 detail=" ".join(f"{k}={v}" for k, v in seen.items()),
                 outcome_detail=lambda done: f"changed={done['changed']}",
             )
+
+
+def _stored(done: Recorded) -> str:
+    """For the audit: how many results were refused, and what happened to incidents."""
+    refused = sum(1 for answer in done.answers.values() if answer != "ok")
+    return f"refused={refused} events={','.join(done.events)}"
+
+
+async def _limited(request: Request) -> bytes:
+    declared = request.headers.get("content-length", "")
+    if declared.isdigit() and int(declared) > MAX_REPORT_BYTES:
+        raise _invalid()
+    raw = bytearray()
+    async for chunk in request.stream():
+        raw += chunk
+        if len(raw) > MAX_REPORT_BYTES:
+            raise _invalid()  # stop reading at the limit, also for a streamed body
+    return bytes(raw)
 
 
 def _invalid() -> HTTPException:

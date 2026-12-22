@@ -59,3 +59,32 @@ type = "domain"
 name = "example.test"
 interval_seconds = 86400
 severity = 3
+
+# Measured on the machine itself by its mvd-agent: via names the machine (Machines page).
+[[check]]
+id = "server-a.disk"
+system = "server-a"
+type = "disk"
+via = "server-a"
+path = "/"
+
+[[check]]
+id = "server-a.memory"
+system = "server-a"
+type = "memory"
+via = "server-a"
+
+[[check]]
+id = "server-a.units"
+system = "server-a"
+type = "units"
+via = "server-a"
+require = ["web-app.service"]
+
+[[check]]
+id = "server-a.reboot"
+system = "server-a"
+type = "reboot"
+via = "server-a"
+interval_seconds = 3600
+severity = 3
