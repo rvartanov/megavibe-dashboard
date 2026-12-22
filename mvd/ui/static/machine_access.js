@@ -10,6 +10,7 @@ const LOG = "system.session.read";
 const STOP = "system.machine.stop";
 const RESUME = "system.machine.resume";
 const PAGE_SIZE = 25;
+const SESSIONS = 10;
 const STATUS_ICON = {
   waiting: "clock", running: "activity", done: "circle-check", stopped: "circle-help", expired: "circle-help",
   ended: "circle-help", refused: "octagon-alert", failed: "octagon-alert", timeout: "octagon-alert", lost: "triangle-alert",
@@ -63,9 +64,26 @@ function orderRow(ctx, order) {
   const result = [label, reason, exit].filter(Boolean).join(" · ");
   const tone = STATUS_TONE[state] ? ` mvd-state--${STATUS_TONE[state]}` : "";
   return `<li class="ds-card mvd-route"><span class="mvd-state${tone}" aria-hidden="true">${ctx.icons.get(STATUS_ICON[state]) || ""}</span>
-    <span class="mvd-route__body"><span><strong>${esc(order.action)}</strong> ${esc(parameters(order))}</span>
+    <span class="mvd-route__body">${order.session
+      ? `<span>${esc(t(`system.session.as.${order.right.split(".").pop()}`))}</span><pre class="mvd-diff" tabindex="0" role="group" aria-label="${esc(t("system.order.command"))}">${esc(order.parameters.command)}</pre>`
+      : `<span><strong>${esc(order.action)}</strong> ${esc(parameters(order))}</span>`}
     <span>${esc(result)}</span><span>${esc(order.reason)}</span>
     <span class="ds-muted">${esc([formatDateTime(order.created_at), order.role].join(" · "))}</span></span></li>`;
+}
+
+// The latest sessions: who could give any command, as what, from when to when and why.
+async function renderSessions(ctx, box, machine) {
+  const { t, json } = ctx;
+  const sessions = await json(`/api/system/machines/${encodeURIComponent(machine)}/sessions?limit=${SESSIONS}`);
+  const row = (s) => {
+    const until = formatDateTime(s.closed_at && s.closed_at < s.ends_at ? s.closed_at : s.ends_at);
+    const label = t(s.open ? "system.session.open" : "system.session.over");
+    const span = t("system.session.span", { from: formatDateTime(s.opened_at), until });
+    return `<li class="ds-card mvd-route"><span class="mvd-state${s.open ? " mvd-state--healthy" : ""}" aria-hidden="true">${ctx.icons.get(s.open ? "activity" : "clock") || ""}</span>
+      <span class="mvd-route__body"><span><strong>${esc(t(`system.session.as.${s.right}`))}</strong> · ${esc(label)}</span>
+      <span>${esc(s.reason)}</span><span class="ds-muted">${esc([span, s.role].join(" · "))}</span></span></li>`;
+  };
+  box.innerHTML = sessions.length ? `<ul class="mvd-routes" aria-label="${esc(t("system.session.title"))}">${sessions.map(row).join("")}</ul>` : `<p>${esc(t("system.session.none"))}</p>`;
 }
 
 // The orders of one machine, newest first, with a button for older ones.
@@ -113,7 +131,7 @@ export async function renderMachineAccess(ctx, box, machine, has) {
   const { t, json } = ctx;
   try {
     const { access } = await json(`/api/system/machines/${encodeURIComponent(machine)}/access`);
-    const log = has(LOG) ? `<h2>${esc(t("system.order.title"))}</h2><p class="ds-muted">${esc(t("system.order.intro"))}</p><div data-log></div>` : "";
+    const log = has(LOG) ? `<h2>${esc(t("system.session.title"))}</h2><p class="ds-muted">${esc(t("system.session.intro"))}</p><div data-sessions></div><h2>${esc(t("system.order.title"))}</h2><p class="ds-muted">${esc(t("system.order.intro"))}</p><div data-log></div>` : "";
     box.innerHTML = access
       ? `<div data-stop></div><h2>${esc(t("system.access_page.roles"))}</h2><p class="ds-muted">${esc(t("system.access_page.where"))}</p>${rolesHtml(ctx, access)}
         <h2>${esc(t("system.access_page.actions"))}</h2>${actionsHtml(ctx, access)}${log}`
@@ -121,6 +139,7 @@ export async function renderMachineAccess(ctx, box, machine, has) {
     const orders = box.querySelector("[data-log]");
     await Promise.all([
       orders ? renderLog(ctx, orders, machine) : null,
+      orders ? renderSessions(ctx, box.querySelector("[data-sessions]"), machine) : null,
       access ? renderStopAll(ctx, box.querySelector("[data-stop]"), has) : null,
     ]);
   } catch (error) {

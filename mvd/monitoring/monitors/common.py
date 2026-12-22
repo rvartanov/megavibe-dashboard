@@ -19,10 +19,11 @@ MAX_TIMEOUT = 60.0
 class Field:
     """One setting of a monitor type, for whoever edits a check: the page builds its form
     from it and the server refuses what does not fit. ``validate`` of the type still has the
-    last word. A ``server_only`` setting is shown but only set with ``mvd monitoring merge``."""
+    last word. ``hours`` is a table of names with a number of hours each. A ``server_only``
+    setting is shown but only set with ``mvd monitoring merge``."""
 
     name: str
-    kind: Literal["text", "int", "number", "flag", "list"]
+    kind: Literal["text", "int", "number", "flag", "list", "hours"]
     required: bool = False
     default: str | int | float | bool | None = None
     minimum: float | None = None

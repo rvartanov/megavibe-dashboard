@@ -155,6 +155,7 @@ function overview(ctx, box, machine, has) {
   box.innerHTML = `<p class="mvd-estate__line">${icon}<span>${joined([label, seenText(ctx, machine), versionText(ctx, machine)])}</span></p>
     ${line("system.machine.enrolled", machine.enrolled_at)}${line("system.machine.reported", machine.reported_at)}
     ${machine.report ? `<div class="mvd-machine__report" data-report></div><h2>${esc(t("system.machine.tailscale"))}</h2>${list(serve, (e) => `<li>${esc(String(e.port))} · ${esc(e.target)}${e.funnel ? ` <span class="ds-muted">· ${esc(t("system.access.funnel"))}</span>` : ""}</li>`, t("system.machine.none"))}` : ""}
+    ${machine.enrolled && has(WATCH) ? `<p><a class="ds-btn" href="#/monitoring/new?via=${esc(machine.name)}">${esc(t("system.machine.watch_machine"))}</a></p>` : ""}
     ${has(MANAGE) ? `<p class="mvd-form-actions"><button class="ds-btn" type="button" data-new-code>${esc(t("system.machine.new_code"))}</button>
       <button class="ds-btn" type="button" data-remove>${esc(t("system.machine.remove"))}</button></p>` : ""}
     <div data-code></div><p data-notice role="status"></p>`;
@@ -193,12 +194,6 @@ function overview(ctx, box, machine, has) {
   });
 }
 
-// The port of a site that goes to one program on the machine itself, else null.
-function localPort(site) {
-  const found = site.upstreams.length === 1 && /^(?:127\.0\.0\.1|localhost|\[::1\]):(\d{1,5})$/.exec(site.upstreams[0]);
-  return found && /^[a-z0-9.-]+\.[a-z0-9-]+$/i.test(site.host) ? found[1] : null;
-}
-
 async function routesTab(ctx, box, machine, has) {
   const { t } = ctx;
   const sites = (machine.report?.caddy?.sites || []).filter((s) => !s.managed);
@@ -210,27 +205,11 @@ async function routesTab(ctx, box, machine, has) {
   const managed = box.querySelector("[data-managed]");
   if (!machine.enrolled) managed.innerHTML = `<p>${esc(t("system.machine.state.waiting"))}</p>`;
   else if (mayRead) await renderMachineRoutes(ctx, managed, machine.name, has);
-  const mayAdopt = Boolean(managed.querySelector("[data-mr-form]"));
-  const row = (s, at) => `<li><strong>${esc(s.host)}</strong> ${s.upstreams.length ? `→ ${esc(s.upstreams.join(", "))}` : ""}
-    ${mayAdopt && localPort(s) ? `<button class="ds-btn" type="button" data-adopt="${at}" aria-label="${esc(t("system.machine.adopt_named", { name: s.host }))}">${esc(t("system.machine.adopt"))}</button>` : ""}
+  // Whoever may change the routes has these sites there, each with a button to take it over.
+  if (managed.querySelector("[data-mr-hand]")) return box.querySelector("[aria-labelledby=machine-unmanaged]").remove();
+  const row = (s) => `<li><strong>${esc(s.host)}</strong> ${s.upstreams.length ? `→ ${esc(s.upstreams.join(", "))}` : ""}
     ${has(WATCH) ? watchLink(ctx, "http", "url", `https://${s.host}`, s.host) : ""}</li>`;
   box.querySelector("[data-unmanaged]").innerHTML = list(sites, row, t("system.machine.none"));
-  for (const button of box.querySelectorAll("[data-adopt]")) {
-    button.addEventListener("click", () => {
-      // The routes are drawn again after every change, so look the form up now.
-      const form = managed.querySelector("[data-mr-form]");
-      if (!form) return;
-      const site = sites[Number(button.dataset.adopt)];
-      const fold = form.closest("details");
-      if (fold) fold.open = true;
-      form.elements.domain.value = site.host;
-      form.elements.path.value = "/";
-      form.elements.port.value = localPort(site);
-      form.querySelector("[data-mr-note]").textContent = t("system.machine.adopt_note", { name: site.host });
-      form.dispatchEvent(new Event("change"));
-      form.elements.domain.focus();
-    });
-  }
 }
 
 async function showMachine(ctx, has, { name, tab }, shown) {

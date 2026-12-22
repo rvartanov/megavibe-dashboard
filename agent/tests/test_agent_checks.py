@@ -288,3 +288,14 @@ def test_every_type_measures_here_without_raising() -> None:
     for kind, measure in TYPES.items():
         found = measure(needed.get(kind, {}), NOW, None)
         assert found.status in {"healthy", "degraded", "failed", "unknown"}
+
+
+def test_a_check_with_other_settings_is_measured_again() -> None:
+    clock = Clock()
+    rounds = Rounds({"x": ok}, clock)
+    asked = {**check(), "settings": {"path": "/"}}
+    assert rounds.run([asked])
+    rounds.delivered({asked["id"]: "ok"})
+    clock.now += 1
+    assert rounds.run([asked]) == []
+    assert rounds.run([{**asked, "settings": {"path": "/srv"}}])

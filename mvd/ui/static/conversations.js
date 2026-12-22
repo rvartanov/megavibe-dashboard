@@ -7,6 +7,7 @@ import { esc } from "/static/ds/js/nav.js";
 import { figurePage } from "/static/brand.js";
 import { formatDateTime } from "/static/ds/js/i18n.js";
 import { firstWaiting, foldRuns, groupConversations } from "/static/conversations_view.js";
+import { bindFiles, bindPicker, fileErrorText, fileList, filePicker, loadLimits } from "/static/files.js";
 import { REQUEST_ICONS, bindRequests, loadRequest, requestCard, requestFromHash } from "/static/requests.js";
 
 const API = "/api/communication";
@@ -32,6 +33,8 @@ function onView(id) {
 }
 
 function errorText(ctx, error) {
+  const aboutFile = fileErrorText(ctx, error);
+  if (aboutFile) return aboutFile;
   if (error?.status === 429) return ctx.t("communication.error.too_many");
   if (error?.status === 404) return ctx.t("communication.error.not_found");
   if (error?.status === 403) return ctx.t("communication.error.forbidden");
@@ -71,7 +74,7 @@ function taskLine(ctx, m, me) {
 function messageRow(ctx, m, me, names, request, focus) {
   const to = m.assignee ? ` → ${esc(names.get(m.assignee) || m.assignee)}` : "";
   return `<li id="${esc(m.id)}" class="${m.author === me ? "mvd-mine" : ""}"><span class="ds-muted">${esc(m.author_name)}${to} · ${esc(formatDateTime(m.created_at))}</span>
-    ${request ? requestCard(ctx, request, { me, focus, level: 2 }) : `<br><span class="mvd-conv-text">${esc(m.text)}</span>${taskLine(ctx, m, me)}`}</li>`;
+    ${request ? requestCard(ctx, request, { me, focus, level: 2 }) : `<br><span class="mvd-conv-text">${esc(m.text)}</span>${taskLine(ctx, m, me)}`}${fileList(ctx, m.files)}</li>`;
 }
 
 // A run of messages between agents: one line with who and how many, open on a tap.
@@ -141,13 +144,17 @@ async function showList(ctx) {
   });
 }
 
+// What is picked for the answer of the conversation on the page, by its form.
+const pickers = new WeakMap();
+
 async function showConversation(ctx, id, again = false) {
   const { main, t, json } = ctx;
   const before = beforeFromHash();
-  const [me, read, items] = await Promise.all([
+  const [me, read, items, limits] = await Promise.all([
     json("/api/core/me"),
     json(`${API}/conversations/${encodeURIComponent(id)}?limit=${PAGE}&before=${before || NEWEST}`),
     attentionItems(json),
+    loadLimits(ctx),
   ]);
   if (!onView(id)) return;
   const { conversation, messages } = read;
@@ -172,6 +179,10 @@ async function showConversation(ctx, id, again = false) {
       <label class="ds-field"><span class="ds-label">${esc(t("communication.member.add"))}</span>
       <input class="ds-input" name="member" maxlength="60" required></label>
       <div class="mvd-form-actions"><button class="ds-btn" type="submit">${esc(t("communication.member.add_button"))}</button></div></form>`;
+  // It also keeps an answer that was being written, with its files.
+  const writing = again ? main.querySelector(".mvd-conv-reply") : null;
+  const typedSoFar = writing?.elements.text.value || "";
+  const pickedSoFar = pickers.get(writing) || null;
   main.innerHTML = `<p><a href="#/conversations">${esc(t("communication.back"))}</a></p>
     <h1>${esc(conversation.title)}</h1>
     <p class="ds-muted">${esc(t("communication.members", { names: memberNames(ctx, conversation.members) }))}</p>
@@ -179,8 +190,9 @@ async function showConversation(ctx, id, again = false) {
     <p id="conv-status" role="status"></p>
     <form class="mvd-conv-reply">
       <label class="ds-field"><span class="ds-label">${esc(t("communication.reply"))}</span>
-      <textarea class="ds-textarea" name="text" rows="3" maxlength="16000" required aria-describedby="conv-reply-hint"></textarea>
+      <textarea class="ds-textarea" name="text" rows="3" maxlength="16000" aria-describedby="conv-reply-hint"></textarea>
       <span class="ds-muted" id="conv-reply-hint">${esc(t("communication.reply_hint"))}</span></label>
+      ${filePicker(ctx, limits)}
       <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("communication.send"))}</button></div>
     </form>${addForm ? `<details class="mvd-mon-more"><summary>${esc(t("communication.member.add"))}</summary>${addForm}</details>` : ""}`;
   for (const run of main.querySelectorAll("[data-run]")) run.open = open.has(run.dataset.run);
@@ -207,11 +219,22 @@ async function showConversation(ctx, id, again = false) {
       status(errorText(ctx, error));
     }
   };
-  main.querySelector(".mvd-conv-reply").addEventListener("submit", (event) => {
+  bindFiles(ctx, main, status);
+  const reply = main.querySelector(".mvd-conv-reply");
+  const picker = bindPicker(ctx, reply, limits, reply.elements.text, pickedSoFar);
+  pickers.set(reply, picker.kept);
+  reply.elements.text.value = typedSoFar;
+  reply.addEventListener("submit", (event) => {
     event.preventDefault();
-    const text = String(new FormData(event.target).get("text") || "").trim();
-    if (!text) return;
-    act(event.target, () => json(`${API}/conversations/${encodeURIComponent(id)}/messages`, { method: "POST", body: JSON.stringify({ text }) }), t("communication.sent"));
+    const typed = reply.elements.text.value.trim();
+    act(reply, async () => {
+      const files = await picker.ids();
+      if (!typed && !files.length) throw Object.assign(new Error("empty"), { status: 400 });
+      // A message always has words, also for who reads it in a push or a list.
+      await json(`${API}/conversations/${encodeURIComponent(id)}/messages`, { method: "POST", body: JSON.stringify({ text: typed || t("files.only_text"), files }) });
+      reply.elements.text.value = "";
+      picker.clear();
+    }, t("communication.sent"));
   });
   main.querySelector(".mvd-conv-member")?.addEventListener("submit", (event) => {
     event.preventDefault();

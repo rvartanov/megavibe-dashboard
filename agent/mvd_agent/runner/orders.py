@@ -18,6 +18,13 @@ uses for nothing else. The payload is JSON with exactly these fields::
       "action": {"name": "restart-service", "digest": "<sha-256, hex>",
                  "parameters": {"service": "web-app.service"}}
     }
+
+or, for a command in a session (the rights ``ssh`` and ``root``), in place of ``action``::
+
+      "session": {"id": "ms_0123456789abcdef", "opened_at": 1797944000, "ends_at": 1797947600,
+                  "command": "df -h /srv", "seconds": 600}
+
+Each command carries the whole of its session, so the machine keeps no list of sessions.
 """
 
 from __future__ import annotations
@@ -49,7 +56,10 @@ MAX_NUMBER = 2**53
 AHEAD_MS = 24 * 3600 * 1000
 BASE64URL = re.compile(r"[A-Za-z0-9_-]*", re.ASCII)
 DIGEST = re.compile(r"[0-9a-f]{64}", re.ASCII)
-FIELDS = {"version", "machine", "number", "signed_at", "role", "right", "policy", "action"}
+FIELDS = {"version", "machine", "number", "signed_at", "role", "right", "policy"}
+SESSION = re.compile(r"ms_[0-9a-f]{16}", re.ASCII)
+MAX_COMMAND = 16 * 1024  # bytes
+MAX_SECONDS = 3600
 
 
 @dataclass(frozen=True)
@@ -62,6 +72,17 @@ class Call:
 
 
 @dataclass(frozen=True)
+class Line:
+    """The command an order asks for, and the session it belongs to."""
+
+    session: str
+    opened_at: int
+    ends_at: int
+    command: str
+    seconds: int
+
+
+@dataclass(frozen=True)
 class Order:
     machine: str
     number: int
@@ -69,7 +90,7 @@ class Order:
     role: str
     right: str
     policy: str
-    action: Call
+    call: Call | Line
 
 
 def load_key(path: Path, owner: int = trusted.ROOT) -> Ed25519PublicKey:
@@ -100,20 +121,17 @@ def open_order(message: bytes, key: Ed25519PublicKey) -> Order:
 def _parse(raw: dict[str, Any]) -> Order:
     if type(raw.get("version")) is not int or raw["version"] != 1:
         raise Refused("order_version")  # a newer MVD: update this machine
-    call = raw.get("action")
-    if set(raw) != FIELDS or not isinstance(call, dict):
+    if set(raw) == FIELDS | {"action"}:
+        call: Call | Line = _call(raw["action"])
+    elif set(raw) == FIELDS | {"session"}:
+        call = _line(raw["session"])
+    else:
         raise Refused("order_malformed")
-    parameters = call.get("parameters")
-    texts = [raw["machine"], raw["role"], raw["right"], raw["policy"]]
     if (
-        set(call) != {"name", "digest", "parameters"}
-        or not all(isinstance(t, str) for t in [*texts, call["name"], call["digest"]])
+        not all(isinstance(raw[name], str) for name in ("machine", "role", "right", "policy"))
         or not DIGEST.fullmatch(raw["policy"])
-        or not DIGEST.fullmatch(call["digest"])
         or not _whole(raw["number"])
         or not _whole(raw["signed_at"])
-        or not isinstance(parameters, dict)
-        or not all(isinstance(v, str) for v in parameters.values())
     ):
         raise Refused("order_malformed")
     # A number far ahead would shut out every order after it.
@@ -126,8 +144,47 @@ def _parse(raw: dict[str, Any]) -> Order:
         role=raw["role"],
         right=raw["right"],
         policy=raw["policy"],
-        action=Call(call["name"], call["digest"], dict(parameters)),
+        call=call,
     )
+
+
+def _call(raw: object) -> Call:
+    if not isinstance(raw, dict) or set(raw) != {"name", "digest", "parameters"}:
+        raise Refused("order_malformed")
+    name, digest, parameters = raw["name"], raw["digest"], raw["parameters"]
+    if (
+        not isinstance(name, str)
+        or not isinstance(digest, str)
+        or not DIGEST.fullmatch(digest)
+        or not isinstance(parameters, dict)
+        or not all(isinstance(v, str) for v in parameters.values())
+    ):
+        raise Refused("order_malformed")
+    return Call(name, digest, dict(parameters))
+
+
+def _line(raw: object) -> Line:
+    fields = {"id", "opened_at", "ends_at", "command", "seconds"}
+    if not isinstance(raw, dict) or set(raw) != fields:
+        raise Refused("order_malformed")
+    session, command = raw["id"], raw["command"]
+    if (
+        not isinstance(session, str)
+        or not SESSION.fullmatch(session)
+        or not all(_whole(raw[name]) for name in ("opened_at", "ends_at", "seconds"))
+        or raw["seconds"] > MAX_SECONDS
+        or not isinstance(command, str)
+        or not command.strip()
+        or "\0" in command
+    ):
+        raise Refused("order_malformed")
+    try:
+        size = len(command.encode("utf-8"))
+    except UnicodeEncodeError:  # half a character
+        raise Refused("order_malformed") from None
+    if size > MAX_COMMAND:
+        raise Refused("order_malformed")
+    return Line(session, raw["opened_at"], raw["ends_at"], command, raw["seconds"])
 
 
 def _whole(value: object) -> bool:

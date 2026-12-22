@@ -83,11 +83,12 @@ async function showList(ctx) {
   const { main, t, json } = ctx;
   const { view, closed } = viewFromHash();
   // Every block is optional: a caller sees the tabs and blocks its rights allow.
-  const [me, holders, mine, queue, proposals, cases] = await Promise.all([
-    json("/api/core/me"),
+  const me = await json("/api/core/me");
+  const [holders, mine, queue, proposals, cases] = await Promise.all([
     maybe(json, "/api/concierge/holders", (r) => r.holders),
     maybe(json, API, (r) => r.threads),
-    maybe(json, `${API}?queue=true`, (r) => r.threads),
+    // The queue is the Concierge's own; nobody else asks for it.
+    me.concierge ? maybe(json, `${API}?queue=true`, (r) => r.threads) : null,
     maybe(json, "/api/core/proposals", (r) => r.to_decide),
     view === "" ? loadCases(json, { closed }) : Promise.resolve(null),
   ]);

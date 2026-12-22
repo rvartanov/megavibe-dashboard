@@ -4,6 +4,7 @@
 // esc(); actors, actions and targets are data, shown as text only.
 import { esc } from "/static/ds/js/nav.js";
 import { actorName } from "/static/actor.js";
+import { aboutWords } from "/static/log_about.js";
 import { formatDateTime } from "/static/ds/js/i18n.js";
 
 const PAGE = 100;
@@ -42,10 +43,13 @@ export function dayBounds(text) {
   return { from: start.toISOString(), to: end.toISOString() };
 }
 
-// The name a person knows, and under it the exact one, which the filter takes.
-function who(ctx, actor) {
-  const name = actorName(ctx, actor);
-  return `${esc(name)}${name === actor ? "" : `<br><span class="ds-muted">${esc(actor)}</span>`}`;
+// The exact text of the record, which the filters take, behind a tap.
+function exact(ctx, e) {
+  const { t } = ctx;
+  return `<details class="mvd-log__exact"><summary class="ds-muted">${esc(t("log.details"))}</summary><dl class="ds-muted">
+    <dt>${esc(t("log.details.actor"))}</dt><dd>${esc(e.actor)}</dd>
+    <dt>${esc(t("log.details.action"))}</dt><dd>${esc(e.action)}</dd>
+    <dt>${esc(t("log.details.target"))}</dt><dd>${esc(e.target)}</dd></dl></details>`;
 }
 
 function auditRow(ctx, e) {
@@ -53,9 +57,9 @@ function auditRow(ctx, e) {
   const outcome = label(t, `log.outcome.${e.outcome}`, e.outcome);
   return `<tr><td>${quietIcon(ctx, OUTCOME_ICON[e.outcome] || "circle-help", outcome, OUTCOME_TONE[e.outcome])}</td>
     <td class="mvd-nowrap">${esc(formatDateTime(e.time))}</td>
-    <td>${who(ctx, e.actor)}</td>
-    <td>${esc(label(t, `action.${e.action}`, e.action))}<br><span class="ds-muted">${esc(e.action)}</span></td>
-    <td class="mvd-break">${esc(e.target)}</td></tr>`;
+    <td>${esc(actorName(ctx, e.actor))}</td>
+    <td>${esc(label(t, `action.${e.action}`, e.action))}</td>
+    <td class="mvd-break">${esc(aboutWords(t, e.target, e.names))}${exact(ctx, e)}</td></tr>`;
 }
 
 function chainLine(ctx, result) {
@@ -161,8 +165,8 @@ async function showReports(ctx) {
     ${rows.length ? `<div class="ds-table-wrap" tabindex="0" role="group" aria-label="${esc(t("log.reports"))}"><table class="ds-table mvd-log"><caption class="ds-visually-hidden">${esc(t("log.reports"))}</caption><thead><tr>
       <th scope="col">${esc(t("log.col.time"))}</th><th scope="col">${esc(t("log.col.actor"))}</th>
       <th scope="col">${esc(t("log.col.action"))}</th><th scope="col">${esc(t("log.col.target"))}</th></tr></thead><tbody>
-      ${rows.map((r) => `<tr><td class="mvd-nowrap">${esc(formatDateTime(r.at))}</td><td>${who(ctx, r.actor)}</td>
-        <td>${esc(label(t, `action.${r.action}`, r.action))}</td><td class="mvd-break">${esc(r.target)}</td></tr>`).join("")}
+      ${rows.map((r) => `<tr><td class="mvd-nowrap">${esc(formatDateTime(r.at))}</td><td>${esc(actorName(ctx, r.actor))}</td>
+        <td>${esc(label(t, `action.${r.action}`, r.action))}</td><td class="mvd-break">${esc(aboutWords(t, r.target, r.names))}${exact(ctx, r)}</td></tr>`).join("")}
       </tbody></table></div>` : `<p>${esc(t("log.reports.none"))}</p>`}`;
 }
 

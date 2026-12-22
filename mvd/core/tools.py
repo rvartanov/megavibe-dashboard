@@ -38,10 +38,20 @@ class ToolError(Exception):
 
 
 @dataclass(frozen=True)
+class Picture:
+    """What a tool gives back to show a picture: its bytes and type, and the facts about it."""
+
+    data: bytes
+    mime_type: str
+    about: Mapping[str, Any]
+
+
+@dataclass(frozen=True)
 class Tool:
     """One MCP tool. ``action`` is the registered action it does (None: a tool about the
     caller itself, shown to everyone signed in). ``schema`` is the JSON schema of its
-    arguments; it must be an object schema."""
+    arguments; it must be an object schema. ``large``: a call may be more than 64 kB (a file);
+    such a call carries no approval or proposal."""
 
     name: str
     description: str
@@ -51,6 +61,10 @@ class Tool:
         default_factory=lambda: {"type": "object", "properties": {}, "additionalProperties": False}
     )
     read_only: bool = True
+    large: bool = False
+    # For a tool without one action of its own: whether it is shown to a caller (it is still
+    # the handler that checks).
+    shown: Callable[[Principal], bool] | None = None
 
     def __post_init__(self) -> None:
         if self.schema.get("type") != "object":

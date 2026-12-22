@@ -106,22 +106,24 @@ the estate, so this ADR says plainly what still holds when a part is broken into
    machine, right, reason and length. That request is the permission check with the grant's mode,
    so with `approve` a person approves once, not per command, and sees exactly these four things.
    A session lasts at most 60 minutes, or less when the policy says so. It belongs to one
-   entity in one assignment, and a machine has at most one root session at a time. The runner
-   gets the end time with the signed opening and ends the session on its own clock, also when MVD
-   is out of reach.
+   entity in one assignment, and a machine has at most one root session at a time. There is no
+   separate opening order: every signed command carries its session with its begin and end. The
+   runner checks the length against its policy and ends the command at the end of the session, on
+   its own clock, also when MVD is out of reach. (Changed while building, 22-12-2026: this way the
+   machine keeps no session state that can differ from MVD's.)
 8. **Each role has its own account** on the machine, made by the runner under the name in the
    policy: no password, no login shell, no SSH, no timers or cron of its own. The runner refuses
    a name that exists and that it did not make. Every command runs in its own transient systemd
-   unit in the slice of its session, with a time and memory limit, and what is left in the slice at
-   the end is stopped. When the role loses its rights the account is locked and kept, so its number
-   is not used again.
+   unit, with a time and memory limit, and what is left in the unit when the command ends is
+   stopped. The account is locked from the start and is never removed, so its number is not used
+   again.
 
 ### C. Use, end and record
 
 9. **The MCP tools:** `machine_list`, `machine_actions`, `machine_action_run`,
    `machine_session_open`, `machine_run`, `machine_output` and `machine_stop`. `machine_run`
    waits up to 50 seconds for the result and otherwise gives a number to ask on. There is no
-   interactive terminal: a command gets its input beforehand. MVD gets no terminal page either (ADR
+   interactive terminal: a command gets its input beforehand, in its own text (a heredoc). MVD gets no terminal page either (ADR
    0008); a person uses their own SSH access, which this ADR leaves alone.
 10. **Checked at the last moment.** The agent claims an order just before it is carried out. In that
     one transaction MVD checks again that the entity, assignment, grant and session still stand,
@@ -140,7 +142,7 @@ the estate, so this ADR says plainly what still holds when a part is broken into
     - The **audit chain** gets, per session and per order: role, entity, machine, right, session,
       time, a digest of the command, and the outcome. No command text, because the chain can never
       be cleaned.
-    - The **session log** in MVD keeps the reason, who approved, and per command the text, start,
+    - The **session log** in MVD keeps the reason (who approved is in the chain), and per command the text, start,
       end, exit code, and the size and digest of the output, for one year. Values that look like
       secrets are masked. Reading it is an own right, `system.session.read`.
     - The **output** stays on the machine, in a folder only root can read, for 30 days. MVD passes

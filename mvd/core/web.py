@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import ipaddress
 import logging
+import re
 import threading
 import time
 from collections import OrderedDict
@@ -40,7 +41,7 @@ from fastapi import (
 )
 from pydantic import BaseModel, Field, ValidationError
 
-from mvd.core import i18n, mail, public, search
+from mvd.core import files, i18n, mail, public, search
 from mvd.core.actions import Action, Risk
 from mvd.core.approvals import ApprovalError, ApprovalRequired
 from mvd.core.context import Core, Forbidden
@@ -524,6 +525,10 @@ def require(
         perform(core, who, action, lambda: None, scope=scope, detail=detail, at_least=at_least)
 
 
+# A principal, a role or a group in an audit target.
+_NAMED_ID = re.compile(r"\b(?:p|r|grp)_[0-9a-f]{16}\b")
+
+
 def bad_request(exc: Exception) -> HTTPException:
     return HTTPException(status.HTTP_400_BAD_REQUEST, str(exc))
 
@@ -856,6 +861,7 @@ def router(core: Core) -> APIRouter:
         live = core.sessions.lookup(sid) if sid else None
         return {
             **_me(who),
+            "concierge": is_concierge(who),
             # None: follow the browser.
             "language": language_of(core.store, who),
             # The browser session this came in on; None for a token.
@@ -1739,9 +1745,11 @@ def router(core: Core) -> APIRouter:
 
     @api.get("/reports")
     def reports(who: CallerDep, limit: int = 100) -> list[dict[str, object]]:
-        return perform(
+        rows = perform(
             core, who, "core.audit.read", lambda: core.approvals.reports(max(1, min(limit, 500)))
         )
+        names = naming()
+        return [{**r, "names": names(str(r["target"]))} for r in rows]
 
     @api.delete("/grants/{grant_id}")
     def revoke_grant(grant_id: str, who: CallerDep) -> dict[str, bool]:
@@ -1808,6 +1816,9 @@ def router(core: Core) -> APIRouter:
     from mvd.core import web_roles  # imports this module; only at router time
 
     web_roles.routes(api, core)
+    from mvd.core import web_files  # imports this module; only at router time
+
+    web_files.routes(api, core)
 
     from mvd.core import web_oauth  # imports this module; only at router time
 
@@ -1816,6 +1827,26 @@ def router(core: Core) -> APIRouter:
     from mvd.core import web_oidc  # imports this module; only at router time
 
     web_oidc.api_routes(api, core)
+
+    def naming() -> Callable[[str], dict[str, str]]:
+        """For one answer: gives the names of the people, agents, roles and groups whose ids are
+        in a target, for a page to say it in words. For who may read the whole log; the record
+        keeps the ids."""
+        known: dict[str, str | None] = {}
+        get = {"p": core.identities.get, "r": core.roles.role, "grp": core.roles.group}
+
+        def names(target: str) -> dict[str, str]:
+            found: dict[str, str] = {}
+            for item in _NAMED_ID.findall(target):
+                if item not in known:
+                    thing = get[item.partition("_")[0]](item)
+                    known[item] = None if thing is None else thing.name
+                name = known[item]
+                if name is not None:
+                    found[item] = name
+            return found
+
+        return names
 
     @api.get("/audit")
     def audit(
@@ -1848,7 +1879,8 @@ def router(core: Core) -> APIRouter:
                 until=bounds[1],
             ),
         )
-        return [e.__dict__ for e in entries]
+        names = naming()
+        return [{**e.__dict__, "names": names(e.target)} for e in entries]
 
     last_verify: dict[str, Any] = {}
     verify_lock = threading.Lock()
@@ -1979,7 +2011,10 @@ def tools(core: Core) -> list[Tool]:
             raise ToolError(f"{'.'.join(map(str, wrong['loc']))}: {wrong['msg']}") from None
         return send_mail_to(core, who, mail_)
 
+    from mvd.core import web_files  # imports this module
+
     return [
+        *web_files.tools(core),
         Tool(
             "mvd_whoami",
             "Who you are here: your name, kind, the role you act as and the actions you may do.",
@@ -2085,6 +2120,6 @@ DOMAIN = Domain(
         # Server settings and setup status; a person's own things live on Account.
         NavItem("/settings", "domain.settings", "settings", SETTINGS_READ),
     ),
-    settings=(*GENERAL, *mail.SETTINGS),
+    settings=(*GENERAL, *mail.SETTINGS, *files.SETTINGS),
     order=1000,
 )

@@ -46,6 +46,7 @@ TOPICS = (
     "github",
     "ai",
     "vault",
+    "files",
     "server",
     "background",
     "about",
@@ -106,6 +107,15 @@ class UnknownSetting(LookupError):
 
 class Locked(Exception):
     """The setting is set on the server, or cannot be set from a page at all."""
+
+
+class Refused(Exception):
+    """Several settings were to change at once and at least one cannot: nothing changed.
+    ``why`` holds a code per key (``invalid``, ``locked_...``, ``secret``, ``needs_vault``)."""
+
+    def __init__(self, why: Mapping[str, str]) -> None:
+        super().__init__("nothing is saved")
+        self.why = dict(why)
 
 
 class NoSecretStore(Exception):
@@ -564,6 +574,46 @@ class Settings:
                 else self._clear_tied(conn, setting, before, after)
             )
         return dataclasses.replace(self.resolved(key), cleared=cleared)
+
+    def _why_not(self, setting: Setting, value: Any, check: Callable[[Setting, Any], None]) -> str:
+        """Why this change cannot be made, as a code; empty when it can."""
+        if setting.kind is Kind.SECRET:
+            return "secret"  # one at a time, through :meth:`save`
+        lock = self._lock(setting)
+        if lock:
+            return f"locked_{lock}"
+        after = setting.default
+        if value is not None:
+            try:
+                after = setting.normalise(value)
+                check(setting, after)
+            except SettingError:
+                return "invalid"
+        if after != self.value(setting.key) and not self.secrets_available():
+            rows = self._rows()
+            if any(secret.key in rows for secret in self._tied_to(setting)):
+                return "needs_vault"
+        return ""
+
+    def save_all(
+        self,
+        changes: Mapping[str, Any],
+        by: str,
+        check: Callable[[Setting, Any], None] = lambda setting, value: None,
+    ) -> list[Resolved]:
+        """Save several settings together; ``None`` puts one back to its default. Everything is
+        checked before anything changes (the vault is no part of the transaction, so a saved
+        secret must not be removed for a change that then fails): :class:`Refused` says what
+        does not fit. Never for a secret. Runs in the caller's transaction."""
+        why = {k: self._why_not(self.get(k), value, check) for k, value in changes.items()}
+        refused = {key: code for key, code in why.items() if code}
+        if refused:
+            raise Refused(refused)
+        with self._store.unit():
+            return [
+                self.clear(key) if value is None else self.save(key, value, by)
+                for key, value in changes.items()
+            ]
 
     # -- status -------------------------------------------------------------
 

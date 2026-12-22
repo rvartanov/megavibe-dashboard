@@ -7,6 +7,9 @@
   ``core.settings.manage`` (risky, never proposed) from a fresh browser session of a strong
   sign-in (a passkey, or a password with a second step). A setting set in the environment is
   locked (409). The audit names the key, never the value.
+- ``PATCH /settings`` with ``{"changes": {key: value}}``: several settings (one card of the
+  page) in one transaction, all or nothing; ``null`` is back to the default. Same right and
+  session. What does not fit comes back as a code per key. A secret is always on its own.
 - ``POST /settings/mail/test``: a test mail to the caller's own confirmed address, with the
   mail settings in force; same right and session as a change.
 - ``GET /settings/status``: one status line per Settings card (mail works, the vault works,
@@ -18,7 +21,7 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from mvd import __version__
 from mvd.core import heartbeat, i18n, mail
@@ -33,7 +36,9 @@ from mvd.core.settings import (
     Kind,
     Locked,
     NoSecretStore,
+    Refused,
     Resolved,
+    Setting,
     SettingError,
     Source,
     TopicStatus,
@@ -51,6 +56,10 @@ STRONG = {
 
 class NewValue(BaseModel):
     value: Any
+
+
+class Changes(BaseModel):
+    changes: dict[str, Any] = Field(min_length=1, max_length=50)
 
 
 def strong_session(
@@ -178,6 +187,7 @@ def core_status(core: Core) -> list[TopicStatus]:
         row = conn.execute(
             "SELECT max(completed_at) FROM mvd_snapshot_marker WHERE completed_at IS NOT NULL"
         ).fetchone()
+    out.append(core.files.status())
     values = {"version": __version__}
     if row and row[0]:
         values["backup_at"] = str(row[0])
@@ -251,6 +261,37 @@ def routes(api: APIRouter, core: Core) -> None:
             status.HTTP_409_CONFLICT,
             {"code": "needs_vault", "message": "needs the vault, or a credential on the server"},
         )
+
+    @api.patch("/settings")
+    def save_settings(body: Changes, request: Request, who: CallerDep) -> dict[str, Any]:
+        for key in body.changes:
+            one(key)
+        what = f"keys={','.join(sorted(body.changes))}"
+        strong_session(core, request, who, what)
+
+        def check(setting: Setting, value: Any) -> None:
+            if setting.kind is Kind.PEOPLE:
+                check_people(core, value)
+
+        try:
+            found = perform(
+                core,
+                who,
+                MANAGE,
+                lambda: core.settings.save_all(body.changes, who.id, check),
+                detail=what,
+            )
+        except Refused as exc:
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST,
+                {"code": "refused", "message": str(exc), "refused": exc.why},
+            ) from None
+        except NoSecretStore:  # the vault went away after the check; nothing is saved
+            raise needs_vault() from None
+        return {
+            "settings": [_setting_json(core, r) for r in found],
+            "cleared": sorted({key for r in found for key in r.cleared}),
+        }
 
     @api.put("/settings/{key}")
     def save_setting(key: str, body: NewValue, request: Request, who: CallerDep) -> dict[str, Any]:

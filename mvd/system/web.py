@@ -23,6 +23,7 @@ from mvd.system import (
     web_dns,
     web_machines,
     web_orders,
+    web_sessions,
 )
 from mvd.system.dns import SharedDns
 from mvd.system.errors import RouteError, RuntimeFailure, StateError, SystemProblem
@@ -341,7 +342,9 @@ def router(
 
     web_dns.routes(api, core, _errors, dns or SharedDns())
     web_machines.routes(api, core, _errors)
-    web_orders.routes(api, core, _errors, (orders or SharedOrders()).get(core))
+    given = (orders or SharedOrders()).get(core)
+    web_orders.routes(api, core, _errors, given)
+    web_sessions.routes(api, core, _errors, given)
     return api
 
 

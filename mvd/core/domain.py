@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING
 from fastapi import APIRouter
 
 from mvd.core.actions import Action
+from mvd.core.files import FileHost
 from mvd.core.heartbeat import Job
 from mvd.core.links import LinkResolver
 from mvd.core.machine_checks import MachineChecks
@@ -124,5 +125,8 @@ class Domain:
     # The kinds of reference this domain owns (ADR 0015 decision 4), each with how to find
     # its title and state for one viewer; other domains ask through ``core.links``.
     links: Callable[[Core], Mapping[str, LinkResolver]] | None = None
+    # The kinds of thing of this domain that files can go with (ADR 0020), each with the right
+    # that reading, writing and managing one takes; core keeps and serves the files.
+    file_hosts: Callable[[Core], Sequence[FileHost]] | None = None
     # Lower numbers come first in the menu.
     order: int = 100

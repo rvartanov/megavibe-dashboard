@@ -12,6 +12,7 @@ import logging
 import os
 import re
 import sqlite3
+import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -37,6 +38,7 @@ from mvd import (
     tasks,
     ui,
 )
+from mvd import files as files_domain
 from mvd.communication import hub_compat as communication_hub_compat
 from mvd.communication import hub_import as communication_hub
 from mvd.communication.conversations import Conversations
@@ -44,6 +46,8 @@ from mvd.core import (
     audit,
     backup,
     credentials,
+    file_store,
+    files,
     heartbeat,
     identity,
     language,
@@ -83,7 +87,7 @@ from mvd.core.roles import Roles
 from mvd.core.sessions import Sessions
 from mvd.core.signout import SignOuts
 from mvd.core.standing import StandingOrders
-from mvd.core.storage import Schema, Store
+from mvd.core.storage import Schema, Store, open_read_only
 from mvd.core.taskport import WAITING
 from mvd.docs import dates as docs_dates
 from mvd.docs import export as docs_export_module
@@ -127,6 +131,7 @@ DOMAINS: tuple[Domain, ...] = tuple(
             communication.DOMAIN,
             docs.DOMAIN,
             tasks.DOMAIN,
+            files_domain.DOMAIN,
             security.DOMAIN,
             monitoring.domain(MONITORING),
             system.DOMAIN,
@@ -175,6 +180,7 @@ def database_schemas(domains: Sequence[Domain] = DOMAINS) -> list[Schema]:
         language.SCHEMA,
         core_settings.SCHEMA,
         heartbeat.SCHEMA,
+        files.SCHEMA,
     ]
     for domain in domains:
         schemas.extend(domain.schemas)
@@ -272,6 +278,7 @@ def build_core(
         outbox=outbox.Outbox(store, identities, perms, standing, sign_in, trail),
         settings=server_settings,
         links=Links(approvals),
+        files=files.Files(store, Path(data_dir) / files.DIRECTORY, perms, trail, server_settings),
         domains=tuple(domains),
         origins=allowed,
     )
@@ -284,6 +291,9 @@ def build_core(
     for domain in domains:
         if domain.links is not None:
             core.links.register(domain.links(core))
+        if domain.file_hosts is not None:
+            for host in domain.file_hosts(core):
+                core.files.register(host)
     for domain in domains:
         if domain.task_port is not None:
             core.tasks.port = domain.task_port(core)
@@ -329,6 +339,22 @@ def verify_database_copy(path: Path) -> backup.DatabaseReport:
     """Check a copy of MVD's database (``mvd backup verify --database``); read only.
     Raises ``backup.CopyError`` when it cannot be used."""
     return backup.verify_database(path, database_schemas())
+
+
+def files_check(data_dir: Path, *, decrypt: int) -> dict[str, int]:
+    """Compare the files of a data directory, or of a restored copy of one, with its database
+    (``mvd files check``); read only, counts only. Raises ``files.NotConfigured`` for
+    ``decrypt`` without a usable key and ``sqlite3.Error`` or ``OSError`` for a database that
+    cannot be read."""
+    key = files.key_from(os.environ) if decrypt else None
+    if decrypt and key is None:
+        raise files.NotConfigured("there is no key")
+    contents = file_store.FileStore(Path(data_dir) / files.DIRECTORY, key)
+    with contextlib.closing(open_read_only(Path(data_dir) / DATABASE)) as conn:
+        return files.check_files(conn, contents, decrypt=decrypt)
+
+
+FILES_CHECK_ERRORS = (files.NotConfigured,)
 
 
 def verify_vault_copy(path: Path, key_file: Path) -> security_backup.VaultReport:
@@ -612,12 +638,14 @@ PROPOSAL_ID = re.compile(r"pr_[0-9a-f]{24}")
 
 log = logging.getLogger(__name__)
 WAKE_INTERVAL = 20.0  # seconds between looks for wakes that are due
+FILES_INTERVAL = 3600.0  # and between clean-ups of files
 SIGN_OUT_INTERVAL = 20.0  # seconds between looks for sign-ins that ended
 
 
 async def _send_wakes(core: Core) -> None:
     """Send due wakes while the server runs (ADR 0009 decision 5); ``mvd wake send`` does the
     same once from a timer. Claims are atomic, so both may run."""
+    swept = float("-inf")
     while True:
         try:
             await anyio.to_thread.run_sync(wake_send, core)
@@ -638,6 +666,18 @@ async def _send_wakes(core: Core) -> None:
             await anyio.to_thread.run_sync(core.outbox.deliver_due)
         except Exception:  # a store hiccup must not stop the loop
             log.exception("sending mail to people failed")
+        if time.monotonic() - swept > FILES_INTERVAL:
+            swept = time.monotonic()
+            try:
+                # Drafts nobody sent and contents removed a week ago (ADR 0020).
+                await anyio.to_thread.run_sync(core.files.sweep)
+            except Exception:  # a full or missing disk must not stop the loop
+                log.exception("cleaning up files failed")
+            try:
+                # Drop boxes empty themselves; what nobody fetched becomes a case.
+                await anyio.to_thread.run_sync(files_domain.tidy, core)
+            except Exception:  # a store hiccup must not stop the loop
+                log.exception("tidying the drop boxes failed")
         await anyio.sleep(WAKE_INTERVAL)
 
 
