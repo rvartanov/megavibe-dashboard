@@ -34,6 +34,7 @@ import uvicorn
 from fastapi.testclient import TestClient
 from mvd_agent import collect
 from mvd_agent.apply import Applier, revision_of
+from strong import strong_headers
 
 from mvd.app import build_core, create_app
 from mvd.core.domain import Status
@@ -556,7 +557,7 @@ def test_the_forward_sign_in_recipe_works(
                         "redirect_uris": [f"https://{host}/_mvd/callback"],
                         "forward": True,
                     },
-                    headers={"Authorization": f"Bearer {token}"},
+                    headers=strong_headers(core, core.identities.issue_token(who.id, "setup")[1]),
                 )
                 for name, host in (("other", other), ("svc", SVC_HOST))
             )
