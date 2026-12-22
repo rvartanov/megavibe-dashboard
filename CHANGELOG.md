@@ -2,6 +2,8 @@
 
 ## Unreleased / Niet uitgebracht
 
+- ADR 0015 (proposed): tasks, one list and board for people, services and agents: a small `tasks` domain with four fixed statuses, boards as scopes, typed links instead of copies, `task_*` MCP tools, a ping on assignment, and conversation tasks and the `waiting` register moving in. Design only.
+- ADR 0015 (voorgesteld): taken, één lijst en bord voor mensen, diensten en agents: een klein domein `tasks` met vier vaste statussen, borden als scopes, getypte koppelingen in plaats van kopieën, MCP-tools `task_*`, een ping bij toewijzen, en gesprekstaken en het register `waiting` die overgaan. Alleen ontwerp.
 - MCP: a long tool call can check during the call that its credential still signs in (`credential_still_valid`), so an expired or revoked token ends it.
 - MCP: een lange toolaanroep kan tijdens de aanroep nagaan of zijn inloggegeven nog geldt (`credential_still_valid`), zodat een verlopen of ingetrokken token hem beëindigt.
 - Hub cutover step 2, code part (ADR 0013, `docs/migration/hub.md`): the hub compatibility listener answers `GET /v0/wait` (the hub's long poll: `after`, `scope` `direct` or `all`, `timeout` 1 to 55 seconds; answers as soon as a message for the caller arrives in a conversation it may read, or empty after the timeout, with `up_to`), `GET /v0/participants` (the caller and the members of its readable conversations) and `POST /v0/attention/act` (`read`, `accept`, `done`, `refuse`); MVD's `/mcp` gets `hub_wait`, `hub_me`, `hub_participants` and `hub_attention_act`. A new message wakes waiters at once; at most 4 open waits per principal and 16 in all (429).
