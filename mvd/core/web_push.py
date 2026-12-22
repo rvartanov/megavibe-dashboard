@@ -67,6 +67,11 @@ class Quiet(BaseModel):
     time_zone: str = Field(min_length=1, max_length=64)
 
 
+class Choice(BaseModel):
+    event: str = Field(min_length=1, max_length=40)
+    way: str = Field(min_length=1, max_length=10)
+
+
 class Message(BaseModel):
     to: str = Field(min_length=1, max_length=200)
     title: str = Field(min_length=1, max_length=200)
@@ -166,6 +171,20 @@ def routes(api: APIRouter, core: Core) -> None:
             return core.push.set_quiet(who, body.quiet_from, body.quiet_to, body.time_zone)
         except PushError as exc:
             raise _refused(exc) from None
+
+    @api.get("/push/choices")
+    def get_choices(who: PersonDep) -> list[dict[str, str]]:
+        """Per kind of event: push, mail, both or none."""
+        return core.push.choices(who)
+
+    @api.put("/push/choices")
+    def put_choice(body: Choice, who: PersonDep, request: Request) -> list[dict[str, str]]:
+        require_same_origin(request)
+        try:
+            core.push.set_choice(who, body.event, body.way)
+        except PushError as exc:
+            raise _refused(exc) from None
+        return core.push.choices(who)
 
     @api.post("/push/send", status_code=202)
     def send(body: Message, who: CallerDep) -> dict[str, str]:

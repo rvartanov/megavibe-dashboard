@@ -25,7 +25,8 @@ Participants are principals; the hub's domains are **spaces**. Everything works 
   names the conversations with unread messages for you (a mention, or a private conversation)
   and your open tasks, newest first; other unread messages are only counted.
 - A mention, a task, or a message in a private conversation **wakes** that member through core
-  wake when the member has a wake option (`docs/wake.md`). Push stays off.
+  wake when the member has a wake option (`docs/wake.md`). A person gets a push or mail, the
+  way they chose on Notifications ([push.md](../push.md)): who wrote and a link, never the text.
 - Limits per author (from the hub): 20 messages a minute, 500 a day; the same text again among
   your last 10 messages in a conversation is refused, and for an agent also nearly the same
   text (only numbers or punctuation changed), which looks like a loop.
