@@ -1,31 +1,59 @@
 /* MVD layout on top of the vendored design system. Tokens only, no raw colours. */
 .mvd-spacer{flex:1}
 .mvd-brand-name{font-weight:700;letter-spacing:.04em}
-.ds-domain-shell .ds-frame.mvd-frame{grid-template-columns:var(--domains-width) minmax(0,1fr) minmax(280px,22rem)}
-.ds-domain-shell .mvd-concierge{position:sticky;top:0;align-self:stretch;display:flex;flex-direction:column;gap:var(--space-3);max-height:100vh;padding:var(--space-3);background:var(--surface);border-inline-start:1px solid var(--ring)}
+/* A long name or setting breaks instead of pushing the page wider than the screen. */
+.ds-main{overflow-wrap:break-word}
+/* The Concierge panel: closed until asked for. Beside the page on a wide screen, over it on a
+   narrower one, absent on a phone (there Concierge is a tab). */
+.ds-domain-shell .mvd-concierge{--bar:calc(var(--control) + 21px);position:sticky;top:var(--bar);display:flex;flex-direction:column;gap:var(--space-3);height:calc(100vh - var(--bar));padding:var(--space-3);background:var(--surface);border-inline-start:1px solid var(--ring)}
+.ds-domain-shell .mvd-concierge[hidden],.mvd-concierge-open[hidden]{display:none}
+.mvd-concierge-open{display:inline-flex;align-items:center;gap:var(--space-2)}
+.mvd-concierge-open__icon{display:inline-flex}
+.mvd-concierge-open__icon .ds-i{width:20px;height:20px}
 .mvd-concierge__head{display:flex;align-items:center;justify-content:space-between;gap:var(--space-2)}
 .mvd-concierge__head h2{margin:0;font-size:var(--type-h3, var(--type-body))}
 .mvd-concierge__log{flex:1;overflow:auto;list-style:none;margin:0;padding:0;display:grid;align-content:start;gap:var(--space-2)}
 .mvd-concierge__log li{padding:var(--space-2) var(--space-3);border-radius:var(--radius-s);background:var(--subtle)}
 .mvd-concierge__log li.mvd-mine{background:var(--wash);justify-self:end}
 .mvd-concierge__form{display:grid;gap:var(--space-2)}
-.mvd-concierge-close{display:none}
 .mvd-health{display:grid;gap:var(--space-3);grid-template-columns:repeat(auto-fill,minmax(14rem,1fr));list-style:none;margin:0;padding:0}
 .mvd-health .ds-card{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-3)}
 .mvd-signin{max-width:var(--entry-width);margin-inline:auto}
-@media (max-width:1100px){
-  .ds-domain-shell .ds-frame.mvd-frame{grid-template-columns:var(--domains-width) minmax(0,1fr)}
-  .ds-domain-shell .mvd-concierge{display:none;position:fixed;inset:0;z-index:30;max-height:none;border:0}
-  .ds-domain-shell .mvd-concierge.mvd-open{display:flex}
-  .mvd-concierge-close{display:inline-flex}
-}
-@media (min-width:1101px){.ds-domain-shell .mvd-concierge-open{display:none}}
-@media (max-width:600px){.ds-domain-shell .ds-frame.mvd-frame{grid-template-columns:minmax(0,1fr)}}
+@media (min-width:1101px){.ds-domain-shell .ds-frame.mvd-with-concierge{grid-template-columns:var(--domains-width) minmax(0,1fr) minmax(280px,22rem)}}
+@media (max-width:1100px){.ds-domain-shell .mvd-concierge{position:fixed;inset:0;z-index:30;height:auto;border:0}}
+@media (max-width:600px){.ds-domain-shell .mvd-concierge,.mvd-concierge-open{display:none}}
+.ds-domain-shell .ds-domains[hidden]{display:none}
+/* The account menu in the top bar. */
+.mvd-account{position:relative;flex:none}
+.mvd-account__button{display:inline-flex;align-items:center;gap:var(--space-2);max-width:16rem}
+.mvd-account__initial{display:grid;place-items:center;width:24px;height:24px;border-radius:var(--radius-pill);background:var(--wash);font-size:var(--type-small);font-weight:700}
+.mvd-account__name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mvd-account__menu{position:absolute;inset-inline-end:0;top:calc(100% + var(--space-2));z-index:20;display:grid;gap:var(--space-1);width:min(20rem,calc(100vw - 2 * var(--space-4)));max-height:calc(100svh - 6rem);overflow:auto;padding:var(--space-2);background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow-menu)}
+.mvd-account__who{margin:0;padding:var(--space-2) var(--space-3);font-weight:600;overflow-wrap:anywhere}
+.mvd-account__menu>a,.mvd-account__signout{display:flex;align-items:center;min-height:var(--control);padding:0 var(--space-3);border:0;border-radius:var(--radius-m);background:none;color:var(--ink);font:inherit;text-decoration:none;cursor:pointer}
+.mvd-account__menu>a:hover,.mvd-account__signout:hover{background:var(--wash)}
+.mvd-account__choice{display:grid;gap:var(--space-1);padding:var(--space-2) var(--space-3);border-top:1px solid var(--subtle)}
+.mvd-account__choice>span:first-child{color:var(--secondary);font-size:var(--type-secondary)}
+.mvd-choices{display:flex;border:1px solid var(--line);border-radius:var(--radius-m);overflow:hidden}
+.mvd-choices--page{max-width:var(--entry-width)}
+.mvd-choices button{flex:1;min-height:var(--control);padding:0 var(--space-2);border:0;background:none;color:var(--ink-2);font:inherit;cursor:pointer}
+.mvd-choices button+button{border-inline-start:1px solid var(--line)}
+.mvd-choices button[aria-pressed=true]{background:var(--wash);color:var(--ink);font-weight:600;box-shadow:inset 0 -3px var(--accent)}
+.mvd-choices button:focus-visible,.mvd-account__menu>a:focus-visible,.mvd-account__signout:focus-visible{outline:var(--focus-ring-width) solid var(--focus);outline-offset:calc(-1 * var(--focus-ring-width))}
+@media (max-width:600px){.mvd-account__name{display:none}}
+/* Account: a remove button under a form, and the next heading, keep their distance. */
+.mvd-password-methods form+.ds-btn,.mvd-password-methods form+form{margin-top:var(--space-3)}
+.mvd-password-methods h3{margin-top:var(--space-5)}
+/* How much waits for you, on Reception in the menu and the phone bar. */
+.mvd-count{min-width:20px;padding:0 5px;border-radius:var(--radius-pill);background:var(--attention);color:var(--on-attention);font:700 12px/20px var(--font-body);text-align:center}
+.ds-domains__all .mvd-count{margin-inline-start:auto}
+.ds-domains__bar a{position:relative}
+.ds-domains__bar .mvd-count{position:absolute;top:4px;inset-inline-start:calc(50% + 6px)}
 .mvd-passkeys{display:grid;gap:var(--space-3);list-style:none;margin:0 0 var(--space-4);padding:0}
 .mvd-passkeys .ds-card{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--space-3)}
 .mvd-passkey-add{display:grid;gap:var(--space-3);max-width:var(--entry-width);margin-bottom:var(--space-4)}
 .mvd-signin form{display:grid;gap:var(--space-3);margin-top:var(--space-4)}
-.mvd-account[hidden]{display:none}
+.mvd-account[hidden],.mvd-account__menu[hidden]{display:none}
 /* Monitoring: the status tree, phone first. Tokens only. */
 .mvd-state{display:inline-flex;flex:none;color:var(--tone,var(--secondary))}
 .mvd-state .ds-i{width:20px;height:20px}

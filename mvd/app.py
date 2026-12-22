@@ -25,7 +25,18 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.routing import Route
 
-from mvd import __version__, ai, communication, concierge, docs, monitoring, security, system, ui
+from mvd import (
+    __version__,
+    ai,
+    communication,
+    concierge,
+    docs,
+    monitoring,
+    security,
+    system,
+    tasks,
+    ui,
+)
 from mvd.communication import hub_compat as communication_hub_compat
 from mvd.communication import hub_import as communication_hub
 from mvd.core import (
@@ -33,6 +44,7 @@ from mvd.core import (
     credentials,
     heartbeat,
     identity,
+    language,
     mail,
     oauth,
     oidc,
@@ -55,6 +67,7 @@ from mvd.core.domain import Domain, Health, Status
 from mvd.core.events import EventBus
 from mvd.core.identity import Identities
 from mvd.core.last_method import WorkingMethods
+from mvd.core.links import Links
 from mvd.core.mcp import PATH as MCP_PATH
 from mvd.core.mcp import URL_PATH as MCP_URL_PATH
 from mvd.core.mcp import McpServer
@@ -87,6 +100,7 @@ DOMAINS: tuple[Domain, ...] = tuple(
             ui.DOMAIN,
             communication.DOMAIN,
             docs.DOMAIN,
+            tasks.DOMAIN,
             security.DOMAIN,
             monitoring.DOMAIN,
             system.DOMAIN,
@@ -156,6 +170,7 @@ def build_core(
         oidc.SCHEMA,
         wake.SCHEMA,
         push.SCHEMA,
+        language.SCHEMA,
         core_settings.SCHEMA,
         heartbeat.SCHEMA,
     ]
@@ -168,6 +183,7 @@ def build_core(
     perms = Permissions(store, actions)
     for domain in domains:
         perms.add_roles(domain.roles)
+        perms.add_scope_checks(domain.scope_checks)
     server_settings = core_settings.Settings(store, (), environ)
     for domain in domains:
         server_settings.register(domain.settings, domain=domain.name)
@@ -180,7 +196,12 @@ def build_core(
     web_sessions = Sessions(store, identities)
     provider = OIDC(store, identities, web_sessions, perms)
     roles = Roles(store, identities, perms)
-    working = WorkingMethods(allowed.rp_ids(), mail_sender is not None)
+    approvals = Approvals(store, perms)
+    fixed_sender = mail_sender
+    working = WorkingMethods(
+        allowed.rp_ids(),
+        lambda: (mail_source() if mail_source else fixed_sender) is not None,
+    )
     core = Core(
         store=store,
         actions=actions,
@@ -200,7 +221,7 @@ def build_core(
             mail_source=mail_source,
         ),
         roles=roles,
-        approvals=Approvals(store, perms),
+        approvals=approvals,
         proposals=Proposals(store, perms),
         oauth=OAuth(store, identities, oauth_fetch),
         oidc=provider,
@@ -213,6 +234,7 @@ def build_core(
             allowed.consent or next(iter(allowed.all()), None),
         ),
         settings=server_settings,
+        links=Links(approvals),
         domains=tuple(domains),
         origins=allowed,
     )
@@ -220,6 +242,11 @@ def build_core(
         if domain.secret_store is not None:
             # The vault keeps the secrets set on the Settings page (ADR 0011 decision 8).
             server_settings.secrets = domain.secret_store(core)
+        if domain.machine_checks is not None:
+            core.machine_checks = domain.machine_checks(core)
+    for domain in domains:
+        if domain.links is not None:
+            core.links.register(domain.links(core))
     for domain in domains:
         if domain.listen is not None:
             domain.listen(core)

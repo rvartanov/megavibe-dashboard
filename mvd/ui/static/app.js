@@ -2,7 +2,9 @@
 // Plain ES module, no build step, no eval (AGENTS.md).
 import { registerWorker, showPush } from "/static/push.js";
 import { boot, esc, markCurrent, pageFromHash } from "/static/ds/js/nav.js";
-import { createI18n, formatDay } from "/static/ds/js/i18n.js";
+import { menuIcons, menuModel } from "/static/menu.js";
+import { applyStoredTheme, bindAccountMenu, remembered } from "/static/account_menu.js";
+import { createI18n, formatDateTime, formatDay, resolveLocale } from "/static/ds/js/i18n.js";
 import { CASE_ICONS, casesSection, loadCases } from "/static/cases.js";
 import { showMonitoring } from "/static/monitoring.js";
 import { showSystem } from "/static/system.js";
@@ -20,6 +22,7 @@ import { approvalsBlock, showApprovals } from "/static/approvals.js";
 const OLD_TOKEN_KEY = "mvd.token";
 sessionStorage.removeItem(OLD_TOKEN_KEY);
 const icons = new Map();
+applyStoredTheme();
 
 async function json(url, options = {}) {
   const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
@@ -141,18 +144,22 @@ const methods = await fetch("/api/core/session/methods")
   .then((r) => (r.ok ? r.json() : null))
   .catch(() => null) || { passkey: true, password: true, token: true, link: true };
 const t = i18n.t;
+let me = null; // GET /api/core/me of who is signed in
 const main = document.getElementById("main");
-const header = document.querySelector(".ds-top");
 
-function setSignedIn(signedIn) {
-  for (const el of document.querySelectorAll(".mvd-account")) el.hidden = !signedIn;
+// person: GET /api/core/me, or null when nobody is signed in. menu: GET /api/core/nav.
+function setSignedIn(person, menu = []) {
+  const signedIn = Boolean(person);
+  account.show(person);
+  concierge.allow(signedIn && menu.some((d) => d.items.some((i) => i.path === "/concierge")));
+  document.querySelector(".ds-domains").hidden = !signedIn;
   // The service worker only shows push messages (ADR 0014); registering it again is harmless.
   if (signedIn) registerWorker();
 }
 
 // problem: "token", "passkey", "password", "code", "link", "throttled" or "" (nothing failed yet)
 function showSignin(problem = "") {
-  setSignedIn(false);
+  setSignedIn(null);
   const message = {
     token: "signin.failed", passkey: "signin.passkey_failed", password: "signin.password_failed",
     code: "signin.code_failed", link: "signin.link_failed", throttled: "signin.too_many",
@@ -252,10 +259,13 @@ async function showPasskeys() {
     [rows, state] = await Promise.all([json("/api/core/passkeys"), json("/api/core/account/sign-in")]);
   } catch (error) {
     if (error.status !== 403) throw error;
-    // Only a fresh, full browser session manages passkeys: say so and offer a new sign-in.
-    main.innerHTML = `<h1>${esc(t("passkeys.title"))}</h1><p role="alert">${esc(t("passkeys.sign_in_again"))}</p>
-      <button class="ds-btn ds-btn--primary" type="button">${esc(t("passkeys.sign_in_again_button"))}</button>`;
+    // Only a fresh, full browser session manages passkeys, and a token session no longer once
+    // the first method is set: say so and offer a new sign-in.
+    main.innerHTML = `<h1>${esc(t("account.page"))}</h1><p id="passkeys-status" role="status"></p><p role="alert">${esc(t("passkeys.sign_in_again"))}</p>
+      <button class="ds-btn ds-btn--primary" type="button">${esc(t("passkeys.sign_in_again_button"))}</button>
+      <div class="mvd-account-more"></div>`;
     main.querySelector("button").addEventListener("click", signOut);
+    showAccountMore();
     return;
   }
   const last = rows.some((p) => p.last_method);
@@ -265,14 +275,16 @@ async function showPasskeys() {
         <button class="ds-btn" type="button" data-id="${esc(p.id)}" aria-label="${esc(t("passkeys.remove_named", { name: p.name }))}"${p.last_method ? ` disabled aria-describedby="passkeys-last"` : ""}>${esc(t("passkeys.remove"))}</button></li>`).join("")}</ul>
       ${last ? `<p id="passkeys-last" class="ds-hint">${esc(t("passkeys.last_method"))}</p>` : ""}`
     : `<p>${esc(t("passkeys.empty"))}</p>`;
-  main.innerHTML = `<h1>${esc(t("passkeys.title"))}</h1><p>${esc(t("passkeys.intro"))}</p>
+  main.innerHTML = `<h1>${esc(t("account.page"))}</h1><h2>${esc(t("passkeys.title"))}</h2><p>${esc(t("passkeys.intro"))}</p>
     <p class="ds-muted">${esc(t("passkeys.no_platform"))}</p>
     <p id="passkeys-status" role="status"></p>${list}
     <form class="mvd-passkey-add"><label class="ds-field"><span class="ds-label">${esc(t("passkeys.name"))}</span>
     <input class="ds-input" name="name" maxlength="60" autocomplete="off"><span class="ds-hint">${esc(t("passkeys.name_hint"))}</span></label>
     <button class="ds-btn ds-btn--primary" type="submit"${passkeysSupported() ? "" : " disabled"}>${esc(t("passkeys.add"))}</button></form>
     <p class="ds-muted">${esc(t("passkeys.recovery"))}</p>
-    <section class="mvd-password-methods" aria-labelledby="password-methods-title"></section>`;
+    <section class="mvd-password-methods" aria-labelledby="password-methods-title"></section>
+    <div class="mvd-account-more"></div>`;
+  showAccountMore();
   const status = (key) => { document.getElementById("passkeys-status").textContent = t(key); };
   showPasswordMethods(main.querySelector(".mvd-password-methods"), state);
   main.querySelector("form").addEventListener("submit", async (event) => {
@@ -299,6 +311,63 @@ async function showPasskeys() {
       }
     });
   }
+}
+
+// The language of a person (null: follow the browser), used by the shell and every page.
+function useLanguage(code) {
+  i18n.setLocale(code || resolveLocale(null, navigator.languages));
+  if (code) return;
+  // The design system keeps every choice in this browser; following it means keeping none.
+  try {
+    localStorage.removeItem("lang");
+  } catch {
+    /* private mode */
+  }
+}
+
+// Draws the shell and the page in the picked language at once, then keeps it on the account.
+async function chooseLanguage(code) {
+  useLanguage(code);
+  account.draw();
+  concierge.refresh();
+  let said = "account.language.saved";
+  try {
+    await json("/api/core/account/language", { method: "PUT", body: JSON.stringify({ language: code }) });
+    me.language = code;
+  } catch (error) {
+    if (error.signin) return showSignin();
+    said = "account.language.not_saved";
+  }
+  await route();
+  const status = document.getElementById("language-status");
+  if (status) status.textContent = t(said);
+}
+
+// The last part of the account page: the language and how you are signed in now.
+function showAccountMore() {
+  const picks = [["nl", "Nederlands"], ["en", "English"], ["", t("account.language.browser")]];
+  const session = me.session;
+  const box = main.querySelector(".mvd-account-more");
+  box.innerHTML = `<section aria-labelledby="language-title"><h2 id="language-title">${esc(t("account.language"))}</h2>
+      <p>${esc(t("account.language.hint"))}</p>
+      <div class="mvd-choices mvd-choices--page" role="group" aria-labelledby="language-title">${picks.map(([code, label]) => `<button type="button" data-pick="${code}"${code ? ` lang="${code}"` : ""} aria-pressed="${(me.language || "") === code}">${esc(label)}</button>`).join("")}</div>
+      <p id="language-status" role="status"></p></section>
+    ${session ? `<section aria-labelledby="session-title"><h2 id="session-title">${esc(t("account.session"))}</h2>
+      <p>${esc(t("account.session.since", { name: me.name, when: formatDateTime(session.started_at) }))}</p>
+      <p class="ds-muted">${esc(t(session.strong ? "account.session.strong" : "account.session.weak"))}</p></section>` : ""}`;
+  for (const button of box.querySelectorAll("[data-pick]")) {
+    button.addEventListener("click", async () => {
+      const code = button.dataset.pick;
+      await chooseLanguage(code || null);
+      main.querySelector(`[data-pick="${code}"]`)?.focus(); // the page was drawn again
+    });
+  }
+}
+
+// After a change the page was drawn again: with its password section, or asking to sign in.
+function sayMethods(key) {
+  const line = main.querySelector(".mvd-password-methods [role=status]") || document.getElementById("passkeys-status");
+  line.textContent = t(key);
 }
 
 // Mail address, authenticator and password on the account page (ADR 0010). A password
@@ -344,7 +413,7 @@ function showPasswordMethods(box, state) {
       await call();
       // The whole page again: a password change decides whether the last passkey may go.
       await showPasskeys();
-      main.querySelector(".mvd-password-methods [role=status]").textContent = t(key);
+      sayMethods(key);
     } catch (error) {
       if (error.signin) return showSignin();
       say(error.status === 403 ? "passkeys.sign_in_again" : error.status === 409 ? "account.refused" : "error.load");
@@ -393,7 +462,7 @@ function showTotpSetup(box, setup) {
     try {
       await json("/api/core/account/totp/confirm", { method: "POST", body: JSON.stringify({ code }) });
       await showPasskeys();
-      main.querySelector(".mvd-password-methods [role=status]").textContent = t("account.totp.added");
+      sayMethods("account.totp.added");
     } catch (error) {
       if (error.signin) return showSignin();
       box.querySelector("[role=status]").textContent = t(error.status === 403 ? "passkeys.sign_in_again" : "account.totp.wrong_code");
@@ -402,28 +471,29 @@ function showTotpSetup(box, setup) {
 }
 
 async function renderNav(menu) {
-  const names = new Set(["ellipsis", ...menu.flatMap((d) => [d.icon, ...d.items.map((i) => i.icon)])]);
-  await Promise.all([...names].map(loadIcon));
-  const reception = menu.find((d) => d.domain === "ui");
-  const rest = menu.filter((d) => d.domain !== "ui");
-  const asDomain = (d) => ({ id: d.items[0].path.slice(1), label: d.label, icon: d.icon, href: `#${d.items[0].path}` });
-  const model = {
-    reception: reception ? asDomain(reception) : { id: "reception", label: "domain.reception", icon: "house", href: "#/reception" },
-    groups: [{ id: "estate", label: "domain.group.estate", domains: rest.filter((d) => d.domain !== "core").map(asDomain) }],
-    pinned: ["monitoring", "docs", "ai"],
-    // Core's entries (Roles, Settings) each get their own place in the manage group.
-    manage: {
-      id: "manage",
-      label: "domain.group.manage",
-      domains: rest.filter((d) => d.domain === "core").flatMap((d) => d.items.map((i) => ({ id: i.path.slice(1), label: i.label, icon: i.icon, href: `#${i.path}` }))),
-    },
-    more: { label: "shell.more", title: "shell.more.title", icon: "ellipsis" },
-  };
+  await Promise.all(menuIcons(menu).map(loadIcon));
+  const model = menuModel(menu);
   // A fresh, empty nav element: the design system binds each nav element once, so a second
   // start() (sign in again, or a sign-in link in an open tab) needs a new one to bind.
   const old = document.querySelector(".ds-domains");
   old.replaceWith(old.cloneNode(false));
   boot({ domains: model, t, icon: (name) => icons.get(name) || "" });
+}
+
+// How much waits for you, on the Reception entry of the menu: approvals and proposals to
+// decide and open cases. A list you may not read counts as nothing.
+async function countWaiting() {
+  const list = (url, pick) => json(url).then(pick, () => []);
+  const [approvals, proposals, cases] = await Promise.all([
+    list("/api/core/approvals", (a) => a.to_decide),
+    list("/api/core/proposals", (p) => p.to_decide),
+    loadCases(json).then((found) => found || [], () => []),
+  ]);
+  const count = approvals.length + proposals.length + cases.length;
+  for (const link of document.querySelectorAll('.ds-domains a[data-page="reception"]')) {
+    link.querySelector(".mvd-count")?.remove();
+    if (count) link.insertAdjacentHTML("beforeend", `<span class="mvd-count"><span aria-hidden="true">${count > 99 ? "99+" : count}</span><span class="ds-visually-hidden">${esc(t("nav.waiting", { count }))}</span></span>`);
+  }
 }
 
 async function showReception() {
@@ -435,12 +505,11 @@ async function showReception() {
   main.innerHTML = `<h1>${esc(t("reception.title"))}</h1><p>${esc(t("reception.intro"))}</p>${waiting}${open}
     <ul class="mvd-health">${rows.map((r) => `<li class="ds-card">${icons.get(r.icon) || ""}
       <span>${esc(t(r.label))}</span>
-      <span class="ds-status ds-status--${r.moved && Object.hasOwn(state, r.status) ? state[r.status] : "info"}">${esc(t(r.moved ? `status.${r.status}` : "status.not_moved"))}</span></li>`).join("")}</ul>`;
+      <span class="ds-status ds-status--${Object.hasOwn(state, r.status) ? state[r.status] : "info"}">${esc(t(`status.${r.status}`))}</span></li>`).join("")}</ul>`;
 }
 
-function showDomain(name) {
-  main.innerHTML = `<h1>${esc(t(`domain.${name}`))}</h1><p>${esc(t(`domain.${name}.about`))}</p>
-    <p class="ds-callout ds-callout--info">${esc(t("domain.not_moved"))}</p>`;
+function showUnknown() {
+  main.innerHTML = `<h1>${esc(t("page.unknown"))}</h1><p><a href="#/reception">${esc(t("page.unknown.back"))}</a></p>`;
 }
 
 async function route() {
@@ -448,7 +517,7 @@ async function route() {
   markCurrent(document.querySelector(".ds-domains"), page);
   try {
     if (page === "reception") await showReception();
-    else if (page === "passkeys") await showPasskeys();
+    else if (page === "account" || page === "passkeys") await showPasskeys();
     else if (page === "approvals") await showApprovals({ main, t, i18n, json });
     else if (page === "push") await showPush({ main, t, json });
     else if (page === "monitoring") await showMonitoring({ main, t, i18n, json, icons, loadIcon });
@@ -461,12 +530,13 @@ async function route() {
     else if (page === "concierge") await showConcierge({ main, t, i18n, json, icons, loadIcon, signin: () => showSignin() });
     else if (page === "settings") await showSettings({ main, t, json, signin: () => showSignin() });
     else if (page === "security") await showSecurity({ main, t, i18n, json, icons, loadIcon, passkey: passkeysSupported() ? signInWithPasskey : null });
-    else showDomain(page);
+    else showUnknown();
   } catch (error) {
     if (error.signin) return showSignin();
     main.innerHTML = `<p class="ds-callout ds-callout--danger" role="alert">${esc(t("error.load"))}</p>`;
   }
   document.getElementById("route-status").textContent = main.querySelector("h1")?.textContent || "";
+  countWaiting();
 }
 
 // The panel shows your latest open thread with the Concierge (ADR 0004 decision 4). What you
@@ -478,11 +548,11 @@ function bindConcierge() {
   const API = "/api/concierge/threads";
   let current = null;
   let loading = null;
-  loadIcon("concierge-bell").then((svg) => { openButton.innerHTML = svg; });
+  loadIcon("concierge-bell").then((svg) => { openButton.querySelector(".mvd-concierge-open__icon").innerHTML = svg; });
   const line = (m) => `<li class="${m.from_concierge ? "" : "mvd-mine"}">${esc(m.text)}</li>`;
   const footer = () => `<li class="ds-muted"><a href="#/concierge${current ? `?thread=${esc(current)}` : ""}">${esc(t("concierge.panel.all"))}</a></li>`;
-  // Wide screens show the panel without opening it, so it loads after every sign-in too, and
-  // again before every message, so a message goes into the thread that is open now.
+  // Loads when the panel opens and again before every message, so a message goes into the
+  // thread that is open now.
   function load() {
     loading = fill();
     return loading;
@@ -497,23 +567,29 @@ function bindConcierge() {
       log.innerHTML = `<li role="alert">${esc(t(error.signin ? "signin.failed" : "error.load"))}</li>`;
     }
   }
+  // Next to the page on a wide screen, over the page on a narrower one, never on a phone
+  // (there Concierge is a tab). Closed until asked for; a wide screen remembers it.
+  const wide = matchMedia("(min-width:1101px)");
+  const OPEN_KEY = "mvd.concierge.open";
   const setOpen = (open) => {
-    panel.classList.toggle("mvd-open", open);
+    panel.hidden = !open;
+    panel.parentElement.classList.toggle("mvd-with-concierge", open);
     openButton.setAttribute("aria-expanded", String(open));
-    if (open) {
-      load();
-      panel.querySelector("textarea").focus();
-    } else openButton.focus();
+    if (open) load();
   };
-  openButton.addEventListener("click", () => setOpen(true));
-  panel.querySelector(".mvd-concierge-close").addEventListener("click", () => setOpen(false));
-  panel.addEventListener("keydown", (event) => { if (event.key === "Escape" && panel.classList.contains("mvd-open")) setOpen(false); });
-  // On a phone the open panel covers the page, so following its link closes it first.
+  const choose = (open) => {
+    setOpen(open);
+    remembered.set(OPEN_KEY, open ? "1" : "0");
+    (open ? panel.querySelector("textarea") : openButton).focus();
+  };
+  openButton.addEventListener("click", () => choose(panel.hidden));
+  panel.querySelector(".mvd-concierge-close").addEventListener("click", () => choose(false));
+  panel.addEventListener("keydown", (event) => { if (event.key === "Escape") choose(false); });
+  // Over the page the open panel hides it, so following its link closes the panel first.
   log.addEventListener("click", (event) => {
-    if (!event.target.closest("a")) return;
-    panel.classList.remove("mvd-open");
-    openButton.setAttribute("aria-expanded", "false");
+    if (event.target.closest("a") && !wide.matches) setOpen(false);
   });
+  wide.addEventListener("change", () => { if (!wide.matches && !panel.hidden) setOpen(false); });
   panel.querySelector("form").addEventListener("submit", async (event) => {
     event.preventDefault();
     const form = event.target;
@@ -547,15 +623,25 @@ function bindConcierge() {
       if (button) button.disabled = false;
     }
   });
-  return { load };
+  return {
+    /** Whether this person may use the Concierge; false (or signed out) hides button and panel. */
+    allow(may) {
+      openButton.hidden = !may;
+      if (!may) setOpen(false);
+      else if (panel.hidden && wide.matches && remembered.get(OPEN_KEY) === "1") setOpen(true);
+    },
+    /** Draw the open panel again, in the language of now. */
+    refresh() { if (!panel.hidden) load(); },
+  };
 }
 
 async function start() {
-  const menu = await json("/api/core/nav");
-  setSignedIn(true);
+  const [person, menu] = await Promise.all([json("/api/core/me"), json("/api/core/nav")]);
+  me = person;
+  useLanguage(person.language);
   await renderNav(menu);
+  setSignedIn(person, menu);
   i18n.apply(document);
-  concierge.load();
   await route();
 }
 
@@ -567,7 +653,7 @@ async function redeemLink() {
   try {
     await json("/api/core/session/link", { method: "POST", keepOn401: true, body: JSON.stringify({ secret }) });
     // Replace, not assign: no hashchange, so the caller's start() draws the page once.
-    history.replaceState(null, "", `${location.pathname}${location.search}#/passkeys`);
+    history.replaceState(null, "", `${location.pathname}${location.search}#/account`);
     return true;
   } catch (error) {
     showSignin(error.status === 429 ? "throttled" : "link");
@@ -576,7 +662,11 @@ async function redeemLink() {
 }
 
 const concierge = bindConcierge();
-document.getElementById("signout").addEventListener("click", signOut);
+const account = bindAccountMenu({
+  i18n,
+  onLanguage: chooseLanguage,
+  onSignOut: signOut,
+});
 const begin = () => start().catch((error) => (error.signin ? showSignin() : null));
 // A link opened in a tab where MVD is already open changes only the fragment, so the
 // hashchange handler redeems it too before drawing the page.

@@ -38,7 +38,7 @@ import json
 import re
 import secrets
 import sqlite3
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
 from enum import StrEnum
 
@@ -387,6 +387,7 @@ class Permissions:
         self._store = store
         self._actions = actions
         self._roles: dict[str, RoleTemplate] = {}
+        self._scope_checks: dict[str, Callable[[str], bool]] = {}
         self.add_roles(CORE_ROLES)
 
     # -- role templates ---------------------------------------------------
@@ -399,6 +400,22 @@ class Permissions:
 
     def roles(self) -> list[RoleTemplate]:
         return sorted(self._roles.values(), key=lambda r: r.name)
+
+    # -- scopes a domain spells one way -------------------------------------
+
+    def add_scope_checks(self, checks: Mapping[str, Callable[[str], bool]]) -> None:
+        """For a scope type (``github``), whether a scope is in the one form its domain
+        checks. Another form is refused for a grant, an exception and a narrowed token: a
+        grant would never match, and an exception would silently leave nothing out."""
+        for kind, check in checks.items():
+            if kind in self._scope_checks:
+                raise ValueError(f"scope type {kind} is checked twice")
+            self._scope_checks[kind] = check
+
+    def scope_ok(self, scope: str) -> bool:
+        """A valid scope, in the form its domain checks (:meth:`add_scope_checks`)."""
+        check = self._scope_checks.get(scope.split(":", 1)[0])
+        return valid_scope(scope) and (check is None or check(scope))
 
     # -- grants -----------------------------------------------------------
 
@@ -592,12 +609,11 @@ class Permissions:
             raise GrantError(f"unknown role template: {role}")
         if pattern is not None and pattern not in SPECIAL and not self._actions.matching(pattern):
             raise GrantError(f"pattern matches no action: {pattern}")
-        if scope is not None and not valid_scope(scope):
+        if scope is not None and not self.scope_ok(scope):
             raise GrantError("invalid scope")
         return self._roles[role].patterns if role is not None else (pattern or "",)
 
-    @staticmethod
-    def _check_excluded(scope: str | None, excluded: Iterable[str]) -> tuple[str, ...]:
+    def _check_excluded(self, scope: str | None, excluded: Iterable[str]) -> tuple[str, ...]:
         """Exceptions are valid scopes strictly inside the grant's scope, without
         duplicates or one inside another; sorted, so equal sets read the same."""
         if isinstance(excluded, str):
@@ -606,7 +622,7 @@ class Permissions:
         if len(cut) > MAX_EXCLUDED:
             raise GrantError(f"at most {MAX_EXCLUDED} exceptions in one grant")
         for x in cut:
-            if not isinstance(x, str) or not valid_scope(x):
+            if not isinstance(x, str) or not self.scope_ok(x):
                 raise GrantError("invalid scope in the exceptions")
             if x == scope or not _scope_covers(scope, x):
                 raise GrantError("an exception lies inside the grant's scope")

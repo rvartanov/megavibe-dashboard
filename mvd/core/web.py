@@ -60,6 +60,7 @@ from mvd.core.identity import (
     Principal,
     Restriction,
 )
+from mvd.core.language import language_of
 from mvd.core.passkeys import (
     CHALLENGE_MINUTES,
     PasskeyError,
@@ -71,7 +72,7 @@ from mvd.core.passkeys import (
     RelyingParty,
     normalize_origin,
 )
-from mvd.core.permissions import Grant, GrantError, Mode, strictest, valid_scope
+from mvd.core.permissions import Grant, GrantError, Mode, strictest
 from mvd.core.proposals import DECISIONS, ProposalError, ProposalFiled, is_concierge
 from mvd.core.push import SEND as PUSH_SEND
 from mvd.core.push import URGENT as PUSH_URGENT
@@ -94,6 +95,9 @@ BINDING_PATH = "/api/core/session/passkey"
 SIGN_IN_AGAIN = (
     f"managing passkeys needs a full browser session started in the last {FRESH_MINUTES} "
     "minutes: sign in again (not with a restricted token or a bearer header)"
+)
+STRONGER_SIGN_IN = (
+    "sign in with a passkey, your password or a one-time link to manage how you sign in"
 )
 UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
@@ -345,6 +349,27 @@ def browser_session(request: Request) -> Principal:
     return live.principal
 
 
+def method_session(request: Request) -> Principal:
+    """The person of a browser session that may manage their sign-in methods.
+
+    On top of :func:`browser_session`: once the person has a passkey or password,
+    the session was started with one of those or with a one-time link (recovery), not with a
+    token. Without any method a token session may set up the first one.
+    """
+    who = browser_session(request)
+    core = core_of(request)
+    live = core.sessions.lookup(request.cookies.get(COOKIE) or "")
+    if live is not None and (live.by_passkey or live.by_link):
+        return who
+    if core.credentials.has_method(who):
+        if request.method in UNSAFE_METHODS:
+            core.audit.append(
+                who.actor, "core.signin_method.manage", f"principal:{who.id}", "denied"
+            )
+        raise HTTPException(status.HTTP_403_FORBIDDEN, STRONGER_SIGN_IN)
+    return who
+
+
 def relying_party(request: Request) -> RelyingParty:
     """The relying party of the request's ``Origin``; 404 when passkeys are off, 403 when
     the origin is not one of the configured ones."""
@@ -368,6 +393,7 @@ ROTATE_GRACE_MINUTES = 60
 CoreDep = Annotated[Core, Depends(core_of)]
 CallerDep = Annotated[Principal, Depends(caller)]
 BrowserDep = Annotated[Principal, Depends(browser_session)]
+MethodDep = Annotated[Principal, Depends(method_session)]
 RpDep = Annotated[RelyingParty, Depends(relying_party)]
 
 
@@ -447,6 +473,8 @@ TICKET_PATH = "/"
 
 # -- the core domain ----------------------------------------------------------
 
+LANGUAGE_SET = "core.account.language"
+
 ACTIONS = (
     Action("core.principal.read", Risk.READ, "action.core.principal.read"),
     Action("core.principal.manage", Risk.WRITE, "action.core.principal.manage"),
@@ -492,6 +520,8 @@ ACTIONS = (
     Action("core.totp.remove", Risk.WRITE, "action.core.totp.remove"),
     Action("core.email.set", Risk.WRITE, "action.core.email.set"),
     Action("core.email.remove", Risk.WRITE, "action.core.email.remove"),
+    # The language a person reads MVD in: their own preference, so no grant either.
+    Action(LANGUAGE_SET, Risk.WRITE, "action.core.account.language"),
     # A person's decision on an approval request is audited directly: the decider must
     # hold the requested action themselves, which is the check that matters.
     Action("core.approval.decide", Risk.WRITE, "action.core.approval.decide"),
@@ -578,7 +608,7 @@ def send_mail(
     return True
 
 
-METHODS_LINK = "#/passkeys"
+METHODS_LINK = "#/account"
 
 
 def method_notice(
@@ -739,9 +769,19 @@ def router(core: Core) -> APIRouter:
         return {**_principal_json(who), "actions": core.permissions.allowed_actions(who)}
 
     @api.get("/me")
-    def me(who: CallerDep) -> dict[str, Any]:
+    def me(who: CallerDep, request: Request) -> dict[str, Any]:
         # Everyone may see their own account and rights; nothing else is shown.
-        return _me(who)
+        sid = None if "authorization" in request.headers else request.cookies.get(COOKIE)
+        live = core.sessions.lookup(sid) if sid else None
+        return {
+            **_me(who),
+            # None: follow the browser.
+            "language": language_of(core.store, who),
+            # The browser session this came in on; None for a token.
+            "session": {"started_at": live.started_at.isoformat(), "strong": live.by_passkey}
+            if live
+            else None,
+        }
 
     @api.get("/nav")
     def nav(who: CallerDep) -> list[dict[str, Any]]:
@@ -1042,14 +1082,14 @@ def router(core: Core) -> APIRouter:
         return _me(who)
 
     @api.get("/passkeys")
-    def own_passkeys(who: BrowserDep) -> list[dict[str, Any]]:
+    def own_passkeys(who: MethodDep) -> list[dict[str, Any]]:
         try:
             return core.passkeys.list_own(who)
         except PasskeyError as exc:
             raise passkey_http(exc) from None
 
     @api.post("/passkeys/options")
-    def passkey_register_options(who: BrowserDep, rp: RpDep, request: Request) -> Any:
+    def passkey_register_options(who: MethodDep, rp: RpDep, request: Request) -> Any:
         require_same_origin(request)
         try:
             return core.passkeys.register_options(who, rp)
@@ -1059,7 +1099,7 @@ def router(core: Core) -> APIRouter:
     @api.post("/passkeys", status_code=201)
     def passkey_register(
         body: NewPasskey,
-        who: BrowserDep,
+        who: MethodDep,
         rp: RpDep,
         request: Request,
         background: BackgroundTasks,
@@ -1079,7 +1119,7 @@ def router(core: Core) -> APIRouter:
 
     @api.delete("/passkeys/{passkey_id}")
     def passkey_remove(
-        passkey_id: str, who: BrowserDep, background: BackgroundTasks
+        passkey_id: str, who: MethodDep, background: BackgroundTasks
     ) -> dict[str, bool]:
         try:
             core.passkeys.remove(who, passkey_id)
@@ -1170,7 +1210,7 @@ def router(core: Core) -> APIRouter:
                 )
             restriction = None
             if body.patterns is not None:
-                if body.scope is not None and not valid_scope(body.scope):
+                if body.scope is not None and not core.permissions.scope_ok(body.scope):
                     raise HTTPException(status.HTTP_400_BAD_REQUEST, "invalid scope")
                 restriction = Restriction(tuple(body.patterns), body.scope)
             try:
