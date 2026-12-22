@@ -1,6 +1,6 @@
 # ADR 0022: Voice in MVD: what comes over from RelaySynergy
 
-- Status: accepted by the maintainer, 22-12-2026. Design only; nothing is built yet
+- Status: accepted by the maintainer, 22-12-2026. Steps 1 and 2 are built ([ai](../domains/ai.md))
 - Issue: #53
 - Builds on: [ADR 0002](0002-connections.md), [ADR 0004](0004-concierge.md),
   [ADR 0008](0008-focus.md), [ADR 0011](0011-one-product.md)
