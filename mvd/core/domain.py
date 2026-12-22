@@ -9,7 +9,7 @@ domain; it talks to the rest through ``core`` (actions, events, the store).
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -104,5 +104,8 @@ class Domain:
     # The background work this domain runs from a timer (Settings > Background work shows
     # the last run of each and says when one is late).
     jobs: Sequence[Job] = ()
+    # For a scope type of this domain that has one spelling (``github``): whether a scope is
+    # in that form. A grant or an exception in another form is refused.
+    scope_checks: Mapping[str, Callable[[str], bool]] = field(default_factory=dict)
     # Lower numbers come first in the menu.
     order: int = 100
