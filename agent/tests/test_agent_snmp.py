@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import socket
 import sys
 import threading
 import time
@@ -225,10 +226,13 @@ def test_a_wrong_sign_in_is_refused_and_says_nothing_secret(
 
 
 def test_a_silent_device_is_cut_off_at_the_time_limit() -> None:
-    with running(router()) as device:
-        port = device.port
-    with pytest.raises(snmp.SnmpError) as error:
-        snmp.read_device(settings(port, timeout_seconds=0.5), GOOD)
+    # The socket stays bound and never answers. A port that was only just closed can go to
+    # the device of a test that runs in parallel, which does answer.
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as silent:
+        silent.bind(("127.0.0.1", 0))
+        port = silent.getsockname()[1]
+        with pytest.raises(snmp.SnmpError) as error:
+            snmp.read_device(settings(port, timeout_seconds=0.5), GOOD)
     assert error.value.code == "no_answer"
 
 
