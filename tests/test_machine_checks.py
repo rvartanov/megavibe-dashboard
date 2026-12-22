@@ -304,6 +304,8 @@ CHECK = '[[system]]\nid = "s"\nkind = "machine"\n[[check]]\nid = "c"\nsystem = "
         (SNMP.replace("shared/network/router", "synthetic-secret"), "must be a vault item"),
         (SNMP + 'auth_protocol = "md5"', "auth_protocol must be one of"),
         (SNMP + "max_errors_per_minute = 0", "above 0"),
+        (SNMP + "max_errors_per_minute = 1" + 400 * "0", "above 0"),
+        (SNMP + 'max_errors_per_minute = "10"', "above 0"),
         (SNMP + "timeout_seconds = nan", "above 0"),
         (SNMP + "timeout_seconds = 16", "at most 15"),
     ],

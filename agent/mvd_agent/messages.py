@@ -48,6 +48,9 @@ TEXTS: dict[str, dict[str, str]] = {
         "error.redirect": "MVD answered with a redirect; the agent does not follow it",
         "error.unreachable": "cannot reach MVD ({kind})",
         "error.vault_answer": "MVD gave no value for the vault item",
+        "error.vault_token_same": (
+            "the machine's own token never reads the vault; use a second token"
+        ),
     },
     "nl": {
         "cli.enrol.help": "ruil een eenmalige code (op standaardinvoer) voor een token",
@@ -90,6 +93,9 @@ TEXTS: dict[str, dict[str, str]] = {
         "error.http": "MVD antwoordde {status} {code}",
         "error.redirect": "MVD antwoordde met een doorverwijzing; de agent volgt die niet",
         "error.unreachable": "kan MVD niet bereiken ({kind})",
+        "error.vault_token_same": (
+            "het token van de machine zelf leest nooit de kluis; gebruik een tweede token"
+        ),
         "error.vault_answer": "MVD gaf geen waarde voor het kluisitem",
     },
 }

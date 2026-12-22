@@ -151,14 +151,13 @@ def _is_reference(value: Any) -> bool:
 
 def _above_zero(check: Check, name: str, default: float) -> float:
     value: Any = check.settings.get(name, default)
-    if (
-        isinstance(value, bool)
-        or not isinstance(value, int | float)
-        or not math.isfinite(value)
-        or value <= 0
-    ):
+    try:
+        number = 0.0 if isinstance(value, bool | str) else float(value)
+    except (OverflowError, TypeError, ValueError):  # a whole number can be too large
+        number = 0.0
+    if not math.isfinite(number) or number <= 0:
         raise ValueError(f"check {check.id}: {name} must be a number above 0")
-    return float(value)
+    return number
 
 
 AGENT: dict[str, Callable[[Check], None]] = {

@@ -34,6 +34,7 @@ from mvd_agent.messages import text
 from mvd_agent.vault import VaultReader
 
 DEFAULT_ADMIN = "http://127.0.0.1:2019"
+_sleep = time.sleep
 
 
 def build_report(
@@ -117,6 +118,8 @@ def rounds_for(args: argparse.Namespace) -> Rounds:
     if args.vault_token_file is None:
         snmp = SnmpCheck(None)
     else:
+        if args.vault_token_file.resolve() == args.token_file.resolve():
+            raise AgentError("error.vault_token_same")
         vault = VaultReader(args.url, args.vault_token_file)
         snmp = SnmpCheck(vault.read, vault.forget)
     return Rounds({**TYPES, "snmp": snmp.measure})
@@ -161,7 +164,7 @@ def report(args: argparse.Namespace) -> int:
             if args.once:
                 raise
             print(f"mvd-agent: {exc}", file=sys.stderr, flush=True)
-        time.sleep(args.interval)
+        _sleep(args.interval)
 
 
 def main(argv: Sequence[str] | None = None) -> int:

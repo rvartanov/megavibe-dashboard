@@ -504,3 +504,12 @@ def test_the_vault_token_is_an_option_of_report(
     assert cli.main(["report", "--url", url, "--token-file", str(token), "--once", *more]) == 0
     (body,) = sent
     assert body["results"][0]["facts"] == {"error": error}
+
+
+def test_the_machines_own_token_is_refused_for_the_vault(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    token = str(tmp_path / "token")
+    report = ["report", "--url", "https://mvd.example.test", "--token-file", token, "--once"]
+    assert cli.main([*report, "--vault-token-file", token]) == 1
+    assert "token" in capsys.readouterr().err

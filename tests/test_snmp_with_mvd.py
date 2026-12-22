@@ -48,14 +48,24 @@ interval_seconds = 60
 
 
 def test_connection_down_and_errors_give_a_notice(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
+    caplog.set_level("DEBUG")
     monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
     with running(router()) as device:
-        _follow(device, tmp_path, monkeypatch)
+        kept = _follow(device, tmp_path, monkeypatch)
+    printed = capsys.readouterr()
+    everything = kept + printed.out + printed.err + caplog.text
+    vault_token = (tmp_path / "vault-token").read_text()
+    for secret in (AUTH, PRIV, vault_token):
+        assert secret not in everything
 
 
-def _follow(device: Device, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def _follow(device: Device, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
+    """Runs the whole story; returns all that was mailed and stored."""
     now = [datetime(2026, 12, 11, 12, 0, tzinfo=UTC)]
     file = tmp_path / "monitoring.toml"
     file.write_text(registry(device.port))
@@ -161,7 +171,7 @@ def _follow(device: Device, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
         return rounds
 
     monkeypatch.setattr(cli, "rounds_for", timed)
-    monkeypatch.setattr("mvd_agent.cli.time.sleep", minute)
+    monkeypatch.setattr(cli, "_sleep", minute)
     report = ["report", "--url", URL, "--token-file", token_file]
     assert cli.main([*report, "--vault-token-file", str(vault_token)]) == 130
 
@@ -179,13 +189,12 @@ def _follow(device: Device, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
     assert "wan" in mails[0]
     assert "write" not in device.kinds
     everything = "".join(mails) + file.read_text() + _stored(core)
-    for secret in (AUTH, PRIV):
-        assert secret not in everything
     core.store.close()
+    return everything
 
 
 def _stored(core: Any) -> str:
     with core.store.reading() as conn:
         rows = conn.execute("SELECT body FROM monitoring_observation").fetchall()
-    audit = " ".join(f"{e.action} {e.target}" for e in core.audit.entries())
+    audit = " ".join(f"{e.actor} {e.action} {e.target} {e.outcome}" for e in core.audit.entries())
     return " ".join(str(r[0]) for r in rows) + audit
