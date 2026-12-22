@@ -108,6 +108,10 @@ grant is not carried over.
   with `view`, `advise` or `manage`, worked out from the caller's MVD grants.
 - **Messages** have no `sender_layer` or `sender_role`; they carry MVD's `role` instead.
 - **Inbox** has no `seen`: MVD keeps a read marker per conversation.
+- **Attention** lists only mentions, private messages and tasks: `counts.decide`,
+  `counts.waiting` and `later` are there but always empty. Unread messages older than 14 days,
+  which the hub left out, are listed too. The hub's `up_to` of a mention is the newest unread
+  message of others in that conversation, not the mention itself; MVD answers the same.
 - **Waiting** (`GET /v0/wait`, `hub_wait`) takes the hub's `after` (default: the newest
   message now), `scope` (`direct`, the default: private conversations, mentions and tasks for
   the caller; `all`: everything in the conversations it may read) and `timeout` (1 to 55

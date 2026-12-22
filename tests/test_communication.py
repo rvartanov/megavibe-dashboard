@@ -264,7 +264,7 @@ def test_attention_lists_mentions_private_conversations_and_open_tasks(
     assert task_item["detail"] == "Circle"
     assert ("mention", circle["id"]) in kinds
     assert ("mention", private["id"]) in kinds
-    assert seen["counts"] == {"mention": 2, "task": 1}
+    assert seen["counts"] == {"decide": 0, "mention": 2, "task": 1, "waiting": 0}
     assert [i["kind"] for i in seen["items"]][:2] == ["mention", "mention"]
     done = client.post(
         f"{API}/messages/{task['id']}/status", json={"status": "done"}, headers=_auth(b_token)
@@ -476,7 +476,7 @@ def test_the_hub_tools_keep_their_names_and_shapes(core: Core, admin: Principal)
     inbox = run(b, "hub_inbox", {})
     assert inbox["direct"] == 2
     attention = run(b, "hub_attention", {})
-    assert attention["counts"] == {"mention": 1, "task": 1}
+    assert attention["counts"] == {"decide": 0, "mention": 1, "task": 1, "waiting": 0}
     read = run(b, "hub_read", {"conversation": cid, "after": 0, "limit": 1})
     assert [m["text"] for m in read["messages"]] == ["hello @agent-b"]
     run(b, "hub_read", {"conversation": cid, "mark_read": True})
