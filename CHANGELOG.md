@@ -1,6 +1,8 @@
 # Changelog / Wijzigingen
 
 ## Unreleased / Niet uitgebracht
+- Visitors: programs that borrow the name of a recent Safari or Firefox, and one that always poses as the same old iPhone, now count as bots. Titles with a date or short numbers in them, as blogs and podcasts have, show in full; codes and telephone numbers still do not.
+- Bezoekers: programma's die zich voordoen als een recente Safari of Firefox, en een die altijd dezelfde oude iPhone nadoet, tellen nu als bot. Titels met een datum of korte getallen erin, zoals bij blogs en podcasts, staan er voluit; codes en telefoonnummers nog steeds niet.
 - New page Visitors: how many people come to every public site, which pages they open and where they came from, counted on the machine that serves the sites from Caddy's access logs (`mvd-agent-visits`). MVD gets totals per day; no address of a visitor is kept and nobody can be followed to the next day. Own right `monitoring.visitors.view`. Monitoring migration 6; ADR 0008 changed (#63).
 - Nieuwe pagina Bezoekers: hoeveel mensen op elke publieke site komen, welke pagina's ze openen en waar ze vandaan kwamen, geteld uit de toegangslogs van Caddy op de machine waar de sites op draaien (`mvd-agent-visits`). MVD krijgt totalen per dag; er wordt geen adres van een bezoeker bewaard en niemand is naar de volgende dag te volgen. Eigen recht `monitoring.visitors.view`. Monitoring-migratie 6; ADR 0008 aangepast (#63).
 
