@@ -96,8 +96,8 @@ def _open_key(path: Path, credentials_directory: str | None) -> tuple[int, bool]
         os.close(dir_fd)
 
 
-def read_key(path: Path, credentials_directory: str | None = None) -> bytes:
-    """The master key from a private file: exactly 32 bytes.
+def read_private(path: Path, credentials_directory: str | None, limit: int) -> bytes:
+    """A secret from a private file, at most ``limit`` bytes, or :class:`VaultError`.
 
     ``credentials_directory`` is ``$CREDENTIALS_DIRECTORY``; only a file directly inside it
     may be the root-owned 0400 or 0440 credential file systemd makes.
@@ -105,13 +105,21 @@ def read_key(path: Path, credentials_directory: str | None = None) -> bytes:
     try:
         fd, credential = _open_key(path, credentials_directory)
     except OSError as exc:
-        raise VaultError(f"the vault key file cannot be opened: {exc.strerror}") from None
+        raise VaultError(f"the key file cannot be opened: {exc.strerror}") from None
     with os.fdopen(fd, "rb") as handle:
         if not _key_file_ok(os.fstat(handle.fileno()), credential):
             raise VaultError(
-                "the vault key file must be a private 0400 or 0600 file, or a systemd credential"
+                "the key file must be a private 0400 or 0600 file, or a systemd credential"
             )
-        data = handle.read(33)
+        data = handle.read(limit + 1)
+    if len(data) > limit:
+        raise VaultError("the key file is too large")
+    return data
+
+
+def read_key(path: Path, credentials_directory: str | None = None) -> bytes:
+    """The master key from a private file: exactly 32 bytes."""
+    data = read_private(path, credentials_directory, 32)
     if len(data) != 32:
         raise VaultError("the vault key must be exactly 32 bytes")
     return data
