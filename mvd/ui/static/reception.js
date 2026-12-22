@@ -8,6 +8,7 @@ import { actorName } from "/static/actor.js";
 import { formatDateTime, formatDay } from "/static/ds/js/i18n.js";
 import { headline, thingsOf } from "/static/monitoring.js";
 import { MONITORING_ICONS, stateIcon, stateWord } from "/static/monitoring_parts.js";
+import { wakeErrorText } from "/static/access.js";
 import { remembered } from "/static/account_menu.js";
 import { machineState } from "/static/machines.js";
 import { agentsOf, conciergeMissing, expiries, machineTrouble, recentChanges, setupShown, setupSteps } from "/static/reception_model.js";
@@ -84,7 +85,7 @@ function healthRows(ctx, rows) {
 
 function wakeText(ctx, wake) {
   if (!wake) return "";
-  if (wake.failures) return ctx.t("agents.wake.failing", { error: wake.last_error || "" });
+  if (wake.failures) return ctx.t("agents.wake.failing", { error: wakeErrorText(ctx, wake) });
   return ctx.t(`agents.wake.state.${wake.kind}`, { minutes: wake.every_minutes });
 }
 

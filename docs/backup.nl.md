@@ -16,6 +16,9 @@ sqlite3 KLUIS/store.sqlite3 ".backup 'KOPIE/store.sqlite3'"
 Draai dit als de gebruiker waaronder MVD draait, naar een privémap, elke keer met een nieuwe
 bestandsnaam.
 
+**Zet ze samen terug.** Rechten en oude adressen in de database horen bij plekken in de kluis. Gebruik dus
+kopieën van dezelfde keer, en verplaats geen geheimen in de kluis terwijl een back-up loopt.
+
 **Bewaar de kluissleutel apart.** Het kluisbestand is versleuteld, de sleutel staat er niet
 in. Bewaar de sleutel ergens anders dan de back-up: wie allebei heeft, heeft elk geheim, en
 zonder de sleutel is de kopie niets waard.

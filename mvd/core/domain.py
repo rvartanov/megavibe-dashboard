@@ -128,5 +128,8 @@ class Domain:
     # The kinds of thing of this domain that files can go with (ADR 0020), each with the right
     # that reading, writing and managing one takes; core keeps and serves the files.
     file_hosts: Callable[[Core], Sequence[FileHost]] | None = None
+    # Whether the portal may ask the browser for the microphone now (only the ai domain says
+    # so, ADR 0022 decision 10); without a yes the page's policy keeps it off.
+    microphone: Callable[[Core], bool] | None = None
     # Lower numbers come first in the menu.
     order: int = 100

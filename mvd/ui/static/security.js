@@ -6,18 +6,23 @@
 // minute. Plain ES module, no build step; every text goes through ctx.t and esc().
 import { esc } from "/static/ds/js/nav.js";
 import { figurePage } from "/static/brand.js";
+import { rights } from "/static/access.js";
+import { aliasPart, bindMove, loadReach, moveForm, reachPart } from "/static/vault_reach.js";
 
 const API = "/api/security";
 const HIDE_AFTER_MS = 60_000;
 // Only icons the vendored design system ships; a new one goes into the design system first.
-const ICONS = ["layout-grid", "key-round", "search", "shield"];
+const ICONS = ["bot", "layout-grid", "key-round", "search", "shield", "user-round"];
 // The server's reason when the passkey sign-in is too old (mvd/security/web.py CONFIRM_AGAIN).
 const CONFIRM_PREFIX = "seeing or changing a value needs a passkey sign-in";
 
 const needsPasskey = (error) =>
   error?.status === 403 && typeof error.detail === "string" && error.detail.startsWith(CONFIRM_PREFIX);
 
+const MOVE_ERRORS = ["same_place", "no_such_folder", "old_address", "moved_meanwhile", "too_many_exceptions", "move_widens", "a_person_accepts", "not_yours_to_give", "still_moving"];
+
 function errorText(ctx, error) {
+  if (MOVE_ERRORS.includes(error?.detail?.code)) return ctx.t(`vault.move.error.${error.detail.code}`);
   if (error?.detail?.code === "reserved_folder") return ctx.t("vault.reserved.explain");
   if (error?.detail?.code === "approval_required") return ctx.t("vault.error.approval_required");
   if (needsPasskey(error)) return ctx.t("vault.confirm.needed");
@@ -38,7 +43,7 @@ const quietIcon = (ctx, name, label) =>
 
 const encodePath = (folder) => folder.split("/").map(encodeURIComponent).join("/");
 
-function itemRow(ctx, folder, name, { withFolder = false } = {}) {
+function itemRow(ctx, folder, name, { withFolder = false, more = false } = {}) {
   return `<li class="mvd-route mvd-item" data-folder="${esc(folder)}" data-name="${esc(name)}">
     <span class="mvd-route__body"><span class="mvd-item__name">${quietIcon(ctx, "key-round", ctx.t("vault.item"))} ${withFolder ? `<span class="ds-muted">${esc(folder)} /</span> ` : ""}<strong>${esc(name)}</strong></span>
       <span class="mvd-item__status" role="status"></span>
@@ -49,7 +54,8 @@ function itemRow(ctx, folder, name, { withFolder = false } = {}) {
         <label class="ds-field"><span class="ds-label">${esc(ctx.t("vault.new_value"))}</span>
         <textarea class="ds-input mvd-secret-input" name="secret" required maxlength="65536" rows="3" autocomplete="off" autocapitalize="none" spellcheck="false"></textarea></label>
         <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(ctx.t("vault.save"))}</button>
-        <button class="ds-btn" type="button" data-cancel>${esc(ctx.t("vault.cancel"))}</button></div></form></span>
+        <button class="ds-btn" type="button" data-cancel>${esc(ctx.t("vault.cancel"))}</button></div></form>
+      ${more ? `<details class="mvd-mon-more" data-more><summary aria-label="${esc(ctx.t("vault.more_named", { name }))}">${esc(ctx.t("vault.more"))}</summary><div aria-live="polite"></div></details>` : ""}</span>
     <span class="mvd-route__actions">
       <button class="ds-btn" type="button" data-show aria-label="${esc(ctx.t("vault.show_named", { name }))}">${esc(ctx.t("vault.show"))}</button>
       <button class="ds-btn" type="button" data-edit aria-label="${esc(ctx.t("vault.change_named", { name }))}">${esc(ctx.t("vault.change"))}</button>
@@ -70,11 +76,12 @@ function reservedBody(ctx, items) {
     ${items.length ? `<ul class="mvd-routes">${rows}</ul>` : `<p class="ds-muted">${esc(ctx.t("vault.folder.empty"))}</p>`}`;
 }
 
-function folderBody(ctx, folder, items) {
+function folderBody(ctx, folder, items, { more, reach }) {
   const list = items.length
-    ? `<ul class="mvd-routes">${items.map((n) => itemRow(ctx, folder, n)).join("")}</ul>`
+    ? `<ul class="mvd-routes">${items.map((n) => itemRow(ctx, folder, n, { more })).join("")}</ul>`
     : `<p class="ds-muted">${esc(ctx.t("vault.folder.empty"))}</p>`;
-  return `${list}<details><summary>${esc(ctx.t("vault.add.title"))}</summary>
+  const who = reach ? `<details class="mvd-mon-more" data-reach><summary>${esc(ctx.t("vault.reach.folder"))}</summary><div aria-live="polite"></div></details>` : "";
+  return `${list}${who}<details><summary>${esc(ctx.t("vault.add.title"))}</summary>
     <form class="mvd-route-form" data-add="${esc(folder)}">
     <label class="ds-field"><span class="ds-label">${esc(ctx.t("vault.add.name"))}</span>
     <input class="ds-input" name="name" required maxlength="128" autocomplete="off" spellcheck="false"></label>
@@ -104,6 +111,9 @@ export async function showSecurity(ctx) {
       <a href="#/settings?card=vault">${esc(ctx.t("vault.to_settings"))}</a></span></p>`)}`;
     return;
   }
+  const { may } = await rights(ctx);
+  const extra = { reach: may("core.role.read"), more: may("core.role.read") || may("security.secret.move") };
+  const old = await aliasPart(ctx, may);
   // Everything lives in one page-local root: a new render or another page replaces it, and its
   // listeners go with it, so no old handler ever sends a second request.
   ctx.main.innerHTML = `<div class="mvd-vault"><h1>${esc(ctx.t("vault.title"))}</h1><p>${esc(ctx.t("vault.intro"))}</p>
@@ -120,7 +130,7 @@ export async function showSecurity(ctx) {
       <form class="mvd-route-form" data-new-folder>
       <label class="ds-field"><span class="ds-label">${esc(ctx.t("vault.folder.name"))}</span>
       <input class="ds-input" name="name" required maxlength="128" autocomplete="off" spellcheck="false"><span class="ds-hint">${esc(ctx.t("vault.folder.name_hint"))}</span></label>
-      <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(ctx.t("vault.folder.create"))}</button></div></form></details></div>`;
+      <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(ctx.t("vault.folder.create"))}</button></div></form></details>${old}</div>`;
   const root = ctx.main.querySelector(".mvd-vault");
 
   const status = (text) => { document.getElementById("vault-status").textContent = text; };
@@ -200,7 +210,7 @@ export async function showSecurity(ctx) {
     };
     try {
       const answer = await ctx.json(`${API}/folders/${encodePath(details.dataset.folder)}/items`);
-      replace(answer.reserved ? reservedBody(ctx, answer.items) : folderBody(ctx, details.dataset.folder, answer.items));
+      replace(answer.reserved ? reservedBody(ctx, answer.items) : folderBody(ctx, details.dataset.folder, answer.items, extra));
     } catch (error) {
       if (error.signin) return location.reload();  // in a handler: the sign-in page
       replace(`<p class="ds-callout ds-callout--danger" role="alert">${esc(errorText(ctx, error))}</p>`);
@@ -210,6 +220,35 @@ export async function showSecurity(ctx) {
   for (const details of root.querySelectorAll(".mvd-folder")) {
     details.addEventListener("toggle", () => { if (details.open) loadFolder(details); });
   }
+
+  // Who reaches a place, and moving an item, load when they are opened.
+  async function openPart(details) {
+    const box = details.querySelector("div");
+    const row = details.closest(".mvd-item");
+    const folder = row ? row.dataset.folder : details.closest(".mvd-folder").dataset.folder;
+    const place = row ? { folder, name: row.dataset.name } : { folder };
+    let html = "";
+    if (extra.reach) {
+      try {
+        html = `${row ? `<h3>${esc(ctx.t("vault.reach.item"))}</h3>` : ""}${reachPart(ctx, await loadReach(ctx, place))}`;
+      } catch (error) {
+        if (error.signin) return location.reload();  // in a handler: the sign-in page
+        html = `<p role="alert">${esc(errorText(ctx, error))}</p>`;
+      }
+    }
+    if (row && may("security.secret.move")) html += moveForm(ctx, folder, place.name, folders.filter((f) => !reserved.includes(f)));
+    box.innerHTML = html;
+    if (row) {
+      bindMove(ctx, box, place, (step, form) => guarded(step, form, row), async (to) => {
+        await showSecurity(ctx);
+        document.getElementById("vault-status").textContent = ctx.t("vault.move.done", { name: place.name, place: `${to.to_folder} / ${to.to_name}` });
+      });
+    }
+  }
+  // A toggle does not bubble, so it is caught on the way down.
+  root.addEventListener("toggle", (event) => {
+    if (event.target.open && event.target.matches("[data-more], [data-reach]")) openPart(event.target);
+  }, true);
 
   const timers = new WeakMap();
   // The exact value as stored (a field may normalise line breaks), only while it is shown.
@@ -234,6 +273,14 @@ export async function showSecurity(ctx) {
       return;
     }
     const button = event.target.closest("button");
+    if (button?.dataset.alias) {
+      await guarded(async () => {
+        await ctx.json(`${API}/aliases/${encodeURIComponent(button.dataset.alias)}`, { method: "DELETE" });
+        await showSecurity(ctx);
+        status(ctx.t("vault.alias.removed"));
+      });
+      return;
+    }
     const row = button?.closest(".mvd-item");
     if (!row) return;
     const ref = { folder: row.dataset.folder, name: row.dataset.name };
@@ -319,7 +366,7 @@ export async function showSecurity(ctx) {
         const folderRows = result.folders.map((f) => `<li class="mvd-route">${quietIcon(ctx, "layout-grid", ctx.t("vault.folder"))}
           <button class="ds-btn" type="button" data-open-folder="${esc(f)}">${esc(ctx.t("vault.search.open_folder", { name: f }))}</button></li>`);
         const itemRows = result.items.map((i) =>
-          (reserved.some((r) => i.folder === r || i.folder.startsWith(`${r}/`)) ? reservedRow : itemRow)(ctx, i.folder, i.name, { withFolder: true }));
+          (reserved.some((r) => i.folder === r || i.folder.startsWith(`${r}/`)) ? reservedRow : itemRow)(ctx, i.folder, i.name, { withFolder: true, more: extra.more }));
         replace(folderRows.length || itemRows.length
           ? `<ul class="mvd-routes" aria-label="${esc(ctx.t("vault.search.results"))}">${folderRows.join("")}${itemRows.join("")}</ul>${result.truncated ? `<p class="ds-muted">${esc(ctx.t("vault.search.more"))}</p>` : ""}`
           : `<p class="ds-muted">${esc(ctx.t("vault.search.none"))}</p>`);

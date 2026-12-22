@@ -92,7 +92,7 @@ from mvd.core.storage import utc_now
 from mvd.core.tools import Tool, ToolError
 from mvd.core.wake import MANAGE as WAKE_MANAGE
 from mvd.core.wake import READ as WAKE_READ
-from mvd.core.wake import WakeError, WakeTooSoon
+from mvd.core.wake import WakeError, WakeNoVault, WakeTooSoon
 
 log = logging.getLogger(__name__)
 
@@ -406,6 +406,13 @@ def require_strong(request: Request, who: Principal, action: str, target: str) -
             status.HTTP_403_FORBIDDEN,
             {"code": "strong_sign_in", "message": "sign in with a passkey first"},
         )
+
+
+def wake_needs_vault() -> HTTPException:
+    return HTTPException(
+        status.HTTP_409_CONFLICT,
+        {"code": "vault_needed", "message": "the key is kept in the vault, which is not available"},
+    )
 
 
 def person_strong(request: Request, who: Principal, action: str, target: str) -> None:
@@ -822,8 +829,11 @@ class GrantMode(BaseModel):
 
 
 class WakeChoice(BaseModel):
-    kind: str = Field(pattern="^(webhook|schedule)$")
+    kind: str = Field(pattern="^(webhook|claude|schedule)$")
     url: str | None = Field(default=None, max_length=500)
+    # The key of a Claude Code scheduled task; write only. Checked in core.wake, whose refusal
+    # does not repeat it.
+    key: Any = Field(default=None, repr=False)
     every_minutes: int | None = None
 
 
@@ -1540,6 +1550,9 @@ def router(core: Core) -> APIRouter:
             target_of(principal_id)
             if body.kind == "webhook":
                 return core.wakes.set_webhook(principal_id, body.url or "", who)
+            if body.kind == "claude":
+                core.wakes.set_claude(principal_id, body.url, body.key, who)
+                return None
             core.wakes.set_schedule(principal_id, body.every_minutes, who)
             return None
 
@@ -1552,6 +1565,8 @@ def router(core: Core) -> APIRouter:
                 scope=f"principal:{principal_id}",
                 detail=f"kind={body.kind} every={body.every_minutes}",
             )
+        except WakeNoVault:
+            raise wake_needs_vault() from None
         except WakeError as exc:
             raise bad_request(exc) from None
         option = core.wakes.get(principal_id)
@@ -1562,14 +1577,17 @@ def router(core: Core) -> APIRouter:
 
     @api.delete("/wake/{principal_id}")
     def wake_clear(principal_id: str, who: CallerDep) -> dict[str, bool]:
-        cleared = perform(
-            core,
-            who,
-            WAKE_MANAGE,
-            lambda: core.wakes.clear(principal_id),
-            scope=f"principal:{principal_id}",
-            detail="clear",
-        )
+        try:
+            cleared = perform(
+                core,
+                who,
+                WAKE_MANAGE,
+                lambda: core.wakes.clear(principal_id),
+                scope=f"principal:{principal_id}",
+                detail="clear",
+            )
+        except WakeNoVault:
+            raise wake_needs_vault() from None
         return {"cleared": cleared}
 
     @api.post("/wake/{principal_id}/test")

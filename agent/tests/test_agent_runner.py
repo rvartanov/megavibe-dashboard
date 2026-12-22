@@ -535,3 +535,25 @@ def test_a_key_that_is_no_key(machine: Machine) -> None:
 def test_an_action_with_a_name_that_is_a_folder(machine: Machine) -> None:
     (machine.actions / "odd.toml").mkdir()
     assert code(lambda: actions.load(machine.actions, "odd", machine.owner)) == "action_unknown"
+
+
+def test_the_example_for_log_errors_only_shows_filtered_lines(machine: Machine) -> None:
+    example = Path(__file__).parents[2] / "examples" / "actions.d" / "log-errors.toml"
+    text = example.read_text().replace("/opt/mvd-agent/bin/python", str(machine.program))
+    machine.write("actions.d/log-errors.toml", text)
+
+    def ask(fingerprint: str) -> Command:
+        action = {
+            "name": "log-errors",
+            "digest": machine.digest("actions.d/log-errors.toml"),
+            "parameters": {"fingerprint": fingerprint},
+        }
+        return machine.ask(action=action)
+
+    command = ask("0123456789ab")
+    assert command.account == "mvd-agent-logs"
+    _, *arguments = command.argv
+    assert arguments == ["-I", "-m", "mvd_agent.logs", "--filtered", "--show", "0123456789ab"]
+    for wrong in ("0123456789abc", "--config", "xyz", ""):
+        with pytest.raises(Refused, match="parameters_invalid"):
+            ask(wrong)

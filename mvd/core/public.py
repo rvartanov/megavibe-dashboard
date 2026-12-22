@@ -11,7 +11,8 @@ other way in is closed here, whatever the proxy in front passes on:
 - MCP with the secret in the URL,
 - a bearer token on ``/api/*`` and its description ``/openapi.json`` (a leaked agent token
   reaches MCP only),
-- adding and fetching files.
+- adding and fetching files,
+- voice: sound to text and text to sound (ADR 0022 decision 10).
 
 Private entrances are not limited by this. What makes a request public is the listener
 it came in on (``mvd serve --public-listen``): a public listener applies these rules to every
@@ -46,6 +47,8 @@ CLOSED: frozenset[tuple[str, str]] = frozenset(
 )
 # Files stay on the private entrances; what MCP gives an agent is all there is (ADR 0020 G).
 FILES = ("/api/core/files", "/api/files")
+# Voice too, until its use on a public entrance is decided (ADR 0022 decision 10).
+VOICE = ("/api/ai/voice",)
 MCP_BY_URL = "/mcp/u/"  # the secret-in-the-URL MCP address
 API_DESCRIPTION = "/openapi.json"  # what the API offers; follows the rules of ``/api/*``
 
@@ -56,7 +59,7 @@ def refused(method: str, path: str, headers: Mapping[str, str]) -> bool:
         return True
     if path.startswith(MCP_BY_URL) or path.rstrip("/") == MCP_BY_URL.rstrip("/"):
         return True
-    if any(path == p or path.startswith(p + "/") for p in FILES):
+    if any(path == p or path.startswith(p + "/") for p in (*FILES, *VOICE)):
         return True
     api = path in ("/api", API_DESCRIPTION) or path.startswith("/api/")
     return api and "authorization" in {key.lower() for key in headers}

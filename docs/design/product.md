@@ -380,6 +380,7 @@ After PR 13 the product is one whole for daily use; 14–21 bring every setting 
   actions in the role detail's grant picker; needs its own design and Codex review.
 - **GitHub as a connection (#103):** no longer parked: a "GitHub" card in Settings and tokens
   per role (ADR 0002, first connection). A link column on Services stays parked.
-- **Also parked:** visitor statistics (#63, ADR 0008), voice (RelaySynergy),
+- **Also parked:** visitor statistics (#63, ADR 0008), voice (RelaySynergy, designed in
+  [ADR 0022](../adr/0022-voice.md): a microphone button at the Concierge, no page of its own),
   groups and delegation rules in the UI (ADR 0003 d.1/16/17; Roles detail gets tabs later),
   several estates.

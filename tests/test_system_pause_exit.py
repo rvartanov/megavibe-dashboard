@@ -552,6 +552,32 @@ def test_the_commands_status_abandon_and_recheck(
     assert ("operator:cli", "system.intent.abandon", "ok") in rows
 
 
+@pytest.mark.parametrize("lang", ["en", "nl"])
+@pytest.mark.parametrize("paused", [None, "edge_mismatch"])
+def test_recheck_and_abandon_say_how_it_ended(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    paused: str | None,
+    lang: str,
+) -> None:
+    # Found with a real Tailscale (#14): the good outcome ended in a traceback after the work.
+    monkeypatch.setattr(Service, "recheck_as_operator", lambda self: {"paused": paused})
+    monkeypatch.setattr(
+        Service, "abandon_as_operator", lambda self, intent: {"id": intent, "paused": paused}
+    )
+    env, data = {"MVD_LANG": lang}, str(tmp_path / "d")
+
+    assert cli.main(["system", "recheck", "--data", data], env) == cli.EXIT_OK
+    rechecked = capsys.readouterr().out
+    assert cli.main(["system", "abandon", "7", "--confirm", "--data", data], env) == cli.EXIT_OK
+    abandoned = capsys.readouterr().out
+
+    assert "7" in abandoned
+    for said in (rechecked, abandoned):
+        assert ("edge_mismatch" in said) == (paused is not None)
+
+
 def unfinished_in(ledger: Ledger, mapping: dict[str, Any]) -> int:
     intent = ledger.begin_intent("operator:cli", 2, "revision=1>2")
     ledger.save_journal(intent, [mapping], [])

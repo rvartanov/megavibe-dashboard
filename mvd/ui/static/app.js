@@ -19,6 +19,7 @@ import { showOidc } from "/static/oidc.js";
 import { showSecurity } from "/static/security.js";
 import { showSettings } from "/static/settings.js";
 import { showConcierge } from "/static/concierge.js";
+import { bindReading, bindVoice, stopReading, unbindVoice } from "/static/voice.js";
 import { showWiki } from "/static/wiki.js";
 import { showConversations } from "/static/conversations.js";
 import { showDropboxes } from "/static/dropboxes.js";
@@ -579,7 +580,7 @@ function bindConcierge() {
   let current = null;
   let loading = null;
   loadIcon("concierge-bell").then((svg) => { openButton.querySelector(".mvd-concierge-open__icon").innerHTML = svg; });
-  const line = (m) => `<li class="${m.from_concierge ? "" : "mvd-mine"}">${esc(m.text)}</li>`;
+  const line = (m) => `<li class="${m.from_concierge ? "" : "mvd-mine"}"><span${m.from_concierge ? " data-aloud" : ""}>${esc(m.text)}</span></li>`;
   const footer = () => `<li class="ds-muted"><a href="#/concierge${current ? `?thread=${esc(current)}` : ""}">${esc(t("concierge.panel.all"))}</a></li>`;
   // Loads when the panel opens and again before every message, so a message goes into the
   // thread that is open now.
@@ -592,7 +593,9 @@ function bindConcierge() {
       const open = (await json(API)).threads.find((th) => !th.closed);
       current = open ? open.id : null;
       const messages = open ? (await json(`${API}/${encodeURIComponent(open.id)}`)).messages : [];
+      stopReading();
       log.innerHTML = messages.map(line).join("") + footer();
+      bindReading({ t }, log);
     } catch (error) {
       log.innerHTML = `<li role="alert">${esc(t(error.signin ? "signin.failed" : "error.load"))}</li>`;
     }
@@ -605,7 +608,12 @@ function bindConcierge() {
     panel.hidden = !open;
     panel.parentElement.classList.toggle("mvd-with-concierge", open);
     openButton.setAttribute("aria-expanded", String(open));
-    if (open) load();
+    if (!open) {
+      stopReading();
+      return unbindVoice(panel.querySelector("form"));
+    }
+    load();
+    bindVoice({ t, json }, panel.querySelector("form"));
   };
   const choose = (open) => {
     setOpen(open);

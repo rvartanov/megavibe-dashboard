@@ -37,7 +37,10 @@ exposed. It replaces the Secrets Service; the move follows
 ## Who may do what
 
 Every route goes through core permissions with the scope `vault:<folder>`. Each part of the
-folder path is percent-encoded (`My keys` is `vault:My%20keys`).
+folder path is percent-encoded (`My keys` is `vault:My%20keys`). One item has a scope of its own
+inside its folder: `vault:<folder>/%2F<mark>`, with the item's mark (below) instead of its name, so
+a grant never shows a name and an item is never mistaken for a subfolder. A grant on the folder
+covers its items; a grant or an exception can also be for one item. `GET /places` gives the scopes.
 
 | Action | Risk | What |
 | --- | --- | --- |
@@ -46,6 +49,8 @@ folder path is percent-encoded (`My keys` is `vault:My%20keys`).
 | `security.folder.create` | write | create a folder inside the scope (checked on the parent folder; a top-level folder needs it on every folder) |
 | `security.secret.read` | risky | read a value |
 | `security.secret.write` | risky | store or change a value |
+| `security.secret.move` | risky | move an item to another place; needed at the old and the new one ([below](#moving-an-item)) |
+| `security.alias.remove` | risky | let the old address of a moved item go; only a person decides |
 | `security.token.manage` | risky | issue and revoke vault tokens (compatibility API, later) |
 | `security.github.read`, `.write`, `.workflows` | risky | get a GitHub token for one repository, on the scope `github:<owner>/<repository>` ([below](#github-tokens-per-role)) |
 
@@ -66,6 +71,12 @@ Under `/api/security`, JSON:
 - `PUT /secrets` `{"folder","name","secret","create_only"?}` (named `secret` so an approval
   or proposal for a write never shows the value): `{"saved":true}`; 409 when
   `create_only` and the item exists.
+- `POST /secrets/move/plan` `{"folder","name","to_folder","to_name"?,"keep_out"?}`: what a move
+  would change; `POST /secrets/move` (the same, and `accept`) moves ([below](#moving-an-item)).
+- `GET /reach?folder=&name=`: which roles, groups, people and agents reach a folder or an item, and
+  how. It needs `core.role.read`; without `core.principal.read` it only counts those that are not a role.
+- `GET /roles/<id>`: what one role reaches. `GET /places?folder=`: the scopes of a folder and its items.
+- `GET /aliases`, `DELETE /aliases/<id>`: the old addresses of moved items.
 - `GET /search?q=`: folder and item names that hold `q`, case-insensitive, in folders the
   caller may list. Values are never searched.
 
@@ -103,7 +114,8 @@ the same on `/api/security`, MCP and the compatibility API:
   told again after 24 hours; the other two only when the number has grown by half, or after 30
   days, so a caller that steadily reads a lot is told once and not every day. The case closes by hand: someone has to
   say whether it was right.
-- **Which item.** The audit log names an item by its mark (`item=3f2a…`): a hash with a key
+- **Which item.** The audit log names an item by its mark, at the end of the scope
+  (`vault:demo/%2F3f2a…`; before the vault had item scopes: `item=3f2a…`): a hash with a key
   made from the vault key. The same item always has the same mark, and without the vault key
   nobody can find the name by trying. After a leak, `mvd security reads --data DIR --name AGENT`
   on the server shows by name what that agent read in the last 30 days: those are the secrets
@@ -130,11 +142,56 @@ write an item in it or make a folder in it (409 `reserved_folder`; a tool error;
 compatibility API denies), whoever asks and whatever their grants. Each refusal is audited
 with the folder only.
 
+## Moving an item
+
+The vault can be arranged by role ([ADR 0012](../adr/0012-vault-by-role.md)): `roles/<role>/`,
+`shared/<topic>/`, `people/<name>/`. A move changes where an item is and nothing about who reaches it:
+
+- **Whoever reaches it keeps it.** A role, group, person or agent that reached the item through its
+  old folder gets the same right, in the same mode, on this one item at the new place; a token that
+  was limited to the old folder gets the item added to its limit. Never the whole new folder.
+- **Whoever would get it is shown first.** Somebody with a right on the new folder would reach the
+  item too. The plan lists them, and the move stops (409 `move_widens`) until `keep_out` gives them an
+  exception for this item or `accept` names them by the plan's `id`. Accepting is giving a right, so the
+  rules of a grant hold (`may_accept` in the plan says whether they do): a person in their own name, in a fresh
+  browser session, with `core.grant.manage` and with what the others would get (otherwise 409
+  `not_yours_to_give`). An agent can move with `keep_out` only. A holder the caller may not see comes without
+  name and `id`.
+- **The old address keeps working**, on the API, over MCP and on the old Secrets Service API. It means the
+  item at its new place, with the rights there. An answer to an old address says `moved_to` when the
+  caller may see the name there (not on the old API, whose answers stay as they were). `GET /aliases` and the Vault page show who still used an old
+  address, how often and when last. It goes only when a person removes it: a program that reads once a
+  month looks idle. Exceptions and limits that named it go too, so
+  something new at that address falls under the rights of its folder.
+- **The right to move does not go along.** `security.secret.move` counts at the place where the item is.
+- Reads count on for the [limit and alert](#limit-and-alert-on-reading-values): a moved item is not a new item.
+
+The `id` says what a holder would get, so when that changed since the plan the move stops
+again. Other refusals: 403 `a_person_accepts`; 409 `moved_meanwhile`, `still_moving` (an earlier move there
+is not done yet), `same_place`, `no_such_folder` (make the folder first), `old_address` (in use as the old
+address of another item), `reserved_folder`, `too_many_exceptions`, and 409 when another item is there, also when it holds the same value.
+
+The vault and MVD's database are two files. A move first commits the rights, the old address and the
+audit entry, and then moves the item in one transaction of the vault. When it is cut off in between, the
+item is still in one place only and shut at both addresses (503) until the next request for it finishes
+the move, which happens by itself; the answer to a move says `done` false then. A request that was
+checked before a move was decided is checked again after it. The audit entry has the ids of who was accepted (`accepted=`) and of the
+grants that got an exception (`kept_out=`).
+
+**Before moving:** make a [backup](../backup.md) of the vault and of MVD's database in the same go, and
+restore them together: the rights and old addresses in one belong to the places in the other. The
+Secrets Service does not know old addresses, so the first move ends the way back to it; move after its
+[rollback window](../migration/secrets-service.md). Security migration 3 and identity migration 6 came with
+this: an older MVD refuses the database, so going back means restoring the copy from before the upgrade.
+An existing install gives its first administrator the two new risky actions with `mvd init --top-up`.
+
 ## MCP tools
 
 An agent reaches the vault over the MCP server (`/mcp`) with the same actions, scopes, modes
 and audit as the API: `vault_folders`, `vault_items {folder}`, `vault_search {query}`,
-`vault_read {folder,name}` and `vault_write {folder,name,secret,create_only?}`. A tool is listed
+`vault_read {folder,name}`, `vault_write {folder,name,secret,create_only?}` and
+`vault_move {folder,name,to_folder,to_name?,keep_out?,plan_only?}`, which only shows the plan unless
+`plan_only` is false. A tool is listed
 only when the caller may do its action somewhere; reading or writing a value needs a grant
 that names the action exactly and covers the folder, so a role gets values per folder only.
 A grant in mode `approve` returns `approval_required`; the agent sends the same call again with
@@ -211,7 +268,10 @@ and hides itself after a minute; it is never kept when the page changes. Change 
 item use an explicit Save; values keep their line breaks (a key file, for example). When the passkey sign-in is older than five minutes, the page asks
 for a passkey confirmation in place and then repeats the step. Search looks in names only.
 The folder `mvd/` shows a shield and "Used by MVD itself": its item names without Show,
-Change or Add, and a link to Settings. The page uses the API above and holds no rights of its
+Change or Add, and a link to Settings. Under each item stands who can reach it, with a form to
+move it; under a folder who can reach the folder; at the bottom the old addresses. The page of a role
+has a card Vault: which folders and items the role reaches, reading only or also changing, and whether
+it is free, reports or asks first. The page uses the API above and holds no rights of its
 own.
 
 ## Importing Secrets Service tokens

@@ -7,6 +7,7 @@ that agent (ADR 0004 decision 7, ADR 0009 decision 5).
 | Option | What MVD does |
 |---|---|
 | Webhook | Posts a small signed JSON body to an HTTPS address: only that something waits, never what. |
+| Claude: a scheduled task | Calls the address of a Claude Code scheduled task with the task's own key; no content goes along. |
 | Scheduled round | Nothing; the agent looks by itself every 5 to 1440 minutes. MVD shows the round. |
 | None | Nothing; the agent looks when it is opened. |
 
@@ -48,6 +49,50 @@ timestamp, then call MVD (MCP or API) to see what waits.
 
 The server sends due wakes every 20 seconds. `mvd wake send --data DIR` does the same once,
 for a timer when the server does not run.
+
+## A Claude Code session
+
+A cloud session of Claude Code cannot take a webhook, but a
+[scheduled task](https://code.claude.com/docs/en/routines) with an API trigger can be called. Such
+a call always starts a **new** session that knows only the text of the task, also when the task is
+tied to an existing session (tried 22-12-2026). So let the task say everything, in one of two ways:
+
+- **The new session does the work**: say where MVD is, how it signs in, what to look at, and to
+  end quietly when nothing waits.
+- **It passes the wake on**: the task of a Claude project can post one fixed line in that project
+  ("something waits in MVD") and stop. That wakes the project's coordinator, the conversation that
+  knows everything, within seconds. The line is visible to whoever reads the project. Such a
+  session has fewer tools than a thread of the project: say exactly which one to use, and that it
+  does nothing else. Starting a second task that is tied to the conversation is not reliable:
+  the safety check of an unattended session can refuse it.
+
+Give every agent (every project) a task and a key of its own.
+
+1. At Claude, make a scheduled task without a schedule. For a project, ask Claude in that
+   project to make it.
+2. Open the task on the web, add the trigger **API** and make a token. It is shown once.
+3. In MVD: Agents › the agent › Change waking › "Claude: a scheduled task", with the address
+   (`https://api.anthropic.com/v1/claude_code/routines/<task>/fire`) and the token as key. Then
+   "Send a test".
+
+Over the API: `PUT /api/core/wake/<principal>` with `{"kind": "claude", "url": "...", "key":
+"sk-ant-..."}`. On the server: `mvd operator wake --data DIR --admin NAME --agent NAME --url URL
+--key-file PATH`, run with the vault's settings; delete the file afterwards.
+
+- The key is kept in the vault folder `mvd/` (item `wake-<principal id>`). It is never shown
+  again and is in no log. It leaves the vault when the option is changed or removed. Without a
+  vault the option cannot be set, changed or removed.
+- MVD accepts only Anthropic's address, so the key goes nowhere else. With the key one can only
+  start that one task.
+- At most one call per five minutes per agent, retries, reminders and tests included; what
+  comes in meanwhile is in the next one. A task takes 30 calls an hour, an account 100. A test
+  really starts the task.
+- The reminder after an hour, the retries and the shown failures are as for a webhook (15
+  seconds instead of 5). A call that timed out may have arrived and is tried again, so the task
+  must not mind being woken twice.
+- Going back to a release without this option: set waking to "None" first. An older release
+  takes the task for a plain webhook, which Claude refuses, and leaves the key in the vault.
+- A wake uses the plan of the Claude account. Keep a slow round as a safety net.
 
 ## What wakes whom
 

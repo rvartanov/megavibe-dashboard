@@ -133,6 +133,11 @@ een agent per minuut mag lezen) en `security.vault.items_per_day` (standaard 40:
 verschillende geheimen per dag je een waarschuwing kunt krijgen). Zie
 [security](domains/security.md).
 
+Op de kaart Spraak kies je waar een gesproken beurt tekst wordt (`ai.voice.listen`, standaard uit)
+en hoe vaak dat mag (`ai.voice.turns_per_hour` 60 per persoon, `ai.voice.turns_per_day` 300 voor
+iedereen samen). De sleutel is `ai.voice.openai_key` (`MVD_AI_VOICE_OPENAI_KEY_FILE`). Zie
+[ai](domains/ai.md).
+
 ## Achtergrondwerk
 
 Elke taak schrijft een hartslag (taak, wanneer) als hij klaar is; een domein declareert zijn

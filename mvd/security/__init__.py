@@ -17,7 +17,7 @@ from mvd.core.domain import Domain, Health, NavItem, Status
 from mvd.core.settings import Kind, SecretStore, Setting, TopicStatus
 from mvd.core.tools import Tool
 from mvd.security import github, web
-from mvd.security.actions import ACTIONS, OVERVIEW_READ, ROLES
+from mvd.security.actions import ACTIONS, OVERVIEW_READ, ROLES, SCOPE_TYPE, scope_ok
 from mvd.security.importer import SCHEMA
 from mvd.security.reads import (
     DEFAULT_ITEMS_PER_DAY,
@@ -95,16 +95,19 @@ def domain(settings: Settings | None = None) -> Domain:
             return Health(Status.WARNING, f"vault unavailable: {exc}")
         return Health(Status.OK)
 
+    def own_items(core: Core) -> set[str]:
+        return secret_names(core.settings.declared()) | core.wakes.key_names()
+
     def setup(core: Core) -> list[TopicStatus]:
         return [
-            vault_status(settings, secret_names(core.settings.declared())),
+            vault_status(settings, own_items(core)),
             github.status(core.settings),
         ]
 
     def secret_store(core: Core) -> SecretStore:
         # Wired once at start-up: say so in the log when the reserved folder ``mvd/``
         # already holds items from before (an upgrade), instead of hiding them silently.
-        warn_foreign_items(settings, secret_names(core.settings.declared()))
+        warn_foreign_items(settings, own_items(core))
         return VaultSecrets(settings)
 
     return Domain(
@@ -121,7 +124,7 @@ def domain(settings: Settings | None = None) -> Domain:
         settings=SETTINGS,
         setup=setup,
         secret_store=secret_store,
-        scope_checks={github.SCOPE_TYPE: github.scope_ok},
+        scope_checks={github.SCOPE_TYPE: github.scope_ok, SCOPE_TYPE: scope_ok},
         order=40,
     )
 

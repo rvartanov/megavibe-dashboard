@@ -45,6 +45,7 @@ TOPICS = (
     "dns",
     "github",
     "ai",
+    "voice",
     "vault",
     "files",
     "server",

@@ -13,13 +13,13 @@ from __future__ import annotations
 import sqlite3
 import threading
 import time
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from mvd.core.context import Core
 from mvd.core.identity import Principal
@@ -30,8 +30,9 @@ from mvd.core.settings import READ as SETTINGS_READ
 from mvd.core.settings import SECRET_FOLDER
 from mvd.core.tools import Tool, ToolError
 from mvd.core.web import CallerDep, bad_request, perform
-from mvd.security import actions, github
+from mvd.security import actions, github, moving
 from mvd.security.actions import folder_scope
+from mvd.security.places import Place, Places
 from mvd.security.reads import Reads, TooManyReads
 from mvd.security.secrets import RESERVED_MESSAGE, reserved
 from mvd.security.service import NotConfigured, Service, Settings
@@ -206,39 +207,103 @@ def _person_check(core: Core, request: Request, who: Principal, reveals: _Reveal
         )
 
 
-def read_with_credential(
-    core: Core, who: Principal, service: Service, folder: str, name: str, scope: str
-) -> str:
-    """One value for a caller with its own credential (a bearer token or MCP): through
-    ``perform``, counted and limited (:mod:`mvd.security.reads`)."""
-    reads, vault = Reads(core), service.vault()
-    with reads.watched(who):
-        return perform(
+def _detail(place: Place, what: str) -> str:
+    return what if place.alias is None else f"{what} old address={place.alias}"
+
+
+def _moved_to(who: Principal, places: Places, place: Place) -> dict[str, Any]:
+    """For whoever asked for an old address, and may see the item's name at its new one."""
+    if place.alias is None or not places.sees(who, *place.address):
+        return {}
+    return {"moved_to": {"folder": place.folder, "name": place.name}}
+
+
+def _read(
+    core: Core, who: Principal, places: Places, ref: tuple[str, str], get: Callable[..., str]
+) -> dict[str, Any]:
+    """One value through ``perform``, wherever the item is now."""
+
+    def step(place: Place) -> dict[str, Any]:
+        def run() -> str:
+            places.arrive(who, place)
+            return get(*place.address)
+
+        value = perform(
             core,
             who,
             actions.SECRET_READ,
-            lambda: reads.get(who, vault, folder, name),
-            scope,
-            detail="read",
-            outcome_detail=lambda _: f"item={vault.item_mark(folder, name)}",
+            run,
+            place.scope,
+            detail=_detail(place, "read"),
+        )
+        return {"value": value, **_moved_to(who, places, place)}
+
+    return places.at(*ref, step, HTTPException)
+
+
+def read_with_credential(
+    core: Core, who: Principal, service: Service, folder: str, name: str
+) -> dict[str, Any]:
+    """One value for a caller with its own credential (a bearer token or MCP), counted and
+    limited (:mod:`mvd.security.reads`)."""
+    reads, vault = Reads(core), service.vault()
+    with reads.watched(who):
+        return _read(
+            core,
+            who,
+            Places(core, vault),
+            (folder, name),
+            lambda f, n: reads.get(who, vault, f, n),
         )
 
 
 def _write(
     core: Core, who: Principal, service: Service, ref: tuple[str, str], value: str, create: bool
 ) -> None:
-    """Store one value through ``perform``."""
+    """Store one value through ``perform``, wherever the item is now."""
     vault = service.vault()
-    folder, name = ref
-    perform(
-        core,
-        who,
-        actions.SECRET_WRITE,
-        lambda: vault.put(folder, name, value, create_only=create),
-        folder_scope(folder),
-        detail="create" if create else "write",
-        outcome_detail=lambda _: f"item={vault.item_mark(folder, name)}",
+    places = Places(core, vault)
+
+    def step(place: Place) -> None:
+        def run() -> None:
+            places.arrive(who, place)
+            vault.put(place.folder, place.name, value, create_only=create)
+
+        perform(
+            core,
+            who,
+            actions.SECRET_WRITE,
+            run,
+            place.scope,
+            detail=_detail(place, "create" if create else "write"),
+        )
+
+    places.at(*ref, step, HTTPException)
+
+
+def list_items(core: Core, who: Principal, places: Places, folder: str) -> list[str]:
+    """The item names the caller may see. Without the folder itself and without any item in
+    it the answer is a refusal, also for a folder that does not exist."""
+    scope = folder_scope(folder)
+    if not core.permissions.allowed(who, actions.FOLDER_READ, scope):
+        names = places.items(who, folder)
+        if names:
+            return names
+    perform(core, who, actions.FOLDER_READ, lambda: places.vault.names(folder), scope)
+    return places.items(who, folder)
+
+
+def search_names(who: Principal, places: Places, query: str) -> dict[str, Any]:
+    found, items, more = places.vault.search(
+        query,
+        readable=lambda f: places.sees_folder(who, f),
+        item_readable=lambda f, n: places.sees(who, f, n),
     )
+    return {
+        "folders": found,
+        "items": [{"folder": f, "name": n} for f, n in items],
+        "truncated": more,
+    }
 
 
 def router(core: Core, settings: Settings | None = None) -> APIRouter:
@@ -249,23 +314,22 @@ def router(core: Core, settings: Settings | None = None) -> APIRouter:
     def service() -> Service:
         return Service(settings)
 
-    def may_list(who: Principal, folder: str) -> bool:
-        return core.permissions.allowed(who, actions.FOLDER_READ, folder_scope(folder))
+    def places() -> Places:
+        return Places(core, service().vault())
 
     @api.get("/folders")
     def list_folders(who: CallerDep) -> dict[str, Any]:
         """The folders the caller may see the names of; others stay invisible."""
         with _errors():
-            found = service().visible_folders(lambda f: may_list(who, f))
+            at = places()
+            found = [f for f in at.vault.folders() if at.sees_folder(who, f)]
             return {"folders": found, "reserved": [f for f in found if reserved(f)]}
 
     @api.get("/folders/{folder:path}/items")
-    def list_items(folder: str, who: CallerDep) -> dict[str, Any]:
-        scope = _scope(folder)
+    def items_in(folder: str, who: CallerDep) -> dict[str, Any]:
+        _scope(folder)
         with _errors():
-            names = perform(
-                core, who, actions.FOLDER_READ, lambda: service().vault().names(folder), scope
-            )
+            names = list_items(core, who, places(), folder)
             return {"folder": folder, "items": names, "reserved": reserved(folder)}
 
     @api.post("/folders", status_code=201)
@@ -287,28 +351,16 @@ def router(core: Core, settings: Settings | None = None) -> APIRouter:
             return {"created": True}
 
     @api.post("/secrets/read")
-    def read_value(body: ItemRef, who: CallerDep, request: Request) -> dict[str, str]:
-        scope = _scope(body.folder)
+    def read_value(body: ItemRef, who: CallerDep, request: Request) -> dict[str, Any]:
+        """``moved_to`` is there when the item was asked for at its old address."""
+        _scope(body.folder)
         _refuse_reserved(core, who, actions.SECRET_READ, body.folder)
         _person_check(core, request, who, reveals)
         with _errors():
             if request.headers.get("authorization") is not None:
-                return {
-                    "value": read_with_credential(
-                        core, who, service(), body.folder, body.name, scope
-                    )
-                }
-            vault = service().vault()
-            value = perform(
-                core,
-                who,
-                actions.SECRET_READ,
-                lambda: vault.get(body.folder, body.name),
-                scope,
-                detail="read",
-                outcome_detail=lambda _: f"item={vault.item_mark(body.folder, body.name)}",
-            )
-            return {"value": value}
+                return read_with_credential(core, who, service(), body.folder, body.name)
+            at = places()
+            return _read(core, who, at, (body.folder, body.name), at.vault.get)
 
     @api.put("/secrets")
     def write_value(body: NewValue, who: CallerDep, request: Request) -> dict[str, bool]:
@@ -342,12 +394,12 @@ def router(core: Core, settings: Settings | None = None) -> APIRouter:
         """Folder and item names that hold ``q``, in folders the caller may list. Values
         are never searched."""
         with _errors():
-            folders, items, more = service().vault().search(q, readable=lambda f: may_list(who, f))
-            return {
-                "folders": folders,
-                "items": [{"folder": f, "name": n} for f, n in items],
-                "truncated": more,
-            }
+            return search_names(who, places(), q)
+
+    def confirm(request: Request, who: Principal) -> None:
+        _person_check(core, request, who, None)
+
+    moving.routes(api, core, places, confirm, _errors)
 
     return api
 
@@ -392,29 +444,28 @@ def tools(core: Core, settings: Settings | None = None) -> list[Tool]:
     def service() -> Service:
         return Service(settings)
 
-    def may_list(who: Principal, folder: str) -> bool:
-        return core.permissions.allowed(who, actions.FOLDER_READ, folder_scope(folder))
+    def places() -> Places:
+        return Places(core, service().vault())
 
     def folders(who: Principal, args: Mapping[str, Any]) -> dict[str, Any]:
         with _errors():
-            return {"folders": service().visible_folders(lambda f: may_list(who, f))}
+            at = places()
+            return {"folders": [f for f in at.vault.folders() if at.sees_folder(who, f)]}
 
     def items(who: Principal, args: Mapping[str, Any]) -> dict[str, Any]:
         folder = _text(args, "folder")
-        scope = _tool_scope(folder)
+        _tool_scope(folder)
         with _errors():
-            names = perform(
-                core, who, actions.FOLDER_READ, lambda: service().vault().names(folder), scope
-            )
+            names = list_items(core, who, places(), folder)
         return {"folder": folder, "items": names}
 
-    def read(who: Principal, args: Mapping[str, Any]) -> dict[str, str]:
+    def read(who: Principal, args: Mapping[str, Any]) -> dict[str, Any]:
         folder, name = _text(args, "folder"), _text(args, "name")
-        scope = _tool_scope(folder)
+        _tool_scope(folder)
         _tool_refuse_reserved(core, who, actions.SECRET_READ, folder)
         with _errors():
-            value = read_with_credential(core, who, service(), folder, name, scope)
-        return {"folder": folder, "name": name, "value": value}
+            answer = read_with_credential(core, who, service(), folder, name)
+        return {"folder": folder, "name": name, **answer}
 
     def write(who: Principal, args: Mapping[str, Any]) -> dict[str, bool]:
         folder, name = _text(args, "folder"), _text(args, "name")
@@ -433,14 +484,20 @@ def tools(core: Core, settings: Settings | None = None) -> list[Tool]:
     def search(who: Principal, args: Mapping[str, Any]) -> dict[str, Any]:
         query = _text(args, "query", 200)
         with _errors():
-            found, names, more = (
-                service().vault().search(query, readable=lambda f: may_list(who, f))
+            return search_names(who, places(), query)
+
+    def move(who: Principal, args: Mapping[str, Any]) -> dict[str, Any]:
+        given = {k: v for k, v in args.items() if k in moving.MovePlan.model_fields}
+        try:
+            wanted = (
+                moving.MovePlan.model_validate(given)
+                if args.get("plan_only", True) is not False
+                else moving.Move.model_validate(given)
             )
-        return {
-            "folders": found,
-            "items": [{"folder": f, "name": n} for f, n in names],
-            "truncated": more,
-        }
+        except ValidationError:
+            raise ToolError("folder, name, to_folder and to_name are texts") from None
+        with _errors():
+            return moving.move_item(core, who, places(), wanted)
 
     def token_tool(access: str, action: str, what: str) -> Tool:
         return Tool(
@@ -529,6 +586,31 @@ def tools(core: Core, settings: Settings | None = None) -> list[Tool]:
                     "create_only": {"type": "boolean"},
                 },
                 "required": ["folder", "name", "secret"],
+                "additionalProperties": False,
+            },
+        ),
+        Tool(
+            "vault_move",
+            "Move one vault item to another folder or name. Who reaches it stays the same and the"
+            " old address keeps working. First without plan_only=false: the answer lists who"
+            " would get more at the new place. Then with keep_out=true they stay out; only a"
+            " person can accept them, on the Vault page.",
+            move,
+            action=actions.SECRET_MOVE,
+            read_only=False,
+            schema={
+                "type": "object",
+                "properties": {
+                    **ref,
+                    "to_folder": ref["folder"],
+                    "to_name": ref["name"],
+                    "keep_out": {"type": "boolean"},
+                    "plan_only": {
+                        "type": "boolean",
+                        "description": "true unless you say false: only show what would change",
+                    },
+                },
+                "required": ["folder", "name", "to_folder"],
                 "additionalProperties": False,
             },
         ),

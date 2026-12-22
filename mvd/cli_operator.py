@@ -15,6 +15,8 @@ screen: it is written once to a new file that only the operator can read (``0600
 - ``renew``: a new token for an agent that fills the role (``core.role.manage``): its
   current token is renewed with the same reach and ends after a grace period; with no valid
   token left, a fresh one on the same assignment (issue #101).
+- ``wake``: wake an agent through a Claude Code scheduled task (``core.wake.manage``); the
+  task's key is read from a private file and kept in the vault.
 """
 
 from __future__ import annotations
@@ -106,6 +108,15 @@ def add_parsers(commands: Any, t: Callable[[str], str]) -> None:
         "--grace-hours", type=int, default=24, help=t("cli.help.operator_grace_hours")
     )
     renew.set_defaults(func=_renew)
+
+    wake = sub.add_parser("wake", help=t("cli.help.operator_wake"))
+    common(wake)
+    wake.add_argument("--agent", required=True, help=t("cli.help.operator_agent"))
+    wake.add_argument("--url", required=True, help=t("cli.help.operator_wake_url"))
+    wake.add_argument(
+        "--key-file", type=Path, required=True, metavar="PATH", help=t("cli.help.operator_wake_key")
+    )
+    wake.set_defaults(func=_wake)
 
 
 # -- the steps ------------------------------------------------------------
@@ -327,6 +338,42 @@ def _renew(args: argparse.Namespace, lang: str) -> int:
             path=str(args.token_file),
             hours=args.grace_hours if current is not None else 0,
         )
+
+    return _run(args, lang, step)
+
+
+def _wake(args: argparse.Namespace, lang: str) -> int:
+    def step(core: Any, admin: Any) -> str:
+        from mvd.core.identity import Kind
+        from mvd.core.paths import InsecurePathError
+        from mvd.core.secret_file import read_secret_file
+        from mvd.core.wake import MANAGE
+
+        agent = core.identities.by_name(args.agent)
+        if agent is None or agent.kind is not Kind.AGENT:
+            raise Refused(i18n.translate("cli.operator.no_agent", lang, name=args.agent))
+        try:
+            raw = read_secret_file(
+                args.key_file, os.environ.get("CREDENTIALS_DIRECTORY"), limit=4096
+            )
+        except (OSError, InsecurePathError) as exc:
+            reason = getattr(exc, "strerror", None) or str(exc)
+            raise Refused(
+                i18n.translate(
+                    "cli.operator.key_unreadable", lang, path=str(args.key_file), reason=reason
+                )
+            ) from None
+        key = raw.decode("ascii", "replace").strip()
+        _perform(
+            core,
+            admin,
+            lang,
+            MANAGE,
+            lambda: core.wakes.set_claude(agent.id, args.url, key, admin),
+            scope=f"principal:{agent.id}",
+            detail=f"kind=claude {VIA}",
+        )
+        return i18n.translate("cli.operator.wake_set", lang, agent=agent.name)
 
     return _run(args, lang, step)
 

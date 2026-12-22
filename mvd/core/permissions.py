@@ -43,7 +43,14 @@ from dataclasses import dataclass, replace
 from enum import StrEnum
 
 from mvd.core.actions import ActionRegistry, Risk, UnknownActionError, pattern_matches
-from mvd.core.identity import Kind, Principal, direct_roles, live_assignment, principal_groups
+from mvd.core.identity import (
+    Kind,
+    Principal,
+    Restriction,
+    direct_roles,
+    live_assignment,
+    principal_groups,
+)
 from mvd.core.storage import Migration, Schema, Store, utc_now
 
 # Patterns beyond exact names and "prefix.*": every action, and every read action.
@@ -239,6 +246,11 @@ def strictest(modes: Iterable[Mode]) -> Mode:
     return max(modes, key=_STRICTNESS.__getitem__, default=Mode.FREE)
 
 
+def stricter(one: Mode, other: Mode) -> bool:
+    """Whether ``one`` asks more of whoever acts than ``other``."""
+    return _STRICTNESS[one] > _STRICTNESS[other]
+
+
 @dataclass(frozen=True)
 class RoleTemplate:
     """A named bundle of action patterns. ``label`` is an i18n key."""
@@ -389,6 +401,10 @@ class Permissions:
         self._roles: dict[str, RoleTemplate] = {}
         self._scope_checks: dict[str, Callable[[str], bool]] = {}
         self.add_roles(CORE_ROLES)
+
+    @property
+    def store(self) -> Store:
+        return self._store
 
     # -- role templates ---------------------------------------------------
 
@@ -877,16 +893,43 @@ class Permissions:
         return str(row[0]) if row else None
 
     def grants(self, principal: Principal) -> list[Grant]:
+        return self.grants_of(principal.id)
+
+    def grants_of(self, principal_id: str) -> list[Grant]:
         with self._store.reading() as conn:
             rows = conn.execute(
                 "SELECT id, principal, role, pattern, scope, mode, excluded FROM grant_entry"
                 " WHERE principal = ? ORDER BY granted_at, id",
-                (principal.id,),
+                (principal_id,),
             ).fetchall()
         return [
             Grant(str(r[0]), str(r[1]), r[2], r[3], r[4], Mode(str(r[5])), _decode_excluded(r[6]))
             for r in rows
         ]
+
+    def grants_mode(
+        self, grants: Iterable[Grant | HolderGrant], action: str, scope: str | None
+    ) -> Mode | None:
+        """What these grants together give for ``action`` on ``scope``: the strictest mode of
+        those that cover it (a read is always ``free``), or None. The grants only; the limit
+        of a token, a standing order or an instruction comes on top (:meth:`mode`)."""
+        registered = self._actions.get(action)
+        modes = [
+            g.mode
+            for g in grants
+            if _grant_covers(g, scope)
+            and any(_covers(p, registered.name, registered.risk) for p in self._patterns(g))
+        ]
+        if not modes:
+            return None
+        return Mode.FREE if registered.risk is Risk.READ else strictest(modes)
+
+    def within_limit(self, limit: Restriction, action: str, scope: str | None) -> bool:
+        """Whether the limit of a token leaves ``action`` on ``scope`` open."""
+        registered = self._actions.get(action)
+        return any(_covers(p, registered.name, registered.risk) for p in limit.patterns) and any(
+            _scope_covers(s, scope) for s in (limit.scope, *limit.also)
+        )
 
     # -- the check --------------------------------------------------------
 
@@ -904,10 +947,7 @@ class Permissions:
         except UnknownActionError:
             return None
         limit = principal.restriction
-        if limit is not None and not (
-            any(_covers(p, registered.name, registered.risk) for p in limit.patterns)
-            and _scope_covers(limit.scope, scope)
-        ):
+        if limit is not None and not self.within_limit(limit, action, scope):
             return None
         modes = [
             grant.mode
