@@ -11,7 +11,9 @@ import contextlib
 import logging
 import os
 import re
+import sqlite3
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 from urllib.parse import unquote
@@ -24,6 +26,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.routing import Route
 
 from mvd import __version__, ai, communication, concierge, docs, monitoring, security, system, ui
+from mvd.communication import hub_import as communication_hub
 from mvd.core import (
     audit,
     credentials,
@@ -60,6 +63,7 @@ from mvd.core.roles import Roles
 from mvd.core.sessions import Sessions
 from mvd.core.standing import StandingOrders
 from mvd.core.storage import Store
+from mvd.docs import hub_import as docs_hub
 from mvd.monitoring import importer as monitoring_importer
 from mvd.monitoring import model as monitoring_model
 from mvd.security import compat as security_compat
@@ -302,6 +306,68 @@ def monitoring_import(
 ) -> monitoring_importer.Report:
     """Import a running Argos's database (``mvd monitoring import``)."""
     return monitoring_importer.run_import(core, registry, source, apply=apply)
+
+
+HUB_IMPORT_ERRORS = (communication_hub.HubImportError, docs_hub.HubImportError)
+
+
+@dataclass(frozen=True)
+class HubImportReport:
+    """What ``mvd hub import`` read and, with ``applied``, wrote: counts only."""
+
+    applied: bool
+    people: communication_hub.People
+    conversations: communication_hub.Report
+    handbook: docs_hub.Report
+
+
+def hub_import(core: Core, source: Path, *, apply: bool) -> HubImportReport:
+    """Import a copy of the hub database (``mvd hub import``, ADR 0013 decision 13): its
+    participants as principals, its handbook into the wiki and its conversations, once, into
+    empty tables, in one transaction. Without ``apply`` nothing is written. Raises one of
+    ``HUB_IMPORT_ERRORS`` before writing anything when the import cannot run whole."""
+    conn = communication_hub.open_hub(source)
+    try:
+        try:
+            people = communication_hub.read_people(conn, core.identities)
+            handbook_rows, handbook = docs_hub.read(conn, people.actors())
+            conversation_rows, conversations = communication_hub.read(conn, people)
+        except sqlite3.Error as exc:
+            raise communication_hub.HubImportError(
+                f"the hub database cannot be read: {exc}"
+            ) from None
+    finally:
+        conn.close()
+    with core.store.reading() as db:
+        filled = [
+            t
+            for t in (*docs_hub.TABLES, *communication_hub.TABLES)
+            if db.execute(f"SELECT 1 FROM {t} LIMIT 1").fetchone()  # noqa: S608 - fixed names
+        ]
+    if filled:
+        raise communication_hub.HubImportError(
+            "these tables already hold data (" + ", ".join(filled) + ");"
+            " the import runs once, into empty tables"
+        )
+    report = HubImportReport(apply, people, conversations, handbook)
+    if not apply:
+        return report
+    with core.store.atomic() as db:
+        ids = people.create(core.identities)
+        docs_hub.write(db, handbook_rows, ids, people.actors())
+        communication_hub.write(db, conversation_rows, ids)
+        core.audit.append(
+            "operator:cli",
+            "hub.import",
+            f"hub principals={len(ids)} new={len(ids) - people.reused}"
+            f" pages={handbook.pages} versions={handbook.versions}"
+            f" registers={handbook.registers} entry_versions={handbook.entry_versions}"
+            f" values={handbook.values} log={handbook.log} flagged={handbook.flagged}"
+            f" conversations={conversations.conversations} members={conversations.members}"
+            f" messages={conversations.messages} tasks={conversations.tasks}",
+            "ok",
+        )
+    return report
 
 
 APPROVABLE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})

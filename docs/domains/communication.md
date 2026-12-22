@@ -80,3 +80,25 @@ the space; `visibility` `circle` or `private`), `hub_invite`, `hub_task_status`,
 "Conversations" in the AI group of the menu: your conversations with a quiet icon for what is
 for you or unread, one conversation with its messages (opening it marks them read), a reply
 form, Done on a task given to you, adding a member, and starting a conversation.
+
+## Moving in from the hub
+
+`mvd hub import --data DIR --hub-db COPY [--apply]` carries the hub's conversations in, together
+with its handbook; how it runs (once, into empty tables, a dry run unless `--apply`, one
+transaction, one audit entry, counts only) and how participants become principals is in
+`docs/domains/docs.md`, "Moving in from the hub". For conversations:
+
+- A hub domain becomes the **space** of the same name. A hub id `c_<hex>` becomes `cv_<hex>`;
+  message ids stay.
+- `private` stays private when the conversation has exactly two members; otherwise it becomes a
+  circle (counted). `public` and `circle` become circles: only members read them in MVD.
+- **Members** keep who added them and when (the creator when the hub named no participant).
+- **Messages** keep their `seq`, so the order and the read markers stay, with author, time,
+  kind, text, `reply_to`, mentions and, for a task, its assignee and status. The hub's
+  member/admin/trusted level of the author is not a role, so `role` stays empty.
+- A member's **read marker** is the higher of the hub's marker for that conversation and the
+  member's inbox "seen up to", at most the conversation's last message. Markers of
+  participants who are not members are left out (counted).
+- Not imported: the archive mark of a conversation and the record of moved messages
+  (counted), "later" marks, profiles, wake routes and beacons. Members get no grants: give
+  them the role templates above after the import.
