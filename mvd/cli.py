@@ -260,6 +260,13 @@ def _monitoring_parsers(commands: Any, t: Callable[[str], str]) -> None:
     )
     imp.add_argument("--apply", action="store_true", help=t("cli.help.monitoring_import_apply"))
     imp.set_defaults(func=_monitoring_import)
+    move = sub.add_parser("import-registry", help=t("cli.help.monitoring_import_registry"))
+    common(move)
+    move.add_argument("--apply", action="store_true", help=t("cli.help.monitoring_import_apply"))
+    move.set_defaults(func=_monitoring_import_registry)
+    export = sub.add_parser("export", help=t("cli.help.monitoring_export"))
+    common(export)
+    export.set_defaults(func=_monitoring_export)
 
 
 def _system_parsers(commands: Any, t: Callable[[str], str]) -> None:
@@ -595,6 +602,67 @@ def _monitoring_validate(args: argparse.Namespace, lang: str) -> int:
             "cli.monitoring.valid", lang, systems=len(registry.systems), checks=len(registry.checks)
         )
     )
+    return EXIT_OK
+
+
+def _monitoring_import_registry(args: argparse.Namespace, lang: str) -> int:
+    """Move the registry file into the database, once (a dry run unless --apply)."""
+    from mvd.app import MONITORING_ERRORS, build_core, monitoring_service
+
+    def t(key: str, **params: object) -> str:
+        return i18n.translate(key, lang, **params)
+
+    path = _monitoring_registry_path(args)
+    if path is None:
+        print(t("cli.monitoring.no_registry"), file=sys.stderr)
+        return EXIT_UNREADABLE
+    core = build_core(args.data)
+    try:
+        service = monitoring_service(core, path)
+        try:
+            if args.apply:
+                with core.store.atomic():
+                    report = service.import_registry("operator:cli")
+                    core.audit.append(
+                        "operator:cli",
+                        "monitoring.registry.manage",
+                        f"monitoring import systems={report.systems} checks={report.checks}",
+                        "ok",
+                    )
+            else:
+                report = service.preview_import()
+        except MONITORING_ERRORS as exc:
+            if args.apply:
+                core.audit.append(
+                    "operator:cli", "monitoring.registry.manage", "monitoring import", "failed"
+                )
+            print(t("cli.monitoring.error", reason=exc), file=sys.stderr)
+            return EXIT_PROBLEMS
+    finally:
+        core.store.close()
+    key = "cli.monitoring.registry_moved" if report.applied else "cli.monitoring.registry_dry_run"
+    print(t(key, systems=report.systems, checks=report.checks))
+    if not report.same_as_last_run:
+        print(t("cli.monitoring.registry_other_list"))
+        return EXIT_PROBLEMS
+    return EXIT_OK
+
+
+def _monitoring_export(args: argparse.Namespace, lang: str) -> int:
+    """Print what is watched in the registry file format."""
+    from mvd.app import MONITORING_ERRORS, build_core, monitoring_dump, monitoring_service
+
+    core = build_core(args.data)
+    try:
+        try:
+            service = monitoring_service(core, _monitoring_registry_path(args))
+            text = monitoring_dump(service.require_registry())
+        except MONITORING_ERRORS as exc:
+            print(i18n.translate("cli.monitoring.error", lang, reason=exc), file=sys.stderr)
+            return EXIT_UNREADABLE
+    finally:
+        core.store.close()
+    print(text, end="")
     return EXIT_OK
 
 

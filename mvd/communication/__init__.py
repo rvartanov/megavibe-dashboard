@@ -55,6 +55,7 @@ from mvd.communication.conversations import (
     TooMany,
     check_space,
     scope_of,
+    snippet,
 )
 from mvd.communication.requests import (
     ASK,
@@ -74,6 +75,7 @@ from mvd.core.actions import Action, Risk
 from mvd.core.context import Core
 from mvd.core.domain import Domain, NavItem
 from mvd.core.identity import Kind, Principal
+from mvd.core.links import LinkResolver, Target
 from mvd.core.mcp import credential_still_valid
 from mvd.core.permissions import Mode, RoleTemplate
 from mvd.core.push import PushError, both
@@ -1050,6 +1052,31 @@ def tools(core: Core) -> list[Tool]:
     ]
 
 
+def links(core: Core) -> dict[str, LinkResolver]:
+    """What a reference to a conversation or a message shows: only to a member who may read
+    it. The first words of a message are its title."""
+    store = Conversations(core.store)
+
+    def conversation(who: Principal, ref: str) -> Target | None:
+        try:
+            found = store.visible(who, ref)
+        except NotFound:
+            return None
+        if not core.permissions.allowed(who, READ, found.scope):
+            return None
+        return Target(found.title, f"#/conversations?c={found.id}", "link.conversation")
+
+    def message(who: Principal, ref: str) -> Target | None:
+        try:
+            found = store.message(ref)
+        except NotFound:
+            return None
+        inside = conversation(who, found.conversation)
+        return inside and Target(snippet(found.text), inside.href, "link.message")
+
+    return {"conversation": conversation, "message": message}
+
+
 DOMAIN = Domain(
     name="communication",
     label="domain.communication",
@@ -1060,5 +1087,6 @@ DOMAIN = Domain(
     schemas=(SCHEMA, REQUEST_SCHEMA),
     router=router,
     tools=tools,
+    links=links,
     order=20,
 )

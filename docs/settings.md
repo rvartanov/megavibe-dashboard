@@ -8,7 +8,7 @@ notifications are on their own pages (Passkeys, Notifications), never here.
 
 ## For a person
 
-- The page has one card per topic: General, Mail, Monitoring alerts, DNS, Vault, This server, Background
+- The page has one card per topic: General, Mail, Monitoring alerts, DNS, GitHub, Vault, This server, Background
   work, About. Each card starts with a status line: an icon and a word (Works, Not set up,
   Problem, Not used), and what is missing.
 - Every typed field has its own **Save**; **Back to the default** removes a saved value. The
@@ -18,7 +18,7 @@ notifications are on their own pages (Passkeys, Notifications), never here.
   variable that is still honoured from before). Clear it on the server to change it here.
   A value on the server that does not fit shows "The value on the server is not valid" next
   to the field (never the value itself), and its card names it under "Not valid".
-- A secret (the SMTP password, the DNS key) is write only: **Set**, **Replace**, **Remove**. It is never
+- A secret (the SMTP password, the DNS key, the GitHub App key) is write only: **Set**, **Replace**, **Remove**. It is never
   shown back. Without a vault the field is greyed: "Needs the vault, or a credential on the
   server".
 - Mail has **Send a test mail to me**: it goes to your own confirmed mail address.
@@ -34,6 +34,11 @@ notifications are on their own pages (Passkeys, Notifications), never here.
   the read-only DNS overview. A DNS value set on the server that does not fit (for example a
   zone list that names no valid zone) is a problem on the card: MVD then reads and changes no
   DNS at all, so an invalid zone list never widens to every zone on the account.
+- GitHub has the App ID and the private key of the GitHub App (write only, paste the whole .pem
+  file), and **Check the App**: it asks GitHub whether they belong together and says on which
+  accounts the App is installed. Who gets a token is decided by the rights of a role
+  ([security.md](domains/security.md#github-tokens-per-role)). Without an App the card shows
+  "Not used".
 - Background work lists each job (monitoring round, watching machines, waking agents, the
   daily exports) with its state, last run, and, when it is late or never ran, the command
   the timer on the server should run, in the order of the table under Background work. An
@@ -112,6 +117,8 @@ the mail test:
 | `system.dns.login` | DNS | `MVD_DNS_TRANSIP_LOGIN` | none |
 | `system.dns.zones` | DNS | `MVD_DNS_ZONES` | every zone on the account |
 | `system.dns.transip_key` (secret) | DNS | `MVD_DNS_TRANSIP_KEY_FILE`, credential `dns-transip-key` | none |
+| `security.github.app_id` | GitHub | `MVD_GITHUB_APP_ID` | none |
+| `security.github.app_key` (secret) | GitHub | `MVD_GITHUB_APP_KEY_FILE`, credential `github-app-key` | none |
 | `security.vault.directory`, `security.vault.key` | Vault | `MVD_VAULT_DIR`, `MVD_VAULT_KEY_FILE` | status only |
 | `system.server.*`, `monitoring.server.registry` | This server | `MVD_SYSTEM_*`, `MVD_MONITORING_REGISTRY` | status only |
 

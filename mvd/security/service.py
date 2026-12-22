@@ -39,20 +39,28 @@ class Settings:
     environ: Mapping[str, str] | None = None
 
 
-def read_key(path: Path, credentials_directory: str | None = None) -> bytes:
-    """The master key from a private file: exactly 32 bytes.
+def read_private(path: Path, credentials_directory: str | None, limit: int) -> bytes:
+    """A secret from a private file, at most ``limit`` bytes, or :class:`VaultError`.
 
     ``credentials_directory`` is ``$CREDENTIALS_DIRECTORY``; only a file directly inside it
     may be the root-owned 0400 or 0440 credential file systemd makes.
     """
     try:
-        data = read_secret_file(path, credentials_directory, limit=33)
+        data = read_secret_file(path, credentials_directory, limit=limit + 1)
     except InsecurePathError:
         raise VaultError(
-            "the vault key file must be a private 0400 or 0600 file, or a systemd credential"
+            "the key file must be a private 0400 or 0600 file, or a systemd credential"
         ) from None
     except OSError as exc:
-        raise VaultError(f"the vault key file cannot be opened: {exc.strerror}") from None
+        raise VaultError(f"the key file cannot be opened: {exc.strerror}") from None
+    if len(data) > limit:
+        raise VaultError("the key file is too large")
+    return data
+
+
+def read_key(path: Path, credentials_directory: str | None = None) -> bytes:
+    """The master key from a private file: exactly 32 bytes."""
+    data = read_private(path, credentials_directory, 33)
     if len(data) != 32:
         raise VaultError("the vault key must be exactly 32 bytes")
     return data

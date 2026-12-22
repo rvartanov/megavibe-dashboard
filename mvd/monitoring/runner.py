@@ -16,7 +16,8 @@ from datetime import datetime, timedelta
 
 from mvd.monitoring import engine
 from mvd.monitoring.model import Observation, Status, local_text
-from mvd.monitoring.monitors import PULL, PullType
+from mvd.monitoring.monitors import PULL, PUSH, PullType
+from mvd.monitoring.monitors.agent import AGENT
 from mvd.monitoring.monitors.common import fresh_for
 from mvd.monitoring.registry import Check, Registry
 from mvd.monitoring.rules import Event, Policy
@@ -134,6 +135,14 @@ def measure(
                         f"The check could not run ({type(exc).__name__})",
                         f"De controle kon niet draaien ({type(exc).__name__})",
                     )
+        elif check.type not in PUSH and check.type not in AGENT:
+            # The database may hold a type of another version; the other checks go on.
+            obs = _unknown(
+                check,
+                now,
+                "This version of MVD does not know this kind of check",
+                "Deze versie van MVD kent dit soort controle niet",
+            )
         elif last is None or is_silence(last) or last.is_stale(now):
             obs = _silence(check, last, now, timezone)
         else:

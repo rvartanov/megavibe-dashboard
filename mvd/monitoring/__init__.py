@@ -13,10 +13,14 @@ from fastapi import APIRouter
 from mvd.core.context import Core
 from mvd.core.domain import Domain, Health, NavItem
 from mvd.core.heartbeat import Job
+from mvd.core.identity import Principal
+from mvd.core.links import LinkResolver, Target
 from mvd.core.settings import Kind, Setting, TopicStatus
 from mvd.core.tools import Tool
 from mvd.monitoring import web
 from mvd.monitoring.actions import ACTIONS, ROLES, STATUS_READ
+from mvd.monitoring.agents import AgentChecks
+from mvd.monitoring.catalog import AlreadyInDatabase, OtherList
 from mvd.monitoring.model import ObservationError
 from mvd.monitoring.registry import Registry, RegistryError
 from mvd.monitoring.service import (
@@ -46,9 +50,12 @@ USER_ERRORS = (
     TooSoon,
     BadTimezone,
     ObservationError,
+    AlreadyInDatabase,
+    OtherList,
 )
 
-# The registry file is deploy-time until checks move into the database (design 3.4).
+# The registry file is deploy-time and only counts until it is imported into the database
+# (design 3.4).
 # Who gets the notices is a list of people (default: the maintainer); the older address set
 # on the server still wins. The mail itself goes through Settings > Mail.
 SETTINGS = (
@@ -66,6 +73,7 @@ SETTINGS = (
         "settings.monitoring.registry",
         "server",
         env=("MVD_MONITORING_REGISTRY",),
+        hint="settings.monitoring.registry.hint",
         editable=False,
     ),
 )
@@ -100,6 +108,9 @@ def domain(settings: Settings | None = None) -> Domain:
     def setup(core: Core) -> list[TopicStatus]:
         return Service(core, settings).setup()
 
+    def machine_checks(core: Core) -> AgentChecks:
+        return AgentChecks(Service(core, settings))
+
     # The scheduled round every minute; it keeps its own heartbeat row. Not used while
     # nothing is watched (no registry).
     jobs = (
@@ -108,10 +119,27 @@ def domain(settings: Settings | None = None) -> Domain:
             "settings.job.monitoring_run",
             "mvd monitoring run",
             RUNNER_STOPPED,
-            in_use=lambda core: Service(core, settings).registry_path() is not None,
+            in_use=lambda core: Service(core, settings).registry_source() != "none",
             last_run=lambda core: Ledger(core.store).last_beat(),
         ),
     )
+
+    def links(core: Core) -> dict[str, LinkResolver]:
+        """What a reference to a watched thing (machine, service, domain) shows."""
+
+        def resource(who: Principal, ref: str) -> Target | None:
+            if not core.permissions.allowed(who, STATUS_READ):
+                return None
+            try:
+                registry = Service(core, settings).registry()
+            except RegistryError:
+                return None
+            found = registry.systems.get(ref) if registry else None
+            if found is None:
+                return None
+            return Target(found.name, f"#/monitoring/thing/{found.id}", "link.resource")
+
+        return {"resource": resource}
 
     return Domain(
         name="monitoring",
@@ -126,7 +154,9 @@ def domain(settings: Settings | None = None) -> Domain:
         tools=tools,
         settings=SETTINGS,
         setup=setup,
+        machine_checks=machine_checks,
         jobs=jobs,
+        links=links,
         order=50,
     )
 

@@ -12,8 +12,8 @@ session (or when the service asks for a fresh one) the browser goes to the MVD p
 screen: the grant ``core.service.use`` on ``service:<name>`` is the consent, checked and
 audited through :meth:`Core.perform` at every sign-in.
 
-Management under ``/api/core/services``: list (``core.service.read``), register, disable
-and rotate the secret (``core.service.manage``), each through ``Core.perform``.
+Management under ``/api/core/services``: list (``core.service.read``), register, change,
+disable, enable and rotate the secret (``core.service.manage``), each through ``Core.perform``.
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from fastapi import APIRouter, HTTPException, Request, Response, status
 from fastapi.responses import JSONResponse, RedirectResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from mvd.core import agent_tokens
 from mvd.core.approvals import ApprovalRequired
@@ -41,6 +41,7 @@ from mvd.core.oidc import (
     PendingSignIn,
     Service,
     ServiceError,
+    UnknownService,
     service_scope,
 )
 from mvd.core.proposals import ProposalFiled
@@ -449,11 +450,28 @@ def _pairs(query: str) -> dict[str, str]:
 
 class NewService(BaseModel):
     name: str = Field(min_length=1, max_length=48)
-    redirect_uris: list[str] = Field(min_length=1, max_length=10)
-    # Default: true, but false for a forward service (it never holds a secret).
+    # Without redirect addresses the service is only a link on the Services page.
+    redirect_uris: list[str] = Field(default_factory=list, max_length=10)
+    # Default: true, but false for a service that never holds a secret (forward, or a link).
     confidential: bool | None = None
     logout_uri: str | None = Field(default=None, max_length=2000)
     forward: bool = False
+    label: str | None = Field(default=None, max_length=200)
+    url: str | None = Field(default=None, max_length=2000)
+
+
+class ServiceChange(BaseModel):
+    """What to change; a field that is not in the body stays as it is."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    label: str | None = Field(default=None, max_length=200)
+    url: str | None = Field(default=None, max_length=2000)
+    redirect_uris: list[str] = Field(default_factory=list, max_length=10)
+    logout_uri: str | None = Field(default=None, max_length=2000)
+    forward: bool = False
+    # Only when the service gets its first redirect addresses: false for no secret.
+    confidential: bool = True
 
 
 def api_routes(api: APIRouter, core: Core) -> None:
@@ -468,7 +486,9 @@ def api_routes(api: APIRouter, core: Core) -> None:
 
     @api.post("/services", status_code=201)
     def add_service(body: NewService, who: CallerDep) -> dict[str, object]:
-        confidential = not body.forward if body.confidential is None else body.confidential
+        confidential = body.confidential
+        if confidential is None:
+            confidential = bool(body.redirect_uris) and not body.forward
 
         def run() -> tuple[Service, str | None]:
             return core.oidc.register(
@@ -478,6 +498,8 @@ def api_routes(api: APIRouter, core: Core) -> None:
                 logout_uri=body.logout_uri,
                 by=who,
                 forward=body.forward,
+                label=body.label,
+                url=body.url,
             )
 
         try:
@@ -497,6 +519,47 @@ def api_routes(api: APIRouter, core: Core) -> None:
             raise bad_request(exc) from None
         # The secret is shown here once; only its digest is kept.
         return {**service.to_json(), "client_secret": secret}
+
+    @api.put("/services/{name}")
+    def change_service(name: str, body: ServiceChange, who: CallerDep) -> dict[str, object]:
+        changes = body.model_dump(include=body.model_fields_set)
+        # The audit names the fields and how many redirect addresses there are now, never an
+        # address.
+        detail = "update " + ",".join(sorted(changes))
+        try:
+            service, secret = perform(
+                core,
+                who,
+                manage,
+                lambda: core.oidc.update(name, changes),
+                scope=_scope(name),
+                detail=detail,
+                outcome_detail=lambda r: (
+                    f"uris={len(r[0].redirect_uris)} sign-in={r[0].sign_in}"
+                    f" new-secret={r[1] is not None}"
+                ),
+            )
+        except UnknownService as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from None
+        except ServiceError as exc:
+            raise bad_request(exc) from None
+        # A new secret (first redirect addresses only) is shown here once.
+        return {**service.to_json(), "client_secret": secret}
+
+    @api.post("/services/{name}/enable")
+    def enable_service(name: str, who: CallerDep) -> dict[str, bool]:
+        try:
+            changed = perform(
+                core,
+                who,
+                manage,
+                lambda: core.oidc.enable(name),
+                scope=_scope(name),
+                detail="enable",
+            )
+        except ServiceError as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from None
+        return {"disabled": False, "changed": changed}
 
     @api.post("/services/{name}/disable")
     def disable_service(name: str, who: CallerDep) -> dict[str, bool]:
