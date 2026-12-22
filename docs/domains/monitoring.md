@@ -50,9 +50,9 @@ What is watched lives in the database, or, until it is moved there, in a file.
   stop or change unnoticed. After an upgrade, or after changing the file, wait for the next run.
 - A check of a type that this version does not know becomes `unknown`; the others go on.
 
-`mvd monitoring export --data DIR` (`GET /registry/export`) prints the same file format. Once the
-database decides, `mvd system export` also writes it as `monitoring.toml`, with sign-ins and
-the part after `?` left out of each `url` and `rdap_base`; a key in a path stays, so keep the export private.
+`mvd monitoring export --data DIR` prints the whole registry in the file format. The API
+(`GET /registry/export`) and, once the database decides, `mvd system export` (as
+`monitoring.toml`) give the same with sign-ins and the part after `?` left out of each `url` and `rdap_base`; a key in a path stays, so keep the export private.
 
 **Going back.** An older MVD refuses the newer database. Take a snapshot before the upgrade and
 run `mvd monitoring export` before going back; the older version uses that file again.
@@ -214,7 +214,7 @@ OnCalendar=minutely
 | `monitoring.check.run` | write | Run the due checks, or one check now (scope `check:<id>`). |
 | `monitoring.observation.record` | write | Report for a push check (scope `check:<id>`). |
 | `monitoring.incident.close` | write | Close an incident by hand, with a reason. |
-| `monitoring.registry.read` | read | Every system and check with its settings (whole addresses). In no role template: grant it by name. |
+| `monitoring.registry.read` | read | Every system and check with its settings, without sign-ins and query values in addresses. |
 | `monitoring.registry.manage` | risky | Change what is watched. |
 
 `monitoring.registry.manage` is risky because a check makes the server call the address it

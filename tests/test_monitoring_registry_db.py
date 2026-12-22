@@ -200,6 +200,13 @@ def test_after_an_upgrade_the_import_waits_for_the_first_run(world: World) -> No
     assert world.service.import_registry("operator:cli").checks == 3
 
 
+def test_history_without_a_recorded_run_is_not_a_first_run(world: World) -> None:
+    world.run()
+    with world.core.store.transaction() as conn:
+        conn.execute("DELETE FROM monitoring_runner")  # from before there was a heartbeat
+    assert world.service.preview_import().same_as_last_run is False
+
+
 def test_a_database_of_the_version_before_keeps_its_history(tmp_path: Path) -> None:
     world = World(tmp_path)
     world.run(2)
@@ -371,12 +378,20 @@ def test_the_api_refuses_a_list_the_timer_does_not_use(world: World) -> None:
     assert refused.json()["detail"]["code"] == "other_list"
 
 
-def test_the_api_export_is_toml(world: World) -> None:
-    reader = person(world.core, "monitoring.registry.read")
+def test_the_api_export_is_toml_without_keys(world: World) -> None:
+    """Reading is covered by a viewer and by ``*.read``, so it never shows a sign-in or key."""
+    world.file.write_text(
+        REGISTRY.replace("https://app", "https://me:made-up@app").replace("health", "h?k=made-up"),
+        encoding="utf-8",
+    )
+    viewer = person(world.core)
+    world.core.permissions.grant(viewer, by=viewer, bootstrap=True, role="viewer")
     client = TestClient(create_app(world.core))
-    answer = client.get(f"{BASE}/export", headers=bearer(world.core, reader))
+    answer = client.get(f"{BASE}/export", headers=bearer(world.core, viewer))
     assert answer.headers["content-type"].startswith("application/toml")
-    assert parse(tomllib.loads(answer.text), known_types()) == world.service.require_registry()
+    assert "made-up" not in answer.text
+    found = parse(tomllib.loads(answer.text), known_types())
+    assert list(found.checks) == list(world.service.require_registry().checks)
 
 
 def test_without_a_file_there_is_nothing_to_import(tmp_path: Path) -> None:

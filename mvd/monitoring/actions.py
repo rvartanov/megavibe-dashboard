@@ -28,8 +28,7 @@ ACTIONS = (
     Action(CHECK_RUN, Risk.WRITE, "action.monitoring.check.run", proposable=False),
     Action(OBSERVATION_RECORD, Risk.WRITE, "action.monitoring.observation.record"),
     Action(INCIDENT_CLOSE, Risk.WRITE, "action.monitoring.incident.close"),
-    # The settings hold whole addresses, sometimes with a key, which the status never shows:
-    # so this is in no role template, and a role does not get it by an upgrade.
+    # What is watched and how, never a sign-in or a key in an address (``registry.dump``).
     Action(REGISTRY_READ, Risk.READ, "action.monitoring.registry.read"),
     Action(REGISTRY_MANAGE, Risk.RISKY, "action.monitoring.registry.manage"),
 )

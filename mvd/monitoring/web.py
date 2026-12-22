@@ -242,8 +242,13 @@ def router(core: Core, settings: Settings | None = None) -> APIRouter:
     @api.get("/registry/export")
     def export_registry(who: CallerDep) -> Response:
         with _errors():
+            # Without sign-ins and keys in addresses: ``*.read`` covers this action. The whole
+            # file comes from ``mvd monitoring export`` on the server.
             text = perform(
-                core, who, actions.REGISTRY_READ, lambda: dump(service().require_registry())
+                core,
+                who,
+                actions.REGISTRY_READ,
+                lambda: dump(service().require_registry(), hide_keys=True),
             )
         return Response(
             text,

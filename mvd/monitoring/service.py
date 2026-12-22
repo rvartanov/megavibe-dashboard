@@ -258,7 +258,7 @@ class Service:
             applied,
             len(registry.systems),
             len(registry.checks),
-            used is None or used == digest(registry),
+            used == digest(registry) or (used is None and self.ledger.last_generated() is None),
         )
 
     def require_registry(self) -> Registry:
