@@ -469,7 +469,8 @@ class Roles:
         """Raise unless ``by`` may give out a credential for the role: the same rule as
         :meth:`connect` (an active role; a person acting as themselves who holds every
         grant of the role and does not fill it). Renewing a connection's token gives out
-        the role's reach again, so it needs no less."""
+        the role's reach again, so it needs no less. With ``assignment_id`` that goes for
+        every role given to the agent, since its token acts as all of them at once."""
         role = self.role(role_id)
         if role is None:
             raise RoleError("unknown role")
@@ -478,13 +479,16 @@ class Roles:
         self._check_authority(by)
         if by.kind is not Kind.PERSON or by.standing is not None:
             raise RoleError("only a person gives out a role's credential")
-        if self._permissions.part_of(by, role.holder):
-            raise RoleError("nobody hands out a role they fill")
-        if self._permissions.touches_stand_in(by, role.holder):
-            raise RoleError("a standing order never hands out a role its agent fills")
+        holders = [role.holder]
         if assignment_id is not None:
             self._check_order_owner(by, assignment_id)
-        self._check_holder(by, role.holder)
+            holders += self._sibling_roles(assignment_id)
+        for holder in holders:
+            if self._permissions.part_of(by, holder):
+                raise RoleError("nobody hands out a role they fill")
+            if self._permissions.touches_stand_in(by, holder):
+                raise RoleError("a standing order never hands out a role its agent fills")
+            self._check_holder(by, holder)
 
     # -- checks -----------------------------------------------------------
 
@@ -539,6 +543,19 @@ class Roles:
             ).fetchone()
         if row is not None:
             raise RoleError("only the person who gave this agent a standing order renews it")
+
+    def _sibling_roles(self, assignment_id: str) -> list[Holder]:
+        """Every role given directly to the principal of this assignment. A paused role
+        counts: the token acts as it again once the role is resumed."""
+        with self._store.reading() as conn:
+            rows = conn.execute(
+                "SELECT DISTINCT other.role FROM assignment a"
+                " JOIN assignment other ON other.principal = a.principal"
+                " WHERE a.id = ? AND other.ended_at IS NULL"
+                " AND (other.ends_at IS NULL OR other.ends_at > ?)",
+                (assignment_id, utc_now()),
+            ).fetchall()
+        return [Holder("role", str(r[0])) for r in rows]
 
     def _check_covers(self, by: Principal, group_ids: list[str]) -> None:
         """``by`` holds every grant of these groups and of the roles assigned to them."""

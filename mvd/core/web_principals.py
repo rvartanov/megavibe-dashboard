@@ -74,7 +74,7 @@ def routes(api: APIRouter, core: Core) -> None:
         def run() -> list[dict[str, Any]]:
             times = core.identities.times()
             tokens = core.identities.token_kinds()
-            clients = {c.principal for c in core.oauth.connections()}
+            clients = {c.principal for c in core.oauth.connections() if c.live}
             return [
                 _view(core, who, p, times)
                 | (

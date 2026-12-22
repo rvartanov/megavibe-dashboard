@@ -84,12 +84,13 @@ async function showConnect(ctx) {
     main.innerHTML = `<p><a href="${PAGE}">${esc(t("agents.back"))}</a></p><h1>${esc(t("agents.connect"))}</h1><p>${esc(t("access.error.forbidden"))}</p>`;
     return;
   }
-  const roles = (await ctx.json(`${API}/estate/roles`)).filter((r) => r.active);
+  const every = await ctx.json(`${API}/estate/roles`);
+  const roles = every.filter((r) => r.active);
   const wanted = new URLSearchParams(location.hash.split("?")[1] || "").get("role");
   const address = `${location.origin}/mcp`;
-  const noConcierge = !roles.some((r) => r.name === CONCIERGE) && may("core.grant.manage");
+  const noConcierge = !every.some((r) => r.name === CONCIERGE) && may("core.grant.manage");
   main.innerHTML = `<p><a href="${PAGE}">${esc(t("agents.back"))}</a></p><h1>${esc(t("agents.connect"))}</h1>
-    <p id="agents-status" role="status"></p>
+    <p id="agents-status" role="status"></p>${onceBoxes(ctx, me)}
     ${noConcierge ? `<section class="ds-card mvd-step"><h2>${esc(t("agents.concierge.title"))}</h2><p>${esc(t("agents.concierge.text"))}</p>
       <button class="ds-btn" type="button" data-concierge>${esc(t("agents.concierge.make"))}</button></section>` : ""}
     <section class="ds-card mvd-step"><h2>${esc(t("agents.oauth.title"))}</h2>
@@ -132,8 +133,11 @@ async function showConnect(ctx) {
     button.disabled = true;
     try {
       const answer = await send(ctx, `${API}/estate/roles/${encodeURIComponent(data.get("role"))}/connections`, "POST", { name, via: data.get("via"), days: Number(data.get("days")) });
-      keepOnce(answer.assignment, credentialEntry(ctx, answer, name, me.id));
-      location.hash = `${PAGE}/${answer.principal}`;
+      const role = roles.find((r) => r.id === data.get("role"))?.name || "";
+      keepOnce(answer.assignment, credentialEntry(ctx, answer, name, role, me.id));
+      // Without the right to see agents there is no page to go to: show the key here.
+      if (may("core.principal.read")) location.hash = `${PAGE}/${answer.principal}`;
+      else await showConnect(ctx);
     } catch (error) {
       button.disabled = false;
       fail(error);
@@ -185,8 +189,8 @@ function connectionsPart(ctx, agent, clients, tokens, may) {
   ));
   const keyRows = live.map((k) => {
     const role = roleOf(k.assignment);
-    const renew = may(MANAGE) && role
-      ? `<details class="mvd-confirm-step"><summary>${esc(t("agents.connection.renew"))}</summary><form class="mvd-route-form" data-renew="${esc(k.assignment)}">
+    const renew = may(MANAGE) && role && agent.active && !k.replaced_by
+      ? `<details class="mvd-confirm-step"><summary aria-label="${esc(t("agents.connection.renew_named", { role }))}">${esc(t("agents.connection.renew"))}</summary><form class="mvd-route-form" data-renew="${esc(k.assignment)}">
         <label class="ds-field"><span class="ds-label">${esc(t("agents.key.days"))}</span><input class="ds-input" name="days" type="number" min="1" max="365" value="90" required></label>
         <label class="ds-field"><span class="ds-label">${esc(t("agents.connection.grace"))}</span><select class="ds-select" name="grace"><option value="24">${esc(t("agents.connection.grace_day"))}</option><option value="0">${esc(t("agents.connection.grace_now"))}</option></select></label>
         <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("agents.connection.renew"))}</button></div></form></details>`
@@ -194,7 +198,7 @@ function connectionsPart(ctx, agent, clients, tokens, may) {
     const revoke = may("core.token.revoke")
       ? confirmPart(ctx, { label: t("agents.connection.revoke"), named: t("agents.connection.revoke_named", { name: k.label }), text: t("agents.connection.revoke_text"), attr: `data-revoke="${esc(k.id)}"` })
       : "";
-    return line(t(`agents.via.${k.via}`), [role ? t("agents.connection.as", { role }) : k.label, made(k.created_at), until(k.expires_at)], renew + revoke);
+    return line(t(`agents.via.${k.via}`), [role ? t("agents.connection.as", { role }) : k.label, k.replaced_by ? t("agents.connection.old") : "", made(k.created_at), until(k.expires_at)], renew + revoke);
   });
   const rows = [...clientRows, ...keyRows];
   return `<section class="mvd-mon-section"><h2>${esc(t("agents.connections"))}</h2>
@@ -230,7 +234,12 @@ async function showAgent(ctx, id) {
   try {
     agent = await ctx.json(`${API}/principals/${encodeURIComponent(id)}`);
   } catch (error) {
-    if (error.status !== 404) throw error;
+    if (error.status !== 404 && error.status !== 403) throw error;
+    if (error.status === 403) {
+      main.innerHTML = `${back}<h1>${esc(t("agents.title"))}</h1>${onceBoxes(ctx, me)}<p>${esc(t("access.error.forbidden"))}</p>`;
+      bindOnce(ctx, main);
+      return;
+    }
   }
   if (agent?.kind !== "agent") {
     main.innerHTML = `${back}<h1>${esc(t("agents.title"))}</h1><p>${esc(t("agents.unknown"))}</p>`;
@@ -260,7 +269,7 @@ async function showAgent(ctx, id) {
     ${pause ? `<section class="mvd-mon-section">${pause}</section>` : ""}`;
   bindOnce(ctx, main);
 
-  const change = changer(ctx, "agents-status", () => showAgent(ctx, id));
+  const change = changer(ctx, me, "agents-status", () => showAgent(ctx, id));
   const on = (selector, event, handler) => {
     for (const el of main.querySelectorAll(selector)) {
       el.addEventListener(event, (e) => {
@@ -280,7 +289,7 @@ async function showAgent(ctx, id) {
   on("form[data-renew]", "submit", (el, data) =>
     change(async () => {
       const answer = await send(ctx, `${API}/estate/assignments/${encodeURIComponent(el.dataset.renew)}/token`, "POST", { days: Number(data.get("days")), grace_hours: Number(data.get("grace")) });
-      keepOnce(`renew:${el.dataset.renew}`, credentialEntry(ctx, answer, agent.name, me.id));
+      keepOnce(`renew:${el.dataset.renew}`, credentialEntry(ctx, answer, agent.name, agent.roles?.find((r) => r.assignment === el.dataset.renew)?.name || "", me.id));
     }, "agents.connection.renewed"));
   on("[data-active]", "click", (el) =>
     change(() => send(ctx, `${API}/principals/${at}/active`, "PUT", { active: el.dataset.active === "1" }), "access.saved"));

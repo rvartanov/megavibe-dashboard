@@ -526,3 +526,36 @@ def test_a_key_of_an_ended_role_is_no_way_in(core: Core, client: TestClient) -> 
     assert core.identities.token_kinds()[agent.id] == {"bearer"}
     core.roles.end_assignment(assignment.id, by=admin)
     assert agent.id not in core.identities.token_kinds()
+
+
+@pytest.mark.parametrize("paused", [False, True])
+def test_renewing_a_key_takes_every_role_the_agent_has(
+    core: Core, client: TestClient, paused: bool
+) -> None:
+    admin = _admin(core)
+    small = core.roles.create_role("small", by=admin)
+    core.permissions.grant_holder(small.holder, by=admin, pattern="core.role.read")
+    big = core.roles.create_role("big", by=admin)
+    core.permissions.grant_holder(big.holder, by=admin, pattern="core.principal.manage")
+    agent, assignment, old = core.roles.connect(small.id, "agent-a", by=admin, days=30)
+    core.roles.assign(big.id, by=admin, principal=agent)
+    helper = core.identities.add("helper", Kind.PERSON)
+    for action in ("core.role.manage", "core.role.read"):
+        core.permissions.grant(helper, by=admin, pattern=action)
+    core.roles.set_role_active(big.id, not paused, by=admin)
+    url = f"/api/core/estate/assignments/{assignment.id}/token"
+    _session(core, client, helper)
+    assert client.post(url, json={"grace_hours": 0}, headers=ORIGIN).status_code == 400
+    assert old is not None
+    assert core.identities.authenticate(old) is not None
+    _session(core, client, admin)
+    assert client.post(url, json={"grace_hours": 0}, headers=ORIGIN).status_code == 201
+    assert core.identities.authenticate(old) is None
+
+
+def test_an_oauth_connection_whose_role_ended_is_no_way_in(core: Core, client: TestClient) -> None:
+    admin = _admin(core)
+    entity = _grant(core, admin)[0]
+    core.roles.end_assignment(core.roles.live_roles(entity)[0][0].id, by=admin)
+    rows = client.get("/api/core/principals", headers=_bearer(core, admin)).json()
+    assert next(r["connects"] for r in rows if r["id"] == entity.id) == []

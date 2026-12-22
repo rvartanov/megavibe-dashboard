@@ -505,11 +505,20 @@ class Identities:
         """The tokens of a principal, without their digests."""
         with self._store.reading() as conn:
             rows = conn.execute(
-                "SELECT id, label, created_at, expires_at, revoked_at, via, assignment FROM token"
-                " WHERE principal = ? ORDER BY created_at",
+                "SELECT id, label, created_at, expires_at, revoked_at, via, assignment,"
+                " replaced_by FROM token WHERE principal = ? ORDER BY created_at",
                 (principal_id,),
             ).fetchall()
-        keys = ("id", "label", "created_at", "expires_at", "revoked_at", "via", "assignment")
+        keys = (
+            "id",
+            "label",
+            "created_at",
+            "expires_at",
+            "revoked_at",
+            "via",
+            "assignment",
+            "replaced_by",
+        )
         return [dict(zip(keys, row, strict=True)) for row in rows]
 
     def rotate_token(

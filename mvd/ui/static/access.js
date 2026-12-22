@@ -71,21 +71,30 @@ export const keepOnce = (key, entry) => unseen.set(key, entry);
 
 export function onceBoxes(ctx, me) {
   for (const [key, entry] of unseen) if (entry.by !== me.id) unseen.delete(key);
-  return [...unseen].map(([key, entry]) => `<div class="ds-callout ds-callout--success" data-once="${esc(key)}"><div class="ds-callout__body">
+  return [...unseen].map(([key, entry]) => `<div class="ds-callout ds-callout--success" data-once="${esc(key)}" tabindex="-1"><div class="ds-callout__body">
     <p><strong>${esc(entry.title)}</strong></p><p>${esc(entry.text)}</p>
     ${entry.fields.map((f) => `<label class="ds-field"><span class="ds-label">${esc(f.label)}</span>
       <input class="ds-input" readonly value="${esc(f.value)}"></label>
-      <button class="ds-btn" type="button" data-copy>${esc(ctx.t("access.copy"))}</button>`).join("")}
+      <button class="ds-btn" type="button" data-copy aria-label="${esc(ctx.t("access.copy_named", { name: f.label }))}">${esc(ctx.t("access.copy"))}</button>`).join("")}
     <p class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="button" data-once-done="${esc(key)}">${esc(ctx.t("access.copied_all"))}</button></p></div></div>`).join("");
 }
 
 export function bindOnce(ctx, box) {
+  // A new credential gets the focus once, so it is read out and in view.
+  for (const el of box.querySelectorAll("[data-once]")) {
+    const entry = unseen.get(el.dataset.once);
+    if (entry && !entry.shown) {
+      entry.shown = true;
+      el.focus();
+    }
+  }
   for (const button of box.querySelectorAll("[data-copy]")) {
     button.addEventListener("click", async () => {
       const input = button.previousElementSibling.querySelector("input");
       try {
         await navigator.clipboard.writeText(input.value);
         button.textContent = ctx.t("access.copy_done");
+        button.removeAttribute("aria-label");
       } catch {
         input.focus();
         input.select();
@@ -101,15 +110,15 @@ export function bindOnce(ctx, box) {
 }
 
 // The entry for a new connection's key: a token with the MCP address, or a secret address.
-export function credentialEntry(ctx, answer, name, by) {
+export function credentialEntry(ctx, answer, name, role, by) {
   const fields = answer.via === "url"
     ? [{ label: ctx.t("agents.credential.url"), value: location.origin + answer.path }]
     : [{ label: ctx.t("agents.credential.address"), value: `${location.origin}/mcp` }, { label: ctx.t("agents.credential.token"), value: answer.token }];
-  return { by, title: ctx.t("agents.credential.for", { name }), text: ctx.t(answer.via === "url" ? "agents.credential.once_url" : "agents.credential.once"), fields };
+  return { by, title: ctx.t("agents.credential.for", { name, role }), text: ctx.t(answer.via === "url" ? "agents.credential.once_url" : "agents.credential.once"), fields };
 }
 
 // One handler for every change on a page: do it, draw the page again, say what happened.
-export function changer(ctx, status, again) {
+export function changer(ctx, me, status, again) {
   let busy = false;
   return async (call, doneKey) => {
     if (busy) return false;
@@ -117,8 +126,26 @@ export function changer(ctx, status, again) {
     const say = (text) => { const el = document.getElementById(status); if (el) el.textContent = text; };
     try {
       await call();
-      await again();
+      try {
+        await again();
+      } catch (error) {
+        if (error.signin) throw error;
+        // The change is made; only the page could not be drawn again. A new credential must
+        // still be seen, because it is shown only once.
+        const box = document.getElementById("access-late") || document.createElement("div");
+        box.id = "access-late";
+        box.innerHTML = onceBoxes(ctx, me);
+        document.getElementById(status)?.after(box);
+        bindOnce(ctx, box);
+        say(ctx.t("access.done_not_redrawn"));
+        return true;
+      }
       say(ctx.t(doneKey));
+      const el = document.getElementById(status);
+      if (el && !document.activeElement?.closest("[data-once]")) {
+        el.tabIndex = -1;
+        el.focus();
+      }
       return true;
     } catch (error) {
       if (error.signin) { ctx.signin(); return false; }

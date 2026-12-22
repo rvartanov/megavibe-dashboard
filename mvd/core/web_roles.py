@@ -164,7 +164,13 @@ def routes(api: APIRouter, core: Core) -> None:
         def run() -> Role:
             made = core.roles.create_role(body.name, by=who, description=body.description)
             for template, mode in grants:
-                core.permissions.grant_holder(made.holder, by=who, role=template, mode=mode)
+                given = core.permissions.grant_holder(made.holder, by=who, role=template, mode=mode)
+                core.audit.append(
+                    who.actor,
+                    "core.grant.manage",
+                    f"role:{made.id} role={template} mode={mode.value} grant={given.id}",
+                    "ok",
+                )
             return made
 
         role = perform(
