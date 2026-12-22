@@ -29,6 +29,8 @@ import hmac
 import json
 import secrets
 import sqlite3
+import threading
+import time
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -56,6 +58,8 @@ TIMEOUT = 5.0
 # may be claimed again.
 LEASE = timedelta(minutes=2)
 MAX_ERROR = 200
+# Seconds between two tries of the same webhook by hand (per process).
+TEST_SPACING = 10.0
 
 SCHEMA = Schema(
     "wake",
@@ -122,6 +126,19 @@ _ROLE_HOLDERS = """
 
 class WakeError(ValueError):
     """A wake option that cannot be set as asked."""
+
+
+class WakeTooSoon(WakeError):
+    """The same webhook was tried a moment ago."""
+
+
+@dataclass(frozen=True)
+class Hook:
+    """Where and with which salt an entity's webhook is called."""
+
+    principal: str
+    url: str
+    salt: str
 
 
 @dataclass(frozen=True)
@@ -213,6 +230,10 @@ def http_send(url: str, headers: Mapping[str, str], body: bytes) -> None:
         raise WakeError(f"HTTP {response.status_code}")
 
 
+def _reason(exc: Exception) -> str:
+    return (str(exc) or type(exc).__name__)[:MAX_ERROR]
+
+
 def _iso(moment: datetime) -> str:
     return moment.isoformat(timespec="microseconds")
 
@@ -224,6 +245,8 @@ class Wakes:
     def __init__(self, store: Store, derive: Callable[[bytes], bytes]) -> None:
         self._store = store
         self._derive = derive
+        self._lock = threading.Lock()
+        self._tried: dict[str, float] = {}
 
     def _secret(self, principal_id: str, salt: str) -> bytes:
         return self._derive(b"wake webhook " + principal_id.encode() + b" " + salt.encode())
@@ -412,6 +435,61 @@ class Wakes:
                     return (str(principal), str(url), str(salt), kind, stamp)
         return None
 
+    def _message(
+        self, principal: str, salt: str, moment: datetime, *, reminder: bool, test: bool = False
+    ) -> tuple[dict[str, str], bytes]:
+        """The signed headers and body of one delivery."""
+        message_id = "msg_" + secrets.token_hex(12)
+        timestamp = int(moment.timestamp())
+        told: dict[str, object] = {
+            "type": "mvd.wake",
+            "entity": principal,
+            "reminder": reminder,
+            "time": moment.isoformat(timespec="seconds"),
+        }
+        if test:
+            told["test"] = True
+        body = json.dumps(told, separators=(",", ":")).encode()
+        headers = {
+            "content-type": "application/json",
+            "webhook-id": message_id,
+            "webhook-timestamp": str(timestamp),
+            "webhook-signature": signature(
+                self._secret(principal, salt), message_id, timestamp, body
+            ),
+        }
+        return headers, body
+
+    def hook(self, principal_id: str) -> Hook:
+        """The webhook of an entity, for :meth:`attempt`."""
+        with self._store.reading() as conn:
+            row = conn.execute(
+                "SELECT url, salt FROM wake_option WHERE principal = ? AND kind = 'webhook'",
+                (principal_id,),
+            ).fetchone()
+        if row is None:
+            raise WakeError("this agent has no webhook to try")
+        return Hook(principal_id, str(row[0]), str(row[1]))
+
+    def attempt(self, hook: Hook, send: Sender | None = None) -> str | None:
+        """Send one wake marked as a test, now; returns why it failed, or None. It changes
+        nothing about what waits, the reminder or the failures. Never call it inside a
+        transaction: the other side may take seconds to answer."""
+        now = time.monotonic()
+        with self._lock:
+            last = self._tried.get(hook.principal)
+            if last is not None and now - last < TEST_SPACING:
+                raise WakeTooSoon("this webhook was tried a moment ago")
+            self._tried[hook.principal] = now
+        headers, body = self._message(
+            hook.principal, hook.salt, datetime.now(UTC), reminder=False, test=True
+        )
+        try:
+            (send or http_send)(hook.url, headers, body)
+        except Exception as exc:  # noqa: BLE001 (whatever went wrong is the answer)
+            return _reason(exc)
+        return None
+
     def deliver_due(self, send: Sender = http_send, now: datetime | None = None) -> int:
         """Send every delivery that is due; returns how many succeeded."""
         sent = 0
@@ -424,29 +502,11 @@ class Wakes:
             principal, url, salt, kind, stamp = claim
             handled.add(principal)
             reminder = kind == "reminder"
-            message_id = "msg_" + secrets.token_hex(12)
-            timestamp = int(moment.timestamp())
-            body = json.dumps(
-                {
-                    "type": "mvd.wake",
-                    "entity": principal,
-                    "reminder": reminder,
-                    "time": moment.isoformat(timespec="seconds"),
-                },
-                separators=(",", ":"),
-            ).encode()
-            headers = {
-                "content-type": "application/json",
-                "webhook-id": message_id,
-                "webhook-timestamp": str(timestamp),
-                "webhook-signature": signature(
-                    self._secret(principal, salt), message_id, timestamp, body
-                ),
-            }
+            headers, body = self._message(principal, salt, moment, reminder=reminder)
             try:
                 send(url, headers, body)
             except Exception as exc:  # noqa: BLE001 (any failure is recorded and retried)
-                reason = (str(exc) or type(exc).__name__)[:MAX_ERROR]
+                reason = _reason(exc)
                 with self._store.unit() as conn:
                     # The same kind is tried again after a pause; the claim is let go.
                     conn.execute(

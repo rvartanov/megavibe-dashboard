@@ -88,7 +88,7 @@ from mvd.core.storage import utc_now
 from mvd.core.tools import Tool, ToolError
 from mvd.core.wake import MANAGE as WAKE_MANAGE
 from mvd.core.wake import READ as WAKE_READ
-from mvd.core.wake import WakeError
+from mvd.core.wake import WakeError, WakeTooSoon
 
 log = logging.getLogger(__name__)
 
@@ -1473,6 +1473,26 @@ def router(core: Core) -> APIRouter:
             detail="clear",
         )
         return {"cleared": cleared}
+
+    @api.post("/wake/{principal_id}/test")
+    def wake_test(principal_id: str, who: CallerDep) -> dict[str, Any]:
+        """Call an agent's webhook now with a wake marked as a test, and say how it went."""
+        try:
+            hook = perform(
+                core,
+                who,
+                WAKE_MANAGE,
+                lambda: core.wakes.hook(principal_id),
+                scope=f"principal:{principal_id}",
+                detail="test",
+            )
+            # After the transaction: the other side may take seconds to answer.
+            error = core.wakes.attempt(hook)
+        except WakeTooSoon as exc:
+            raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, str(exc)) from None
+        except WakeError as exc:
+            raise bad_request(exc) from None
+        return {"sent": error is None, "error": error}
 
     @api.get("/approvals")
     def approvals(who: CallerDep) -> dict[str, list[dict[str, Any]]]:

@@ -13,7 +13,9 @@ that agent (ADR 0004 decision 7, ADR 0009 decision 5).
 Setting an option needs `core.wake.manage` (risky, decided by a person, asked for by name).
 An agent cannot set its own. `GET /api/core/wake` lists the options, `PUT
 /api/core/wake/<principal>` sets one (`{"kind": "webhook", "url": "https://..."}` or
-`{"kind": "schedule", "every_minutes": 30}`), `DELETE` removes it.
+`{"kind": "schedule", "every_minutes": 30}`), `DELETE` removes it. `POST
+/api/core/wake/<principal>/test` calls the webhook now (once per ten seconds) and answers whether
+it arrived; that wake carries `"test": true` and changes nothing about what waits.
 
 ## The webhook
 
@@ -55,4 +57,10 @@ for a timer when the server does not run.
 - A filed proposal wakes whoever fills `concierge`.
 
 The page of an agent (Agents) shows how it is woken and whether that fails; whoever holds
-`core.wake.manage` changes it there and sees a webhook's secret once.
+`core.wake.manage` changes it there and sees a webhook's secret once and can send a test.
+
+## A service that cannot take a webhook
+
+For an AI service that only listens in a chat, run a small bridge next to it: it takes the
+webhook, checks the signature and puts a fixed line ("something waits in MVD") in that chat. The
+chat and the service's own secret stay with the bridge; MVD knows only its address.

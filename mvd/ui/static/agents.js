@@ -219,7 +219,10 @@ function wakePart(ctx, option, may) {
       <input class="ds-input" name="minutes" type="number" min="5" max="1440" value="${esc(String(option?.every_minutes || 30))}"></label>
       <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("access.save"))}</button></div></form></details>`
     : "";
-  return `<section class="mvd-mon-section"><h2>${esc(t("agents.wake.title"))}</h2><p>${esc(wakeText(ctx, option))}</p>${failing}${form}</section>`;
+  const test = option?.kind === "webhook" && may("core.wake.manage")
+    ? `<div class="mvd-form-actions"><button class="ds-btn" type="button" data-wake-test>${esc(t("agents.wake.test"))}</button><span role="status" id="agents-wake-said"></span></div>`
+    : "";
+  return `<section class="mvd-mon-section"><h2>${esc(t("agents.wake.title"))}</h2><p>${esc(wakeText(ctx, option))}</p>${failing}${test}${form}</section>`;
 }
 
 async function showAgent(ctx, id) {
@@ -292,6 +295,21 @@ async function showAgent(ctx, id) {
     wakeForm.elements.kind.addEventListener("change", fit);
     fit();
   }
+  // Nothing changes, so the page is not drawn again: the answer appears next to the button.
+  on("[data-wake-test]", "click", async (el) => {
+    const say = (text) => { const box = document.getElementById("agents-wake-said"); if (box) box.textContent = text; };
+    el.disabled = true;
+    say(t("agents.wake.test.busy"));
+    try {
+      const answer = await send(ctx, `${API}/wake/${at}/test`, "POST");
+      say(answer.sent ? t("agents.wake.test.sent") : t("agents.wake.test.failed", { error: answer.error }));
+    } catch (error) {
+      if (error.signin) return ctx.signin();
+      say(error.status === 429 ? t("agents.wake.test.soon") : errorText(ctx, error));
+    } finally {
+      el.disabled = false;
+    }
+  });
   on("form[data-wake]", "submit", (el, data) =>
     change(async () => {
       const url = `${API}/wake/${at}`;
