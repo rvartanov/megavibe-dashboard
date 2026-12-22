@@ -236,3 +236,28 @@ def test_failed_sign_ins_never_block_a_valid_token(core: Core, client: TestClien
         _rpc(client, "wrong-token", "tools/list")
     assert _rpc(client, "wrong-token", "tools/list").status_code == 429
     assert _rpc(client, token, "tools/list").status_code == 200
+
+
+def test_a_long_call_can_check_its_credential_again(
+    core: Core, client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mvd.core import mcp
+
+    admin = _admin(core)
+    agent, token = _agent(core, admin)
+    token_id = core.identities.tokens(agent.id)[0]["id"]
+    seen: list[bool] = []
+    original = mcp.run_tool
+
+    def watching(*args: Any, **kwargs: Any) -> Any:
+        seen.append(mcp.credential_still_valid())
+        assert token_id is not None
+        core.identities.revoke_token(token_id)
+        seen.append(mcp.credential_still_valid())
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(mcp, "run_tool", watching)
+    _rpc(client, token, "tools/call", {"name": "mvd_whoami", "arguments": {}})
+    assert seen == [True, False]
+    # Outside an MCP call there is nothing to check here.
+    assert mcp.credential_still_valid() is True
