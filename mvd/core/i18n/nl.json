@@ -1317,6 +1317,7 @@
   "system.machine.state.waiting": "Wacht op de agent",
   "system.machine.tailscale": "Tailscale",
   "system.machine.unknown": "onbekend",
+  "system.machine.unverified": "niet vertrouwd op deze machine",
   "system.machine.unmanaged": "niet beheerd",
   "system.machine.version": "agent {version}",
   "system.machine_routes.applied_at": "toegepast {when}",

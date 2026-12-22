@@ -62,6 +62,7 @@ def watch(core: Core, now: datetime | None = None) -> dict[str, int]:
             after = _when(cert.get("not_after"))
             data = {"machine": name, "host": cert["host"]}
             starts = _when(cert.get("not_before"))  # not sent by an older agent
+            # Also of a certificate that did not verify: an expired one never does.
             if after is not None and expiry_state(after, now, starts) != "valid":
                 counts["expiring"] += 1
                 days = max(0, (after - now).days)

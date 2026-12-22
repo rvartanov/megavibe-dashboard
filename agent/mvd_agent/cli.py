@@ -79,6 +79,32 @@ def fit(report: dict[str, Any], budget: int = REPORT_BUDGET) -> dict[str, Any]:
     return report
 
 
+def for_older_server(report: dict[str, Any]) -> dict[str, Any]:
+    """The report in the shape of the first protocol: certificates without ``not_before`` and
+    ``verified``. There a date meant a verified certificate, so others are unknown again."""
+    certificates = [
+        {
+            "host": c["host"],
+            "issuer": c["issuer"] if c["verified"] else None,
+            "not_after": c["not_after"] if c["verified"] else None,
+        }
+        for c in report["certificates"]
+    ]
+    return {**report, "certificates": certificates}
+
+
+def send_report(base: str, body: dict[str, Any], token: str) -> Any:
+    """Send the report. MVD refuses a report with a field it does not know (400, or 422), so
+    an agent newer than its MVD sends it once more in the first shape; the next report starts
+    with the full one again, so an update of MVD is noticed by itself."""
+    try:
+        return call(base, "POST", "/api/system/agent/report", body, token=token)
+    except AgentError as exc:
+        if exc.key != "error.http" or exc.params.get("status") not in (400, 422):
+            raise
+    return call(base, "POST", "/api/system/agent/report", for_older_server(body), token=token)
+
+
 def enrol(args: argparse.Namespace) -> int:
     base = check_url(args.url)
     if args.token_file.exists():
@@ -130,7 +156,7 @@ def report(args: argparse.Namespace) -> int:
                     flush=True,
                 )
             body = build_report(args.caddy_admin, args.caddy, args.tailscale)
-            answer = call(base, "POST", "/api/system/agent/report", body, token=token)
+            answer = send_report(base, body, token)
             if args.once:
                 print(text("cli.report.changed" if answer.get("changed") else "cli.report.done"))
                 return 0

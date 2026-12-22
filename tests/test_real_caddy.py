@@ -51,6 +51,7 @@ ROOT_CA = "caddy/pki/authorities/local/root.crt"
 APP = "app.example.test"
 MVD_HOST = "mvd.example.test"
 SVC_HOST = "svc.example.test"
+OTHER_HOST = "other.example.test"
 
 pytestmark = [
     pytest.mark.real_caddy,
@@ -362,9 +363,11 @@ def test_the_agent_reports_what_the_real_caddy_serves(
     sites = {s["host"]: s["upstreams"] for s in collect.sites(collect.caddy_config(machine.admin))}
     assert sites == {APP: [f"127.0.0.1:{port}"], "own.example.test": []}
     assert (collect.caddy_version(CADDY) or "").startswith("v2.")
-    assert collect.certificate(APP)["not_after"] is None  # this authority is not trusted here
+    untrusted = collect.certificate(APP)  # this authority is not trusted here
+    assert untrusted["verified"] is False
     monkeypatch.setenv("SSL_CERT_FILE", str(machine.root))
     found = collect.certificate(APP)
+    assert found == {**untrusted, "verified": True}
     starts, ends = (datetime.fromisoformat(found[k]) for k in ("not_before", "not_after"))
     assert ends - starts < timedelta(days=1)
     assert expiry_state(ends, datetime.now(UTC), starts) == "valid"
@@ -503,12 +506,17 @@ def filled(text: str, *changes: tuple[str, str]) -> str:
     return text
 
 
-@pytest.mark.parametrize("elsewhere", [False, True], ids=["same machine", "another machine"])
+@pytest.mark.parametrize(
+    ("elsewhere", "trusting"),
+    [(False, False), (False, True), (True, True)],
+    ids=["same machine", "same machine, trusted proxies", "another machine"],
+)
 def test_the_forward_sign_in_recipe_works(
     start_machine: Callable[..., Machine],
     backend: Callable[[str], int],
     tmp_path: Path,
     elsewhere: bool,
+    trusting: bool,
 ) -> None:
     try:
         address = socket.gethostbyname(MVD_HOST)
@@ -537,14 +545,20 @@ def test_the_forward_sign_in_recipe_works(
     try:
         wait_for(lambda: server.started)
         with TestClient(create_app(core), base_url=origin) as client:
-            made = client.post(
-                "/api/core/services",
-                json={
-                    "name": "svc",
-                    "redirect_uris": [f"https://{SVC_HOST}/_mvd/callback"],
-                    "forward": True,
-                },
-                headers={"Authorization": f"Bearer {token}"},
+            # A second service on a port of its own, for which the person holds no grant.
+            other_port = free_port()
+            other = f"{OTHER_HOST}:{other_port}"
+            _, made = (
+                client.post(
+                    "/api/core/services",
+                    json={
+                        "name": name,
+                        "redirect_uris": [f"https://{host}/_mvd/callback"],
+                        "forward": True,
+                    },
+                    headers={"Authorization": f"Bearer {token}"},
+                )
+                for name, host in (("other", other), ("svc", SVC_HOST))
             )
         assert made.status_code == 201, made.text
         # The recipe as written; only addresses and the test's authority are filled in.
@@ -556,18 +570,21 @@ def test_the_forward_sign_in_recipe_works(
             ("forward_auth 127.0.0.1:8470", f"forward_auth {upstream}"),
             (f"{SVC_HOST} {{\n", f"{SVC_HOST} {{\n\ttls internal\n"),
         )
+        site += site.replace(SVC_HOST, other)
         trust = filled(options, ("192.0.2.10/32", "127.0.0.1/32")).strip()[1:-1]
         machine = start_machine(
             f"{MVD_HOST} {{\n\ttls internal\n\treverse_proxy 127.0.0.1:{port}\n}}\n{site}",
-            trust if elsewhere else "",
+            trust if trusting else "",
         )
 
         def page(host: str, path: str, **headers: str) -> Answer:
-            return ask(host, path, port=443, ca=machine.root, headers=headers)
+            name, _, own_port = host.partition(":")
+            port = int(own_port or 443)
+            return ask(host, path, port=port, ca=machine.root, sni=name, headers=headers)
 
         def ready() -> bool:
             try:
-                return page(SVC_HOST, "/").status < 500 and page(MVD_HOST, "/").status < 500
+                return all(page(h, "/").status < 500 for h in (SVC_HOST, MVD_HOST, other))
             except OSError:
                 return False
 
@@ -593,7 +610,7 @@ def test_the_forward_sign_in_recipe_works(
         assert done.header("location") == f"https://{SVC_HOST}/page?x=1"
 
         # Signed in: the service gets the person from MVD, never from the browser.
-        spoof = {"X-MVD-User": "spoofed", "X-MVD-Extra": "kept", "X-MVD-AMR": "spoofed"}
+        spoof = {"X-MVD-User": "spoofed", "X-MVD-Extra": "spoofed", "X-MVD-AMR": "spoofed"}
         cookie = f"{FORWARD_COOKIE}={done.cookie(FORWARD_COOKIE)}"
         inside = page(SVC_HOST, "/page?x=1", Accept="text/html", Cookie=cookie, **spoof)
         assert served_by(inside) == "svc"
@@ -601,7 +618,18 @@ def test_the_forward_sign_in_recipe_works(
         assert seen["x-mvd-user"] == core.oidc.subject(made.json()["client_id"], who.id)
         assert seen["x-mvd-name"] == "person-a"
         assert seen["x-mvd-amr"] == "pwd"
+        assert "x-mvd-extra" not in seen  # no X-MVD header of the browser, known to MVD or not
         assert page(SVC_HOST, "/page", Accept="*/*", **spoof).status == 401
+
+        # The check is for the site that was asked, whatever a trusted client claims: the
+        # cookie of one service opens no other one, and the claims do not break the own one.
+        for claimed in (
+            {"X-Forwarded-Host": SVC_HOST},
+            {"X-Forwarded-Host": SVC_HOST, "X-Forwarded-Proto": "https"},
+        ):
+            assert page(other, "/page", Accept="*/*", Cookie=cookie, **claimed).status == 401
+        claims = {"X-Forwarded-Host": other, "X-Forwarded-Proto": "http"}
+        assert served_by(page(SVC_HOST, "/page", Accept="*/*", Cookie=cookie, **claims)) == "svc"
 
         # Signing out of MVD ends it at the next request.
         core.sessions.end(session)

@@ -150,20 +150,54 @@ def _name(rdns: Any) -> str | None:
     return None
 
 
+NO_CHECK_TIME = 0x200000  # OpenSSL's X509_V_FLAG_NO_CHECK_TIME; the ssl module has no name
+
+
+def _presented(host: str, port: int, context: ssl.SSLContext, *, binary: bool = False) -> Any:
+    with (
+        socket.create_connection(("127.0.0.1", port), timeout=TIMEOUT) as raw,
+        context.wrap_socket(raw, server_hostname=host) as tls,
+    ):
+        return tls.getpeercert(binary_form=binary)
+
+
+def _unverified(host: str, port: int) -> dict[str, Any] | None:
+    """The fields of the certificate presented for ``host`` whoever issued it and however old
+    it is. The ssl module only gives the fields of a certificate it accepted, so a second
+    handshake accepts exactly the one the first saw; it must still be for this name."""
+    anyone = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    anyone.check_hostname = False
+    anyone.verify_mode = ssl.CERT_NONE  # only to read it: nothing is sent or trusted
+    exactly = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    exactly.load_verify_locations(cadata=_presented(host, port, anyone, binary=True))
+    exactly.verify_flags |= ssl.VerifyFlags.VERIFY_X509_PARTIAL_CHAIN | NO_CHECK_TIME
+    peer: dict[str, Any] | None = _presented(host, port, exactly)
+    return peer
+
+
 def certificate(host: str, port: int = 443) -> dict[str, Any]:
-    """The certificate this machine presents for ``host``: issuer and validity, when it can be
-    verified with the system's trust store; otherwise all unknown."""
-    found: dict[str, Any] = {"host": host, "issuer": None, "not_before": None, "not_after": None}
-    context = ssl.create_default_context()
+    """The certificate this machine presents for ``host``: issuer, validity, and whether it
+    verifies with the system's trust store. One that does not verify (expired, or from an
+    authority this machine does not trust) is reported all the same, so an expiry is seen;
+    ``verified`` is None and the rest unknown when there is none for this name."""
+    found: dict[str, Any] = {
+        "host": host,
+        "issuer": None,
+        "not_before": None,
+        "not_after": None,
+        "verified": None,
+    }
+    verified = True
     try:
-        with (
-            socket.create_connection(("127.0.0.1", port), timeout=TIMEOUT) as raw,
-            context.wrap_socket(raw, server_hostname=host) as tls,
-        ):
-            peer = tls.getpeercert()
+        try:
+            peer = _presented(host, port, ssl.create_default_context())
+        except ssl.SSLCertVerificationError:
+            verified = False
+            peer = _unverified(host, port)
     except (OSError, ValueError):
         return found
     if peer:
+        found["verified"] = verified
         found["issuer"] = _name(peer.get("issuer"))
         for key, field in (("not_before", "notBefore"), ("not_after", "notAfter")):
             value = peer.get(field)

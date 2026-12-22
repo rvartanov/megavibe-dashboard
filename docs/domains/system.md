@@ -391,10 +391,21 @@ mvd-agent report --url https://mvd.example.test --token-file /var/lib/mvd-agent/
 
 It reads the running Caddy configuration from the local admin interface (loopback addresses
 only), the listening ports (`ss -Hltnp`), the certificate each site host presents on port 443 of
-the machine itself (issuer and validity when the system trust store verifies it, otherwise
-unknown) and `tailscale serve status --json`. A reader that fails gives an empty list; the
+the machine itself (issuer, validity and whether the system trust store verifies it; a
+certificate for another name counts as unknown) and `tailscale serve status --json`. A reader that fails gives an empty list; the
 report still goes out. The token file must be mode 0600 and owned by the agent user; the
 address must be https.
+
+An expired certificate, or one of an authority the machine does not trust, is reported with
+its dates and shown as "not trusted on this machine"; `mvd system watch` judges it by those
+dates. So a certificate that expired while the machine was silent still opens a case.
+
+**Updating: MVD first, then the agents.** MVD refuses a report with a field it does not know.
+An agent that is newer than its MVD therefore sends a refused report (400 or 422) once more
+without the newer fields (`not_before` and `verified` of a certificate, and the dates of a
+certificate that did not verify). Reports keep arriving, but until MVD is updated it judges
+every certificate by the last 14 days only and does not see an expired one. An agent older
+than its MVD needs nothing.
 
 **Applying routes.** With `--managed-file /etc/caddy/mvd.d/mvd.caddy` (and `--caddyfile`,
 default `/etc/caddy/Caddyfile`) the agent also applies the routes MVD wants on the machine. The
