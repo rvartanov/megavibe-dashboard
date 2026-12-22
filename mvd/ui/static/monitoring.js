@@ -462,6 +462,7 @@ async function draw(ctx, page, first) {
     [report, page.cases] = await Promise.all([status, loadCases(ctx, page.canCases)]);
   } catch (error) {
     if (error.signin) throw error;
+    if (!onPage(page.shown)) return; // a form may be open by now
     const key = error.status === 503 ? "monitoring.registry_invalid" : "error.load";
     ctx.main.innerHTML = `<h1>${esc(t("domain.monitoring"))}</h1><p class="ds-callout ds-callout--danger" role="alert">${esc(t(key))}</p>`;
     return;
