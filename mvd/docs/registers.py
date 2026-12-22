@@ -37,6 +37,9 @@ MAX_FIELDS = 40
 MAX_VALUE = 4000
 MAX_ABOUT = 4000
 MAX_ITEMS = 50
+# How many days ahead a due date warns (mvd.docs.dates), unless the field says otherwise.
+WARN_DAYS = (30, 7, 1)
+MAX_WARN_DAYS = 365
 NAME = re.compile(r"[a-z][a-z0-9-]{0,39}")
 FIELD = re.compile(r"[a-z][a-z0-9_-]{0,39}")
 KEY = re.compile(r"[a-z0-9][a-z0-9-]{0,79}")
@@ -78,6 +81,22 @@ def scope(name: str) -> str:
     return SCOPE_PREFIX + check_name(name)
 
 
+def _warn_days(name: str, field: dict[str, Any]) -> list[int]:
+    days = field["warn_days"]
+    if (
+        field.get("due") is not True
+        or not isinstance(days, list)
+        or len(days) > 5
+        or not all(type(d) is int and 1 <= d <= MAX_WARN_DAYS for d in days)
+    ):
+        raise RegisterError(
+            f"warn_days of {name} is a list of at most 5 numbers from 1 to {MAX_WARN_DAYS},"
+            " on a date field with due (an empty list turns the warning off)",
+            code="fields",
+        )
+    return sorted(set(days), reverse=True)
+
+
 def check_fields(fields: object) -> list[dict[str, Any]]:
     """Field definitions, cleaned: name, type, required, and per type its extras."""
     if not isinstance(fields, list) or not fields or len(fields) > MAX_FIELDS:
@@ -116,6 +135,8 @@ def check_fields(fields: object) -> list[dict[str, Any]]:
         if typ == "date":
             if f.get("due") is True:
                 field["due"] = True
+            if f.get("warn_days") is not None:
+                field["warn_days"] = _warn_days(name, f)
             age = f.get("max_age_days")
             if isinstance(age, int) and not isinstance(age, bool) and age > 0:
                 field["max_age_days"] = age

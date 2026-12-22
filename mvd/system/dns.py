@@ -11,22 +11,22 @@ The first provider is TransIP (REST API v6). The account name, the zones and the
 are server settings (Settings > DNS, ADR 0011): saved from the page, the key write only in the
 vault (``mvd/dns-transip-key``), or set on the server, which wins and locks them:
 ``MVD_DNS_TRANSIP_LOGIN``, ``MVD_DNS_ZONES``, and ``MVD_DNS_TRANSIP_KEY_FILE`` or the systemd
-credential ``dns-transip-key``; a key file must be a private regular file. Read tokens are
-asked read only and kept until shortly before they expire; a change asks a short write token of
-its own (:mod:`mvd.system.dns_changes` decides what may change). ``MVD_DNS_ZONES`` (comma
-separated) limits the zones; without it every domain on the account is read. MVD never
-changes a record from a page: these settings only feed the read-only overview and the
-Concierge's change tools.
+credential ``dns-transip-key``; a key file must be private (:mod:`mvd.core.secret_file`).
+Read tokens are asked read only and kept until shortly before they expire; a change asks a
+short write token of its own (:mod:`mvd.system.dns_changes` decides what may change).
+``MVD_DNS_ZONES`` (comma separated) limits the zones; without it every domain on the account
+is read. MVD never changes a record from a page: these settings only feed the read-only
+overview and the Concierge's change tools.
 """
 
 from __future__ import annotations
 
 import base64
+import errno
 import ipaddress
 import json
 import os
 import secrets
-import stat
 import threading
 import time
 import urllib.error
@@ -40,6 +40,8 @@ from typing import Any
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
+from mvd.core.paths import InsecurePathError
+from mvd.core.secret_file import read_secret_file
 from mvd.core.settings import SettingError
 from mvd.core.settings import Settings as ServerSettings
 from mvd.system.errors import StateError
@@ -55,6 +57,7 @@ CACHE_SECONDS = 60
 TIMEOUT = 10.0
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 MAX_ZONES = 100
+MAX_KEY_BYTES = 64 * 1024
 # Ranges that only resolve to something on the private network.
 PRIVATE = tuple(
     ipaddress.ip_network(n)
@@ -114,6 +117,8 @@ class Settings:
     api: str = API
     # Reads the key at use (a vault secret set on the page) when there is no key file.
     key_reader: Callable[[], str | None] | None = None
+    # ``$CREDENTIALS_DIRECTORY``: a key file directly in it may be systemd's root-owned file.
+    credentials_directory: str | None = None
 
 
 def _zones(text: str) -> tuple[str, ...]:
@@ -135,7 +140,9 @@ def settings_from(server: ServerSettings) -> Settings | None:
     zones = _zones(server.text(ZONES))
     path = server.path(KEY)
     if path is not None:
-        return Settings(login, path, zones)
+        return Settings(
+            login, path, zones, credentials_directory=server.environ.get("CREDENTIALS_DIRECTORY")
+        )
     if server.resolved(KEY).present:
         return Settings(login, None, zones, key_reader=lambda: server.secret(KEY))
     raise StateError("dns_settings_invalid", "no key")
@@ -171,12 +178,14 @@ def settings_from_env(env: Mapping[str, str] | None = None) -> Settings | None:
     if raw.strip() and not zones:
         # A zone list that names nothing never widens to every zone on the account.
         raise StateError("dns_settings_invalid", "MVD_DNS_ZONES names no zone")
-    return Settings(login, Path(path), zones)
+    return Settings(
+        login, Path(path), zones, credentials_directory=env.get("CREDENTIALS_DIRECTORY")
+    )
 
 
 def _key_from_settings(settings: Settings) -> rsa.RSAPrivateKey:
     if settings.key_file is not None:
-        return _private_key(settings.key_file)
+        return _private_key(settings.key_file, settings.credentials_directory)
     text = settings.key_reader() if settings.key_reader is not None else None
     if not text:
         raise StateError("dns_settings_invalid", "the key cannot be read")
@@ -189,14 +198,15 @@ def _key_from_settings(settings: Settings) -> rsa.RSAPrivateKey:
     return key
 
 
-def _private_key(path: Path) -> rsa.RSAPrivateKey:
+def _private_key(path: Path, credentials_directory: str | None) -> rsa.RSAPrivateKey:
     try:
-        info = path.stat()
-        if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077:
-            raise StateError("dns_settings_invalid", "the key file must be private")
-        key = serialization.load_pem_private_key(path.read_bytes(), password=None)
-    except OSError:
-        raise StateError("dns_settings_invalid", "the key file cannot be read") from None
+        data = read_secret_file(path, credentials_directory, limit=MAX_KEY_BYTES)
+        key = serialization.load_pem_private_key(data, password=None)
+    except InsecurePathError:
+        raise StateError("dns_settings_invalid", "the key file must be private") from None
+    except OSError as exc:
+        why = "must not be a symlink" if exc.errno == errno.ELOOP else "cannot be read"
+        raise StateError("dns_settings_invalid", f"the key file {why}") from None
     except TypeError:
         raise StateError("dns_settings_invalid", "the key file needs a password") from None
     except ValueError:

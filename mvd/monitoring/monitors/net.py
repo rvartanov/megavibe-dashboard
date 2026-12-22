@@ -55,6 +55,10 @@ class Deadline:
             raise DeadlineExceeded("the check took longer than its time limit")
         return left
 
+    def within(self, seconds: float) -> Deadline:
+        """A deadline for one part of the check: this many seconds, never past the whole."""
+        return Deadline(min(seconds, self.remaining()), self._clock)
+
 
 def resolve(host: str, port: int, deadline: Deadline) -> list[str]:
     """The addresses of a name, resolved in a worker thread so the deadline holds even when
@@ -197,9 +201,11 @@ def get(
     max_bytes: int = 0,
     public_only: bool = False,
     context: ssl.SSLContext | None = None,
+    address: str | None = None,
 ) -> Response:
     """One GET, no redirects. ``max_bytes`` of the body are read (0: none); the connection
-    stops at the deadline even when the server answers slowly."""
+    stops at the deadline even when the server answers slowly. With ``address`` the connection
+    goes there, while the server name and the Host header stay those of the URL."""
     parts = urllib.parse.urlsplit(url)
     if parts.scheme not in ("http", "https") or not parts.hostname:
         raise ValueError("not an http or https address")
@@ -209,10 +215,12 @@ def get(
     host = parts.hostname
     port = parts.port or (443 if secure else 80)
     path = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
-    sock = connect(host, port, deadline, public_only=public_only)
+    sock = connect(address or host, port, deadline, public_only=public_only)
     try:
         with watchdog(sock, deadline):
             return _exchange(sock, host, port, path, secure, deadline, headers, max_bytes, context)
+    except http.client.RemoteDisconnected:
+        raise ConnectionResetError("closed without an answer") from None
     except http.client.HTTPException as exc:
         raise OSError(f"not a valid HTTP answer ({type(exc).__name__})") from None
     except TimeoutError as exc:
@@ -248,9 +256,13 @@ def _exchange(
         conn.request("GET", path, headers=headers or {})
         sock.settimeout(deadline.remaining())
         response = conn.getresponse()
-        out = Response(response.status, {k.lower(): v for k, v in response.getheaders()})
+        out = Response(response.status)
+        for name, value in response.getheaders():  # a repeated header is one list (RFC 9110)
+            key = name.lower()
+            out.headers[key] = f"{out.headers[key]}, {value}" if key in out.headers else value
         body = bytearray()
-        while len(body) < max_bytes:
+        # A complete answer closes itself, and then the socket may be gone already.
+        while len(body) < max_bytes and not response.isclosed():
             sock.settimeout(deadline.remaining())
             chunk = response.read1(min(CHUNK, max_bytes - len(body)))
             if not chunk:
@@ -258,7 +270,7 @@ def _exchange(
                     raise OSError("the answer ended before its announced length")
                 break
             body += chunk
-        if len(body) >= max_bytes > 0:
+        if len(body) >= max_bytes > 0 and not response.isclosed():
             sock.settimeout(deadline.remaining())
             out.truncated = bool(response.read1(1))
         out.body = bytes(body)

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import urllib.request
 from collections.abc import Iterator
 from pathlib import Path
@@ -17,6 +18,7 @@ from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from fastapi.testclient import TestClient
 
 from mvd.app import build_core, create_app
+from mvd.core import secret_file
 from mvd.core.context import Core
 from mvd.core.identity import Kind
 from mvd.system import dns
@@ -154,6 +156,31 @@ def test_a_key_file_others_can_read_is_refused(tmp_path: Path) -> None:
     client = TransIP(Settings("account-a", key_file(tmp_path, 0o644)), fetch=Provider())
     with pytest.raises(StateError) as caught:
         client.zones()
+    assert caught.value.code == "dns_settings_invalid"
+
+
+@pytest.mark.parametrize("name_it", [False, True])
+def test_the_systemd_credential_is_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name_it: bool
+) -> None:
+    """systemd gives the service a root-owned 0440 file, with or without the file setting."""
+    creds = tmp_path / "credentials"
+    creds.mkdir()
+    key = key_file(tmp_path, 0o440).rename(creds / "dns-transip-key")
+    creds.chmod(0o550)
+    real = os.geteuid()
+    monkeypatch.setattr(secret_file, "ROOT_UID", real)
+    monkeypatch.setattr(os, "geteuid", lambda: real + 12345)
+    env = {"MVD_DNS_TRANSIP_LOGIN": "account-a", "CREDENTIALS_DIRECTORY": str(creds)}
+    if name_it:
+        env["MVD_DNS_TRANSIP_KEY_FILE"] = str(key)
+    made = settings_from_env(env)
+    assert made is not None
+    assert TransIP(made, fetch=Provider()).zones()
+    # The same file is refused when it is not systemd's credentials directory.
+    loose = TransIP(Settings("account-a", key), fetch=Provider())
+    with pytest.raises(StateError) as caught:
+        loose.zones()
     assert caught.value.code == "dns_settings_invalid"
 
 

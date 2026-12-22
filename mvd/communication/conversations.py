@@ -253,7 +253,7 @@ def check_space(value: object) -> str:
     return value
 
 
-def _clean(value: object, what: str, limit: int) -> str:
+def clean_text(value: object, what: str, limit: int) -> str:
     if not isinstance(value, str):
         raise ConversationError(f"{what} is text")
     value = value.strip()
@@ -608,17 +608,24 @@ class Conversations:
             )
         return {"up_to": self.last_seq(), "direct": direct, "conversations": listed}
 
-    def attention(self, who: Principal, conversations: Sequence[Conversation]) -> dict[str, Any]:
+    def attention(
+        self,
+        who: Principal,
+        conversations: Sequence[Conversation],
+        decide: Sequence[dict[str, Any]] = (),
+    ) -> dict[str, Any]:
         """What waits for ``who``: conversations with unread messages for them (mentions and
         private conversations) and open tasks given to them, newest first; other unread
         messages only as counts (``hub_attention``). Snippets and links are others' text:
-        data. Each item names the ``actions`` that work on it, as in the hub. The hub's kinds
-        ``decide`` and ``waiting`` and its ``later`` list are always empty here."""
-        items: list[dict[str, Any]] = []
+        data. Each item names the ``actions`` that work on it, as in the hub. ``decide``: the
+        requests that wait for ``who`` (ADR 0019), each with its ``message``. The hub's kind
+        ``waiting`` and its ``later`` list are always empty here."""
+        items: list[dict[str, Any]] = list(decide)
+        asked = {i["message"] for i in decide}
         unread: list[dict[str, Any]] = []
         for conversation, found, _ in self.unread(who, conversations):
-            # A task for me is an item of its own below, so it is not unread here as well.
-            messages = [m for m in found if m.assignee != who.id]
+            # A task or a request for me is an item of its own, so it is not unread here too.
+            messages = [m for m in found if m.assignee != who.id and m.id not in asked]
             if not messages:
                 continue
             upto = messages[-1].seq
@@ -717,7 +724,7 @@ class Conversations:
         private: bool = False,
     ) -> Conversation:
         """A new conversation of ``who`` and ``members`` (ids or names)."""
-        clean_title = _clean(title, "title", MAX_TITLE)
+        clean_title = clean_text(title, "title", MAX_TITLE)
         space = check_space(space)
         if len(members) > MAX_MEMBERS:
             raise ConversationError(f"at most {MAX_MEMBERS} members")
@@ -857,9 +864,12 @@ class Conversations:
         reply_to: object = None,
         assignee: object = None,
         mentions: Sequence[object] = (),
+        generated: bool = False,
     ) -> Message:
-        """A message by ``who``, a member (``conversation`` comes from :meth:`visible`)."""
-        body = _clean(text, "text", MAX_TEXT)
+        """A message by ``who``, a member (``conversation`` comes from :meth:`visible`).
+        ``generated``: MVD writes it for what ``who`` just did (a decision on a request),
+        so the limits on writing and the @names in the text do not count."""
+        body = clean_text(text, "text", MAX_TEXT)
         if kind not in KINDS:
             raise ConversationError("kind is normal, question or task")
         members = {m.principal for m in conversation.members}
@@ -876,7 +886,7 @@ class Conversations:
                 raise ConversationError("the assignee is not a member of this conversation")
         elif assignee is not None:
             raise ConversationError("only a task has an assignee")
-        mentioned = self._mentions(body, mentions, conversation)
+        mentioned = self._mentions("" if generated else body, mentions, conversation)
         message_id = "m_" + secrets.token_hex(8)
         with self._store.unit() as conn:
             if reply_to is not None:
@@ -885,7 +895,8 @@ class Conversations:
                 ).fetchone()
                 if row is None or str(row[0]) != conversation.id:
                     raise ConversationError("reply_to is not a message in this conversation")
-            self._rate(conn, who, conversation.id, body)
+            if not generated:
+                self._rate(conn, who, conversation.id, body)
             now = utc_now()
             cursor = conn.execute(
                 "INSERT INTO comm_message (id, conversation, author, role, kind, body, reply_to,"

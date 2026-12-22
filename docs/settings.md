@@ -133,7 +133,7 @@ never ran makes it "not set up"; the daily exports are optional.
 | Job | Runs | Late after |
 | --- | --- | --- |
 | Monitoring round (`mvd monitoring run`) | every minute | 10 minutes (not used while nothing is watched) |
-| Watching machines and certificates (`mvd system watch`) | every five minutes | 20 minutes |
+| Watching machines, certificates and register dates (`mvd system watch`) | every five minutes | 20 minutes |
 | Waking agents (the server, or `mvd wake send`) | every 20 seconds | 5 minutes (optional) |
 | Export of the desired state (`mvd system export`) | daily | 26 hours (optional) |
 | Copy of the wiki (`mvd docs export`) | daily | 26 hours (optional) |

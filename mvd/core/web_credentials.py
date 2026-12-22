@@ -10,15 +10,17 @@ them lives next to the other sign-in calls in :mod:`mvd.core.web`.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, status
 from pydantic import BaseModel, Field
 
 from mvd.core.context import Core
 from mvd.core.credentials import PASSWORD_MAX, CredentialError, LastMethodError
+from mvd.core.language import set_language
 from mvd.core.sessions import COOKIE
-from mvd.core.web import BrowserDep, CallerDep, method_notice, send_mail
+from mvd.core.web import LANGUAGE_SET, CallerDep, MethodDep, method_notice, send_mail
+from mvd.core.web_push import PersonDep
 
 
 class NewPassword(BaseModel):
@@ -31,6 +33,11 @@ class Code(BaseModel):
 
 class Address(BaseModel):
     address: str = Field(min_length=3, max_length=254)
+
+
+class Language(BaseModel):
+    # None: follow the browser.
+    language: Literal["nl", "en"] | None
 
 
 def _refused(exc: CredentialError) -> HTTPException:
@@ -60,9 +67,18 @@ def routes(api: APIRouter, core: Core) -> None:
             "mail": core.credentials.mail,
         }
 
+    @api.put("/account/language")
+    def put_language(body: Language, who: PersonDep) -> dict[str, str | None]:
+        """A preference, not a sign-in method: any browser session of the person will do."""
+        with core.store.atomic():
+            set_language(core.store, who, body.language)
+            chosen = body.language or "browser"
+            core.audit.append(who.actor, LANGUAGE_SET, f"principal:{who.id} {chosen}", "ok")
+        return {"language": body.language}
+
     @api.put("/account/password")
     def set_password(
-        body: NewPassword, who: BrowserDep, request: Request, background: BackgroundTasks
+        body: NewPassword, who: MethodDep, request: Request, background: BackgroundTasks
     ) -> dict[str, bool]:
         try:
             core.credentials.set_password(who, body.password, request.cookies.get(COOKIE))
@@ -73,7 +89,7 @@ def routes(api: APIRouter, core: Core) -> None:
 
     @api.delete("/account/password")
     def remove_password(
-        who: BrowserDep, request: Request, background: BackgroundTasks
+        who: MethodDep, request: Request, background: BackgroundTasks
     ) -> dict[str, bool]:
         try:
             core.credentials.remove_password(who, request.cookies.get(COOKIE))
@@ -88,7 +104,7 @@ def routes(api: APIRouter, core: Core) -> None:
         return {"removed": True}
 
     @api.post("/account/totp")
-    def begin_totp(who: BrowserDep) -> dict[str, str]:
+    def begin_totp(who: MethodDep) -> dict[str, str]:
         try:
             secret, uri = core.credentials.totp_begin(who)
         except CredentialError as exc:
@@ -97,7 +113,7 @@ def routes(api: APIRouter, core: Core) -> None:
 
     @api.post("/account/totp/confirm")
     def confirm_totp(
-        body: Code, who: BrowserDep, request: Request, background: BackgroundTasks
+        body: Code, who: MethodDep, request: Request, background: BackgroundTasks
     ) -> dict[str, bool]:
         try:
             core.credentials.totp_confirm(who, body.code, request.cookies.get(COOKIE))
@@ -109,7 +125,7 @@ def routes(api: APIRouter, core: Core) -> None:
 
     @api.delete("/account/totp")
     def remove_totp(
-        who: BrowserDep, request: Request, background: BackgroundTasks
+        who: MethodDep, request: Request, background: BackgroundTasks
     ) -> dict[str, bool]:
         try:
             core.credentials.totp_remove(who, request.cookies.get(COOKIE))
@@ -119,7 +135,7 @@ def routes(api: APIRouter, core: Core) -> None:
         return {"removed": True}
 
     @api.put("/account/email", status_code=202)
-    def begin_email(body: Address, who: BrowserDep, background: BackgroundTasks) -> dict[str, bool]:
+    def begin_email(body: Address, who: MethodDep, background: BackgroundTasks) -> dict[str, bool]:
         try:
             address, code = core.credentials.email_begin(who, body.address)
         except CredentialError as exc:
@@ -129,7 +145,7 @@ def routes(api: APIRouter, core: Core) -> None:
 
     @api.post("/account/email/confirm")
     def confirm_email(
-        body: Code, who: BrowserDep, request: Request, background: BackgroundTasks
+        body: Code, who: MethodDep, request: Request, background: BackgroundTasks
     ) -> dict[str, bool]:
         try:
             old = core.credentials.email_confirm(who, body.code, request.cookies.get(COOKIE))
@@ -141,7 +157,7 @@ def routes(api: APIRouter, core: Core) -> None:
 
     @api.delete("/account/email")
     def remove_email(
-        who: BrowserDep, request: Request, background: BackgroundTasks
+        who: MethodDep, request: Request, background: BackgroundTasks
     ) -> dict[str, bool]:
         try:
             old = core.credentials.email_remove(who, request.cookies.get(COOKIE))

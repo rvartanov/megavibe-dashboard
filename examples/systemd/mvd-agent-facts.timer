@@ -1,0 +1,11 @@
+[Unit]
+Description=Facts for mvd-agent, every hour
+
+[Timer]
+# By the clock, so that a run that fails does not stop the timer.
+OnCalendar=hourly
+RandomizedDelaySec=5min
+OnBootSec=2min
+
+[Install]
+WantedBy=timers.target
