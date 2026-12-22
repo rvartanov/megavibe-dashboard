@@ -22,6 +22,7 @@ from mvd.core.heartbeat import Job
 from mvd.core.links import LinkResolver
 from mvd.core.machine_checks import MachineChecks
 from mvd.core.permissions import RoleTemplate
+from mvd.core.search import Source
 from mvd.core.settings import SecretStore, Setting, TopicStatus
 from mvd.core.storage import Schema
 from mvd.core.tools import InstructionCheck, Tool
@@ -109,6 +110,9 @@ class Domain:
     # The background work this domain runs from a timer (Settings > Background work shows
     # the last run of each and says when one is late).
     jobs: Sequence[Job] = ()
+    # What the one search (``GET /api/core/search``, tool ``mvd_search``) finds in this
+    # domain; each source gives back only what the caller may read.
+    search: Callable[[Core], Sequence[Source]] | None = None
     # For a scope type of this domain that has one spelling (``github``): whether a scope is
     # in that form. A grant or an exception in another form is refused.
     scope_checks: Mapping[str, Callable[[str], bool]] = field(default_factory=dict)

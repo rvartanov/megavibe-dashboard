@@ -124,6 +124,10 @@ def _enable_wal(conn: sqlite3.Connection) -> str:
             time.sleep(0.01)
 
 
+def _fold(value: object) -> str:
+    return "" if value is None else str(value).casefold()
+
+
 def _connect(path: Path) -> sqlite3.Connection:
     conn = sqlite3.connect(
         path,
@@ -139,6 +143,8 @@ def _connect(path: Path) -> sqlite3.Connection:
     conn.execute("PRAGMA synchronous = FULL")
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA trusted_schema = OFF")
+    # SQLite's own LIKE and lower() know the capitals of ASCII only; search folds every letter.
+    conn.create_function("mvd_fold", 1, _fold, deterministic=True)
     return conn
 
 
