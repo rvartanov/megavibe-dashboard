@@ -1708,9 +1708,10 @@ def router(core: Core) -> APIRouter:
         since: Annotated[str | None, Query(alias="from")] = None,
         until: Annotated[str | None, Query(alias="to")] = None,
     ) -> list[dict[str, Any]]:
-        """Newest first. ``before`` pages back by seq; ``actor`` is part of the actor,
-        or with a kind (``agent:<name>``) that one exactly; ``action`` a prefix; ``from`` (inclusive) and ``to`` (exclusive) are ISO 8601 times
-        with an offset, compared in UTC."""
+        """Newest first. ``before`` pages back by seq; ``actor`` is part of the actor, or with
+        a kind (``agent:<name>``) that one exactly; ``action`` is a prefix; ``from``
+        (inclusive) and ``to`` (exclusive) are ISO 8601 times with an offset, compared in
+        UTC."""
         bounds = (_audit_time(since, "from"), _audit_time(until, "to"))
         for name, value in (("actor", actor), ("action", action)):
             if value is not None and len(value) > 200:

@@ -82,7 +82,7 @@ class Catalog:
                 "SELECT id, kind, name, parent FROM monitoring_system ORDER BY rowid"
             ).fetchall()
             checks = conn.execute(
-                "SELECT id, system, type, interval_seconds, severity, settings"
+                "SELECT id, system, type, interval_seconds, severity, settings, via"
                 " FROM monitoring_check ORDER BY rowid"
             ).fetchall()
         return Registry(
@@ -95,6 +95,7 @@ class Catalog:
                     interval_seconds=r[3],
                     severity=r[4],
                     settings=json.loads(r[5]),
+                    via=r[6],
                 )
                 for r in checks
             },
@@ -112,10 +113,18 @@ class Catalog:
             )
             conn.executemany(
                 "INSERT INTO monitoring_check"
-                " (id, system, type, interval_seconds, severity, settings)"
-                " VALUES (?, ?, ?, ?, ?, ?)",
+                " (id, system, type, interval_seconds, severity, settings, via)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?)",
                 [
-                    (c.id, c.system, c.type, c.interval_seconds, c.severity, _settings_text(c))
+                    (
+                        c.id,
+                        c.system,
+                        c.type,
+                        c.interval_seconds,
+                        c.severity,
+                        _settings_text(c),
+                        c.via,
+                    )
                     for c in registry.checks.values()
                 ],
             )

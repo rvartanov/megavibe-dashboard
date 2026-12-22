@@ -141,8 +141,8 @@ SCHEMA = Schema(
                            DEFERRABLE INITIALLY DEFERRED
                 ) STRICT""",
                 # ``settings`` is a JSON object: the settings of the monitor type, so a new
-                # type needs no migration. ``via`` (the machine that measures, #54) and
-                # ``paused_until`` are not used yet.
+                # type needs no migration. ``via`` is the machine that measures (#54);
+                # ``paused_until`` is not used yet.
                 """CREATE TABLE monitoring_check (
                     id               TEXT PRIMARY KEY,
                     system           TEXT NOT NULL REFERENCES monitoring_system (id),

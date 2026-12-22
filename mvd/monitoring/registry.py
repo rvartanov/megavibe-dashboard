@@ -225,6 +225,8 @@ def dump(registry: Registry, *, hide_keys: bool = False) -> str:
         lines.append(f"type = {_text(check.type)}")
         lines.append(f"interval_seconds = {check.interval_seconds}")
         lines.append(f"severity = {check.severity}")
+        if check.via is not None:
+            lines.append(f"via = {_text(check.via)}")
         for name, value in check.settings.items():
             shown = _without_keys(value) if hide_keys and name in ADDRESSES else value
             lines.append(f"{_key(name)} = {_value(shown)}")
