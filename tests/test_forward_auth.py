@@ -195,6 +195,22 @@ def test_a_full_forward_sign_in_gives_the_service_its_own_cookie(
     assert len(uses) == 1
 
 
+def test_a_forward_password_sign_in_never_claims_a_passkey(core: Core, client: TestClient) -> None:
+    _register(client, core)
+    who = _person(core, "person-a", "svc")
+    token_id, _ = core.identities.issue_token(who.id, "password sign-in")
+    with core.store.transaction() as conn:
+        conn.execute(
+            "INSERT INTO password_token (token, principal, second_step) VALUES (?, ?, 'totp')",
+            (token_id, who.id),
+        )
+    sid, _, _ = core.sessions.start(token_id)
+    cookie, _ = _sign_in(client, sid)
+    answer = _ask(client, cookies={FORWARD_COOKIE: cookie})
+    assert answer.status_code == 200
+    assert answer.headers["x-mvd-amr"] == "pwd otp mfa"
+
+
 def test_signing_out_of_mvd_ends_the_service_session_at_once(
     core: Core, client: TestClient
 ) -> None:

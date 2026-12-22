@@ -34,9 +34,8 @@ People sign in to MVD in one of these ways (ADR 0001, ADR 0010):
   link by mail or with `mvd link` on the server.
 
 A passkey, and a password with its second step, count as a **strong** sign-in: only those show
-vault values, mark Concierge messages as instructions, sign in to other services through MVD,
-decide approvals and proposals, and give standing orders. A link (by mail or from `mvd link`)
-and a token do not.
+vault values, mark Concierge messages as instructions, decide approvals and proposals, and
+give standing orders. A link (by mail or from `mvd link`) and a token do not.
 
 Making access that lasts asks a strong sign-in of at most 15 minutes old too: issuing a token,
 giving a right or changing its mode, giving a role a right or a person or agent a role,
@@ -46,6 +45,12 @@ code. Anything else gets 403 `strong_sign_in`, also a person's own bearer token:
 in again in the browser, or use `mvd operator` on the server for services, roles and
 connecting an agent. Taking access away (revoke, end, block, disable)
 does not ask this. Agents and standing orders are held by their grants, as before.
+
+Every way of signing in to MVD also signs in to the other services you may use. MVD tells the
+service how you signed in ([sso.md](sso.md#how-the-person-signed-in)): `mvd:passkey`,
+`mvd:strong` (password with a second step) or `mvd:secret` (a link or a token). MVD itself asks
+for a strong sign-in only when the service sends `max_age`; otherwise the service decides what
+it accepts, so one that insists on a passkey refuses the others.
 
 ## The last way to sign in
 

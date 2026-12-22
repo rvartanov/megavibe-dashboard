@@ -262,7 +262,8 @@ def _clean(text: str, limit: int, what: str) -> str:
 def quiet_end(
     moment: datetime, quiet_from: str | None, quiet_to: str | None, zone: str
 ) -> datetime | None:
-    """When the quiet hours around ``moment`` end, or None when ``moment`` is not in them."""
+    """When the quiet hours around ``moment`` end, always later than ``moment``; None when
+    ``moment`` is not in them."""
     if not quiet_from or not quiet_to or quiet_from == quiet_to:
         return None
     local = moment.astimezone(ZoneInfo(zone))
@@ -272,10 +273,15 @@ def quiet_end(
     if not inside:
         return None
     day = local.date() if now < end else local.date() + timedelta(days=1)
-    return datetime.combine(day, end, tzinfo=local.tzinfo).astimezone(UTC)
+    ends = [
+        # The hour the clock repeats in autumn has every time twice: take the first to come.
+        datetime.combine(day, end.replace(fold=fold), tzinfo=local.tzinfo).astimezone(UTC)
+        for fold in (0, 1)
+    ]
+    return min((e for e in ends if e > moment), default=None)
 
 
-def _quiet_until(conn: sqlite3.Connection, principal: str, moment: datetime) -> datetime | None:
+def quiet_until(conn: sqlite3.Connection, principal: str, moment: datetime) -> datetime | None:
     """When the person's quiet hours around ``moment`` end, or None outside them."""
     quiet = conn.execute(
         "SELECT quiet_from, quiet_to, time_zone FROM push_quiet WHERE principal = ?",
@@ -632,7 +638,7 @@ class Push:
             ).fetchone()
             if recent is not None:
                 due = max(due, _parse(recent[0]) + timedelta(hours=1))
-            due = _quiet_until(conn, principal_id, due) or due
+            due = quiet_until(conn, principal_id, due) or due
         self._insert(
             conn,
             principal_id,
@@ -747,7 +753,7 @@ class Push:
                 clean_title = sender.name[:MAX_TITLE]
                 clean_text = both("push.message.more")
                 clean_link = "#/"
-            due = moment if urgent else (_quiet_until(conn, to.id, moment) or moment)
+            due = moment if urgent else (quiet_until(conn, to.id, moment) or moment)
             ids = [
                 self._insert(
                     conn,
@@ -867,7 +873,7 @@ class Push:
                 # Quiet hours may have started since the message was queued (a retry, or a
                 # server that was down): wait for them to end.
                 with self._store.transaction() as conn:
-                    later = _quiet_until(conn, principal, moment)
+                    later = quiet_until(conn, principal, moment)
                     if later is not None:
                         conn.execute(
                             "UPDATE push_message SET due_at = ?, claimed_until = NULL WHERE id = ?",

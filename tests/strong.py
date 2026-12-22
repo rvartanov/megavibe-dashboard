@@ -26,7 +26,7 @@ def _add_passkey(core: Core, sid: str) -> None:
         )
     live = core.sessions.lookup(sid)
     assert live is not None
-    assert live.by_passkey
+    assert live.strong
 
 
 def make_strong(core: Core, browser: TestClient) -> None:

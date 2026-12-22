@@ -211,6 +211,7 @@ def smtp_sender(settings: MailSettings) -> Sender:
         msg["Subject"] = subject
         msg["From"] = settings.sender
         msg["To"] = recipient
+        msg["Auto-Submitted"] = "auto-generated"  # no out-of-office replies (RFC 3834)
         msg.set_content(text)
         deliver(settings, msg)
 

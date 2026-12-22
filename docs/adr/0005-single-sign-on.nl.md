@@ -1,6 +1,10 @@
 # ADR 0005: Eén aanmelding voor elke dienst van het estate
 
-- Status: voorgesteld, 18-12-2026 (alleen ontwerp; er is nog niets naar deze ADR gebouwd)
+- Status: voorgesteld, 18-12-2026. Gebouwd: stap 1 (OpenID Connect, dienstenregister,
+  `core.service.use`, afmelden via het achterkanaal) en stap 2 (doorgestuurde aanmelding met
+  het proxyrecept), beschreven in [docs/sso.md](../sso.md) (Engels). Niet gebouwd: dienstrollen
+  per dienst (besluit 3), de nooddeur en het draaiboek per dienst (besluit 9), een
+  post-quantumhandtekening (besluit 10), en stap 3 en 4 (de proef en de overige diensten)
 - Bouwt op: [ADR 0001](0001-mvd-monorepo.nl.md) besluit 4 (één aanmelding, van `core`),
   [ADR 0002](0002-connections.nl.md) (koppelingen), [ADR 0003](0003-roles-and-entities.nl.md)
   (rollen, groepen, rechten)

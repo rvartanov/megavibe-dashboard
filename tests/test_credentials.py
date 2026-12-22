@@ -123,7 +123,7 @@ def test_password_and_code_give_a_strong_session(core: Core) -> None:
     assert person.id == who.id
     live = core.sessions.lookup(sid)
     assert live is not None
-    assert live.by_passkey
+    assert live.strong
     # The ticket is spent, and the same code does not work twice.
     with pytest.raises(SignInFailed):
         core.credentials.second_step(ticket, phone.code())
