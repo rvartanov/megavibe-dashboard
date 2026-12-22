@@ -19,6 +19,7 @@ from fastapi import APIRouter
 
 from mvd.core.actions import Action
 from mvd.core.heartbeat import Job
+from mvd.core.machine_checks import MachineChecks
 from mvd.core.permissions import RoleTemplate
 from mvd.core.settings import SecretStore, Setting, TopicStatus
 from mvd.core.storage import Schema
@@ -101,6 +102,9 @@ class Domain:
     # The port where MVD keeps the secrets set on the Settings page (only the security
     # domain gives one: the vault folder ``mvd/``).
     secret_store: Callable[[Core], SecretStore] | None = None
+    # The port through which machine agents measure checks (only the monitoring domain
+    # gives one; the system domain uses it).
+    machine_checks: Callable[[Core], MachineChecks] | None = None
     # The background work this domain runs from a timer (Settings > Background work shows
     # the last run of each and says when one is late).
     jobs: Sequence[Job] = ()
