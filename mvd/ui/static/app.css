@@ -302,3 +302,8 @@ a.mvd-mon-row:hover .mvd-mon-row__body strong{text-decoration:underline}
     display: none;
   }
 }
+.mvd-chain{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2)}
+.mvd-log td{vertical-align:top}
+.mvd-nowrap{white-space:nowrap}
+.mvd-break{overflow-wrap:anywhere}
+@media (max-width:40rem){.mvd-log thead{display:none}.mvd-log tr{display:grid;grid-template-columns:auto 1fr;column-gap:var(--space-3);padding:var(--space-3) var(--space-4);border-bottom:1px solid var(--subtle)}.mvd-log td{display:block;padding:0;border:0}.mvd-log td:first-child{grid-row:span 4}.mvd-log td:not(:first-child){grid-column:2}}
