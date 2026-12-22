@@ -92,7 +92,9 @@ def test_pages_registers_log_and_readme_in_the_hub_layout(core: Core, tmp_path: 
         "| backup | a \\| b | keeper-a |\n"
     )
     rows = json.loads((out / "registers/components.json").read_text())
-    assert rows == [{"key": "backup", "version": 1, "purpose": "a | b", "owner": "keeper-a"}]
+    assert rows == [
+        {"key": "backup", "version": 1, "data": {"purpose": "a | b", "owner": "keeper-a"}}
+    ]
     log = (out / "hub-log.md").read_text().splitlines()
     assert log[0] == "# Log"
     assert log[-2:] == [
@@ -223,3 +225,40 @@ def test_the_command_line_writes_the_copy(
     assert "1 values that look private, 1 without a value" in printed
     assert DOC_IP not in printed
     assert "port 8080" in (out / "services/backups.md").read_text()
+
+
+def test_a_file_mvd_did_not_write_is_never_replaced(core: Core, tmp_path: Path) -> None:
+    fill_wiki(core)
+    out = tmp_path / "copy"
+    out.mkdir()
+    (out / "README.md").write_text("my own notes")
+    with pytest.raises(ExportProblem):
+        export(core, out)
+    assert (out / "README.md").read_text() == "my own notes"
+    assert not (out / "start.md").exists()
+    # Once it is moved away the export runs, and owns the file from then on.
+    (out / "README.md").unlink()
+    export(core, out)
+    Pages(core.store).write(keeper_of(core), "start", "# Start again\n", 1)
+    assert export(core, out)["changed"] >= 1
+
+
+def keeper_of(core: Core) -> Principal:
+    found = core.identities.by_name("keeper-a")
+    assert found is not None
+    return found
+
+
+def test_a_field_called_key_or_version_keeps_the_entry_s_own(core: Core, tmp_path: Path) -> None:
+    who = keeper(core)
+    registers = Registers(core.store)
+    fields = [{"name": "key", "type": "text"}, {"name": "version", "type": "text"}]
+    registers.define(who, "odd", "Odd", fields)
+    registers.put(who, "odd", "entry-a", {"key": "display", "version": "label"}, 0)
+    out = tmp_path / "copy"
+    export(core, out)
+    rows = json.loads((out / "registers/odd.json").read_text())
+    assert rows == [
+        {"key": "entry-a", "version": 1, "data": {"key": "display", "version": "label"}}
+    ]
+    assert "| entry-a | display | label |" in (out / "registers/odd.md").read_text()

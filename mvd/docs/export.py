@@ -132,7 +132,9 @@ def _registers(core: Core, fill: Filler, files: dict[str, str]) -> int:
                         else names.get(value, value)
                     )
                 data[key] = _fill_data(value, fill)
-            rows.append({"key": entry.key, "version": entry.version, **data})
+            # The entry's own key and version stay apart from its fields: a field may be
+            # called "key" or "version" too.
+            rows.append({"key": entry.key, "version": entry.version, "data": data})
         lines = [
             f"# {fill(register.title)}",
             "",
@@ -141,7 +143,10 @@ def _registers(core: Core, fill: Filler, files: dict[str, str]) -> int:
             "| key | " + " | ".join(fields) + " |",
             "| --- |" + " --- |" * len(fields),
         ]
-        lines += ["| " + " | ".join(_cell(r.get(k)) for k in ["key", *fields]) + " |" for r in rows]
+        lines += [
+            "| " + " | ".join([_cell(r["key"]), *(_cell(r["data"].get(k)) for k in fields)]) + " |"
+            for r in rows
+        ]
         files[f"{REGISTERS_DIR}/{name}.md"] = "\n".join(lines) + "\n"
         files[f"{REGISTERS_DIR}/{name}.json"] = (
             json.dumps(rows, indent=2, ensure_ascii=False) + "\n"
@@ -268,9 +273,6 @@ def export(
     counts = dict.fromkeys(("pages", "registers", "log", "filled", "withheld", "missing"), 0)
     try:
         files, counts = render(core, with_values=with_values, lang=lang)
-        out.mkdir(parents=True, exist_ok=True)
-        for name, text in files.items():
-            changed += _write(out.joinpath(*PurePosixPath(name).parts), text)
         manifest = out / MANIFEST
         try:
             before = json.loads(manifest.read_text(encoding="utf-8")).get("files", [])
@@ -278,6 +280,23 @@ def export(
                 before = []
         except (FileNotFoundError, ValueError, AttributeError):
             before = []
+        # A file MVD did not write is never replaced: check them all before writing any.
+        ours = {str(name) for name in before}
+        foreign = [
+            name
+            for name, text in files.items()
+            if name not in ours
+            and (target := out.joinpath(*PurePosixPath(name).parts)).exists()
+            and (not target.is_file() or target.read_bytes() != text.encode("utf-8"))
+        ]
+        if foreign:
+            raise ExportProblem(
+                f"{len(foreign)} files in the directory were not written by an earlier export"
+                " and would be replaced; move them away first"
+            )
+        out.mkdir(parents=True, exist_ok=True)
+        for name, text in files.items():
+            changed += _write(out.joinpath(*PurePosixPath(name).parts), text)
         removed = _remove_stale(out, before, set(files))
         listing = json.dumps({"files": sorted(files)}, indent=2, ensure_ascii=False) + "\n"
         changed += _write(manifest, listing)
