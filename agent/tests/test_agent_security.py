@@ -116,7 +116,7 @@ ANYWHERE = {
     "match": {
         "op": "==",
         "left": {"payload": {"protocol": "ip", "field": "saddr"}},
-        "right": {"prefix": {"addr": "0.0.0.0", "len": 0}},
+        "right": {"prefix": {"addr": "any", "len": 0}},
     }
 }
 
