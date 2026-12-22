@@ -1004,7 +1004,7 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
-    { name = "mvd-agent", extra = ["snmp"] },
+    { name = "mvd-agent", extra = ["runner", "snmp"] },
     { name = "mvd-verify" },
     { name = "mypy" },
     { name = "pip-audit" },
@@ -1026,7 +1026,7 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "mvd-agent", extras = ["snmp"], editable = "agent" },
+    { name = "mvd-agent", extras = ["runner", "snmp"], editable = "agent" },
     { name = "mvd-verify", editable = "verify" },
     { name = "mypy", specifier = "==2.4.1" },
     { name = "pip-audit", specifier = "==2.10.1" },
@@ -1129,6 +1129,9 @@ version = "0.0.1.dev0"
 source = { editable = "agent" }
 
 [package.optional-dependencies]
+runner = [
+    { name = "cryptography" },
+]
 snmp = [
     { name = "cryptography" },
     { name = "pyasn1" },
@@ -1137,11 +1140,12 @@ snmp = [
 
 [package.metadata]
 requires-dist = [
+    { name = "cryptography", marker = "extra == 'runner'", specifier = "==51.0.1" },
     { name = "cryptography", marker = "extra == 'snmp'", specifier = "==51.0.1" },
     { name = "pyasn1", marker = "extra == 'snmp'", specifier = "==0.6.5" },
     { name = "pysnmp", marker = "python_full_version >= '3.11.5' and extra == 'snmp'", specifier = "==7.1.35" },
 ]
-provides-extras = ["snmp"]
+provides-extras = ["snmp", "runner"]
 
 [[package]]
 name = "mvd-verify"

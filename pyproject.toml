@@ -26,7 +26,7 @@ mvd = "mvd.cli:main"
 
 [dependency-groups]
 dev = [
-    "mvd-agent[snmp]",
+    "mvd-agent[runner,snmp]",
     "mvd-verify",
     "mypy==2.4.1",
     "pip-audit==2.10.1",

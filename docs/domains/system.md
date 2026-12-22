@@ -483,6 +483,37 @@ name points at the machine's Tailscale address; the Concierge can make it on req
 machine's Caddy ports are reachable from such a provider network, limit those ports to the
 loopback, LAN and Tailscale interfaces in the firewall.
 
+### Orders for a machine (not in use yet)
+
+[ADR 0016](../adr/0016-machine-access.md) lets a role run something on a machine through MVD. Built so
+far: the part that decides on the machine (`mvd_agent.runner`, extra `mvd-agent[runner]`). It
+starts nothing yet, MVD gives no orders yet, and no machine has it. Its files, all owned by root and
+writable by nobody else, as are the folders above them (only a sticky folder such as `/tmp` may be
+open to others: they cannot replace a file of root there):
+
+| File | What it holds |
+|---|---|
+| `/etc/mvd-agent/order-key.pub` | MVD's public key for orders, base64 on one line. Changed by hand only. |
+| `/etc/mvd-agent/policy.toml` | Per role: its `account` (starts with `mvd-r-`), the rights it may use here (`allow`: `actions`, `ssh`, `sudo`, `root`) and `max_minutes` (1 to 60). A role that is not listed can do nothing here. |
+| `/etc/mvd-agent/actions.d/<name>.toml` | One action: `right` (`actions` or `sudo`), `program`, `arguments`, `account` (an account of the machine such as `root`, or `role` for the role's own), `seconds` (1 to 3600), and per parameter a list of `values`, or `characters` (such as `a-z0-9.`) with a `max_length`. |
+| `/var/lib/mvd-agent-runner/last-number` | The last order number taken; the folder has mode 0700. |
+
+```toml
+right = "actions"
+program = "/usr/bin/systemctl"
+arguments = ["restart", "{service}"]
+account = "root"
+seconds = 60
+
+[parameter.service]
+values = ["web-app.service", "worker.service"]
+```
+
+A parameter takes the place of a whole argument and never starts with `-`. Prefer `values`;
+`characters` with `/` or `.` lets a role point the program at other files. The runner checks that only root can change the program and the folders above it. It does
+not know what the program itself loads (a script's own files, a configuration, a plugin): check
+that when you review a new action.
+
 ### The daily export
 
 MVD is the place to change routes; a daily export is the record outside MVD, so a rebuild never
