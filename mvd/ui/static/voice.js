@@ -237,13 +237,19 @@ export async function bindVoice({ t, json }, form) {
 
 // -- reading aloud -----------------------------------------------------------------------------
 
+const DEVICE = "device";
+// Each person's own choice of a voice, in this browser: the device, or a provider they said yes to.
+const voiceKey = (person) => `mvd.voice.aloud.${person}`;
+
+// What is read now: its button, and how to end it.
 let reading = null;
 export function stopReading() {
   if (!reading) return;
-  const { button, label } = reading;
+  const { button, end, label, said } = reading;
   reading = null;
-  window.speechSynthesis.cancel();
+  end();
   button.textContent = label;
+  said.textContent = "";
 }
 window.addEventListener("hashchange", stopReading);
 window.addEventListener("pagehide", stopReading);
@@ -255,41 +261,166 @@ function localVoice() {
   return found.find((v) => v.default) || found[0] || null;
 }
 
-/** Gives each answer in ``list`` (an element with ``data-aloud``) a button that reads it. */
-export function bindReading({ t }, list) {
+function sayHere(text, done) {
+  const speech = window.speechSynthesis;
+  const saying = new SpeechSynthesisUtterance(text);
+  saying.voice = localVoice();
+  saying.lang = saying.voice.lang;
+  saying.onend = done;
+  saying.onerror = done;
+  speech.speak(saying);
+  return () => speech.cancel();
+}
+
+/** Lets the provider make the sound and plays it. ``then`` hears "playing", "done" or an error. */
+function sayThere(text, source, then) {
+  // Made within the tap: a phone lets no sound start later by itself.
+  const context = new AudioContext();
+  const stop = new AbortController();
+  // An iPhone with its sound switch off plays only what says that it is playback.
+  const session = navigator.audioSession;
+  if (session) session.type = "playback";
+  context.resume();
+  const ask = async (again) => {
+    const response = await fetch(`${API}/aloud?${new URLSearchParams({ source })}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text }),
+      signal: stop.signal,
+    });
+    if (response.ok) return response;
+    const body = await response.json().catch(() => null);
+    // A turn that was just stopped is still at the provider for a moment: wait for it.
+    if (again && body?.detail?.code === "busy") {
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      if (!stop.signal.aborted) return ask(again - 1);
+    }
+    throw Object.assign(new Error(String(response.status)), { signin: response.status === 401, detail: body?.detail });
+  };
+  const run = async () => {
+    const response = await ask(8);
+    const sound = await context.decodeAudioData(await response.arrayBuffer());
+    if (stop.signal.aborted) return;
+    const player = context.createBufferSource();
+    player.buffer = sound;
+    player.connect(context.destination);
+    player.onended = () => then("done");
+    player.start();
+    then("playing");
+    // A phone that locks or takes a call pauses the sound for good: then it is over.
+    context.onstatechange = () => { if (context.state !== "running") then("done"); };
+  };
+  run().catch((error) => { if (!stop.signal.aborted) then("failed", error); });
+  return () => {
+    stop.abort();
+    context.onstatechange = null;
+    context.close().catch(() => {});
+    if (session) session.type = "auto"; // a microphone does not go with playback
+  };
+}
+
+function aloudError(t, error, name) {
+  if (error?.signin) return t("signin.failed");
+  const code = error?.detail?.code;
+  if (code === "hour_limit" || code === "day_limit") return t("voice.aloud.error.limit");
+  if (code === "text_too_long") return t("voice.aloud.error.text_too_long", { name });
+  if (code === "voice_unknown") return t("voice.aloud.error.voice_unknown", { name });
+  return ["source_changed", "no_key", "busy", "key_refused", "provider_limit"].includes(code) ? t(`voice.error.${code}`) : t("voice.aloud.error.generic");
+}
+
+/** Gives each answer in ``list`` (an element with ``data-aloud``) a button that reads it, with a
+ * voice on the device or, for who may and after a yes, with the provider from Settings. */
+export async function bindReading({ t, json }, list) {
   // Drawn again while reading: the button that stops it is gone, so it stops here.
   if (reading && !reading.button.isConnected) stopReading();
-  const speech = window.speechSynthesis;
-  if (!speech || !list) return;
-  const put = () => {
-    if (!localVoice()) return false;
-    for (const words of list.querySelectorAll("[data-aloud]:not([data-bound])")) {
-      words.dataset.bound = "1";
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "ds-btn mvd-aloud";
-      button.textContent = t("voice.read");
-      words.after(button);
-      button.addEventListener("click", () => {
-        const mine = reading?.button === button;
-        stopReading();
-        if (mine) return;
-        active?.drop();
-        const voice = localVoice();
-        if (!voice) return;
-        const saying = new SpeechSynthesisUtterance(words.textContent);
-        saying.voice = voice;
-        saying.lang = voice.lang;
-        const done = () => { if (reading?.saying === saying) stopReading(); };
-        saying.onend = done;
-        saying.onerror = done;
-        reading = { button, saying, label: t("voice.read") };
-        button.textContent = t("voice.read_stop");
-        speech.speak(saying);
+  if (!list) return;
+  const state = await json(API).catch(() => null);
+  let there = window.AudioContext ? state?.aloud || null : null;
+  const bind = (words) => {
+    words.dataset.bound = "1";
+    const box = document.createElement("div");
+    box.className = "mvd-aloud";
+    box.innerHTML = `<div class="mvd-form-actions"><button class="ds-btn mvd-aloud__read" type="button">${esc(t("voice.read"))}</button>
+      <button class="ds-btn mvd-aloud__other" type="button" hidden>${esc(t("voice.aloud.other"))}</button></div>
+      <p class="mvd-aloud__said ds-muted" role="status"></p>
+      <div class="mvd-voice__ask" role="group" tabindex="-1" hidden></div>`;
+    words.after(box);
+    const [button, other, said, ask] = [".mvd-aloud__read", ".mvd-aloud__other", ".mvd-aloud__said", ".mvd-voice__ask"].map((c) => box.querySelector(c));
+
+    const read = (which) => {
+      stopReading();
+      active?.drop();
+      const mine = { button, said, label: t("voice.read"), end: () => {} };
+      const still = () => reading === mine;
+      const done = () => { if (still()) stopReading(); };
+      reading = mine;
+      button.textContent = t("voice.read_stop");
+      other.hidden = !there;
+      if (which === DEVICE) {
+        said.textContent = "";
+        mine.end = sayHere(words.textContent, done);
+        return;
+      }
+      const { name, source } = there;
+      said.textContent = t("voice.aloud.loading", { name });
+      mine.end = sayThere(words.textContent, source, (how, error) => {
+        if (!still()) return;
+        if (how === "playing") said.textContent = "";
+        else stopReading();
+        if (how !== "failed") return;
+        said.textContent = aloudError(t, error, name);
+        // Settings changed since the page was drawn: the next tap goes by what is on now.
+        if (["source_changed", "no_key"].includes(error?.detail?.code)) {
+          json(API).then((fresh) => { there = fresh.aloud; other.hidden = !there; }, () => {});
+        }
       });
-    }
+    };
+
+    const choose = () => {
+      const here = Boolean(localVoice());
+      ask.setAttribute("aria-label", t("voice.aloud.title"));
+      ask.innerHTML = `<p>${esc(t(here ? "voice.aloud.ask" : "voice.aloud.ask_only", { name: there.name }))}</p>
+        <div class="mvd-form-actions">${here ? `<button class="ds-btn" type="button" data-with="${DEVICE}">${esc(t("voice.aloud.device"))}</button>` : ""}
+        <button class="ds-btn" type="button" data-with="${esc(there.source)}">${esc(there.name)}</button>
+        <button class="ds-btn" type="button" data-with="">${esc(t("voice.aloud.no"))}</button></div>`;
+      ask.hidden = false;
+      ask.focus();
+      for (const pick of ask.querySelectorAll("[data-with]")) {
+        pick.addEventListener("click", () => {
+          const which = pick.dataset.with;
+          ask.hidden = true;
+          ask.innerHTML = "";
+          button.focus();
+          // "Do not read aloud" also takes an earlier yes back.
+          remembered.set(voiceKey(state.person), which);
+          if (which) read(which);
+        });
+      }
+    };
+
+    button.addEventListener("click", () => {
+      const mine = reading?.button === button;
+      stopReading();
+      if (mine || !ask.hidden) return;
+      if (!there) {
+        if (localVoice()) return read(DEVICE);
+        said.textContent = t("voice.aloud.error.no_voice");
+        return;
+      }
+      const chosen = remembered.get(voiceKey(state.person));
+      if (chosen === there.source || (chosen === DEVICE && localVoice())) read(chosen);
+      else choose();
+    });
+    other.addEventListener("click", () => {
+      stopReading();
+      if (ask.hidden) choose();
+    });
+  };
+  const put = () => {
+    if (!there && !localVoice()) return false;
+    for (const words of list.querySelectorAll("[data-aloud]:not([data-bound])")) bind(words);
     return true;
   };
   // Some browsers know their voices only a moment later.
-  if (!put()) speech.addEventListener("voiceschanged", put, { once: true });
+  if (!put()) window.speechSynthesis?.addEventListener("voiceschanged", put, { once: true });
 }

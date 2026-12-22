@@ -1,6 +1,8 @@
 # Changelog / Wijzigingen
 
 ## Unreleased / Niet uitgebracht
+- Read aloud with ElevenLabs (ADR 0022, #53): an answer of the Concierge can be read by a more natural voice (Settings > Voice, off by default, own key and voice id). The page first asks which voice and says that ElevenLabs gets the text. A voice on the device still works without it. Same right and limits as speaking. Not with OpenAI: its speech models end on 06-01-2027.
+- Voorlezen met ElevenLabs (ADR 0022, #53): een natuurlijkere stem kan een antwoord van de Concierge voorlezen (Instellingen > Spraak, standaard uit, eigen sleutel en stem-ID). De pagina vraagt eerst welke stem en zegt dat ElevenLabs de tekst krijgt. Een stem op het apparaat werkt nog steeds zonder. Hetzelfde recht en dezelfde grenzen als inspreken. Niet met OpenAI: die spraakmodellen stoppen op 06-01-2027.
 - Voice in Conversations (ADR 0022, #53): "Speak" also stands under the answer field of a conversation, with the same yes, rights and limits as at the Concierge.
 - Spraak in Gesprekken (ADR 0022, #53): "Inspreken" staat ook onder het antwoordveld van een gesprek, met dezelfde vraag vooraf, rechten en grenzen als bij de Concierge.
 - Voice at the Concierge (ADR 0022, #53): with voice on in Settings, "Speak" under the text field puts your words in it; you read them and press Send yourself. The page first asks whether the sound may go to the provider. "Read aloud" reads an answer with a voice on your device. See `docs/domains/ai.md`.

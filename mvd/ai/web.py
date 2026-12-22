@@ -3,13 +3,25 @@
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import Response
 
-from mvd.ai.voice import MAX_BYTES, MAX_SECONDS, NAMES, RATE, USE, Voice, VoiceError
+from mvd.ai.voice import (
+    ALOUD_NAMES,
+    MAX_BYTES,
+    MAX_CHARACTERS,
+    MAX_SECONDS,
+    NAMES,
+    RATE,
+    USE,
+    Voice,
+    VoiceError,
+)
 from mvd.core.context import Core
 from mvd.core.identity import Kind, Principal
 from mvd.core.permissions import Mode
@@ -18,10 +30,14 @@ from mvd.core.web import caller, perform
 SOUND = "application/octet-stream"
 LANGUAGE = re.compile(r"[a-z]{2}")
 MAX_LANGUAGES = 3
+# A character is at most twelve bytes in JSON (two escapes), and a little around it.
+MAX_TEXT_BYTES = MAX_CHARACTERS * 12 + 100
 STATUS = {
     "too_long": status.HTTP_413_CONTENT_TOO_LARGE,
     "too_short": status.HTTP_422_UNPROCESSABLE_CONTENT,
     "bad_sound": status.HTTP_422_UNPROCESSABLE_CONTENT,
+    "text_too_long": status.HTTP_413_CONTENT_TOO_LARGE,
+    "no_text": status.HTTP_422_UNPROCESSABLE_CONTENT,
     "source_changed": status.HTTP_409_CONFLICT,
     "no_key": status.HTTP_409_CONFLICT,
     "busy": status.HTTP_429_TOO_MANY_REQUESTS,
@@ -34,7 +50,7 @@ def refusal(code: str) -> HTTPException:
     # What the provider does wrong is a 502: MVD itself works.
     return HTTPException(
         STATUS.get(code, status.HTTP_502_BAD_GATEWAY),
-        {"code": code, "message": "no text from this sound"},
+        {"code": code, "message": "this turn did not go through"},
     )
 
 
@@ -60,14 +76,26 @@ def own_session(request: Request) -> Principal:
 PersonDep = Annotated[Principal, Depends(own_session)]
 
 
-async def _sound(request: Request) -> bytes:
+async def _body(request: Request, limit: int, code: str) -> bytes:
     """The body, read no further than the limit."""
     raw = bytearray()
     async for chunk in request.stream():
         raw += chunk
-        if len(raw) > MAX_BYTES:
-            raise refusal("too_long")
+        if len(raw) > limit:
+            raise refusal(code)
     return bytes(raw)
+
+
+def _text(raw: bytes) -> str:
+    """The text in ``{"text": "..."}``; the answer to anything else never repeats it."""
+    try:
+        text = json.loads(raw)["text"]
+        if isinstance(text, str):
+            text.encode()  # half a character, which no provider can be sent
+            return text
+    except (ValueError, KeyError, TypeError, RecursionError):
+        pass
+    raise HTTPException(status.HTTP_400_BAD_REQUEST, 'send {"text": "..."}')
 
 
 def router(core: Core) -> APIRouter:
@@ -82,13 +110,22 @@ def router(core: Core) -> APIRouter:
 
     @api.get("/voice")
     def state(who: PersonDep) -> dict[str, Any]:
-        """What this person can use: where speech goes (none without the right), and the form
-        of the sound."""
-        source = voice.source() if may(who) else None
+        """What this person can use: where speech goes and where a text to read aloud goes (none
+        without the right), and the form of the sound."""
+        allowed = may(who)
+        source = voice.source() if allowed else None
+        reader = voice.reader() if allowed else None
         return {
             # Under whose name the page keeps the yes to a provider, in this browser.
             "person": who.id,
             "listen": None if source is None else {"source": source, "name": NAMES[source]},
+            "aloud": None
+            if reader is None
+            else {
+                "source": reader,
+                "name": ALOUD_NAMES[reader],
+                "max_characters": voice.longest(),
+            },
             "rate": RATE,
             "max_seconds": MAX_SECONDS,
         }
@@ -109,8 +146,8 @@ def router(core: Core) -> APIRouter:
             raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, f"send {SOUND}")
         # Before the sound is read, so nobody without the right makes the server hold it.
         if not await run_in_threadpool(may, who):
-            await run_in_threadpool(_refuse, who)
-        sound = await _sound(request)
+            await run_in_threadpool(_refuse, who, "listen")
+        sound = await _body(request, MAX_BYTES, "too_long")
 
         def run() -> str:
             try:
@@ -120,10 +157,32 @@ def router(core: Core) -> APIRouter:
 
         return {"text": await run_in_threadpool(run)}
 
-    def _refuse(who: Principal) -> None:
+    @api.post("/voice/aloud", response_class=Response)
+    async def aloud(
+        request: Request,
+        who: PersonDep,
+        source: Annotated[str, Query(max_length=40)],
+    ) -> Response:
+        """A text as sound (MP3). The body is ``{"text": "..."}``; ``source`` is the one the
+        person agreed to."""
+        if request.headers.get("content-type") != "application/json":
+            raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, "send application/json")
+        if not await run_in_threadpool(may, who):
+            await run_in_threadpool(_refuse, who, "aloud")
+        text = _text(await _body(request, MAX_TEXT_BYTES, "text_too_long"))
+
+        def run() -> bytes:
+            try:
+                return voice.aloud(who, text, source)
+            except VoiceError as exc:
+                raise refusal(exc.code) from None
+
+        return Response(await run_in_threadpool(run), media_type="audio/mpeg")
+
+    def _refuse(who: Principal, what: str) -> None:
         if core.permissions.mode(who, USE) is None:
             perform(core, who, USE, lambda: None)  # records the refusal and answers 403
-        core.audit.append(who.actor, USE, "ai listen", "denied")
+        core.audit.append(who.actor, USE, f"ai {what}", "denied")
         raise HTTPException(status.HTTP_403_FORBIDDEN, f"not allowed: {USE}")
 
     return api

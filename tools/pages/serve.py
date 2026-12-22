@@ -78,6 +78,7 @@ def _prepare(folder: Path) -> None:
     voice.write_text("made-up-key", encoding="utf-8")
     voice.chmod(0o600)
     os.environ["MVD_AI_VOICE_OPENAI_KEY_FILE"] = str(voice)
+    os.environ["MVD_AI_VOICE_ELEVENLABS_KEY_FILE"] = str(voice)
     os.environ["MVD_VAULT_DIR"] = str(folder / "vault")
     os.environ["MVD_VAULT_KEY_FILE"] = str(key)
     os.environ["MVD_MONITORING_REGISTRY"] = str(folder / "monitoring.toml")
@@ -126,8 +127,10 @@ class Seed:
             agents[agent] = {"Authorization": f"Bearer {made[-1]}"}
         self.core.identities.add("sam", Kind.PERSON)
 
-        # On, so the pages show the button; ``voice.mjs`` answers in place of the provider.
+        # On, so the pages show the buttons; ``voice.mjs`` answers in place of the providers.
         self.core.settings.save("ai.voice.listen", "openai", "person:robin")
+        self.core.settings.save("ai.voice.elevenlabs_voice", "madeUpVoice0001", "person:robin")
+        self.core.settings.save("ai.voice.aloud", "elevenlabs", "person:robin")
         self.machine(me)
         self.wiki_and_talk(me, agents["assistant-a"], agents["assistant-b"])
         for title, more in (("Look at the backup", {"due": self.at(days=-2)[:10]}), ("Plan", {})):

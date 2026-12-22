@@ -128,6 +128,8 @@ the mail test:
 | `security.vault.reads_per_minute`, `security.vault.items_per_day` | Vault | none | 60 and 40; how fast an agent may read values, and from when many different ones give an alert ([security](domains/security.md)) |
 | `monitoring.ai.openrouter_key`, `.elevenlabs_key`, `.deepseek_key` (secret) | AI services | `MVD_AI_OPENROUTER_KEY_FILE`, `MVD_AI_ELEVENLABS_KEY_FILE`, `MVD_AI_DEEPSEEK_KEY_FILE` | none |
 | `ai.voice.listen`, `.turns_per_hour`, `.turns_per_day` | Voice | none | `off`, 60, 300; where speech becomes text and how often ([ai](domains/ai.md)) |
+| `ai.voice.aloud`, `.elevenlabs_voice`, `.aloud_characters` | Voice | none | `off`, none, 2000; who reads answers aloud, with which voice, and the longest text |
+| `ai.voice.elevenlabs_key` (secret) | Voice | `MVD_AI_VOICE_ELEVENLABS_KEY_FILE` | none |
 | `ai.voice.openai_key` (secret) | Voice | `MVD_AI_VOICE_OPENAI_KEY_FILE` | none |
 | `security.vault.directory`, `security.vault.key` | Vault | `MVD_VAULT_DIR`, `MVD_VAULT_KEY_FILE` | status only |
 | `system.server.*`, `monitoring.server.registry` | This server | `MVD_SYSTEM_*`, `MVD_MONITORING_REGISTRY` | status only |

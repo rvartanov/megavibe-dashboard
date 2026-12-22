@@ -142,7 +142,10 @@
 .mvd-voice__said{margin:0}
 .mvd-voice__ask[hidden],.mvd-voice__speak[hidden]{display:none}
 .mvd-voice__ask p{margin:0 0 var(--space-2)}
-.mvd-aloud{display:block;margin-top:var(--space-2)}
+.mvd-aloud{display:grid;gap:var(--space-2);margin-top:var(--space-2)}
+.mvd-aloud__said{margin:0}
+.mvd-aloud__said:empty{height:0}
+.mvd-aloud [hidden]{display:none}
 /* Monitoring: one sentence first, then rows a person reads top to bottom. Tokens only. */
 .mvd-mon-head{display:flex;align-items:center;gap:var(--space-2);font-size:var(--type-h3);font-weight:600;margin:0 0 var(--space-2)}
 .mvd-mon-head .mvd-state .ds-i{width:28px;height:28px}

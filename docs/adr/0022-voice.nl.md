@@ -1,6 +1,6 @@
 # ADR 0022: Spraak in MVD: wat er overkomt van RelaySynergy
 
-- Status: aanvaard door de beheerder, 22-12-2026. Stap 1 tot en met 3 en stap 6 zijn gebouwd ([ai](../domains/ai.md))
+- Status: aanvaard door de beheerder, 22-12-2026. Stap 1 tot en met 3, 5 en 6 zijn gebouwd ([ai](../domains/ai.md))
 - Issue: #53
 - Bouwt voort op: [ADR 0002](0002-connections.nl.md), [ADR 0004](0004-concierge.nl.md),
   [ADR 0008](0008-focus.nl.md), [ADR 0011](0011-one-product.nl.md)
@@ -124,8 +124,9 @@ Elke stap is een eigen kleine pull request die veilig gemerged kan worden zonder
 4. `mvd-speech` met faster-whisper, de systemd-unit en een regel in de lijst voor het inrichten;
    daarna Piper. Meet eerst welk formaat model de server aankan. Bij een kleine server kan de
    uitkomst zijn dat lokale spraak ergens anders draait; dat vraagt een eigen besluit.
-5. Voorlezen met OpenAI en ElevenLabs. Onafhankelijke controle: er gaat persoonlijke tekst de
-   server uit.
+5. Voorlezen met ElevenLabs. Onafhankelijke controle: er gaat persoonlijke tekst de server uit.
+   Niet met OpenAI, dat besluit 5 nog noemt: het adres en de modellen daarvoor stoppen op
+   06-01-2027, en wat ervoor in de plaats komt is een live verbinding, die dit ADR niet gebruikt.
 6. De knop bij Gesprekken.
 
 Stap 4 kan vóór de aanbieder uit stap 2 komen als er geen geluid naar buiten mag.

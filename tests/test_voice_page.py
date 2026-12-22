@@ -87,7 +87,9 @@ def test_every_reason_and_text_of_voice_is_there() -> None:
     assert found is not None
     codes = set(re.findall(r'"([a-z_]+)"', found.group(1)))
     # The sound the page makes itself is never malformed, so that one has no own text.
-    assert set(STATUS) - {"bad_sound"} <= codes
+    own = {"bad_sound", "no_text", "text_too_long"}  # an answer to read always has a text
+    assert set(STATUS) - own <= codes
+    assert "voice.aloud.error.text_too_long" in source
     keys = set(re.findall(r'"(voice\.[a-z_.]+)"', source)) | {f"voice.error.{c}" for c in codes}
     folder = STATIC.parents[1] / "core" / "i18n"
     for lang in ("en", "nl"):

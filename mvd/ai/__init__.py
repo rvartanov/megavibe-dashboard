@@ -1,4 +1,4 @@
-"""AI: for now only voice at the Concierge (ADR 0022): speech to text. Agents, models and
+"""AI: for now only voice at the Concierge (ADR 0022): speech to text and back. Agents, models and
 providers, budget and MCP servers are not moved into MVD yet."""
 
 from __future__ import annotations
