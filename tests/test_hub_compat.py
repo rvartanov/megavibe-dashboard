@@ -10,6 +10,8 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+import threading
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -19,8 +21,17 @@ from fastapi.testclient import TestClient
 
 from mvd import cli
 from mvd.app import build_core, create_app, hub_compat_app, hub_import, hub_token_revoke
-from mvd.communication import hub_compat
-from mvd.communication.conversations import CREATE, MANAGE, READ, TASK_STATUS, WRITE
+from mvd.communication import Service, hub_compat
+from mvd.communication.conversations import (
+    CREATE,
+    MANAGE,
+    READ,
+    SIGNAL,
+    TASK_ASSIGN,
+    TASK_STATUS,
+    WAITS_PER_PRINCIPAL,
+    WRITE,
+)
 from mvd.core.context import Core
 from mvd.core.identity import Kind, Principal
 from mvd.docs.log import LOG_READ, LOG_WRITE
@@ -524,7 +535,6 @@ def test_routes_not_kept_answer_not_found(core: Core, client: TestClient) -> Non
     for method, path in (
         ("GET", "/aria/check"),
         ("GET", "/wake/beacons"),
-        ("GET", "/wait"),
         ("POST", "/participants/x/tokens"),
         ("POST", "/session"),
         ("GET", "/passkeys"),
@@ -553,3 +563,172 @@ def test_an_entry_write_needs_no_read_grant(
     assert put.status_code == 200, put.text
     entry = Registers(core.store).entries("waiting")[0]
     assert entry.data["owner"] == principal(core, "alex-example").id
+
+
+# -- waiting (GET /v0/wait) ----------------------------------------------------------
+
+
+def alex_posts(core: Core, admin: Principal, conversation: str, text: str, **kw: Any) -> Any:
+    alex = grant(core, admin, "alex-example", MEMBER)
+    return Service(core, core.perform).post(alex, conversation, text, **kw)
+
+
+def wait_in_thread(client: TestClient, query: str, value: str = BOT_TOKEN) -> dict[str, Any]:
+    """Start ``GET /v0/wait?query`` in a thread; the dict gets the answer and its time."""
+    out: dict[str, Any] = {}
+
+    def run() -> None:
+        began = time.monotonic()
+        out["answer"] = call(client, "GET", f"/wait?{query}", value)
+        out["seconds"] = time.monotonic() - began
+
+    out["thread"] = threading.Thread(target=run, daemon=True)
+    out["thread"].start()
+    return out
+
+
+def test_wait_answers_as_soon_as_a_message_for_the_caller_arrives(
+    core: Core, client: TestClient, admin: Principal
+) -> None:
+    grant(core, admin, "ops-bot", MEMBER)
+    waiting = wait_in_thread(client, "after=1&timeout=30")
+    time.sleep(0.3)
+    alex_posts(core, admin, "cv_00000000000000c1", "a question for @ops-bot")
+    waiting["thread"].join(15)
+    answer = waiting["answer"]
+    assert answer.status_code == 200, answer.text
+    assert waiting["seconds"] < 15
+    body = answer.json()
+    assert [m["text"] for m in body["messages"]] == ["a question for @ops-bot"]
+    message = body["messages"][0]
+    assert (message["conversation"], message["sender"], message["mentions"]) == (
+        CIRCLE,
+        ALEX,
+        [BOT],
+    )
+    assert body["up_to"] == message["seq"]
+
+
+def test_wait_answers_empty_after_the_timeout(
+    core: Core, client: TestClient, admin: Principal
+) -> None:
+    grant(core, admin, "ops-bot", MEMBER)
+    began = time.monotonic()
+    answer = call(client, "GET", "/wait?timeout=1", BOT_TOKEN)
+    assert answer.status_code == 200
+    assert answer.json() == {"messages": [], "up_to": 1}
+    assert 0.9 <= time.monotonic() - began < 5
+    # Without after it starts at the newest message: the old mention is not returned.
+    assert call(client, "GET", "/wait?timeout=0", BOT_TOKEN).json()["messages"] == []
+    # From the start, the imported mention is there at once.
+    old = call(client, "GET", "/wait?after=0", BOT_TOKEN).json()
+    assert [m["id"] for m in old["messages"]] == ["m_0000000000000001"]
+
+
+def test_wait_scope_direct_leaves_out_what_is_not_for_the_caller(
+    core: Core, client: TestClient, admin: Principal
+) -> None:
+    grant(core, admin, "ops-bot", MEMBER)
+    alex_posts(core, admin, "cv_00000000000000c1", "general news for the circle")
+    direct = call(client, "GET", "/wait?after=1&timeout=1", BOT_TOKEN).json()
+    assert direct["messages"] == []
+    assert direct["up_to"] == 2  # the cursor moves past it
+    everything = call(client, "GET", "/wait?after=1&scope=all&timeout=1", BOT_TOKEN).json()
+    assert [m["text"] for m in everything["messages"]] == ["general news for the circle"]
+
+
+def test_wait_never_shows_a_conversation_the_caller_cannot_read(
+    core: Core, client: TestClient, admin: Principal
+) -> None:
+    grant(core, admin, "ops-bot", MEMBER)
+    grant(core, admin, "eve-agent", MEMBER)
+    # The bot has the grant on the space but is no member of the private conversation.
+    alex_posts(core, admin, "cv_00000000000000c2", "only for eve")
+    answer = call(client, "GET", "/wait?after=1&scope=all&timeout=1", BOT_TOKEN).json()
+    assert answer == {"messages": [], "up_to": 2}
+    eve = call(client, "GET", "/wait?after=1&timeout=1", EVE_TOKEN).json()
+    assert [m["text"] for m in eve["messages"]] == ["only for eve"]
+    assert eve["messages"][0]["conversation"] == PRIVATE
+
+
+def test_wait_without_a_read_grant_is_refused(core: Core, client: TestClient) -> None:
+    answer = call(client, "GET", "/wait?timeout=1", BOT_TOKEN)
+    assert answer.status_code == 403
+    assert "ops-bot" in " ".join(denied(core, READ))
+
+
+@pytest.mark.parametrize(
+    "query", ["after=abc", "after=-1", "timeout=soon", "timeout=-5", "scope=everything"]
+)
+def test_wait_rejects_bad_parameters(
+    core: Core, client: TestClient, admin: Principal, query: str
+) -> None:
+    grant(core, admin, "ops-bot", MEMBER)
+    answer = call(client, "GET", f"/wait?{query}", BOT_TOKEN)
+    assert answer.status_code == 400
+    assert answer.json()["error"] == "invalid"
+
+
+def test_wait_is_get_only_and_needs_a_hub_token(client: TestClient) -> None:
+    assert call(client, "POST", "/wait", BOT_TOKEN).status_code == 405
+    assert call(client, "GET", "/wait?timeout=1", None).status_code == 401
+
+
+def test_waits_are_capped_per_principal(core: Core, client: TestClient, admin: Principal) -> None:
+    bot = grant(core, admin, "ops-bot", MEMBER)
+    for _ in range(WAITS_PER_PRINCIPAL):
+        assert SIGNAL.take(bot.id)
+    try:
+        answer = call(client, "GET", "/wait?timeout=1", BOT_TOKEN)
+        assert answer.status_code == 429
+        assert answer.json()["error"] == "too_many_streams"
+    finally:
+        for _ in range(WAITS_PER_PRINCIPAL):
+            SIGNAL.give_back(bot.id)
+    assert call(client, "GET", "/wait?timeout=1", BOT_TOKEN).status_code == 200
+
+
+def test_a_token_revoked_during_a_wait_ends_it(
+    core: Core, client: TestClient, admin: Principal
+) -> None:
+    grant(core, admin, "ops-bot", MEMBER)
+    waiting = wait_in_thread(client, "after=1&timeout=30")
+    time.sleep(0.3)
+    assert hub_token_revoke(core, "t_bot") is True
+    waiting["thread"].join(15)
+    assert waiting["answer"].status_code == 401
+    assert waiting["seconds"] < 15
+
+
+def test_participants_are_the_people_in_readable_conversations(
+    core: Core, client: TestClient, admin: Principal
+) -> None:
+    grant(core, admin, "ops-bot", MEMBER)
+    people = call(client, "GET", "/participants", BOT_TOKEN).json()
+    assert {p["id"]: p["name"] for p in people} == {ALEX: "alex-example", BOT: "ops-bot"}
+    assert {p["kind"] for p in people} == {"human", "agent"}
+    # Eve shares no conversation with the bot: not listed.
+    assert EVE not in {p["id"] for p in people}
+
+
+def test_attention_act_marks_read_and_moves_tasks(
+    core: Core, client: TestClient, admin: Principal
+) -> None:
+    grant(core, admin, "ops-bot", MEMBER)
+    core.permissions.grant(principal(core, "alex-example"), by=admin, pattern=TASK_ASSIGN)
+    task = alex_posts(
+        core, admin, "cv_00000000000000c1", "check it", kind="task", assignee="ops-bot"
+    )
+    items = {i["id"] for i in call(client, "GET", "/attention", BOT_TOKEN).json()["items"]}
+    assert items == {f"conv:{CIRCLE}", f"task:{task.id}"}
+
+    def act(item: str, action: str) -> Any:
+        return call(
+            client, "POST", "/attention/act", BOT_TOKEN, json={"item": item, "action": action}
+        )
+
+    assert act(f"conv:{CIRCLE}", "read").status_code == 200
+    assert act(f"task:{task.id}", "accept").json()["message"]["status"] == "accepted"
+    assert call(client, "GET", "/attention", BOT_TOKEN).json()["items"] == []
+    assert act(f"task:{task.id}", "later").status_code == 400
+    assert act("proposal:x", "accept").status_code == 400

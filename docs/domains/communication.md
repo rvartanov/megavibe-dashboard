@@ -41,7 +41,7 @@ same answer as for a conversation that does not exist. Every grant may be limite
 
 | Action | Risk | What |
 |---|---|---|
-| `communication.conversation.read` | read | List, read, inbox, attention, read markers |
+| `communication.conversation.read` | read | List, read, inbox, attention, read markers, waiting for new messages, the participants of your conversations |
 | `communication.conversation.create` | write | Start a conversation in a space, with its first members |
 | `communication.message.write` | write | Write in a conversation |
 | `communication.member.manage` | write | Add a member to a circle (they then read its whole history) |
@@ -72,8 +72,14 @@ Under `/api/communication`:
 The hub's names and arguments, so agents keep their prompts: `hub_conversations`, `hub_read`
 (`conversation`, `after`, `limit`, and new `mark_read`), `hub_post`, `hub_start` (`domain` is
 the space; `visibility` `circle` or `private`), `hub_invite`, `hub_task_status`, `hub_inbox`,
-`hub_mark_seen` and `hub_attention`. Not here yet: `hub_wait`, `hub_wake_settings`,
-`hub_wake_routes`, `hub_attention_act`, profiles and the handbook tools.
+`hub_mark_seen`, `hub_attention`, `hub_attention_act` (`read` on `conv:<id>`; `accept`,
+`done` or `refuse` on `task:<id>`; no "later"), `hub_me` (id,
+name, kind and per space `view`, `advise` or `manage` from the grants), `hub_participants`
+(you and the members of the conversations you may read) and `hub_wait` (`after`, `scope`
+`direct` or `all`, `timeout_seconds` 1 to 55, default 50: returns as soon as a message for
+you arrives, or empty after the timeout, with `up_to` for the next call; at most 4 open waits
+per principal and 16 in all). Wake settings and routes are core wake (ADR 0009); the
+handbook tools are in the docs domain.
 
 ## The page
 

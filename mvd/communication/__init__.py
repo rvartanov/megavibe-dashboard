@@ -8,13 +8,14 @@ grant. The MCP tools keep the hub's names (``hub_*``) and argument shapes where 
 
 The hub's ``/v0`` API for old hub tokens is :mod:`mvd.communication.hub_compat`
 (``docs/migration/hub.md``). Not here yet (later changes): OAuth clients, beacons and wake
-routes (core wake is used instead), file sharing, public conversations, ``hub_wait`` and
-the "Waits on you" page.
+routes (core wake is used instead), file sharing, public conversations, "later" marks on
+the attention list and the "Waits on you" page.
 """
 
 from __future__ import annotations
 
 import functools
+import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from typing import Any
@@ -32,13 +33,20 @@ from mvd.communication.conversations import (
     READ,
     READ_LIMIT,
     SCHEMA,
+    SIGNAL,
     TASK_ASSIGN,
     TASK_STATUS,
+    WAIT_DEFAULT,
+    WAIT_MAX,
+    WAIT_POLL,
+    WAIT_SCOPES,
     WRITE,
+    Busy,
     Conflict,
     Conversation,
     ConversationError,
     Conversations,
+    Ended,
     Message,
     NotFound,
     TooMany,
@@ -48,7 +56,7 @@ from mvd.communication.conversations import (
 from mvd.core.actions import Action, Risk
 from mvd.core.context import Core
 from mvd.core.domain import Domain, NavItem
-from mvd.core.identity import Principal
+from mvd.core.identity import Kind, Principal
 from mvd.core.permissions import Mode, RoleTemplate
 from mvd.core.tools import Tool, ToolError
 from mvd.core.web import CallerDep
@@ -260,6 +268,91 @@ class Service:
         self._require_some(who, READ)
         return self.store.attention(who, self.readable(who))
 
+    def attention_act(self, who: Principal, item: object, action: object) -> dict[str, Any]:
+        """One action on an item of :meth:`attention`, with the caller's own rights:
+        ``read`` on ``conv:<id>``; ``accept``, ``done`` or ``refuse`` on ``task:<id>``."""
+        if not isinstance(item, str) or len(item) > 200 or not isinstance(action, str):
+            raise ConversationError("item is like conv:<id> or task:<id>")
+        kind, _, ref = item.partition(":")
+        if kind not in ("conv", "task") or not ref:
+            raise ConversationError("item is like conv:<id> or task:<id>")
+        if action in ("later", "back"):
+            raise ConversationError("setting an item aside for later is not in MVD yet")
+        if kind == "conv" and action == "read":
+            return {"ok": True, "read_upto": self.mark_read(who, ref, None)}
+        if kind == "task" and action in ("accept", "done", "refuse"):
+            status = {"accept": "accepted", "done": "done", "refuse": "refused"}[action]
+            return {"ok": True, "message": self.task_status(who, ref, status).to_json()}
+        raise ConversationError(f"no action {action} for {kind}")
+
+    def me(self, who: Principal) -> dict[str, Any]:
+        """Who the caller is, the hub's way: ``domains`` names each space with ``manage``,
+        ``advise`` or ``view``, worked out from the caller's grants. About the caller
+        itself, so it needs no grant here (an empty ``domains`` then); the MCP tool is
+        shown with the read right, like the other ``hub_*`` tools."""
+        allowed = self._core.permissions.allowed
+        domains: dict[str, str] = {}
+        for space in self.store.spaces():
+            scope = scope_of(space)
+            for layer, action in (("manage", MANAGE), ("advise", WRITE), ("view", READ)):
+                if allowed(who, action, scope):
+                    domains[space] = layer
+                    break
+        return {
+            "id": who.id,
+            "name": who.name,
+            "kind": "human" if who.kind is Kind.PERSON else "agent",
+            # MVD has no platform roles: what the caller may do comes from grants.
+            "role": "member",
+            "domains": domains,
+            "last_seq": self.store.last_seq(),
+        }
+
+    def participants(self, who: Principal) -> list[dict[str, Any]]:
+        """The caller and the members of the conversations it may read."""
+        self._require_some(who, READ)
+        return self.store.people(who, self.readable(who))
+
+    def wait(
+        self,
+        who: Principal,
+        *,
+        after: int | None = None,
+        scope: str = "direct",
+        timeout: int = WAIT_DEFAULT,
+        current: Callable[[], Principal | None] | None = None,
+    ) -> dict[str, Any]:
+        """Long poll (the hub's ``/v0/wait``): the new messages for the caller as soon as
+        there are any, or none after ``timeout`` seconds (1 to 55). ``up_to`` is where the
+        next wait starts. ``current`` gives the caller again on every look (None: its
+        credential ended), so a revoked token or a removed grant ends the wait."""
+        if scope not in WAIT_SCOPES:
+            raise ConversationError("scope is direct or all")
+        if after is not None and (not isinstance(after, int) or after < 0):
+            raise ConversationError("after is a whole number, 0 or more")
+        seconds = max(1, min(timeout, WAIT_MAX))
+        self._require_some(who, READ)
+        start = self.store.last_seq() if after is None else after
+        signal = SIGNAL
+        if not signal.take(who.id):
+            raise Busy("too many open waits")
+        try:
+            deadline = time.monotonic() + seconds
+            while True:
+                caller = who if current is None else current()
+                if caller is None:
+                    raise Ended("credential no longer valid")
+                seen = signal.generation()
+                self._require_some(caller, READ)
+                found, cursor = self.store.messages_for(caller, self.readable(caller), start, scope)
+                left = deadline - time.monotonic()
+                if found or left <= 0:
+                    return {"messages": [m.to_json() for m in found], "up_to": cursor}
+                start = cursor
+                signal.wait(seen, min(left, WAIT_POLL))
+        finally:
+            signal.give_back(who.id)
+
 
 # -- HTTP ---------------------------------------------------------------------
 
@@ -421,6 +514,10 @@ def tools(core: Core) -> list[Tool]:
             raise ToolError("no such conversation or message") from None
         except TooMany as exc:
             raise ToolError(f"too many {exc}; try again later") from None
+        except Busy:
+            raise ToolError("too many open waits; end one first") from None
+        except Ended:
+            raise ToolError("you are no longer active") from None
         except (Conflict, ConversationError) as exc:
             raise ToolError(str(exc)) from None
 
@@ -492,6 +589,33 @@ def tools(core: Core) -> list[Tool]:
 
     def attention(who: Principal, args: Mapping[str, Any]) -> dict[str, Any]:
         return service.attention(who)
+
+    def attention_act(who: Principal, args: Mapping[str, Any]) -> dict[str, Any]:
+        item = _string(args, "item") or ""
+        action = _string(args, "action") or ""
+        out: dict[str, Any] = call(lambda: service.attention_act(who, item, action))
+        return out
+
+    def me(who: Principal, args: Mapping[str, Any]) -> dict[str, Any]:
+        return service.me(who)
+
+    def participants(who: Principal, args: Mapping[str, Any]) -> dict[str, Any]:
+        return {"participants": service.participants(who)}
+
+    def wait(who: Principal, args: Mapping[str, Any]) -> dict[str, Any]:
+        after = None if args.get("after") is None else _integer(args, "after", 0)
+        scope = _string(args, "scope", required=False) or "direct"
+        timeout = _integer(args, "timeout_seconds", WAIT_DEFAULT)
+
+        def still() -> Principal | None:
+            # The caller as it called (a role token stays that role), while it is active.
+            found = core.identities.get(who.id)
+            return who if found is not None and found.active else None
+
+        out: dict[str, Any] = call(
+            lambda: service.wait(who, after=after, scope=scope, timeout=timeout, current=still)
+        )
+        return out
 
     def schema(properties: dict[str, Any], required: Sequence[str] = ()) -> dict[str, Any]:
         out: dict[str, Any] = {
@@ -610,6 +734,55 @@ def tools(core: Core) -> list[Tool]:
             " private conversations) and your open tasks, plus other unread counts." + untrusted,
             attention,
             action=READ,
+        ),
+        Tool(
+            "hub_attention_act",
+            "Do one action on an item from hub_attention, with your own rights: read on"
+            " conv:<id> marks it read; accept, done or refuse on task:<id> sets the task's"
+            " status. Setting an item aside for later is not in MVD.",
+            attention_act,
+            action=READ,
+            read_only=False,
+            schema=schema(
+                {
+                    "item": {"type": "string", "maxLength": 200},
+                    "action": {
+                        "type": "string",
+                        "enum": ["read", "accept", "done", "refuse"],
+                    },
+                },
+                ["item", "action"],
+            ),
+        ),
+        Tool(
+            "hub_me",
+            "Who you are here: id, name, human or agent, and per space (domain) whether"
+            " you may view, advise (write) or manage, from your grants.",
+            me,
+            action=READ,
+        ),
+        Tool(
+            "hub_participants",
+            "You and the members of the conversations you may read (id, name, human or agent).",
+            participants,
+            action=READ,
+        ),
+        Tool(
+            "hub_wait",
+            "Wait until there are new messages for you, then return them. scope=direct"
+            " (default): private conversations, mentions and tasks for you; scope=all:"
+            " everything in the conversations you may read. Returns up_to: pass it as"
+            f" after next time. Waits at most timeout_seconds (1-{WAIT_MAX}, default"
+            f" {WAIT_DEFAULT})." + untrusted,
+            wait,
+            action=READ,
+            schema=schema(
+                {
+                    "after": {"type": "integer", "minimum": 0},
+                    "scope": {"type": "string", "enum": list(WAIT_SCOPES)},
+                    "timeout_seconds": {"type": "integer", "minimum": 1, "maximum": WAIT_MAX},
+                }
+            ),
         ),
     ]
 

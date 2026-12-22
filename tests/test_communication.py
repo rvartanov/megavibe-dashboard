@@ -4,6 +4,8 @@ wake, routes and the hub's MCP tools. Synthetic principals and texts only."""
 from __future__ import annotations
 
 import sqlite3
+import threading
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -25,7 +27,7 @@ from mvd.communication.conversations import (
 )
 from mvd.core.context import Core
 from mvd.core.identity import Kind, Principal
-from mvd.core.mcp import run_tool, tools_of
+from mvd.core.mcp import run_tool, tools_of, visible
 from mvd.core.tools import ToolError
 
 MVD = "https://mvd.example.test"
@@ -442,6 +444,10 @@ def test_the_hub_tools_keep_their_names_and_shapes(core: Core, admin: Principal)
         "hub_inbox",
         "hub_mark_seen",
         "hub_attention",
+        "hub_attention_act",
+        "hub_me",
+        "hub_participants",
+        "hub_wait",
     }
 
     def run(who: Principal, name: str, args: dict[str, Any]) -> Any:
@@ -506,3 +512,71 @@ def test_the_menu_entry_sits_in_the_ai_group(
         "icon": "bell",
         "group": "ai",
     } in items
+
+
+def _tool(core: Core, who: Principal, name: str, args: dict[str, Any]) -> Any:
+    result = run_tool(core, who, tools_of(core)[name], args)
+    if result.is_error:
+        raise ToolError(str(result.content))
+    return result.structured_content
+
+
+def test_the_new_hub_tools_show_only_with_a_read_grant(core: Core, admin: Principal) -> None:
+    nobody, _ = _someone(core, admin, "agent-none", ())
+    reader, _ = _someone(core, admin, "agent-reader", (READ,))
+    added = {"hub_me", "hub_wait", "hub_participants", "hub_attention_act"}
+    assert not added & {t.name for t in visible(core, nobody, tools_of(core))}
+    assert added <= {t.name for t in visible(core, reader, tools_of(core))}
+    me = _tool(core, reader, "hub_me", {})
+    assert (me["id"], me["kind"], me["role"], me["domains"]) == (reader.id, "agent", "member", {})
+    with pytest.raises(ToolError, match="not allowed"):
+        _tool(core, nobody, "hub_wait", {"timeout_seconds": 1})
+
+
+def test_hub_wait_me_participants_and_attention_act(core: Core, admin: Principal) -> None:
+    lead, _ = _someone(core, admin, "agent-lead", (*MEMBER, TASK_ASSIGN))
+    b, _ = _someone(core, admin, "agent-b")
+    _someone(core, admin, "agent-outside")
+    cid = _tool(core, lead, "hub_start", {"domain": "ops", "title": "Ops", "members": [b.id]})[
+        "conversation"
+    ]["id"]
+    assert _tool(core, b, "hub_me", {})["domains"] == {"ops": "advise"}
+    people = _tool(core, b, "hub_participants", {})["participants"]
+    assert {p["name"] for p in people} == {"agent-lead", "agent-b"}
+
+    # Nothing new: an empty answer after the timeout, with where to go on from.
+    began = time.monotonic()
+    empty = _tool(core, b, "hub_wait", {"timeout_seconds": 1})
+    assert empty == {"messages": [], "up_to": 0}
+    assert time.monotonic() - began >= 0.9
+
+    out: dict[str, Any] = {}
+
+    def wait() -> None:
+        began = time.monotonic()
+        out["answer"] = _tool(core, b, "hub_wait", {"after": 0, "timeout_seconds": 30})
+        out["seconds"] = time.monotonic() - began
+
+    waiter = threading.Thread(target=wait, daemon=True)
+    waiter.start()
+    time.sleep(0.3)
+    task = _tool(
+        core,
+        lead,
+        "hub_post",
+        {"conversation": cid, "text": "please check", "kind": "task", "assignee": b.id},
+    )["message"]
+    waiter.join(15)
+    assert out["seconds"] < 15
+    assert [m["id"] for m in out["answer"]["messages"]] == [task["id"]]
+    assert out["answer"]["up_to"] == task["seq"]
+
+    items = {i["id"] for i in _tool(core, b, "hub_attention", {})["items"]}
+    assert items == {f"task:{task['id']}"}
+    done = _tool(core, b, "hub_attention_act", {"item": f"task:{task['id']}", "action": "done"})
+    assert done["message"]["status"] == "done"
+    assert _tool(core, b, "hub_attention_act", {"item": f"conv:{cid}", "action": "read"})["ok"]
+    with pytest.raises(ToolError, match="later"):
+        _tool(core, b, "hub_attention_act", {"item": f"conv:{cid}", "action": "later"})
+    with pytest.raises(ToolError, match="scope"):
+        _tool(core, b, "hub_wait", {"scope": "everything", "timeout_seconds": 1})

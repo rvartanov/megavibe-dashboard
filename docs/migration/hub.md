@@ -51,7 +51,7 @@ next section. "Service" names the call that does the work (each goes through `Co
 | `GET /v0/me` | yes | principal; `domains` from the caller's MVD grants per space |
 | `GET /v0/inbox`, `POST /v0/inbox/seen` | yes | communication `Service.inbox`, `mark_seen` |
 | `GET /v0/attention` | yes | communication `Service.attention` |
-| `POST /v0/attention/act` | no | "later" marks are not in MVD yet |
+| `POST /v0/attention/act` | yes | `Service.attention_act`: `read` on `conv:<id>`, `accept`, `done`, `refuse` on `task:<id>`; `later` and `back` give 400 (no "later" marks in MVD yet) |
 | `GET /v0/conversations`, `POST /v0/conversations` | yes | `Service.conversations`, `start` |
 | `GET/POST /v0/conversations/{id}/members` | yes | `Service.read` (members), `add_member` |
 | `GET/POST /v0/conversations/{id}/messages` | yes | `Service.read`, `post` |
@@ -67,8 +67,10 @@ next section. "Service" names the call that does the work (each goes through `Co
 | `GET/PUT /v0/registers/{name}/entries/{key}` | yes | `reg_history`, `reg_write` |
 | `PUT /v0/handbook/meta` | no | MVD has an owner only, no page class or domain; use `hb_meta` on MVD's `/mcp` |
 | `/v0/handbook/proposals*` | no | MVD's review of proposals arrives in its own change |
-| `GET /v0/wait`, `/v0/stream`, `/v0/conversations/{id}/stream` | no | long poll and streams: to core wake, later step |
-| `/v0/participants*`, `/v0/profile`, `/v0/domains*` | no | principals, grants and roles are managed in MVD |
+| `GET /v0/wait` | yes | `Service.wait`: the hub's long poll, see below |
+| `/v0/stream`, `/v0/conversations/{id}/stream` | no | streams: use `/v0/wait`, or core wake (ADR 0009) |
+| `GET /v0/participants` | yes | `Service.participants`: the caller and the members of the conversations it may read |
+| other `/v0/participants*`, `/v0/profile`, `/v0/domains*` | no | principals, grants and roles are managed in MVD |
 | `POST /v0/participants/{id}/tokens`, `DELETE /v0/tokens/{id}` | no | tokens are issued in MVD; `mvd hub token revoke` |
 | `/v0/session*`, `/v0/passkeys*` | no | replaced by MVD sign-in (passkeys) |
 | `/oauth/*`, `/.well-known/oauth-*`, `/v0/oauth/*` | no | replaced by MVD OAuth on MVD's `/mcp` |
@@ -84,10 +86,17 @@ MCP is not served on the compatibility listener. MVD's own `/mcp` already has th
 `hub_conversations`, `hub_read`, `hub_post`, `hub_start`, `hub_invite`, `hub_task_status`,
 `hub_inbox`, `hub_mark_seen`, `hub_attention`, `hb_list`, `hb_read`, `hb_search`,
 `hb_history`, `hb_write`, `hb_restore`, `hb_log`, `hb_log_read`, `reg_list`, `reg_write`,
-`reg_define`. Not in MVD yet: `hub_me`, `hub_participants`, `hub_profile`, `hub_set_profile`,
-`hub_wait`, `hub_wake_settings`, `hub_wake_routes`, `hub_attention_act`, `hb_propose`,
-`hb_proposals`, `hb_review`. An MCP client moves by connecting to MVD's `/mcp` with MVD OAuth
-or a role token; its hub OAuth grant is not carried over.
+`reg_define`, `hub_me`, `hub_participants`, `hub_wait` and `hub_attention_act`. The others
+went elsewhere:
+
+| Hub tool | In MVD |
+| --- | --- |
+| `hub_profile`, `hub_set_profile` | principals are managed in MVD (Access); `hub_me` and `hub_participants` give id, name and kind |
+| `hub_wake_settings`, `hub_wake_routes` | core wake (ADR 0009): wake options per principal, set with `/api/core/wake` ([wake](../wake.md)) |
+| `hb_propose`, `hb_proposals`, `hb_review` | MVD's own proposals and approvals (`mvd_propose`, `mvd_proposal` on any tool call), in its own change for the wiki |
+
+An MCP client moves by connecting to MVD's `/mcp` with MVD OAuth or a role token; its hub OAuth
+grant is not carried over.
 
 ## Known differences on kept routes
 
@@ -99,6 +108,19 @@ or a role token; its hub OAuth grant is not carried over.
   with `view`, `advise` or `manage`, worked out from the caller's MVD grants.
 - **Messages** have no `sender_layer` or `sender_role`; they carry MVD's `role` instead.
 - **Inbox** has no `seen`: MVD keeps a read marker per conversation.
+- **Waiting** (`GET /v0/wait`, `hub_wait`) takes the hub's `after` (default: the newest
+  message now), `scope` (`direct`, the default: private conversations, mentions and tasks for
+  the caller; `all`: everything in the conversations it may read) and `timeout` (1 to 55
+  seconds, default 50), and answers `{"messages": [...], "up_to": seq}` as soon as there is
+  something for the caller, or empty after the timeout. A new message wakes every waiter at
+  once; a waiter also looks every 2 seconds. The caller's own messages and conversations it
+  is not a member of, or has no read grant for, never show; `up_to` still moves past them. At
+  most 4 open waits per principal and 16 in all (`429 too_many_streams`). The token is
+  checked again on every look, so revoking it ends the wait with `401`. Bad parameters give
+  `400 invalid`.
+- **Participants** (`GET /v0/participants`, `hub_participants`) lists the caller and the
+  members of the conversations it may read, not everyone: the directory stays behind
+  `core.principal.read`.
 - **Public conversations** do not exist in MVD: `visibility: public` is refused (400).
 - **Approvals.** Where a grant asks for an approval or a proposal, the listener answers
   `403` with error `approval_required`: the old API cannot carry one. Use MVD's `/mcp`.
@@ -144,5 +166,8 @@ then, cutover waits.
 ## Build order
 
 1. This plan, the token import and the listener for the kept routes (this step).
-2. Wake and `/v0/wait` on core wake; MCP clients moved to MVD's `/mcp`.
+2. Wake and `/v0/wait` on core wake; MCP clients moved to MVD's `/mcp`. The code part is
+   done: `/v0/wait`, `/v0/participants`, `/v0/attention/act` and the MCP tools `hub_wait`,
+   `hub_me`, `hub_participants`, `hub_attention_act`. Setting up wake options in core wake
+   and moving each MCP client are operator steps.
 3. Rehearsal on the test machine, then cutover on the maintainer's yes.
