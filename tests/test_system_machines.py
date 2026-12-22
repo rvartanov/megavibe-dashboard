@@ -324,6 +324,34 @@ def test_certificates_of_machines_come_soonest_first(world: tuple[Core, TestClie
     assert client.get(f"{BASE}/certificates", headers=narrow).json() == []
 
 
+def test_a_machine_row_says_what_needs_a_look(world: tuple[Core, TestClient]) -> None:
+    core, client = world
+    agent = enrolled(core, client)
+    boss = admin(core)
+    row = client.get(f"{BASE}/machines", headers=boss).json()[0]
+    assert (row["unmanaged"], row["next_expiry"], row["paused"]) == (0, None, False)
+    certs = [
+        {"host": "late.example.test", "issuer": None, "not_after": "2099-03-01"},
+        {"host": "app.example.test", "issuer": None, "not_after": "2098-03-01"},
+    ]
+    body = report(
+        caddy={
+            "version": "v2.11",
+            "sites": [
+                {"host": "app.example.test", "managed": True, "upstreams": []},
+                {"host": "late.example.test", "managed": False, "upstreams": []},
+            ],
+        },
+        certificates=certs,
+    )
+    assert client.post(f"{BASE}/agent/report", json=body, headers=agent).status_code == 200
+    row = client.get(f"{BASE}/machines", headers=boss).json()[0]
+    assert (row["unmanaged"], row["next_expiry"]) == (1, "2098-03-01T00:00:00+00:00")
+    assert "certificates" not in row
+    one = client.get(f"{BASE}/machines/server-a", headers=boss).json()
+    assert [c["domain"] for c in one["certificates"]] == ["app.example.test", "late.example.test"]
+
+
 @pytest.mark.parametrize(
     ("written", "shown"),
     [

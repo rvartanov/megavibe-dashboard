@@ -1,10 +1,8 @@
-// The System page: routes (with a Save, Preview, Apply flow), domains, certificates, machines
-// and DNS at the provider (dns.js).
+// This server's own Caddy (a single-machine install, MVD_SYSTEM_CADDY): its routes with a Save,
+// Preview, Apply flow, one step back, and a new check after a failure. Shown on the Machines
+// page as "This server" (machines.js), only when that Caddy is set up.
 // Plain ES module, no build step. Every text goes through ctx.t, every interpolation through esc().
 import { esc } from "/static/ds/js/nav.js";
-import { formatDay } from "/static/ds/js/i18n.js";
-import { MACHINE_ICONS, renderMachines } from "/static/machines.js";
-import { READ_DNS, renderDns } from "/static/dns.js";
 
 const ACTION = {
   preview: "system.route.preview",
@@ -12,11 +10,6 @@ const ACTION = {
   rollback: "system.route.rollback",
   recheck: "system.route.recheck",
   apply: "system.route.apply",
-  manageDomains: "system.domain.manage",
-  readDomains: "system.domain.read",
-  readCertificates: "system.certificate.read",
-  readMachines: "system.machine.read",
-  readRoutes: "system.route.read",
 };
 const ACCESS = ["local_http", "local_https", "tailnet", "funnel", "public"];
 const ON_EDGE = new Set(["tailnet", "funnel"]);
@@ -24,8 +17,7 @@ const IS_PUBLIC = new Set(["funnel", "public"]);
 const DEFAULT_EDGE_PORT = { tailnet: 8445, funnel: 8443 };
 // One shape per access type, so the type never rests on colour alone.
 const ACCESS_ICON = { local_http: "house", local_https: "shield", tailnet: "server", funnel: "triangle-alert", public: "octagon-alert" };
-const CERT_ICON = { valid: "circle-check", managed: "circle-check", expiring: "triangle-alert", expired: "octagon-alert", not_in_storage: "clock", no_openssl: "circle-help", unknown: "circle-help" };
-const ICONS = [...new Set([...Object.values(ACCESS_ICON), ...Object.values(CERT_ICON)])];
+const ICONS = Object.values(ACCESS_ICON);
 const DRAFT_KEY = "mvd.system.draft";
 
 const quietIcon = (ctx, svg, name, cls) =>
@@ -126,38 +118,6 @@ function planCard(ctx, plan, can) {
     <p id="system-plan-error" role="alert"></p></section>`;
 }
 
-function certificateRow(ctx, cert) {
-  const state = ctx.t(`system.certificate.state.${cert.state}`);
-  const expires = cert.expires ? ctx.t("system.certificate.expires", { date: formatDay(cert.expires) }) : "";
-  // A machine's agent gives the issuer's own name; the server's Caddy one of ours.
-  const known = `system.certificate.issuer.${cert.issuer}`;
-  const issuer = ctx.t(known) === known ? cert.issuer || "" : ctx.t(known);
-  const meta = [cert.machine ? ctx.t("system.certificate.machine", { name: cert.machine }) : "", issuer, expires].filter(Boolean);
-  return `<li class="ds-card mvd-route">${quietIcon(ctx, ctx.icons.get(CERT_ICON[cert.state]), state, `mvd-cert mvd-cert--${cert.state}`)}
-    <span class="mvd-route__body"><strong>${esc(cert.domain)}</strong>
-    <span>${esc(state)}</span>
-    <span class="ds-muted">${meta.map(esc).join(" · ")}</span></span></li>`;
-}
-
-function domainRow(ctx, entry, canManage) {
-  const button = canManage
-    ? `<button class="ds-btn" type="button" data-domain="${esc(entry.domain)}" aria-label="${esc(ctx.t("system.domain.remove_named", { name: entry.domain }))}">${esc(ctx.t("system.domain.remove"))}</button>`
-    : "";
-  return `<li class="ds-card mvd-route"><span class="mvd-route__body"><strong>${esc(entry.domain)}</strong>
-    <span class="ds-muted">${esc(ctx.t(`system.domain.status.${entry.status}`))}</span></span>${button}</li>`;
-}
-
-function domainForm(ctx) {
-  return `<form class="ds-card mvd-route-form" id="system-domain-form" novalidate>
-    <label class="ds-field"><span class="ds-label">${esc(ctx.t("system.domain.field"))}</span>
-      <input class="ds-input" name="domain" required maxlength="253" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
-    <label class="ds-field"><span class="ds-label">${esc(ctx.t("system.domain.mode"))}</span>
-      <select class="ds-select" name="mode"><option value="existing">${esc(ctx.t("system.domain.mode.existing"))}</option>
-      <option value="new">${esc(ctx.t("system.domain.mode.new"))}</option></select></label>
-    <p class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(ctx.t("system.domain.save"))}</button></p>
-    <p id="system-domain-error" role="alert"></p></form>`;
-}
-
 function banner(ctx, status) {
   const runtime = status.runtime;
   const tone = runtime === "up" ? "success" : runtime === "down" ? "danger" : "info";
@@ -177,31 +137,22 @@ const readDraft = () => {
   }
 };
 
-async function load(ctx, message = "") {
-  const me = await ctx.json("/api/core/me");
-  const has = (action) => me.actions.includes(action);
-  if (!has(ACTION.readRoutes)) return loadWithoutRoutes(ctx, has);
-  const [status, routes] = await Promise.all([ctx.json("/api/system/status"), ctx.json("/api/system/routes")]);
-  const configured = status.configured;
+// Draws into ``box``; ``has(action)`` says what the person may do.
+export async function renderOwnCaddy(ctx, box, has, message = "") {
+  const { t } = ctx;
+  const [status, routes] = await Promise.all([ctx.json("/api/system/status"), ctx.json("/api/system/routes"), ...ICONS.map(ctx.loadIcon)]);
+  const live = status.configured && !status.last_apply.frozen;
   const can = {
-    edit: configured && !status.last_apply.frozen && has(ACTION.preview) && (has(ACTION.apply) || has(ACTION.publish)),
+    edit: live && has(ACTION.preview) && (has(ACTION.apply) || has(ACTION.publish)),
     publish: has(ACTION.publish),
-    rollback: configured && !status.last_apply.frozen && has(ACTION.preview) && has(ACTION.rollback),
-    recheck: configured && status.last_apply.frozen && has(ACTION.recheck),
+    rollback: live && has(ACTION.preview) && has(ACTION.rollback),
+    recheck: status.configured && status.last_apply.frozen && has(ACTION.recheck),
     tailscale: status.capabilities.tailscale,
     publicPorts: status.capabilities.public,
-    manageDomains: has(ACTION.manageDomains),
   };
-  const [domains, certificates, discovery] = await Promise.all([
-    has(ACTION.readDomains) ? ctx.json("/api/system/domains") : [],
-    has(ACTION.readCertificates) ? ctx.json("/api/system/certificates") : [],
-    can.edit ? ctx.json("/api/system/discovery") : { listeners: [] },
-  ]);
-  await Promise.all([...ICONS, ...MACHINE_ICONS].map(ctx.loadIcon));
-  const { t, main } = ctx;
+  const discovery = can.edit ? await ctx.json("/api/system/discovery") : { listeners: [] };
   const rollbackNote = status.rollback_available ? "" : `<span class="ds-hint">${esc(t("system.rollback.none"))}</span>`;
-  main.innerHTML = `<h1>${esc(t("domain.system"))}</h1><p>${esc(t("system.intro"))}</p>
-    ${banner(ctx, status)}
+  box.innerHTML = `${banner(ctx, status)}
     <p id="system-message" role="status">${esc(message)}</p>
     ${can.recheck ? `<p class="mvd-form-actions"><button class="ds-btn" type="button" id="system-recheck">${esc(t("system.recheck.button"))}</button></p>` : ""}
     <h2>${esc(t("system.routes.title"))}</h2>
@@ -210,51 +161,29 @@ async function load(ctx, message = "") {
       ${can.edit ? `<button class="ds-btn ds-btn--primary" type="button" id="system-add">${esc(t("system.routes.add"))}</button>` : ""}
       ${can.rollback ? `<button class="ds-btn" type="button" id="system-rollback"${status.rollback_available ? "" : " disabled"}>${esc(t("system.rollback.button"))}</button>${rollbackNote}` : ""}</p>
     <div id="system-editor">${can.edit ? routeForm(ctx, can, discovery.listeners) : ""}</div>
-    <div id="system-plan"></div>
-    ${has(ACTION.readDomains) ? `<h2>${esc(t("system.domains.title"))}</h2><p>${esc(t("system.domains.intro"))}</p>
-      ${domains.length ? `<ul class="mvd-routes">${domains.map((d) => domainRow(ctx, d, can.manageDomains)).join("")}</ul>` : `<p>${esc(t("system.domains.none"))}</p>`}
-      ${can.manageDomains ? domainForm(ctx) : ""}` : ""}
-    ${has(ACTION.readCertificates) ? `<h2>${esc(t("system.certificates.title"))}</h2>
-      ${certificates.length ? `<ul class="mvd-routes">${certificates.map((c) => certificateRow(ctx, c)).join("")}</ul>` : `<p>${esc(t("system.certificates.none"))}</p>`}` : ""}
-    ${has(ACTION.readMachines) ? `<section id="system-machines"></section>` : ""}
-    ${has(READ_DNS) ? `<section id="system-dns"></section>` : ""}`;
-  const page = { ctx, can, revision: routes.revision, routes: routes.routes };
+    <div id="system-plan"></div>`;
+  const reload = (said) => renderOwnCaddy(ctx, box, has, said);
+  const page = { ctx, box, can, reload, revision: routes.revision, routes: routes.routes };
   if (can.edit) bindEditor(page);
-  ctx.main.querySelector("#system-rollback")?.addEventListener("click", () => review(page, { action: "rollback" }, "/api/system/routes/rollback"));
-  ctx.main.querySelector("#system-recheck")?.addEventListener("click", async () => {
+  box.querySelector("#system-rollback")?.addEventListener("click", () => review(page, { action: "rollback" }, "/api/system/routes/rollback"));
+  box.querySelector("#system-recheck")?.addEventListener("click", async () => {
     try {
       await ctx.json("/api/system/recheck", { method: "POST", body: "{}" });
     } catch (error) {
-      if (error.signin) return location.reload();
-      ctx.main.querySelector("#system-message").textContent = errorText(ctx, error);
+      if (error.signin) return ctx.signin();
+      box.querySelector("#system-message").textContent = errorText(ctx, error);
       return null;
     }
-    return load(ctx, ctx.t("system.recheck.done"));
+    return reload(t("system.recheck.done"));
   });
-  bindDomains(page);
-  const machines = ctx.main.querySelector("#system-machines");
-  if (machines) await renderMachines(ctx, machines, has);
-  const dns = ctx.main.querySelector("#system-dns");
-  if (dns) await renderDns(ctx, dns);
-}
-
-async function loadWithoutRoutes(ctx, has) {
-  await Promise.all(MACHINE_ICONS.map(ctx.loadIcon));
-  ctx.main.innerHTML = `<h1>${esc(ctx.t("domain.system"))}</h1><p>${esc(ctx.t("system.intro"))}</p>
-    ${has(ACTION.readMachines) ? `<section id="system-machines"></section>` : ""}
-    ${has(READ_DNS) ? `<section id="system-dns"></section>` : ""}`;
-  const machines = ctx.main.querySelector("#system-machines");
-  if (machines) await renderMachines(ctx, machines, has);
-  const dns = ctx.main.querySelector("#system-dns");
-  if (dns) await renderDns(ctx, dns);
 }
 
 // -- the route form -------------------------------------------------------------------------
 
 function bindEditor(page) {
-  const { ctx, can } = page;
-  const form = ctx.main.querySelector("#system-form");
-  const plan = ctx.main.querySelector("#system-plan");
+  const { ctx, box, can } = page;
+  const form = box.querySelector("#system-form");
+  const plan = box.querySelector("#system-plan");
   form.hidden = true;
   const edgeField = form.querySelector("#system-edge-field");
   const about = form.querySelector("#system-access-about");
@@ -283,15 +212,15 @@ function bindEditor(page) {
   form.elements.access.addEventListener("change", syncAccess);
   form.addEventListener("input", saveDraft);
   form.addEventListener("change", saveDraft);
-  ctx.main.querySelector("#system-add").addEventListener("click", () => open());
+  box.querySelector("#system-add").addEventListener("click", () => open());
   form.querySelector("#system-cancel").addEventListener("click", close);
-  for (const button of ctx.main.querySelectorAll("button[data-edit]")) {
+  for (const button of box.querySelectorAll("button[data-edit]")) {
     button.addEventListener("click", () => {
       const route = page.routes.find((r) => r.id === button.dataset.edit);
       if (route) open({ ...route, edge_port: route.edge_port ?? "" });
     });
   }
-  for (const button of ctx.main.querySelectorAll("button[data-remove]")) {
+  for (const button of box.querySelectorAll("button[data-remove]")) {
     button.addEventListener("click", () => review(page, { action: "remove_route", route_id: button.dataset.remove }, "/api/system/routes/apply"));
   }
   form.addEventListener("submit", (event) => {
@@ -315,8 +244,8 @@ function bindEditor(page) {
 
 // Save, then Preview: nothing is applied until the person presses Apply.
 async function review(page, change, applyUrl, errorBox) {
-  const { ctx, can } = page;
-  const plan = ctx.main.querySelector("#system-plan");
+  const { ctx, box, can } = page;
+  const plan = box.querySelector("#system-plan");
   const show = (text) => {
     if (errorBox) errorBox.textContent = text;
     else plan.innerHTML = `<p class="ds-callout ds-callout--danger" role="alert">${esc(text)}</p>`;
@@ -326,7 +255,7 @@ async function review(page, change, applyUrl, errorBox) {
   try {
     preview = await ctx.json("/api/system/routes/preview", { method: "POST", body: JSON.stringify({ ...change, revision: page.revision }) });
   } catch (error) {
-    if (error.signin) return location.reload();
+    if (error.signin) return ctx.signin();
     return show(errorText(ctx, error));
   }
   plan.innerHTML = planCard(ctx, preview, can);
@@ -341,55 +270,14 @@ async function review(page, change, applyUrl, errorBox) {
     try {
       await ctx.json(applyUrl, { method: "POST", body: JSON.stringify(body) });
     } catch (error) {
-      if (error.signin) return location.reload();
+      if (error.signin) return ctx.signin();
       plan.querySelector("#system-plan-error").textContent = errorText(ctx, error);
       if (["stale", "plan_changed"].includes(error.detail?.code)) apply.hidden = true;
       else apply.disabled = false;
       return null;
     }
     sessionStorage.removeItem(DRAFT_KEY);
-    return load(ctx, ctx.t("system.applied"));
+    return page.reload(ctx.t("system.applied"));
   });
   plan.querySelector("h3").scrollIntoView?.({ block: "nearest" });
-}
-
-// -- domains --------------------------------------------------------------------------------
-
-function bindDomains(page) {
-  const { ctx } = page;
-  const form = ctx.main.querySelector("#system-domain-form");
-  form?.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    const data = new FormData(form);
-    try {
-      await ctx.json("/api/system/domains", { method: "POST", body: JSON.stringify({ domain: String(data.get("domain")).trim(), mode: String(data.get("mode")) }) });
-    } catch (error) {
-      if (error.signin) return location.reload();
-      form.querySelector("#system-domain-error").textContent = errorText(ctx, error);
-      return null;
-    }
-    return load(ctx, ctx.t("system.domain.saved"));
-  });
-  for (const button of ctx.main.querySelectorAll("button[data-domain]")) {
-    button.addEventListener("click", async () => {
-      try {
-        await ctx.json(`/api/system/domains/${encodeURIComponent(button.dataset.domain)}`, { method: "DELETE" });
-      } catch (error) {
-        if (error.signin) return location.reload();
-        ctx.main.querySelector("#system-message").textContent = errorText(ctx, error);
-        return null;
-      }
-      return load(ctx, ctx.t("system.domain.removed"));
-    });
-  }
-}
-
-// ctx: { main, t, i18n, json, icons (Map name -> svg), loadIcon }
-export async function showSystem(ctx) {
-  try {
-    await load(ctx);
-  } catch (error) {
-    if (error.signin) throw error;
-    ctx.main.innerHTML = `<h1>${esc(ctx.t("domain.system"))}</h1><p class="ds-callout ds-callout--danger" role="alert">${esc(ctx.t("system.error.load"))}</p>`;
-  }
 }

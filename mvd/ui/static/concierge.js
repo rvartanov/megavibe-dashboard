@@ -112,11 +112,20 @@ function signInAgain(ctx, text = "") {
   ctx.signin();
 }
 
+// From another page: open the Concierge with a first sentence filled in. Nothing is sent until
+// the person presses Send.
+export function startMessage(text) {
+  sessionStorage.setItem(DRAFT, text);
+  location.hash = "#/concierge";
+}
+
 function keptDraft(main, selector) {
   const text = sessionStorage.getItem(DRAFT);
   const field = main.querySelector(`${selector} textarea`);
   if (!text || !field) return;
   field.value = text;
+  field.focus();
+  field.setSelectionRange(text.length, text.length);
   sessionStorage.removeItem(DRAFT);
 }
 

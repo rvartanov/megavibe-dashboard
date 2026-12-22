@@ -26,6 +26,7 @@ from typing import Any
 from mvd.core.context import Core
 from mvd.core.identity import IdentityError, Kind, Principal, Restriction
 from mvd.core.storage import utc_now
+from mvd.system import certificates
 from mvd.system.actions import AGENT_POLL, AGENT_REPORT
 from mvd.system.errors import RouteError, StateError
 
@@ -101,7 +102,11 @@ class Machines:
         if row is None:
             raise StateError("machine_unknown")
         found = self._summary(row)
-        found["report"] = json.loads(row[-1]) if row[-1] else None
+        report = found["report"] = json.loads(row[-1]) if row[-1] else None
+        # With the state of each, as on the list of all certificates.
+        found["certificates"] = certificates.soonest_first(
+            certificates.of_report(found["name"], report or {}, _now())
+        )
         return found
 
     def _summary(self, row: tuple[Any, ...]) -> dict[str, Any]:
@@ -113,6 +118,15 @@ class Machines:
         found["enrolled"] = found["enrolled_at"] is not None
         report = json.loads(row[-1]) if row[-1] else None
         found["counts"] = None if report is None else counts(report)
+        sites = ((report or {}).get("caddy") or {}).get("sites") or []
+        found["unmanaged"] = sum(not s.get("managed") for s in sites)
+        ends = [
+            c["expires"]
+            for c in certificates.soonest_first(
+                certificates.of_report(found["name"], report or {}, _now())
+            )
+        ]
+        found["next_expiry"] = ends[0] if ends else None
         return found
 
     def by_principal(self, principal_id: str) -> str | None:

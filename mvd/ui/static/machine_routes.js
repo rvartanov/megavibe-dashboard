@@ -1,4 +1,4 @@
-// Routes per machine on the System page (ADR 0006 step 3): what MVD wants the machine's own
+// Routes per machine on the Machines page (ADR 0006 step 3): what MVD wants the machine's own
 // Caddy to serve, whether the agent has applied it, and for people who may change routes a
 // Save, Review, Apply flow, a one-step rollback and Resume after a failed apply.
 // Plain ES module, no build step. Every text goes through ctx.t, every interpolation through esc().
@@ -83,7 +83,7 @@ function form(ctx, can, machine) {
   const id = (field) => `mr-${esc(machine)}-${field}`;
   const field = (name, label, input) => `<label class="ds-field" for="${id(name)}"><span class="ds-label">${esc(ctx.t(label))}</span>${input}</label>`;
   return `<form class="mvd-route-form" data-mr-form novalidate>
-    <h4>${esc(ctx.t("system.route.form_new"))}</h4>
+    <h3>${esc(ctx.t("system.route.form_new"))}</h3><p class="ds-hint" data-mr-note role="status"></p>
     ${field("domain", "system.field.domain", `<input class="ds-input" id="${id("domain")}" name="domain" required maxlength="253" autocomplete="off" autocapitalize="none" spellcheck="false">`)}
     ${field("path", "system.field.path", `<input class="ds-input" id="${id("path")}" name="path" value="/" maxlength="255" autocomplete="off" autocapitalize="none" spellcheck="false">`)}
     ${field("port", "system.field.port", `<input class="ds-input" id="${id("port")}" name="port" required inputmode="numeric" autocomplete="off">`)}
@@ -100,7 +100,7 @@ function planCard(ctx, plan, can) {
        ${can.publish ? "" : `<p class="ds-callout ds-callout--warning" role="status">${esc(t("system.preview.needs_publish"))}</p>`}`
     : "";
   return `<section class="ds-card mvd-plan">
-    <h4 tabindex="-1">${esc(t("system.preview.title"))}</h4>
+    <h3 tabindex="-1">${esc(t("system.preview.title"))}</h3>
     <p>${esc(t("system.preview.nothing_applied"))}</p>
     <p>${esc(t("system.machine_routes.plan", { revision: plan.next_revision }))}</p>
     <details><summary>${esc(t("system.preview.details"))}</summary><pre class="mvd-diff">${esc(plan.diff)}</pre></details>
@@ -121,7 +121,7 @@ export async function renderMachineRoutes(ctx, box, machine, has, message = "", 
   try {
     state = await ctx.json(base);
   } catch (error) {
-    if (error.signin) return location.reload();
+    if (error.signin) return ctx.signin();
     if (stillFree && !stillFree()) return "busy";
     box.textContent = errorText(ctx, error);
     return null;
@@ -150,7 +150,7 @@ export async function renderMachineRoutes(ctx, box, machine, has, message = "", 
     try {
       plan = await ctx.json(`${base}/preview`, { method: "POST", body: JSON.stringify(body) });
     } catch (error) {
-      if (error.signin) return location.reload();
+      if (error.signin) return ctx.signin();
       const text = errorText(ctx, error);
       if (errorBox) errorBox.textContent = text;
       else planBox.innerHTML = `<p class="ds-callout ds-callout--danger" role="alert">${esc(text)}</p>`;
@@ -167,7 +167,7 @@ export async function renderMachineRoutes(ctx, box, machine, has, message = "", 
       try {
         await ctx.json(`${base}/apply`, { method: "POST", body: JSON.stringify(sent) });
       } catch (error) {
-        if (error.signin) return location.reload();
+        if (error.signin) return ctx.signin();
         planBox.querySelector("[data-mr-plan-error]").textContent = errorText(ctx, error);
         if (["stale", "plan_changed", "approval_required"].includes(error.detail?.code)) apply.hidden = true;
         else apply.disabled = false;
@@ -175,7 +175,7 @@ export async function renderMachineRoutes(ctx, box, machine, has, message = "", 
       }
       return reload(t("system.machine_routes.saved"));
     });
-    planBox.querySelector("h4").focus?.();
+    planBox.querySelector("h3").focus?.();
     return null;
   }
 
@@ -208,7 +208,7 @@ export async function renderMachineRoutes(ctx, box, machine, has, message = "", 
     try {
       await ctx.json(`${base}/resume`, { method: "POST", body: "{}" });
     } catch (error) {
-      if (error.signin) return location.reload();
+      if (error.signin) return ctx.signin();
       button.disabled = false;
       planBox.innerHTML = `<p class="ds-callout ds-callout--danger" role="alert">${esc(errorText(ctx, error))}</p>`;
       return null;
@@ -226,13 +226,13 @@ export async function renderMachineRoutes(ctx, box, machine, has, message = "", 
   const generation = String(Number(box.dataset.generation || 0) + 1);
   box.dataset.generation = generation;
   if (machineRouteStatus(state) === "waiting") {
-    const current = () => box.isConnected && box.closest("details")?.open && box.dataset.generation === generation;
+    const current = () => box.isConnected && box.dataset.generation === generation;
     const busy = () => {
       const f = box.querySelector("[data-mr-form]");
       return planBox.innerHTML !== "" || Boolean(f && (f.dataset.edited === "1" || f.contains(document.activeElement)));
     };
     const again = async () => {
-      // Stop when the section closed, the page moved on, or a newer drawing took over.
+      // Stop when the page moved on, or a newer drawing took over.
       if (!current()) return;
       if (busy()) return void setTimeout(again, POLL_MS);
       const drawn = await renderMachineRoutes(ctx, box, machine, has, "", () => current() && !busy());

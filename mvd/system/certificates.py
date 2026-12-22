@@ -31,21 +31,24 @@ def of_machines(store: Store, now: datetime) -> list[dict[str, Any]]:
         rows = conn.execute(
             "SELECT name, report FROM system_machine WHERE enrolled_at IS NOT NULL ORDER BY name"
         ).fetchall()
+    return [c for name, body in rows if body for c in of_report(str(name), json.loads(body), now)]
+
+
+def of_report(machine: str, report: dict[str, Any], now: datetime) -> list[dict[str, Any]]:
+    """The certificates in one machine's report."""
     found: list[dict[str, Any]] = []
-    for name, body in rows:
-        report = json.loads(body) if body else {}
-        for cert in report.get("certificates") or []:
-            expires = when(cert.get("not_after"))
-            found.append(
-                {
-                    "domain": cert["host"],
-                    "issuer": cert.get("issuer"),
-                    "state": "unknown" if expires is None else expiry_state(expires, now),
-                    "expires": None if expires is None else expires.isoformat(),
-                    "days_left": None if expires is None else (expires - now).days,
-                    "machine": str(name),
-                }
-            )
+    for cert in report.get("certificates") or []:
+        expires = when(cert.get("not_after"))
+        found.append(
+            {
+                "domain": cert["host"],
+                "issuer": cert.get("issuer"),
+                "state": "unknown" if expires is None else expiry_state(expires, now),
+                "expires": None if expires is None else expires.isoformat(),
+                "days_left": None if expires is None else (expires - now).days,
+                "machine": machine,
+            }
+        )
     return found
 
 

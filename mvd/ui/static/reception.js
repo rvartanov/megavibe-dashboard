@@ -38,7 +38,7 @@ function monitoringCard(ctx, report) {
 
 function machinesCard(ctx, machines) {
   const { t } = ctx;
-  const base = { id: "machines", href: "#/system", title: t("system.machines.title") };
+  const base = { id: "machines", href: "#/machines", title: t("system.machines.title") };
   if (!machines.length) return card(ctx, { ...base, state: "never", line: t("reception.machines.none") });
   const trouble = machineTrouble(machines, machineState);
   const line = trouble.length
@@ -48,7 +48,7 @@ function machinesCard(ctx, machines) {
     ...base,
     state: trouble.some((m) => m.state !== "waiting") ? "degraded" : trouble.length ? "never" : "healthy",
     line,
-    exceptions: trouble.map((m) => [m.name, t(m.state === "paused" ? "reception.machines.paused" : `system.machine.state.${m.state}`)]),
+    exceptions: trouble.map((m) => [m.name, t(m.state === "paused" ? "system.machine.paused" : `system.machine.state.${m.state}`)]),
   });
 }
 
@@ -58,7 +58,7 @@ function certificatesCard(ctx, certificates) {
   const until = (c) => t(c.days_left < 0 ? "reception.certificates.expired" : "reception.certificates.until", { date: formatDay(c.expires) });
   return card(ctx, {
     id: "certificates",
-    href: "#/system",
+    href: "#/domains?tab=certificates",
     title: t("reception.certificates.title"),
     state: !next ? "never" : next.days_left < 0 ? "failed" : soon.length ? "degraded" : "healthy",
     line: !next ? t("reception.certificates.none")

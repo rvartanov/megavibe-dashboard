@@ -245,7 +245,7 @@ function cardHtml(ctx, topic, rows, line, byKey, may, secrets, mayDns, clearing)
     extra = `<div class="mvd-form-actions"><button class="ds-btn" type="button" data-mail-test>${esc(t("settings.mail.test"))}</button></div>`;
   } else if (topic === "dns" && mayDns) {
     extra = `<div class="mvd-form-actions"><button class="ds-btn" type="button" data-dns-test>${esc(t("settings.dns.test"))}</button></div>
-      <p class="ds-muted">${esc(t("settings.dns.read_only"))} <a href="#/system">${esc(t("settings.dns.overview"))}</a></p>`;
+      <p class="ds-muted">${esc(t("settings.dns.read_only"))} <a href="#/domains?tab=dns">${esc(t("settings.dns.overview"))}</a></p>`;
   } else if (topic === "github") {
     extra = `<div class="mvd-form-actions"><button class="ds-btn" type="button" data-github-check>${esc(t("settings.github.check"))}</button></div>
       <p class="ds-muted">${esc(t("settings.github.roles"))} <a href="#/roles">${esc(t("domain.roles"))}</a></p>`;

@@ -304,3 +304,5 @@ a.mvd-mon-row:hover .mvd-mon-row__body strong{text-decoration:underline}
 .mvd-estate__agent .ds-muted{flex-basis:100%;font-size:var(--type-secondary)}
 .mvd-reception{margin-top:var(--space-4)}
 .mvd-reception .mvd-mon-recent .ds-muted{flex:none;white-space:nowrap}
+/* A form behind its own line: add a machine, add a domain. */
+.mvd-fold>summary{min-height:var(--target-min);align-content:center;cursor:pointer}

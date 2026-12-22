@@ -294,9 +294,10 @@ each `public` or `private`: an `A` or `AAAA` record that points into a private r
 anything else `public`. Answers are kept one minute. A provider that cannot be reached is a 502
 `dns_unavailable`; without a provider the answer is `{"configured": false, "zones": []}`.
 
-The System page shows the same under "DNS": one block per zone with its records, each with a
+The Domains page shows the same on its DNS tab: one block per zone with its records, each with a
 shape and a name for public or private, the time it was read and a button to read again
-(`?fresh=true`). It needs `system.dns.read`; nothing on it changes DNS.
+(`?fresh=true`). Records MVD manages say so. It needs `system.dns.read`; nothing on it changes DNS:
+"Ask the Concierge" only opens a conversation with a first sentence filled in.
 
 The first provider is TransIP (REST API v6). Its settings are on Settings › DNS (see
 [settings.md](../settings.md)): the login and the zones are typed fields, the key is write
@@ -483,11 +484,11 @@ with synthetic data.
    carried over. Whoever manages routes gets an MVD account with `system-operator`; only the
    person who may publish gets `system.route.publish` by name.
 2. **Legacy interface.** The Laddy page (default port 8877) is not served by MVD; bookmarks move
-   to the System page.
+   to the Machines page.
 3. **The machine.** Enrol the machine and run the agent with `--managed-file`; the machine's
    Caddyfile imports the managed file and provides certificates for private-network names (see
-   "Running the agent"). The System page shows the agent's report: the sites the running Caddy
-   serves, the listeners and the Tailscale Serve entries.
+   "Running the agent"). The Machines page shows the agent's report: the sites the running Caddy
+   serves, its certificates and the Tailscale Serve entries.
 4. **Routes, one at a time.** For each site the machine's Caddyfile (or Laddy's `state.json`)
    still serves by hand, add the same route in MVD (`local_http`, `local_https`,
    `tailnet_https` or `public`; same name, path and service port), then remove the hand-written
@@ -498,13 +499,13 @@ with synthetic data.
 5. **Tailscale Serve and Funnel.** Entries that Tailscale serves itself stay with Tailscale and
    are only reported. A service moved to a `tailnet_https` route needs its DNS name and no
    Serve entry; remove the Serve entry after the route answers.
-6. **Rollback.** "Go back one change" on the System page restores the previous routes; to leave
+6. **Rollback.** "Go back one change" on the machine's Routes tab restores the previous routes; to leave
    MVD for a machine, remove the managed import from its Caddyfile and put the site blocks back
    from the daily export. Keep Laddy's directory until the rollback window has passed.
 
 ### Routes per machine
 
-On the System page each enrolled machine has a section "Routes managed by MVD": the status (applied, waiting for the agent, or paused with the agent's reason), the routes, a form to add one, Remove per route, "Go back one change" and "Resume changes". Every change shows the route diff and the exact file before Apply.
+On the Machines page each enrolled machine has a Routes tab. "Managed by MVD" shows the status (applied, waiting for the agent, or paused with the agent's reason), the routes, a form to add one, Remove per route, "Go back one change" and "Resume changes". Every change shows the route diff and the exact file before Apply. "Not managed by MVD" lists the other sites the machine's Caddy serves; "Take over" fills in the form for a site that goes to one local port. Remove that site from the machine's own Caddyfile first.
 
 - **Shape.** The same route fields and checks as the built-in runtime. On a machine a route is
   `local_http`, `local_https`, `tailnet_https` or `public`. Routes through Tailscale Serve or

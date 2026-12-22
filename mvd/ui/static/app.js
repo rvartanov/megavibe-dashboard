@@ -6,7 +6,8 @@ import { menuIcons, menuModel } from "/static/menu.js";
 import { applyStoredTheme, bindAccountMenu, remembered } from "/static/account_menu.js";
 import { createI18n, formatDateTime, formatDay, resolveLocale } from "/static/ds/js/i18n.js";
 import { showMonitoring } from "/static/monitoring.js";
-import { showSystem } from "/static/system.js";
+import { showMachines } from "/static/machines.js";
+import { showDomains } from "/static/domains.js";
 import { showServices } from "/static/services.js";
 import { showRoles } from "/static/roles.js";
 import { showOAuth } from "/static/oauth.js";
@@ -501,6 +502,8 @@ function showUnknown() {
 }
 
 async function route() {
+  // The System page became Machines and Domains; old links and bookmarks go on working.
+  if (pageFromHash(location.hash) === "system") return location.replace("#/machines");
   const page = pageFromHash(location.hash) === "dashboard" ? "reception" : pageFromHash(location.hash);
   markCurrent(document.querySelector(".ds-domains"), page);
   try {
@@ -509,7 +512,8 @@ async function route() {
     else if (page === "approvals") await showApprovals({ main, t, i18n, json, signin: () => showSignin() });
     else if (page === "push") await showPush({ main, t, json });
     else if (page === "monitoring") await showMonitoring({ main, t, i18n, json, icons, loadIcon });
-    else if (page === "system") await showSystem({ main, t, i18n, json, icons, loadIcon });
+    else if (page === "machines") await showMachines({ main, t, json, icons, loadIcon, signin: () => showSignin() });
+    else if (page === "domains") await showDomains({ main, t, json, icons, loadIcon, signin: () => showSignin() });
     else if (page === "services") await showServices({ main, t, json, icons, loadIcon, signin: () => showSignin() });
     else if (page === "roles") await showRoles({ main, t, i18n, json, icons, loadIcon });
     else if (page === "oauth") await showOAuth({ main, t, i18n, json, icons, loadIcon });

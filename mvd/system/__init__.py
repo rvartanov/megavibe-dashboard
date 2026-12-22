@@ -18,7 +18,15 @@ from mvd.core.heartbeat import Job
 from mvd.core.settings import Kind, Setting, TopicStatus
 from mvd.core.tools import Tool
 from mvd.system import web
-from mvd.system.actions import ACTIONS, DNS_READ, MACHINE_READ, ROLES, ROUTE_READ
+from mvd.system.actions import (
+    ACTIONS,
+    CERTIFICATE_READ,
+    DNS_READ,
+    DOMAIN_READ,
+    MACHINE_READ,
+    ROLES,
+    ROUTE_READ,
+)
 from mvd.system.dns import CREDENTIAL as DNS_CREDENTIAL
 from mvd.system.dns import KEY as DNS_KEY
 from mvd.system.dns import LOGIN as DNS_LOGIN
@@ -214,14 +222,22 @@ def domain(settings: Settings | None = None) -> Domain:
         actions=ACTIONS,
         roles=ROLES,
         schemas=(SCHEMA,),
-        # Machines and DNS have their own read actions: either also opens the page.
         nav=(
             NavItem(
-                "/system",
-                "domain.system",
+                "/machines",
+                "domain.machines",
                 "server",
-                ROUTE_READ,
-                also=(MACHINE_READ, DNS_READ),
+                MACHINE_READ,
+                # This server's own routes are on the same page.
+                also=(ROUTE_READ,),
+                group="estate",
+            ),
+            NavItem(
+                "/domains",
+                "domain.domains",
+                "flag",
+                DOMAIN_READ,
+                also=(DNS_READ, CERTIFICATE_READ),
                 group="estate",
             ),
         ),
