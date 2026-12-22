@@ -474,33 +474,8 @@ domains are kept outside the rollback point; the Caddy admin interface is only t
 
 ## Moving routes into MVD (replacing Laddy)
 
-Per [ADR 0006](../adr/0006-central-routes-dns-certificates.md) the machine's own Caddy stays and
-serves the routes; MVD keeps the desired routes and the machine's `mvd-agent` writes them into
-that Caddy. Laddy's separate managed Caddy and its page go away. Rehearse once on a test machine
-with synthetic data.
-
-1. **Authority.** Laddy's shared management password (`web-password`, `web-username`) is not
-   carried over. Whoever manages routes gets an MVD account with `system-operator`; only the
-   person who may publish gets `system.route.publish` by name.
-2. **Legacy interface.** The Laddy page (default port 8877) is not served by MVD; bookmarks move
-   to the System page.
-3. **The machine.** Enrol the machine and run the agent with `--managed-file`; the machine's
-   Caddyfile imports the managed file and provides certificates for private-network names (see
-   "Running the agent"). The System page shows the agent's report: the sites the running Caddy
-   serves, the listeners and the Tailscale Serve entries.
-4. **Routes, one at a time.** For each site the machine's Caddyfile (or Laddy's `state.json`)
-   still serves by hand, add the same route in MVD (`local_http`, `local_https`,
-   `tailnet_https` or `public`; same name, path and service port), then remove the hand-written
-   site block from the Caddyfile and reload. Both cannot claim the same name at once: Caddy
-   refuses the configuration and the agent reports `caddy_invalid` and pauses the machine, with
-   the previous file back. So remove the block and apply the route in one quiet window; the gap
-   is the seconds of a reload. Check that the route answers as before.
-5. **Tailscale Serve and Funnel.** Entries that Tailscale serves itself stay with Tailscale and
-   are only reported. A service moved to a `tailnet_https` route needs its DNS name and no
-   Serve entry; remove the Serve entry after the route answers.
-6. **Rollback.** "Go back one change" on the System page restores the previous routes; to leave
-   MVD for a machine, remove the managed import from its Caddyfile and put the site blocks back
-   from the daily export. Keep Laddy's directory until the rollback window has passed.
+The plan, with the migration gate, the cutover and the rollback window, is in
+[docs/migration/laddy.md](../migration/laddy.md) ([Nederlands](../migration/laddy.nl.md)).
 
 ### Routes per machine
 

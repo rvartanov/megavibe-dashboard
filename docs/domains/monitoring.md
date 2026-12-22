@@ -432,39 +432,5 @@ a reason, incident events, domain health in the Reception, severity stored on ea
 
 ## Migrating a running Argos
 
-Per the migration gate of [ADR 0001](../adr/0001-mvd-monorepo.md). The plan below must be
-rehearsed once on the test machine with synthetic data before Argos is switched off.
-
-1. **Authority.** Argos has no sign-in and no tokens; it serves a read-only page on a private
-   network. People who read it become `monitoring-watcher` (or `-operator`). Scripts that call
-   `argos record` keep working as `mvd monitoring record` on the machine, or become agents with
-   the scoped grant and restricted token described above. Nothing is gained in other domains.
-2. **Passkeys, passwords, sessions, OAuth.** Not applicable: Argos has none.
-3. **Legacy interfaces.** The Argos page (`argos serve`) and its snapshot JSON
-   (`argos.snapshot/1`) are not served by MVD. The page becomes the MVD Monitoring page (same
-   layout: summary, tiles, incidents, 7-day timeline, history per system). A script that reads
-   the snapshot moves to `GET /api/monitoring/status` with a bearer token of its own: connect it
-   as an AI service or agent with the `monitoring-watcher` role, which reads and changes
-   nothing else. It switches before Argos stops, or Argos keeps running until it has.
-4. **Deliveries (mail).** Move the `[notify]` table of the register into the environment or a
-   mail file outside Git, and the SMTP password credential to the MVD unit. One side owns the
-   mail at any moment: stop the Argos timer before the MVD timer starts, or every problem is
-   mailed twice.
-5. **Timer.** Replace the Argos timer (`argos run --notify`, every minute) with
-   `mvd monitoring run` as shown above, with the same registry file (minus `[notify]`).
-6. **Data.** Take a consistent copy of the Argos database after stopping the Argos timer (the
-   write freeze), then run `mvd monitoring import --data DIR --registry FILE --argos-db COPY`:
-   a dry run that reads everything and prints the counts; add `--apply` to write. It carries
-   over `observation` into `monitoring_observation` (same JSON body, checked against the
-   contract), `daily` into `monitoring_daily` (the uptime bars continue), `check_state` into
-   `monitoring_check_state` (the streaks and the last notice time, so nothing is announced
-   twice) and `incident` into `monitoring_incident` with the same ids (`system_id` and
-   `severity` come from the registry; a closed incident counts as recovered, the only way
-   Argos closes one). Checks that are not in the registry are listed and left out. The import
-   runs once, into empty monitoring tables, in one transaction, and is audited. Reconcile
-   afterwards: the same number of open incidents and the same state per check in
-   `argos status` and `mvd monitoring status`.
-7. **Rollback.** Switch the timers back. Incidents opened or closed in MVD after the cutover are
-   not known to Argos; its streaks catch up within two runs, and the incident history of the
-   window is exported from `monitoring_incident`. Keep Argos installed and its database intact
-   until the rollback window the plan names has passed.
+The plan, with the migration gate, the parallel run, the cutover and the rollback window, is in
+[docs/migration/argos.md](../migration/argos.md) ([Nederlands](../migration/argos.nl.md)).

@@ -17,6 +17,7 @@ from mvd.core.credentials import (
     TICKET_COOKIE,
     TOTP_STEP,
     CredentialError,
+    LastSecondStepError,
     SignInFailed,
     totp_code,
 )
@@ -282,3 +283,102 @@ def test_the_web_refuses_to_remove_the_last_way_to_sign_in(core: Core) -> None:
     assert client.get("/api/core/account/sign-in").json()["password"] is True
     tried = [e.outcome for e in core.audit.entries() if e.action == "core.password.remove"]
     assert tried == ["denied"]
+
+
+def signed_in(core: Core, who: Principal) -> TestClient:
+    client = browser(core)
+    link = core.sessions.new_link(who.id)
+    assert client.post("/api/core/session/link", json={"secret": link}, headers=ORIGIN).is_success
+    return client
+
+
+def sign_in_works(core: Core, phone: Phone) -> bool:
+    ticket, _, _ = core.credentials.check_password("person-a", PASSWORD)
+    try:
+        core.credentials.second_step(ticket, phone.code())
+    except SignInFailed:
+        return False
+    return True
+
+
+def test_the_old_authenticator_works_until_the_new_one_is_confirmed(core: Core) -> None:
+    who, old = ready(core)
+    secret, uri = core.credentials.totp_begin(who)
+    new = Phone(core, secret)
+    assert new.secret != old.secret
+    # A reload resumes the same setup, and the current authenticator still counts.
+    assert core.credentials.totp_begin(who) == (secret, uri)
+    status = core.credentials.status(who)
+    assert (status.totp, status.totp_setup) == (True, True)
+    assert sign_in_works(core, old)
+    assert not sign_in_works(core, new)
+    # A wrong first code changes nothing.
+    with pytest.raises(CredentialError):
+        core.credentials.totp_confirm(who, "12345")
+    assert sign_in_works(core, old)
+    assert core.credentials.totp_confirm(who, new.code()) is True
+    status = core.credentials.status(who)
+    assert (status.totp, status.totp_setup) == (True, False)
+    assert sign_in_works(core, new)
+    assert not sign_in_works(core, old)
+
+
+def test_a_replacement_that_lapses_leaves_the_old_authenticator(core: Core) -> None:
+    who, old = ready(core)
+    new = Phone(core, core.credentials.totp_begin(who)[0])
+    with core.store.transaction() as conn:
+        conn.execute("UPDATE totp_setup SET expires_at = '2026-01-01T00:00:00Z'")
+    assert not core.credentials.status(who).totp_setup
+    with pytest.raises(CredentialError):
+        core.credentials.totp_confirm(who, new.code())
+    assert sign_in_works(core, old)
+
+
+def test_replacing_ends_the_other_password_sessions(core: Core) -> None:
+    who, old = ready(core)
+    sessions = []
+    for _ in range(2):
+        ticket, _, _ = core.credentials.check_password("person-a", PASSWORD)
+        sessions.append(core.credentials.second_step(ticket, old.code())[0])
+    new = Phone(core, core.credentials.totp_begin(who)[0])
+    assert all(core.sessions.lookup(sid) for sid in sessions)  # starting ends nothing
+    core.credentials.totp_confirm(who, new.code(), keep_sid=sessions[0])
+    assert core.sessions.lookup(sessions[0]) is not None
+    assert core.sessions.lookup(sessions[1]) is None
+
+
+def test_the_web_audits_a_replacement_as_one(core: Core) -> None:
+    who, _ = ready(core)
+    client = signed_in(core, who)
+    setup = client.post("/api/core/account/totp", headers=ORIGIN).json()
+    assert client.post("/api/core/account/totp", headers=ORIGIN).json() == setup
+    state = client.get("/api/core/account/sign-in").json()
+    assert (state["totp"], state["totp_setup"]) == (True, True)
+    new = Phone(core, setup["secret"])
+    url = "/api/core/account/totp/confirm"
+    assert client.post(url, json={"code": "12345"}, headers=ORIGIN).status_code == 409
+    assert client.post(url, json={"code": new.code()}, headers=ORIGIN).is_success
+    entries = [e for e in core.audit.entries() if e.action.startswith("core.totp.")]
+    assert [(e.action, e.outcome) for e in entries] == [
+        ("core.totp.replace", "failed"),
+        ("core.totp.replace", "ok"),
+    ]
+    assert all(setup["secret"] not in str(e) for e in entries)
+
+
+def test_a_refused_removal_of_the_last_authenticator_is_audited(core: Core) -> None:
+    who, _ = ready(core)
+    with pytest.raises(LastSecondStepError):
+        core.credentials.totp_remove(who)
+    client = signed_in(core, who)
+    assert client.delete("/api/core/account/totp", headers=ORIGIN).status_code == 409
+    assert core.credentials.status(who).totp
+    tried = [(e.target, e.outcome) for e in core.audit.entries() if e.action == "core.totp.remove"]
+    assert tried == [(f"principal:{who.id} last-second-step", "denied")]
+
+
+def test_removing_an_authenticator_that_is_not_there_is_not_a_denial(core: Core) -> None:
+    who = core.identities.add("person-a", Kind.PERSON)
+    client = signed_in(core, who)
+    assert client.delete("/api/core/account/totp", headers=ORIGIN).status_code == 409
+    assert "core.totp.remove" not in [e.action for e in core.audit.entries()]

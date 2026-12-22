@@ -12,7 +12,7 @@ placeholders: `test-host`, `prod-host`, `mvd.example.test`.
 
 - Monitoring must measure from the production server, not from a home connection: when the
   home line drops, every check would fail and no alert could leave. The Argos cutover
-  ([monitoring](../domains/monitoring.md#migrating-a-running-argos)) waits for this install.
+  ([monitoring](argos.md)) waits for this install.
 - What still needs a public entrance (AI services outside the private network using MCP over
   OAuth, webhooks, the hub) is out of scope here and gets its own decision later.
 
@@ -70,8 +70,7 @@ placeholders: `test-host`, `prod-host`, `mvd.example.test`.
    stay the same because the host name is the same).
 5. **Clients.** Anything that called the test install over the private network (vault clients
    of the compatibility API, feeds) gets the new address.
-6. **Monitoring.** Then the Argos cutover runs on production as written in the monitoring
-   plan.
+6. **Monitoring.** Then the Argos cutover runs on production as written in [its plan](argos.md).
 
 ## Backups and monitoring
 
