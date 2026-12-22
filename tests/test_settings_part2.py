@@ -667,3 +667,20 @@ def test_the_status_link_is_the_monitoring_page_at_the_mvd_address(tmp_path: Pat
         assert service.status_link() == "https://mvd.example.test/#/monitoring"
     finally:
         core.store.close()
+
+
+def test_the_dns_settings_pass_the_credentials_directory(tmp_path: Path) -> None:
+    creds = tmp_path / "credentials"
+    creds.mkdir()
+    (creds / "dns-transip-key").write_text(PEM)
+    core = make(
+        tmp_path,
+        environ={"MVD_DNS_TRANSIP_LOGIN": "account-a", "CREDENTIALS_DIRECTORY": str(creds)},
+    )
+    try:
+        made = dns.settings_from(core.settings)
+        assert made is not None
+        assert made.key_file == creds / "dns-transip-key"
+        assert made.credentials_directory == str(creds)
+    finally:
+        core.store.close()

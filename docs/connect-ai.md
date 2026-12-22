@@ -6,8 +6,8 @@ It acts as a role: it can do exactly what that role may do (ADR 0003 decision 9)
 ## With your own sign-in (OAuth)
 
 This is the normal way. Add MVD's address (`https://<mvd address>/mcp`) as a connector in the
-AI service. The service sends you to MVD, where you sign in with your passkey and choose what
-the connection gets:
+AI service. The service sends you to MVD, where you sign in with your passkey (or your password
+and second step) and choose what the connection gets:
 
 - **One or more existing roles**: the service fills those roles and may do what they may
   do together.

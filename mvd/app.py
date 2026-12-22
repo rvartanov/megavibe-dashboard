@@ -41,9 +41,11 @@ from mvd.communication import hub_compat as communication_hub_compat
 from mvd.communication import hub_import as communication_hub
 from mvd.core import (
     audit,
+    backup,
     credentials,
     heartbeat,
     identity,
+    language,
     mail,
     oauth,
     oidc,
@@ -66,6 +68,7 @@ from mvd.core.domain import Domain, Health, Status
 from mvd.core.events import EventBus
 from mvd.core.identity import Identities
 from mvd.core.last_method import WorkingMethods
+from mvd.core.links import Links
 from mvd.core.mcp import PATH as MCP_PATH
 from mvd.core.mcp import URL_PATH as MCP_URL_PATH
 from mvd.core.mcp import McpServer
@@ -77,7 +80,8 @@ from mvd.core.proposals import Proposals
 from mvd.core.roles import Roles
 from mvd.core.sessions import Sessions
 from mvd.core.standing import StandingOrders
-from mvd.core.storage import Store
+from mvd.core.storage import Schema, Store
+from mvd.docs import dates as docs_dates
 from mvd.docs import export as docs_export_module
 from mvd.docs import hub_import as docs_hub
 from mvd.docs.pages import PageError
@@ -132,6 +136,28 @@ SECURITY_HEADERS = {
 }
 
 
+def database_schemas(domains: Sequence[Domain] = DOMAINS) -> list[Schema]:
+    """Every schema in MVD's database, in the order they are migrated."""
+    schemas = [
+        audit.SCHEMA,
+        identity.SCHEMA,
+        permissions.SCHEMA,
+        sessions.SCHEMA,
+        passkeys.SCHEMA,
+        credentials.SCHEMA,
+        oauth.SCHEMA,
+        oidc.SCHEMA,
+        wake.SCHEMA,
+        push.SCHEMA,
+        language.SCHEMA,
+        core_settings.SCHEMA,
+        heartbeat.SCHEMA,
+    ]
+    for domain in domains:
+        schemas.extend(domain.schemas)
+    return schemas
+
+
 def build_core(
     data_dir: Path,
     domains: Sequence[Domain] = DOMAINS,
@@ -159,23 +185,7 @@ def build_core(
     if system_settings is not None:
         domains = [system.domain(system_settings) if d.name == "system" else d for d in domains]
     allowed = Origins(origins, consent_origin, public_origins)
-    schemas = [
-        audit.SCHEMA,
-        identity.SCHEMA,
-        permissions.SCHEMA,
-        sessions.SCHEMA,
-        passkeys.SCHEMA,
-        credentials.SCHEMA,
-        oauth.SCHEMA,
-        oidc.SCHEMA,
-        wake.SCHEMA,
-        push.SCHEMA,
-        core_settings.SCHEMA,
-        heartbeat.SCHEMA,
-    ]
-    for domain in domains:
-        schemas.extend(domain.schemas)
-    store = Store(Path(data_dir) / DATABASE, schemas)
+    store = Store(Path(data_dir) / DATABASE, database_schemas(domains))
     actions = ActionRegistry()
     for domain in domains:
         actions.register(domain.actions, domain=domain.name)
@@ -195,7 +205,12 @@ def build_core(
     web_sessions = Sessions(store, identities)
     provider = OIDC(store, identities, web_sessions, perms)
     roles = Roles(store, identities, perms)
-    working = WorkingMethods(allowed.rp_ids(), mail_sender is not None)
+    fixed_sender = mail_sender
+    working = WorkingMethods(
+        allowed.rp_ids(),
+        lambda: (mail_source() if mail_source else fixed_sender) is not None,
+    )
+    approvals = Approvals(store, perms)
     core = Core(
         store=store,
         actions=actions,
@@ -215,7 +230,7 @@ def build_core(
             mail_source=mail_source,
         ),
         roles=roles,
-        approvals=Approvals(store, perms),
+        approvals=approvals,
         proposals=Proposals(store, perms),
         oauth=OAuth(store, identities, oauth_fetch),
         oidc=provider,
@@ -228,6 +243,7 @@ def build_core(
             allowed.consent or next(iter(allowed.all()), None),
         ),
         settings=server_settings,
+        links=Links(approvals),
         domains=tuple(domains),
         origins=allowed,
     )
@@ -235,6 +251,11 @@ def build_core(
         if domain.secret_store is not None:
             # The vault keeps the secrets set on the Settings page (ADR 0011 decision 8).
             server_settings.secrets = domain.secret_store(core)
+        if domain.machine_checks is not None:
+            core.machine_checks = domain.machine_checks(core)
+    for domain in domains:
+        if domain.links is not None:
+            core.links.register(domain.links(core))
     for domain in domains:
         if domain.listen is not None:
             domain.listen(core)
@@ -269,6 +290,12 @@ def security_compat_app(
 ) -> FastAPI:
     """The Secrets Service ``/api/v1`` on its old address (``mvd serve --vault-compat``)."""
     return security_compat.compat_app(core, listen, gateway=gateway)
+
+
+def verify_database_copy(path: Path) -> backup.DatabaseReport:
+    """Check a copy of MVD's database (``mvd backup verify --database``); read only.
+    Raises ``backup.CopyError`` when it cannot be used."""
+    return backup.verify_database(path, database_schemas())
 
 
 def security_import(core: Core, *, apply: bool) -> security_importer.Report:
@@ -306,8 +333,10 @@ def docs_export(core: Core, out: Path, *, with_values: bool, lang: str) -> dict[
 
 
 def system_watch(core: Core) -> dict[str, int]:
-    """Publish machine and certificate events for the Concierge (``mvd system watch``)."""
+    """Publish machine and certificate events, and register dates that come up, for the
+    Concierge (``mvd system watch``)."""
     done = system_watch_module.watch(core)
+    done["dates"] = docs_dates.tell(core, system_watch_module.ACTOR)
     heartbeat.beat(core.store, system.JOB_WATCH)
     return done
 

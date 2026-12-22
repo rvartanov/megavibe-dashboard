@@ -31,6 +31,10 @@ TEXTS: dict[str, dict[str, str]] = {
         "cli.caddyfile.help": "the Caddyfile to validate and reload after an apply",
         "cli.apply.done": "applied revision {revision}",
         "cli.apply.failed": "revision {revision} not applied ({code}); the previous file is back",
+        "facts.help": "write what only root can read to a file for mvd-agent",
+        "facts.out.help": "the file to write",
+        "facts.error": "mvd-agent-facts: cannot write {path} ({kind})",
+        "facts.untrusted": "mvd-agent-facts: not run as root, others can change {path}",
         "error.url_scheme": "the MVD address must use https",
         "error.url_parts": "the MVD address takes no user, query or fragment",
         "error.token_exists": "the token file exists already; remove it to enrol again",
@@ -40,6 +44,7 @@ TEXTS: dict[str, dict[str, str]] = {
         "error.http": "MVD answered {status} {code}",
         "error.redirect": "MVD answered with a redirect; the agent does not follow it",
         "error.unreachable": "cannot reach MVD ({kind})",
+        "error.vault_answer": "MVD gave no value for the vault item",
     },
     "nl": {
         "cli.enrol.help": "ruil een eenmalige code (op standaardinvoer) voor een token",
@@ -63,6 +68,10 @@ TEXTS: dict[str, dict[str, str]] = {
         "cli.apply.failed": (
             "revisie {revision} niet toegepast ({code}); het vorige bestand staat terug"
         ),
+        "facts.help": "schrijf wat alleen root kan lezen naar een bestand voor mvd-agent",
+        "facts.out.help": "het bestand om te schrijven",
+        "facts.error": "mvd-agent-facts: kan {path} niet schrijven ({kind})",
+        "facts.untrusted": "mvd-agent-facts: niet als root gestart, anderen kunnen {path} wijzigen",
         "error.url_scheme": "het adres van MVD moet https gebruiken",
         "error.url_parts": "het adres van MVD heeft geen gebruiker, query of fragment",
         "error.token_exists": "het tokenbestand bestaat al; verwijder het om opnieuw aan te melden",
@@ -74,6 +83,7 @@ TEXTS: dict[str, dict[str, str]] = {
         "error.http": "MVD antwoordde {status} {code}",
         "error.redirect": "MVD antwoordde met een doorverwijzing; de agent volgt die niet",
         "error.unreachable": "kan MVD niet bereiken ({kind})",
+        "error.vault_answer": "MVD gaf geen waarde voor het kluisitem",
     },
 }
 

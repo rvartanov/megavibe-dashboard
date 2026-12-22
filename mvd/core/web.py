@@ -33,6 +33,7 @@ from fastapi import (
     BackgroundTasks,
     Depends,
     HTTPException,
+    Query,
     Request,
     Response,
     status,
@@ -60,6 +61,7 @@ from mvd.core.identity import (
     Principal,
     Restriction,
 )
+from mvd.core.language import language_of
 from mvd.core.passkeys import (
     CHALLENGE_MINUTES,
     PasskeyError,
@@ -82,6 +84,7 @@ from mvd.core.settings import MANAGE as SETTINGS_MANAGE
 from mvd.core.settings import READ as SETTINGS_READ
 from mvd.core.standing import HEADER as STANDING_HEADER
 from mvd.core.standing import MAX_DAYS, ORDERABLE, StandingError, StandingOrder, route_allowed
+from mvd.core.storage import utc_now
 from mvd.core.tools import Tool, ToolError
 from mvd.core.wake import MANAGE as WAKE_MANAGE
 from mvd.core.wake import READ as WAKE_READ
@@ -94,6 +97,9 @@ BINDING_PATH = "/api/core/session/passkey"
 SIGN_IN_AGAIN = (
     f"managing passkeys needs a full browser session started in the last {FRESH_MINUTES} "
     "minutes: sign in again (not with a restricted token or a bearer header)"
+)
+STRONGER_SIGN_IN = (
+    "sign in with a passkey, your password or a one-time link to manage how you sign in"
 )
 UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
@@ -345,6 +351,43 @@ def browser_session(request: Request) -> Principal:
     return live.principal
 
 
+def method_session(request: Request) -> Principal:
+    """The person of a browser session that may manage their sign-in methods.
+
+    On top of :func:`browser_session`: once the person has a passkey or password,
+    the session was started with one of those or with a one-time link (recovery), not with a
+    token. Without any method a token session may set up the first one.
+    """
+    who = browser_session(request)
+    core = core_of(request)
+    live = core.sessions.lookup(request.cookies.get(COOKIE) or "")
+    if live is not None and (live.by_passkey or live.by_link):
+        return who
+    if core.credentials.has_method(who):
+        if request.method in UNSAFE_METHODS:
+            core.audit.append(
+                who.actor, "core.signin_method.manage", f"principal:{who.id}", "denied"
+            )
+        raise HTTPException(status.HTTP_403_FORBIDDEN, STRONGER_SIGN_IN)
+    return who
+
+
+def require_strong(request: Request, who: Principal, action: str, target: str) -> None:
+    """403 ``strong_sign_in`` unless the browser session came from a strong sign-in: a passkey,
+    or a password with a second step. For what only the person themselves may decide."""
+    core = core_of(request)
+    sid = request.cookies.get(COOKIE)
+    live = core.sessions.lookup(sid) if sid else None
+    if live is None or not live.by_passkey or live.principal.id != who.id:
+        # The target can hold an id from the address: nothing long or unprintable in the audit.
+        named = "".join(c if c.isprintable() else "?" for c in target[:200])
+        core.audit.append(who.actor, action, named, "denied")
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            {"code": "strong_sign_in", "message": "sign in with a passkey first"},
+        )
+
+
 def relying_party(request: Request) -> RelyingParty:
     """The relying party of the request's ``Origin``; 404 when passkeys are off, 403 when
     the origin is not one of the configured ones."""
@@ -368,6 +411,7 @@ ROTATE_GRACE_MINUTES = 60
 CoreDep = Annotated[Core, Depends(core_of)]
 CallerDep = Annotated[Principal, Depends(caller)]
 BrowserDep = Annotated[Principal, Depends(browser_session)]
+MethodDep = Annotated[Principal, Depends(method_session)]
 RpDep = Annotated[RelyingParty, Depends(relying_party)]
 
 
@@ -447,6 +491,8 @@ TICKET_PATH = "/"
 
 # -- the core domain ----------------------------------------------------------
 
+LANGUAGE_SET = "core.account.language"
+
 ACTIONS = (
     Action("core.principal.read", Risk.READ, "action.core.principal.read"),
     Action("core.principal.manage", Risk.WRITE, "action.core.principal.manage"),
@@ -492,6 +538,8 @@ ACTIONS = (
     Action("core.totp.remove", Risk.WRITE, "action.core.totp.remove"),
     Action("core.email.set", Risk.WRITE, "action.core.email.set"),
     Action("core.email.remove", Risk.WRITE, "action.core.email.remove"),
+    # The language a person reads MVD in: their own preference, so no grant either.
+    Action(LANGUAGE_SET, Risk.WRITE, "action.core.account.language"),
     # A person's decision on an approval request is audited directly: the decider must
     # hold the requested action themselves, which is the check that matters.
     Action("core.approval.decide", Risk.WRITE, "action.core.approval.decide"),
@@ -578,7 +626,7 @@ def send_mail(
     return True
 
 
-METHODS_LINK = "#/passkeys"
+METHODS_LINK = "#/account"
 
 
 def method_notice(
@@ -739,9 +787,19 @@ def router(core: Core) -> APIRouter:
         return {**_principal_json(who), "actions": core.permissions.allowed_actions(who)}
 
     @api.get("/me")
-    def me(who: CallerDep) -> dict[str, Any]:
+    def me(who: CallerDep, request: Request) -> dict[str, Any]:
         # Everyone may see their own account and rights; nothing else is shown.
-        return _me(who)
+        sid = None if "authorization" in request.headers else request.cookies.get(COOKIE)
+        live = core.sessions.lookup(sid) if sid else None
+        return {
+            **_me(who),
+            # None: follow the browser.
+            "language": language_of(core.store, who),
+            # The browser session this came in on; None for a token.
+            "session": {"started_at": live.started_at.isoformat(), "strong": live.by_passkey}
+            if live
+            else None,
+        }
 
     @api.get("/nav")
     def nav(who: CallerDep) -> list[dict[str, Any]]:
@@ -1042,14 +1100,14 @@ def router(core: Core) -> APIRouter:
         return _me(who)
 
     @api.get("/passkeys")
-    def own_passkeys(who: BrowserDep) -> list[dict[str, Any]]:
+    def own_passkeys(who: MethodDep) -> list[dict[str, Any]]:
         try:
             return core.passkeys.list_own(who)
         except PasskeyError as exc:
             raise passkey_http(exc) from None
 
     @api.post("/passkeys/options")
-    def passkey_register_options(who: BrowserDep, rp: RpDep, request: Request) -> Any:
+    def passkey_register_options(who: MethodDep, rp: RpDep, request: Request) -> Any:
         require_same_origin(request)
         try:
             return core.passkeys.register_options(who, rp)
@@ -1059,7 +1117,7 @@ def router(core: Core) -> APIRouter:
     @api.post("/passkeys", status_code=201)
     def passkey_register(
         body: NewPasskey,
-        who: BrowserDep,
+        who: MethodDep,
         rp: RpDep,
         request: Request,
         background: BackgroundTasks,
@@ -1079,7 +1137,7 @@ def router(core: Core) -> APIRouter:
 
     @api.delete("/passkeys/{passkey_id}")
     def passkey_remove(
-        passkey_id: str, who: BrowserDep, background: BackgroundTasks
+        passkey_id: str, who: MethodDep, background: BackgroundTasks
     ) -> dict[str, bool]:
         try:
             core.passkeys.remove(who, passkey_id)
@@ -1467,16 +1525,7 @@ def router(core: Core) -> APIRouter:
     ) -> dict[str, Any]:
         """A person, in a fresh browser session from a strong sign-in (a passkey, or a
         password with a second step), gives a role a standing order."""
-        sid = request.cookies.get(COOKIE)
-        live = core.sessions.lookup(sid) if sid else None
-        if live is None or not live.by_passkey or live.principal.id != who.id:
-            core.audit.append(
-                who.actor, "core.standing.give", f"assignment={body.assignment}", "denied"
-            )
-            raise HTTPException(
-                status_code=403,
-                detail={"code": "strong_sign_in", "message": "sign in with a passkey first"},
-            )
+        require_strong(request, who, "core.standing.give", f"assignment={body.assignment}")
         try:
             with core.store.atomic():
                 order = core.standing.give(who, body.assignment, body.actions, body.days)
@@ -1636,13 +1685,95 @@ def router(core: Core) -> APIRouter:
     web_oidc.api_routes(api, core)
 
     @api.get("/audit")
-    def audit(who: CallerDep, limit: int = 100) -> list[dict[str, Any]]:
+    def audit(
+        who: CallerDep,
+        limit: int = 100,
+        before: int | None = None,
+        actor: str | None = None,
+        action: str | None = None,
+        since: Annotated[str | None, Query(alias="from")] = None,
+        until: Annotated[str | None, Query(alias="to")] = None,
+    ) -> list[dict[str, Any]]:
+        """Newest first. ``before`` pages back by seq; ``actor`` is part of the actor,
+        ``action`` a prefix; ``from`` (inclusive) and ``to`` (exclusive) are ISO 8601 times
+        with an offset, compared in UTC."""
+        bounds = (_audit_time(since, "from"), _audit_time(until, "to"))
+        for name, value in (("actor", actor), ("action", action)):
+            if value is not None and len(value) > 200:
+                raise HTTPException(status.HTTP_400_BAD_REQUEST, f"{name} is too long")
         entries = perform(
-            core, who, "core.audit.read", lambda: core.audit.recent(max(1, min(limit, 1000)))
+            core,
+            who,
+            "core.audit.read",
+            lambda: core.audit.search(
+                max(1, min(limit, 1000)),
+                before=before,
+                actor=actor or None,
+                action=action or None,
+                since=bounds[0],
+                until=bounds[1],
+            ),
         )
         return [e.__dict__ for e in entries]
 
+    last_verify: dict[str, Any] = {}
+    verify_lock = threading.Lock()
+
+    @api.get("/audit/verify")
+    def audit_verify_last(who: CallerDep) -> dict[str, Any]:
+        """The last check of the chain since the server started, or an empty object."""
+        return perform(core, who, "core.audit.read", lambda: dict(last_verify))
+
+    @api.post("/audit/verify")
+    def audit_verify(who: CallerDep) -> dict[str, Any]:
+        """Check the whole chain now: every hash and every link."""
+
+        def run() -> dict[str, Any]:
+            with verify_lock:
+                result = core.audit.verify()
+                found = {
+                    "ok": result.ok,
+                    "count": result.count,
+                    "problems": [p.__dict__ for p in result.problems[:20]],
+                    "checked_at": utc_now(),
+                }
+                last_verify.clear()
+                last_verify.update(found)
+                return found
+
+        return perform(core, who, "core.audit.read", run)
+
+    @api.get("/approvals/history")
+    def approvals_history(
+        who: CallerDep, limit: int = 100, before: str | None = None
+    ) -> list[dict[str, Any]]:
+        """Decided, withdrawn, used and expired approval requests, newest first."""
+        if before is not None and len(before) > 64:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "before is too long")
+        found = perform(
+            core,
+            who,
+            "core.audit.read",
+            lambda: core.approvals.history(max(1, min(limit, 500)), before or None),
+        )
+        return [a.__dict__ for a in found]
+
     return api
+
+
+def _audit_time(value: str | None, name: str) -> str | None:
+    """An ISO 8601 time with an offset, in the form the audit log writes (UTC)."""
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        parsed = None
+    if parsed is None or parsed.tzinfo is None:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST, f"{name} is an ISO 8601 time with an offset"
+        )
+    return parsed.astimezone(UTC).isoformat(timespec="microseconds")
 
 
 def tools(core: Core) -> list[Tool]:

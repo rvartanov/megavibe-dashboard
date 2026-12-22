@@ -61,6 +61,11 @@ SCHEMA = Schema(
                 ) STRICT""",
             ),
         ),
+        Migration(
+            2,
+            "how a session was started: with a one-time link or not",
+            ("ALTER TABLE web_session ADD COLUMN by_link INTEGER NOT NULL DEFAULT 0",),
+        ),
     ),
 )
 
@@ -70,11 +75,13 @@ class LiveSession:
     """A live session: the person (with the restriction of its token, if any), when the
     session was started and whether it is a strong sign-in: a passkey, or a password with a
     second step (ADR 0010), not a pasted token or a sign-in link. ``by_passkey`` keeps its
-    name for the places that ask for a strong sign-in."""
+    name for the places that ask for a strong sign-in. ``by_link``: started with a one-time
+    link (recovery), which is not strong but may manage the person's sign-in methods."""
 
     principal: Principal
     started_at: datetime
     by_passkey: bool = False
+    by_link: bool = False
 
     def fresh(self, now: datetime | None = None) -> bool:
         return (now or datetime.now(UTC)) - self.started_at <= timedelta(minutes=FRESH_MINUTES)
@@ -112,7 +119,7 @@ class Sessions:
 
     # -- sessions ---------------------------------------------------------
 
-    def start(self, token_id: str) -> tuple[str, Principal, datetime]:
+    def start(self, token_id: str, *, by_link: bool = False) -> tuple[str, Principal, datetime]:
         """A session for a person, bound to a token row: ``(session id, person, expires)``.
 
         The session id is returned once; only its digest is stored.
@@ -134,8 +141,16 @@ class Sessions:
             conn.execute("DELETE FROM signin_link WHERE expires_at < ?", (cutoff,))
             conn.execute(
                 "INSERT INTO web_session (hash, principal, token, created_at, last_seen_at,"
-                " expires_at) VALUES (?, ?, ?, ?, ?, ?)",
-                (digest(sid), person.id, token_id, iso(now), iso(now), iso(expires)),
+                " expires_at, by_link) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (
+                    digest(sid),
+                    person.id,
+                    token_id,
+                    iso(now),
+                    iso(now),
+                    iso(expires),
+                    int(by_link),
+                ),
             )
         return sid, person, expires
 
@@ -162,8 +177,8 @@ class Sessions:
     def _live(self, key: str, *, touch: bool) -> LiveSession | None:
         with self._store.reading() as conn:
             row = conn.execute(
-                "SELECT principal, token, expires_at, ended_at, created_at, last_seen_at"
-                " FROM web_session WHERE hash = ?",
+                "SELECT principal, token, expires_at, ended_at, created_at, last_seen_at,"
+                " by_link FROM web_session WHERE hash = ?",
                 (key,),
             ).fetchone()
         now = datetime.now(UTC)
@@ -181,7 +196,10 @@ class Sessions:
                     (iso(now), key),
                 )
         return LiveSession(
-            found[0], datetime.fromisoformat(str(row[4])), self._passkey_token(str(row[1]))
+            found[0],
+            datetime.fromisoformat(str(row[4])),
+            self._passkey_token(str(row[1])),
+            bool(row[6]),
         )
 
     def _passkey_token(self, token_id: str) -> bool:
@@ -263,4 +281,4 @@ class Sessions:
             token_id, _ = self._identities.issue_token(str(row[0]), "sign-in link", LINK_TOKEN_DAYS)
         except ValueError:
             raise SessionError("the person cannot sign in") from None
-        return self.start(token_id)
+        return self.start(token_id, by_link=True)
