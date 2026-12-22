@@ -544,3 +544,41 @@ def test_a_failing_loop_waits_longer_and_says_it_once(capsys: pytest.CaptureFixt
         courier._forever(step, sleep)
     assert pauses == [1, 2, 4, 8, 16, 32, 60, 60]
     assert capsys.readouterr().err.count("mvd-agent:") == 1
+
+
+def test_the_orders_that_ran_go_to_mvd_once_a_day(
+    running: tuple[Machine, Place, Path],
+    mvd: Mvd,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    clock = [1000.0]
+    monkeypatch.setattr(courier.time, "monotonic", lambda: clock[0])
+    ran = tmp_path / "orders.json"
+    carrying = courier.Courier("https://mvd.example.test", mvd.token, running[2], ran)
+
+    def sent() -> list[Any]:
+        carrying.compare()
+        found = [body for name, body in mvd.sent if name == "journal"]
+        assert all(abs(sent.pop("now") - time.time()) < 60 for sent in found)
+        mvd.sent.clear()
+        return found
+
+    assert sent() == []  # not there yet: said once, and an order does not wait for it
+    now = int(time.time())
+    body = {"since": now - 9000, "until": now, "numbers": [1797944400000]}
+    ran.write_text(json.dumps({"version": 1, **body}))
+    assert sent() == []
+    clock[0] += courier.COMPARE_AGAIN
+    mvd.fails["journal"] = AgentError("error.unreachable", kind="OSError")
+    assert sent() == [body]  # did not arrive
+    del mvd.fails["journal"]
+    clock[0] += courier.COMPARE_AGAIN
+    assert sent() == [body]
+    clock[0] += courier.COMPARE_AGAIN
+    assert sent() == []
+    clock[0] += courier.COMPARE_EVERY
+    ran.write_text(json.dumps({"version": 1, **body, "until": now - 7200}))  # old
+    assert sent() == []
+    assert capsys.readouterr().err.count("mvd-agent-logs") == 2

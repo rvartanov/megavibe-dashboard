@@ -26,7 +26,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
@@ -83,6 +83,8 @@ COLUMNS = (
     "taken_at", "finished_at", "stop_asked_at", "stop_sent_at", "exit_code", "output_size",
     "output_digest", "session",
 )  # fmt: skip
+COMPARE_EDGE = timedelta(minutes=2)  # an order of this moment may not be in the journal yet
+COMPARE_WITHIN = timedelta(days=2)  # the machine compares every day
 SELECT = f"SELECT {', '.join(COLUMNS)} FROM system_order"  # noqa: S608 (fixed column names)
 # What the log and the entity see: not the ids behind the actor, nor the inner bookkeeping.
 SHOWN = (
@@ -218,6 +220,14 @@ class Result:
     truncated: bool
     output_size: int
     output_digest: str | None
+
+
+class Compared(NamedTuple):
+    """The numbers that differ between a machine's journal and the log, each told once."""
+
+    unknown: list[int]  # ran there, and not in this log (or as refused)
+    missing: list[int]  # done according to this log, and not in the journal
+    unchecked: list[int]  # done, and from before what the journal still has
 
 
 class Orders:
@@ -845,6 +855,58 @@ class Orders:
             return conn.execute("DELETE FROM system_stop").rowcount > 0
 
     # -- the regular round (``mvd system watch``) -----------------------------------------
+
+    # -- the journal of the machine --------------------------------------------------------
+
+    def compare(self, machine: str, since: datetime, until: datetime, ran: list[int]) -> Compared:
+        """The orders that ran between two moments, by the machine's own journal, against this
+        log. Every order is looked at once: from where the last comparison ended, also when the
+        journal does not go back that far (any more)."""
+        there = set(ran)
+        with self._store.transaction() as conn:
+            before, told = conn.execute(
+                "SELECT orders_compared_to, orders_unknown FROM system_machine WHERE name = ?",
+                (machine,),
+            ).fetchone()
+            first = since if before is None else datetime.fromisoformat(before) - COMPARE_EDGE
+            rows = conn.execute(
+                "SELECT number, status, claimed_at FROM system_order"
+                " WHERE machine = ? AND number IS NOT NULL",
+                (machine,),
+            ).fetchall()
+            # A refused order did not run; when it did after all, that is as strange.
+            unknown = there - {int(row[0]) for row in rows if row[1] != "refused"}
+            done = {
+                int(row[0]): datetime.fromisoformat(row[2])
+                for row in rows
+                if row[1] in ("done", "timeout") and int(row[0]) not in there
+            }
+            missing = [
+                n for n, at in done.items() if max(first, since) < at <= until - COMPARE_EDGE
+            ]
+            unchecked = [n for n, at in done.items() if first < at <= since]
+            # What still runs is looked at next time.
+            running = [datetime.fromisoformat(row[2]) for row in rows if row[1] == RUNNING]
+            reached = min([until, *running])
+            conn.execute(
+                "UPDATE system_machine SET orders_compared_to = ?, orders_unknown = ?"
+                " WHERE name = ?",
+                (max(iso(reached), before or ""), json.dumps(sorted(unknown)), machine),
+            )
+        return Compared(sorted(unknown - set(json.loads(told))), sorted(missing), sorted(unchecked))
+
+    def not_compared(self) -> list[str]:
+        """Machines where orders ran, without a comparison for two days."""
+        with self._store.reading() as conn:
+            rows = conn.execute(
+                "SELECT m.name FROM system_machine m WHERE"
+                " COALESCE(m.orders_compared_to, '') < ?1 AND EXISTS (SELECT 1 FROM system_order o"
+                " WHERE o.machine = m.name AND o.status IN ('done', 'timeout')"
+                " AND o.claimed_at < ?1 AND o.claimed_at > COALESCE(m.orders_compared_to, ''))"
+                " ORDER BY m.name",
+                (iso(self.now() - COMPARE_WITHIN),),
+            ).fetchall()
+        return [str(row[0]) for row in rows]
 
     def tidy(self) -> list[dict[str, Any]]:
         """End what nobody fetched, mark what never came back and forget what is over a year

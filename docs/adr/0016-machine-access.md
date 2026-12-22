@@ -84,7 +84,9 @@ the estate, so this ADR says plainly what still holds when a part is broken into
    | `system.machine.root` | Any command as root, only inside a session (decision 7). |
 
    `system.machine.files` (listed folders only) waits until a role needs files but not `ssh`: for a
-   role that has `ssh` it would limit nothing. It then gets its own design.
+   role that has `ssh` it would limit nothing. It then gets its own design. Fixed already (22-12-2026):
+   only folders the machine's policy names, no link or mount out of them, and never keys (SSH, GPG, API),
+   password stores, vault data, health data or backups, also when a named folder holds them.
 
    **No sudo rules are written.** The runner itself starts the command as root or as the role's
    account. So nothing in `/etc/sudoers.d` can be wrong, forgotten or left behind.

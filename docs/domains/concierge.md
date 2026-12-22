@@ -18,6 +18,8 @@ A case closes by itself when its signal clears, or by hand with a note.
 | `system.silent` | `machine:<name>` | `system.machine.silent` (no report for 15 minutes) | `system.machine.back` |
 | `system.errors` | `machine:<name>` | `system.errors.new` (a new kind of error in the logs, or a clear jump) | `system.errors.settled` (marked as known, or gone) |
 | `system.order_lost` | `machine:<name>` | `system.order.lost` (an order that never came back) | nothing; a person looks and closes it |
+| `system.orders_differ` | `machine:<name>` | `system.orders.differ` (the machine's journal and the log of its orders differ) | nothing; a person looks and closes it |
+| `system.orders_not_compared` | `machine:<name>` | `system.orders.not_compared` (no comparison for two days after an order ran) | `system.orders.compared` |
 | `system.inventory` | `machine:<name>` | `system.inventory.new` (a service, timer, container or open port that was not there before) | `system.inventory.settled` (marked as expected, or gone) |
 | `system.certificate` | `host:<name>@<machine>` | `system.certificate.expiring` (the last 14 days, or the last sixth of its lifetime when that is shorter) | `system.certificate.renewed` |
 | `core.token` | `agent:<name>` | `core.token.ending` (the agent's last token runs out within 7 days) | `core.token.renewed` |

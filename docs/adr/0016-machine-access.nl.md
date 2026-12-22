@@ -88,7 +88,10 @@ doelwit van de estate. Daarom zegt deze ADR eerlijk wat er nog geldt als een ond
    | `system.machine.root` | Elk commando als root, alleen binnen een sessie (besluit 7). |
 
    `system.machine.files` (alleen genoemde mappen) wacht tot een rol wel bestanden maar geen `ssh`
-   nodig heeft: voor een rol met `ssh` begrenst het niets. Het krijgt dan een eigen ontwerp.
+   nodig heeft: voor een rol met `ssh` begrenst het niets. Het krijgt dan een eigen ontwerp. Nu al vast
+   (22-12-2026): alleen mappen die het beleid van de machine noemt, geen koppeling of schijf daarbuiten,
+   en nooit sleutels (SSH, GPG, API), wachtwoordkluizen, kluisgegevens, gezondheidsgegevens of
+   back-ups, ook niet als een genoemde map die bevat.
 
    **Er worden geen sudo-regels geschreven.** De uitvoerder start het commando zelf als root of als
    het account van de rol. Er kan dus niets in `/etc/sudoers.d` fout staan, vergeten worden of

@@ -66,10 +66,16 @@ def watch(core: Core, now: datetime | None = None) -> dict[str, int]:
             elif after is not None:
                 core.events.publish("system.certificate.renewed", ACTOR, data)
     # Orders for machines (ADR 0016): end what nobody fetched, tell what never came back.
-    lost = Orders(core, now=lambda: now).tidy()
+    held = Orders(core, now=lambda: now)
+    lost = held.tidy()
     counts["orders_lost"] = len(lost)
     for order in lost:
         core.events.publish("system.order.lost", ACTOR, order)
+    # Nor may the daily comparison with the machine's journal stay away unseen.
+    silent_logs = held.not_compared()
+    counts["orders_not_compared"] = len(silent_logs)
+    for name in silent_logs:
+        core.events.publish("system.orders.not_compared", ACTOR, {"machine": name})
     counts["tokens_ending"] = 0
     ends_of = core.identities.agent_token_ends()
     watched = {agent for _, agent, _ in ends_of}

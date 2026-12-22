@@ -256,6 +256,18 @@ SCHEMA = Schema(
                 )""",
             ),
         ),
+        Migration(
+            11,
+            "how far a machine's journal was compared with the log of its orders (ADR 0016)",
+            (
+                "ALTER TABLE system_machine ADD COLUMN orders_compared_to TEXT",
+                # The numbers that were told already, so a case someone closed stays closed.
+                "ALTER TABLE system_machine ADD COLUMN orders_unknown TEXT NOT NULL DEFAULT '[]'",
+                # Orders of before are not compared: no agent could send its journal then.
+                "UPDATE system_machine SET orders_compared_to ="
+                " strftime('%Y-%m-%dT%H:%M:%S+00:00', 'now')",
+            ),
+        ),
     ),
 )
 
