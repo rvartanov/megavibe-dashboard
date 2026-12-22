@@ -14,6 +14,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from fastapi.testclient import TestClient
+from strong import make_strong
 
 from mvd.app import build_core, create_app
 from mvd.core import oauth
@@ -70,8 +71,10 @@ def _admin(core: Core) -> str:
 
 
 def _signed_in(client: TestClient, token: str) -> None:
+    """A browser signed in as with a passkey: connecting asks a strong sign-in."""
     answer = client.post("/api/core/session", json={"token": token}, headers=ORIGIN)
     assert answer.status_code == 200
+    make_strong(client.app.state.core, client)  # type: ignore[attr-defined]
 
 
 def _role(client: TestClient) -> str:
