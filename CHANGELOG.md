@@ -2,6 +2,8 @@
 
 ## Unreleased / Niet uitgebracht
 
+- Hub `/v0` compatibility listener: setting the status of a task given to someone else answers `403 forbidden`, as the hub did, instead of `400 invalid`.
+- `/v0`-compatibiliteitslistener van de hub: de status zetten van een taak van een ander geeft `403 forbidden`, zoals de hub deed, in plaats van `400 invalid`.
 - `hub_wait` on MVD's `/mcp` ends when the caller's credential expires or is revoked during the wait.
 - `hub_wait` op de `/mcp` van MVD stopt als het inloggegeven van de aanroeper tijdens het wachten verloopt of wordt ingetrokken.
 - MCP: a long tool call can check during the call that its credential still signs in (`credential_still_valid`), so an expired or revoked token ends it.

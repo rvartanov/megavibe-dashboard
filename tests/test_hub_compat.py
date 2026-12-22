@@ -413,7 +413,20 @@ def test_start_and_tasks(core: Core, client: TestClient, admin: Principal) -> No
     refused = call(
         client, "POST", f"/messages/{task['id']}/status", BOT_TOKEN, json={"status": "done"}
     )
-    assert refused.status_code == 400  # only the assignee moves a task
+    # Only the assignee moves a task: the hub's code for "not yours to do".
+    assert (refused.status_code, refused.json()["error"]) == (403, "forbidden")
+    by_item = call(
+        client,
+        "POST",
+        "/attention/act",
+        BOT_TOKEN,
+        json={"item": f"task:{task['id']}", "action": "done"},
+    )
+    assert (by_item.status_code, by_item.json()["error"]) == (403, "forbidden")
+    unknown = call(
+        client, "POST", f"/messages/{task['id']}/status", EVE_TOKEN, json={"status": "bogus"}
+    )
+    assert (unknown.status_code, unknown.json()["error"]) == (400, "invalid")
     done = call(
         client, "POST", f"/messages/{task['id']}/status", EVE_TOKEN, json={"status": "done"}
     )
