@@ -130,13 +130,18 @@ jobs:
           tar -xzf caddy.tar.gz caddy
           ./caddy version
 
-      # The agent asks Caddy on its default ports, as on a real machine.
-      - name: Open ports 80 and 443 to this user and name MVD's test address
-        run: |
-          sudo sysctl -w net.ipv4.ip_unprivileged_port_start=80
-          echo "127.0.0.1 mvd.example.test" | sudo tee -a /etc/hosts
-
+      # The agent asks Caddy on its default ports, as on a real machine. Now and then something on
+      # the runner holds 443, so the tests get a network of their own, with only a loopback. It
+      # shows what holds the ports outside it.
       - name: Pytest against the real Caddy
         env:
           MVD_TEST_CADDY: ${{ runner.temp }}/caddy/caddy
-        run: uv run --frozen pytest tests/test_real_caddy.py
+        run: |
+          sudo ss -ltnp '( sport = :80 or sport = :443 )'
+          echo "127.0.0.1 mvd.example.test" | sudo tee -a /etc/hosts
+          sudo --preserve-env unshare --net -- sh -euc '
+            ip link set lo up
+            sysctl -w net.ipv4.ip_unprivileged_port_start=80
+            exec setpriv --reuid="$1" --regid="$2" --init-groups env HOME="$3" \
+              .venv/bin/python -m pytest tests/test_real_caddy.py
+          ' sh "$(id -u)" "$(id -g)" "$HOME"
