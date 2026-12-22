@@ -95,6 +95,56 @@ def test_a_certificate_close_to_expiry_opens_a_case_until_a_newer_one_is_seen(
     assert open_cases(core) == {}  # renewed, and the machine reports again
 
 
+@pytest.mark.parametrize(
+    ("lifetime", "left", "expiring"),
+    [
+        (timedelta(hours=12), timedelta(hours=11), 0),
+        (timedelta(hours=12), timedelta(hours=4), 0),
+        (timedelta(hours=12), timedelta(hours=1), 1),
+        (timedelta(hours=12), timedelta(hours=-1), 1),
+        (timedelta(days=90), timedelta(days=13), 1),
+        (None, timedelta(hours=11), 1),  # an older agent does not send the start
+    ],
+)
+def test_a_reported_certificate_is_judged_by_its_own_lifetime(
+    world: tuple[Core, TestClient], lifetime: timedelta | None, left: timedelta, expiring: int
+) -> None:
+    core, _ = world
+    cert: dict[str, object] = {
+        "host": "app.example.test",
+        "not_after": (NOW + left).isoformat(),
+        "not_before": None if lifetime is None else (NOW + left - lifetime).isoformat(),
+    }
+    seen(core, timedelta(minutes=1), [cert])
+    assert watch(core, NOW)["expiring"] == expiring
+    assert len(open_cases(core)) == expiring
+
+
+def test_an_expiry_missed_while_the_machine_was_silent_still_opens_a_case(
+    world: tuple[Core, TestClient],
+) -> None:
+    """Nobody saw the last hours of a short certificate; the agent then reports it expired."""
+    core, _ = world
+    start = NOW - timedelta(hours=14)
+    cert: dict[str, object] = {
+        "host": "app.example.test",
+        "not_before": start.isoformat(),
+        "not_after": (start + timedelta(hours=12)).isoformat(),
+        "verified": True,
+    }
+    seen(core, timedelta(hours=9), [cert])
+    watch(core, NOW - timedelta(hours=9))
+    assert open_cases(core) == {}
+    seen(core, timedelta(minutes=1), [{**cert, "verified": False}])
+    assert watch(core, NOW)["expiring"] == 1
+    case = ("system.certificate", "host:app.example.test@server-a")
+    assert case in open_cases(core)
+    fresh = {"not_before": NOW.isoformat(), "not_after": (NOW + timedelta(hours=12)).isoformat()}
+    seen(core, timedelta(minutes=1), [{**cert, **fresh, "verified": False}])
+    watch(core, NOW)  # renewed by an authority this machine does not trust: expiry is over
+    assert case not in open_cases(core)
+
+
 def test_the_command_line_watches(world: tuple[Core, TestClient], tmp_path: Path) -> None:
     core, _ = world
     core.store.close()

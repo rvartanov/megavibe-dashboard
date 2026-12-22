@@ -108,8 +108,11 @@ DNS it shows read only; records change only through the Concierge on request.
   not proof that a public route is reachable or that a certificate will be issued.
 - **Health.** `ok` when the managed Caddy answers and the last apply succeeded, and also when
   no runtime is configured (the reason says the routes are read only); `warning` when a
-  certificate expires within 14 days or the last apply failed; `down` when the configured
-  Caddy does not answer or changes are paused. The certificate expiry is read at most every
+  certificate expires soon (or has expired) or the last apply failed; `down` when the configured
+  Caddy does not answer or changes are paused. "Soon" is the last 14 days, or the last sixth of
+  the certificate's own lifetime when that is shorter: Caddy renews with a third left, so a
+  12-hour certificate of the local authority only counts in its last two hours, when renewal
+  fails. `mvd system watch` uses the same rule for what the agents report. The certificate expiry is read at most every
   ten minutes, or again after a route change; one service per server keeps that answer, so the
   health check reads the certificates once per period and asks Caddy only for a small part of
   its configuration.
@@ -364,7 +367,7 @@ reports, the desired routes per machine and the agent's apply step are in.
   401. Enrolling with a new code revokes the agent's earlier tokens.
 - **Polling and reporting.** `GET /agent/desired` is the agent's sign of life and answers the
   machine's desired revision, its routes and the exact import file to write. `POST /agent/report` keeps what the
-  machine serves: the sites of its Caddy, listening ports, certificates with issuer and expiry,
+  machine serves: the sites of its Caddy, listening ports, certificates with issuer and validity,
   and Tailscale entries, at most 256 KiB and 500 items per list. A report that differs from the
   last one is audited with counts only; the same report again is not audited.
 - **Removing** a machine switches off its principal and revokes its tokens. Its name stays
@@ -389,17 +392,28 @@ mvd-agent report --url https://mvd.example.test --token-file /var/lib/mvd-agent/
 
 It reads the running Caddy configuration from the local admin interface (loopback addresses
 only), the listening ports (`ss -Hltnp`), the certificate each site host presents on port 443 of
-the machine itself (issuer and expiry when the system trust store verifies it, otherwise
-unknown) and `tailscale serve status --json`. A reader that fails gives an empty list; the
+the machine itself (issuer, validity and whether the system trust store verifies it; a
+certificate for another name counts as unknown) and `tailscale serve status --json`. A reader that fails gives an empty list; the
 report still goes out. The token file must be mode 0600 and owned by the agent user; the
 address must be https.
+
+An expired certificate, or one of an authority the machine does not trust, is reported with
+its dates and shown as "not trusted on this machine"; `mvd system watch` judges it by those
+dates. So a certificate that expired while the machine was silent still opens a case.
+
+**Updating: MVD first, then the agents.** MVD refuses a report with a field it does not know.
+An agent that is newer than its MVD therefore sends a refused report (400 or 422) once more
+without the newer fields (`not_before` and `verified` of a certificate, and the dates of a
+certificate that did not verify). Reports keep arriving, but until MVD is updated it judges
+every certificate by the last 14 days only and does not see an expired one. An agent older
+than its MVD needs nothing.
 
 **Applying routes.** With `--managed-file /etc/caddy/mvd.d/mvd.caddy` (and `--caddyfile`,
 default `/etc/caddy/Caddyfile`) the agent also applies the routes MVD wants on the machine. The
 machine's Caddyfile imports that file (`import mvd.d/*.caddy`); the rest stays the machine's
 own. On a new revision the agent writes the file in one step (never over a file without MVD's
 header: `managed_foreign`), runs `caddy validate`, `caddy reload --address <admin>`, and checks
-that the running configuration serves every host and that every changed route answers through the local Caddy (a 502, 503 or 504, or no answer, counts as broken). When a step fails it puts the previous file
+that the running configuration serves every host and that every changed route answers through the local Caddy (a 502, 503 or 504, or no answer, counts as broken; for a new `local_https` name it waits up to five seconds for the local certificate). When a step fails it puts the previous file
 back, reloads, and reports the failure (`caddy_invalid`, `reload_failed`, `check_failed`,
 `file_invalid`); MVD then pauses changes to the machine until a person resumes them. The agent sends a result again on every poll until MVD has it, and a file it finds on disk with the desired revision (an earlier run may have stopped halfway) is validated, reloaded and checked before it counts as applied. The agent
 user needs write access to the managed file's folder and must be able to run `caddy validate`
@@ -407,8 +421,8 @@ on the Caddyfile (for example as the `caddy` user or group).
 
 **Certificates for private-network routes.** A `tailnet_https` name is not reachable from the
 internet, so the HTTP challenge cannot work. The machine's own Caddyfile provides the
-certificate, for example with a wildcard site for the domain plus `auto_https prefer_wildcard`
-in the global options (Caddy 2.10 and later), or with a DNS challenge in the global options
+certificate, for example with a wildcard site for the domain (Caddy 2.10 and later use its
+certificate for every name it covers, without an option), or with a DNS challenge in the global options
 (`acme_dns <provider> ...`, in a Caddy built with that provider's module). The DNS record of the
 name points at the machine's Tailscale address; the Concierge can make it on request. The range
 `100.64.0.0/10` is shared address space that some internet providers also use: where the
@@ -476,6 +490,43 @@ domains are kept outside the rollback point; the Caddy admin interface is only t
 
 The plan, with the migration gate, the cutover and the rollback window, is in
 [docs/migration/laddy.md](../migration/laddy.md) ([Nederlands](../migration/laddy.nl.md)).
+
+### Checks with a real Caddy and Tailscale
+
+The CI job `real-caddy` runs `tests/test_real_caddy.py` against a pinned Caddy release: the
+agent's apply and rollback, the managed Caddy, and the forward sign-in recipe of
+[sso.md](../sso.md). To run it yourself, on a machine where ports 80 and 443 are free and open
+to you and `mvd.example.test` resolves to 127.0.0.1:
+
+```bash
+MVD_TEST_CADDY=/path/to/caddy uv run pytest tests/test_real_caddy.py
+```
+
+CI has no tailnet, so check the Tailscale part by hand, on a test machine, before routes move
+and after a Tailscale upgrade that changes `serve`. Use a service made for the test: a Funnel
+route is open to the internet. Keep the output of the commands out of issues and pull requests;
+it holds the names of the machine and the tailnet.
+
+1. **Status.** `tailscale status --json --peers=false` has `BackendState` `Running` and
+   `Self.DNSName` ending in `.ts.net.`; `tailscale serve status --json` answers `{}`, `null` or
+   an object. Save the second output to compare at the end.
+2. **Serve.** Apply a `tailnet` route on a free port, for example 8450. The status now has
+   `TCP["8450"].HTTPS` `true`, and in `Web` one name ending in `:8450` with only the handler
+   `/` to `http://127.0.0.1:28450`; `AllowFunnel` does not name it. The route answers from
+   another tailnet device and not from outside the tailnet.
+3. **Funnel.** With `system.route.publish`, apply a `funnel` route on 8443. `AllowFunnel` has
+   that name with `true`, and the route answers from outside the tailnet (a phone on mobile
+   data).
+4. **Certificate.** On both, a browser trusts the certificate and it is for the `.ts.net` name
+   (HTTPS certificates must be on for the tailnet). MVD shows "Managed by Tailscale".
+5. **Not MVD's.** Make an entry by hand on another port. A route on that port is refused
+   (`tailscale_port_used`) and the entry stays as it was. Remove it by hand.
+6. **Restart.** Restart `mvd serve`: health is `ok` and both routes answer. Switch MVD's serve
+   entry off by hand and run `mvd system recheck`: changes pause with `edge_mismatch`.
+7. **Removal.** Remove both routes in MVD and run `mvd system recheck`. The serve status equals
+   the one saved in step 1, neither address answers and changes are not paused.
+8. **Agent.** With an entry present, `mvd-agent report --once --tailscale PATH` shows its port,
+   target and Funnel flag on the System page.
 
 ### Routes per machine
 

@@ -66,7 +66,9 @@ class Listener(Strict):
 class Certificate(Strict):
     host: str = Text
     issuer: str | None = Field(default=None, max_length=200)
+    not_before: str | None = Field(default=None, max_length=40)
     not_after: str | None = Field(default=None, max_length=40)
+    verified: StrictBool | None = None  # against the machine's trust store
 
 
 class Serve(Strict):

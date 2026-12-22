@@ -67,7 +67,7 @@ function reportHtml(ctx, report) {
   const list = (items, render) => (items.length ? `<ul class="mvd-machine__list">${items.map(render).join("")}</ul>` : `<p class="ds-muted">${esc(t("system.machine.none"))}</p>`);
   const site = (s) => `<li><strong>${esc(s.host)}</strong> ${s.upstreams.length ? `→ ${esc(s.upstreams.join(", "))}` : ""}
     <span class="ds-muted">· ${esc(t(s.managed ? "system.machine.managed" : "system.machine.unmanaged"))}</span></li>`;
-  const cert = (c) => `<li><strong>${esc(c.host)}</strong> <span class="ds-muted">· ${esc(c.issuer || t("system.machine.unknown"))}${c.not_after ? ` · ${esc(t("system.certificate.expires", { date: formatDateTime(c.not_after) }))}` : ""}</span></li>`;
+  const cert = (c) => `<li><strong>${esc(c.host)}</strong> <span class="ds-muted">· ${esc(c.issuer || t("system.machine.unknown"))}${c.not_after ? ` · ${esc(t("system.certificate.expires", { date: formatDateTime(c.not_after) }))}` : ""}${c.verified === false ? ` · ${esc(t("system.machine.unverified"))}` : ""}</span></li>`;
   const entry = (e) => `<li>${esc(String(e.port))} · ${esc(e.target)}${e.funnel ? ` <span class="ds-muted">· ${esc(t("system.access.funnel"))}</span>` : ""}</li>`;
   return `<h4>${esc(t("system.machine.sites"))}</h4>${list(sites, site)}
     <h4>${esc(t("system.machine.certificates"))}</h4>${list(certs, cert)}

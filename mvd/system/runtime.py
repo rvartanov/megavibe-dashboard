@@ -21,7 +21,7 @@ import tempfile
 import time
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -37,7 +37,10 @@ LOAD_TIMEOUT = 30  # Caddy may take a while to apply a configuration (certificat
 ADMIN_HOST = "127.0.0.1"
 ADMIN_SOCKET = "admin.sock"
 START_TRIES = 60
-EXPIRY_WARNING_DAYS = 14
+EXPIRY_WARNING = timedelta(days=14)
+# Caddy renews a certificate when a third of its lifetime is left. Below a sixth, renewal has
+# been failing for a while, however short the lifetime is (12 hours for the local authority).
+EXPIRY_WARNING_SHARE = 6
 
 
 @dataclass(frozen=True)
@@ -91,11 +94,18 @@ class _Unix(http.client.HTTPConnection):
         self.sock.connect(self.path)
 
 
-def expiry_state(expires: datetime, now: datetime) -> str:
-    left = (expires - now).total_seconds()
-    if left <= 0:
+def expiry_state(expires: datetime, now: datetime, starts: datetime | None = None) -> str:
+    """``valid``, ``expiring`` or ``expired``, judged by the certificate's own lifetime.
+
+    It is expiring in its last 14 days, or in the last sixth of its lifetime when that is
+    shorter. Without a (sensible) start only the 14 days count.
+    """
+    if expires <= now:
         return "expired"
-    return "expiring" if left < EXPIRY_WARNING_DAYS * 86400 else "valid"
+    warning = EXPIRY_WARNING
+    if starts is not None and starts < expires:
+        warning = min(warning, (expires - starts) / EXPIRY_WARNING_SHARE)
+    return "expiring" if expires - now <= warning else "valid"
 
 
 class CaddyRuntime:
@@ -277,18 +287,21 @@ class CaddyRuntime:
             elif not openssl:
                 found.append(Certificate(route.domain, issuer, "no_openssl"))
             else:
-                expires = _newest_expiry(base, route, openssl)
-                if expires is None:
+                validity = _newest_validity(base, route, openssl)
+                if validity is None:
                     found.append(Certificate(route.domain, issuer, "not_in_storage"))
                 else:
-                    found.append(
-                        Certificate(route.domain, issuer, expiry_state(expires, now), expires)
-                    )
+                    starts, expires = validity
+                    state = expiry_state(expires, now, starts)
+                    found.append(Certificate(route.domain, issuer, state, expires))
         return found
 
 
-def _newest_expiry(base: Path, route: model.Route, openssl: str) -> datetime | None:
-    dates: list[float] = []
+def _newest_validity(
+    base: Path, route: model.Route, openssl: str
+) -> tuple[datetime, datetime] | None:
+    """The start and the end of the stored certificate that lasts longest."""
+    found: list[tuple[datetime, datetime]] = []
     try:
         folders = list(base.iterdir())[:35]
     except OSError:
@@ -305,14 +318,20 @@ def _newest_expiry(base: Path, route: model.Route, openssl: str) -> datetime | N
             ):
                 continue
             raw = subprocess.run(  # noqa: S603 - fixed arguments, absolute binary
-                [openssl, "x509", "-noout", "-enddate", "-in", str(cert)],
+                [openssl, "x509", "-noout", "-startdate", "-enddate", "-in", str(cert)],
                 stdin=subprocess.DEVNULL,
                 capture_output=True,
                 timeout=2,
                 check=True,
             )
-            text = raw.stdout.decode("ascii").strip().removeprefix("notAfter=")
-            dates.append(ssl.cert_time_to_seconds(text))
-        except (ValueError, OSError, subprocess.SubprocessError):
+            dates = dict(
+                line.split("=", 1) for line in raw.stdout.decode("ascii").splitlines() if line
+            )
+            starts, expires = (
+                datetime.fromtimestamp(ssl.cert_time_to_seconds(dates[name]), UTC)
+                for name in ("notBefore", "notAfter")
+            )
+            found.append((starts, expires))
+        except (KeyError, ValueError, OSError, subprocess.SubprocessError):
             continue
-    return datetime.fromtimestamp(max(dates), UTC) if dates else None
+    return max(found, key=lambda dates: dates[1]) if found else None

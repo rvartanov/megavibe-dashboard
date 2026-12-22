@@ -60,3 +60,48 @@ jobs:
             -o "$RUNNER_TEMP/requirements.txt"
           uv run --frozen pip-audit --disable-pip --require-hashes \
             -r "$RUNNER_TEMP/requirements.txt"
+
+  # The system domain, the agent and the forward sign-in recipe against a real Caddy.
+  real-caddy:
+    name: real Caddy
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      UV_PYTHON: "3.13"
+      # To update: check the archive against the release's caddy_<version>_checksums.txt
+      # (SHA-512), then write its SHA-256 here.
+      CADDY_VERSION: "2.11.9"
+      CADDY_SHA256: 5b8cb7faf8726a2028ad96a66e54e6e81e8f361bc6175e5d22bbd997cc5177fb
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.13"
+          python-version: "3.13"
+
+      - name: Install from the lock
+        run: uv sync --locked
+
+      - name: Download Caddy and check it
+        run: |
+          mkdir "$RUNNER_TEMP/caddy"
+          cd "$RUNNER_TEMP/caddy"
+          curl -fsSL --retry 3 --max-time 120 -o caddy.tar.gz \
+            "https://github.com/caddyserver/caddy/releases/download/v${CADDY_VERSION}/caddy_${CADDY_VERSION}_linux_amd64.tar.gz"
+          echo "${CADDY_SHA256}  caddy.tar.gz" | sha256sum --check --strict
+          tar -xzf caddy.tar.gz caddy
+          ./caddy version
+
+      # The agent asks Caddy on its default ports, as on a real machine.
+      - name: Open ports 80 and 443 to this user and name MVD's test address
+        run: |
+          sudo sysctl -w net.ipv4.ip_unprivileged_port_start=80
+          echo "127.0.0.1 mvd.example.test" | sudo tee -a /etc/hosts
+
+      - name: Pytest against the real Caddy
+        env:
+          MVD_TEST_CADDY: ${{ runner.temp }}/caddy/caddy
+        run: uv run --frozen pytest tests/test_real_caddy.py

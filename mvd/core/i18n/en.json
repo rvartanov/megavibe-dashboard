@@ -1490,6 +1490,7 @@
   "system.machine.state.waiting": "Waiting for the agent",
   "system.machine.tailscale": "Tailscale",
   "system.machine.unknown": "unknown",
+  "system.machine.unverified": "not trusted on this machine",
   "system.machine.unmanaged": "not managed",
   "system.machine.version": "agent {version}",
   "system.machine_routes.applied_at": "applied {when}",

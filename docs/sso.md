@@ -148,15 +148,16 @@ What MVD answers the proxy, from `X-Forwarded-Host`, `X-Forwarded-Proto` (must b
 ```caddyfile
 svc.example.test {
 	route {
-		# A browser may never set these itself: drop them before asking MVD.
-		request_header -X-MVD-User
-		request_header -X-MVD-Name
-		request_header -X-MVD-Auth-Time
-		request_header -X-MVD-AMR
-		forward_auth https://mvd.example.test {
+		# A browser may never set such a header itself: drop them all before asking MVD.
+		request_header -X-MVD-*
+		# MVD itself on this machine (the port of `mvd serve`), not its https address.
+		forward_auth 127.0.0.1:8470 {
 			uri /api/core/forward-auth
-			# MVD answers only on its own configured address.
-			header_up Host {upstream_hostport}
+			# MVD answers only for its own address: the host exactly as in `--origin`.
+			header_up Host mvd.example.test
+			# The site and scheme of this request, never what a client claims.
+			header_up X-Forwarded-Host {hostport}
+			header_up X-Forwarded-Proto {scheme}
 			copy_headers X-MVD-User X-MVD-Name X-MVD-Auth-Time X-MVD-AMR
 		}
 		reverse_proxy 127.0.0.1:8080
@@ -164,9 +165,33 @@ svc.example.test {
 }
 ```
 
+- Use Caddy 2.11.9 or newer: CI tests this recipe with that version, with spoofed headers in
+  both spellings (`X-MVD-User` and `X_MVD_User`).
 - Use `route` so the header removal runs before `forward_auth` (outside a `route` block
   Caddy orders `request_header` after `forward_auth`).
+- Keep both `X-Forwarded-*` lines. Caddy passes the values of a client it trusts
+  (`trusted_proxies`) on unchanged; without these lines someone on that client could use the
+  cookie of one service to pass the check for another.
 - The upstream must accept `X-MVD-*` only from the proxy: let it listen on a loopback
   address or a private socket, never on an address others reach.
+- **MVD on another machine.** Use `forward_auth https://mvd.example.test`, with the same
+  `header_up Host mvd.example.test` (`{upstream_hostport}` adds `:443`, which MVD answers with
+  404). The Caddy in front of MVD replaces the `X-Forwarded-*` headers of a client it does not
+  trust, and MVD then answers 403. Let it trust the service's Caddy in its global options:
+
+  ```caddyfile
+  {
+  	servers {
+  		trusted_proxies static 192.0.2.10/32
+  	}
+  }
+  ```
+
+  `trusted_proxies` is global: it covers **every** site of that Caddy, not only MVD's. Name
+  only the exact addresses of the machines that run such a service, never a range. Any program
+  or person on a trusted machine can tell that Caddy which site and scheme a request was for,
+  so every forward service of that Caddy itself needs the recipe above, with both
+  `X-Forwarded-*` lines.
+
 - `forward_auth` passes MVD's non-2xx answers (the redirect, the callback's cookie, 401,
   403) to the browser unchanged.
