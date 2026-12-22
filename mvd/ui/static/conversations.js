@@ -43,6 +43,10 @@ function errorText(ctx, error) {
 const quietIcon = (ctx, name, label) =>
   `<span class="mvd-state" role="img" aria-label="${esc(label)}" title="${esc(label)}">${ctx.icons.get(name) || ""}</span>`;
 
+// Who is in a conversation; one that is there because it oversees the space says so.
+const memberNames = (ctx, members) =>
+  members.map((m) => (m.oversees ? ctx.t("communication.member.oversees", { name: m.name }) : m.name)).join(", ");
+
 function conversationRow(ctx, c) {
   const state = c.waiting > 0
     ? quietIcon(ctx, "flag", ctx.t("communication.for_you", { count: c.waiting }))
@@ -50,7 +54,7 @@ function conversationRow(ctx, c) {
       ? quietIcon(ctx, "bell", ctx.t("communication.unread", { count: c.unread }))
       : quietIcon(ctx, "circle-check", ctx.t("communication.all_read"));
   const lock = c.private ? ` · ${esc(ctx.t("communication.private"))}` : "";
-  const names = c.members.map((m) => m.name).join(", ");
+  const names = memberNames(ctx, c.members);
   return `<li class="mvd-route">${state}<span class="mvd-route__body"><a href="#/conversations?c=${esc(c.id)}">${esc(c.title)}</a>
     <span class="ds-muted">${c.space === "general" ? "" : `${esc(c.space)} · `}${esc(names)}${lock}</span></span></li>`;
 }
@@ -170,7 +174,7 @@ async function showConversation(ctx, id, again = false) {
       <div class="mvd-form-actions"><button class="ds-btn" type="submit">${esc(t("communication.member.add_button"))}</button></div></form>`;
   main.innerHTML = `<p><a href="#/conversations">${esc(t("communication.back"))}</a></p>
     <h1>${esc(conversation.title)}</h1>
-    <p class="ds-muted">${esc(t("communication.members", { names: conversation.members.map((m) => m.name).join(", ") }))}</p>
+    <p class="ds-muted">${esc(t("communication.members", { names: memberNames(ctx, conversation.members) }))}</p>
     ${apart}${earlier}${messages.length ? `<ol class="mvd-concierge__log mvd-thread" aria-label="${esc(t("communication.messages"))}">${rows}</ol>` : `<p class="ds-muted">${esc(t("communication.no_messages"))}</p>`}${newest}
     <p id="conv-status" role="status"></p>
     <form class="mvd-conv-reply">

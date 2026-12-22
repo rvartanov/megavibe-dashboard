@@ -19,6 +19,7 @@ import logging
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
+from dataclasses import replace
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, status
@@ -32,6 +33,7 @@ from mvd.communication.conversations import (
     MAX_MENTIONS,
     MAX_TEXT,
     MAX_TITLE,
+    OVERSEE,
     READ,
     READ_LIMIT,
     SCHEMA,
@@ -104,6 +106,8 @@ ACTIONS = (
     Action(CREATE, Risk.WRITE, "action.communication.conversation.create"),
     Action(WRITE, Risk.WRITE, "action.communication.message.write"),
     Action(MANAGE, Risk.WRITE, "action.communication.member.manage"),
+    # Risky, so only a grant that names it gives it: it shows the holder what others write.
+    Action(OVERSEE, Risk.RISKY, "action.communication.conversation.oversee", proposable=False),
     Action(TASK_ASSIGN, Risk.WRITE, "action.communication.task.assign"),
     Action(TASK_STATUS, Risk.WRITE, "action.communication.task.status"),
     Action(ASK, Risk.WRITE, "action.communication.request.create"),
@@ -128,6 +132,18 @@ Perform = Callable[..., Any]
 log = logging.getLogger(__name__)
 
 
+def may_oversee(core: Core) -> Callable[[Principal, str], bool]:
+    """Whether a caller oversees a scope now: an agent, with a right that waits for nobody."""
+
+    def may(who: Principal, scope: str) -> bool:
+        return who.kind is Kind.AGENT and core.permissions.mode(who, OVERSEE, scope) in (
+            Mode.FREE,
+            Mode.REPORT,
+        )
+
+    return may
+
+
 class Service:
     """The domain's operations, each through ``perform`` (``Core.perform`` for tools, the web
     variant that answers 403/202 for routes), with membership checked by ``Conversations``."""
@@ -135,7 +151,9 @@ class Service:
     def __init__(self, core: Core, perform: Perform) -> None:
         self._core = core
         self._perform = perform
-        self.store = Conversations(core.store, core.wakes, self._tell, core.tasks)
+        self.store = Conversations(
+            core.store, core.wakes, self._tell, core.tasks, may_oversee(core), self._overseers
+        )
         self.requests = Requests(core.store, self.store)
 
     def _tell(self, principal_id: str, message: Message, private: bool) -> None:
@@ -161,8 +179,42 @@ class Service:
         if action not in self._core.permissions.allowed_actions(who):
             self._perform(who, action, lambda: None)
 
+    def _oversee(self, who: Principal) -> None:
+        """Let an agent that oversees a space into its conversations that it is not in yet,
+        each in the audit log (ADR 0021)."""
+        if who.kind is not Kind.AGENT or OVERSEE not in self._core.permissions.allowed_actions(who):
+            return
+        for conversation_id, scope in self.store.to_oversee(who):
+            self._perform(
+                who,
+                OVERSEE,
+                functools.partial(self.store.oversee, who, conversation_id),
+                scope=scope,
+                detail=f"conversation={conversation_id}",
+            )
+
+    def _overseers(self, scope: str) -> list[str]:
+        """The active agents that oversee ``scope``, by a right of their own or of a role
+        they fill now."""
+        may = may_oversee(self._core)
+
+        def oversees(agent: Principal) -> bool:
+            if may(agent, scope):
+                return True
+            live = self._core.roles.live_roles(agent)
+            # As a token of a role carries them: that role, and every other filled directly.
+            direct = [r.name for a, r in live if a.principal == agent.id]
+            return any(
+                may(replace(agent, assignment=a.id, role=r.name, roles=(r.name, *direct)), scope)
+                for a, r in live
+            )
+
+        agents = (p for p in self._core.identities.all() if p.active and p.kind is Kind.AGENT)
+        return [p.id for p in agents if oversees(p)]
+
     def readable(self, who: Principal) -> list[Conversation]:
         """The caller's conversations that a grant lets it read."""
+        self._oversee(who)
         allowed = self._core.permissions.allowed
         return [c for c in self.store.mine(who) if allowed(who, READ, c.scope)]
 
@@ -195,7 +247,12 @@ class Service:
             lambda: self.store.start(who, title, space=clean, members=members, private=private),
             scope=scope_of(clean),
             detail=f"members={len(members)}{' private' if private else ''}",
-            outcome_detail=lambda c: f"conversation={c.id}",
+            outcome_detail=lambda c: " ".join(
+                [
+                    f"conversation={c.id}",
+                    *(f"overseer={m.principal}" for m in c.members if m.oversees),
+                ]
+            ),
         )
         return result
 
@@ -209,6 +266,7 @@ class Service:
         mark: bool = False,
         before: int = 0,
     ) -> dict[str, Any]:
+        self._oversee(who)
         conversation = self.store.visible(who, conversation_id)
 
         def run() -> dict[str, Any]:
@@ -1235,7 +1293,7 @@ def tools(core: Core) -> list[Tool]:
 def links(core: Core) -> dict[str, LinkResolver]:
     """What a reference to a conversation or a message shows: only to a member who may read
     it. The first words of a message are its title."""
-    store = Conversations(core.store)
+    store = Conversations(core.store, oversees=may_oversee(core))
 
     def conversation(who: Principal, ref: str) -> Target | None:
         try:
