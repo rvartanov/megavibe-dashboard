@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from strong import make_strong
 
 from mvd.app import build_core, create_app
 from mvd.core.context import Core
@@ -49,6 +50,7 @@ def _signed_in(client: TestClient, token: str) -> None:
     assert (
         client.post("/api/core/session", json={"token": token}, headers=ORIGIN).status_code == 200
     )
+    make_strong(client.app.state.core, client)  # type: ignore[attr-defined]
 
 
 def _role(client: TestClient, name: str = "watcher") -> str:

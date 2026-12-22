@@ -41,6 +41,7 @@ from mvd.core.web import (
     guards_of,
     perform,
     refuse_if_throttled,
+    require_strong,
 )
 
 MAX_FORM_BYTES = 16 * 1024
@@ -312,7 +313,10 @@ def api_routes(api: APIRouter, core: Core) -> None:
     manage = "core.role.manage"
 
     @api.get("/oauth/requests/{request_id}")
-    def oauth_request(request_id: str, who: BrowserDep) -> dict[str, Any]:
+    def oauth_request(request_id: str, who: BrowserDep, request: Request) -> dict[str, Any]:
+        # Asked here too, so the person signs in before they fill in the form.
+        require_strong(request, who, "core.role.read", f"oauth request={request_id}")
+
         def run() -> dict[str, Any]:
             found = core.oauth.pending(request_id)
             if found is None:
@@ -331,7 +335,10 @@ def api_routes(api: APIRouter, core: Core) -> None:
         return perform(core, who, "core.role.read", run)
 
     @api.post("/oauth/requests/{request_id}/decision")
-    def oauth_decision(request_id: str, body: OAuthDecision, who: BrowserDep) -> dict[str, str]:
+    def oauth_decision(
+        request_id: str, body: OAuthDecision, who: BrowserDep, request: Request
+    ) -> dict[str, str]:
+        require_strong(request, who, manage, f"oauth request={request_id}")
         if not body.approve:
             try:
                 redirect = perform(core, who, "core.role.read", lambda: core.oauth.deny(request_id))

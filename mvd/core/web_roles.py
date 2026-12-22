@@ -24,7 +24,14 @@ from mvd.core.identity import DEFAULT_TOKEN_DAYS, MAX_TOKEN_DAYS, Principal
 from mvd.core.mcp import URL_PATH
 from mvd.core.permissions import GrantError, Mode
 from mvd.core.roles import Role, RoleError
-from mvd.core.web import BrowserDep, CallerDep, bad_request, browser_session, perform
+from mvd.core.web import (
+    BrowserDep,
+    CallerDep,
+    bad_request,
+    browser_session,
+    perform,
+    require_strong,
+)
 
 READ = "core.role.read"
 MANAGE = "core.role.manage"
@@ -162,10 +169,11 @@ def routes(api: APIRouter, core: Core) -> None:
     ) -> dict[str, Any]:
         if who.standing is None and core.identities.created_by(body.principal) == who.id:
             # Giving another role to a connection you made yourself (plan step 0c) widens a
-            # live credential, so it asks what connecting asks: a fresh browser session.
+            # live credential, so it asks what connecting asks: a fresh, strong sign-in.
             fresh = browser_session(request)
             if fresh.id != who.id:
                 raise HTTPException(status.HTTP_403_FORBIDDEN, "sign in again")
+            require_strong(request, who, MANAGE, f"role:{role_id} assign={body.principal}")
 
         def run() -> Any:
             target = core.identities.get(body.principal)
@@ -203,8 +211,12 @@ def routes(api: APIRouter, core: Core) -> None:
         return {"ended": True}
 
     @api.post("/estate/roles/{role_id}/connections", status_code=201)
-    def connect(role_id: str, body: NewConnection, who: BrowserDep) -> dict[str, Any]:
-        """Connect an AI service as this role; the credential is shown once."""
+    def connect(
+        role_id: str, body: NewConnection, who: BrowserDep, request: Request
+    ) -> dict[str, Any]:
+        """Connect an AI service as this role, after a strong sign-in; the credential is
+        shown once."""
+        require_strong(request, who, MANAGE, f"role:{role_id} connect")
 
         def run() -> tuple[Principal, Any, str | None]:
             return core.roles.connect(

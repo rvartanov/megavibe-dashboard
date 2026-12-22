@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from strong import make_strong
 
 from mvd.app import build_core, create_app
 from mvd.core.context import Core
@@ -151,6 +152,10 @@ def test_adding_a_role_to_your_connection_needs_a_fresh_browser_session(core: Co
     assert (
         client.post("/api/core/session", json={"token": token}, headers=origin).status_code == 200
     )
+    weak = client.post(path, json={"principal": agent.id}, headers=origin)
+    assert weak.status_code == 403
+    assert weak.json()["detail"]["code"] == "strong_sign_in"
+    make_strong(core, client)
     in_browser = client.post(path, json={"principal": agent.id}, headers=origin)
     assert in_browser.status_code == 201, in_browser.text
 
