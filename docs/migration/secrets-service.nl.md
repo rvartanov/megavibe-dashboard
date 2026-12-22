@@ -127,8 +127,9 @@ tokens per soort, levend en ingetrokken, met en zonder verloop, beleid met een `
 
 1. Schrijfstop: SS stoppen.
 2. Consistente kopie met de SQLite-backup-API naar de map van MVD; SHA-256 vastleggen.
-3. Dezelfde `vault-master`-credential aan de MVD-unit geven (root, 0600, buiten elke
-   gegevensmap en backup).
+3. Dezelfde `vault-master`-credential aan de MVD-unit geven (`LoadCredentialEncrypted=`,
+   buiten elke gegevensmap en backup); MVD leest het credentialbestand van systemd (root,
+   0400 of 0440) direct.
 4. `mvd security import --apply`: zegels controleren, tokens en rechten importeren.
 5. De luisteraar van MVD op het oude loopbackadres openen in proefstand: hij antwoordt alleen
    op het verzonnen proeftoken voor deze controle, dus gewone clients blijven bevroren.
