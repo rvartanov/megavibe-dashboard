@@ -622,7 +622,9 @@ def hub_compat_app(core: Core) -> FastAPI:
         except (RegisterNotFound, PageError):
             return []
 
-    return communication_hub_compat.compat_app(core, fields_of)
+    return communication_hub_compat.compat_app(
+        core, fields_of, lambda who: concierge.attention_items(core, who)
+    )
 
 
 def hub_token_revoke(core: Core, token_id: str) -> bool:

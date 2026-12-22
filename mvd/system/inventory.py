@@ -12,6 +12,9 @@ and a clear jump is new until it is over.
 
 from __future__ import annotations
 
+import re
+import sqlite3
+from collections.abc import Callable, Iterable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -36,6 +39,11 @@ FORGET_AFTER = timedelta(days=90)
 # Something new that left again stays listed for a while: a job that runs every night is then
 # one case, and a person still has time to mark it.
 LINGER = dict.fromkeys(("service", "timer", "container", "port"), timedelta(days=8))
+# The unit of one order that mvd-agent-runner carries out (its ``unit``): a new number every time.
+# The name alone proves nothing: only a number MVD gave to that machine is its own.
+OWN_ORDER = re.compile(r"mvd-order-([1-9][0-9]{0,17})\.service")
+# How long the unit of an order that ended may still be in a report.
+ORDER_ENDED = timedelta(days=1)
 # The row that says a kind was reported before, also when that was an empty list.
 START = ""
 
@@ -68,10 +76,30 @@ def names(report: dict[str, Any]) -> dict[str, set[str]]:
     return found
 
 
-def without_states(report: dict[str, Any]) -> dict[str, Any]:
+def own_orders(conn: sqlite3.Connection, machine: str, services: Iterable[str]) -> set[str]:
+    """The services that are an order MVD gave to this machine and that runs or ended lately.
+    Any other with such a name is told like everything new: a unit that takes the name of an
+    old order must not stay unseen."""
+    since = (datetime.now(UTC) - ORDER_ENDED).isoformat(timespec="microseconds")
+    return {
+        name
+        for name in services
+        if (match := OWN_ORDER.fullmatch(name))
+        and conn.execute(
+            "SELECT 1 FROM system_order WHERE machine = ? AND number = ? AND (status = 'running'"
+            " OR COALESCE(finished_at, offered_at, created_at) >= ?)",
+            (machine, int(match[1]), since),
+        ).fetchone()
+    }
+
+
+def without_states(
+    report: dict[str, Any], own: Callable[[set[str]], set[str]] = lambda services: set()
+) -> dict[str, Any]:
     """The report as it counts for "did something change": a service that starts, stops or
     fails is for monitoring and would fill the audit log here. The same goes for how often a
-    known error came by."""
+    known error came by, and for MVD's own orders (``own`` picks
+    them from the services)."""
     errors = report.get("errors")
     if errors is not None:
         quiet_errors = [
@@ -83,10 +111,15 @@ def without_states(report: dict[str, Any]) -> dict[str, Any]:
     inventory = report.get("inventory")
     if not isinstance(inventory, dict):
         return report
+    orders = own({str(item["name"]) for item in inventory.get("services") or []})
     quiet = {
         part: items
         if items is None
-        else [{key: value for key, value in item.items() if key != "state"} for item in items]
+        else [
+            {key: value for key, value in item.items() if key != "state"}
+            for item in items
+            if part != "services" or item["name"] not in orders
+        ]
         for part, items in inventory.items()
     }
     return {**report, "inventory": quiet}
@@ -106,7 +139,9 @@ class Inventory:
         now = moment.isoformat(timespec="seconds")
         dropped: set[str] = set()
         with self._store.unit() as conn:
-            for kind, present in names(report).items():
+            for kind, reported in names(report).items():
+                own = own_orders(conn, machine, reported) if kind == "service" else set()
+                present = reported - own
                 rows = conn.execute(
                     "SELECT name, expected, gone_at FROM system_machine_seen"
                     " WHERE machine = ? AND kind = ?",

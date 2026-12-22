@@ -32,7 +32,9 @@ from mvd.communication.conversations import (
     WAITS_PER_PRINCIPAL,
     WRITE,
 )
+from mvd.concierge.cases import Cases
 from mvd.core.context import Core
+from mvd.core.i18n import catalogue, placeholders
 from mvd.core.identity import Kind, Principal
 from mvd.docs.log import LOG_READ, LOG_WRITE
 from mvd.docs.pages import PAGE_READ, PAGE_WRITE
@@ -807,6 +809,67 @@ def test_attention_has_the_hubs_fields(core: Core, client: TestClient, admin: Pr
         )
         assert done.status_code == 200
     assert call(client, "GET", "/attention", BOT_TOKEN).json()["total"] == 0
+
+
+def test_attention_shows_open_cases_to_who_may_read_them(
+    core: Core, client: TestClient, admin: Principal
+) -> None:
+    grant(core, admin, "ops-bot", MEMBER)
+    call(client, "POST", f"/conversations/{CIRCLE}/read", BOT_TOKEN, json={})
+    cases = Cases(core.store)
+    urgent = cases.signal(
+        "monitoring.incident",
+        "check:site-a",
+        key="case.signal.incident_opened",
+        text={"en": "Site A is down", "nl": "Site A is weg"},
+        data={"severity": 1, "status": "down"},
+    )
+    assert urgent is not None
+    cases.note(admin, urgent, "looking at it")
+    cases.signal(
+        "system.inventory",
+        "machine:server-a",
+        key="case.signal.inventory_new",
+        data={"kind": "service", "name": "odd.service", "count": 1},
+    )
+    done = cases.signal("system.silent", "machine:server-b", key="case.signal.silent")
+    assert done is not None
+    cases.clear("system.silent", "machine:server-b", key="case.signal.back")
+
+    assert call(client, "GET", "/attention", BOT_TOKEN).json()["total"] == 0
+    assert denied(core, "concierge.case.read") == []  # a look is not a refused request
+
+    grant(core, admin, "ops-bot", ("concierge.case.read",))
+    found = call(client, "GET", "/attention", BOT_TOKEN).json()
+    assert (found["total"], found["counts"]["waiting"]) == (2, 2)
+    shown = {i["title"]: i for i in found["items"]}
+    down = shown["Check down: check:site-a"]
+    assert (down["ref"], down["severity"], down["detail"]) == (urgent, 1, "Site A is down")
+    new = shown["Something new on a machine: machine:server-a"]
+    assert new["severity"] is None
+    assert "odd.service" in new["detail"]
+    act = {"item": down["id"], "action": "accept"}
+    assert call(client, "POST", "/attention/act", BOT_TOKEN, json=act).status_code >= 400
+    assert len(cases.all(open_only=True)) == 2
+
+
+def test_every_kind_of_signal_has_words_in_the_attention_list(
+    core: Core, client: TestClient, admin: Principal
+) -> None:
+    grant(core, admin, "ops-bot", (*MEMBER, "concierge.case.read"))
+    call(client, "POST", f"/conversations/{CIRCLE}/read", BOT_TOKEN, json={})
+    texts = {k: t for k, t in catalogue("en").items() if k.startswith("case.signal.")}
+    assert len(texts) > 20
+    for key, text in texts.items():
+        data = {name: f"<{name}>" for name in placeholders(text)}
+        Cases(core.store).signal("system.silent", f"machine:{key}", key=key, data=data)
+    # One without its data loses its words, not the list.
+    Cases(core.store).signal("system.silent", "machine:odd", key="case.signal.date_due")
+    found = call(client, "GET", "/attention", BOT_TOKEN).json()
+    details = {i["title"].split("machine:")[1]: i["detail"] for i in found["items"]}
+    assert found["total"] == len(texts) + 1
+    assert details.pop("odd") is None
+    assert details == {k: t.replace("{", "<").replace("}", ">") for k, t in texts.items()}
 
 
 def test_a_task_for_me_is_not_counted_as_unread_too(
