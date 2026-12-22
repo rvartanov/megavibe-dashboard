@@ -594,8 +594,9 @@ function bindConcierge() {
       current = open ? open.id : null;
       const messages = open ? (await json(`${API}/${encodeURIComponent(open.id)}`)).messages : [];
       stopReading();
+      if (panel.hidden) return; // closed or signed out while it loaded
       log.innerHTML = messages.map(line).join("") + footer();
-      bindReading({ t }, log);
+      bindReading({ t, json }, log);
     } catch (error) {
       log.innerHTML = `<li role="alert">${esc(t(error.signin ? "signin.failed" : "error.load"))}</li>`;
     }
@@ -610,6 +611,8 @@ function bindConcierge() {
     openButton.setAttribute("aria-expanded", String(open));
     if (!open) {
       stopReading();
+      // Whoever signs in next in this tab never finds these answers, or their buttons.
+      log.innerHTML = "";
       return unbindVoice(panel.querySelector("form"));
     }
     load();

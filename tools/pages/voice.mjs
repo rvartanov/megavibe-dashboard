@@ -6,6 +6,21 @@ import assert from "node:assert/strict";
 import { chromium } from "playwright";
 
 const [base, state] = process.argv.slice(2);
+
+// A WAV of so many seconds; a browser decodes it the way it decodes an MP3.
+function tone(seconds) {
+  const samples = 8000 * seconds;
+  const wav = Buffer.alloc(44 + samples * 2);
+  wav.write("RIFF", 0);
+  wav.writeUInt32LE(36 + samples * 2, 4);
+  wav.write("WAVEfmt ", 8);
+  [[16, 4], [1, 2], [1, 2], [8000, 4], [16000, 4], [2, 2], [16, 2]].reduce((at, [value, size]) => wav.writeUIntLE(value, at, size), 16);
+  wav.write("data", 36);
+  wav.writeUInt32LE(samples * 2, 40);
+  for (let i = 0; i < samples; i += 1) wav.writeInt16LE(Math.round(8000 * Math.sin(i / 3)), 44 + i * 2);
+  return wav;
+}
+
 const browser = await chromium.launch({
   // A microphone that beeps once a second, and a browser that allows it without asking.
   args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"],
@@ -86,6 +101,65 @@ try {
   assert.equal(await page.locator("main [data-aloud]").count(), 0);
   if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
 
+  // Reading aloud with the provider: only after a yes, with a stop, and it ends with the page.
+  const read = [];
+  let refuse = null;
+  await page.route("**/api/ai/voice/aloud?*", async (route) => {
+    read.push(route.request().postDataJSON().text);
+    if (refuse) return route.fulfill({ status: 502, json: { detail: { code: refuse } } });
+    await route.fulfill({ contentType: "audio/mpeg", body: tone(4) });
+  });
+  await page.goto(`${base}/#/concierge?view=conversations`);
+  await page.locator('main a[href*="thread="]').first().click();
+  const answer = page.locator(".mvd-thread .mvd-aloud").first();
+  const button = answer.locator(".mvd-aloud__read");
+  await button.click();
+  assert.match(await answer.locator(".mvd-voice__ask").innerText(), /ElevenLabs/);
+  if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-ask.png` });
+  await answer.locator('[data-with=""]').click();
+  assert.deepEqual(read, []);
+  await button.click();
+  await answer.locator('[data-with="elevenlabs"]').click();
+  await page.waitForTimeout(1000);
+  assert.equal(await button.innerText(), "Stop reading");
+  assert.ok(await button.evaluate((e) => e === document.activeElement), "the focus is lost");
+  assert.equal(read.length, 1);
+  assert.equal(read[0], await page.locator(".mvd-thread [data-aloud]").first().innerText());
+  if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-read.png` });
+  await button.click();
+  assert.equal(await button.innerText(), "Read aloud");
+  // The yes is kept; the sound ends by itself, and a refusal says why.
+  await button.click();
+  await page.waitForTimeout(500);
+  assert.equal(await button.innerText(), "Stop reading");
+  await page.waitForTimeout(4500);
+  assert.equal(await button.innerText(), "Read aloud");
+  refuse = "voice_unknown";
+  await button.click();
+  await answer.locator(".mvd-aloud__said").filter({ hasText: "does not know this voice" }).waitFor();
+  assert.equal(read.length, 3);
+
+  // Stopped and read again: the first turn may still be busy, so the page waits for it. When
+  // Settings changed, the next tap goes by what is on now.
+  refuse = "busy";
+  await button.click();
+  await page.waitForTimeout(300);
+  refuse = null;
+  await page.waitForTimeout(2500);
+  assert.equal(await button.innerText(), "Stop reading");
+  await button.click();
+  refuse = "source_changed";
+  const none = async (route) => route.fulfill({ json: { person: "p_0000000000000000", listen: null, aloud: null } });
+  await page.route("**/api/ai/voice", none);
+  await button.click();
+  await answer.locator(".mvd-aloud__said").filter({ hasText: "just changed" }).waitFor();
+  await page.waitForTimeout(300);
+  await button.click();
+  await answer.locator(".mvd-aloud__said").filter({ hasText: "no voice for this language" }).waitFor();
+  assert.equal(read.length, 6);
+  await page.unroute("**/api/ai/voice", none);
+  problems.splice(0, problems.length, ...problems.filter((p) => !p.includes("502")));
+
   // Panel and page together: one microphone, and Stop in a form stops that form's turn.
   const live = () => page.evaluate(() => window.tracks.filter((track) => track.readyState === "live").length);
   await page.setViewportSize({ width: 1400, height: 900 });
@@ -117,6 +191,7 @@ try {
   await page.waitForTimeout(500);
   assert.equal(await live(), 0);
   assert.equal(heard.length, 2);
+  assert.equal(await page.locator("#concierge [data-aloud]").count(), 0);
 
   // Another person in this tab gives their own yes.
   await page.route("**/api/ai/voice", async (route) => {

@@ -135,7 +135,10 @@ verschillende geheimen per dag je een waarschuwing kunt krijgen). Zie
 
 Op de kaart Spraak kies je waar een gesproken beurt tekst wordt (`ai.voice.listen`, standaard uit)
 en hoe vaak dat mag (`ai.voice.turns_per_hour` 60 per persoon, `ai.voice.turns_per_day` 300 voor
-iedereen samen). De sleutel is `ai.voice.openai_key` (`MVD_AI_VOICE_OPENAI_KEY_FILE`). Zie
+iedereen samen). De sleutel is `ai.voice.openai_key` (`MVD_AI_VOICE_OPENAI_KEY_FILE`). Antwoorden
+voorlezen kan met ElevenLabs (`ai.voice.aloud`, standaard uit), met een eigen sleutel
+`ai.voice.elevenlabs_key` (`MVD_AI_VOICE_ELEVENLABS_KEY_FILE`), het ID van een stem
+(`ai.voice.elevenlabs_voice`) en een langste tekst (`ai.voice.aloud_characters`, 2000). Zie
 [ai](domains/ai.md).
 
 ## Achtergrondwerk

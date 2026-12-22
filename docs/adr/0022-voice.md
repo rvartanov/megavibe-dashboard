@@ -1,6 +1,6 @@
 # ADR 0022: Voice in MVD: what comes over from RelaySynergy
 
-- Status: accepted by the maintainer, 22-12-2026. Steps 1 to 3 and 6 are built ([ai](../domains/ai.md))
+- Status: accepted by the maintainer, 22-12-2026. Steps 1 to 3, 5 and 6 are built ([ai](../domains/ai.md))
 - Issue: #53
 - Builds on: [ADR 0002](0002-connections.md), [ADR 0004](0004-concierge.md),
   [ADR 0008](0008-focus.md), [ADR 0011](0011-one-product.md)
@@ -116,7 +116,9 @@ Each step is its own small pull request that can be merged safely without the ne
 4. `mvd-speech` with faster-whisper, its systemd unit and a line in the setup checklist; then
    Piper. First measure which model size the server can carry; on a small server the outcome can
    be that local speech runs elsewhere, which needs its own decision.
-5. Reading aloud with OpenAI and ElevenLabs. Independent review: private text leaves the server.
+5. Reading aloud with ElevenLabs. Independent review: private text leaves the server. Not with
+   OpenAI, as decision 5 still names: its speech address and models end on 06-01-2027, and what
+   replaces them is a live connection, which this ADR does not use.
 6. The button in Conversations.
 
 Step 4 can come before the provider in step 2 if no sound may go outside.

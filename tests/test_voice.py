@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import gzip
+import json
 import wave
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
@@ -15,7 +17,8 @@ import pytest
 from fastapi.testclient import TestClient
 from test_settings import ORIGIN, bearer, person, strong
 
-from mvd.ai import openai, voice
+from mvd.ai import elevenlabs, openai, voice
+from mvd.ai import provider as provider_module
 from mvd.app import build_core, create_app
 from mvd.core.context import Core
 from mvd.core.identity import Principal
@@ -23,6 +26,10 @@ from mvd.core.permissions import Mode
 from mvd.core.settings import SettingError
 
 KEY = "made-up-key-for-voice"
+OTHER_KEY = "made-up-key-for-reading"
+VOICE_ID = "madeUpVoice0001"
+ALOUD = "/api/ai/voice/aloud"
+MP3 = b"ID3" + b"\x00" * 50
 SECOND = b"\x01\x00" * voice.RATE
 LISTEN = "/api/ai/voice/listen"
 HEADERS = {"Origin": ORIGIN, "Content-Type": "application/octet-stream"}
@@ -46,7 +53,7 @@ class Provider:
 @pytest.fixture
 def provider(monkeypatch: pytest.MonkeyPatch) -> Provider:
     made = Provider()
-    monkeypatch.setattr(openai, "TRANSPORT", httpx.MockTransport(made))
+    monkeypatch.setattr(provider_module, "TRANSPORT", httpx.MockTransport(made))
     return made
 
 
@@ -54,7 +61,11 @@ def provider(monkeypatch: pytest.MonkeyPatch) -> Provider:
 def core(tmp_path: Path) -> Iterator[Core]:
     key = tmp_path / "voice.key"
     key.write_text(KEY + "\n")
-    environ = {"MVD_AI_VOICE_OPENAI_KEY_FILE": str(key)}
+    environ = {
+        "MVD_AI_VOICE_OPENAI_KEY_FILE": str(key),
+        # Only there in the tests of reading aloud.
+        "MVD_AI_VOICE_ELEVENLABS_KEY_FILE": str(tmp_path / "aloud.key"),
+    }
     built = build_core(tmp_path / "data", origins=[ORIGIN], environ=environ)
     built.settings.save(voice.LISTEN, voice.OPENAI, "person:admin-a")
     yield built
@@ -178,6 +189,7 @@ def test_the_page_hears_where_speech_goes(
     assert client.get("/api/ai/voice").json() == {
         "person": speaker.id,
         "listen": {"source": "openai", "name": "OpenAI"},
+        "aloud": None,
         "rate": 16_000,
         "max_seconds": 45,
     }
@@ -313,7 +325,7 @@ def test_a_turn_that_never_ended_does_not_block_for_long(
 ) -> None:
     clock = [datetime(2026, 12, 1, 9, 0, tzinfo=UTC)]
     held = voice.Voice(core, now=lambda: clock[0])
-    held._begin(speaker, "openai")
+    held._begin(speaker, "openai", "openai", voice.OPENAI_KEY)
     with pytest.raises(voice.VoiceError, match="busy"):
         held.listen(speaker, SECOND, "openai", ())
     clock[0] += voice.LEASE + timedelta(seconds=1)
@@ -323,7 +335,7 @@ def test_a_turn_that_never_ended_does_not_block_for_long(
 def test_a_slow_way_out_ends(
     client: TestClient, speaker: Principal, provider: Provider, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(openai, "SECONDS", -1.0)
+    monkeypatch.setattr(provider_module, "SECONDS", -1.0)
     assert say(client).json()["detail"]["code"] == "provider_unreachable"
     assert provider.asked == []
 
@@ -339,3 +351,193 @@ def test_the_key_and_the_words_never_reach_a_log(
     assert KEY not in caplog.text
     assert "backup" not in caplog.text
     assert KEY not in repr(voice.Turn(1, KEY))
+
+
+# -- reading aloud --------------------------------------------------------------------
+
+
+@pytest.fixture
+def aloud(core: Core, provider: Provider, tmp_path: Path) -> Provider:
+    (tmp_path / "aloud.key").write_text(OTHER_KEY + "\n")
+    core.settings.save(voice.ALOUD, voice.ELEVENLABS, "person:admin-a")
+    core.settings.save(voice.ELEVENLABS_VOICE, f" {VOICE_ID} ", "person:admin-a")
+    provider.answer = lambda: httpx.Response(200, content=MP3)
+    return provider
+
+
+def read(client: TestClient, text: Any = "The backup is done.", source: str = "elevenlabs") -> Any:
+    return client.post(
+        ALOUD, params={"source": source}, json={"text": text}, headers={"Origin": ORIGIN}
+    )
+
+
+def test_an_answer_becomes_sound(
+    core: Core, client: TestClient, speaker: Principal, aloud: Provider
+) -> None:
+    assert client.get("/api/ai/voice").json()["aloud"] == {
+        "source": "elevenlabs",
+        "name": "ElevenLabs",
+        "max_characters": 2000,
+    }
+    answer = read(client)
+    assert (answer.status_code, answer.content) == (200, MP3)
+    assert answer.headers["content-type"] == "audio/mpeg"
+    assert answer.headers["cache-control"] == "no-store"
+    assert answer.headers["x-content-type-options"] == "nosniff"
+    (asked,) = aloud.asked
+    assert str(asked.url) == (
+        f"https://api.elevenlabs.io/v1/text-to-speech/{VOICE_ID}?output_format=mp3_44100_64"
+    )
+    assert asked.headers["xi-api-key"] == OTHER_KEY
+    assert KEY not in str(asked.headers)
+    assert json.loads(asked.content) == {
+        "text": "The backup is done.",
+        "model_id": "eleven_flash_v2_5",
+    }
+    assert log_of(core) == [
+        ("person:person-a", "ai aloud elevenlabs characters=19", "ok"),
+        ("person:person-a", "ai aloud elevenlabs characters=19 answer=sound", "ok"),
+    ]
+
+
+def test_only_a_person_with_the_right_in_their_own_browser_hears(
+    core: Core, client: TestClient, aloud: Provider
+) -> None:
+    assert read(client).status_code == 401
+    who = person(core, "person-b", "ai.overview.read")
+    strong(core, client, who)
+    assert client.get("/api/ai/voice").json()["aloud"] is None
+    assert read(client).status_code == 403
+    holder = person(core, "person-c", voice.USE)
+    with_token = TestClient(create_app(core), base_url=ORIGIN)
+    refused = with_token.post(
+        ALOUD,
+        params={"source": "elevenlabs"},
+        json={"text": "a"},
+        headers={"Origin": ORIGIN, **bearer(core, holder)},
+    )
+    assert refused.status_code == 403
+    assert aloud.asked == []
+
+
+def test_reading_aloud_is_its_own_choice(
+    core: Core, client: TestClient, speaker: Principal, aloud: Provider
+) -> None:
+    """Off for reading leaves speaking on and the other way round, and the names do not mix."""
+    for wrong in ("openai", "device", "x y"):
+        refused = read(client, source=wrong)
+        assert (refused.status_code, refused.json()["detail"]["code"]) == (409, "source_changed")
+    assert say(client, source="elevenlabs").json()["detail"]["code"] == "source_changed"
+    core.settings.save(voice.LISTEN, voice.OFF, "person:admin-a")
+    assert "microphone=()" in client.get("/").headers["permissions-policy"]
+    assert read(client).status_code == 200
+    core.settings.save(voice.ALOUD, voice.OFF, "person:admin-a")
+    assert client.get("/api/ai/voice").json()["aloud"] is None
+    assert read(client).json()["detail"]["code"] == "source_changed"
+    assert len(aloud.asked) == 1
+
+
+def test_a_text_that_does_not_fit(
+    core: Core, client: TestClient, speaker: Principal, aloud: Provider
+) -> None:
+    core.settings.save(voice.LONGEST, 100, "person:admin-a")
+    assert read(client, "a" * 100).status_code == 200
+    for text, status, code in (("a" * 101, 413, "text_too_long"), ("  ", 422, "no_text")):
+        refused = read(client, text)
+        assert (refused.status_code, refused.json()["detail"]["code"]) == (status, code)
+    assert read(client, "a" * 70_000).status_code == 413
+    headers = {"Origin": ORIGIN, "Content-Type": "application/json"}
+    for body in (b"no json", b"[]", b'{"text": 5}', b'{"text": "\\ud800"}', b"\xff"):
+        sent = client.post(ALOUD, params={"source": "elevenlabs"}, content=body, headers=headers)
+        assert sent.status_code == 400
+    headers["Content-Type"] = "text/plain"  # what a form on another site could send
+    sent = client.post(
+        ALOUD, params={"source": "elevenlabs"}, content=b'{"text": "a"}', headers=headers
+    )
+    assert sent.status_code == 415
+    assert len(aloud.asked) == 1
+
+
+@pytest.mark.parametrize(
+    ("status", "said", "code"),
+    [
+        (401, {"detail": {"status": "invalid_api_key"}}, "key_refused"),
+        (401, {"detail": {"status": "quota_exceeded"}}, "provider_limit"),
+        (402, {}, "provider_limit"),
+        (404, {}, "voice_unknown"),
+        (400, {"detail": {"status": "voice_not_found"}}, "voice_unknown"),
+        (302, {}, "provider_failed"),
+        (422, {}, "provider_failed"),
+        (200, {"no": "sound"}, "provider_failed"),
+    ],
+)
+def test_a_reader_that_refuses(
+    core: Core,
+    client: TestClient,
+    speaker: Principal,
+    aloud: Provider,
+    status: int,
+    said: dict[str, Any],
+    code: str,
+) -> None:
+    aloud.answer = lambda: httpx.Response(status, json=said)
+    refused = read(client)
+    assert (refused.status_code, refused.json()["detail"]["code"]) == (502, code)
+    assert log_of(core)[-1][1:] == (f"ai aloud elevenlabs characters=19 answer={code}", "failed")
+
+
+def test_too_much_sound_is_refused(
+    client: TestClient, speaker: Principal, aloud: Provider, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(elevenlabs, "MAX_SOUND", 10)
+    assert read(client).json()["detail"]["code"] == "provider_failed"
+
+
+def test_a_packed_answer_is_not_unpacked(
+    client: TestClient, speaker: Principal, aloud: Provider
+) -> None:
+    packed = gzip.compress(MP3 + b"\0" * 1_000_000)
+    aloud.answer = lambda: httpx.Response(200, content=packed, headers={"Content-Encoding": "gzip"})
+    assert read(client).json()["detail"]["code"] == "provider_failed"
+    assert aloud.asked[-1].headers["accept-encoding"] == "identity"
+
+
+def test_speaking_and_reading_share_the_limits(
+    core: Core, client: TestClient, speaker: Principal, aloud: Provider
+) -> None:
+    core.settings.save(voice.PER_HOUR, 1, "person:admin-a")
+    assert read(client).status_code == 200
+    assert say(client).json()["detail"]["code"] == "hour_limit"
+
+
+def test_the_voice_id_is_letters_and_digits(core: Core) -> None:
+    for wrong in ("../user", "a b c d e f", "short"):
+        with pytest.raises(SettingError):
+            core.settings.save(voice.ELEVENLABS_VOICE, wrong, "person:admin-a")
+
+
+def test_the_status_says_what_is_missing_and_what_is_on(core: Core, tmp_path: Path) -> None:
+    held = voice.Voice(core)
+    assert held.status().reason == "settings.status.voice.on"
+    core.settings.save(voice.ALOUD, voice.ELEVENLABS, "person:admin-a")
+    assert (held.reader(), held.status().missing) == (None, (voice.ELEVENLABS_VOICE,))
+    core.settings.save(voice.ELEVENLABS_VOICE, VOICE_ID, "person:admin-a")
+    assert held.status().reason == "settings.status.voice.both"
+    core.settings.save(voice.LISTEN, voice.OFF, "person:admin-a")
+    assert held.status().reason == "settings.status.voice.aloud"
+    bare = build_core(tmp_path / "bare", origins=[ORIGIN], environ={})
+    try:
+        bare.settings.save(voice.ALOUD, voice.ELEVENLABS, "person:admin-a")
+        assert voice.Voice(bare).status().missing == (voice.ELEVENLABS_KEY, voice.ELEVENLABS_VOICE)
+    finally:
+        bare.store.close()
+
+
+def test_the_text_and_the_key_of_reading_never_reach_a_log(
+    client: TestClient, speaker: Principal, aloud: Provider, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level("DEBUG")
+    assert read(client).status_code == 200
+    assert caplog.text
+    assert OTHER_KEY not in caplog.text
+    assert "The backup" not in caplog.text
