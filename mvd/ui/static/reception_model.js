@@ -41,3 +41,32 @@ export function recentChanges(entries) {
     .filter((e) => e.outcome === "ok" && !/^(core\.session\.|system\.agent\.)/.test(e.action))
     .slice(0, RECENT);
 }
+
+// The first set-up of an install (product.md section 5), each step with whether it is done. A
+// list that is null was not yours to read, or could not be read: its step is left out.
+export function setupSteps({ signIn, topics, machines, checks, principals }) {
+  const works = (topic, also = []) => {
+    const line = (topics || []).find((x) => x.topic === topic);
+    return line ? ["works", ...also].includes(line.state) : null;
+  };
+  const roles = principals && principals.some((p) => Array.isArray(p.roles));
+  return [
+    { id: "passkey", href: "#/account", done: signIn && signIn.passkeys > 0 },
+    { id: "mail", href: "#/settings?card=mail", done: works("mail") },
+    { id: "address", href: "#/account", done: signIn && Boolean(signIn.email) },
+    { id: "vault", href: "#/settings?card=vault", done: works("vault") },
+    { id: "machine", href: "#/machines", done: machines && machines.some((m) => m.reported_at) },
+    { id: "checks", href: "#/monitoring", done: checks === null ? null : checks > 0 },
+    { id: "background", href: "#/settings?card=background", done: works("background", ["not_used"]) },
+    { id: "concierge", href: "#/roles", optional: true, done: roles ? !conciergeMissing(principals) : null },
+    { id: "dns", href: "#/settings?card=dns", optional: true, done: works("dns") },
+  ].filter((step) => step.done !== null && step.done !== undefined);
+}
+
+// Shown while a required step is open; once those are done it can be hidden, and it goes by
+// itself when nothing is left. ``asked``: opened on purpose, from the settings.
+export function setupShown(steps, { hidden, asked }) {
+  if (asked) return steps.length > 0;
+  const open = steps.filter((s) => !s.done);
+  return open.some((s) => !s.optional) || (open.length > 0 && !hidden);
+}

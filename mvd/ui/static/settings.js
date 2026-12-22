@@ -205,7 +205,8 @@ function aboutHtml(ctx, line) {
   const values = (line && line.values) || {};
   return `<dl class="mvd-settings__about">
     <dt>${esc(t("settings.about.version"))}</dt><dd>${esc(values.version || "")}</dd>
-    <dt>${esc(t("settings.about.backup"))}</dt><dd>${esc(values.backup_at ? formatDateTime(values.backup_at) : t("settings.about.no_backup"))}</dd></dl>`;
+    <dt>${esc(t("settings.about.backup"))}</dt><dd>${esc(values.backup_at ? formatDateTime(values.backup_at) : t("settings.about.no_backup"))}</dd></dl>
+    <p><a href="#/reception?setup=1">${esc(t("setup.open_list"))}</a></p>`;
 }
 
 // Background work: one line per job, with its state (icon and word), last run, and the
@@ -313,6 +314,10 @@ export async function showSettings(ctx) {
     ${may ? `<p class="ds-muted">${esc(t("settings.strong_note"))}</p>` : ""}
     <p id="settings-status" role="status" aria-live="polite"></p>${cards}</div>`;
   const root = main.querySelector(".mvd-settings");
+  // A link to one card (#/settings?card=mail), once: a redraw after saving stays where it was.
+  const card = new URLSearchParams(location.hash.split("?")[1] || "").get("card");
+  if (card && !ctx.shownCard) root.querySelector(`[data-topic="${CSS.escape(card)}"]`)?.scrollIntoView();
+  ctx.shownCard = true;
   // Every message goes next to what it is about: the field, or the card for a test.
   const say = (near, key, vars) => { saidFor(root, near).textContent = t(key, vars); };
   const hush = (near) => { saidFor(root, near).textContent = ""; };

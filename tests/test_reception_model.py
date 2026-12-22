@@ -99,3 +99,54 @@ def test_recent_changes_leave_out_sign_ins_refusals_and_agent_traffic(tmp_path: 
     ]
     found = _run(tmp_path, f"m.recentChanges({json.dumps(entries)})")
     assert [e["seq"] for e in found] == list(range(10))
+
+
+FRESH = {
+    "signIn": {"passkeys": 0, "email": None},
+    "topics": [
+        {"topic": "mail", "state": "not_set_up"},
+        {"topic": "vault", "state": "works"},
+        {"topic": "background", "state": "not_used"},
+        {"topic": "dns", "state": "not_set_up"},
+    ],
+    "machines": [{"name": "server-a", "reported_at": None}],
+    "checks": 0,
+    "principals": [{"name": "robin", "active": True, "roles": []}],
+}
+
+
+def test_the_setup_steps_follow_the_lists(tmp_path: Path) -> None:
+    steps = _run(tmp_path, f"m.setupSteps({json.dumps(FRESH)})")
+    assert {s["id"]: s["done"] for s in steps} == {
+        "passkey": False,
+        "mail": False,
+        "address": False,
+        "vault": True,
+        "machine": False,
+        "checks": False,
+        "background": True,
+        "concierge": False,
+        "dns": False,
+    }
+    assert [s["id"] for s in steps if s.get("optional")] == ["concierge", "dns"]
+    # What could not be read is no step, rather than a step that looks undone.
+    unread = dict.fromkeys(FRESH)
+    assert _run(tmp_path, f"m.setupSteps({json.dumps(unread)})") == []
+
+
+@pytest.mark.parametrize(
+    ("required", "optional", "hidden", "asked", "shown"),
+    [
+        (False, False, True, False, True),
+        (True, False, False, False, True),
+        (True, False, True, False, False),
+        (True, True, False, False, False),
+        (True, True, True, True, True),
+    ],
+)
+def test_the_checklist_goes_when_it_may(
+    tmp_path: Path, required: bool, optional: bool, hidden: bool, asked: bool, shown: bool
+) -> None:
+    steps = json.dumps([{"done": required}, {"done": optional, "optional": True}])
+    how = json.dumps({"hidden": hidden, "asked": asked})
+    assert _run(tmp_path, f"m.setupShown({steps}, {how})") is shown

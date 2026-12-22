@@ -306,3 +306,10 @@ a.mvd-mon-row:hover .mvd-mon-row__body strong{text-decoration:underline}
 .mvd-reception .mvd-mon-recent .ds-muted{flex:none;white-space:nowrap}
 /* A form behind its own line: add a machine, add a domain. */
 .mvd-fold>summary{min-height:var(--target-min);align-content:center;cursor:pointer}
+.mvd-settings__card{scroll-margin-top:6rem}
+/* The first set-up on the Reception. */
+.mvd-setup ol{list-style:none;margin:var(--space-3) 0 0;padding:0;display:grid;gap:var(--space-3)}
+.mvd-setup li{display:flex;align-items:flex-start;gap:var(--space-2)}
+.mvd-setup li a{font-weight:600}
+.mvd-setup p{margin:0}
+.mvd-setup .mvd-form-actions{margin-top:var(--space-3)}

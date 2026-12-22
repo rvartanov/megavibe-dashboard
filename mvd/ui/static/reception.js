@@ -1,12 +1,14 @@
-// The Reception (docs/design/product.md section 4): what waits on you, then the estate, the
+// The Reception (docs/design/product.md sections 4 and 5): the first set-up while it is not
+// done, what waits on you, then the estate, the
 // agents and what happened recently. Composed here from the lists that exist: every block is
 // read only with its right (a refused read is recorded), all at once, and fails on its own.
 // Plain ES module, no build step. Every text goes through ctx.t, every interpolation through esc().
 import { esc } from "/static/ds/js/nav.js";
 import { formatDateTime, formatDay } from "/static/ds/js/i18n.js";
 import { MONITORING_ICONS, headline, stateIcon, stateWord, thingsOf } from "/static/monitoring.js";
+import { remembered } from "/static/account_menu.js";
 import { machineState } from "/static/machines.js";
-import { agentsOf, conciergeMissing, expiries, machineTrouble, recentChanges } from "/static/reception_model.js";
+import { agentsOf, conciergeMissing, expiries, machineTrouble, recentChanges, setupShown, setupSteps } from "/static/reception_model.js";
 import { bindWaiting, loadWaiting, waitingCount, waitingSection } from "/static/waiting.js";
 
 const SHOWN = 5;
@@ -105,46 +107,91 @@ function recentList(ctx, entries) {
     <span><strong>${esc(e.actor)}</strong> ${esc(what(e.action))}</span></li>`).join("")}</ol>`;
 }
 
+const HIDDEN_KEY = "mvd.setup.hidden";
+
+function setupSection(ctx, steps) {
+  const { t } = ctx;
+  const shown = setupShown(steps, {
+    hidden: remembered.get(HIDDEN_KEY) === "1",
+    asked: new URLSearchParams(location.hash.split("?")[1] || "").has("setup"),
+  });
+  if (!shown) return "";
+  const done = steps.filter((s) => s.done).length;
+  const row = (s) => {
+    const label = t(s.done ? "setup.done" : s.optional ? "setup.optional" : "setup.open");
+    return `<li>${stateIcon(ctx, s.done ? "healthy" : s.optional ? "never" : "degraded", label)}
+      <span><a href="${s.href}">${esc(t(`setup.${s.id}`))}</a>${s.done ? "" : ` <span class="ds-muted">${esc(t(`setup.${s.id}.why`))}</span>`}</span></li>`;
+  };
+  const finished = steps.every((s) => s.done || s.optional);
+  return `<section class="ds-card mvd-setup" aria-labelledby="setup-title"><h2 id="setup-title">${esc(t("setup.title"))}</h2>
+    <p class="ds-muted">${esc(t("setup.progress", { done, count: steps.length }))}</p>
+    <ol>${steps.map(row).join("")}</ol>
+    ${finished ? `<p class="mvd-form-actions"><button class="ds-btn" type="button" data-setup-hide>${esc(t("setup.hide"))}</button>
+      <span class="ds-hint">${esc(t("setup.hide.hint"))}</span></p>` : ""}</section>`;
+}
+
+const checkCount = (tree) => tree.reduce((sum, node) => sum + node.checks.length + checkCount(node.children), 0);
+
 // Draws the page. ``me`` is GET /api/core/me; ``changed(count)`` hears how much waits, first
 // and after every decision.
 export async function showReception(ctx, me, changed) {
   const { main, t, json } = ctx;
   const shown = location.hash;
   const may = (action) => me.actions.includes(action);
-  // One block: nothing without its right, its own message when it cannot be loaded.
-  const block = async (action, name, load, draw, wrap = (html) => html) => {
-    if (!may(action)) return "";
+  // One list: undefined without its right, null when it cannot be loaded.
+  const read = async (action, load) => {
+    if (!may(action)) return undefined;
     try {
-      return draw(ctx, await load());
+      return await load();
     } catch (error) {
       if (error.signin) throw error;
-      return wrap(`<p class="ds-callout ds-callout--warning">${esc(t(`reception.failed.${name}`))}</p>`);
+      return null;
     }
   };
+  const draw = (name, data, html, wrap = (x) => x) => (data === undefined ? ""
+    : data === null ? wrap(`<p class="ds-callout ds-callout--warning">${esc(t(`reception.failed.${name}`))}</p>`) : html(ctx, data));
   const item = (html) => `<li>${html}</li>`;
+  const maintainer = "core.settings.read";
   await Promise.all(MONITORING_ICONS.map(ctx.loadIcon));
-  const [lists, monitoring, machines, certificates, health, agents] = await Promise.all([
+  const [lists, report, machineRows, certificateRows, healthOf, principals, wakes, topics, signIn] = await Promise.all([
     loadWaiting(json, me),
-    block("monitoring.status.read", "monitoring", () => json("/api/monitoring/status"), monitoringCard, item),
-    block("system.machine.read", "machines", () => json("/api/system/machines"), machinesCard, item),
-    block("system.certificate.read", "certificates", () => json("/api/system/certificates"), certificatesCard, item),
-    block("ui.reception.read", "health", () => json("/api/ui/reception"), healthRows),
-    block("core.principal.read", "agents", () => Promise.all([
-      json("/api/core/principals"),
-      may("core.wake.read") ? json("/api/core/wake").then((w) => w.options) : null,
-    ]), agentsSection),
+    read("monitoring.status.read", () => json("/api/monitoring/status")),
+    read("system.machine.read", () => json("/api/system/machines")),
+    read("system.certificate.read", () => json("/api/system/certificates")),
+    read("ui.reception.read", () => json("/api/ui/reception")),
+    read("core.principal.read", () => json("/api/core/principals")),
+    read("core.wake.read", async () => (await json("/api/core/wake")).options),
+    read(maintainer, async () => (await json("/api/core/settings/status")).topics),
+    read(maintainer, () => json("/api/core/account/sign-in")),
   ]);
+  const monitoring = draw("monitoring", report, monitoringCard, item);
+  const machines = draw("machines", machineRows, machinesCard, item);
+  const certificates = draw("certificates", certificateRows, certificatesCard, item);
+  const health = draw("health", healthOf, healthRows);
+  const agents = draw("agents", principals, (c, found) => agentsSection(c, [found, wakes || null]));
+  const setup = may(maintainer) ? setupSection(ctx, setupSteps({
+    signIn: signIn || null,
+    topics: topics || null,
+    machines: machineRows || null,
+    checks: report ? checkCount(report.tree || []) : null,
+    principals: principals || null,
+  })) : "";
   const waits = await waitingSection(ctx, lists, me);
   if (location.hash !== shown) return;
   const estate = `${monitoring}${machines}${certificates}`;
   main.innerHTML = `<h1>${esc(t("reception.title"))}</h1>
-    <div class="mvd-reception">${waits}
+    <div class="mvd-reception">${setup}${waits}
     ${estate || health ? `<section aria-labelledby="reception-estate"><h2 id="reception-estate">${esc(t("nav.group.estate"))}</h2>
     ${estate ? `<ul class="mvd-estate">${estate}</ul>` : ""}${health}</section>` : ""}
     ${agents ? `<section aria-labelledby="reception-agents"><h2 id="reception-agents">${esc(t("reception.agents.title"))}</h2>${agents}</section>` : ""}
     ${may("core.audit.read") ? `<details class="mvd-mon-more" id="reception-recent"><summary>${esc(t("reception.recent.title"))}</summary><div></div></details>` : ""}</div>`;
   bindWaiting(ctx, main, lists, changed);
   changed(waitingCount(lists));
+  main.querySelector("[data-setup-hide]")?.addEventListener("click", () => {
+    remembered.set(HIDDEN_KEY, "1");
+    main.querySelector(".mvd-setup").remove();
+    main.querySelector("#waiting-title").focus();
+  });
   // Read when opened: most visits do not need it.
   main.querySelector("#reception-recent")?.addEventListener("toggle", async (event) => {
     if (!event.target.open) return;

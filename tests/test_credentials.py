@@ -226,6 +226,7 @@ def test_the_account_api_manages_password_and_authenticator(core: Core) -> None:
     signed_in = client.post("/api/core/session/link", json={"secret": secret}, headers=ORIGIN)
     assert signed_in.status_code == 200
     assert client.get("/api/core/account/sign-in").json() == {
+        "passkeys": 0,
         "password": False,
         "password_last": False,
         "totp": False,
