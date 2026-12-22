@@ -3,7 +3,7 @@
 People sign in to MVD in one of these ways (ADR 0001, ADR 0010):
 
 - **Passkey.** The usual way: fingerprint, face or screen lock. Add one per device under
-  Account (`#/passkeys`); each passkey is added and removed on its own (at most 10). On a
+  Account (`#/account`, in the account menu); each passkey is added and removed on its own (at most 10). On a
   computer without a fingerprint, face or screen lock, keep the passkey in a password
   manager's browser extension, use a security key (USB or NFC), or scan the browser's QR
   code with a phone.

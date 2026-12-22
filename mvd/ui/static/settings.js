@@ -301,7 +301,7 @@ export async function showSettings(ctx) {
     .map((topic) => cardHtml(ctx, topic, answer.settings.filter((s) => s.topic === topic), lines[topic], byKey, may, answer.secrets, mayDns, clearing))
     .join("");
   main.innerHTML = `<div class="mvd-settings"><h1>${esc(t("settings.title"))}</h1>
-    <p>${esc(t("settings.intro"))} <a href="#/passkeys">${esc(t("passkeys.title"))}</a> · <a href="#/push">${esc(t("push.title"))}</a></p>
+    <p>${esc(t("settings.intro"))} <a href="#/account">${esc(t("account.page"))}</a> · <a href="#/push">${esc(t("push.title"))}</a></p>
     ${may ? `<p class="ds-muted">${esc(t("settings.strong_note"))}</p>` : ""}
     <p id="settings-status" role="status" aria-live="polite"></p>${cards}</div>`;
   const root = main.querySelector(".mvd-settings");

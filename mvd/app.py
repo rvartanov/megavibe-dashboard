@@ -45,6 +45,7 @@ from mvd.core import (
     credentials,
     heartbeat,
     identity,
+    language,
     mail,
     oauth,
     oidc,
@@ -146,6 +147,7 @@ def database_schemas(domains: Sequence[Domain] = DOMAINS) -> list[Schema]:
         oidc.SCHEMA,
         wake.SCHEMA,
         push.SCHEMA,
+        language.SCHEMA,
         core_settings.SCHEMA,
         heartbeat.SCHEMA,
     ]
