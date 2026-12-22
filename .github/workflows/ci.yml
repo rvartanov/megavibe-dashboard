@@ -51,7 +51,8 @@ jobs:
         run: uv run --frozen mypy
 
       - name: Pytest
-        run: uv run --frozen pytest
+        # Every test, spread over the runner's processors.
+        run: uv run --frozen pytest -n auto --dist worksteal
 
       - name: Dependency scan (pip-audit against the lock)
         run: |
