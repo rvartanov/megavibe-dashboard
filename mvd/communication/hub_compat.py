@@ -82,6 +82,9 @@ FREE_TEXT = frozenset(
         "value",
         # Register entry data: translated by its declared field types (Ids.entry_out).
         "data",
+        # Register definitions: names, types and enum options are literals, never ids.
+        "fields",
+        "options",
     }
 )
 

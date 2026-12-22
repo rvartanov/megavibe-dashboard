@@ -471,6 +471,20 @@ def test_the_handbook_log_and_registers(core: Core, client: TestClient, admin: P
     by_key = {e["key"]: e["data"] for e in shown["entries"]}
     assert by_key["plain"]["note"] == alex_id
     assert by_key["odd"]["owner"] == ALEX
+    odd_kind = "cv_00000000000000c1"
+    kinds = [{"name": "kind", "type": "enum", "options": [odd_kind, "plain"]}]
+    made = call(client, "PUT", "/registers/kinds", BOT_TOKEN, json={"title": "K", "fields": kinds})
+    assert made.status_code == 200
+    listed = call(client, "GET", "/registers/kinds", BOT_TOKEN).json()
+    assert listed["fields"][0]["options"] == [odd_kind, "plain"]
+    chosen = call(
+        client,
+        "PUT",
+        "/registers/kinds/entries/one",
+        BOT_TOKEN,
+        json={"data": {"kind": odd_kind}, "base_version": 0},
+    )
+    assert chosen.status_code == 200, chosen.text
     again = call(client, "GET", "/registers/waiting/entries/plain", BOT_TOKEN).json()
     assert again["versions"][0]["data"]["note"] == alex_id
     long_key = "k" + "-x" * 39  # 79 characters: longer than other ids on these routes
