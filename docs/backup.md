@@ -79,6 +79,9 @@ The key `files-master` belongs with the vault key, not in this backup.
    `mvd files check --data NEW --decrypt 20`, with the key as MVD gets it.
 3. Move the directory into place, start MVD and look at Settings > Files.
 
+After a real restore, a device that was signed out after the backup was made is signed in
+again: use **Sign out all other devices** under Account.
+
 ## Test a restore every month
 
 1. Take last night's copy out of the backup, on another machine or in a new private directory.

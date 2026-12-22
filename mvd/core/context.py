@@ -59,6 +59,10 @@ class Forbidden(Exception):
         self.scope = scope
 
 
+class SignInAgain(Forbidden):
+    """The action is risky and the person is only signed in because the device is remembered."""
+
+
 @dataclass
 class Core:
     store: Store
@@ -101,6 +105,18 @@ class Core:
             return None
         risky = tuple(a.name for a in self.actions if a.risk is Risk.RISKY)
         return replace(person, restriction=Restriction(("*", *risky)), via=via)
+
+    def refuse_lapsed(
+        self, principal: Principal, action: str, scope: str | None = None, target: str = ""
+    ) -> None:
+        """Raise :class:`SignInAgain` for a risky action from a device that only stayed signed
+        in: what guards a risky action may not rest on a session of weeks old."""
+        registered = self.actions.get(action)
+        if principal.lapsed and registered.risk is Risk.RISKY:
+            self.audit.append(
+                principal.actor, action, target or scope or registered.domain, "denied"
+            )
+            raise SignInAgain(action, scope)
 
     def perform(
         self,
@@ -152,6 +168,8 @@ class Core:
             elif context.proposal is not None:
                 proposal = context.proposal
             elif context.propose:
+                # A remembered device that lapsed asks for nothing on the person's behalf.
+                self.refuse_lapsed(principal, action, scope, target)
                 filed = self.proposals.file(principal, action, scope, context)
                 if filed is None:
                     self.audit.append(principal.actor, action, target, "denied")
@@ -167,6 +185,7 @@ class Core:
             # Every refusal is recorded, reads included.
             self.audit.append(principal.actor, action, target, "denied")
             raise Forbidden(action, scope)
+        self.refuse_lapsed(principal, action, scope, target)
         if not registered.audited:
             return run()
         needs_approval = mode is Mode.APPROVE and not (context and key in context.cleared)

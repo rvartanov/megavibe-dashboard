@@ -67,4 +67,10 @@ def refused(method: str, path: str, headers: Mapping[str, str]) -> bool:
 
 def methods(public: bool) -> dict[str, bool]:
     """The ways to sign in on an entrance, for the sign-in page."""
-    return {"passkey": True, "password": True, "token": not public, "link": not public}
+    return {
+        "passkey": True,
+        "password": True,
+        "token": not public,
+        "link": not public,
+        "remember": not public,
+    }

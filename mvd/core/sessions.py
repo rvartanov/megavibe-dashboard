@@ -8,6 +8,12 @@ last-seen time is written at most once a minute). A session started from a
 restricted token carries that restriction. A passkey owns such a token row (see ``passkeys``), so
 removing the passkey ends the sessions it started.
 
+A person can have a device remembered when they sign in with a passkey, or a password and a
+second step. That session lasts ``REMEMBER_DAYS`` and survives ``REMEMBER_IDLE_DAYS`` without
+a visit, but it only keeps the person signed in: from the moment an ordinary session would have
+ended (idle, or ``SESSION_HOURS`` old) it has *lapsed* and no longer counts as a strong
+sign-in. What asks for one then asks for the passkey again.
+
 Only people get sessions. Agents and MCP clients use bearer tokens.
 
 A sign-in link is the recovery path when every passkey is lost: the operator
@@ -19,7 +25,7 @@ from __future__ import annotations
 import hashlib
 import secrets
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 
@@ -29,11 +35,14 @@ from mvd.core.storage import Migration, Schema, Store, utc_now
 COOKIE = "__Host-mvd_session"
 SESSION_HOURS = 12
 IDLE_MINUTES = 30
+REMEMBER_DAYS = 90
+REMEMBER_IDLE_DAYS = 30
 TOUCH_SECONDS = 60
 FRESH_MINUTES = 15  # how young a session must be to manage credentials
 LINK_MINUTES = 15
 LINK_TOKEN_DAYS = 1
 MAX_SECRET_LENGTH = 200
+MAX_DEVICE_LENGTH = 60
 KEEP_ENDED_DAYS = 1
 
 SCHEMA = Schema(
@@ -67,6 +76,21 @@ SCHEMA = Schema(
             "how a session was started: with a one-time link or not",
             ("ALTER TABLE web_session ADD COLUMN by_link INTEGER NOT NULL DEFAULT 0",),
         ),
+        Migration(
+            3,
+            "remembered devices",
+            (
+                "ALTER TABLE web_session ADD COLUMN remembered INTEGER NOT NULL DEFAULT 0",
+                # When a remembered session stopped counting as a strong sign-in.
+                "ALTER TABLE web_session ADD COLUMN lapsed_at TEXT",
+                # The browser and system it was started in, such as "Safari / iPhone".
+                "ALTER TABLE web_session ADD COLUMN device TEXT NOT NULL DEFAULT ''",
+                # What the person's own list calls it; the digest never leaves the store.
+                "ALTER TABLE web_session ADD COLUMN ref TEXT",
+                "UPDATE web_session SET ref = lower(hex(randomblob(12)))",
+                "CREATE UNIQUE INDEX web_session_ref ON web_session (ref)",
+            ),
+        ),
     ),
 )
 
@@ -89,22 +113,39 @@ _SECOND_STEPS = {"totp": Method.PASSWORD_TOTP, "mail": Method.PASSWORD_MAIL}
 class LiveSession:
     """A live session: the person (with the restriction of its token, if any), when the
     session was started and how the person signed in. ``by_link``: started with a one-time
-    link (recovery), which is not strong but may manage the person's sign-in methods."""
+    link (recovery), which is not strong but may manage the person's sign-in methods.
+    ``remembered``: the person asked to stay signed in on this device. ``lapsed``: only
+    that keeps the session alive; it is no longer a strong sign-in."""
 
     principal: Principal
     started_at: datetime
     method: Method = Method.SECRET
     by_link: bool = False
+    remembered: bool = False
+    lapsed: bool = False
 
     @property
     def strong(self) -> bool:
         """A passkey, or a password with a second step (ADR 0010 decision 5); not a pasted
-        token or a sign-in link. What a strong sign-in may do is the same for each; which
-        one it was is ``method``."""
-        return self.method is not Method.SECRET
+        token or a sign-in link, and not a remembered device after it lapsed. What a strong
+        sign-in may do is the same for each; which one it was is ``method``."""
+        return self.method is not Method.SECRET and not self.lapsed
 
     def fresh(self, now: datetime | None = None) -> bool:
         return (now or datetime.now(UTC)) - self.started_at <= timedelta(minutes=FRESH_MINUTES)
+
+
+@dataclass(frozen=True)
+class Device:
+    """One place where a person is signed in now, for their own list."""
+
+    ref: str
+    name: str
+    started_at: str
+    last_seen_at: str
+    expires_at: str
+    remembered: bool
+    current: bool
 
 
 class SessionError(Exception):
@@ -118,6 +159,17 @@ def digest(secret: str) -> str:
 def iso(moment: datetime) -> str:
     """The stored time format; strings of this shape compare like the times they hold."""
     return moment.astimezone(UTC).isoformat(timespec="microseconds")
+
+
+def _idle_limit(remembered: bool) -> timedelta:
+    return timedelta(days=REMEMBER_IDLE_DAYS) if remembered else timedelta(minutes=IDLE_MINUTES)
+
+
+def _outlived(created: str, last_seen: str, now: datetime) -> bool:
+    """Whether an ordinary session with these times would have ended."""
+    return created <= iso(now - timedelta(hours=SESSION_HOURS)) or last_seen <= iso(
+        now - timedelta(minutes=IDLE_MINUTES)
+    )
 
 
 def end_token_sessions(conn: sqlite3.Connection, token_id: str) -> None:
@@ -139,10 +191,24 @@ class Sessions:
 
     # -- sessions ---------------------------------------------------------
 
-    def start(self, token_id: str, *, by_link: bool = False) -> tuple[str, Principal, datetime]:
+    def start(
+        self,
+        token_id: str,
+        *,
+        by_link: bool = False,
+        remember: bool = False,
+        device: str = "",
+        replaces: str | None = None,
+    ) -> tuple[str, Principal, datetime]:
         """A session for a person, bound to a token row: ``(session id, person, expires)``.
 
-        The session id is returned once; only its digest is stored.
+        The session id is returned once; only its digest is stored. ``remember`` counts
+        only for a passkey or a password with a second step, never for a pasted token or a link.
+
+        ``replaces`` is the session id this browser had. When that is a remembered session of
+        the same person and this is a strong sign-in, it goes on under the new id, so confirming
+        does not sign the person out of the services they use through it. Whether it stays
+        remembered is this sign-in's choice.
         """
         found = self._identities.token_principal(token_id)
         if found is None:
@@ -151,17 +217,45 @@ class Sessions:
         if person.kind is not Kind.PERSON:
             raise SessionError("browser sessions are for people; agents use tokens")
         now = datetime.now(UTC)
-        expires = now + timedelta(hours=SESSION_HOURS)
+        strong = not by_link and self._method(token_id) is not Method.SECRET
+        remember = remember and strong
+        expires = now + (
+            timedelta(days=REMEMBER_DAYS) if remember else timedelta(hours=SESSION_HOURS)
+        )
         if token_expires is not None:
             expires = min(expires, token_expires)
         sid = secrets.token_urlsafe(32)
         cutoff = iso(now - timedelta(days=KEEP_ENDED_DAYS))
         with self._store.transaction() as conn:
             conn.execute("DELETE FROM web_session WHERE expires_at < ?", (cutoff,))
+            conn.execute(
+                "DELETE FROM web_session WHERE remembered = 1 AND last_seen_at < ?",
+                (iso(now - _idle_limit(True) - timedelta(days=KEEP_ENDED_DAYS)),),
+            )
             conn.execute("DELETE FROM signin_link WHERE expires_at < ?", (cutoff,))
+            if (
+                strong
+                and replaces
+                and self._carry_on(conn, digest(replaces), digest(sid), person.id, now)
+            ):
+                conn.execute(
+                    "UPDATE web_session SET token = ?, created_at = ?, last_seen_at = ?,"
+                    " expires_at = ?, lapsed_at = NULL, remembered = ?, device = ? WHERE hash = ?",
+                    (
+                        token_id,
+                        iso(now),
+                        iso(now),
+                        iso(expires),
+                        int(remember),
+                        device[:MAX_DEVICE_LENGTH],
+                        digest(sid),
+                    ),
+                )
+                return sid, person, expires
             conn.execute(
                 "INSERT INTO web_session (hash, principal, token, created_at, last_seen_at,"
-                " expires_at, by_link) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                " expires_at, by_link, remembered, device, ref)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     digest(sid),
                     person.id,
@@ -170,9 +264,42 @@ class Sessions:
                     iso(now),
                     iso(expires),
                     int(by_link),
+                    int(remember),
+                    device[:MAX_DEVICE_LENGTH],
+                    secrets.token_hex(12),
                 ),
             )
         return sid, person, expires
+
+    def _carry_on(
+        self, conn: sqlite3.Connection, old: str, new: str, person: str, now: datetime
+    ) -> bool:
+        """Give a live remembered session of this person its new digest, and its sign-ins at
+        services with it. False when there is no such session."""
+        row = conn.execute(
+            "SELECT w.token FROM web_session w JOIN token t ON t.id = w.token"
+            " WHERE w.hash = ? AND w.principal = ? AND w.remembered = 1 AND w.ended_at IS NULL"
+            " AND w.expires_at > ? AND w.last_seen_at > ? AND t.revoked_at IS NULL",
+            (old, person, iso(now), iso(now - _idle_limit(True))),
+        ).fetchone()
+        if row is None:
+            return False
+        conn.execute("UPDATE web_session SET hash = ? WHERE hash = ?", (new, old))
+        if "oidc" in {s.name for s in self._store.schemas}:
+            conn.execute(
+                "UPDATE oidc_grant SET session_hash = ? WHERE session_hash = ?", (new, old)
+            )
+        self._drop_password_token(conn, str(row[0]))
+        return True
+
+    def _drop_password_token(self, conn: sqlite3.Connection, token_id: str) -> None:
+        """A password sign-in made its token for one session only: it goes with it."""
+        if "credentials" in {s.name for s in self._store.schemas}:
+            conn.execute(
+                "UPDATE token SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL"
+                " AND id IN (SELECT token FROM password_token)",
+                (utc_now(), token_id),
+            )
 
     def start_with_token(self, token: str) -> tuple[str, Principal, datetime]:
         """Exchange a bearer token for a session."""
@@ -202,7 +329,7 @@ class Sessions:
         with self._store.reading() as conn:
             row = conn.execute(
                 "SELECT w.ended_at, w.expires_at, w.last_seen_at, t.revoked_at, t.expires_at,"
-                " p.active FROM web_session w JOIN token t ON t.id = w.token"
+                " p.active, w.remembered FROM web_session w JOIN token t ON t.id = w.token"
                 " JOIN principal p ON p.id = w.principal WHERE w.hash = ?",
                 (key,),
             ).fetchone()
@@ -213,7 +340,7 @@ class Sessions:
         now = datetime.now(UTC)
         return (
             str(row[1]) <= iso(now)
-            or str(row[2]) <= iso(now - timedelta(minutes=IDLE_MINUTES))
+            or str(row[2]) <= iso(now - _idle_limit(bool(row[6])))
             or (row[4] is not None and str(row[4]) <= iso(now))
         )
 
@@ -221,28 +348,35 @@ class Sessions:
         with self._store.reading() as conn:
             row = conn.execute(
                 "SELECT principal, token, expires_at, ended_at, created_at, last_seen_at,"
-                " by_link FROM web_session WHERE hash = ?",
+                " by_link, remembered, lapsed_at FROM web_session WHERE hash = ?",
                 (key,),
             ).fetchone()
         now = datetime.now(UTC)
         if row is None or row[3] is not None or str(row[2]) <= iso(now):
             return None
-        if str(row[5]) <= iso(now - timedelta(minutes=IDLE_MINUTES)):
+        remembered = bool(row[7])
+        if str(row[5]) <= iso(now - _idle_limit(remembered)):
             return None
+        lapsed = remembered and (row[8] is not None or _outlived(str(row[4]), str(row[5]), now))
         found = self._identities.token_principal(str(row[1]))
         if found is None or found[0].id != str(row[0]) or found[0].kind is not Kind.PERSON:
             return None
         if touch and str(row[5]) <= iso(now - timedelta(seconds=TOUCH_SECONDS)):
             with self._store.transaction() as conn:
                 conn.execute(
-                    "UPDATE web_session SET last_seen_at = ? WHERE hash = ? AND ended_at IS NULL",
-                    (iso(now), key),
+                    # The visit and the lapse go together: a visit after a pause must not
+                    # make the session look as if it had been in use all along.
+                    "UPDATE web_session SET last_seen_at = ?,"
+                    " lapsed_at = COALESCE(lapsed_at, ?) WHERE hash = ? AND ended_at IS NULL",
+                    (iso(now), iso(now) if lapsed else None, key),
                 )
         return LiveSession(
-            found[0],
+            replace(found[0], lapsed=lapsed),
             datetime.fromisoformat(str(row[4])),
             self._method(str(row[1])),
             bool(row[6]),
+            remembered,
+            lapsed,
         )
 
     def _method(self, token_id: str) -> Method:
@@ -276,6 +410,54 @@ class Sessions:
                 (utc_now(), digest(sid)),
             ).rowcount
         return changed > 0
+
+    # -- the person's own list ---------------------------------------------
+
+    def devices(self, who: Principal, sid: str = "") -> list[Device]:
+        """Where a person is signed in now, latest visit first. ``sid`` marks the current one."""
+        now = datetime.now(UTC)
+        with self._store.reading() as conn:
+            rows = conn.execute(
+                "SELECT w.ref, w.device, w.created_at, w.last_seen_at, w.expires_at, w.remembered,"
+                " w.hash FROM web_session w JOIN token t ON t.id = w.token"
+                " WHERE w.principal = ? AND w.ended_at IS NULL AND w.expires_at > ?"
+                " AND t.revoked_at IS NULL AND (t.expires_at IS NULL OR t.expires_at > ?)"
+                " ORDER BY w.last_seen_at DESC",
+                (who.id, iso(now), iso(now)),
+            ).fetchall()
+        current = digest(sid) if sid else ""
+        return [
+            Device(
+                ref=str(r[0]),
+                name=str(r[1]),
+                started_at=str(r[2]),
+                last_seen_at=str(r[3]),
+                expires_at=str(r[4]),
+                remembered=bool(r[5]),
+                current=str(r[6]) == current,
+            )
+            for r in rows
+            if str(r[3]) > iso(now - _idle_limit(bool(r[5])))
+        ]
+
+    def end_device(self, who: Principal, ref: str) -> bool:
+        """End one of the person's own sessions by its name in :meth:`devices`."""
+        with self._store.transaction() as conn:
+            changed = conn.execute(
+                "UPDATE web_session SET ended_at = ? WHERE principal = ? AND ref = ?"
+                " AND ended_at IS NULL",
+                (utc_now(), who.id, ref),
+            ).rowcount
+        return changed > 0
+
+    def end_others(self, who: Principal, sid: str) -> int:
+        """End every session of the person except the one ``sid`` names."""
+        with self._store.transaction() as conn:
+            return conn.execute(
+                "UPDATE web_session SET ended_at = ? WHERE principal = ? AND hash != ?"
+                " AND ended_at IS NULL",
+                (utc_now(), who.id, digest(sid)),
+            ).rowcount
 
     def end_for_token(self, token_id: str) -> None:
         with self._store.transaction() as conn:

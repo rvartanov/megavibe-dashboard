@@ -1,6 +1,7 @@
 # Changelog / Wijzigingen
 
 ## Unreleased / Niet uitgebracht
+- "Remember this device" on the sign-in page and under Account keeps you signed in on that browser (30 days without use, 90 days at most) instead of 30 minutes. Vault values, approvals, rights and keys still ask for your passkey, now in place, without signing out first. Account lists where you are signed in and signs a device out. Sessions migration 3. / "Onthoud dit apparaat" op de inlogpagina en onder Account houdt je ingelogd in die browser (30 dagen zonder gebruik, hooguit 90 dagen) in plaats van 30 minuten. Kluiswaarden, goedkeuringen, rechten en sleutels vragen nog steeds je passkey, nu ter plekke, zonder eerst uit te loggen. Account toont waar je bent ingelogd en logt een apparaat uit. Sessions-migratie 3.
 - An agent that reads through the old hub address after a wake is no longer reminded an hour later.
 - Een agent die na het wekken via het oude hubadres leest, krijgt een uur later geen herinnering meer.
 - Machines: a role with the right to read one machine now sees that machine in the list and on its page; before, both were refused. The list, the page and the list of certificates also leave out a machine that a grant excepts; before, they showed it.

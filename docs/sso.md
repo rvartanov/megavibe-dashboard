@@ -97,6 +97,9 @@ the grant is the consent.
   coming from another site does not send MVD's session cookie (it is `SameSite=Strict`), so
   that page is always one step of the way; `prompt=none` therefore answers `login_required`
   when the browser comes straight from the service.
+- **Remembered devices** ([sign-in.md](sign-in.md#staying-signed-in-on-a-device)): once such a
+  session no longer counts as strong, a new sign-in at a service asks for the passkey, also
+  without `max_age`. Signing in again in that browser then keeps the sign-ins it already had.
 - **`max_age`**: when the sign-in is older, or was not a strong one (a passkey, or a password
   with a second step), MVD asks for the passkey, not the service. A strong sign-in made after
   the request arrived always counts, so `max_age=0` works. A password with a second step
@@ -160,7 +163,8 @@ for a sign-in from before MVD gave a `sid`, and for a forward service (it gets n
   twice. That ends every sign-in of the same MVD session at that service, because they share
   one `sid`.
 
-An MVD session that only goes idle (30 minutes) or runs out (12 hours) sends nothing: it is
+An MVD session that only goes idle (30 minutes; 30 days on a remembered device) or runs out
+(12 hours; 90 days) sends nothing: it is
 not a sign-out. The service then cannot renew, so its own session ends within the hour when
 it follows the lifetime of the ID token; asking MVD in the meantime (a refresh, `userinfo` or
 a forward request) is refused and sends nothing either. MVD still tells the service when one of the events

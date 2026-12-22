@@ -492,7 +492,14 @@ class Passkeys:
         return out, binding
 
     def login(
-        self, rp: RelyingParty, credential: Any, binding: str | None
+        self,
+        rp: RelyingParty,
+        credential: Any,
+        binding: str | None,
+        *,
+        remember: bool = False,
+        device: str = "",
+        replaces: str | None = None,
     ) -> tuple[str, Principal, datetime]:
         """Check a sign-in answer: ``(session id, person, session expiry)``."""
         text = _check_size(credential)
@@ -542,7 +549,9 @@ class Passkeys:
         if moved != 1:
             raise PasskeyFailed(owner)
         try:
-            return self._sessions.start(str(row[6]))
+            return self._sessions.start(
+                str(row[6]), remember=remember, device=device, replaces=replaces
+            )
         except SessionError:
             raise PasskeyFailed(owner) from None
 
