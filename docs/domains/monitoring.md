@@ -8,7 +8,7 @@ without AI. It replaces Argos (see [How Argos maps to MVD](#how-argos-maps-to-mv
 ## What it does
 
 - **Monitor types, not custom jobs.** A *pull* type is measured by MVD itself: `http`, `tls`,
-  `domain` (registration, over RDAP), `dns` and `tcp` (a port answers). A *push* type (`push`) is reported by a service
+  `site` (is a public website set up safely), `domain` (registration, over RDAP), `dns` and `tcp` (a port answers). A *push* type (`push`) is reported by a service
   or a script. A new kind of watching is a new monitor type in code, with tests; the registry
   never holds a free-form command.
 - **The observation contract (LED, schema version 2).** Statuses are `healthy`, `degraded`,
@@ -48,18 +48,19 @@ parent = "home-net"      # optional; the tree must not loop
 [[check]]
 id = "web-app.http"
 system = "web-app"
-type = "http"            # http, tls, domain, dns, tcp or push
+type = "http"            # http, tls, site, domain, dns, tcp or push
 interval_seconds = 60    # at least 30; default 300
 severity = 1             # 1 is the most urgent; default 2
 url = "https://app.example.test/health"
 ```
 
-Settings per type (everything else is refused when the registry loads):
+Settings per type (`site` refuses a setting it does not know):
 
 | Type | Settings (default) |
 |---|---|
 | `http` | `url`, `expect_status` (200), `contains`, `slow_ms` (3000, slower is degraded), `timeout_seconds` (10). Redirects are not followed. |
 | `tls` | `host`, `port` (443), `warn_days` (30), `fail_days` (7), `timeout_seconds`. An untrusted or mismatched certificate is failed whatever its dates. |
+| `site` | `url` (the https address of a page that answers 200), `internal_names` (at most 20), `timeout_seconds` (30). See [Public websites](#public-websites-site). |
 | `domain` | `name`, `warn_days`, `fail_days`, `timeout_seconds` (20). Some registries publish no expiry date; then only the status counts. An answer that is not an RDAP domain object (empty, wrong shape, bad date) is `unknown`. |
 | `dns` | `host`, `expect` (a list of addresses; the answer must be exactly this set). |
 | `tcp` | `host`, `port` (required), `slow_ms` (1000), `timeout_seconds`. Opens and closes a connection, sends nothing: for a NAS, router, printer, file share or SSH. |
@@ -70,6 +71,42 @@ Settings per type (everything else is refused when the registry loads):
 worker with the same limit). A pass of the checks measures for at most 120 seconds; checks it
 does not reach are recorded as `unknown` with the reason, and a check that raises is `unknown`
 while the rest of the pass goes on.
+
+### Public websites (`site`)
+
+One check per public site, seen from the public side. `tls` still watches the expiry date.
+
+| Checked | Otherwise |
+|---|---|
+| TLS 1.1 and older are refused | degraded |
+| Post-quantum key exchange: the server chooses `X25519MLKEM768` in TLS 1.3 when only that is offered | degraded |
+| Plain HTTP only redirects to `https://` (no plain HTTP at all is fine) | degraded |
+| `Strict-Transport-Security` of at least a year | degraded |
+| `Content-Security-Policy` that blocks `unsafe-eval` | degraded |
+| Protection against framing: `frame-ancestors`, or `X-Frame-Options` | degraded |
+| `X-Content-Type-Options: nosniff` and a `Referrer-Policy` that is not too weak | degraded |
+| IPv4 and IPv6 give the same status and kind of page | degraded |
+| The names in `internal_names` do not answer | failed |
+
+A site that does not answer over TLS 1.2 or later with a trusted certificate is failed. A part
+that could not be measured (no clear answer, out of time, a page that does not answer 200) is
+`unknown`, never healthy. The summary names everything that was found, the worst first.
+
+- **IPv4 and IPv6.** A site with both kinds of address is checked over each separately, the
+  certificate included; a finding that holds for one of them says which. Not answering over one
+  of them is failed. A machine without IPv6 cannot tell, so there such a site is `unknown`.
+- **Post-quantum.** MVD sends a ClientHello of its own and reads the first answer, so the result
+  does not depend on the OpenSSL of the machine. The server has to name the group in its
+  HelloRetryRequest; the handshake is not finished.
+- **Internal names.** Each name is asked, over https and plain HTTP, at every public address of
+  the site and at the public addresses the name itself has in DNS. Refusing the connection,
+  403, 421 and (on plain HTTP) a redirect to https are no answer. Another error, a redirect or an
+  empty page is only accepted when a made-up name next to it gets exactly the same. A page or a
+  sign-in is an answer, also when every name gets it, because the default may be the internal
+  app; only the public site's own page is accepted (when `url` is its front page).
+- **Where it runs.** The site must resolve to public addresses only, otherwise the result is
+  `unknown`. A machine that watches a site on itself does not pass its own outer firewall: watch
+  from another machine when that matters.
 
 Targets of `http`, `tls`, `dns` and `tcp` are the operator's own and may be internal addresses:
 watching the inside of a network is the purpose. The `domain` type reaches out to addresses
@@ -323,7 +360,7 @@ count as silence like `monitoring.silence`, so imported rows keep working.
 
 Differences to know when moving over:
 
-- `mvd monitoring record` refuses a pull-type check (`http`, `tls`, `domain`, `dns`, `tcp`) and a
+- `mvd monitoring record` refuses a pull-type check (`http`, `tls`, `site`, `domain`, `dns`, `tcp`) and a
   `resource_id` that is not the check's system.
 - A `[notify]` table in the registry is refused; the mail settings come from the environment
   or a mail file (see [Notices](#notices)).
