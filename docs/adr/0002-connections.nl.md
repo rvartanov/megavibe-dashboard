@@ -1,6 +1,8 @@
 # ADR 0002: Eén manier om diensten te koppelen en hun inloggegevens te verlenen
 
-- Status: voorgesteld, 13-12-2026 (alleen ontwerp; er is nog niets op deze ADR gebouwd)
+- Status: aanvaard voor alleen de eerste koppeling, 22-12-2026: GitHub, zoals beschreven onder
+  [Eerste koppeling: GitHub](#eerste-koppeling-github). De rest (manifesten, andere aanbieders,
+  een register van toestemmingen) blijft voorgesteld, 13-12-2026: daar is nog niets van gebouwd
 - Bouwt op: [ADR 0001](0001-mvd-monorepo.nl.md), besluiten 4, 5, 8 en 9 en de migratiepoort
 - English: [0002-connections.md](0002-connections.md) (bij verschil geldt de Engelse tekst)
 
@@ -78,11 +80,57 @@ dienst daar een token voor".
    met een duidelijke reden. De interface toont per koppeling wie welke toestemming heeft en
    wanneer die het laatst is gebruikt.
 
+## Eerste koppeling: GitHub
+
+Aanvaard 22-12-2026 (issue #103). Besluiten 3, 4, 5, 6 en 8 gelden ervoor in de vorm hieronder;
+besluiten 1, 2 en 7 zijn er niet voor nodig.
+
+1. **Eén GitHub App, als instellingen.** De koppeling is één GitHub App van de installatie: het
+   App ID en de privésleutel, op een kaart GitHub in Instellingen (ADR 0011 besluiten 7 en 8).
+   De sleutel is alleen te schrijven en staat in de kluismap `mvd/`, die niemand via MVD kan
+   lezen; op de server mag het ook een bestand of een systemd-credential zijn. Er komt pas een
+   tabel met koppelingen als een tweede aanbieder die nodig heeft.
+2. **MVD geeft alleen installatietokens uit.** Het domein Beveiliging ondertekent met de sleutel
+   een korte App-verklaring en vraagt GitHub om een installatietoken voor **één repository** en
+   één **toegangsniveau**. GitHub dwingt zelf de scope af en beëindigt het token na een uur, dus
+   besluit 4 staat uitgeven toe. De sleutel en de verklaring verlaten MVD nooit. MVD vergelijkt
+   het antwoord van GitHub met wat gevraagd is (die repository, geen recht buiten het niveau,
+   niet langer dan een uur) en trekt het token anders in en weigert.
+3. **Drie niveaus, elk een eigen actie**, allemaal `risky`, dus geen jokerteken geeft ze ooit:
+   - `security.github.read`: code, issues, pull requests, checks, statussen en Actions-runs
+     lezen;
+   - `security.github.write`: ook code, issues en pull requests wijzigen;
+   - `security.github.workflows`: ook de workflowbestanden van GitHub Actions wijzigen, die met
+     de geheimen van de repository zelf draaien.
+
+   Een niveau geeft nooit meer dan de App zelf bij GitHub heeft. Beheer, geheimen, leden en al
+   het andere zitten in geen enkel niveau; een recht aan een niveau toevoegen is een wijziging
+   van deze ADR.
+4. **Het recht is de toestemming.** Er komt geen tweede weg voor rechten: een rol (of een persoon
+   of agent) heeft een recht voor een niveau op de scope `github:<eigenaar>/<repository>`, of
+   `github:<eigenaar>` voor elke repository van die eigenaar waar de App bij kan. De
+   toestemmingen van besluit 4 passen op wat er al is: `standing` is een recht in modus `free` of
+   `report`, `temporary` is een toewijzing met een einde, `once` is modus `approve`. De regels
+   van core bepalen wie zo'n recht mag geven, dus een agent geeft het nooit aan zichzelf.
+5. **Audit.** Elk verzoek komt in de audit met het niveau, de repository en de uitkomst, nooit het
+   token. Wat er met het token gebeurt staat in het eigen logboek van GitHub, onder de naam van
+   de App; MVD ziet dat niet.
+6. **Beëindigen.** De toewijzing of het recht beëindigen stopt nieuwe tokens meteen. Een al
+   uitgegeven token werkt tot zijn uur om is: MVD bewaart geen kopie en kan het dus niet
+   terugnemen. De houder kan het bij GitHub intrekken. In nood schort de beheerder de
+   installatie van de App bij GitHub op, wat de toegang blokkeert, of verwijdert die, wat elk
+   token beëindigt.
+7. **Zonder GitHub of zonder de App** werkt MVD als voorheen; alleen een verzoek om een token
+   mislukt, met een duidelijke reden.
+
+Hoort er niet bij: handelen op GitHub binnen MVD (issues of pull requests als eigen acties),
+tokens voor meer dan één repository, en een GitHub-inlog per persoon.
+
 ## Wat deze ADR nog niet beslist
 
 - Het precieze manifestschema en de API-paden. Die volgen in een ontwerppagina en de eerste
   implementatie-pull request, die een beveiligingsreview krijgt.
-- Welke aanbieders eerst komen. De eerste gebruikers zijn naar verwachting de spraakrelay-app
+- Welke aanbieders na GitHub komen. De volgende gebruikers zijn naar verwachting de spraakrelay-app
   (gesproken gesprekken met agents) en de apparaatbrug, die allebei later als deel van het
   domein `ai` of `communication` naar MVD verhuizen.
 - Hoe een `session`-koppeling een sessie levend houdt zonder een wachtwoord op te slaan als
