@@ -4,5 +4,5 @@
   "description": "Checks the scripts of the web interface. Never part of the app itself.",
   "type": "module",
   "scripts": { "lint": "cd ../.. && tools/lint-js/node_modules/.bin/eslint --config tools/lint-js/eslint.config.mjs --max-warnings 0 mvd/ui/static" },
-  "devDependencies": { "eslint": "9.39.5", "globals": "17.15.1" }
+  "devDependencies": { "eslint": "10.17.0", "globals": "17.15.1" }
 }
