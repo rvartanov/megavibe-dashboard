@@ -234,9 +234,10 @@ function cell(value) {
 
 async function showRegisters(ctx) {
   const t = ctx.t;
-  const [{ registers }, { checks }, { values }] = await Promise.all([
+  const [{ registers }, { checks }, { templates }, { values }] = await Promise.all([
     ctx.json(`${API}/registers`),
     ctx.json(`${API}/registers/checks`),
+    ctx.json(`${API}/register-templates`),
     ctx.json(`${API}/values`).catch((error) => {
       if (error.signin) throw error;
       return { values: null };
@@ -262,13 +263,38 @@ async function showRegisters(ctx) {
     ${values.length ? `<div class="ds-table-wrap"><table class="ds-table"><thead><tr>
       <th scope="col">${esc(t("docs.values.key"))}</th><th scope="col">${esc(t("docs.values.value"))}</th><th scope="col">${esc(t("docs.values.updated"))}</th>
       </tr></thead><tbody>${values.map(value).join("")}</tbody></table></div>` : `<p class="ds-muted">${esc(t("docs.values.none"))}</p>`}</section>`;
+  // Ready-made registers this person may still create, in the language of the page.
+  const offered = templates.filter((x) => !x.exists && x.may_define);
+  const words = (text) => text[ctx.i18n.locale] || text.en;
+  const offer = (x) => `<li class="ds-card mvd-route"><span class="mvd-route__body"><strong>${esc(words(x.title))}</strong> <code>${esc(x.name)}</code>
+    <span>${esc(words(x.about))}</span><span><button class="ds-btn" type="button" data-template="${esc(x.name)}">${esc(t("docs.templates.make"))}</button></span></span></li>`;
+  const templatesHtml = offered.length ? `<section aria-labelledby="wiki-templates"><h2 id="wiki-templates">${esc(t("docs.templates"))}</h2>
+    <ul class="mvd-routes">${offered.map(offer).join("")}</ul><p role="status"></p></section>` : "";
   ctx.main.innerHTML = `<h1>${esc(t("domain.docs"))}</h1>${tabs(ctx, "registers")}
     <p>${esc(t("docs.registers.intro"))}</p>
     <section aria-labelledby="wiki-checks"><h2 id="wiki-checks">${esc(t("docs.checks"))}</h2>
     ${checks.length ? `<div class="ds-callout ds-callout--warning"><ul>${checks.map(check).join("")}</ul></div>` : `<p class="ds-muted">${esc(t("docs.checks.none"))}</p>`}</section>
     <section aria-labelledby="wiki-registers"><h2 id="wiki-registers">${esc(t("docs.registers"))}</h2>
     ${registers.length ? `<ul class="mvd-routes">${registers.map(row).join("")}</ul>` : `<p class="ds-muted">${esc(t("docs.registers.none"))}</p>`}</section>
+    ${templatesHtml}
     ${valuesHtml}`;
+  for (const button of ctx.main.querySelectorAll("button[data-template]")) {
+    button.addEventListener("click", async () => {
+      const x = offered.find((o) => o.name === button.dataset.template);
+      button.disabled = true;
+      try {
+        await ctx.json(`${API}/registers/${encodeURIComponent(x.name)}`, {
+          method: "PUT",
+          body: JSON.stringify({ title: words(x.title), about: words(x.about), fields: x.fields }),
+        });
+        location.hash = `#/docs?view=register&name=${encodeURIComponent(x.name)}`;
+      } catch (error) {
+        button.disabled = false;
+        if (error.signin) return ctx.signin?.();
+        say(ctx, ctx.main.querySelector("#wiki-templates").parentElement.querySelector("[role=status]"), error);
+      }
+    });
+  }
 }
 
 async function showRegister(ctx, name, retired) {

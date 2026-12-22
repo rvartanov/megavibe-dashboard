@@ -33,8 +33,8 @@ lower-case words with `-` (at most 40 characters); an entry's key likewise (at m
 - **Fields.** 1 to 40, each with a `name`, a `type` and `required`. Types: `text` (one line),
   `longtext`, `participant` (a principal, given by id or name, kept as its id), `component`
   (the key of an entry in the `components` register), `page` (a wiki path), `url`
-  (`https://` only), `date` (`2026-12-31`; `due` flags it once passed, `max_age_days` once
-  too old), `enum` (with `options`) and `list` (`of` text, participant, component or page).
+  (`https://` only), `date` (`2026-12-31`; `due` warns ahead and flags it once passed,
+  `max_age_days` flags it once too old), `enum` (with `options`) and `list` (`of` text, participant, component or page).
 - **Entries.** Every change is a new version kept forever, with author, time and `reason`. A
   change names the version it builds on (`base_version`, 0 for a new entry); when the entry
   moved on, the change is refused (409). `retired` takes an entry out of use; it stays in
@@ -47,6 +47,17 @@ lower-case words with `-` (at most 40 characters); an entry's key likewise (at m
   its `max_age_days`. In `components` also a status `missing` or `broken`, no owner and no
   manual path (the estate must work without AI). **Order** gives the components in the order
   to build them, each after what it `depends_on`; a circle is refused.
+
+- **Dates that come up.** A `date` field with `due` opens a Concierge case (`docs.date`) 30
+  days ahead and tells again at 7 days, at 1 day and once the date has passed. `warn_days`
+  on the field sets other days for that register (at most 5 numbers from 1 to 365), and `[]`
+  turns the warning off. Moving the date out of reach, retiring the entry or emptying the
+  field closes the case. A date that had already passed when MVD first saw it opens no case:
+  the checks above list it. At most the 50 soonest dates are told. It runs in
+  `mvd system watch` and right after a change, without AI, and carries names and dates only.
+- **Ready-made registers.** `expiry` (what, where it is used, the date, who renews it, and
+  the name of a vault item) can be created from the Registers tab, or with the fields that
+  `reg_list` gives with `templates` true. Name the vault item only, never the secret.
 
 The hub's register `class` (shared or rules) is gone: who may change a register comes from
 grants on `register:<name>`. `reg_define` still accepts `class` so agents keep their calls.
@@ -107,6 +118,7 @@ A grant in mode `approve` makes a save wait for a person's approval, like every 
 | `GET /search?q=&limit=` | hits with a short snippet |
 | `GET /registers` | registers with the number of entries in use |
 | `GET /registers/checks` | what needs attention |
+| `GET /register-templates` | ready-made registers, whether each exists and may be made |
 | `GET /registers/components/order` | components in build order |
 | `GET /registers/{name}?retired=` | fields, entries and whether the caller may change them |
 | `PUT /registers/{name}` | `{"title", "fields", "about"?}` |

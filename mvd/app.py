@@ -67,6 +67,7 @@ from mvd.core.roles import Roles
 from mvd.core.sessions import Sessions
 from mvd.core.standing import StandingOrders
 from mvd.core.storage import Store
+from mvd.docs import dates as docs_dates
 from mvd.docs import export as docs_export_module
 from mvd.docs import hub_import as docs_hub
 from mvd.docs.pages import PageError
@@ -286,8 +287,10 @@ def docs_export(core: Core, out: Path, *, with_values: bool, lang: str) -> dict[
 
 
 def system_watch(core: Core) -> dict[str, int]:
-    """Publish machine and certificate events for the Concierge (``mvd system watch``)."""
+    """Publish machine and certificate events, and register dates that come up, for the
+    Concierge (``mvd system watch``)."""
     done = system_watch_module.watch(core)
+    done["dates"] = docs_dates.tell(core, system_watch_module.ACTOR)
     heartbeat.beat(core.store, system.JOB_WATCH)
     return done
 

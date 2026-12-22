@@ -456,7 +456,7 @@ async function route() {
     else if (page === "roles") await showRoles({ main, t, i18n, json, icons, loadIcon });
     else if (page === "oauth") await showOAuth({ main, t, i18n, json, icons, loadIcon });
     else if (page === "oidc") await showOidc({ main, t, json, passkey: passkeysSupported() ? signInWithPasskey : null });
-    else if (page === "docs") await showWiki({ main, t, json, signin: () => showSignin() });
+    else if (page === "docs") await showWiki({ main, t, i18n, json, signin: () => showSignin() });
     else if (page === "conversations") await showConversations({ main, t, json, icons, loadIcon, signin: () => showSignin() });
     else if (page === "concierge") await showConcierge({ main, t, i18n, json, icons, loadIcon, signin: () => showSignin() });
     else if (page === "settings") await showSettings({ main, t, json, signin: () => showSignin() });
