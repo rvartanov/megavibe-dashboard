@@ -1,6 +1,6 @@
 # MVD as an app, and push messages
 
-ADR: [0014](adr/0014-app-and-push.md). Nederlands: [push.nl.md](push.nl.md).
+ADR: [0014](adr/0014-app-and-push.md). Mail to a person: [mail.md](mail.md). Nederlands: [push.nl.md](push.nl.md).
 
 ## For a person
 

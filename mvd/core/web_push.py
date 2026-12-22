@@ -79,18 +79,21 @@ def _refused(exc: PushError) -> HTTPException:
     return HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc))
 
 
-def _plan(core: Core, who: Principal, scope: str, urgent: bool) -> tuple[str, Mode]:
-    """The one action a send is recorded under, and the mode it runs in.
+def plan(
+    core: Core, who: Principal, scope: str, urgent: bool, send: str = SEND
+) -> tuple[str, Mode]:
+    """The one action a send is recorded under, and the mode it runs in (``send`` is the
+    right to send at all: a push message, or a mail in :mod:`mvd.core.web_mail`).
 
     An urgent message needs both rights; it is one operation, recorded under
     ``core.push.urgent`` with the stricter mode of the two, so one approval covers it.
     """
     if not urgent:
-        return SEND, Mode.FREE
-    base = core.permissions.mode(who, SEND, scope)
+        return send, Mode.FREE
+    base = core.permissions.mode(who, send, scope)
     if base is None:
-        core.audit.append(who.actor, SEND, f"{scope} urgent=1", "denied")
-        raise Forbidden(SEND, scope)
+        core.audit.append(who.actor, send, f"{scope} urgent=1", "denied")
+        raise Forbidden(send, scope)
     return URGENT, base
 
 
@@ -101,7 +104,7 @@ def send_message(
     message and :class:`~mvd.core.context.Forbidden` when refused."""
     person = core.push.recipient(to)
     scope = f"principal:{person.id}"
-    action, floor = _plan(core, who, scope, urgent)
+    action, floor = plan(core, who, scope, urgent)
     return core.perform(
         who,
         action,
@@ -175,7 +178,7 @@ def routes(api: APIRouter, core: Core) -> None:
             raise _refused(exc) from None
         scope = f"principal:{person.id}"
         try:
-            action, floor = _plan(core, who, scope, body.urgent)
+            action, floor = plan(core, who, scope, body.urgent)
         except Forbidden:
             raise HTTPException(status.HTTP_403_FORBIDDEN, f"not allowed: {SEND}") from None
         try:

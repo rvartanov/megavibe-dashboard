@@ -30,6 +30,7 @@ from mvd.core.events import EventBus
 from mvd.core.identity import Identities, Kind, Principal, Restriction
 from mvd.core.oauth import OAuth
 from mvd.core.oidc import OIDC
+from mvd.core.outbox import Outbox
 from mvd.core.passkeys import Origins, Passkeys
 from mvd.core.permissions import Mode, Permissions, strictest
 from mvd.core.proposals import CONCIERGE, ProposalFiled, Proposals
@@ -72,6 +73,7 @@ class Core:
     wakes: Wakes
     standing: StandingOrders
     push: Push
+    outbox: Outbox
     settings: Settings
     domains: Sequence[Domain] = field(default_factory=tuple)
     origins: Origins = field(default_factory=Origins)

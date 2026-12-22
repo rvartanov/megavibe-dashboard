@@ -203,7 +203,7 @@ def quiet_end(
     return datetime.combine(day, end, tzinfo=local.tzinfo).astimezone(UTC)
 
 
-def _quiet_until(conn: sqlite3.Connection, principal: str, moment: datetime) -> datetime | None:
+def quiet_until(conn: sqlite3.Connection, principal: str, moment: datetime) -> datetime | None:
     """When the person's quiet hours around ``moment`` end, or None outside them."""
     quiet = conn.execute(
         "SELECT quiet_from, quiet_to, time_zone FROM push_quiet WHERE principal = ?",
@@ -455,7 +455,7 @@ class Push:
                 clean_title = sender.name[:MAX_TITLE]
                 clean_text = both("push.message.more")
                 clean_link = "#/"
-            due = moment if urgent else (_quiet_until(conn, to.id, moment) or moment)
+            due = moment if urgent else (quiet_until(conn, to.id, moment) or moment)
             message_id = "pm_" + secrets.token_hex(10)
             conn.execute(
                 "INSERT INTO push_message (id, principal, sender, kind, title, body, link,"
@@ -577,7 +577,7 @@ class Push:
                 # Quiet hours may have started since the message was queued (a retry, or a
                 # server that was down): wait for them to end.
                 with self._store.transaction() as conn:
-                    later = _quiet_until(conn, principal, moment)
+                    later = quiet_until(conn, principal, moment)
                     if later is not None:
                         conn.execute(
                             "UPDATE push_message SET due_at = ?, claimed_until = NULL WHERE id = ?",

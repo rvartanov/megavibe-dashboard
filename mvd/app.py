@@ -36,6 +36,7 @@ from mvd.core import (
     mail,
     oauth,
     oidc,
+    outbox,
     passkeys,
     permissions,
     public,
@@ -156,6 +157,7 @@ def build_core(
         oidc.SCHEMA,
         wake.SCHEMA,
         push.SCHEMA,
+        outbox.SCHEMA,
         core_settings.SCHEMA,
         heartbeat.SCHEMA,
     ]
@@ -181,6 +183,15 @@ def build_core(
     provider = OIDC(store, identities, web_sessions, perms)
     roles = Roles(store, identities, perms)
     working = WorkingMethods(allowed.rp_ids(), mail_sender is not None)
+    sign_in = credentials.Credentials(
+        store,
+        identities,
+        web_sessions,
+        provider.keys.derived,
+        working,
+        sender=mail_sender,
+        mail_source=mail_source,
+    )
     core = Core(
         store=store,
         actions=actions,
@@ -190,15 +201,7 @@ def build_core(
         events=EventBus(),
         sessions=web_sessions,
         passkeys=Passkeys(store, identities, web_sessions, working),
-        credentials=credentials.Credentials(
-            store,
-            identities,
-            web_sessions,
-            provider.keys.derived,
-            working,
-            sender=mail_sender,
-            mail_source=mail_source,
-        ),
+        credentials=sign_in,
         roles=roles,
         approvals=Approvals(store, perms),
         proposals=Proposals(store, perms),
@@ -212,6 +215,7 @@ def build_core(
             provider.keys.derived(b"web push server key"),
             allowed.consent or next(iter(allowed.all()), None),
         ),
+        outbox=outbox.Outbox(store, identities, sign_in),
         settings=server_settings,
         domains=tuple(domains),
         origins=allowed,
@@ -493,6 +497,11 @@ async def _send_wakes(core: Core) -> None:
             await anyio.to_thread.run_sync(core_web.deliver_push, core)
         except Exception:  # a push service hiccup must not stop the loop
             log.exception("sending push messages failed")
+        try:
+            # Mail to people that is due (core.mail.send).
+            await anyio.to_thread.run_sync(core.outbox.deliver_due)
+        except Exception:  # a store hiccup must not stop the loop
+            log.exception("sending mail to people failed")
         await anyio.sleep(WAKE_INTERVAL)
 
 
