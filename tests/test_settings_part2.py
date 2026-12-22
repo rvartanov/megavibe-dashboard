@@ -336,7 +336,8 @@ def test_background_work_lists_each_job(core: Core) -> None:
 
     def background() -> dict[str, Any]:
         topics = client.get("/api/core/settings/status", headers=bearer(core, reader)).json()
-        return next(t for t in topics["topics"] if t["topic"] == "background")
+        found: dict[str, Any] = next(t for t in topics["topics"] if t["topic"] == "background")
+        return found
 
     first = background()
     jobs = {i["job"]: i for i in first["items"]}
