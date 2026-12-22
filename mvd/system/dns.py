@@ -14,14 +14,15 @@ vault (``mvd/dns-transip-key``), or set on the server, which wins and locks them
 credential ``dns-transip-key``; a key file must be private (:mod:`mvd.core.secret_file`).
 Read tokens are asked read only and kept until shortly before they expire; a change asks a
 short write token of its own (:mod:`mvd.system.dns_changes` decides what may change).
-``MVD_DNS_ZONES`` (comma separated) limits the zones; without it every domain on the account is read. MVD never
-changes a record from a page: these settings only feed the read-only overview and the
-Concierge's change tools.
+``MVD_DNS_ZONES`` (comma separated) limits the zones; without it every domain on the account
+is read. MVD never changes a record from a page: these settings only feed the read-only
+overview and the Concierge's change tools.
 """
 
 from __future__ import annotations
 
 import base64
+import errno
 import ipaddress
 import json
 import os
@@ -203,8 +204,9 @@ def _private_key(path: Path, credentials_directory: str | None) -> rsa.RSAPrivat
         key = serialization.load_pem_private_key(data, password=None)
     except InsecurePathError:
         raise StateError("dns_settings_invalid", "the key file must be private") from None
-    except OSError:
-        raise StateError("dns_settings_invalid", "the key file cannot be read") from None
+    except OSError as exc:
+        why = "must not be a symlink" if exc.errno == errno.ELOOP else "cannot be read"
+        raise StateError("dns_settings_invalid", f"the key file {why}") from None
     except TypeError:
         raise StateError("dns_settings_invalid", "the key file needs a password") from None
     except ValueError:
