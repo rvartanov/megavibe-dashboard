@@ -284,9 +284,9 @@ class Credentials:
         )
 
     def has_method(self, who: Principal) -> bool:
-        """Whether the person has a passkey or password that works now."""
+        """Whether the person has a passkey or password, working or not."""
         with self._store.reading() as conn:
-            return self._working.any(conn, who.id)
+            return self._working.has_any(conn, who.id)
 
     # -- the authenticator ------------------------------------------------
 
@@ -384,6 +384,8 @@ class Credentials:
                 raise CredentialError(
                     "set up an authenticator or a mail address first: a password needs one"
                 )
+            if not self._working.has_any(conn, who.id):
+                self._working.drop_pending(conn, who.id)
             conn.execute(
                 "INSERT INTO person_password (principal, hash, set_at) VALUES (?, ?, ?)"
                 " ON CONFLICT (principal) DO UPDATE SET hash = excluded.hash,"

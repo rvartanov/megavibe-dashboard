@@ -351,7 +351,7 @@ def browser_session(request: Request) -> Principal:
 def method_session(request: Request) -> Principal:
     """The person of a browser session that may manage their sign-in methods.
 
-    On top of :func:`browser_session`: once the person has a passkey or password that works,
+    On top of :func:`browser_session`: once the person has a passkey or password,
     the session was started with one of those or with a one-time link (recovery), not with a
     token. Without any method a token session may set up the first one.
     """

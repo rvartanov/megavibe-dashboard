@@ -90,12 +90,59 @@ def test_a_one_time_link_still_gets_a_person_back_in(core: Core) -> None:
     assert client.delete("/api/core/passkeys/pk_a", headers=ORIGIN).status_code == 200
 
 
-def test_a_dead_passkey_does_not_block_a_token_session(core: Core) -> None:
+def test_a_dead_passkey_does_not_loosen_the_rule(core: Core) -> None:
     who = core.identities.add("person-a", Kind.PERSON)
     give_passkey(core, who)
     with core.store.transaction() as conn:
         conn.execute("UPDATE passkey SET rp_id = 'old.example.test'")
-    add_passkey(by_token(core, who), Device())
+    refused = by_token(core, who).post("/api/core/passkeys/options", headers=ORIGIN)
+    assert refused.status_code == 403
+    add_passkey(by_link(core, who), Device())
+
+
+@pytest.mark.parametrize("mail_on", [True, False])
+def test_a_password_with_a_mail_code_counts_as_the_server_really_runs(
+    tmp_path: Path, mail_on: bool
+) -> None:
+    """The mail settings come from the environment, as with ``mvd serve``."""
+    secret = tmp_path / "smtp"
+    secret.write_text("x")
+    secret.chmod(0o600)
+    environ = {
+        "MVD_MAIL_SMTP_HOST": "smtp.example.test",
+        "MVD_MAIL_SMTP_USER": "u",
+        "MVD_MAIL_SENDER": "mvd@example.test",
+        "MVD_MAIL_SMTP_PASSWORD_FILE": str(secret),
+    }
+    core = build_core(tmp_path / "data", origins=[MVD], environ=environ)
+    who = core.identities.add("person-a", Kind.PERSON)
+    with core.store.transaction() as conn:
+        conn.execute(
+            "INSERT INTO person_email (principal, address, confirmed_at) VALUES (?, ?, ?)",
+            (who.id, "a@example.test", "2026-01-01T00:00:00+00:00"),
+        )
+    core.credentials.set_password(who, PASSWORD)
+    give_passkey(core, who)
+    # A password with a mail code is a second way in, so the only passkey may go.
+    assert [p["last_method"] for p in core.passkeys.list_own(who)] == [False]
+    core.passkeys.remove(who, "pk_a")
+    if not mail_on:
+        core.store.close()
+        core = build_core(tmp_path / "data", origins=[MVD], environ={})
+    try:
+        client = by_token(core, who)
+        for path in ("/passkeys/options", "/account/totp"):
+            assert client.post(f"/api/core{path}", headers=ORIGIN).status_code == 403
+    finally:
+        core.store.close()
+
+
+def test_the_first_passkey_drops_what_a_token_session_had_started(core: Core) -> None:
+    who = core.identities.add("person-a", Kind.PERSON)
+    seen = by_token(core, who).post("/api/core/account/totp", headers=ORIGIN).json()["secret"]
+    add_passkey(by_link(core, who), Device())
+    assert not core.credentials.status(who).totp_setup
+    assert core.credentials.totp_begin(who)[0] != seen
 
 
 def test_a_password_sign_in_manages_methods(core: Core) -> None:

@@ -62,7 +62,7 @@ quiet hours apply, the mail goes at once). A refused change sends nothing.
 - An authenticator code works once. A mail code works once, for 10 minutes and 5 tries.
 - At most 3 mails an hour per person (codes and links together).
 - Adding or removing a passkey needs a full browser sign-in from the last 15 minutes.
-- Once a person has a working passkey or password, managing any sign-in method (also the mail
+- Once a person has a passkey or password, managing any sign-in method (also the mail
   address) needs a sign-in with one of those or with a one-time link. Without them, use the
   link by mail or `mvd link`.
 - Changing or removing the password, the authenticator or the mail address needs a sign-in
