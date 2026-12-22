@@ -2145,7 +2145,7 @@
   "settings.topic.vault": "Vault",
   "settings.topic.vault.about": "Where secrets are kept, also the ones set on this page.",
   "settings.topic.voice": "Voice",
-  "settings.topic.voice.about": "Speak to the Concierge: your words become text that you read before you send it.",
+  "settings.topic.voice.about": "Speak to the Concierge and in Conversations: your words become text that you read before you send it.",
   "settings.unfold": "Show and change",
   "settings.unfold_view": "Show",
   "settings.value.invalid": "The value on the server is not valid",

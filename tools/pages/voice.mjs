@@ -1,4 +1,4 @@
-// Speaks one turn to the Concierge in a real browser, with a made-up microphone, on the MVD of
+// Speaks to the Concierge and in a conversation in a real browser, with a made-up microphone, on the MVD of
 // tools/pages/serve.py. The provider is answered here, so nothing leaves this machine.
 //
 //   node tools/pages/voice.mjs http://localhost:PORT STATE.json
@@ -19,7 +19,7 @@ try {
   const heard = [];
   const sent = [];
   page.on("request", (request) => {
-    if (request.method() === "POST" && request.url().includes("/api/concierge/")) sent.push(request.url());
+    if (request.method() === "POST" && /\/api\/(concierge\/|communication\/.*messages)/.test(request.url())) sent.push(request.url());
   });
   await page.route("**/api/ai/voice/listen?*", async (route) => {
     const request = route.request();
@@ -71,6 +71,21 @@ try {
   await page.waitForTimeout(1000);
   assert.equal(heard.length, 1);
 
+  // In a conversation the words land in the answer field; the yes given above holds here too.
+  await page.goto(`${base}/#/conversations`);
+  await page.locator('main a[href*="conversations?c="]').first().click();
+  const reply = page.locator(".mvd-conv-reply");
+  await reply.locator(".mvd-voice__speak").click();
+  await reply.locator(".mvd-voice__said").filter({ hasText: "I am listening" }).waitFor();
+  await page.waitForTimeout(1500);
+  await reply.locator(".mvd-voice__speak").click();
+  await reply.locator(".mvd-voice__said").filter({ hasText: "press Send" }).waitFor();
+  assert.equal(await reply.locator("textarea").inputValue(), "is the backup done");
+  assert.equal(heard.length, 2);
+  assert.deepEqual(sent, [], "a spoken turn went out as a message by itself");
+  assert.equal(await page.locator("main [data-aloud]").count(), 0);
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
+
   // Panel and page together: one microphone, and Stop in a form stops that form's turn.
   const live = () => page.evaluate(() => window.tracks.filter((track) => track.readyState === "live").length);
   await page.setViewportSize({ width: 1400, height: 900 });
@@ -101,7 +116,7 @@ try {
   await page.locator(".mvd-concierge-close").click();
   await page.waitForTimeout(500);
   assert.equal(await live(), 0);
-  assert.equal(heard.length, 1);
+  assert.equal(heard.length, 2);
 
   // Another person in this tab gives their own yes.
   await page.route("**/api/ai/voice", async (route) => {
