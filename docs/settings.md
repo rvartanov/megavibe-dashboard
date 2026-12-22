@@ -14,6 +14,8 @@ notifications are on their own pages (Passkeys, Notifications), never here.
 - Every typed field has its own **Save**; **Back to the default** removes a saved value.
 - A value set on the server shows as read only, "Set on the server" ("older setting" for a
   variable that is still honoured from before). Clear it on the server to change it here.
+  A value on the server that does not fit shows "The value on the server is not valid" next
+  to the field (never the value itself), and its card names it under "Not valid".
 - A secret (the SMTP password, the DNS key) is write only: **Set**, **Replace**, **Remove**. It is never
   shown back. Without a vault the field is greyed: "Needs the vault, or a credential on the
   server".
@@ -68,6 +70,11 @@ the mail test:
 - While the password is saved on the page, changing (or clearing) one of them removes the
   saved password from the vault: enter it again for the new server. The answer lists it
   under `cleared`. Saving the same value again changes nothing.
+- On the page, while a password is saved, these fields show beforehand "Changing this removes
+  the saved password"; after such a change the page says the password must be entered again.
+  A field locked because the password is on the server reads "Set on the server, because the
+  password for it is set there"; the answer gives the reason in `locked` (`environment` or
+  `deploy-time`) and each secret lists its settings under `tied`.
 
 ## The settings
 

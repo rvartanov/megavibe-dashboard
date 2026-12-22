@@ -25,13 +25,17 @@ const STATE = {
 
 const INPUT_TYPE = { number: "number", time: "time", url: "url", email: "email" };
 
-function statusLine(ctx, line, labels) {
+// Any domain's reason key renders as it is; the keys it lists are named "missing", or
+// "not valid" when every one of them is a value on the server that does not fit.
+function statusLine(ctx, line, byKey) {
   const { t } = ctx;
   const def = STATE[line.state] || STATE.not_used;
   const parts = [];
   if (line.reason) parts.push(t(line.reason, line.values || {}));
   if (line.missing && line.missing.length) {
-    parts.push(t("settings.status.missing", { names: line.missing.map((k) => (labels[k] ? t(labels[k]) : k)).join(", ") }));
+    const names = line.missing.map((k) => (byKey[k] ? t(byKey[k].label) : k)).join(", ");
+    const invalid = line.missing.every((k) => byKey[k] && byKey[k].invalid);
+    parts.push(t(invalid ? "settings.status.not_valid" : "settings.status.missing", { names }));
   }
   const values = line.values || {};
   if (values.last_run_at) parts.push(t("settings.status.last_run", { when: formatDateTime(values.last_run_at) }));
@@ -39,9 +43,13 @@ function statusLine(ctx, line, labels) {
     ${parts.length ? `<span>${esc(parts.join(" "))}</span>` : ""}</p>`;
 }
 
+// Where a value comes from, and why it cannot be changed here (``locked``).
 function sourceText(ctx, s) {
   const { t } = ctx;
+  if (s.locked === "deploy-time") return t("settings.source.deploy");
   if (s.source === "environment") return t(s.legacy ? "settings.source.environment_legacy" : "settings.source.environment");
+  // Not set on the server itself, but the password that goes with it is.
+  if (s.locked === "environment") return t("settings.source.environment_tied");
   if (s.source === "saved") {
     const when = s.set_at ? formatDateTime(s.set_at) : "";
     return s.set_by ? t("settings.source.saved_by", { when, name: s.set_by }) : t("settings.source.saved", { when });
@@ -64,25 +72,27 @@ function shownValue(ctx, s) {
     if (!names) return t("settings.people.nobody");
     return s.source === "saved" ? names : t("settings.people.default", { names });
   }
+  if (s.invalid) return t("settings.value.invalid");
   if (s.kind === "secret" || s.kind === "path") return t(s.present ? "settings.value.set" : "settings.value.not_set");
   if (s.value === null || s.value === undefined || s.value === "") return t("settings.value.not_set");
   if (s.kind === "choice") return t(`settings.choice.${s.value}`);
   return String(s.value);
 }
 
-function inputHtml(ctx, s, id) {
+function inputHtml(ctx, s, id, describedBy = "") {
   const { t } = ctx;
   const value = s.source === "saved" ? s.value : "";
   const placeholder = s.default !== null && s.default !== undefined ? String(s.default) : "";
+  const described = describedBy ? ` aria-describedby="${describedBy}"` : "";
   if (s.kind === "choice") {
     const current = s.value ?? s.default ?? "";
-    return `<select class="ds-select" id="${id}" name="value">${s.choices
+    return `<select class="ds-select" id="${id}" name="value"${described}>${s.choices
       .map((c) => `<option value="${esc(c)}"${c === current ? " selected" : ""}>${esc(t(`settings.choice.${c}`))}</option>`)
       .join("")}</select>`;
   }
   const type = INPUT_TYPE[s.kind] || "text";
   const limits = s.kind === "number" ? `${s.minimum !== null ? ` min="${esc(s.minimum)}"` : ""}${s.maximum !== null ? ` max="${esc(s.maximum)}"` : ""} inputmode="numeric"` : ' maxlength="500"';
-  return `<input class="ds-input" id="${id}" name="value" type="${type}"${limits} autocomplete="off" spellcheck="false" value="${esc(value ?? "")}" placeholder="${esc(placeholder)}">`;
+  return `<input class="ds-input" id="${id}" name="value" type="${type}"${limits} autocomplete="off" spellcheck="false"${described} value="${esc(value ?? "")}" placeholder="${esc(placeholder)}">`;
 }
 
 // A list of people: a checkbox per active person; one without a confirmed mail address is
@@ -101,15 +111,23 @@ function peopleHtml(ctx, s, id) {
     ${rows ? `<ul>${rows}</ul>` : `<p class="ds-muted">${esc(t("settings.people.none"))}</p>`}</fieldset>`;
 }
 
-function fieldHtml(ctx, s, may, secrets) {
+// A value on the server that does not fit: an icon and words next to the field, never the
+// value itself and never colour alone.
+function invalidHtml(ctx, s) {
+  if (!s.invalid) return "";
+  return `<span class="ds-status ds-status--danger">${iconSvg("octagon-alert", { size: 16 })}${esc(ctx.t("settings.value.invalid"))}</span>`;
+}
+
+function fieldHtml(ctx, s, may, secrets, clears) {
   const { t } = ctx;
   const id = `setting-${s.key.replace(/[^a-z0-9]/g, "-")}`;
   const hint = s.hint ? `<span class="ds-hint">${esc(t(s.hint))}</span>` : "";
   const source = `<span class="ds-muted">${esc(sourceText(ctx, s))}</span>`;
   // Read only: set on the server, set when installing, or no right to change it.
   if (!s.editable || !may) {
+    const value = s.invalid ? invalidHtml(ctx, s) : `<strong>${esc(shownValue(ctx, s))}</strong>`;
     return `<div class="mvd-settings__field" data-key="${esc(s.key)}"><p><span class="ds-label">${esc(t(s.label))}</span><br>
-      <strong>${esc(shownValue(ctx, s))}</strong> ${source}</p>${hint}</div>`;
+      ${value} ${source}</p>${hint}</div>`;
   }
   if (s.kind === "secret") {
     if (!secrets) {
@@ -130,9 +148,14 @@ function fieldHtml(ctx, s, may, secrets) {
       <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("settings.save"))}</button>
       ${s.source === "saved" ? `<button class="ds-btn" type="button" data-clear>${esc(t("settings.reset"))}</button>` : ""}</div></form>`;
   }
+  // Preview of the consequence before the change: a saved password goes with this value.
+  const preview = clears
+    ? `<p class="ds-hint mvd-settings__clears" id="${id}-clears">${iconSvg("triangle-alert", { size: 16 })}<span>${esc(t("settings.secret.clears"))}</span></p>`
+    : "";
+  const described = clears ? ` aria-describedby="${id}-clears"` : "";
   return `<form class="mvd-settings__field" data-key="${esc(s.key)}" data-kind="${esc(s.kind)}">
-    <label class="ds-field" for="${id}"><span class="ds-label">${esc(t(s.label))}</span>${inputHtml(ctx, s, id)}${hint}</label>
-    <p>${source}</p>
+    <label class="ds-field" for="${id}"><span class="ds-label">${esc(t(s.label))}</span>${inputHtml(ctx, s, id, clears ? `${id}-clears` : "")}${hint}</label>
+    ${preview}<p>${source}</p>
     <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("settings.save"))}</button>
     ${s.source === "saved" ? `<button class="ds-btn" type="button" data-clear>${esc(t("settings.reset"))}</button>` : ""}</div></form>`;
 }
@@ -164,12 +187,12 @@ function jobsHtml(ctx, line) {
   }).join("")}</ul>`;
 }
 
-function cardHtml(ctx, topic, rows, line, labels, may, secrets, mayDns) {
+function cardHtml(ctx, topic, rows, line, byKey, may, secrets, mayDns, clearing) {
   const { t } = ctx;
   const head = `<h2 id="settings-${topic}">${esc(t(`settings.topic.${topic}`))}</h2>`;
-  const status = line ? statusLine(ctx, line, labels) : "";
+  const status = line ? statusLine(ctx, line, byKey) : "";
   const intro = `<p class="ds-muted">${esc(t(`settings.topic.${topic}.about`))}</p>`;
-  const fields = rows.map((s) => fieldHtml(ctx, s, may, secrets)).join("");
+  const fields = rows.map((s) => fieldHtml(ctx, s, may, secrets, clearing.has(s.key))).join("");
   let extra = "";
   if (topic === "mail" && may) {
     extra = `<div class="mvd-form-actions"><button class="ds-btn" type="button" data-mail-test>${esc(t("settings.mail.test"))}</button></div>`;
@@ -207,6 +230,11 @@ export async function showSettings(ctx) {
   const may = (me.actions || []).includes(MANAGE);
   const mayDns = (me.actions || []).includes(DNS_READ);
   const labels = Object.fromEntries(answer.settings.map((s) => [s.key, s.label]));
+  const byKey = Object.fromEntries(answer.settings.map((s) => [s.key, s]));
+  // The settings whose change would remove a password saved on this page.
+  const clearing = new Set(
+    answer.settings.filter((s) => s.kind === "secret" && s.source === "saved").flatMap((s) => s.tied || []),
+  );
   const lines = Object.fromEntries(status.topics.map((l) => [l.topic, l]));
   const topics = [...answer.topics];
   for (const l of status.topics) if (!topics.includes(l.topic)) topics.push(l.topic);
@@ -214,7 +242,7 @@ export async function showSettings(ctx) {
   const rank = (topic) => (order.includes(topic) ? order.indexOf(topic) : order.length);
   topics.sort((a, b) => rank(a) - rank(b));
   const cards = topics
-    .map((topic) => cardHtml(ctx, topic, answer.settings.filter((s) => s.topic === topic), lines[topic], labels, may, answer.secrets, mayDns))
+    .map((topic) => cardHtml(ctx, topic, answer.settings.filter((s) => s.topic === topic), lines[topic], byKey, may, answer.secrets, mayDns, clearing))
     .join("");
   main.innerHTML = `<div class="mvd-settings"><h1>${esc(t("settings.title"))}</h1>
     <p>${esc(t("settings.intro"))} <a href="#/passkeys">${esc(t("passkeys.title"))}</a> · <a href="#/push">${esc(t("push.title"))}</a></p>
@@ -223,10 +251,13 @@ export async function showSettings(ctx) {
   const root = main.querySelector(".mvd-settings");
   const say = (key, vars) => { root.querySelector("#settings-status").textContent = t(key, vars); };
 
-  // Redraw after a change, keeping the message; the page reads everything afresh.
-  const after = async (key, label) => {
+  // Redraw after a change, keeping the message; the page reads everything afresh. When the
+  // change removed a saved password, say plainly that it must be entered again.
+  const after = async (key, label, changed) => {
     await showSettings(ctx);
-    main.querySelector("#settings-status").textContent = t(key, { name: label });
+    const cleared = changed && Array.isArray(changed.cleared) && changed.cleared.length;
+    const text = t(key, { name: label });
+    main.querySelector("#settings-status").textContent = cleared ? `${text} ${t("settings.secret.cleared_again")}` : text;
   };
   const fail = (error) => {
     if (error.signin) return ctx.signin();
@@ -255,9 +286,9 @@ export async function showSettings(ctx) {
       }
     }
     try {
-      await json(`${API}/${encodeURIComponent(key)}`, { method: "PUT", body: JSON.stringify({ value }) });
+      const changed = await json(`${API}/${encodeURIComponent(key)}`, { method: "PUT", body: JSON.stringify({ value }) });
       if (field) field.value = "";
-      await after(form.dataset.kind === "secret" ? "settings.secret.saved" : "settings.saved", t(labels[key]));
+      await after(form.dataset.kind === "secret" ? "settings.secret.saved" : "settings.saved", t(labels[key]), changed);
     } catch (error) {
       fail(error);
     }
@@ -268,8 +299,8 @@ export async function showSettings(ctx) {
     if (clear) {
       const key = clear.closest("[data-key]").dataset.key;
       try {
-        await json(`${API}/${encodeURIComponent(key)}`, { method: "DELETE" });
-        await after("settings.cleared", t(labels[key]));
+        const changed = await json(`${API}/${encodeURIComponent(key)}`, { method: "DELETE" });
+        await after("settings.cleared", t(labels[key]), changed);
       } catch (error) {
         fail(error);
       }

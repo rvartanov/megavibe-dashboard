@@ -15,7 +15,8 @@ mailadres en meldingen staan op je eigen pagina's (Passkeys, Meldingen), nooit h
   waarde weg.
 - Een waarde die op de server staat, is alleen te lezen: "Ingesteld op de server" ("oudere
   instelling" voor een variabele die van vroeger nog werkt). Haal hem op de server weg om hem
-  hier te wijzigen.
+  hier te wijzigen. Een waarde op de server die niet past, toont "De waarde op de server is
+  niet geldig" naast het veld (nooit de waarde zelf), en de kaart noemt hem onder "Niet geldig".
 - Een geheim (het SMTP-wachtwoord, de DNS-sleutel) is alleen te schrijven: **Instellen**, **Vervangen**,
   **Weghalen**. Het wordt nooit teruggetoond. Zonder kluis is het veld grijs: "Heeft de kluis
   nodig, of een credential op de server".
@@ -74,6 +75,12 @@ eigen server kan sturen en het met de testmail kan uitlezen:
   deze instellingen het opgeslagen wachtwoord uit de kluis: vul het opnieuw in voor de nieuwe
   server. Het antwoord noemt het onder `cleared`. Dezelfde waarde nog eens opslaan verandert
   niets.
+- Op de pagina tonen deze velden vooraf, zolang er een wachtwoord is opgeslagen: "Als je dit
+  wijzigt, wordt het opgeslagen wachtwoord verwijderd"; na zo'n wijziging zegt de pagina dat
+  het wachtwoord opnieuw moet worden ingevuld. Een veld dat vastzit omdat het wachtwoord op de
+  server staat, toont "Ingesteld op de server, omdat het wachtwoord ervoor daar staat"; het
+  antwoord geeft de reden in `locked` (`environment` of `deploy-time`) en elk geheim noemt zijn
+  instellingen onder `tied`.
 
 ## De instellingen
 
