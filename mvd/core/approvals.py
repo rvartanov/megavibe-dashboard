@@ -38,7 +38,7 @@ import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 
 from mvd.core.identity import Kind, Principal
@@ -274,6 +274,25 @@ class Approvals:
             ).fetchall()
         found = [_approval(r) for r in rows if _live(r[9])]
         return [a for a in found if self._may_decide(decider, a)]
+
+    def history(self, limit: int, before: str | None = None) -> list[Approval]:
+        """Decided, withdrawn and expired requests, newest first; ``before`` pages back by
+        ``created_at``. Open requests that have not expired yet are left out."""
+        now = datetime.now(UTC).isoformat(timespec="microseconds")
+        clause = "(status != 'pending' OR expires_at <= ?)"
+        params: list[object] = [now]
+        if before:
+            clause += " AND created_at < ?"
+            params.append(before)
+        params.append(limit)
+        with self._store.reading() as conn:
+            rows = conn.execute(
+                f"SELECT {_COLUMNS} FROM approval WHERE {clause}"  # noqa: S608 (constant)
+                " ORDER BY created_at DESC LIMIT ?",
+                params,
+            ).fetchall()
+        found = [_approval(r) for r in rows]
+        return [replace(a, status="expired") if a.status == "pending" else a for a in found]
 
     def requested_by(self, principal: Principal) -> list[Approval]:
         with self._store.reading() as conn:
