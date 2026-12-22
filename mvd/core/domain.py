@@ -110,9 +110,6 @@ class Domain:
     # The background work this domain runs from a timer (Settings > Background work shows
     # the last run of each and says when one is late).
     jobs: Sequence[Job] = ()
-    # The kinds of reference this domain owns (ADR 0015 decision 4), each with how to find
-    # its title and state for one viewer; other domains ask through ``core.links``.
-    links: Callable[[Core], Mapping[str, LinkResolver]] | None = None
     # For a scope type of this domain that has one spelling (``github``): whether a scope is
     # in that form. A grant or an exception in another form is refused.
     scope_checks: Mapping[str, Callable[[str], bool]] = field(default_factory=dict)
@@ -120,5 +117,8 @@ class Domain:
     # domain whose own things have a task there gives how to write that task's status back.
     task_port: Callable[[Core], TaskPort] | None = None
     task_mirrors: Callable[[Core], Mapping[str, TaskMirror]] | None = None
+    # The kinds of reference this domain owns (ADR 0015 decision 4), each with how to find
+    # its title and state for one viewer; other domains ask through ``core.links``.
+    links: Callable[[Core], Mapping[str, LinkResolver]] | None = None
     # Lower numbers come first in the menu.
     order: int = 100

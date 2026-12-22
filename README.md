@@ -31,6 +31,7 @@ through the migration gate in ADR 0001.
 - Working rules: [AGENTS.md](AGENTS.md)
 - Domains: [monitoring](docs/domains/monitoring.md), [system](docs/domains/system.md), [docs](docs/domains/docs.md)
 - Domains: [docs/domains](docs/domains/)
+- Backups: [docs/backup.md](docs/backup.md)
 - Earlier LED design (history): [docs/history/led](docs/history/led/README.md)
 
 ## Licence

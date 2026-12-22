@@ -190,7 +190,7 @@ def verify_entries(
     return VerifyResult(count, head, tuple(problems))
 
 
-def _read_entries(conn: sqlite3.Connection) -> Iterable[Entry]:
+def read_entries(conn: sqlite3.Connection) -> Iterable[Entry]:
     rows = conn.execute(f"SELECT {', '.join(_FIELDS)} FROM audit_log ORDER BY seq")  # noqa: S608
     for row in rows:
         yield Entry(int(row[0]), *(str(v) for v in row[1:]))
@@ -238,7 +238,7 @@ class AuditChain:
 
     def entries(self) -> list[Entry]:
         with self._store.reading() as conn:
-            return list(_read_entries(conn))
+            return list(read_entries(conn))
 
     def recent(self, limit: int) -> list[Entry]:
         """The newest ``limit`` entries, newest first."""
@@ -249,9 +249,52 @@ class AuditChain:
             ).fetchall()
         return [Entry(int(r[0]), *(str(v) for v in r[1:])) for r in rows]
 
+    def search(
+        self,
+        limit: int,
+        *,
+        before: int | None = None,
+        actor: str | None = None,
+        action: str | None = None,
+        since: str | None = None,
+        until: str | None = None,
+    ) -> list[Entry]:
+        """Up to ``limit`` entries, newest first, filtered.
+
+        ``before`` pages back (entries with a lower ``seq``), ``actor`` matches part of the
+        actor case-insensitively, ``action`` is a prefix, and ``since``/``until`` bound the
+        time (``since`` inclusive, ``until`` exclusive; UTC ISO 8601 as written here).
+        """
+        where: list[str] = []
+        params: list[Any] = []
+        if before is not None:
+            where.append("seq < ?")
+            params.append(before)
+        if actor:
+            where.append("instr(lower(actor), lower(?)) > 0")
+            params.append(actor)
+        if action:
+            where.append("substr(action, 1, ?) = ?")
+            params.extend((len(action), action))
+        if since:
+            where.append("time >= ?")
+            params.append(since)
+        if until:
+            where.append("time < ?")
+            params.append(until)
+        clause = f" WHERE {' AND '.join(where)}" if where else ""
+        params.append(limit)
+        with self._store.reading() as conn:
+            rows = conn.execute(
+                f"SELECT {', '.join(_FIELDS)} FROM audit_log{clause}"  # noqa: S608 (constant parts)
+                " ORDER BY seq DESC LIMIT ?",
+                params,
+            ).fetchall()
+        return [Entry(int(r[0]), *(str(v) for v in r[1:])) for r in rows]
+
     def verify(self, checkpoints: Sequence[Checkpoint] = ()) -> VerifyResult:
         with self._store.reading() as conn:
-            return verify_entries(_read_entries(conn), checkpoints)
+            return verify_entries(read_entries(conn), checkpoints)
 
 
 def verify_file(path: Path, checkpoints: Sequence[Checkpoint] = ()) -> VerifyResult:
@@ -260,6 +303,6 @@ def verify_file(path: Path, checkpoints: Sequence[Checkpoint] = ()) -> VerifyRes
     try:
         check_not_newer(conn, (SCHEMA,))
         conn.execute("BEGIN")
-        return verify_entries(_read_entries(conn), checkpoints)
+        return verify_entries(read_entries(conn), checkpoints)
     finally:
         conn.close()

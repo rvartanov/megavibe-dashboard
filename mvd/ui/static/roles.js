@@ -3,6 +3,7 @@
 // Plain ES module, no build step. Every text goes through ctx.t, every interpolation through esc().
 import { esc } from "/static/ds/js/nav.js";
 import { formatDay } from "/static/ds/js/i18n.js";
+import { needsSignIn } from "/static/oauth.js";
 
 const API = "/api/core/estate";
 // The same rule as mvd.core.identity.NAME, so the browser says it before the server refuses.
@@ -280,7 +281,7 @@ export async function showRoles(ctx) {
         await again("roles.connect.done");
         main.querySelector(`[data-copied="${CSS.escape(answer.assignment)}"]`)?.closest(".ds-callout")?.querySelector("input")?.focus();
       } catch (error) {
-        say(error?.status === 403 && !error.detail?.code ? t("roles.connect.sign_in_again") : errorText(ctx, error));
+        say(needsSignIn(error) ? t("roles.connect.sign_in_again") : errorText(ctx, error));
       }
     });
   }
