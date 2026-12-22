@@ -2,6 +2,8 @@
 
 ## Unreleased / Niet uitgebracht
 
+- CI scans the full history for secrets with gitleaks (pinned version, checked against its SHA-256) on every pull request and on main, and Dependabot proposes grouped weekly updates for the Python packages and the GitHub actions.
+- CI doorzoekt de hele geschiedenis op geheimen met gitleaks (vaste versie, gecontroleerd met de SHA-256) bij elke pull request en op main, en Dependabot stelt wekelijks gebundelde updates voor van de Python-pakketten en de GitHub-actions.
 - `mvd hub import` accepts handbook rows written with the hub's own command line (its `local-operator`, which is not in the hub's participant table): the first administrator stands in, and the import says how many.
 - `mvd hub import` accepteert handboekregels die met de opdrachtregel van de hub zelf zijn geschreven (zijn `local-operator`, die niet in de deelnemerstabel van de hub staat): de eerste beheerder staat ervoor in de plaats, en de import zegt hoeveel.
 - ADR 0015 (accepted): tasks, one list and board for people, services and agents: a small `tasks` domain with four fixed statuses, boards as scopes, typed links instead of copies, `task_*` MCP tools, a ping on assignment, and conversation tasks and the `waiting` register moving in. Design only.
