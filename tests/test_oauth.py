@@ -19,7 +19,7 @@ from mvd.app import build_core, create_app
 from mvd.core import oauth
 from mvd.core.context import Core
 from mvd.core.identity import Kind
-from mvd.core.oauth import OAuthError, redirect_matches, valid_redirect_uri
+from mvd.core.oauth import OAuthError, redirect_matches, resource_matches, valid_redirect_uri
 from mvd.core.permissions import Mode
 
 MVD = "https://mvd.example.test"
@@ -932,3 +932,17 @@ def test_revoking_ends_the_more_roles_of_the_connection_too(core: Core, client: 
     assert len(core.roles.live_roles_direct(entity)) == 2
     client.post("/oauth/revoke", data={"token": got["refresh_token"]}, headers=FORM)
     assert core.roles.live_roles_direct(entity) == []
+
+
+@pytest.mark.parametrize(
+    ("resource", "same"),
+    [
+        (f"{MVD}/mcp", True),
+        (f"{MVD}:443/mcp", True),
+        (f"{MVD}:8443/mcp", False),
+        (f"{MVD}:443:443/mcp", False),
+        (f"{MVD}/other", False),
+    ],
+)
+def test_the_resource_may_name_the_default_port(resource: str, same: bool) -> None:
+    assert resource_matches(MVD, resource) is same

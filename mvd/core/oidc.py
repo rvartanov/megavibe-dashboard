@@ -87,7 +87,7 @@ FORWARD_CALLBACK = "/_mvd/callback"
 FORWARD_PREFIX = "mvdfs_"
 FORWARD_SECONDS = 60 * 60
 _LABEL = r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?"
-HOST = re.compile(rf"{_LABEL}(\.{_LABEL})+(:[0-9]{{1,5}})?")
+HOST = re.compile(rf"{_LABEL}(\.{_LABEL})+(:[1-9][0-9]{{0,4}})?")
 
 SCHEMA = Schema(
     "oidc",
@@ -1063,13 +1063,15 @@ class OIDC:
 
     def forward_service(self, host: str) -> Service | None:
         """The forward service for a host (``name`` or ``name:port``); the default https port
-        may be there or not, also in a row stored with it."""
+        may be there or not, also in a row stored with it. Where both forms are stored, the
+        one that is not disabled counts."""
         host = https_host(host)
         if not HOST.fullmatch(host):
             return None
         with self._store.reading() as conn:
             row = conn.execute(
-                self._SELECT + " WHERE forward_host IN (?, ?) ORDER BY length(forward_host)",
+                self._SELECT + " WHERE forward_host IN (?, ?)"
+                " ORDER BY disabled_at IS NOT NULL, length(forward_host)",
                 (host, f"{host}:443"),
             ).fetchone()
         return self._service(row) if row is not None else None

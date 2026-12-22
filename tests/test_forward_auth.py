@@ -329,6 +329,26 @@ def test_a_service_registered_with_the_default_port_answers_without_it(
     assert _ask(client, host=f"{HOST}:443").status_code == 302
 
 
+def test_a_disabled_row_does_not_hide_the_same_host_stored_with_its_port(
+    core: Core, client: TestClient
+) -> None:
+    """Before both forms were one address, one could be disabled and the other registered."""
+    _register(client, core)
+    with core.store.transaction() as conn:
+        conn.execute(
+            "UPDATE oidc_service SET forward_host = ?, disabled_at = '2026-01-01T00:00:00Z'"
+            " WHERE name = ?",
+            ("parked.example.test", "svc"),
+        )
+    _register(client, core, name="svc-new")
+    with core.store.transaction() as conn:
+        conn.execute(
+            "UPDATE oidc_service SET forward_host = ? WHERE name = ?", (f"{HOST}:443", "svc-new")
+        )
+        conn.execute("UPDATE oidc_service SET forward_host = ? WHERE name = ?", (HOST, "svc"))
+    assert _ask(client).status_code == 302
+
+
 def test_a_service_on_another_port_is_not_reached_through_the_default_one(
     core: Core, client: TestClient
 ) -> None:

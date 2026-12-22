@@ -5,9 +5,10 @@ the total time).
 The certificate is checked the way a browser would: trusted chain and matching name.
 A certificate that fails that check is failed, whatever its dates.
 
-The day limits cannot fit a certificate that lives no longer than ``warn_days`` in all (an
-internal CA gives 12 hours, some public ones 6 days): it would never be healthy. Such a one
-is judged by its own lifetime, as the system domain does: a warning in its last sixth.
+A certificate is normally renewed with a third of its lifetime left. The day limits do not
+fit one that is renewed later than ``warn_days`` before its end (an internal CA gives 12
+hours, some public ones 6 or 45 days): it would warn although nothing is wrong. Such a one is
+judged by its own lifetime, as the system domain does: a warning in its last sixth.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ from mvd.monitoring.monitors import net
 from mvd.monitoring.monitors.common import plain_error, result, setting_int, timeout
 from mvd.monitoring.registry import Check
 
+RENEWAL_SHARE = 3  # renewed with this share of the lifetime left
 SHORT_LIVED_SHARE = 6  # a short-lived certificate warns in this last share of its lifetime
 
 
@@ -36,7 +38,12 @@ def validate(check: Check) -> None:
 def limits(lifetime_days: float | None, warn_days: int, fail_days: int) -> tuple[float, float]:
     """The days left at which this certificate warns and fails: the settings, or for a
     short-lived one the last sixth of its lifetime, with failed in the same proportion."""
-    if lifetime_days is None or not 0 < lifetime_days <= warn_days:
+    # A "90-day" certificate lives a second less, so a day of room.
+    if (
+        lifetime_days is None
+        or lifetime_days <= 0
+        or lifetime_days + 1 >= RENEWAL_SHARE * warn_days
+    ):
         return warn_days, fail_days
     warn = lifetime_days / SHORT_LIVED_SHARE
     return warn, warn * fail_days / warn_days
@@ -103,11 +110,11 @@ def run(check: Check, now: datetime) -> Observation:
     left = (expires - now).total_seconds() / 86400
     days = round(left, 1)
     lifetime = _lifetime(dict(cert), expires)
-    if (own := limits(lifetime, warn, fail)) == (warn, fail):
-        status = judge(days, warn, fail)
+    own = limits(lifetime, warn, fail)
+    status = judge(days if own == (warn, fail) else left, *own)
+    if own == (warn, fail) or left >= 3:
         en, nl = f"{days:.0f} days", f"nog {days:.0f} dagen"
     else:  # hours matter here
-        status = judge(left, *own)
         hours = round(left * 24)
         en, nl = f"{hours} hour{'' if hours == 1 else 's'}", f"nog {hours} uur"
     date = expires.date().isoformat()

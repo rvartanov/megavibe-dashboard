@@ -148,7 +148,7 @@ def test_tls_invalid_settings(settings: dict[str, object]) -> None:
         tls.validate(check("tls", **settings))
 
 
-@pytest.mark.parametrize("lifetime", [None, 90.0, 47.0, 30.1, 0.0, -1.0])
+@pytest.mark.parametrize("lifetime", [None, 398.0, 90.0, 89.9999, 0.0, -1.0])
 def test_the_day_limits_stay_for_a_normal_or_unknown_lifetime(lifetime: float | None) -> None:
     assert tls.limits(lifetime, warn_days=30, fail_days=7) == (30, 7)
 
@@ -172,10 +172,17 @@ def test_a_short_lived_certificate_is_judged_by_its_own_lifetime(
     assert tls.judge(hours / 24, warn, fail) is expected
 
 
-def test_a_lifetime_that_fits_in_the_warning_time_is_short() -> None:
+@pytest.mark.parametrize("lifetime", [6.0, 30.0, 30.1, 45.0, 47.0, 64.0])
+def test_a_certificate_that_is_renewed_in_time_never_warns(lifetime: float) -> None:
+    warn, fail = tls.limits(lifetime, warn_days=30, fail_days=7)
+    assert tls.judge(lifetime / 3, warn, fail) is Status.HEALTHY
+    assert tls.judge(lifetime / 6, warn, fail) is Status.DEGRADED
+
+
+def test_the_limits_of_a_short_lifetime_keep_their_proportion() -> None:
     warn, fail = tls.limits(30.0, warn_days=30, fail_days=7)
     assert (warn, round(fail, 3)) == (5.0, 1.167)
-    assert tls.limits(6.0, warn_days=5, fail_days=0) == (5, 0)
+    assert tls.limits(6.0, warn_days=2, fail_days=0) == (2, 0)
     assert tls.limits(6.0, warn_days=30, fail_days=0) == (1.0, 0.0)
 
 
@@ -241,6 +248,7 @@ def tls_server(
         # A 12-hour certificate of an internal CA: healthy, then in its last sixth.
         (timedelta(hours=3), timedelta(hours=9), Status.HEALTHY, "(9 hours)"),
         (timedelta(hours=11), timedelta(hours=1), Status.DEGRADED, "(1 hour)"),
+        (timedelta(days=30), timedelta(days=15), Status.HEALTHY, "(15 days)"),
         # A 90-day certificate keeps the day limits.
         (timedelta(days=50), timedelta(days=40), Status.HEALTHY, "(40 days)"),
         (timedelta(days=70), timedelta(days=20), Status.DEGRADED, "(20 days)"),

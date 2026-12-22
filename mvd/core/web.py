@@ -69,6 +69,7 @@ from mvd.core.passkeys import (
     PasskeyNotAllowed,
     PasskeyNotFound,
     RelyingParty,
+    https_host,
     normalize_origin,
 )
 from mvd.core.permissions import Grant, GrantError, Mode, strictest
@@ -800,7 +801,7 @@ def router(core: Core) -> APIRouter:
             return
         zone = core.push.quiet(who)["time_zone"]
         when = datetime.now(UTC).astimezone(ZoneInfo(zone)).strftime("%d-%m-%Y %H:%M")
-        host = (request.headers.get("host") or "").strip()[:200]
+        host = https_host((request.headers.get("host") or "").strip()[:200])
 
         def send() -> None:
             send_mail(core, address, key, when=f"{when} ({zone})", entrance=f"https://{host}")

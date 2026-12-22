@@ -59,7 +59,7 @@ Settings per type (everything else is refused when the registry loads):
 | Type | Settings (default) |
 |---|---|
 | `http` | `url`, `expect_status` (200), `contains`, `slow_ms` (3000, slower is degraded), `timeout_seconds` (10). Redirects are not followed. |
-| `tls` | `host`, `port` (443), `warn_days` (30), `fail_days` (7), `timeout_seconds`. An untrusted or mismatched certificate is failed whatever its dates. A certificate that lives no longer than `warn_days` in all (12 hours from an internal CA, 6 days from some public ones) is judged by its own lifetime: degraded in its last sixth, and failed in the same proportion as `fail_days` to `warn_days` (the last 28 minutes of 12 hours). |
+| `tls` | `host`, `port` (443), `warn_days` (30), `fail_days` (7), `timeout_seconds`. An untrusted or mismatched certificate is failed whatever its dates. A certificate that lives shorter than three times `warn_days` (12 hours from an internal CA, 6 or 45 days from some public ones) is normally renewed after the warning would start, so it is judged by its own lifetime: degraded in its last sixth, and failed in the same proportion as `fail_days` to `warn_days` (the last 28 minutes of 12 hours). |
 | `domain` | `name`, `warn_days`, `fail_days`, `timeout_seconds` (20). Some registries publish no expiry date; then only the status counts. An answer that is not an RDAP domain object (empty, wrong shape, bad date) is `unknown`. |
 | `dns` | `host`, `expect` (a list of addresses; the answer must be exactly this set). |
 | `tcp` | `host`, `port` (required), `slow_ms` (1000), `timeout_seconds`. Opens and closes a connection, sends nothing: for a NAS, router, printer, file share or SSH. |
