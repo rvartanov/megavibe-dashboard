@@ -287,6 +287,8 @@ def caller(request: Request) -> Principal:
         principal = core.sessions.principal(sid) if sid else None
         if principal is not None and request.method in UNSAFE_METHODS:
             require_same_origin(request)
+    if principal is not None:
+        core.identities.seen(principal.id)
     stand_for = request.headers.get(STANDING_HEADER)
     if stand_for is not None and principal is not None:
         # An agent acting for a person under that person's standing order (plan step 0b).
@@ -485,6 +487,9 @@ def bad_request(exc: Exception) -> HTTPException:
     return HTTPException(status.HTTP_400_BAD_REQUEST, str(exc))
 
 
+# The action behind a sign-in link for someone else (:mod:`mvd.core.web_principals`).
+LINK_FOR = "core.principal.link"
+
 # The second-step ticket cookie: a __Host- cookie must have Path=/ (browsers refuse it
 # otherwise); it is HttpOnly, SameSite=Strict and lives 5 minutes.
 TICKET_PATH = "/"
@@ -496,6 +501,8 @@ LANGUAGE_SET = "core.account.language"
 ACTIONS = (
     Action("core.principal.read", Risk.READ, "action.core.principal.read"),
     Action("core.principal.manage", Risk.WRITE, "action.core.principal.manage"),
+    # A one-time sign-in link for another person (recovery): whoever opens it is that person.
+    Action(LINK_FOR, Risk.RISKY, "action.core.principal.link", proposable=False),
     Action("core.token.issue", Risk.RISKY, "action.core.token.issue", proposable=False),
     Action("core.token.revoke", Risk.WRITE, "action.core.token.revoke"),
     Action(
@@ -630,20 +637,25 @@ METHODS_LINK = "#/account"
 
 
 def method_notice(
-    core: Core, who: Principal, action: str, background: BackgroundTasks, also: str = ""
+    core: Core,
+    who: Principal,
+    action: str,
+    background: BackgroundTasks,
+    also: str = "",
+    what: str = "",
 ) -> None:
     """The security notice for a sign-in method added or removed (issue 5): a mail to the
     confirmed address (and ``also``, an old address), and a push when the person has a
-    device for it. It names the change only, never a secret, code or address."""
-    texts = {"what": "action." + action}
+    device for it. It names the change only (``what``, a catalogue key, or else the action),
+    never a secret, code or address."""
+    what = what or "action." + action
+    texts = {"what": what}
     for address in {core.credentials.notice_address(who), also or None} - {None}:
         background.add_task(send_mail, core, str(address), "mail.notice", texts)
     if not core.push.has_devices(who.id):
         return
     try:
-        core.push.from_system(
-            who, both("push.message.signin_change"), both("action." + action), METHODS_LINK
-        )
+        core.push.from_system(who, both("push.message.signin_change"), both(what), METHODS_LINK)
     except PushError as exc:  # the mail still goes; a push is extra
         log.warning("sign-in notice not pushed: %s", type(exc).__name__)
 
@@ -1157,11 +1169,6 @@ def router(core: Core) -> APIRouter:
         method_notice(core, who, "core.passkey.remove", background)
         return {"removed": True}
 
-    @api.get("/principals")
-    def principals(who: CallerDep) -> list[dict[str, Any]]:
-        found = perform(core, who, "core.principal.read", core.identities.all)
-        return [_principal_json(p) for p in found]
-
     @api.post("/principals", status_code=201)
     def add_principal(body: NewPrincipal, who: CallerDep) -> dict[str, Any]:
         try:
@@ -1197,11 +1204,15 @@ def router(core: Core) -> APIRouter:
 
     @api.get("/principals/{principal_id}/tokens")
     def tokens(principal_id: str, who: CallerDep) -> list[dict[str, Any]]:
+        # ``passkey``: the token behind a passkey, which goes with the passkey itself.
         return perform(
             core,
             who,
             "core.principal.read",
-            lambda: core.identities.tokens(target_of(principal_id).id),
+            lambda: [
+                {**t, "passkey": core.passkeys.owns_token(str(t["id"]))}
+                for t in core.identities.tokens(target_of(principal_id).id)
+            ],
             scope=f"principal:{principal_id}",
         )
 
@@ -1672,6 +1683,9 @@ def router(core: Core) -> APIRouter:
     from mvd.core import web_settings  # imports this module; only at router time
 
     web_settings.routes(api, core)
+    from mvd.core import web_principals  # imports this module; only at router time
+
+    web_principals.routes(api, core)
     from mvd.core import web_roles  # imports this module; only at router time
 
     web_roles.routes(api, core)
@@ -1695,7 +1709,7 @@ def router(core: Core) -> APIRouter:
         until: Annotated[str | None, Query(alias="to")] = None,
     ) -> list[dict[str, Any]]:
         """Newest first. ``before`` pages back by seq; ``actor`` is part of the actor,
-        ``action`` a prefix; ``from`` (inclusive) and ``to`` (exclusive) are ISO 8601 times
+        or with a kind (``agent:<name>``) that one exactly; ``action`` a prefix; ``from`` (inclusive) and ``to`` (exclusive) are ISO 8601 times
         with an offset, compared in UTC."""
         bounds = (_audit_time(since, "from"), _audit_time(until, "to"))
         for name, value in (("actor", actor), ("action", action)):

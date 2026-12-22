@@ -283,6 +283,37 @@ class Credentials:
             password_last,
         )
 
+    def methods(self, principal_id: str) -> dict[str, int | bool]:
+        """How a person can sign in, for whoever manages people: how many passkeys work, and
+        whether there is a password, an authenticator and a confirmed mail address. Never a
+        name of a passkey, an address or a secret."""
+
+        def there(sql: str) -> bool:
+            return conn.execute(sql, (principal_id,)).fetchone() is not None
+
+        with self._store.reading() as conn:
+            return {
+                "passkeys": len(self._working.passkeys(conn, principal_id)),
+                "password": there("SELECT 1 FROM person_password WHERE principal = ?"),
+                "totp": there("SELECT 1 FROM person_totp WHERE principal = ?"),
+                "email_confirmed": _confirmed_address(conn, principal_id) is not None,
+            }
+
+    def has_own(self, principal_id: str) -> bool:
+        """Whether a person set up a way in of their own: a passkey (also one that does not
+        work now: its token revoked by someone else, or made for an old address), a password,
+        an authenticator or a confirmed mail address (which gets sign-in links)."""
+        with self._store.reading() as conn:
+            row = conn.execute(
+                "SELECT EXISTS (SELECT 1 FROM passkey WHERE principal = ?)"
+                " OR EXISTS (SELECT 1 FROM person_password WHERE principal = ?)"
+                " OR EXISTS (SELECT 1 FROM person_totp WHERE principal = ?)"
+                " OR EXISTS (SELECT 1 FROM person_email WHERE principal = ?"
+                "  AND confirmed_at IS NOT NULL)",
+                (principal_id,) * 4,
+            ).fetchone()
+        return bool(row[0])
+
     def has_method(self, who: Principal) -> bool:
         """Whether the person has a passkey or password, working or not."""
         with self._store.reading() as conn:

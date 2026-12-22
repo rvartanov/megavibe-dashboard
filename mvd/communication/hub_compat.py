@@ -147,6 +147,7 @@ def authenticate(core: Core, values: list[str]) -> Principal | None:
     who = core.identities.get(str(row[0]))
     if who is None or not who.active:
         return None
+    core.identities.seen(who.id)
     return who
 
 

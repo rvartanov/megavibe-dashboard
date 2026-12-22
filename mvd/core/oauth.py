@@ -168,6 +168,24 @@ class PendingRequest:
 
 
 @dataclass(frozen=True)
+class Connection:
+    """A client a person connected with their own sign-in: which entity it acts as."""
+
+    id: str
+    principal: str
+    assignment: str
+    client: str
+    host: str
+    created_by: str
+    created_at: str
+    expires_at: str
+    # The client fetched its first tokens (a consent it never came back for stays False).
+    used: bool
+    # It works now: the entity is active and its assignment still gives the role.
+    live: bool
+
+
+@dataclass(frozen=True)
 class Tokens:
     access_token: str
     refresh_token: str
@@ -781,6 +799,61 @@ class OAuth:
             "  AND g.revoked_at IS NULL AND g.expires_at > ?)",
             (now, grant_id, now, now),
         )
+
+    def connections(self, principal_id: str | None = None) -> list[Connection]:
+        """The connections that were not ended and are not past their end, newest first;
+        never a token or its digest."""
+        with self._store.reading() as conn:
+            rows = conn.execute(
+                "SELECT g.id, g.principal, g.assignment, g.client, g.created_by, g.created_at,"
+                " g.expires_at, g.refresh_hash IS NOT NULL, p.active, c.kind, c.name,"
+                " c.redirect_uris FROM oauth_grant g JOIN principal p ON p.id = g.principal"
+                " LEFT JOIN oauth_client c ON c.id = g.client"
+                " WHERE g.revoked_at IS NULL AND g.expires_at > ?"
+                " AND (? IS NULL OR g.principal = ?) ORDER BY g.created_at DESC, g.id",
+                (utc_now(), principal_id, principal_id),
+            ).fetchall()
+            found = []
+            for r in rows:
+                client = None
+                if r[9] is not None:
+                    uris = tuple(str(u) for u in json.loads(str(r[11])))
+                    client = Client(str(r[3]), str(r[9]), str(r[10]), uris)
+                live = bool(r[8]) and live_assignment(conn, str(r[2]), str(r[1])) is not None
+                found.append(
+                    Connection(
+                        id=str(r[0]),
+                        principal=str(r[1]),
+                        assignment=str(r[2]),
+                        client=client.name if client else "",
+                        host=client.host if client else "",
+                        created_by=str(r[4]),
+                        created_at=str(r[5]),
+                        expires_at=str(r[6]),
+                        used=bool(r[7]),
+                        live=live,
+                    )
+                )
+        return found
+
+    def connection_owner(self, connection_id: str) -> str | None:
+        with self._store.reading() as conn:
+            row = conn.execute(
+                "SELECT principal FROM oauth_grant WHERE id = ?", (connection_id,)
+            ).fetchone()
+        return str(row[0]) if row else None
+
+    def end_connection(self, connection_id: str) -> bool:
+        """End a connection now: its access and refresh tokens, a code not used yet, and the
+        assignment it acts through (as when the client ends it itself)."""
+        with self._store.unit() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM oauth_grant WHERE id = ? AND revoked_at IS NULL", (connection_id,)
+            ).fetchone()
+            if row is None:
+                return False
+            self._revoke_grant(conn, connection_id)
+        return True
 
     def _live_grant(
         self, conn: sqlite3.Connection, grant_id: str, resource: str
