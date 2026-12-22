@@ -505,11 +505,20 @@ class Identities:
         """The tokens of a principal, without their digests."""
         with self._store.reading() as conn:
             rows = conn.execute(
-                "SELECT id, label, created_at, expires_at, revoked_at, via, assignment FROM token"
-                " WHERE principal = ? ORDER BY created_at",
+                "SELECT id, label, created_at, expires_at, revoked_at, via, assignment,"
+                " replaced_by FROM token WHERE principal = ? ORDER BY created_at",
                 (principal_id,),
             ).fetchall()
-        keys = ("id", "label", "created_at", "expires_at", "revoked_at", "via", "assignment")
+        keys = (
+            "id",
+            "label",
+            "created_at",
+            "expires_at",
+            "revoked_at",
+            "via",
+            "assignment",
+            "replaced_by",
+        )
         return [dict(zip(keys, row, strict=True)) for row in rows]
 
     def rotate_token(
@@ -627,6 +636,30 @@ class Identities:
             return None
         keys = ("id", "label", "created_at", "expires_at", "revoked_at")
         return dict(zip(keys, row, strict=True))
+
+    def token_via(self, token_id: str) -> str:
+        """How a token is presented: ``bearer`` or ``url``."""
+        with self._store.reading() as conn:
+            row = conn.execute("SELECT via FROM token WHERE id = ?", (token_id,)).fetchone()
+        return str(row[0]) if row else VIAS[0]
+
+    def token_kinds(self) -> dict[str, set[str]]:
+        """``{principal id: ways}``: how each principal's working tokens are presented
+        (``bearer``, ``url``). A token bound to an ended assignment does not work."""
+        now = utc_now()
+        with self._store.reading() as conn:
+            rows = conn.execute(
+                "SELECT DISTINCT t.principal, t.via FROM token t"
+                " LEFT JOIN assignment a ON a.id = t.assignment"
+                " WHERE t.revoked_at IS NULL AND (t.expires_at IS NULL OR t.expires_at > ?)"
+                " AND (t.assignment IS NULL OR (a.ended_at IS NULL"
+                " AND (a.ends_at IS NULL OR a.ends_at > ?)))",
+                (now, now),
+            ).fetchall()
+        found: dict[str, set[str]] = {}
+        for principal, via in rows:
+            found.setdefault(str(principal), set()).add(str(via))
+        return found
 
     def token_owner(self, token_id: str) -> str | None:
         with self._store.reading() as conn:

@@ -55,5 +55,5 @@ for a timer when the server does not run.
   reply wakes the thread's own agent, when it has a webhook.
 - A filed proposal wakes whoever fills `concierge`.
 
-The Roles page shows, under each agent that fills a role, how it is woken; whoever holds
+The page of an agent (Agents) shows how it is woken and whether that fails; whoever holds
 `core.wake.manage` changes it there and sees a webhook's secret once.
