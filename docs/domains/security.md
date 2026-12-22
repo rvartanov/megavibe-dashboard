@@ -44,6 +44,7 @@ folder path is percent-encoded (`My keys` is `vault:My%20keys`).
 | `security.secret.read` | risky | read a value |
 | `security.secret.write` | risky | store or change a value |
 | `security.token.manage` | risky | issue and revoke vault tokens (compatibility API, later) |
+| `security.github.read`, `.write`, `.workflows` | risky | get a GitHub token for one repository, on the scope `github:<owner>/<repository>` ([below](#github-tokens-per-role)) |
 
 Values are `risky`, so only a grant that names the action exactly gives them: no wildcard,
 `admin` or `viewer` template does. The role template `security-viewer` gives the overview and
@@ -74,7 +75,7 @@ value.
 ### The folder `mvd/`, used by MVD itself
 
 MVD keeps the secrets set on the Settings page in the folder `mvd/` (`mvd/mail-smtp-password`,
-`mvd/dns-transip-key`; ADR 0011 decision 8). They are set, replaced and removed on the Settings
+`mvd/dns-transip-key`, `mvd/github-app-key`; ADR 0011 decision 8). They are set, replaced and removed on the Settings
 page only and never shown back. The Vault page, the vault tools and the compatibility API list
 the folder and its item names, with the shield and "Used by MVD itself", but refuse to read or
 write an item in it or make a folder in it (409 `reserved_folder`; a tool error; the
@@ -91,6 +92,68 @@ that names the action exactly and covers the folder, so a role gets values per f
 A grant in mode `approve` returns `approval_required`; the agent sends the same call again with
 `mvd_approval` once a person approved. There is no passkey step: the MCP caller holds its own
 credential (an agent token or an OAuth connection made with a passkey).
+
+## GitHub tokens per role
+
+[ADR 0002](../adr/0002-connections.md), first connection. MVD holds the private key of one
+GitHub App and hands out installation tokens: for one repository, one level of access, at most
+an hour. The key never leaves MVD, and MVD keeps no copy of a token.
+
+**Setting it up.** Make a GitHub App (Settings, Developer settings, GitHub Apps at GitHub)
+without a webhook, with only the repository permissions the levels need (the table in the
+ADR), install it on the accounts whose repositories the roles work on, and make a private key.
+Fill in the App ID and paste the key in Settings, GitHub; **Check the App** asks GitHub whether
+they belong together and says where the App is installed. Delete the downloaded key file. Do not
+leave the key in another vault folder or on another machine: whoever has it can make tokens with
+everything the App may do.
+
+**Giving a role access.** Grant a level by name, on a repository or an owner, in lower case:
+
+| Grant | Gives |
+| --- | --- |
+| `security.github.read` on `github:acme/app` | tokens that read `acme/app` |
+| `security.github.write` on `github:acme` except `github:acme/billing` | tokens that change any repository of `acme` but that one |
+| `security.github.workflows` on `github:acme/app`, mode `approve` | a person approves each token that may change workflow files |
+
+A name that starts with a dot or a dash is percent-encoded there (`acme/.github` is
+`github:acme/%2Egithub`). A grant or an exception in another spelling is refused. A person's instruction to an
+agent never gives the agent a token. Each level is
+its own grant: a role with only `write` cannot ask for a `read` token.
+
+**Asking for one.** `POST /api/security/github/token` `{"repository":"acme/app",
+"access":"read"}` (`read`, `write` or `workflows`), or the MCP tools `github_token_read`,
+`github_token_write` and `github_token_workflows` with `{repository}`. The answer has `token`,
+`expires_at`, `repository`, `access`, the `permissions` GitHub gave, and `left_out`: what the
+level holds but the App does not have. A person in the browser needs a passkey sign-in from the
+last five minutes, as for a vault value. A token is a secret: use it, never write it down. The
+API keeps it out of an AI's context, so prefer it over the MCP tool where a program can ask.
+
+**For git**, [`examples/github/git-credential-mvd`](../../examples/github/git-credential-mvd) is
+a credential helper: git asks it for a password, and it asks MVD for a token for that one
+repository. It needs `curl` and `jq`, keeps nothing, and works only with a grant in mode
+`free` or `report`, because git cannot wait for a person. In the git settings of the agent's
+user (the empty `helper` first drops any helper that would store the token):
+
+```ini
+[credential "https://github.com"]
+    helper =
+    helper = /usr/local/bin/git-credential-mvd https://mvd.example.test /var/lib/example-agent/agent-a.token write
+    useHttpPath = true
+```
+
+| Answer | Code | Meaning |
+| --- | --- | --- |
+| 409 | `github_not_set_up`, `github_settings_invalid` | the App ID or key is missing or cannot be used |
+| 502 | `github_app_refused` | GitHub refuses the App ID and key |
+| 502 | `github_not_installed`, `github_suspended`, `github_no_permission` | the App does not reach this repository, is suspended, or may not read code |
+| 502 | `github_moved` | the repository has a new name or owner: ask for that |
+| 502 | `github_not_as_asked` | GitHub's token was wider or longer than asked; MVD revoked it |
+| 502 | `github_unavailable` | GitHub did not answer, or not as expected |
+
+**Audit and ending it.** Each request gives two entries, asked and the outcome, with the level
+and the repository, never the token. In mode `approve` an approval is used up when the request
+runs, also when GitHub then fails. Ending the assignment or the grant stops new tokens at once;
+one already handed out works until its hour is over.
 
 ## The Vault page
 

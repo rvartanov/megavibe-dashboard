@@ -122,7 +122,8 @@ decisions 1, 2 and 7 are not needed for it.
    - `once` is mode `approve`: one approval gives one token, which then works for its hour.
 
    Core's rules decide who may give such a grant, so an agent never gives one to itself. A
-   token is never proposed (ADR 0003 decision 15): a role without the grant asks for the grant.
+   token is never proposed (ADR 0003 decision 15): a role without the grant asks for the
+   grant. Nor does an agent get one by carrying out a person's instruction (ADR 0004 decision 6).
 5. **Audit.** Every request is audited with the level, the repository and the outcome, never
    the token. What is done with the token is in GitHub's own log, under the App's name; MVD
    does not see it. Who holds which grant is on the Roles page, and when it was used is in the
