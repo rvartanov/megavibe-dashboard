@@ -44,3 +44,8 @@ class MachineChecks(Protocol):
     def record(self, machine: str, results: Sequence[Mapping[str, Any]]) -> Recorded:
         """Store the results. Run inside one transaction."""
         ...
+
+    def record_late(self, machine: str, results: Sequence[Mapping[str, Any]]) -> int:
+        """Store results measured while MVD could not be reached, each with ``age_seconds``,
+        as history only; how many were stored. Run inside one transaction."""
+        ...

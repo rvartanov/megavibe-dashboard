@@ -1,0 +1,40 @@
+# Carries out orders that MVD signed, within /etc/mvd-agent/policy.toml (made-up paths).
+# Read "Orders for a machine" in docs/domains/system.md first. Install it where only root can
+# write. Every command runs in a unit of its own (mvd-order-<number>.service), so the limits
+# below hold for the runner and not for the commands.
+[Unit]
+Description=Orders from MVD for this machine
+Requires=mvd-agent-runner.socket
+After=mvd-agent-runner.socket
+
+[Service]
+ExecStart=/opt/mvd-agent/bin/python -I -m mvd_agent.runner.service serve --machine server-a --agent mvd-agent
+StateDirectory=mvd-agent-runner
+StateDirectoryMode=0700
+UMask=0077
+Restart=on-failure
+
+# No network at all; a local socket for the agent and for systemd.
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+IPAddressDeny=any
+ProtectSystem=strict
+ProtectHome=read-only
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+NoNewPrivileges=yes
+# It only touches files of root and asks systemd for the rest.
+CapabilityBoundingSet=
+SystemCallFilter=@system-service
+PrivateDevices=yes
+PrivateTmp=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native

@@ -4,7 +4,8 @@ Subcommands: ``mvd --version``, ``mvd init``, ``mvd serve`` and
 ``mvd link``, ``mvd audit verify <path>``, ``mvd backup verify``,
 ``mvd monitoring validate|run|status|record|import`` and
 ``mvd system routes|preview|apply|rollback|status|recheck|abandon`` and
-``mvd security import``, ``mvd hub import``, ``mvd tasks import``, ``mvd docs export`` and
+``mvd security import|reads``, ``mvd hub import``, ``mvd tasks import``,
+``mvd docs export`` and
 ``mvd operator service|role|connect``.
 Messages come from the i18n catalogues; the language follows ``MVD_LANG``,
 then ``LC_ALL``, ``LC_MESSAGES`` and ``LANG``.
@@ -180,9 +181,9 @@ def _backup_parsers(commands: Any, t: Callable[[str], str]) -> None:
     group = commands.add_parser("backup", help=t("cli.help.backup"))
     sub = group.add_subparsers(dest="backup_command", metavar="COMMAND", required=True)
     verify = sub.add_parser("verify", help=t("cli.help.backup_verify"))
-    verify.add_argument(
-        "--database", type=Path, required=True, metavar="COPY", help=t("cli.help.backup_database")
-    )
+    verify.add_argument("--database", type=Path, metavar="COPY", help=t("cli.help.backup_database"))
+    verify.add_argument("--vault", type=Path, metavar="COPY", help=t("cli.help.backup_vault"))
+    verify.add_argument("--key-file", type=Path, metavar="FILE", help=t("cli.help.backup_key_file"))
     verify.set_defaults(func=_backup_verify)
 
 
@@ -193,6 +194,10 @@ def _security_parsers(commands: Any, t: Callable[[str], str]) -> None:
     imp.add_argument("--data", type=Path, required=True, help=t("cli.help.data"))
     imp.add_argument("--apply", action="store_true", help=t("cli.help.security_import_apply"))
     imp.set_defaults(func=_security_import)
+    reads = sub.add_parser("reads", help=t("cli.help.security_reads"))
+    reads.add_argument("--data", type=Path, required=True, help=t("cli.help.data"))
+    reads.add_argument("--name", required=True, help=t("cli.help.security_reads_name"))
+    reads.set_defaults(func=_security_reads)
 
 
 def _tasks_parsers(commands: Any, t: Callable[[str], str]) -> None:
@@ -277,6 +282,11 @@ def _monitoring_parsers(commands: Any, t: Callable[[str], str]) -> None:
     common(move)
     move.add_argument("--apply", action="store_true", help=t("cli.help.monitoring_import_apply"))
     move.set_defaults(func=_monitoring_import_registry)
+    merge = sub.add_parser("merge", help=t("cli.help.monitoring_merge"))
+    common(merge)
+    merge.add_argument("file", type=Path, help=t("cli.help.monitoring_merge_file"))
+    merge.add_argument("--apply", action="store_true", help=t("cli.help.monitoring_import_apply"))
+    merge.set_defaults(func=_monitoring_merge)
     export = sub.add_parser("export", help=t("cli.help.monitoring_export"))
     common(export)
     export.set_defaults(func=_monitoring_export)
@@ -658,6 +668,48 @@ def _monitoring_import_registry(args: argparse.Namespace, lang: str) -> int:
     if not report.same_as_last_run:
         print(t("cli.monitoring.registry_other_list"))
         return EXIT_PROBLEMS
+    return EXIT_OK
+
+
+def _monitoring_merge(args: argparse.Namespace, lang: str) -> int:
+    """Add or replace systems and checks from a file (a dry run unless --apply)."""
+    from mvd.app import MONITORING_ERRORS, build_core, monitoring_service
+
+    core = build_core(args.data)
+    try:
+        service = monitoring_service(core, _monitoring_registry_path(args))
+        try:
+            with core.store.atomic():
+                done = service.merge_file(args.file, "operator:cli", apply=args.apply)
+                if args.apply:
+                    core.audit.append(
+                        "operator:cli",
+                        "monitoring.registry.manage",
+                        "monitoring merge"
+                        f" added={','.join(done.added)} changed={','.join(done.changed)}",
+                        "ok",
+                    )
+        except MONITORING_ERRORS as exc:
+            if args.apply:
+                core.audit.append(
+                    "operator:cli", "monitoring.registry.manage", "monitoring merge", "failed"
+                )
+            print(i18n.translate("cli.monitoring.error", lang, reason=exc), file=sys.stderr)
+            return EXIT_PROBLEMS
+    finally:
+        core.store.close()
+    key = "cli.monitoring.merged" if args.apply else "cli.monitoring.merge_dry_run"
+    none = i18n.translate("cli.monitoring.merge_none", lang)
+    print(
+        i18n.translate(
+            key,
+            lang,
+            added=", ".join(done.added) or none,
+            changed=", ".join(done.changed) or none,
+        )
+    )
+    for new, first in done.twins:
+        print(i18n.translate("cli.monitoring.merge_twin", lang, new=new, first=first))
     return EXIT_OK
 
 
@@ -1223,26 +1275,42 @@ def _audit_verify(args: argparse.Namespace, lang: str) -> int:
 
 
 def _backup_verify(args: argparse.Namespace, lang: str) -> int:
-    """Check that a copy of the database can be used: counts only, nothing written, no
-    server; exit code 1 when anything is wrong."""
-    from mvd.app import verify_database_copy
-    from mvd.core.backup import CopyError
+    """Check that copies of the database and the vault can be used: counts only, nothing
+    written, no server; exit code 1 when anything is wrong with either."""
 
     def t(key: str, **params: object) -> str:
         return i18n.translate(key, lang, **params)
 
+    if (args.vault is None) != (args.key_file is None):
+        print(t("cli.backup.vault_needs_key"), file=sys.stderr)
+        return EXIT_UNREADABLE
+    if args.database is None and args.vault is None:
+        print(t("cli.backup.nothing"), file=sys.stderr)
+        return EXIT_UNREADABLE
+    good = True
+    if args.database is not None:
+        good = _verify_database(args.database, t)
+    if args.vault is not None:
+        good = _verify_vault(args.vault, args.key_file, t) and good
+    return EXIT_OK if good else EXIT_PROBLEMS
+
+
+def _verify_database(path: Path, t: Callable[..., str]) -> bool:
+    from mvd.app import verify_database_copy
+    from mvd.core.backup import CopyError
+
     try:
-        report = verify_database_copy(args.database)
+        report = verify_database_copy(path)
     except CopyError as exc:
         reason = t(f"cli.backup.problem.{exc.code}")
         print(t("cli.backup.database.failed", reason=reason), file=sys.stderr)
-        return EXIT_PROBLEMS
+        return False
     if not report.audit.ok:
         for problem in report.audit.problems:
             print(t(f"audit.problem.{problem.kind}", seq=problem.seq), file=sys.stderr)
         reason = t("cli.audit.verify.failed", problems=len(report.audit.problems))
         print(t("cli.backup.database.failed", reason=reason), file=sys.stderr)
-        return EXIT_PROBLEMS
+        return False
     print(
         t(
             "cli.backup.database.ok",
@@ -1255,7 +1323,25 @@ def _backup_verify(args: argparse.Namespace, lang: str) -> int:
     )
     if report.behind:
         print(t("cli.backup.database.behind", count=report.behind))
-    return EXIT_OK
+    return True
+
+
+def _verify_vault(path: Path, key_file: Path, t: Callable[..., str]) -> bool:
+    from mvd.app import verify_vault_copy
+    from mvd.core.backup import CopyError
+
+    try:
+        report = verify_vault_copy(path, key_file)
+    except CopyError as exc:
+        reason = t(f"cli.backup.problem.{exc.code}")
+        print(t("cli.backup.vault.failed", reason=reason), file=sys.stderr)
+        return False
+    counts = {"folders": report.folders, "items": report.items, "tokens": report.tokens}
+    if report.damaged:
+        print(t("cli.backup.vault.damaged", damaged=report.damaged, **counts), file=sys.stderr)
+        return False
+    print(t("cli.backup.vault.ok", **counts))
+    return True
 
 
 def _monitoring_import(args: argparse.Namespace, lang: str) -> int:
@@ -1461,6 +1547,42 @@ def _security_import(args: argparse.Namespace, lang: str) -> int:
             grants=report.grants,
         )
     )
+    return EXIT_OK
+
+
+def _security_reads(args: argparse.Namespace, lang: str) -> int:
+    """Which vault items an agent read lately, by name (never a value)."""
+    from mvd.app import SECURITY_ERRORS, SecurityNotConfigured, build_core, vault_reads
+
+    def t(key: str, **params: object) -> str:
+        return i18n.translate(key, lang, **params)
+
+    core = build_core(args.data)
+    try:
+        found = vault_reads(core, args.name)
+    except SecurityNotConfigured:
+        print(t("cli.security.not_configured"), file=sys.stderr)
+        return EXIT_UNREADABLE
+    except SECURITY_ERRORS as exc:
+        print(t("cli.security.error", reason=str(exc)), file=sys.stderr)
+        return EXIT_PROBLEMS
+    finally:
+        core.store.close()
+    if found is None:
+        print(t("cli.security.reads.unknown", name=args.name), file=sys.stderr)
+        return EXIT_PROBLEMS
+    if not found:
+        print(t("cli.security.reads.none"))
+    for day, folder, name, count in found:
+        # Dates in the house style, dd-mm-yyyy.
+        shown = "-".join(reversed(day.split("-")))
+        if folder:
+            item = f"{folder}/{name}"
+        elif name:
+            item = t("cli.security.reads.gone", mark=name)
+        else:
+            item = t("cli.security.reads.miss")
+        print(t("cli.security.reads.line", day=shown, item=item, count=count))
     return EXIT_OK
 
 

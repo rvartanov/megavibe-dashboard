@@ -6,7 +6,8 @@ MVD, uses no network, runs a fixed list of programs that only read, and writes o
 that the agent may read. What goes in is picked field by field: no serial numbers, no models
 and no raw output.
 
-    {"version": 1, "taken_at": 1767268800, "disks": {"sda": {"state": "ok", ...}}}
+    {"version": 1, "taken_at": 1767268800, "disks": {"sda": {"state": "ok", ...}},
+     "security": {"updates": {...}, "firewall": {...}, "ssh": {...}, "fail2ban": {...}}}
 
 ``disks`` is null when ``smartctl`` is not installed.
 """
@@ -25,12 +26,15 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
+from mvd_agent import facts_security
+from mvd_agent.facts_security import whole as _whole
 from mvd_agent.messages import text
 
 VERSION = 1
-DEFAULT_OUT = Path("/run/mvd-agent-facts/facts.json")
+# Kept over a restart: since when an update waits and the bans of a week are in it too.
+DEFAULT_OUT = Path("/var/lib/mvd-agent-facts/facts.json")
 MAX_DISKS = 16
-TIMEOUT = 20
+TIMEOUT = 30
 # A disk that sleeps is left alone for at most this long; then it is asked anyway.
 ASLEEP_MAX = 7 * 86400
 # Fixed, so nothing in the environment chooses which program root starts.
@@ -94,11 +98,6 @@ def _flag(path: Path) -> bool:
         return path.read_text(encoding="ascii").strip() == "1"
     except (OSError, ValueError):
         return False
-
-
-def _whole(value: Any) -> int | None:
-    good = isinstance(value, int) and not isinstance(value, bool) and 0 <= value < 2**63
-    return value if good else None
 
 
 def _part(data: Any, *keys: str) -> Any:
@@ -199,6 +198,51 @@ def disks(
     return found
 
 
+# -- containers ---------------------------------------------------------------------------
+
+# Name, image and state; nothing about how a container is set up.
+CONTAINER = "{{.Names}}\t{{.Image}}\t{{.State}}"
+MAX_CONTAINERS = 300
+WORD = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@-]{0,199}")
+# Docker makes up a name (``quirky_tesla``) for a container that got none, always with one of
+# these words first. A name like ``app_db`` is a real one.
+MADE_UP_WORDS = """
+admiring adoring affectionate agitated amazing angry awesome beautiful blissful bold boring
+brave busy charming clever compassionate competent condescending confident cool cranky crazy
+dazzling determined distracted dreamy eager ecstatic elastic elated elegant eloquent epic
+exciting fervent festive flamboyant focused friendly frosty funny gallant gifted goofy
+gracious great happy hardcore heuristic hopeful hungry infallible inspiring intelligent
+interesting jolly jovial keen kind laughing loving lucid magical modest musing mystifying
+naughty nervous nice nifty nostalgic objective optimistic peaceful pedantic pensive practical
+priceless quirky quizzical recursing relaxed reverent romantic sad serene sharp silly sleepy
+stoic strange stupefied suspicious sweet tender thirsty trusting unruffled upbeat vibrant
+vigilant vigorous wizardly wonderful xenodochial youthful zealous zen
+"""
+MADE_UP = re.compile(rf"({'|'.join(MADE_UP_WORDS.split())})_[a-z]+\d?")
+
+
+def containers(runner: Run = run) -> list[dict[str, str]] | None:
+    """The containers of Docker and Podman; None when neither gave an answer."""
+    found: dict[str, dict[str, str]] = {}
+    answered = False
+    for program in ("docker", "podman"):
+        answer = runner([program, "ps", "--all", "--format", CONTAINER])
+        if answer is None or answer[0] != 0:
+            continue
+        answered = True
+        for line in answer[1].splitlines():
+            parts = line.split("\t")
+            if len(parts) != 3 or not all(WORD.fullmatch(p) for p in parts):
+                continue
+            name, image, state = parts
+            image = image.split("@", 1)[0]
+            if MADE_UP.fullmatch(name):
+                # The next one gets another name, so the image counts, marked as nameless.
+                name = re.sub(r":[^:/]*$", "", image) + " (no name)"
+            found[name] = {"name": name, "image": image, "state": state.lower()}
+    return [found[name] for name in sorted(found)][:MAX_CONTAINERS] if answered else None
+
+
 # -- the file -----------------------------------------------------------------------------
 
 
@@ -207,6 +251,7 @@ def collect(
     before: dict[str, Any],
     names: Sequence[str] | None = None,
     runner: Run = run,
+    root: Path = Path("/"),
 ) -> dict[str, Any]:
     """The facts now. ``before`` is the previous file, for the disks that sleep."""
     known = before.get("disks")
@@ -219,6 +264,8 @@ def collect(
             known if isinstance(known, dict) else {},
             runner,
         ),
+        "containers": containers(runner),
+        "security": facts_security.collect(now, before.get("security"), runner, root),
     }
 
 

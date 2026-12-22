@@ -390,8 +390,12 @@ INCIDENT = "monitoring.incident"
 APPLY = "system.apply"
 SILENT = "system.silent"
 CERTIFICATE = "system.certificate"
+INVENTORY = "system.inventory"
+ERRORS = "system.errors"
+ORDER_LOST = "system.order_lost"
 TOKEN = "core.token"  # noqa: S105 (a case kind, not a secret)
 DATE = "docs.date"
+VAULT_READS = "security.vault_reads"
 
 
 def _date_subject(data: object) -> str | None:
@@ -467,6 +471,21 @@ def listen(cases: Cases, subscribe: Any) -> None:
         if isinstance(machine, str):
             cases.clear(SILENT, f"machine:{machine}", key="case.signal.back")
 
+    def inventory_new(event: Event) -> None:
+        machine = event.data.get("machine")
+        if isinstance(machine, str):
+            cases.signal(
+                INVENTORY,
+                f"machine:{machine}",
+                key="case.signal.inventory_new",
+                data={k: event.data.get(k) for k in ("kind", "name", "count")},
+            )
+
+    def inventory_settled(event: Event) -> None:
+        machine = event.data.get("machine")
+        if isinstance(machine, str):
+            cases.clear(INVENTORY, f"machine:{machine}", key="case.signal.inventory_settled")
+
     # One case per host and machine: one machine's renewal does not hide another's expiry.
     def certificate_expiring(event: Event) -> None:
         host, machine = event.data.get("host"), event.data.get("machine")
@@ -527,10 +546,60 @@ def listen(cases: Cases, subscribe: Any) -> None:
 
     subscribe("docs.date.due", date_due)
     subscribe("docs.dates.checked", dates_checked)
+
+    # No clear: whether the reads were right is for a person or the Concierge to say.
+    def vault_reads(event: Event) -> None:
+        principal, why = event.data.get("principal"), event.data.get("why")
+        if isinstance(principal, str) and why in ("limit", "items", "reads", "tokens", "made"):
+            cases.signal(
+                VAULT_READS,
+                principal,
+                key=f"case.signal.vault_reads_{why}",
+                data={
+                    k: event.data[k]
+                    for k in ("limit", "items", "reads", "tokens", "usual")
+                    if k in event.data
+                },
+            )
+
+    subscribe("security.vault.reads_unusual", vault_reads)
     subscribe("core.token.ending", token_ending)
     subscribe("core.token.renewed", token_renewed)
     subscribe("system.machine.silent", machine_silent)
     subscribe("system.machine.back", machine_back)
+
+    def errors_new(event: Event) -> None:
+        machine = event.data.get("machine")
+        if isinstance(machine, str):
+            jump = event.data.get("kind") == "jump"
+            cases.signal(
+                ERRORS,
+                f"machine:{machine}",
+                key="case.signal.errors_jump" if jump else "case.signal.errors_new",
+                data={k: event.data.get(k) for k in ("name", "count")},
+            )
+
+    def errors_settled(event: Event) -> None:
+        machine = event.data.get("machine")
+        if isinstance(machine, str):
+            cases.clear(ERRORS, f"machine:{machine}", key="case.signal.errors_settled")
+
+    # No clear: what an order did that never came back is for a person to look at.
+    def order_lost(event: Event) -> None:
+        machine = event.data.get("machine")
+        if isinstance(machine, str):
+            cases.signal(
+                ORDER_LOST,
+                f"machine:{machine}",
+                key="case.signal.order_lost",
+                data={k: event.data.get(k) for k in ("id", "action", "role")},
+            )
+
+    subscribe("system.order.lost", order_lost)
+    subscribe("system.errors.new", errors_new)
+    subscribe("system.errors.settled", errors_settled)
+    subscribe("system.inventory.new", inventory_new)
+    subscribe("system.inventory.settled", inventory_settled)
     subscribe("system.certificate.expiring", certificate_expiring)
     subscribe("system.certificate.renewed", certificate_renewed)
     subscribe("monitoring.incident.opened", incident_opened)

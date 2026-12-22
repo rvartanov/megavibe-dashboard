@@ -16,9 +16,13 @@ A case closes by itself when its signal clears, or by hand with a note.
 | `monitoring.incident` | `check:<id>` | `monitoring.incident.opened` | `monitoring.incident.closed` |
 | `system.apply` | `machine:<name>` | `system.routes.apply_failed` (the machine is paused) | `system.routes.applied`, `system.routes.resumed` |
 | `system.silent` | `machine:<name>` | `system.machine.silent` (no report for 15 minutes) | `system.machine.back` |
+| `system.errors` | `machine:<name>` | `system.errors.new` (a new kind of error in the logs, or a clear jump) | `system.errors.settled` (marked as known, or gone) |
+| `system.order_lost` | `machine:<name>` | `system.order.lost` (an order that never came back) | nothing; a person looks and closes it |
+| `system.inventory` | `machine:<name>` | `system.inventory.new` (a service, timer, container or open port that was not there before) | `system.inventory.settled` (marked as expected, or gone) |
 | `system.certificate` | `host:<name>@<machine>` | `system.certificate.expiring` (the last 14 days, or the last sixth of its lifetime when that is shorter) | `system.certificate.renewed` |
 | `core.token` | `agent:<name>` | `core.token.ending` (the agent's last token runs out within 7 days) | `core.token.renewed` |
 | `docs.date` | `register:<name>.<key>.<field>` | `docs.date.due` (a due date in a register is 30, 7 or 1 days away, or the days in its `warn_days`) | `docs.dates.checked` without it (the date moved, the entry retired) |
+| `security.vault_reads` | `agent:<name>` or `person:<name>` | `security.vault.reads_unusual` (a credential reaches the read limit, reads far more secrets than before, or makes many vault tokens) | by hand |
 | `concierge.overflow` | `estate:all` | a new case while 200 are open | by hand |
 
 A signal keeps the catalogue key of its text, our own text in both languages where the
@@ -58,7 +62,9 @@ MCP tools: `concierge_cases`, `concierge_case`, `concierge_case_note` and
 
 The `concierge` role holds what it may read freely, and the estate's change actions in mode
 `approve` (ADR 0009 decision 3): the Concierge can propose every fix, and each one runs only
-after the maintainer confirms the exact action with a passkey. On the Roles page give the role:
+after the maintainer confirms the exact action with a passkey. Agents › Connect an AI service
+offers "Make the Concierge role" while there is none (for whoever may also
+give rights, `core.grant.manage`), and gives it exactly this:
 
 | Grant | Mode |
 |---|---|

@@ -3,6 +3,7 @@
 // Plain ES module, no build step. Every text goes through ctx.t, every interpolation through
 // esc(); actors, actions and targets are data, shown as text only.
 import { esc } from "/static/ds/js/nav.js";
+import { actorName } from "/static/actor.js";
 import { formatDateTime } from "/static/ds/js/i18n.js";
 
 const PAGE = 100;
@@ -41,12 +42,18 @@ export function dayBounds(text) {
   return { from: start.toISOString(), to: end.toISOString() };
 }
 
+// The name a person knows, and under it the exact one, which the filter takes.
+function who(ctx, actor) {
+  const name = actorName(ctx, actor);
+  return `${esc(name)}${name === actor ? "" : `<br><span class="ds-muted">${esc(actor)}</span>`}`;
+}
+
 function auditRow(ctx, e) {
   const { t } = ctx;
   const outcome = label(t, `log.outcome.${e.outcome}`, e.outcome);
   return `<tr><td>${quietIcon(ctx, OUTCOME_ICON[e.outcome] || "circle-help", outcome, OUTCOME_TONE[e.outcome])}</td>
     <td class="mvd-nowrap">${esc(formatDateTime(e.time))}</td>
-    <td>${esc(e.actor)}</td>
+    <td>${who(ctx, e.actor)}</td>
     <td>${esc(label(t, `action.${e.action}`, e.action))}<br><span class="ds-muted">${esc(e.action)}</span></td>
     <td class="mvd-break">${esc(e.target)}</td></tr>`;
 }
@@ -87,7 +94,7 @@ async function showAudit(ctx) {
       <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("log.filter.apply"))}</button>
       ${filtered ? `<a class="ds-btn" href="#/log">${esc(t("log.filter.clear"))}</a>` : ""}</div>
     </form></details>
-    ${entries.length ? `<div class="ds-table-wrap"><table class="ds-table mvd-log"><caption class="ds-visually-hidden">${esc(t("log.audit"))}</caption><thead><tr>
+    ${entries.length ? `<div class="ds-table-wrap" tabindex="0" role="group" aria-label="${esc(t("log.audit"))}"><table class="ds-table mvd-log"><caption class="ds-visually-hidden">${esc(t("log.audit"))}</caption><thead><tr>
       <th scope="col"><span class="ds-visually-hidden">${esc(t("log.col.outcome"))}</span></th>
       <th scope="col">${esc(t("log.col.time"))}</th><th scope="col">${esc(t("log.col.actor"))}</th>
       <th scope="col">${esc(t("log.col.action"))}</th><th scope="col">${esc(t("log.col.target"))}</th></tr></thead>
@@ -151,10 +158,10 @@ async function showReports(ctx) {
   const { main, t, json } = ctx;
   const rows = await json("/api/core/reports?limit=200");
   main.innerHTML = `<h1>${esc(t("domain.log"))}</h1>${tabs(t, "reports")}<p>${esc(t("log.reports.intro"))}</p>
-    ${rows.length ? `<div class="ds-table-wrap"><table class="ds-table mvd-log"><caption class="ds-visually-hidden">${esc(t("log.reports"))}</caption><thead><tr>
+    ${rows.length ? `<div class="ds-table-wrap" tabindex="0" role="group" aria-label="${esc(t("log.reports"))}"><table class="ds-table mvd-log"><caption class="ds-visually-hidden">${esc(t("log.reports"))}</caption><thead><tr>
       <th scope="col">${esc(t("log.col.time"))}</th><th scope="col">${esc(t("log.col.actor"))}</th>
       <th scope="col">${esc(t("log.col.action"))}</th><th scope="col">${esc(t("log.col.target"))}</th></tr></thead><tbody>
-      ${rows.map((r) => `<tr><td class="mvd-nowrap">${esc(formatDateTime(r.at))}</td><td>${esc(r.actor)}</td>
+      ${rows.map((r) => `<tr><td class="mvd-nowrap">${esc(formatDateTime(r.at))}</td><td>${who(ctx, r.actor)}</td>
         <td>${esc(label(t, `action.${r.action}`, r.action))}</td><td class="mvd-break">${esc(r.target)}</td></tr>`).join("")}
       </tbody></table></div>` : `<p>${esc(t("log.reports.none"))}</p>`}`;
 }
@@ -168,7 +175,7 @@ async function showApprovalHistory(ctx) {
       const withdrawn = a.status === "rejected" && a.reason === "withdrawn";
       return `<li class="ds-card"><p>${quietIcon(ctx, APPROVAL_ICON[a.status] || "circle-help", withdrawn ? t("log.approval.withdrawn") : state)}
         <strong>${esc(label(t, `action.${a.action}`, a.action))}</strong>${a.scope ? ` <span class="ds-muted">${esc(a.scope)}</span>` : ""}</p>
-        <p class="ds-muted">${esc(t("log.approvals.line", { who: a.actor, asked: formatDateTime(a.created_at) }))}</p>
+        <p class="ds-muted">${esc(t("log.approvals.line", { who: actorName(ctx, a.actor), asked: formatDateTime(a.created_at) }))}</p>
         ${a.reason && !withdrawn ? `<p>${esc(t("log.approvals.reason", { reason: a.reason }))}</p>` : ""}</li>`;
     }).join("")}</ul>` : `<p>${esc(t("log.approvals.none"))}</p>`}`;
 }

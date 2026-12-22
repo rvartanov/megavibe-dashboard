@@ -6,6 +6,7 @@
 // Each typed field has its own explicit Save; a value set on the server is read only; a
 // secret is write only (Set / Replace / Remove) and is never shown back.
 import { esc } from "/static/ds/js/nav.js";
+import { figure, partOf } from "/static/brand.js";
 import { formatDateTime } from "/static/ds/js/i18n.js";
 import { iconSvg } from "/static/ds/js/icons.js";
 
@@ -192,7 +193,6 @@ function fieldHtml(ctx, s, may, secrets, clears) {
   const preview = clears
     ? `<p class="ds-hint mvd-settings__clears" id="${id}-clears">${iconSvg("triangle-alert", { size: 16 })}<span>${esc(t("settings.secret.clears"))}</span></p>`
     : "";
-  const described = clears ? ` aria-describedby="${id}-clears"` : "";
   return `<form class="mvd-settings__field" data-key="${esc(s.key)}" data-kind="${esc(s.kind)}">
     <label class="ds-field" for="${id}"><span class="ds-label">${esc(t(s.label))}</span>${inputHtml(ctx, s, id, clears ? `${id}-clears` : "")}${hint}</label>
     ${preview}<p>${source}</p>
@@ -203,9 +203,10 @@ function fieldHtml(ctx, s, may, secrets, clears) {
 function aboutHtml(ctx, line) {
   const { t } = ctx;
   const values = (line && line.values) || {};
-  return `<dl class="mvd-settings__about">
+  return `${figure()}<dl class="mvd-settings__about">
     <dt>${esc(t("settings.about.version"))}</dt><dd>${esc(values.version || "")}</dd>
-    <dt>${esc(t("settings.about.backup"))}</dt><dd>${esc(values.backup_at ? formatDateTime(values.backup_at) : t("settings.about.no_backup"))}</dd></dl>`;
+    <dt>${esc(t("settings.about.backup"))}</dt><dd>${esc(values.backup_at ? formatDateTime(values.backup_at) : t("settings.about.no_backup"))}</dd></dl>
+    <p><a href="#/reception?setup=1">${esc(t("setup.open_list"))}</a></p><p>${partOf(t)}</p>`;
 }
 
 // Background work: one line per job, with its state (icon and word), last run, and the
@@ -234,7 +235,7 @@ function jobsHtml(ctx, line) {
   }).join("")}</ul>`;
 }
 
-function cardHtml(ctx, topic, rows, line, byKey, may, secrets, mayDns, clearing) {
+function cardHtml(ctx, topic, rows, line, byKey, may, secrets, mayDns, clearing, open) {
   const { t } = ctx;
   const head = `<h2 id="settings-${topic}">${esc(t(`settings.topic.${topic}`))}</h2>`;
   const status = line ? statusLine(ctx, line, byKey) : "";
@@ -245,7 +246,7 @@ function cardHtml(ctx, topic, rows, line, byKey, may, secrets, mayDns, clearing)
     extra = `<div class="mvd-form-actions"><button class="ds-btn" type="button" data-mail-test>${esc(t("settings.mail.test"))}</button></div>`;
   } else if (topic === "dns" && mayDns) {
     extra = `<div class="mvd-form-actions"><button class="ds-btn" type="button" data-dns-test>${esc(t("settings.dns.test"))}</button></div>
-      <p class="ds-muted">${esc(t("settings.dns.read_only"))} <a href="#/system">${esc(t("settings.dns.overview"))}</a></p>`;
+      <p class="ds-muted">${esc(t("settings.dns.read_only"))} <a href="#/domains?tab=dns">${esc(t("settings.dns.overview"))}</a></p>`;
   } else if (topic === "github") {
     extra = `<div class="mvd-form-actions"><button class="ds-btn" type="button" data-github-check>${esc(t("settings.github.check"))}</button></div>
       <p class="ds-muted">${esc(t("settings.github.roles"))} <a href="#/roles">${esc(t("domain.roles"))}</a></p>`;
@@ -255,7 +256,9 @@ function cardHtml(ctx, topic, rows, line, byKey, may, secrets, mayDns, clearing)
     extra = aboutHtml(ctx, line);
   }
   const said = ["mail", "dns", "github"].includes(topic) ? '<p class="mvd-settings__said" role="status" aria-live="polite"></p>' : "";
-  return `<section class="ds-card mvd-settings__card" data-topic="${esc(topic)}" aria-labelledby="settings-${topic}">${head}${status}${intro}${fields}${extra}${said}</section>`;
+  return `<section class="ds-card mvd-settings__card" data-topic="${esc(topic)}" aria-labelledby="settings-${topic}">${head}${intro}${status}
+    <details class="mvd-mon-more" data-fold${open ? " open" : ""}><summary aria-describedby="settings-${topic}">${esc(t(fields ? "settings.unfold" : "settings.unfold_view"))}</summary>
+    <div class="mvd-settings__body">${fields}${extra}</div></details>${said}</section>`;
 }
 
 function problemKey(error) {
@@ -305,14 +308,27 @@ export async function showSettings(ctx) {
   const order = answer.order || [];
   const rank = (topic) => (order.includes(topic) ? order.indexOf(topic) : order.length);
   topics.sort((a, b) => rank(a) - rank(b));
+  // A card shows its status; its fields unfold. Open: what is broken, what a link asks for, and
+  // whatever was open before a redraw.
+  const query = ctx.shownCard ? null : new URLSearchParams(location.hash.split("?")[1] || "").get("card");
+  const wasOpen = new Set([...main.querySelectorAll(".mvd-settings__card:has(> details[open])")].map((el) => el.dataset.topic));
+  const isOpen = (topic) => wasOpen.has(topic) || topic === query || (!ctx.shownCard && lines[topic]?.state === "problem");
   const cards = topics
-    .map((topic) => cardHtml(ctx, topic, answer.settings.filter((s) => s.topic === topic), lines[topic], byKey, may, answer.secrets, mayDns, clearing))
+    .map((topic) => cardHtml(ctx, topic, answer.settings.filter((s) => s.topic === topic), lines[topic], byKey, may, answer.secrets, mayDns, clearing, isOpen(topic)))
     .join("");
   main.innerHTML = `<div class="mvd-settings"><h1>${esc(t("settings.title"))}</h1>
     <p>${esc(t("settings.intro"))} <a href="#/account">${esc(t("account.page"))}</a> · <a href="#/push">${esc(t("push.title"))}</a></p>
     ${may ? `<p class="ds-muted">${esc(t("settings.strong_note"))}</p>` : ""}
     <p id="settings-status" role="status" aria-live="polite"></p>${cards}</div>`;
   const root = main.querySelector(".mvd-settings");
+  // A link to one card (#/settings?card=mail), once: a redraw after saving stays where it was.
+  ctx.shownCard = true;
+  const asked = topics.includes(query) && root.querySelector(`#settings-${query}`);
+  if (asked) {
+    asked.tabIndex = -1;
+    asked.focus({ preventScroll: true });
+    asked.closest(".mvd-settings__card").scrollIntoView({ block: "start" });
+  }
   // Every message goes next to what it is about: the field, or the card for a test.
   const say = (near, key, vars) => { saidFor(root, near).textContent = t(key, vars); };
   const hush = (near) => { saidFor(root, near).textContent = ""; };

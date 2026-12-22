@@ -11,6 +11,7 @@ import json
 from collections.abc import Iterator, Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -224,7 +225,6 @@ def test_the_signature_matches_the_standard_webhooks_scheme() -> None:
 
 def test_a_filed_proposal_wakes_the_concierge(core: Core) -> None:
     from collections.abc import Mapping as M
-    from typing import Any
 
     from mvd.core.mcp import run_tool
     from mvd.core.tools import Tool
@@ -407,3 +407,69 @@ def test_a_schedule_in_between_leaves_no_old_reminder(core: Core) -> None:
     core.wakes.set_schedule(agent.id, 30, person)
     core.wakes.set_webhook(agent.id, HOOK, person)
     assert core.wakes.deliver_due(inbox, now=T0 + timedelta(hours=2)) == 0
+
+
+def test_a_try_is_signed_marked_and_changes_nothing_that_waits(
+    core: Core, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("mvd.core.wake.TEST_SPACING", 0.0)
+    person = _person(core)
+    agent = core.identities.add("concierge-ai", Kind.AGENT)
+    secret = core.wakes.set_webhook(agent.id, HOOK, person)
+    core.wakes.wake([agent.id])
+    before = core.wakes.get(agent.id)
+    inbox = Inbox()
+    assert core.wakes.attempt(core.wakes.hook(agent.id), inbox) is None
+    url, headers, body = inbox.calls[0]
+    assert url == HOOK
+    assert _verify(secret, headers, body)
+    told = json.loads(body)
+    assert (told["type"], told["test"], told["reminder"]) == ("mvd.wake", True, False)
+    inbox.fail = "HTTP 500"
+    assert core.wakes.attempt(core.wakes.hook(agent.id), inbox) == "HTTP 500"
+    assert core.wakes.get(agent.id) == before
+    # What waited still goes out by itself, and is no try.
+    inbox.fail = None
+    assert core.wakes.deliver_due(inbox, now=T0) == 1
+    assert "test" not in json.loads(inbox.calls[-1][2])
+
+
+def test_only_a_webhook_can_be_tried(core: Core) -> None:
+    person = _person(core)
+    agent = core.identities.add("round-ai", Kind.AGENT)
+    with pytest.raises(WakeError, match="no webhook"):
+        core.wakes.hook(agent.id)
+    core.wakes.set_schedule(agent.id, 30, person)
+    with pytest.raises(WakeError, match="no webhook"):
+        core.wakes.hook(agent.id)
+
+
+def test_the_api_tries_a_webhook_for_who_may_set_it(
+    core: Core, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    person = _person(core)
+    other = core.identities.add("reader", Kind.PERSON)
+    core.permissions.grant(other, by=person, bootstrap=True, pattern="core.wake.read")
+    agent = core.identities.add("concierge-ai", Kind.AGENT)
+    core.wakes.set_webhook(agent.id, HOOK, person)
+    inbox = Inbox()
+    monkeypatch.setattr("mvd.core.wake.http_send", inbox)
+    client = TestClient(create_app(core), base_url=MVD)
+
+    def post(who: Principal) -> Any:
+        token = core.identities.issue_token(who.id, "t")[1]
+        return client.post(
+            f"/api/core/wake/{agent.id}/test", headers={"Authorization": f"Bearer {token}"}
+        )
+
+    assert post(other).status_code == 403
+    assert inbox.calls == []
+    assert post(person).json() == {"sent": True, "error": None}
+    assert post(person).status_code == 429  # not a way to flood somebody
+    assert len(inbox.calls) == 1
+    asked = [e for e in core.audit.entries() if e.target.endswith("test") and e.outcome == "ok"]
+    assert len(asked) == 1  # what was not sent is not told as done
+    said = [e for e in core.audit.entries() if e.action == "core.wake.manage"][-1]
+    assert said.target.endswith("test")
+    core.wakes.clear(agent.id)
+    assert post(person).status_code == 400

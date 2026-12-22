@@ -3,9 +3,9 @@
 ``mvd system watch`` runs from a timer. For every enrolled machine it publishes whether the
 agent has gone silent or is back, and for every certificate in the agent's last report whether
 it expires soon or not. For every active agent it publishes whether its tokens run out within
-a week (issue #101), so nobody has to look at token expiry. The Concierge's cases follow
-these events; publishing the same state again changes nothing there. No secrets and no
-report text beyond host names and dates.
+a week (issue #101), so nobody has to look at token expiry, and for every order to a machine
+that it never came back (ADR 0016). The Concierge's cases follow these events; publishing the same
+state again changes nothing there. No secrets and no report text beyond host names and dates.
 """
 
 from __future__ import annotations
@@ -16,21 +16,13 @@ from typing import Any
 
 from mvd.core.context import Core
 from mvd.core.identity import Kind
+from mvd.system.certificates import when
+from mvd.system.orders import Orders
 from mvd.system.runtime import expiry_state
 
 ACTOR = "operator:cli"
 SILENT_AFTER = timedelta(minutes=15)
 TOKEN_WITHIN = timedelta(days=7)
-
-
-def _when(value: object) -> datetime | None:
-    if not isinstance(value, str):
-        return None
-    try:
-        found = datetime.fromisoformat(value)
-    except ValueError:
-        return None
-    return found if found.tzinfo else found.replace(tzinfo=UTC)
 
 
 def watch(core: Core, now: datetime | None = None) -> dict[str, int]:
@@ -44,7 +36,7 @@ def watch(core: Core, now: datetime | None = None) -> dict[str, int]:
     counts = {"machines": 0, "silent": 0, "expiring": 0}
     for name, last_seen, body in rows:
         counts["machines"] += 1
-        seen = _when(last_seen)
+        seen = when(last_seen)
         if seen is None or now - seen > SILENT_AFTER:
             counts["silent"] += 1
             core.events.publish(
@@ -59,9 +51,9 @@ def watch(core: Core, now: datetime | None = None) -> dict[str, int]:
         for cert in report.get("certificates") or []:
             if not isinstance(cert, dict) or not isinstance(cert.get("host"), str):
                 continue
-            after = _when(cert.get("not_after"))
+            after = when(cert.get("not_after"))
             data = {"machine": name, "host": cert["host"]}
-            starts = _when(cert.get("not_before"))  # not sent by an older agent
+            starts = when(cert.get("not_before"))  # not sent by an older agent
             # Also of a certificate that did not verify: an expired one never does.
             if after is not None and expiry_state(after, now, starts) != "valid":
                 counts["expiring"] += 1
@@ -69,10 +61,15 @@ def watch(core: Core, now: datetime | None = None) -> dict[str, int]:
                 core.events.publish(
                     "system.certificate.expiring",
                     ACTOR,
-                    {**data, "not_after": cert["not_after"], "days": days},
+                    {**data, "not_after": after.isoformat(), "days": days},
                 )
             elif after is not None:
                 core.events.publish("system.certificate.renewed", ACTOR, data)
+    # Orders for machines (ADR 0016): end what nobody fetched, tell what never came back.
+    lost = Orders(core, now=lambda: now).tidy()
+    counts["orders_lost"] = len(lost)
+    for order in lost:
+        core.events.publish("system.order.lost", ACTOR, order)
     counts["tokens_ending"] = 0
     ends_of = core.identities.agent_token_ends()
     watched = {agent for _, agent, _ in ends_of}

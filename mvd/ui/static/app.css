@@ -1,8 +1,27 @@
 /* MVD layout on top of the vendored design system. Tokens only, no raw colours. */
 .mvd-spacer{flex:1}
 .mvd-brand-name{font-weight:700;letter-spacing:.04em}
+/* The artwork (brand.js): one drawing per theme, chosen like the design system's tokens. */
+.mvd-art{flex:none}
+.mvd-art--dark{display:none}
+:root[data-theme="dark"] .mvd-art--light{display:none}
+:root[data-theme="dark"] .mvd-art--dark{display:inline}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]) .mvd-art--light{display:none}
+  :root:not([data-theme="light"]) .mvd-art--dark{display:inline}
+}
+.mvd-figure{display:block;line-height:0}
+.mvd-figure-page{display:grid;justify-items:center;gap:var(--space-3);padding-block:var(--space-4);text-align:center}
+.mvd-figure-page p{margin:0}
+.mvd-part-of{display:inline-flex;align-items:center;gap:var(--space-2);min-height:var(--target-min)}
 /* A long name or setting breaks instead of pushing the page wider than the screen. */
 .ds-main{overflow-wrap:break-word}
+/* Headings on a page keep their distance from what is above them; a class of its own wins. */
+:where(.ds-main) h2:where(:not(:first-child)){margin-top:var(--space-5)}
+:where(.ds-main) section:where(:not(:first-child)){margin-top:var(--space-5)}
+:where(.ds-main) section.ds-card:where(:not(:first-child)){margin-top:0}
+:where(.ds-main) :is(h1,h2,h3){margin-bottom:var(--space-2)}
+:where(.ds-main) h3:where(:not(:first-child)){margin-top:var(--space-4)}
 /* The Concierge panel: closed until asked for. Beside the page on a wide screen, over it on a
    narrower one, absent on a phone (there Concierge is a tab). */
 .ds-domain-shell .mvd-concierge{--bar:calc(var(--control) + 21px);position:sticky;top:var(--bar);display:flex;flex-direction:column;gap:var(--space-3);height:calc(100vh - var(--bar));padding:var(--space-3);background:var(--surface);border-inline-start:1px solid var(--ring)}
@@ -16,9 +35,10 @@
 .mvd-concierge__log li{padding:var(--space-2) var(--space-3);border-radius:var(--radius-s);background:var(--subtle)}
 .mvd-concierge__log li.mvd-mine{background:var(--wash);justify-self:end}
 .mvd-concierge__form{display:grid;gap:var(--space-2)}
-.mvd-health{display:grid;gap:var(--space-3);grid-template-columns:repeat(auto-fill,minmax(14rem,1fr));list-style:none;margin:0;padding:0}
-.mvd-health .ds-card{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-3)}
 .mvd-signin{max-width:var(--entry-width);margin-inline:auto}
+.mvd-signin .mvd-figure{margin-bottom:var(--space-3)}
+/* Without the menu (signed out) the page takes the whole width, not the menu's column. */
+.ds-domain-shell .ds-frame:has(>.ds-domains[hidden]){grid-template-columns:minmax(0,1fr)}
 @media (min-width:1101px){.ds-domain-shell .ds-frame.mvd-with-concierge{grid-template-columns:var(--domains-width) minmax(0,1fr) minmax(280px,22rem)}}
 @media (max-width:1100px){.ds-domain-shell .mvd-concierge{position:fixed;inset:0;z-index:30;height:auto;border:0}}
 @media (max-width:600px){.ds-domain-shell .mvd-concierge,.mvd-concierge-open{display:none}}
@@ -69,20 +89,22 @@
 .mvd-tree .mvd-tree{margin-inline-start:var(--space-4)}
 .mvd-tree summary{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2);min-height:var(--control);cursor:pointer}
 .mvd-run{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-3)}
-.mvd-routes{list-style:none;margin:0 0 var(--space-4);padding:0;display:grid;gap:var(--space-3)}
+.mvd-routes{list-style:none;margin:0 0 var(--space-4);padding:0;display:grid;grid-template-columns:minmax(0,1fr);gap:var(--space-3)}
 .mvd-route{display:flex;flex-wrap:wrap;align-items:flex-start;gap:var(--space-3)}
-.mvd-route__body{display:grid;flex:1 1 14rem;gap:var(--space-1);min-width:0;overflow-wrap:anywhere}
+.mvd-route__body{display:grid;grid-template-columns:minmax(0,1fr);flex:1 1 14rem;gap:var(--space-1);min-width:0;overflow-wrap:anywhere}
 .mvd-route__actions,.mvd-form-actions{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2)}
 .mvd-access--funnel{--tone:var(--state-degraded)}
 .mvd-access--public{--tone:var(--state-failed)}
 .mvd-cert--valid,.mvd-cert--managed{--tone:var(--state-healthy)}
 .mvd-cert--expiring{--tone:var(--state-degraded)}
 .mvd-cert--expired{--tone:var(--state-failed)}
-.mvd-machine__list{margin:0 0 var(--space-2);padding-inline-start:var(--space-4);display:grid;gap:var(--space-1)}
+.mvd-machine__list{overflow-wrap:anywhere;margin:0 0 var(--space-2);padding-inline-start:var(--space-4);display:grid;gap:var(--space-1)}
 .mvd-dns__records{list-style:none;padding:0}
 .mvd-dns__record{display:flex;align-items:flex-start;gap:var(--space-2);padding:var(--space-2) 0;border-top:1px solid var(--subtle)}
 .mvd-dns__type{font-family:var(--font-mono);font-weight:600}
-.mvd-machine__report h4{margin:var(--space-2) 0 var(--space-1);font-size:var(--type-small)}
+.mvd-machine__health{list-style:none;padding-inline-start:0}
+.mvd-machine__health .mvd-state{vertical-align:middle}
+.mvd-machine__report h2{margin:var(--space-4) 0 var(--space-1);font-size:var(--type-body)}
 .mvd-code{font-family:var(--font-mono);overflow-wrap:anywhere;user-select:all}
 .mvd-route-form{display:grid;gap:var(--space-2);max-width:var(--entry-width);margin-bottom:var(--space-4)}
 .mvd-route-form[hidden],.mvd-route-form [hidden]{display:none}
@@ -101,6 +123,7 @@
 .mvd-reveal[hidden],.mvd-item [hidden],.mvd-confirm[hidden]{display:none}
 .mvd-reveal__value{font-family:var(--font-mono)}
 .mvd-vault-search{align-items:flex-end;margin-bottom:var(--space-3)}
+.mvd-vault-search .ds-field{margin:0;flex:0 1 24rem;min-width:0}
 .mvd-item__name{display:flex;align-items:center;gap:var(--space-2)}
 .mvd-proposals{list-style:none;margin:0 0 var(--space-4);padding:0;display:grid;gap:var(--space-3)}
 .mvd-thread{margin-bottom:var(--space-4)}
@@ -113,10 +136,7 @@
 /* Monitoring: one sentence first, then rows a person reads top to bottom. Tokens only. */
 .mvd-mon-head{display:flex;align-items:center;gap:var(--space-2);font-size:var(--type-h3);font-weight:600;margin:0 0 var(--space-2)}
 .mvd-mon-head .mvd-state .ds-i{width:28px;height:28px}
-.mvd-tabs{display:flex;flex-wrap:wrap;gap:var(--space-1);border-bottom:1px solid var(--subtle);margin-bottom:var(--space-4)}
-.mvd-tab{display:inline-flex;align-items:center;min-height:var(--target-min);padding:0 var(--space-3);color:var(--secondary);text-decoration:none;border-bottom:3px solid transparent}
-.mvd-tab[aria-current]{color:var(--ink);font-weight:600;border-bottom-color:var(--accent)}
-.mvd-tab:focus-visible,.mvd-mon-row:focus-visible{outline:var(--focus-ring-width) solid var(--focus);outline-offset:var(--focus-ring-offset)}
+.mvd-mon-row:focus-visible{outline:var(--focus-ring-width) solid var(--focus);outline-offset:var(--focus-ring-offset)}
 .mvd-mon-section{margin-top:var(--space-5)}
 .mvd-mon-section>h2{font-size:var(--type-h3);margin:0 0 var(--space-2)}
 .mvd-mon-section__head{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:var(--space-2)}
@@ -128,6 +148,14 @@ a.mvd-mon-row:hover .mvd-mon-row__body strong{text-decoration:underline}
 .mvd-mon-row__title{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2)}
 .mvd-mon-thing{padding:var(--space-2) 0;border-top:1px solid var(--subtle)}
 .mvd-mon-thing>a{display:inline-flex;align-items:center;min-height:var(--target-min)}
+.mvd-mon-thing__head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:0 var(--space-4)}
+.mvd-mon-thing__head>a,.mvd-mon-thing__tools a{display:inline-flex;align-items:center;min-height:var(--target-min)}
+.mvd-mon-thing__tools{display:inline-flex;flex-wrap:wrap;gap:0 var(--space-4);font-size:var(--type-secondary)}
+.mvd-mon-title{margin-bottom:var(--space-4)}
+.mvd-mon-title:focus{outline:none}
+.mvd-mon-fieldset{border:0;margin:0 0 var(--space-4);padding:0;min-width:0}
+.mvd-mon-urgency{align-items:flex-start}
+[hidden].ds-callout{display:none}
 .mvd-mon-more{margin-top:var(--space-2)}
 .mvd-mon-more>summary{padding:var(--space-2) 0;cursor:pointer;color:var(--secondary)}
 .mvd-mon-checks li,.mvd-mon-recent li{display:flex;align-items:flex-start;gap:var(--space-2);padding:var(--space-1) 0;font-size:var(--type-secondary);overflow-wrap:anywhere}
@@ -182,14 +210,15 @@ a.mvd-mon-row:hover .mvd-mon-row__body strong{text-decoration:underline}
   overflow-wrap: anywhere;
   font-size: var(--type-secondary);
 }
-.mvd-waits ul {
-  padding-left: var(--space-4);
-}
 
 /* Settings (#/settings): one card per topic, the status line first, fields stacked. */
 .mvd-settings{display:grid;gap:var(--space-4)}
 .mvd-settings__card{position:relative;display:grid;gap:var(--space-3)}
-.mvd-settings__card>h2{margin:0}
+.mvd-settings__card>h2,.mvd-settings__card>p{margin:0}
+.mvd-settings>h1,.mvd-settings>p{margin:0}
+#settings-status:empty{position:absolute}
+.mvd-settings__card>.mvd-mon-more{margin:0}
+.mvd-settings__body{display:grid;gap:var(--space-3)}
 .mvd-settings__status{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2);margin:0}
 .mvd-settings__field{position:relative;display:grid;gap:var(--space-2);padding-top:var(--space-3);border-top:1px solid var(--line)}
 .mvd-settings__field p{margin:0}
@@ -206,6 +235,16 @@ a.mvd-mon-row:hover .mvd-mon-row__body strong{text-decoration:underline}
 .mvd-settings__said:empty{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 .mvd-settings__jobs li{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2);padding:var(--space-2) 0;border-top:1px solid var(--subtle)}
 .mvd-settings__jobs .ds-hint{flex-basis:100%}
+
+/* Agents and People: a step that cannot be taken back opens in place and says what it does. */
+.mvd-confirm-step>summary{display:inline-flex;align-items:center;min-height:var(--control);color:var(--secondary);cursor:pointer;text-decoration:underline}
+.mvd-confirm-step>p{margin:0 0 var(--space-2);max-width:var(--measure)}
+.mvd-step{margin-block-end:var(--space-3)}
+/* A right: what, how it runs (one of three, saves at once) and a way to take it back. */
+.mvd-right{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2) var(--space-3);padding:var(--space-2) 0;border-top:1px solid var(--subtle)}
+.mvd-right .mvd-route__body{flex:1 1 14rem}
+.mvd-modes{display:inline-flex;flex-wrap:wrap;gap:var(--space-1)}
+.mvd-modes [aria-pressed="true"]{background:var(--wash);border-color:var(--accent);font-weight:600}
 .mvd-request {
   display: grid;
   gap: var(--space-2);
@@ -264,9 +303,6 @@ a.mvd-mon-row:hover .mvd-mon-row__body strong{text-decoration:underline}
 .mvd-task .mvd-route__body {
   flex: 1 1 0;
 }
-.mvd-waits ul.mvd-routes {
-  padding: 0;
-}
 .mvd-task[draggable="true"] {
   cursor: grab;
 }
@@ -299,3 +335,44 @@ a.mvd-mon-row:hover .mvd-mon-row__body strong{text-decoration:underline}
 .mvd-nowrap{white-space:nowrap}
 .mvd-break{overflow-wrap:anywhere}
 @media (max-width:40rem){.mvd-log thead{display:none}.mvd-log tr{display:grid;grid-template-columns:auto 1fr;column-gap:var(--space-3);padding:var(--space-3) var(--space-4);border-bottom:1px solid var(--subtle)}.mvd-log td{display:block;padding:0;border:0}.mvd-log td:first-child{grid-row:span 4}.mvd-log td:not(:first-child){grid-column:2}}
+
+/* Reception: what waits on you first, then the estate in compact cards. */
+.mvd-reception{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--space-5)}
+.mvd-reception h2{margin:0 0 var(--space-3)}
+.mvd-reception h2:focus{outline:none}
+.mvd-reception h3{font-size:var(--type-h3);margin:0 0 var(--space-2)}
+.mvd-reception h4{font-size:var(--type-body);margin:0 0 var(--space-1);overflow-wrap:anywhere}
+.mvd-reception #waiting-said:empty{display:none}
+.mvd-waiting+.mvd-waiting{margin-top:var(--space-4)}
+.mvd-waiting .mvd-approvals,.mvd-waiting .mvd-routes{margin:0}
+.mvd-estate{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr));gap:var(--space-3);list-style:none;margin:0;padding:0}
+.mvd-estate__card h3{margin:0}
+.mvd-estate__card h3 a{display:inline-flex;align-items:center;min-height:var(--target-min);color:var(--ink)}
+.mvd-estate__line{display:flex;align-items:flex-start;gap:var(--space-2);margin:0;overflow-wrap:anywhere}
+.mvd-estate__card ul{display:grid;gap:var(--space-1);margin:var(--space-2) 0 0;padding-inline-start:var(--space-4);overflow-wrap:anywhere}
+.mvd-estate__health{display:flex;flex-wrap:wrap;gap:var(--space-2) var(--space-4);list-style:none;margin:var(--space-3) 0 0;padding:0}
+.mvd-estate__agents{list-style:none;margin:0;padding:0}
+.mvd-estate__agent{display:flex;flex-wrap:wrap;align-items:baseline;gap:var(--space-1) var(--space-3);padding:var(--space-2) 0;border-top:1px solid var(--subtle);overflow-wrap:anywhere}
+.mvd-estate__agent .ds-muted{flex-basis:100%;font-size:var(--type-secondary)}
+.mvd-reception{margin-top:var(--space-4)}
+.mvd-reception .mvd-mon-recent .ds-muted{flex:none;white-space:nowrap}
+/* A form behind its own line: add a machine, add a domain. */
+.mvd-fold>summary{min-height:var(--target-min);align-content:center;cursor:pointer}
+.mvd-settings__card{scroll-margin-top:6rem}
+/* The first set-up on the Reception. */
+.mvd-setup ol{list-style:none;margin:var(--space-3) 0 0;padding:0;display:grid;gap:var(--space-3)}
+.mvd-setup li{display:flex;align-items:flex-start;gap:var(--space-2)}
+.mvd-setup li a{font-weight:600}
+.mvd-setup p{margin:0}
+.mvd-setup .mvd-form-actions{margin-top:var(--space-3)}
+
+.mvd-search{display:grid;gap:var(--space-3);margin-bottom:var(--space-4)}
+.mvd-search__row{display:flex;gap:var(--space-2);align-items:flex-end}
+.mvd-search .ds-field{margin:0;min-width:0}
+.mvd-search__row .ds-field{flex:1}
+.mvd-search__row .ds-btn{margin:0}
+.mvd-search__filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr));gap:var(--space-3);margin-top:var(--space-2);align-items:start}
+
+/* A long text field that takes focus stays above the phone bar (the design system does this for
+   the other fields; a browser scrolls a text field to its cursor). */
+@media (max-width:600px){html{scroll-padding-bottom:calc(var(--destination-height) + env(safe-area-inset-bottom,0px) + var(--space-4))}}

@@ -181,3 +181,9 @@ def test_the_access_log_never_shows_a_secret_url() -> None:
     )
     RedactFilter().filter(record)
     assert "/mcp/u/x" not in record.getMessage()
+
+
+def test_the_access_log_never_shows_what_someone_searched_for() -> None:
+    line = '"GET /api/core/search?q=lamp&person=keeper-a HTTP/1.1"'
+    assert redact(line) == '"GET /api/core/search?••• HTTP/1.1"'
+    assert redact("/api/docs/pages?x=1") == "/api/docs/pages?x=1"

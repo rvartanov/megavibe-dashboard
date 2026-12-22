@@ -70,10 +70,14 @@ def _line_detail(kind: str, text: str, source: str) -> str:
 def _register_json(core: Core, who: Principal, name: str, retired: bool) -> dict[str, Any]:
     book = regs.Registers(core.store)
     register = book.register(name)
+    entries = book.entries(name, retired=retired)
+    # People are kept by id; the names go along only for who may see who is here.
+    may_name = core.permissions.allowed(who, "core.principal.read")
     return {
         **register.to_json(),
         "may_edit": core.permissions.allowed(who, regs.REGISTER_WRITE, regs.scope(name)),
-        "entries": [e.to_json() for e in book.entries(name, retired=retired)],
+        "names": book.names(register, entries) if may_name else {},
+        "entries": [e.to_json() for e in entries],
     }
 
 

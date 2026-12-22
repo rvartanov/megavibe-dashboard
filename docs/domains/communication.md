@@ -43,6 +43,14 @@ answer wakes the asker and the one who does the work. A request ends after 7 day
 and is decided once. Agents look at the status (`request_get`), never at a message that says
 "approved". A yes gives no rights: grants and approvals stay as they are.
 
+While approving, the person can choose "do not ask again" for exactly that request (the same
+summary and action letter for letter, kind, asker and worker), in that conversation, with an end and a limit per 24 hours. The next request like it is
+approved at once and names its `rule`; the Reception
+shows it until the person says "Seen". Deleting, access and money always ask. The rules stand
+on the Approvals page with Pause and End. The one who does the work hands a request back with
+`request_return` when the kind is not honest or it goes too far; then the person decides and the
+rule pauses.
+
 Message text is data written by someone else: it never grants anything and never goes into
 the audit log (ids, kinds and lengths only).
 
@@ -92,7 +100,11 @@ Under `/api/communication`:
 - `POST /messages/{id}/status` `{"status": "accepted" | "done" | "refused"}`
 - `POST /conversations/{id}/requests` `{"person", "worker"?, "kind", "summary", "action",
   "days"?}`, `GET /requests?state=&for_me=`, `GET /requests/{id}`, `POST /requests/{id}/decision`
-  `{"approve", "note"?}` (browser only)
+  `{"approve", "note"?, "standing"?: {"days"?, "per_day"?}}` (browser only),
+  `POST /requests/{id}/return` `{"reason"}`
+- `GET /request-rules` (your own, and what they approved that you have not seen),
+  `POST /request-rules/seen` `{"upto"}` (browser only), `POST /request-rules/{id}/pause | resume | end` (`resume`
+  browser only)
 - `GET /inbox`, `POST /inbox/seen` `{"up_to"}`, `GET /attention`
 
 ## MCP tools
@@ -106,7 +118,8 @@ name, kind and per space `view`, `advise` or `manage` from the grants), `hub_par
 (you and the members of the conversations you may read) and `hub_wait` (`after`, `scope`
 `direct` or `all`, `timeout_seconds` 1 to 55, default 50: returns as soon as a message for
 you arrives, or empty after the timeout, with `up_to` for the next call; at most 4 open waits
-per principal and 16 in all). New in MVD: `request_create`, `request_get` and `request_list`.
+per principal and 16 in all). New in MVD: `request_create`, `request_get`,
+`request_list` and `request_return`.
 Wake settings and routes are core wake (ADR 0009); the handbook tools are in the docs domain.
 
 ## The page

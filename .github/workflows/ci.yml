@@ -50,6 +50,11 @@ jobs:
       - name: Mypy
         run: uv run --frozen mypy
 
+      - name: Lint the scripts of the web interface
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund --prefix tools/lint-js
+          npm run lint --prefix tools/lint-js
+
       - name: Pytest
         # Every test, spread over the runner's processors.
         run: uv run --frozen pytest -n auto --dist worksteal

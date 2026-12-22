@@ -27,7 +27,7 @@ from datetime import datetime
 
 from mvd.monitoring.model import Observation, Status, worst
 from mvd.monitoring.monitors import handshake, net
-from mvd.monitoring.monitors.common import plain_error, result, timeout
+from mvd.monitoring.monitors.common import Field, plain_error, result, timeout, timeout_field
 from mvd.monitoring.registry import Check
 
 HTTP_PORT = 80
@@ -36,7 +36,12 @@ PART_SECONDS = 5.0
 PAGE_SECONDS = 10.0
 MAX_BODY = 64 * 1024
 MAX_INTERNAL_NAMES = 20
-SETTINGS = frozenset({"url", "internal_names", "timeout_seconds"})
+FIELDS = (
+    Field("url", "text", required=True),
+    Field("internal_names", "list"),
+    timeout_field(30.0),
+)
+SETTINGS = frozenset(f.name for f in FIELDS)
 MIN_HSTS_SECONDS = 365 * 24 * 3600
 USER_AGENT = "mvd-monitoring/0"
 # At least two labels, and the last one is not a number (that would be an address).

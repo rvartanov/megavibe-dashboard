@@ -67,6 +67,7 @@ def routes(api: APIRouter, core: Core) -> None:
         except CredentialError as exc:
             raise _refused(exc) from None
         return {
+            "passkeys": core.credentials.methods(who.id)["passkeys"],
             "password": found.password,
             "password_last": found.password_last,
             "totp": found.totp,

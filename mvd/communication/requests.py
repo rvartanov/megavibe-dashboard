@@ -17,6 +17,7 @@ service checks the grants, this module that everyone is a member and who may dec
 
 from __future__ import annotations
 
+import re
 import secrets
 import sqlite3
 import unicodedata
@@ -35,6 +36,12 @@ from mvd.communication.conversations import (
     TooMany,
     clean_text,
 )
+from mvd.communication.request_rules import (
+    DEFAULT_PER_DAY,
+    DEFAULT_RULE_DAYS,
+    MIGRATION,
+    RequestRules,
+)
 from mvd.core.identity import Kind, Principal
 from mvd.core.push import both
 from mvd.core.storage import Migration, Schema, Store
@@ -49,6 +56,7 @@ DEFAULT_DAYS = 7
 MAX_DAYS = 30
 PENDING_LIMIT = 20  # open requests per asker
 LIST_LIMIT = 100
+MISLEADING = "no invisible characters or characters that change the order, and no large gaps"
 
 # What a request is about. Everything but ``work`` is marked on the card.
 KINDS = ("work", "delete", "access", "money", "publish", "on_name")
@@ -96,6 +104,7 @@ SCHEMA = Schema(
                 BEGIN SELECT RAISE(ABORT, 'a request is decided once'); END""",
             ),
         ),
+        MIGRATION,
     ),
 )
 
@@ -120,6 +129,14 @@ class Request:
     status: str
     decided_at: str | None
     note: str | None
+    # A person's rule approved it (ADR 0019 part B), until the worker handed it back.
+    rule: str | None
+    returned_at: str | None
+    returned_note: str | None
+
+    @property
+    def by_rule(self) -> bool:
+        return self.rule is not None and self.returned_at is None
 
     def to_json(self) -> dict[str, Any]:
         return dict(self.__dict__)
@@ -127,7 +144,8 @@ class Request:
 
 _SELECT = """SELECT r.id, r.message, r.conversation, r.asker, a.name, r.asker_role, r.worker,
         w.name, r.person, p.name, r.kind, r.summary, r.action, r.created_at, r.expires_at,
-        r.status, r.decided_at, r.note
+        r.status, r.decided_at, r.note, r.rule, r.returned_at,
+        r.returned_note
     FROM comm_request r JOIN principal a ON a.id = r.asker
         JOIN principal w ON w.id = r.worker JOIN principal p ON p.id = r.person"""
 
@@ -139,20 +157,21 @@ _BLANK = (
 )
 
 
-def _hidden(char: str, before: str = "") -> bool:
-    """Whether ``char`` (after ``before``) does not show, or makes the text read differently
-    from what is stored: the person must see all that the one who does the work will read.
-    The joiner and the style selectors of emoji count only right after a symbol, and letters
+def _hidden(char: str, before: str, after: str) -> bool:
+    """Whether ``char`` (between ``before`` and ``after``) does not show, or makes the text
+    read differently from what is stored: the person must see all that the one who does the
+    work will read. The joiner and the style selectors count only inside an emoji, and letters
     written from right to left are refused because they move the numbers next to them."""
-    if char in "\n\t \u00a0\u202f":
+    if char in "\n\t \u00a0\u2009\u202f":
         return False
-    if char in "\u200d\ufe0e\ufe0f":
-        symbol = before != "" and (
-            unicodedata.category(before) in ("So", "Sk", "Sm") or _new_emoji(before)
-        )
-        keycap = char == "\ufe0f" and before != "" and before in "0123456789#*\u203c\u2049"
-        return not (symbol or keycap or (char == "\u200d" and before == "\ufe0f"))
-    if _new_emoji(char):
+    if char == "\u200d":
+        joins = _picture(before) or before == "\ufe0f" or "\U0001f3fb" <= before <= "\U0001f3ff"
+        return not (joins and _picture(after))
+    if char in ("\ufe0e", "\ufe0f"):
+        if after == "\u20e3":
+            return before == "" or before not in "0123456789#*"
+        return not (_picture(before) or before in _STYLED)
+    if _picture(char):
         return False
     return (
         unicodedata.category(char) in ("Cc", "Cf", "Cn", "Co", "Cs", "Zl", "Zp", "Zs")
@@ -163,13 +182,25 @@ def _hidden(char: str, before: str = "") -> bool:
     )
 
 
-def _new_emoji(char: str) -> bool:
-    """An emoji newer than this Python's Unicode table: it shows as a picture or a box."""
-    return "\U0001f300" <= char <= "\U0001faff" and unicodedata.category(char) == "Cn"
+# Signs that have an emoji form but are not in the symbol category.
+_STYLED = tuple("\u203c\u2049\u2139\u2194\u25fb\u25fc\u25fd\u25fe\u2934\u2935\u3030\u303d")
+
+
+def _picture(char: str) -> bool:
+    """A symbol, or an emoji newer than this Python's Unicode table (it shows as a box)."""
+    if char == "" or char in _BLANK:
+        return False
+    category = unicodedata.category(char)
+    return category == "So" or (category == "Cn" and "\U0001f300" <= char <= "\U0001faff")
+
+
+# White space that can push the rest of the text out of view.
+_GAP = re.compile(r"(?:[^\S\n]*\n){5}|[^\S\n]{40}")
 
 
 def _misleading(text: str) -> bool:
-    return any(_hidden(c, text[i - 1] if i else "") for i, c in enumerate(text))
+    around = f"\0{text}\0"
+    return any(_hidden(c, around[i], around[i + 2]) for i, c in enumerate(text))
 
 
 def _iso(moment: datetime) -> str:
@@ -178,9 +209,20 @@ def _iso(moment: datetime) -> str:
 
 def _request(row: sqlite3.Row | tuple[Any, ...], now: str) -> Request:
     values = list(row)
-    if values[15] == "pending" and str(values[14]) <= now:
-        values[15] = "expired"
+    if values[15] == "pending":
+        if values[18] is not None and values[19] is None:
+            values[15], values[16] = "approved", values[13]
+        elif str(values[14]) <= now:
+            values[15] = "expired"
     return Request(*values)
+
+
+@dataclass(frozen=True)
+class Standing:
+    """What the person chose with "do not ask again": how long and how often."""
+
+    days: int = DEFAULT_RULE_DAYS
+    per_day: int = DEFAULT_PER_DAY
 
 
 class Requests:
@@ -189,6 +231,7 @@ class Requests:
     def __init__(self, store: Store, conversations: Conversations) -> None:
         self._store = store
         self._conversations = conversations
+        self.rules = RequestRules(store)
 
     def get(self, request_id: object) -> Request:
         with self._store.reading() as conn:
@@ -234,6 +277,50 @@ class Requests:
                         break
         return found
 
+    def unseen(self, person: str) -> list[tuple[Request, int]]:
+        """What each rule of ``person`` approved that they have not seen yet: its last request
+        and how many. Read from the requests themselves and grouped by rule, so no asker can
+        hide a use or bury it under others. A request that was handed back stays too: the work
+        may be done already."""
+        now = _iso(datetime.now(UTC))
+        with self._store.reading() as conn:
+            uses = conn.execute(
+                "SELECT rule, COUNT(*), MAX(created_at) FROM comm_request WHERE person = ?"
+                " AND rule IS NOT NULL AND created_at > COALESCE("
+                "(SELECT upto FROM comm_request_rule_seen WHERE person = ?), '')"
+                " GROUP BY rule ORDER BY MAX(created_at) DESC",
+                (person, person),
+            ).fetchall()
+            return [
+                (
+                    _request(
+                        conn.execute(
+                            _SELECT + " WHERE r.rule = ? AND r.created_at = ?", (rule, last)
+                        ).fetchone(),
+                        now,
+                    ),
+                    int(count),
+                )
+                for rule, count, last in uses
+            ]
+
+    def recent(self, request: Request) -> bool:
+        """Whether the rule of ``request`` was used before in the same clock hour. (Not "the hour
+        before": uses 59 minutes apart would then stay silent for ever.)"""
+        moment = datetime.fromisoformat(request.created_at)
+        with self._store.reading() as conn:
+            return (
+                conn.execute(
+                    "SELECT 1 FROM comm_request WHERE rule = ? AND id <> ? AND created_at >= ?",
+                    (
+                        request.rule,
+                        request.id,
+                        _iso(moment.replace(minute=0, second=0, microsecond=0)),
+                    ),
+                ).fetchone()
+                is not None
+            )
+
     def ask(
         self,
         who: Principal,
@@ -248,7 +335,8 @@ class Requests:
         may_decide: Callable[[Principal], bool],
         principal: Callable[[str], Principal | None],
     ) -> Request:
-        """File a request by ``who`` (a member). ``worker`` None: the asker does it itself."""
+        """File a request by ``who`` (a member). ``worker`` None: the asker does it itself.
+        A rule of the person that covers it approves it at once."""
         if who.via is not None or who.standing is not None:
             raise ConversationError("a request is asked as yourself, not for someone else")
         if kind not in KINDS:
@@ -259,8 +347,8 @@ class Requests:
         if any(unicodedata.category(c) in ("Cc", "Zl", "Zp") for c in line):
             raise ConversationError("summary is one line")
         what = clean_text(action, "action", MAX_ACTION)
-        if _misleading(line) or _misleading(what):
-            raise ConversationError("no invisible characters or characters that change the order")
+        if any(_misleading(t) or _GAP.search(t) for t in (line, what)):
+            raise ConversationError(MISLEADING)
         by = {m.principal: m.principal for m in conversation.members}
         by |= {m.name: m.principal for m in conversation.members if m.name not in by}
 
@@ -285,23 +373,68 @@ class Requests:
         with self._store.unit() as conn:
             (count,) = conn.execute(
                 "SELECT COUNT(*) FROM comm_request WHERE asker = ? AND status = 'pending'"
-                " AND expires_at > ?",
+                " AND expires_at > ? AND (rule IS NULL OR returned_at IS NOT NULL)",
                 (who.id, _iso(now)),
             ).fetchone()
-            if count >= PENDING_LIMIT:
+            rule = self.rules.covering(
+                conn,
+                person=decider.id,
+                asker=who.id,
+                worker=does.id,
+                kind=kind,
+                summary=line,
+                action=what,
+                conversation=conversation.id,
+                now=now,
+            )
+            if rule is None and count >= PENDING_LIMIT:
                 raise TooMany("open requests")
+            again = rule is not None or self.rules.known(
+                conn,
+                person=decider.id,
+                asker=who.id,
+                worker=does.id,
+                kind=kind,
+                summary=line,
+                action=what,
+                conversation=conversation.id,
+            )
+            if (
+                again
+                and rule is None
+                and conn.execute(
+                    "SELECT 1 FROM comm_request WHERE asker = ? AND worker = ? AND person = ?"
+                    " AND kind = ? AND summary = ? AND action = ? AND conversation = ?"
+                    " AND status = 'pending' AND expires_at > ?"
+                    " AND (rule IS NULL OR returned_at IS NOT NULL)",
+                    (
+                        who.id,
+                        does.id,
+                        decider.id,
+                        kind,
+                        line,
+                        what,
+                        conversation.id,
+                        _iso(now),
+                    ),
+                ).fetchone()
+            ):
+                raise Conflict("the same request waits for the person already")
+            # With a rule nobody has to answer: the message only wakes the one who does it.
             message = self._conversations.post(
                 who,
                 conversation,
                 f"{line}\n\n{what}",
-                kind="question",
-                mentions=[decider.id],
+                kind="question" if rule is None else "normal",
+                mentions=[decider.id] if rule is None else [does.id] if does.id != who.id else [],
+                # The same text again is the point of a rule, which has its own limit.
+                generated=again,
                 told_elsewhere=[decider.id],  # the request has its own push
             )
             conn.execute(
                 "INSERT INTO comm_request (id, message, conversation, asker, asker_role, worker,"
-                " person, kind, summary, action, created_at, expires_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " person, kind, summary, action, created_at, expires_at, rule)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     request_id,
                     message.id,
@@ -315,6 +448,7 @@ class Requests:
                     what,
                     _iso(now),
                     _iso(now + timedelta(days=days)),
+                    rule,
                 ),
             )
         return self.get(request_id)
@@ -328,9 +462,11 @@ class Requests:
         approve: bool,
         note: str,
         principal: Callable[[str], Principal | None],
+        standing: Standing | None = None,
     ) -> tuple[Request, Message]:
         """``who`` decides on a request made for them. The answer also goes into the
-        conversation as their message, which wakes the asker and the one who does it."""
+        conversation as their message, which wakes the asker and the one who does it. With
+        ``standing`` a yes also covers exactly this request when it is asked again."""
         if (
             who.kind is not Kind.PERSON
             or who.assignment is not None
@@ -339,6 +475,8 @@ class Requests:
             or who.standing is not None
         ):
             raise ConversationError("only a person, as themselves, decides on a request")
+        if standing is not None and not approve:
+            raise ConversationError("a standing permission goes with a yes")
         extra = clean_text(note, "note", MAX_NOTE) if note.strip() else ""
         status = "approved" if approve else "refused"
         with self._store.unit() as conn:
@@ -352,11 +490,27 @@ class Requests:
                     other = principal(pid)
                     if other is None or not other.active:
                         raise Conflict("the asker or the one who does it is no longer active")
-            conn.execute(
+            landed = conn.execute(
                 "UPDATE comm_request SET status = ?, decided_at = ?, note = ?"
                 " WHERE id = ? AND status = 'pending'",
                 (status, _iso(datetime.now(UTC)), extra or None, found.id),
-            )
+            ).rowcount
+            if not landed:
+                raise Conflict("this request is decided already")
+            if standing is not None:
+                self.rules.give(
+                    conn,
+                    person=who.id,
+                    asker=found.asker,
+                    worker=found.worker,
+                    kind=found.kind,
+                    summary=found.summary,
+                    action=found.action,
+                    conversation=conversation.id,
+                    request=found.id,
+                    days=standing.days,
+                    per_day=standing.per_day,
+                )
             # Under the person's name stand only fixed words and their own note, never what
             # the asker wrote; ``reply_to`` points at the request.
             text = f"{both('communication.request.said.' + status)} ({found.id})"
@@ -369,3 +523,39 @@ class Requests:
                 generated=True,
             )
         return self.get(request_id), message
+
+    def hand_back(
+        self, who: Principal, conversation: Conversation, request_id: str, reason: object
+    ) -> Request:
+        """The one who does the work gives a request that a rule approved back to the person,
+        who then decides on it as usual. The person's rules for this asker and worker
+        pause: the asker cannot simply ask again, and only the person lets them go on."""
+        why = clean_text(reason, "reason", MAX_NOTE)
+        if _misleading(why) or _GAP.search(why):
+            raise ConversationError(MISLEADING)
+        now = _iso(datetime.now(UTC))
+        with self._store.unit() as conn:
+            found = self.get(request_id)
+            if found.worker != who.id or found.conversation != conversation.id:
+                raise NotFound(request_id)
+            if not found.by_rule:
+                raise Conflict("only a request that a standing permission approved goes back")
+            if found.expires_at <= now:
+                raise Conflict("this request has ended; ask again")
+            conn.execute(
+                "UPDATE comm_request SET returned_at = ?, returned_note = ? WHERE id = ?",
+                (now, why, found.id),
+            )
+            self.rules.pause_pair(
+                conn, person=found.person, asker=found.asker, worker=found.worker, now=now
+            )
+            self._conversations.post(
+                who,
+                conversation,
+                f"{both('communication.request.returned')} ({found.id})\n\n{why}",
+                kind="question",
+                reply_to=found.message,
+                mentions=[found.person],
+                told_elsewhere=[found.person],  # the request has its own push
+            )
+        return self.get(request_id)

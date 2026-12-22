@@ -13,9 +13,10 @@ import fcntl
 import logging
 import math
 import os
+import threading
 import time
 from collections.abc import Callable, Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from datetime import time as day_time
@@ -42,13 +43,24 @@ from mvd.core.settings import (
 )
 from mvd.monitoring import engine, notify, runner
 from mvd.monitoring.catalog import AlreadyInDatabase, Catalog, ImportReport, OtherList
+from mvd.monitoring.editor import EditError, Editor, Merge
 from mvd.monitoring.model import Observation, ObservationError, Status, worst
-from mvd.monitoring.monitors import PULL, PUSH, PullType, known_types, validate
+from mvd.monitoring.monitors import PULL, PUSH, PullType, known_types, repository, usage, validate
 from mvd.monitoring.monitors.common import setting_int
-from mvd.monitoring.registry import Check, Registry, RegistryError, digest, load
+from mvd.monitoring.registry import (
+    ADDRESSES,
+    Check,
+    Registry,
+    RegistryError,
+    System,
+    digest,
+    load,
+    read_file,
+    without_keys,
+)
 from mvd.monitoring.rules import Event, Policy, in_quiet_hours
 from mvd.monitoring.runner import SILENCE_SOURCES, Measured, Outcome
-from mvd.monitoring.store import RECOVERY_ACTOR, Incident, Ledger, Notice
+from mvd.monitoring.store import CHANGED, RECOVERY_ACTOR, Incident, Ledger, Notice
 
 log = logging.getLogger(__name__)
 
@@ -57,6 +69,8 @@ ENV_TIMEZONE = "MVD_MONITORING_TIMEZONE"
 ENV_RECIPIENT = "MVD_MONITORING_MAIL_RECIPIENT"
 # Settings > Notices: the people who get the notices (default: the maintainer).
 RECIPIENTS = "monitoring.notices.recipients"
+# Settings > AI services: a key per provider, only for reading the usage (type `usage`).
+USAGE_KEYS = {name: f"monitoring.ai.{name}_key" for name in usage.PROVIDERS}
 MAX_REASON = 500
 ORDER = [Status.FAILED, Status.UNKNOWN, Status.DEGRADED, Status.HEALTHY]
 
@@ -80,6 +94,9 @@ PUSH_TITLES = {"recovered": "push.event.recovered", "reminder": "push.event.stil
 CLAIM_STALE = timedelta(minutes=10)
 # The scheduled run comes every minute; past this the page says monitoring has stopped.
 RUNNER_STOPPED = timedelta(minutes=10)
+# Trying a check: how many at a time in this process, and how long one may wait.
+TRY_SECONDS = 30.0
+_TRIES = threading.BoundedSemaphore(3)
 
 
 class NotConfigured(LookupError):
@@ -118,6 +135,10 @@ class TooSoon(RuntimeError):
         self.retry_after = retry_after
 
 
+class TooManyTries(TooSoon):
+    """Enough checks are being tried already."""
+
+
 class BadTimezone(ValueError):
     """``MVD_MONITORING_TIMEZONE`` does not name a time zone."""
 
@@ -133,6 +154,10 @@ class Settings:
     send: Callable[[notify.Mail, notify.MailConfig], None] = notify.send
     lock_wait: float = LOCK_WAIT_SECONDS
     batch_seconds: float = runner.BATCH_SECONDS
+    # How the `github` type reaches a repository; the app fills it in (another domain's work).
+    github: Callable[[Core, str, float], AbstractContextManager[repository.Connection]] | None = (
+        None
+    )
 
 
 @dataclass(frozen=True)
@@ -270,6 +295,75 @@ class Service:
             raise NotConfigured("no registry is configured")
         return registry
 
+    # -- editing (plan step 17) ----------------------------------------------------
+
+    def editor(self) -> Editor:
+        has_file = self.registry_path() is not None
+        return Editor(self.catalog, self.ledger, self.settings.pull, has_file)
+
+    def pause(self, check_id: str, until: datetime | None) -> Check:
+        return self.editor().pause(check_id, until, self.now())
+
+    def try_check(self, check: Check) -> Observation:
+        """Measure a check that is not stored; touches the network, stores nothing."""
+        kind = self._pull()[check.type]
+        default = next((f.default for f in kind.fields if f.name == "timeout_seconds"), None)
+        if default is not None:
+            wanted = float(check.settings.get("timeout_seconds", default))
+            short = {**check.settings, "timeout_seconds": min(wanted, TRY_SECONDS)}
+            check = replace(check, settings=short)
+        # A silent address holds a worker until the timeout: never let tries take them all.
+        if not _TRIES.acquire(blocking=False):
+            raise TooManyTries("other checks are being tried, wait a moment", 5)
+        try:
+            return kind.run(check, self.now())
+        except Exception as exc:  # noqa: BLE001 - as in a round: the fault is the result
+            log.warning("a tried check failed to run: %s", type(exc).__name__)
+            raise EditError("invalid", "the check could not run") from None
+        finally:
+            _TRIES.release()
+
+    def merge_file(self, path: Path, by: str, *, apply: bool) -> Merge:
+        """Add or replace the systems and checks of a file (``mvd monitoring merge``)."""
+        return self.editor().merge(read_file(path), by=by, at=self.now(), apply=apply)
+
+    def check_json(self, check: Check, *, whole: bool) -> dict[str, Any]:
+        """A check with its settings; without ``whole`` no sign-in or key in an address."""
+        settings = {
+            name: value if whole or name not in ADDRESSES else without_keys(value)
+            for name, value in check.settings.items()
+        }
+        paused = check.paused_until if check.paused(self.now()) else None
+        return {
+            "id": check.id,
+            "system": check.system,
+            "type": check.type,
+            "interval_seconds": check.interval_seconds,
+            "severity": check.severity,
+            "settings": settings,
+            "paused_until": None if paused is None else _iso(paused),
+        }
+
+    def listing(self, *, whole: bool) -> dict[str, Any]:
+        """Everything the Checks tab needs: systems, checks, and per type its fields."""
+        registry = self.registry() or Registry({}, {})
+        types = [
+            {"type": name, "fields": [f.to_json() for f in kind.fields]}
+            for name, kind in self.settings.pull.items()
+            if kind.fields and not any(f.required and f.server_only for f in kind.fields)
+        ]
+        pushed = [
+            {"type": name, "fields": [f.to_json() for f in kind.fields]}
+            for name, kind in PUSH.items()
+        ]
+        return {
+            **self.registry_state(),
+            "can_manage": whole,
+            "systems": [system_json(s) for s in registry.systems.values()],
+            "checks": [self.check_json(c, whole=whole) for c in registry.checks.values()],
+            "types": [*types, *pushed],
+        }
+
     def policy(self) -> Policy:
         """The notice policy: the server time zone and quiet hours of Settings > General
         (ADR 0011); ``MVD_MONITORING_TIMEZONE`` in this service's environment still wins."""
@@ -311,7 +405,14 @@ class Service:
             notices = TopicStatus("notices", "problem", "settings.status.notices.broken")
         else:
             notices = TopicStatus("notices", "not_set_up", "settings.status.notices.none")
-        return [notices]
+        held = sum(self.core.settings.resolved(key).present for key in USAGE_KEYS.values())
+        if held:
+            services = TopicStatus(
+                "ai", "works", "settings.status.ai.keys", values={"count": str(held)}
+            )
+        else:
+            services = TopicStatus("ai", "not_used", "settings.status.ai.none")
+        return [notices, services]
 
     # -- notices: who and how --------------------------------------------------------
 
@@ -461,7 +562,9 @@ class Service:
             entry: dict[str, Any] = {
                 "id": check.id,
                 "type": check.type,
+                "via": check.via,
                 "target": target_of(check),
+                "link": repository.link(check),
                 "interval_seconds": check.interval_seconds,
                 "severity": check.severity,
                 "status": status.value,
@@ -472,6 +575,9 @@ class Service:
                 "metrics": {},
                 "facts": {},
                 "incident": by_check.get(check.id),
+                "paused_until": _iso(check.paused_until)
+                if check.paused_until is not None and check.paused(now)
+                else None,
             }
             if obs is not None:
                 entry["summary"] = {"en": obs.summary_en, "nl": obs.summary_nl}
@@ -490,7 +596,8 @@ class Service:
             own = sorted(checks[sid], key=lambda c: (ORDER.index(Status(c["status"])), c["id"]))
             counts = {s.value: 0 for s in Status}
             for c in own:
-                counts[c["status"]] += 1
+                if c["paused_until"] is None:
+                    counts[c["status"]] += 1
             for k in kids:
                 for s, n in k["counts"].items():
                     counts[s] += n
@@ -791,16 +898,39 @@ class Service:
             registry,
             self.ledger,
             now,
-            self.settings.pull,
+            self._pull(),
             only,
             self.policy().timezone,
             budget=self.settings.batch_seconds,
         )
         return Batch(registry, now, measured)
 
+    def _pull(self) -> Mapping[str, PullType]:
+        """The pull types, with what only this installation has: the GitHub App and the keys."""
+        pull = dict(self.settings.pull)
+        github = self.settings.github
+        if github is not None:
+            run = repository.monitor(lambda name, seconds: github(self.core, name, seconds))
+            pull[repository.TYPE] = PullType(run, repository.validate, repository.FIELDS)
+        if pull.get(usage.TYPE) is PULL[usage.TYPE]:
+            pull[usage.TYPE] = PullType(
+                usage.monitor(self._usage_key), usage.validate, usage.FIELDS
+            )
+        return pull
+
+    def _usage_key(self, provider: str) -> str | None:
+        return self.core.settings.secret(USAGE_KEYS[provider])
+
     def apply(self, batch: Batch) -> list[Outcome]:
-        """Store the measurements and update incidents. Run inside one transaction."""
-        return runner.apply_all(self.ledger, batch.measured, batch.now, self.policy())
+        """Store the measurements and update incidents. Run inside one transaction. A
+        check that was changed, paused or removed while it was measured is left out."""
+        current = self.catalog.read()
+        measured = [
+            m
+            for m in batch.measured
+            if current is None or current.checks.get(m.check.id) == m.check
+        ]
+        return runner.apply_all(self.ledger, measured, batch.now, self.policy())
 
     def record(self, check_id: str, body: dict[str, Any]) -> tuple[Registry, Outcome]:
         """Take one pushed observation for a push check. Run inside one transaction."""
@@ -811,10 +941,11 @@ class Service:
         if check.type not in PUSH:
             raise NotPushCheck(f"check {check_id} is measured by the domain itself")
         obs = Observation.from_dict(body)
-        if obs.source in SILENCE_SOURCES:
+        if obs.source in SILENCE_SOURCES or obs.source == CHANGED:
             raise ObservationError(f"the source {obs.source!r} is reserved for the domain itself")
         if obs.resource_id != check.system:
             raise ObservationError(f"resource_id must be {check.system!r} for check {check_id}")
+        obs = PUSH[check.type].receive(check, obs)
         self.space(check)
         applied = engine.apply(self.ledger, check, obs, self.now(), self.policy())
         return registry, Outcome(check, obs, applied.events, applied.notify, applied.incident)
@@ -896,6 +1027,28 @@ class Service:
             "monitoring.incident.closed", actor, {**_event_data(incident), "how": how}
         )
 
+    def _outcome(self, registry: Registry, notice: Notice) -> Outcome | None:
+        """A queued notice as the mail builder takes it; a check that was removed
+        since still has its incident, so its notice goes out."""
+        check = registry.checks.get(notice.check_id)
+        if check is None:
+            incident = self.ledger.incident(notice.incident_id) if notice.incident_id else None
+            if incident is None:
+                return None
+            check = Check(notice.check_id, incident.system_id, "removed", 1, notice.severity, {})
+        obs = Observation(
+            resource_id=check.system,
+            source="monitoring.notice",
+            observed_at=notice.created_at,
+            fresh_for_seconds=1,
+            status=notice.status,
+            summary_en=notice.summary_en,
+            summary_nl=notice.summary_nl,
+            generated=True,
+        )
+        events = [] if notice.kind == "reminder" else [Event(notice.kind)]
+        return Outcome(check, obs, events, True)
+
     def _mail(self, registry: Registry) -> Delivery:
         """Send the queued notices that may go out now, in one mail. Notices wait in the
         outbox through quiet hours and mail failures; only their own rows change here, never
@@ -927,7 +1080,9 @@ class Service:
             if not configs:  # no mail is set up or wanted: nothing to send, nothing to keep
                 self.ledger.finish_notices(claimed_ids, now, sent=True, dropped=not pushed)
                 return Delivery()
-            outcomes = [o for n in claimed if (o := _outcome(registry, n)) is not None]
+            # The list of now, not of when the run began: a check may be new or gone since.
+            registry = self.registry() or registry
+            outcomes = [o for n in claimed if (o := self._outcome(registry, n)) is not None]
             first = configs[0]
             mail = notify.build(outcomes, registry, now, policy, first.status_page, first.language)
             if mail is not None:
@@ -1049,10 +1204,14 @@ class Service:
         return outcomes, self.deliver(batch.registry, outcomes, "operator:cli")
 
 
+def system_json(system: System) -> dict[str, Any]:
+    return {"id": system.id, "kind": system.kind, "name": system.name, "parent": system.parent}
+
+
 def target_of(check: Check) -> str | None:
     """What a check looks at, as a person names it: the host of a web address, a host or a
     domain name. Never the whole address (it may carry a path or a key)."""
-    if check.via is not None:
+    if check.via is not None and check.type != "snmp":  # that one looks at another device
         path = check.settings.get("path", "/") if check.type == "disk" else None
         return f"{check.via} {path}" if path else check.via
     url = check.settings.get("url")
@@ -1061,7 +1220,10 @@ def target_of(check: Check) -> str | None:
             return urlsplit(url).hostname
         except ValueError:
             return None
-    for key in ("host", "name", "domain"):
+    provider = check.settings.get("provider")
+    if isinstance(provider, str) and provider in usage.PROVIDERS:
+        return usage.PROVIDERS[provider].name
+    for key in ("host", "name", "domain", "repository"):
         value = check.settings.get(key)
         if isinstance(value, str) and value:
             return value
@@ -1076,25 +1238,6 @@ def quiet_end_after(now: datetime, policy: Policy) -> datetime:
     if end <= local:
         end = datetime.combine(local.date() + timedelta(days=1), policy.quiet_end, tzinfo=zone)
     return end
-
-
-def _outcome(registry: Registry, notice: Notice) -> Outcome | None:
-    """A queued notice as the mail builder takes it; None when its check left the registry."""
-    check = registry.checks.get(notice.check_id)
-    if check is None:
-        return None
-    obs = Observation(
-        resource_id=check.system,
-        source="monitoring.notice",
-        observed_at=notice.created_at,
-        fresh_for_seconds=1,
-        status=notice.status,
-        summary_en=notice.summary_en,
-        summary_nl=notice.summary_nl,
-        generated=True,
-    )
-    events = [] if notice.kind == "reminder" else [Event(notice.kind)]
-    return Outcome(check, obs, events, True)
 
 
 def _event_data(incident: Incident) -> dict[str, Any]:

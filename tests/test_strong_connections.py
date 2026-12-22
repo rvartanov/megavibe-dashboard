@@ -85,6 +85,7 @@ def makes_access(core: Core, who: Principal) -> list[tuple[str, str, dict[str, o
         "core.service.manage",
         "core.wake.manage",
         "system.machine.manage",
+        "system.machine.resume",
         "monitoring.status.read",
     ):
         core.permissions.grant(who, by=who, bootstrap=True, pattern=action)
@@ -111,6 +112,7 @@ def makes_access(core: Core, who: Principal) -> list[tuple[str, str, dict[str, o
         ("POST", f"{api}/services/svc/enable", {}, 200),
         ("POST", "/api/system/machines", {"name": "server-a"}, 201),
         ("POST", "/api/system/machines/server-a/code", {}, 200),
+        ("DELETE", "/api/system/stop-all", {}, 200),
     ]
 
 
@@ -138,6 +140,31 @@ def test_a_strong_sign_in_makes_lasting_access(core: Core) -> None:
     for method, path, body, status in calls:
         answer = client.request(method, path, json=body, headers=headers)
         assert answer.status_code == status, f"{path}: {answer.text}"
+
+
+@pytest.mark.parametrize(
+    ("path", "body"),
+    [
+        ("expected", {"items": [{"kind": "service", "name": "app.service"}]}),
+        ("routes/resume", {}),
+    ],
+)
+def test_a_machine_is_let_go_on_only_after_a_strong_sign_in(
+    core: Core, path: str, body: dict[str, object]
+) -> None:
+    who = admin(core)
+    for action in ("system.machine.manage", "system.inventory.expect", "system.route.apply"):
+        core.permissions.grant(who, by=who, bootstrap=True, pattern=action)
+    token = core.identities.issue_token(who.id, "t")[1]
+    strong = TestClient(create_app(core), base_url=MVD)
+    headers = strong_headers(core, token)
+    made = strong.post("/api/system/machines", json={"name": "server-a"}, headers=headers)
+    assert made.status_code == 201
+    answer = weak(core, who, "token").post(
+        f"/api/system/machines/server-a/{path}", json=body, headers=ORIGIN
+    )
+    assert answer.status_code == 403
+    assert answer.json()["detail"]["code"] == "strong_sign_in"
 
 
 def test_blocking_stays_possible_with_any_session(core: Core) -> None:

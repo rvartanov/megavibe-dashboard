@@ -147,10 +147,22 @@ def _some(names: list[str]) -> str:
 def reboot(settings: Mapping[str, Any], now: datetime, previous: Previous | None) -> Result:
     """Whether an update asked for a restart. Debian and Ubuntu write the marker only with
     ``unattended-upgrades`` or ``update-notifier-common`` installed."""
-    if REBOOT_REQUIRED.exists():
+    try:
+        since = REBOOT_REQUIRED.stat().st_mtime
+    except FileNotFoundError:
+        since = None
+    if since is not None:
+        # A later update touches the marker again; the age seen before then still counts.
+        days = max(now.timestamp() - since, 0) / 86400
+        if previous is not None and "waiting_days" in previous.metrics:
+            passed = max((now - previous.at).total_seconds(), 0) / 86400
+            days = max(days, previous.metrics["waiting_days"] + passed)
+        whole = int(days)
         return Result(
             DEGRADED,
-            "A restart is needed to finish updates",
-            "Een herstart is nodig om updates af te ronden",
+            "A restart is needed to finish updates" + (f" ({whole} days)" if whole > 1 else ""),
+            "Een herstart is nodig om updates af te ronden"
+            + (f" (al {whole} dagen)" if whole > 1 else ""),
+            {"waiting_days": round(days, 3)},
         )
     return Result(HEALTHY, "No restart needed", "Geen herstart nodig")

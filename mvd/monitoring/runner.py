@@ -21,7 +21,7 @@ from mvd.monitoring.monitors.agent import AGENT
 from mvd.monitoring.monitors.common import fresh_for
 from mvd.monitoring.registry import Check, Registry
 from mvd.monitoring.rules import Event, Policy
-from mvd.monitoring.store import Incident, Ledger
+from mvd.monitoring.store import CHANGED, Incident, Ledger
 
 log = logging.getLogger(__name__)
 
@@ -71,8 +71,14 @@ def _unknown(check: Check, now: datetime, en: str, nl: str) -> Observation:
     )
 
 
+def changed_note(check: Check, now: datetime) -> Observation:
+    """Stands in for the last reading after a change of settings, until the next pass."""
+    note = _unknown(check, now, "Changed, not measured since", "Gewijzigd, daarna nog niet gemeten")
+    return replace(note, source=CHANGED, generated=False)
+
+
 def is_due(last: Observation | None, check: Check, now: datetime) -> bool:
-    if last is None:
+    if last is None or (last.source == CHANGED and check.type not in PUSH):
         return True
     return now - last.observed_at >= timedelta(seconds=check.interval_seconds)
 
@@ -112,12 +118,16 @@ def measure(
     for check in registry.checks.values():
         if only is not None and check.id != only:
             continue
+        if check.paused(now):
+            continue
         last = ledger.latest(check.id)
         if only is None and not is_due(last, check, now):
             continue
         monitor = pull.get(check.type)
         if monitor is not None:
             if clock() >= end:
+                if last is not None and last.source == CHANGED:
+                    continue  # still due at the next pass
                 obs = _unknown(
                     check,
                     now,

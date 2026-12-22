@@ -10,13 +10,14 @@ coming. An agent type is measured by ``mvd-agent`` on the machine the check name
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 
 from mvd.monitoring.model import Observation
-from mvd.monitoring.monitors import dns, domain, http, site, tcp, tls
+from mvd.monitoring.monitors import dns, domain, http, repository, site, tcp, tls, usage
 from mvd.monitoring.monitors.agent import AGENT
+from mvd.monitoring.monitors.common import Field
 from mvd.monitoring.registry import Check, Registry, RegistryError
 
 
@@ -24,39 +25,61 @@ from mvd.monitoring.registry import Check, Registry, RegistryError
 class PullType:
     run: Callable[[Check, datetime], Observation]
     validate: Callable[[Check], None]
+    # The settings the editor offers. Empty: such a check is added on the server only.
+    fields: tuple[Field, ...] = ()
+
+
+@dataclass(frozen=True)
+class PushType:
+    """``validate`` checks the settings; ``receive`` may judge a report before it counts."""
+
+    validate: Callable[[Check], None] = lambda check: None
+    receive: Callable[[Check, Observation], Observation] = lambda check, report: report
+    fields: tuple[Field, ...] = ()
 
 
 PULL: dict[str, PullType] = {
-    "http": PullType(http.run, http.validate),
-    "tls": PullType(tls.run, tls.validate),
-    "site": PullType(site.run, site.validate),
-    "domain": PullType(domain.run, domain.validate),
-    "dns": PullType(dns.run, dns.validate),
-    "tcp": PullType(tcp.run, tcp.validate),
+    "http": PullType(http.run, http.validate, http.FIELDS),
+    "tls": PullType(tls.run, tls.validate, tls.FIELDS),
+    "site": PullType(site.run, site.validate, site.FIELDS),
+    "domain": PullType(domain.run, domain.validate, domain.FIELDS),
+    "dns": PullType(dns.run, dns.validate, dns.FIELDS),
+    "tcp": PullType(tcp.run, tcp.validate, tcp.FIELDS),
+    # On its own it can reach nothing; the service puts the app's connection in (``Settings``).
+    repository.TYPE: PullType(repository.monitor(None), repository.validate, repository.FIELDS),
+    # Without keys; the service gives those of Settings.
+    usage.TYPE: PullType(usage.monitor(lambda provider: None), usage.validate, usage.FIELDS),
 }
-PUSH: frozenset[str] = frozenset({"push"})
+PUSH: Mapping[str, PushType] = {
+    "push": PushType(),
+    usage.PUSH_TYPE: PushType(usage.validate_push, usage.judge_push, usage.PUSH_FIELDS),
+}
 
 
 def known_types() -> frozenset[str]:
-    return frozenset(PULL) | PUSH | frozenset(AGENT)
+    return frozenset(PULL) | frozenset(PUSH) | frozenset(AGENT)
 
 
 def validate(registry: Registry) -> None:
-    """Check the settings of every pull and agent check; raise RegistryError on the
-    first problem."""
+    """Check the settings of every check; raise RegistryError on the first problem."""
     for check in registry.checks.values():
-        agent = AGENT.get(check.type)
-        if agent is not None and check.via is None:
-            raise RegistryError(
-                f"check {check.id}: a {check.type} check needs via, the machine that measures it"
-            )
-        if agent is None and check.via is not None:
-            raise RegistryError(f"check {check.id}: a {check.type} check takes no via")
-        pull = PULL.get(check.type)
-        try:
-            if agent is not None:
-                agent(check)
-            elif pull is not None:
-                pull.validate(check)
-        except ValueError as exc:
-            raise RegistryError(str(exc)) from exc
+        validate_check(check)
+
+
+def validate_check(check: Check, pull: Mapping[str, PullType] = PULL) -> None:
+    """The same for one check."""
+    agent = AGENT.get(check.type)
+    if agent is not None and check.via is None:
+        raise RegistryError(
+            f"check {check.id}: a {check.type} check needs via, the machine that measures it"
+        )
+    if agent is None and check.via is not None:
+        raise RegistryError(f"check {check.id}: a {check.type} check takes no via")
+    kind = pull.get(check.type) or PUSH.get(check.type)
+    try:
+        if agent is not None:
+            agent(check)
+        elif kind is not None:
+            kind.validate(check)
+    except ValueError as exc:
+        raise RegistryError(str(exc)) from exc

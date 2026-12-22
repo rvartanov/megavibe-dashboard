@@ -26,7 +26,7 @@ mvd = "mvd.cli:main"
 
 [dependency-groups]
 dev = [
-    "mvd-agent[snmp]",
+    "mvd-agent[runner,snmp]",
     "mvd-verify",
     "mypy==2.5.0",
     "pip-audit==2.10.1",
@@ -60,6 +60,10 @@ markers = ["real_caddy: runs a real Caddy; skipped unless MVD_TEST_CADDY names t
 [tool.ruff]
 target-version = "py311"
 line-length = 100
+
+[tool.ruff.format]
+# Vendored from the design system, kept byte for byte.
+exclude = ["tools/check_brand.py"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "S", "BLE", "C4", "SIM", "RUF", "PT"]

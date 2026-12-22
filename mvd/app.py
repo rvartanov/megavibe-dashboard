@@ -12,8 +12,8 @@ import logging
 import os
 import re
 import sqlite3
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping, Sequence
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import unquote
@@ -94,14 +94,31 @@ from mvd.monitoring import catalog as monitoring_catalog
 from mvd.monitoring import importer as monitoring_importer
 from mvd.monitoring import model as monitoring_model
 from mvd.monitoring import registry as monitoring_registry_file
+from mvd.security import backup as security_backup
 from mvd.security import compat as security_compat
+from mvd.security import github as security_github
 from mvd.security import importer as security_importer
+from mvd.security import reads as security_reads
 from mvd.security import service as security_service
 from mvd.security import vault as security_vault
 from mvd.system import export as system_export_module
 from mvd.system import model as system_model
 from mvd.system import watch as system_watch_module
 from mvd.tasks import importer as tasks_importer
+
+
+@contextlib.contextmanager
+def _watch_repository(core: Core, name: str, seconds: float) -> Iterator[monitoring.Connection]:
+    """The monitoring domain's eyes at GitHub: the security domain's App (domains never
+    import each other)."""
+    try:
+        with security_github.watching(core.settings, name, seconds) as connection:
+            yield connection
+    except security_github.GithubError as exc:
+        raise monitoring.NoConnection(exc.code) from None
+
+
+MONITORING = monitoring.Settings(github=_watch_repository)
 
 DOMAINS: tuple[Domain, ...] = tuple(
     sorted(
@@ -111,7 +128,7 @@ DOMAINS: tuple[Domain, ...] = tuple(
             docs.DOMAIN,
             tasks.DOMAIN,
             security.DOMAIN,
-            monitoring.DOMAIN,
+            monitoring.domain(MONITORING),
             system.DOMAIN,
             ai.DOMAIN,
             concierge.DOMAIN,
@@ -186,7 +203,7 @@ def build_core(
     environment or Settings > Mail, read at each send; none while they are incomplete).
     ``environ`` replaces the process environment for the server settings (tests)."""
     if monitoring_registry is not None:
-        settings = monitoring.Settings(registry=monitoring_registry)
+        settings = replace(MONITORING, registry=monitoring_registry)
         domains = [monitoring.domain(settings) if d.name == "monitoring" else d for d in domains]
     if system_settings is not None:
         domains = [system.domain(system_settings) if d.name == "system" else d for d in domains]
@@ -280,7 +297,7 @@ def build_core(
 
 def monitoring_service(core: Core, registry: Path | None = None) -> monitoring.Service:
     """The monitoring service for the command line (``mvd monitoring``)."""
-    return monitoring.Service(core, monitoring.Settings(registry=registry))
+    return monitoring.Service(core, replace(MONITORING, registry=registry))
 
 
 SYSTEM_ERRORS = system.USER_ERRORS
@@ -312,6 +329,25 @@ def verify_database_copy(path: Path) -> backup.DatabaseReport:
     """Check a copy of MVD's database (``mvd backup verify --database``); read only.
     Raises ``backup.CopyError`` when it cannot be used."""
     return backup.verify_database(path, database_schemas())
+
+
+def verify_vault_copy(path: Path, key_file: Path) -> security_backup.VaultReport:
+    """Check a copy of the vault with a key (``mvd backup verify --vault``); read only.
+    Raises ``backup.CopyError`` when it cannot be used."""
+    credentials_directory = os.environ.get(security_service.ENV_CREDENTIALS)
+    return security_backup.verify_vault(path, key_file, credentials_directory)
+
+
+def vault_reads(core: Core, name: str) -> list[tuple[str, str, str, int]] | None:
+    """Which items a principal read lately (``mvd security reads``), for the operator on the
+    server; None when there is no such principal. Audited."""
+    vault = security_service.Service().vault()
+    who = core.identities.by_name(name)
+    if who is None:
+        return None
+    found = security_reads.history(core, vault, who)
+    core.audit.append("operator:cli", "security.folder.read", f"reads of principal:{who.id}", "ok")
+    return found
 
 
 def security_import(core: Core, *, apply: bool) -> security_importer.Report:

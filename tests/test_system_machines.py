@@ -15,6 +15,7 @@ from strong import strong_headers
 from mvd.app import build_core, create_app
 from mvd.core.context import Core
 from mvd.core.identity import Kind
+from mvd.system import certificates
 
 BASE = "/api/system"
 
@@ -301,3 +302,66 @@ def test_unknown_machines_are_told(world: tuple[Core, TestClient]) -> None:
     assert client.get(f"{BASE}/machines/server-z", headers=auth).status_code == 404
     assert client.post(f"{BASE}/machines/server-z/code", headers=auth).status_code == 404
     assert client.delete(f"{BASE}/machines/server-z", headers=auth).status_code == 404
+
+
+def test_certificates_of_machines_come_soonest_first(world: tuple[Core, TestClient]) -> None:
+    core, client = world
+    agent = enrolled(core, client)
+    certs = [
+        {"host": "late.example.test", "issuer": "Example CA", "not_after": "2099-03-01"},
+        {"host": "gone.example.test", "issuer": None, "not_after": "2020-03-01T00:00:00+00:00"},
+        {"host": "odd.example.test", "issuer": None, "not_after": "soon"},
+    ]
+    sent = client.post(f"{BASE}/agent/report", json=report(certificates=certs), headers=agent)
+    assert sent.status_code == 200, sent.text
+    rows = client.get(f"{BASE}/certificates", headers=admin(core)).json()
+    assert [(c["domain"], c["state"], c["machine"]) for c in rows] == [
+        ("gone.example.test", "expired", "server-a"),
+        ("late.example.test", "valid", "server-a"),
+        ("odd.example.test", "unknown", "server-a"),
+    ]
+    # Without the right to read machines, what they serve stays out.
+    narrow = person(core, "narrow", {"pattern": "system.certificate.read"})
+    assert client.get(f"{BASE}/certificates", headers=narrow).json() == []
+
+
+def test_a_machine_row_says_what_needs_a_look(world: tuple[Core, TestClient]) -> None:
+    core, client = world
+    agent = enrolled(core, client)
+    boss = admin(core)
+    row = client.get(f"{BASE}/machines", headers=boss).json()[0]
+    assert (row["unmanaged"], row["next_expiry"], row["paused"]) == (0, None, False)
+    certs = [
+        {"host": "late.example.test", "issuer": None, "not_after": "2099-03-01"},
+        {"host": "app.example.test", "issuer": None, "not_after": "2098-03-01"},
+    ]
+    body = report(
+        caddy={
+            "version": "v2.11",
+            "sites": [
+                {"host": "app.example.test", "managed": True, "upstreams": []},
+                {"host": "late.example.test", "managed": False, "upstreams": []},
+            ],
+        },
+        certificates=certs,
+    )
+    assert client.post(f"{BASE}/agent/report", json=body, headers=agent).status_code == 200
+    row = client.get(f"{BASE}/machines", headers=boss).json()[0]
+    assert (row["unmanaged"], row["next_expiry"]) == (1, "2098-03-01T00:00:00+00:00")
+    assert "certificates" not in row
+    one = client.get(f"{BASE}/machines/server-a", headers=boss).json()
+    assert [c["domain"] for c in one["certificates"]] == ["app.example.test", "late.example.test"]
+
+
+@pytest.mark.parametrize(
+    ("written", "shown"),
+    [
+        ("2099-01-01T00:00:00+05:30:15", "2098-12-31T18:29:45+00:00"),
+        ("2099-01-01", "2099-01-01T00:00:00+00:00"),
+        ("9999-12-31T23:59:59-05:00", None),
+        ("soon", None),
+    ],
+)
+def test_an_agents_date_is_one_every_browser_reads(written: str, shown: str | None) -> None:
+    found = certificates.when(written)
+    assert (None if found is None else found.isoformat()) == shown

@@ -143,6 +143,8 @@ def test_missing_foreign_and_damaged_files(
         ),
         ("UPDATE mvd_schema SET migration_name = 'x' WHERE schema_name = 'audit'", "do not match"),
         ("DROP TABLE vault_token", "do not match"),
+        ("ALTER TABLE vault_token DROP COLUMN created_at", "do not match"),
+        ("ALTER TABLE vault_token RENAME COLUMN kind TO sort", "do not match"),
         ("DROP TRIGGER audit_log_no_update", "do not match"),
     ],
 )
@@ -168,6 +170,17 @@ def test_a_broken_audit_chain(copy: Path, capsys: pytest.CaptureFixture[str]) ->
     )
     assert _verify(copy) == 1
     assert "audit chain is not intact" in capsys.readouterr().err
+
+
+def test_a_copy_without_any_audit_entry(copy: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    conn = sqlite3.connect(copy)
+    trigger = conn.execute(
+        "SELECT sql FROM sqlite_schema WHERE name = 'audit_log_no_delete'"
+    ).fetchone()[0]
+    conn.close()
+    _change(copy, "DROP TRIGGER audit_log_no_delete", "DELETE FROM audit_log", trigger)
+    assert _verify(copy) == 1
+    assert "it is empty" in capsys.readouterr().err
 
 
 def test_an_older_copy_is_good_and_says_so(copy: Path, capsys: pytest.CaptureFixture[str]) -> None:

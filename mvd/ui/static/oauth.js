@@ -3,6 +3,7 @@
 // back to from what it checked; this page only follows it.
 // Plain ES module, no build step. Every text goes through ctx.t, every interpolation through esc().
 import { esc } from "/static/ds/js/nav.js";
+import { figurePage } from "/static/brand.js";
 
 const API = "/api/core";
 // The same rule as mvd.core.identity.NAME.
@@ -73,7 +74,7 @@ export async function showOAuth(ctx) {
   const { main, t } = ctx;
   const id = requestId();
   if (!id) {
-    main.innerHTML = `<h1>${esc(t("oauth.title"))}</h1><p class="ds-callout ds-callout--warning">${esc(t("oauth.error.expired"))}</p>`;
+    main.innerHTML = `<h1>${esc(t("oauth.title"))}</h1>${figurePage(`<p class="ds-callout ds-callout--warning">${esc(t("oauth.error.expired"))}</p>`)}`;
     return;
   }
   let request;
@@ -86,7 +87,7 @@ export async function showOAuth(ctx) {
   } catch (error) {
     if (error.signin) throw error;
     if (needsSignIn(error)) return signInAgain(ctx);
-    main.innerHTML = `<h1>${esc(t("oauth.title"))}</h1><p class="ds-callout ds-callout--warning" role="alert">${esc(errorText(ctx, error))}</p>`;
+    main.innerHTML = `<h1>${esc(t("oauth.title"))}</h1>${figurePage(`<p class="ds-callout ds-callout--warning" role="alert">${esc(errorText(ctx, error))}</p>`)}`;
     return;
   }
   const client = request.client;

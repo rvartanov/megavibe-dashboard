@@ -3,14 +3,19 @@
     mvd-agent enrol --url URL --machine NAME --token-file PATH   (code on standard input)
     mvd-agent report --url URL --token-file PATH [--caddy-admin URL] [--caddy PATH]
                      [--tailscale PATH] [--interval SECONDS] [--once]
-                     [--managed-file PATH --caddyfile PATH]
+                     [--managed-file PATH --caddyfile PATH] [--vault-token-file PATH]
+                     [--facts PATH] [--version-file NAME=PATH ...] [--backup-marker NAME=PATH ...]
+    mvd-agent orders --url URL --token-file PATH [--runner-socket PATH]
 
 ``enrol`` trades a one-time code from MVD for the machine's token and stores it in a private
-file. ``report`` reads what the local Caddy serves (read only) and reports it to MVD, once or
-every ``--interval`` seconds. With ``--managed-file`` it also applies the routes MVD wants
-on this machine to that one file and reloads the local Caddy (:mod:`mvd_agent.apply`);
+file. ``report`` reads what the local Caddy serves and what runs (read only) and reports it to
+MVD, once or every ``--interval`` seconds. With ``--managed-file`` it also applies the routes
+MVD wants on this machine to that one file and reloads the local Caddy (:mod:`mvd_agent.apply`);
 without it the agent changes nothing on the machine. It also measures the checks that MVD's
-monitoring asks of this machine (:mod:`mvd_agent.checks`) and reports their results.
+monitoring asks of this machine (:mod:`mvd_agent.checks`) and reports their results. A check
+that signs in to a device reads that sign-in from the vault with the token in
+``--vault-token-file``, never with the machine's own token. ``orders`` carries signed orders to
+``mvd-agent-runner``, on a machine that has one (:mod:`mvd_agent.courier`).
 """
 
 from __future__ import annotations
@@ -19,17 +24,25 @@ import argparse
 import json
 import sys
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from mvd_agent import __version__, collect
+from mvd_agent import __version__, collect, inventory
 from mvd_agent.apply import Applier
-from mvd_agent.checks import Rounds
+from mvd_agent.checks import Rounds, types
+from mvd_agent.checks.backup import markers
+from mvd_agent.checks.snmp import SnmpCheck
 from mvd_agent.client import AgentError, call, check_url, read_token, write_token
+from mvd_agent.courier import RUNNER_SOCKET, Courier
+from mvd_agent.facts import DEFAULT_OUT
+from mvd_agent.logs import DEFAULT_OUT as ERRORS_FILE
 from mvd_agent.messages import text
+from mvd_agent.vault import VaultReader
 
 DEFAULT_ADMIN = "http://127.0.0.1:2019"
+_sleep = time.sleep
 
 
 def build_report(
@@ -37,6 +50,9 @@ def build_report(
     caddy: str | None,
     tailscale: str | None,
     certificate: Callable[[list[str]], list[dict[str, Any]]] = collect.certificates,
+    facts: Path = DEFAULT_OUT,
+    versions: Mapping[str, Path] | None = None,
+    errors: Path = ERRORS_FILE,
 ) -> dict[str, Any]:
     found = collect.sites(collect.caddy_config(caddy_admin))
     return fit(
@@ -46,10 +62,13 @@ def build_report(
             "listeners": collect.listeners(),
             "certificates": certificate([s["host"] for s in found]),
             "tailscale": collect.tailscale_entries(tailscale),
+            "inventory": inventory.collect(facts, versions or {}, datetime.now(UTC)),
+            "errors": inventory.errors(errors, datetime.now(UTC)),
         }
     )
 
 
+LATE_ROUNDS = 10  # of 50 results per report, so catching up does not take over
 REPORT_BUDGET = 240 * 1024  # below the server's 256 KiB limit on a report
 
 
@@ -67,12 +86,20 @@ def fit(report: dict[str, Any], budget: int = REPORT_BUDGET) -> dict[str, Any]:
         return report
     for site in report["caddy"]["sites"]:
         site["upstreams"] = site["upstreams"][:3]
+    inventory = report.get("inventory") or {}
     lists = [
         (report["caddy"], "sites"),
         (report, "listeners"),
         (report, "certificates"),
         (report, "tailscale"),
     ]
+    # Half a list here would look as if the rest went away. "Not read" says nothing.
+    for holder, key in (
+        (report, "errors"),
+        *((inventory, key) for key in ("containers", "timers", "services")),
+    ):
+        if _size(report) > budget and key in holder:
+            holder[key] = None
     while _size(report) > budget:
         holder, key = max(lists, key=lambda hk: len(hk[0][hk[1]]))
         if not holder[key]:
@@ -134,11 +161,48 @@ def applier(args: argparse.Namespace) -> Applier | None:
     )
 
 
+def rounds_for(args: argparse.Namespace, marks: dict[str, Path]) -> Rounds:
+    """The checks this agent can measure."""
+    if args.vault_token_file is None:
+        snmp = SnmpCheck(None)
+    else:
+        if args.vault_token_file.resolve() == args.token_file.resolve():
+            raise AgentError("error.vault_token_same")
+        vault = VaultReader(args.url, args.vault_token_file)
+        snmp = SnmpCheck(vault.read, vault.forget)
+    return Rounds({**types(args.facts, marks), "snmp": snmp.measure})
+
+
+def send_late(base: str, token: str, rounds: Rounds) -> None:
+    """What was measured while MVD could not be reached, after the results of now."""
+    for _ in range(LATE_ROUNDS):
+        late = rounds.late()
+        if not late:
+            return
+        try:
+            call(base, "POST", "/api/system/agent/checks/late", {"results": late}, token=token)
+        except AgentError as exc:
+            if exc.away:
+                raise
+            # An MVD that does not take them never will; the next ones may be fine.
+            print(f"mvd-agent: {exc}", file=sys.stderr, flush=True)
+        rounds.late_delivered(len(late))
+
+
 def report(args: argparse.Namespace) -> int:
     base = check_url(args.url)
     applying = applier(args)
-    rounds = Rounds()
+    try:
+        versions = inventory.version_files(args.version_file)
+    except ValueError:
+        raise AgentError("error.version_file") from None
+    try:
+        marks = markers(args.backup_marker)
+    except ValueError:
+        raise AgentError("error.backup_marker") from None
+    rounds = rounds_for(args, marks)
     while True:
+        measured = False
         try:
             token = read_token(args.token_file)
             desired = call(
@@ -158,14 +222,24 @@ def report(args: argparse.Namespace) -> int:
                     file=sys.stdout if ok else sys.stderr,
                     flush=True,
                 )
-            body = build_report(args.caddy_admin, args.caddy, args.tailscale)
+            body = build_report(
+                args.caddy_admin,
+                args.caddy,
+                args.tailscale,
+                facts=args.facts,
+                versions=versions,
+                errors=args.errors,
+            )
             answer = send_report(base, body, token)
             # Last, so a slow check never holds up the routes or the report.
             results = rounds.run(desired.get("checks") if isinstance(desired, dict) else None)
+            measured = True
             if results:
-                measured = {"results": results}
-                stored = call(base, "POST", "/api/system/agent/checks", measured, token=token)
+                stored = call(
+                    base, "POST", "/api/system/agent/checks", {"results": results}, token=token
+                )
                 rounds.delivered(stored.get("answers") if isinstance(stored, dict) else None)
+            send_late(base, token, rounds)
             if args.once:
                 print(text("cli.report.changed" if answer.get("changed") else "cli.report.done"))
                 return 0
@@ -173,7 +247,18 @@ def report(args: argparse.Namespace) -> int:
             if args.once:
                 raise
             print(f"mvd-agent: {exc}", file=sys.stderr, flush=True)
-        time.sleep(args.interval)
+            if exc.away:
+                if not measured:
+                    rounds.again()
+                rounds.undelivered()
+        _sleep(args.interval)
+
+
+def orders(args: argparse.Namespace) -> int:
+    base = check_url(args.url)
+    read_token(args.token_file)  # a missing token is told at once, not over and over
+    Courier(base, args.token_file, args.runner_socket).run()
+    return 0
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -203,6 +288,22 @@ def main(argv: Sequence[str] | None = None) -> int:
         metavar="10-3600",
         help=text("cli.interval.help"),
     )
+    p_report.add_argument("--facts", type=Path, default=DEFAULT_OUT, help=text("cli.facts.help"))
+    p_report.add_argument("--errors", type=Path, default=ERRORS_FILE, help=text("cli.errors.help"))
+    p_report.add_argument(
+        "--version-file",
+        action="append",
+        default=[],
+        metavar="NAME=PATH",
+        help=text("cli.version_file.help"),
+    )
+    p_report.add_argument(
+        "--backup-marker",
+        action="append",
+        default=[],
+        metavar="NAME=PATH",
+        help=text("cli.backup_marker.help"),
+    )
     p_report.add_argument("--once", action="store_true", help=text("cli.once.help"))
     p_report.add_argument("--managed-file", type=Path, help=text("cli.managed_file.help"))
     p_report.add_argument(
@@ -211,7 +312,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         default=Path("/etc/caddy/Caddyfile"),
         help=text("cli.caddyfile.help"),
     )
+    p_report.add_argument("--vault-token-file", type=Path, help=text("cli.vault_token_file.help"))
     p_report.set_defaults(run=report)
+
+    p_orders = sub.add_parser("orders", help=text("cli.orders.help"))
+    p_orders.add_argument("--url", required=True, help=text("cli.url.help"))
+    p_orders.add_argument(
+        "--token-file", type=Path, required=True, help=text("cli.token_file.help")
+    )
+    p_orders.add_argument(
+        "--runner-socket", type=Path, default=RUNNER_SOCKET, help=text("cli.runner_socket.help")
+    )
+    p_orders.set_defaults(run=orders)
 
     args = parser.parse_args(argv)
     if args.command is None:

@@ -47,6 +47,7 @@ privacy check in CI must stay green; do not try to get around it.
 uv sync --locked
 uv run ruff check && uv run ruff format --check
 uv run mypy
+npm ci --ignore-scripts --prefix tools/lint-js && npm run lint --prefix tools/lint-js
 uv run pytest
 ```
 

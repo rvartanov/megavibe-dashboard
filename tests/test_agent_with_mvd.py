@@ -5,21 +5,27 @@ from __future__ import annotations
 
 import io
 import json
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 from mvd_agent import apply, cli, collect
+from mvd_agent.checks import TYPES, Rounds
 from mvd_agent.client import AgentError
 from strong import strong_headers
 
 from mvd.app import build_core, create_app
 from mvd.core.context import Core
 from mvd.core.identity import Kind
+from mvd.monitoring import service as monitoring_service
+from mvd.monitoring.monitors.agent import AGENT
+from mvd.monitoring.registry import Check
 from mvd.system import web_machines
 
+BASE = datetime(2026, 1, 15, 12, 0, tzinfo=UTC)
 LOCAL = "local.example.test"  # its certificate does not verify
 
 
@@ -241,3 +247,109 @@ def test_the_agent_measures_the_checks_of_its_machine(
         (stored,) = conn.execute("SELECT body FROM monitoring_observation").fetchone()
     assert "agent.disk" in stored
     core.store.close()
+
+
+def test_what_was_measured_while_mvd_was_away_comes_later(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    registry = tmp_path / "monitoring.toml"
+    registry.write_text(
+        '[[system]]\nid = "server-a"\nkind = "machine"\n'
+        '[[check]]\nid = "server-a.load"\nsystem = "server-a"\ntype = "load"\n'
+        'via = "server-a"\ninterval_seconds = 300\n'
+    )
+    core = build_core(tmp_path / "data", monitoring_registry=registry)
+    client = TestClient(create_app(core))
+    away = False
+    paths: list[str] = []
+
+    def call(base: str, method: str, path: str, body: Any = None, token: str | None = None) -> Any:
+        if away:
+            raise AgentError("error.unreachable", kind="URLError")
+        paths.append(path)
+        headers = {} if token is None else {"Authorization": f"Bearer {token}"}
+        answer = client.request(method, path, json=body, headers=headers)
+        assert answer.status_code < 400, answer.text
+        return answer.json()
+
+    clock = [1000.0]
+    turn = [0]
+
+    def sleep(seconds: float) -> None:
+        nonlocal away
+        turn[0] += 1
+        if turn[0] == 5:
+            raise KeyboardInterrupt
+        clock[0] += 400
+        away = turn[0] < 4
+
+    monkeypatch.setattr(cli, "call", call)
+    monkeypatch.setattr(cli, "_sleep", sleep)
+    monkeypatch.setattr(cli, "Rounds", lambda types: Rounds(types, lambda: clock[0]))
+    monkeypatch.setattr(collect, "caddy_config", lambda admin: None)
+    token_file = tmp_path / "agent-token"
+    monkeypatch.setattr("sys.stdin", io.StringIO(code_for(core, client) + "\n"))
+    url = "https://mvd.example.test"
+    cli.main(["enrol", "--url", url, "--machine", "server-a", "--token-file", str(token_file)])
+    start = clock[0]
+    monkeypatch.setattr(
+        monitoring_service.Service, "now", lambda self: BASE + timedelta(seconds=clock[0] - start)
+    )
+    assert cli.main(["report", "--url", url, "--token-file", str(token_file)]) == 130
+    with core.store.reading() as conn:
+        rows = conn.execute(
+            "SELECT observed_at FROM monitoring_observation ORDER BY observed_at"
+        ).fetchall()
+    ages = [(datetime.fromisoformat(at) - BASE).total_seconds() for (at,) in rows]
+    assert ages == [0, 400, 800, 1200, 1600]
+    assert paths[-2:] == ["/api/system/agent/checks", "/api/system/agent/checks/late"]
+    core.store.close()
+
+
+SETTINGS: list[tuple[str, dict[str, Any], bool]] = [
+    ("timers", {"timers": {"nightly.timer": 26}}, True),
+    ("timers", {}, False),
+    ("timers", {"timers": {"nightly.service": 26}}, False),
+    ("timers", {"timers": {"nightly.timer": 0}}, False),
+    ("load", {}, True),
+    ("load", {"warn_per_cpu": 5}, False),
+    ("load", {"more": 1}, False),
+    ("temperature", {"sensors": ["nvme"], "warn_celsius": 60, "fail_celsius": 70}, True),
+    ("temperature", {"sensors": []}, False),
+    ("backup", {"marker": "nightly", "restore_marker": "tested", "max_age_hours": 30}, True),
+    ("backup", {}, False),
+    ("backup", {"marker": "/etc/shadow"}, False),
+    ("backup", {"marker": "nightly", "restore_max_age_days": 3}, False),
+    ("disk_health", {"disks": ["sda"], "max_bad_sectors": 8}, True),
+    ("disk_health", {"disks": ["/dev/sda"]}, False),
+    ("disk_health", {"max_bad_sectors": -1}, False),
+    ("security_updates", {"warn_days": 1}, True),
+    ("security_updates", {"warn_days": 9}, False),
+    ("firewall", {"trusted_interfaces": ["tailscale0"]}, True),
+    ("firewall", {"trusted_interfaces": "tailscale0"}, False),
+    ("ssh", {"allow_root_key": True}, True),
+    ("ssh", {"allow_root_key": "yes"}, False),
+    ("fail2ban", {"jails": ["sshd"], "jump_least": 5}, True),
+    ("fail2ban", {"jails": []}, False),
+    ("fail2ban", {"jails": ["sshd"], "jump_factor": 0}, False),
+]
+
+
+@pytest.mark.parametrize(("kind", "settings", "fine"), SETTINGS)
+def test_mvd_and_the_agent_agree_on_the_settings(
+    kind: str, settings: dict[str, Any], fine: bool
+) -> None:
+    def accepts(run: Callable[[], object]) -> bool:
+        try:
+            run()
+        except ValueError:
+            return False
+        return True
+
+    check = Check("a.x", "a", kind, 60, 2, settings, "server-a")
+    assert accepts(lambda: AGENT[kind](check)) is fine
+    assert accepts(lambda: TYPES[kind](settings, datetime.now(UTC), None)) is fine
+
+
+def test_every_type_of_the_agent_is_known_to_mvd() -> None:
+    assert set(TYPES) | {"snmp"} == set(AGENT)  # snmp needs the vault, see cli.rounds_for

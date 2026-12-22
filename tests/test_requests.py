@@ -241,7 +241,13 @@ def test_deciding_needs_the_grant(core: Core, estate: Estate) -> None:
         ({"action": "10 \u05d0\u05d1 20"}, "invisible"),
         ({"action": "10 \u0627 20"}, "invisible"),
         ({"action": "live\u2800"}, "invisible"),
+        ({"action": "a=\u200db"}, "invisible"),
+        ({"action": "\u2764\u200dlive"}, "invisible"),
+        ({"action": "1\ufe0f00"}, "invisible"),
+        ({"action": "`\ufe0f"}, "invisible"),
         ({"action": "live\u3000nu"}, "invisible"),
+        ({"action": "Post it." + "\n \n" * 9 + "Pay the bill."}, "gaps"),
+        ({"action": "Post it." + " " * 200 + "Pay the bill."}, "gaps"),
         ({"action": "x" * 4001}, "longer"),
     ],
 )
@@ -504,7 +510,7 @@ def test_ordinary_text_with_accents_and_emoji_can_be_asked(estate: Estate) -> No
         "Stap 1\ufe0f\u20e3 en \u203c\ufe0f",
         "Vlag \U0001f1f3\U0001f1f1 en \U0001f3f3\ufe0f\u200d\U0001f308",
         "Hand \U0001f44d\U0001f3fd, vrouw \U0001f469\U0001f3fd\u200d\U0001f4bb",
-        "Nieuw \U0001fae9",
+        "Nieuw \U0001fae9 \u2139\ufe0f \u3030\ufe0f 10\u2009000",
         "Prijs \u20ac\u00a010, \u201eja\u201d \u2013 \u00b1 5 \u00b0C, e\u0301\u00e9n",
     ],
 )

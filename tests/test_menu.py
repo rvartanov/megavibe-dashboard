@@ -54,7 +54,7 @@ def test_entries_sit_in_their_group_in_the_order_of_the_design(tmp_path: Path) -
         tmp_path,
         ("/reception", "none"),
         ("/docs", "estate"),
-        ("/system", "estate"),
+        ("/machines", "estate"),
         ("/monitoring", "estate"),
         ("/tasks", "ai"),
         ("/concierge", "ai"),
@@ -64,23 +64,18 @@ def test_entries_sit_in_their_group_in_the_order_of_the_design(tmp_path: Path) -
     )
     assert model["reception"]["id"] == "reception"
     assert _ids(model) == {
-        "estate": ["monitoring", "system", "docs"],
+        "estate": ["monitoring", "machines", "docs"],
         "ai": ["concierge", "tasks"],
         "access": ["people", "roles"],
     }
     assert [d["id"] for d in model["manage"]["domains"]] == ["settings"]
-    assert model["pinned"] == ["monitoring", "system", "concierge"]
+    assert model["pinned"] == ["monitoring", "machines", "concierge"]
 
 
 def test_an_unknown_page_comes_last_and_is_never_lost(tmp_path: Path) -> None:
     model = _model(tmp_path, ("/new", "estate"), ("/monitoring", "estate"), ("/odd", "elsewhere"))
     assert _ids(model)["estate"] == ["monitoring", "new"]
     assert [d["id"] for d in model["manage"]["domains"]] == ["odd"]
-
-
-def test_the_machines_page_takes_the_phone_tab_once_it_exists(tmp_path: Path) -> None:
-    model = _model(tmp_path, ("/system", "estate"), ("/machines", "estate"))
-    assert model["pinned"] == ["monitoring", "machines", "concierge"]
 
 
 def test_someone_who_sees_nothing_gets_an_empty_menu(tmp_path: Path) -> None:

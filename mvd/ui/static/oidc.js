@@ -4,6 +4,7 @@
 // built. It never follows an address from the page address.
 // Plain ES module, no build step. Every text goes through ctx.t, every interpolation through esc().
 import { esc } from "/static/ds/js/nav.js";
+import { figurePage } from "/static/brand.js";
 
 function requestId() {
   const query = location.hash.split("?")[1] || "";
@@ -13,7 +14,7 @@ function requestId() {
 
 function problem(ctx, key) {
   ctx.main.innerHTML = `<h1>${esc(ctx.t("oidc.title"))}</h1>
-    <p class="ds-callout ds-callout--danger" role="alert">${esc(ctx.t(key))}</p>`;
+    ${figurePage(`<p class="ds-callout ds-callout--danger" role="alert">${esc(ctx.t(key))}</p>`)}`;
 }
 
 export async function showOidc(ctx) {

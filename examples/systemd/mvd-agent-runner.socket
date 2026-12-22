@@ -1,0 +1,13 @@
+# The door of the runner: only the group of mvd-agent (and root) may open it.
+[Unit]
+Description=Orders for mvd-agent-runner
+
+[Socket]
+ListenStream=/run/mvd-agent-runner/socket
+DirectoryMode=0755
+SocketUser=root
+SocketGroup=mvd-agent
+SocketMode=0660
+
+[Install]
+WantedBy=sockets.target

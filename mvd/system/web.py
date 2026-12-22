@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException
@@ -15,10 +16,18 @@ from mvd.core.paths import InsecurePathError
 from mvd.core.permissions import Mode, strictest
 from mvd.core.tools import Tool
 from mvd.core.web import CallerDep, perform, require
-from mvd.system import actions, web_dns, web_machines
+from mvd.system import (
+    actions,
+    certificates,
+    machine_tools,
+    web_dns,
+    web_machines,
+    web_orders,
+)
 from mvd.system.dns import SharedDns
 from mvd.system.errors import RouteError, RuntimeFailure, StateError, SystemProblem
 from mvd.system.model import Change
+from mvd.system.orders import SharedOrders
 from mvd.system.service import Applied, Hooks, Plan, Service, Settings, SharedService, route_effects
 
 # How a problem code is told over HTTP. Input problems are 400, the rest of the known ones 409.
@@ -31,6 +40,14 @@ STATUS = {
     "domain_unknown": 404,
     "route_unknown": 404,
     "machine_unknown": 404,
+    "order_key_unusable": 503,
+    "order_role_only": 403,
+    "order_not_allowed_there": 403,
+    "order_hidden_parameter": 400,
+    "stop_by_person": 403,
+    "order_unknown": 404,
+    "order_action_unknown": 404,
+    "order_parameters_invalid": 400,
     "dns_unavailable": 502,
     "dns_settings_invalid": 503,
     "dns_unknown_zone": 404,
@@ -118,6 +135,7 @@ def router(
     settings: Settings | None = None,
     shared: SharedService | None = None,
     dns: SharedDns | None = None,
+    orders: SharedOrders | None = None,
 ) -> APIRouter:
     api = APIRouter()
     held = shared or SharedService(settings)
@@ -309,13 +327,28 @@ def router(
     @api.get("/certificates")
     def read_certificates(who: CallerDep) -> list[dict[str, Any]]:
         with _errors():
-            return perform(core, who, actions.CERTIFICATE_READ, service().certificates)
+            # What a machine serves shows only to who may read machines.
+            machines = core.permissions.allowed(who, actions.MACHINE_READ)
+
+            def run() -> list[dict[str, Any]]:
+                own = [{**c, "machine": None} for c in service().certificates()]
+                reported = (
+                    certificates.of_machines(core.store, datetime.now(UTC)) if machines else []
+                )
+                return certificates.soonest_first([*own, *reported])
+
+            return perform(core, who, actions.CERTIFICATE_READ, run)
 
     web_dns.routes(api, core, _errors, dns or SharedDns())
     web_machines.routes(api, core, _errors)
+    web_orders.routes(api, core, _errors, (orders or SharedOrders()).get(core))
     return api
 
 
-def tools(core: Core, dns: SharedDns) -> list[Tool]:
-    """The domain's MCP tools: DNS changes for the Concierge (ADR 0006 decision 6)."""
-    return web_dns.tools(core, _errors, dns)
+def tools(core: Core, dns: SharedDns, orders: SharedOrders) -> list[Tool]:
+    """The domain's MCP tools: DNS changes for the Concierge (ADR 0006 decision 6) and orders
+    for machines (ADR 0016 decision 9)."""
+    return [
+        *web_dns.tools(core, _errors, dns),
+        *machine_tools.tools(core, _errors, orders.get(core)),
+    ]

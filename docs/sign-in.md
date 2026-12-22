@@ -23,7 +23,8 @@ People sign in to MVD in one of these ways (ADR 0001, ADR 0010):
   prints a link that works once within 15 minutes. It is the way back in when nothing else
   works; afterwards add a passkey or set up a password.
 - **A first link from a maintainer.** `POST /api/core/principals/{id}/link` makes the same
-  kind of one-time link for another person who cannot sign in yet (no passkey, password,
+  kind of one-time link, as People › Add person and the page of a person do, for another
+  person who cannot sign in yet (no passkey, password,
   authenticator or confirmed mail address of their own), and returns its path once, to put
   behind MVD's address. It needs `core.principal.link` (risky, never proposed; `mvd init
   --top-up` gives it to the first administrator) in a fresh browser session of a strong

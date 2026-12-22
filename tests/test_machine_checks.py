@@ -11,6 +11,8 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from mvd_agent import vault
+from mvd_agent.checks import snmp
 from strong import strong_headers
 
 from mvd import monitoring
@@ -18,6 +20,7 @@ from mvd.app import DOMAINS, build_core, create_app
 from mvd.core.context import Core
 from mvd.core.events import Event
 from mvd.core.identity import Kind
+from mvd.monitoring.monitors import agent
 from mvd.monitoring.registry import RegistryError
 
 REGISTRY = """
@@ -267,6 +270,12 @@ def test_a_removed_machine_cannot_report(world: World) -> None:
     assert world.send(result()).status_code == 401
 
 
+SNMP = """type = "snmp"
+via = "server-a"
+host = "router.example.test"
+interfaces = ["wan"]
+credential = "shared/network/router"
+"""
 CHECK = '[[system]]\nid = "s"\nkind = "machine"\n[[check]]\nid = "c"\nsystem = "s"\n'
 
 
@@ -286,6 +295,20 @@ CHECK = '[[system]]\nid = "s"\nkind = "machine"\n[[check]]\nid = "c"\nsystem = "
         ('type = "units"\nvia = "server-a"\nignore = "a.service"', "unit names"),
         ('type = "units"\nvia = "server-a"\nignore = ["a.timer", "a.timer"]', "each once"),
         ('type = "reboot"\nvia = "server-a"\ndays = 1', "unknown setting"),
+        (SNMP.replace('via = "server-a"\n', ""), "needs via"),
+        (SNMP + 'community = "public"', "unknown setting 'community'"),
+        (SNMP + 'version = "2c"', "unknown setting 'version'"),
+        (SNMP.replace("router.example.test", "user@router"), "plain host name"),
+        (SNMP + "port = 0", "from 1 to 65535"),
+        (SNMP.replace('["wan"]', "[]"), "interfaces must be"),
+        (SNMP.replace('["wan"]', '["wan", "wan"]'), "each once"),
+        (SNMP.replace("shared/network/router", "synthetic-secret"), "must be a vault item"),
+        (SNMP + 'auth_protocol = "md5"', "auth_protocol must be one of"),
+        (SNMP + "max_errors_per_minute = 0", "above 0"),
+        (SNMP + "max_errors_per_minute = 1" + 400 * "0", "above 0"),
+        (SNMP + 'max_errors_per_minute = "10"', "above 0"),
+        (SNMP + "timeout_seconds = nan", "above 0"),
+        (SNMP + "timeout_seconds = 16", "at most 15"),
     ],
 )
 def test_wrong_settings_are_refused_when_the_registry_loads(
@@ -295,3 +318,68 @@ def test_wrong_settings_are_refused_when_the_registry_loads(
     file.write_text(CHECK + lines + "\n")
     with pytest.raises(RegistryError, match=problem):
         monitoring.load_registry(file)
+
+
+def test_a_wrong_vault_reference_is_not_repeated(tmp_path: Path) -> None:
+    file = tmp_path / "r.toml"
+    file.write_text(CHECK + SNMP.replace("shared/network/router", "synthetic-secret"))
+    with pytest.raises(RegistryError) as raised:
+        monitoring.load_registry(file)
+    assert "synthetic-secret" not in str(raised.value)
+
+
+def test_the_agent_and_mvd_agree_on_the_settings_of_snmp() -> None:
+    assert agent.SNMP_KEYS == snmp.KEYS
+    assert agent.SNMP_AUTH == snmp.AUTH
+    assert agent.SNMP_MAX_PORTS == snmp.MAX_PORTS
+    assert agent.SNMP_MAX_TIMEOUT == snmp.MAX_TIMEOUT
+    assert agent.PORT_NAME.pattern == snmp.PORT_NAME.pattern
+    assert agent.MAX_REFERENCE_PART == vault.MAX_PART
+
+
+# -- measured while MVD was away (issue 159) ------------------------------------------------
+
+
+def late(world: World, *results: dict[str, Any]) -> Any:
+    return world.client.post(
+        "/api/system/agent/checks/late", json={"results": list(results)}, headers=world.agent
+    )
+
+
+def test_late_results_are_history_and_open_no_incident(world: World) -> None:
+    old = [result("a.disk", "failed") | {"age_seconds": age} for age in (900, 600, 300)]
+    world.now -= timedelta(seconds=1200)
+    world.send(result("a.disk", "healthy"))
+    world.now += timedelta(seconds=1200)
+    assert late(world, *old).json() == {"stored": 0}  # nothing newer is known yet
+    world.send(result("a.disk", "healthy"))
+    before = len(world.events)
+    # A result of another machine's check, and one that comes twice, are not stored.
+    other = result("b.disk", "failed") | {"age_seconds": 600}
+    assert late(world, *old, other).json() == {"stored": 3}
+    assert late(world, *old).json() == {"stored": 0}
+    assert len(world.events) == before
+    with world.core.store.reading() as conn:
+        (incidents,) = conn.execute("SELECT count(*) FROM monitoring_incident").fetchone()
+        (newest,) = conn.execute(
+            "SELECT status FROM monitoring_observation ORDER BY observed_at DESC"
+        ).fetchone()
+    assert (incidents, newest) == (0, "healthy")
+    # Nor between two results MVD has, or as the newest: no gap, no history.
+    close = [result("a.disk", "failed") | {"age_seconds": age} for age in (1800, 590, 11, 0)]
+    assert late(world, *close).json() == {"stored": 0}
+    # A little slower than asked is no silence either.
+    world.now += timedelta(seconds=120)
+    world.send(result("a.disk", "healthy"))
+    assert late(world, result("a.disk") | {"age_seconds": 60}).json() == {"stored": 0}
+    ledger = monitoring.Service(world.core, world.settings).ledger
+    assert ledger.last_bad_until("a.disk", world.now.isoformat()) is None
+    # The next result of now is judged as usual.
+    world.now += timedelta(seconds=60)
+    assert world.send(result("a.disk", "healthy")).json()["answers"] == {"a.disk": "ok"}
+
+
+@pytest.mark.parametrize("age", [-1, 8 * 86400, "1", None])
+def test_a_late_result_needs_a_fitting_age(world: World, age: object) -> None:
+    assert late(world, result("a.disk", "healthy") | {"age_seconds": age}).status_code == 400
+    assert world.client.post("/api/system/agent/checks/late", json={}).status_code == 401

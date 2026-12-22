@@ -284,13 +284,13 @@ def test_without_the_grant_the_records_stay_hidden(
     assert provider.auths == 0
 
 
-def test_dns_alone_opens_the_system_page_in_the_menu(
+def test_dns_alone_opens_the_domains_page_in_the_menu(
     world: tuple[Core, TestClient, Provider],
 ) -> None:
     core, client, _ = world
     dns_only = person(core, "dns-reader", pattern="system.dns.read")
     menu = client.get("/api/core/nav", headers=dns_only).json()
-    assert [i["path"] for d in menu if d["domain"] == "system" for i in d["items"]] == ["/system"]
+    assert [i["path"] for d in menu if d["domain"] == "system" for i in d["items"]] == ["/domains"]
     nobody = client.get("/api/core/nav", headers=person(core, "nobody")).json()
     assert all(d["domain"] != "system" for d in nobody)
 

@@ -15,6 +15,7 @@ from mvd.app import DOMAINS, build_core, create_app
 from mvd.core.audit import Entry
 from mvd.core.context import Core
 from mvd.core.domain import NavItem
+from mvd.core.i18n import catalogue
 from mvd.core.identity import Kind, Restriction
 
 
@@ -375,6 +376,26 @@ def test_the_consent_page_is_served(client: TestClient) -> None:
     assert "location.assign(answer.redirect)" in page.text
 
 
+def test_the_vault_has_its_own_address_and_the_old_one_goes_there(
+    client: TestClient, core: Core
+) -> None:
+    items = [item for domain in core.domains for item in domain.nav if item.path == "/vault"]
+    assert [item.label for item in items] == ["domain.security"]
+    script = client.get("/static/app.js").text
+    assert 'security: "#/vault"' in script
+    assert 'page === "vault") await showSecurity' in script
+    # Without a vault the page points at the card that says what is missing.
+    assert 'href="#/settings?card=vault"' in client.get("/static/security.js").text
+
+
+@pytest.mark.parametrize("language", ["en", "nl"])
+def test_the_vault_buttons_are_named_by_the_word_on_them(language: str) -> None:
+    """Voice control needs the visible word in the accessible name (WCAG 2.5.3)."""
+    texts = catalogue(language)
+    for key in ("vault.show", "vault.change"):
+        assert texts[f"{key}_named"].startswith(texts[key])
+
+
 def test_the_vault_page_is_served_with_its_texts(client: TestClient) -> None:
     import json
     import re
@@ -442,3 +463,14 @@ def test_a_domain_listens_once_per_core_and_hears_events(tmp_path: Path) -> None
         assert [e.data["n"] for e in heard] == [1]
     finally:
         core.store.close()
+
+
+def test_wide_blocks_can_be_scrolled_with_the_keyboard() -> None:
+    """A table or a diff that scrolls sideways takes focus and has a name (WCAG 2.1.1)."""
+    import re
+
+    pages = Path(__file__).parents[1] / "mvd" / "ui" / "static"
+    for page in pages.glob("*.js"):
+        text = page.read_text(encoding="utf-8")
+        for tag in re.findall(r'<[a-z]+ class="(?:ds-table-wrap|mvd-diff)"[^>]*>', text):
+            assert 'tabindex="0" role="group" aria-label' in tag, (page.name, tag)

@@ -20,6 +20,20 @@ kind = "service"
 name = "Example web app"
 parent = "server-a"
 
+# A repository at GitHub, through the GitHub App of Settings: one line and a link.
+[[system]]
+id = "repo-app"
+kind = "external"
+name = "Repository app"
+
+[[check]]
+id = "repo-app.github"
+system = "repo-app"
+type = "github"
+repository = "acme/app"
+interval_seconds = 900
+severity = 3
+
 # A push check: the service (or a script) reports with `mvd monitoring record` or the
 # monitoring.observation.record action. When the reports stop, the check turns unknown.
 [[check]]
@@ -97,3 +111,16 @@ type = "reboot"
 via = "server-a"
 interval_seconds = 3600
 severity = 3
+
+# A router read over SNMPv3 by the agent of a machine in the same network. credential names a
+# vault item; the secret itself is never in this file (docs/domains/monitoring.md).
+[[check]]
+id = "router.wan"
+system = "home-net"
+type = "snmp"
+via = "server-a"
+host = "router.example.test"
+interfaces = ["wan"]
+credential = "shared/network/router"
+interval_seconds = 60
+severity = 1

@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Request, status
@@ -200,6 +201,35 @@ def router(core: Core) -> APIRouter:
             raise HTTPException(status.HTTP_409_CONFLICT, f"case {exc}") from None
         return {"case": done.to_json()}
 
+    @api.get("/holders")
+    def holders(who: CallerDep) -> dict[str, Any]:
+        """Who fills the Concierge role now: names of principals and groups, no ids.
+        Empty means nobody: people handle cases and threads themselves."""
+
+        def read() -> dict[str, Any]:
+            role = core.roles.role_by_name(CONCIERGE)
+            if role is None or not role.active:
+                return {"holders": []}
+            now = datetime.now(UTC)
+            found: list[dict[str, str]] = []
+            for a in core.roles.assignments(role.id):
+                if a.ended_at is not None:
+                    continue
+                if a.ends_at is not None and datetime.fromisoformat(a.ends_at) <= now:
+                    continue
+                if a.principal is not None:
+                    p = core.identities.get(a.principal)
+                    if p is not None and p.active:
+                        found.append({"name": p.name, "kind": p.kind.value})
+                elif a.group is not None:
+                    g = core.roles.group(a.group)
+                    if g is not None:
+                        found.append({"name": g.name, "kind": "group"})
+            return {"holders": found}
+
+        result: dict[str, Any] = perform(core, who, ASK, read)
+        return result
+
     @api.get("/threads")
     def list_threads(
         who: CallerDep, queue: bool = Query(default=False), unread: bool = Query(default=False)
@@ -236,6 +266,8 @@ def router(core: Core) -> APIRouter:
                 messages = threads.messages(thread_id)
                 if as_concierge and messages:
                     threads.mark_read(who, thread_id, messages[-1].seq)
+                elif messages:
+                    threads.mark_seen(who, thread_id, messages[-1].seq)
                 return {"thread": thread.to_json(), "messages": [m.to_json() for m in messages]}
 
             result: dict[str, Any] = perform(core, who, action, read, detail=f"thread={thread_id}")
@@ -371,6 +403,8 @@ def tools(core: Core) -> list[Tool]:
                 messages = threads.messages(thread_id)
                 if as_concierge and messages:
                     threads.mark_read(who, thread_id, messages[-1].seq)
+                elif messages:
+                    threads.mark_seen(who, thread_id, messages[-1].seq)
                 shown = []
                 for m in messages:
                     item = m.to_json()
@@ -628,9 +662,9 @@ def links(core: Core) -> dict[str, LinkResolver]:
 
 def push_case_watchers(core: Core, kind: str) -> None:
     """Push a new case to the people who watch: those in the Concierge role or a watching
-    role, or the maintainer when no person does. Not for a monitoring incident: monitoring
-    tells its own people, and one problem is one push."""
-    if kind == case_signals.INCIDENT:
+    role, or the maintainer when no person does. Not for a monitoring incident or unusual
+    vault reads: those tell their own people, and one problem is one push."""
+    if kind in (case_signals.INCIDENT, case_signals.VAULT_READS):
         return
     ids = {i for name in [CONCIERGE, *watching_roles(core)] for i in core.wakes.role_holders(name)}
     people = [

@@ -1,0 +1,25 @@
+# Carries orders from MVD to the runner and results back; decides nothing (made-up paths).
+[Unit]
+Description=Orders from MVD to mvd-agent-runner
+After=network-online.target mvd-agent-runner.socket
+Wants=network-online.target
+
+[Service]
+User=mvd-agent
+Group=mvd-agent
+ExecStart=/opt/mvd-agent/bin/python -I -m mvd_agent.cli orders --url https://mvd.example.test --token-file /var/lib/mvd-agent/token
+Restart=always
+RestartSec=5
+
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target

@@ -76,6 +76,16 @@ SCHEMA = Schema(
                 " DEFAULT 0 CHECK (instruction IN (0, 1))",
             ),
         ),
+        Migration(
+            4,
+            "how far a thread's own principal has read it",
+            (
+                "ALTER TABLE concierge_thread ADD COLUMN seen_upto INTEGER NOT NULL DEFAULT 0",
+                # What was there before counts as read: no flood of old answers.
+                "UPDATE concierge_thread SET seen_upto = (SELECT COALESCE(MAX(m.seq), 0)"
+                " FROM concierge_message m WHERE m.thread = concierge_thread.id)",
+            ),
+        ),
     ),
 )
 
@@ -133,6 +143,7 @@ class Thread:
     closed_at: str | None
     messages: int
     unread: int  # messages not yet read by the Concierge
+    answers: int = 0  # answers of the Concierge its principal has not read yet
 
     def to_json(self) -> dict[str, object]:
         return {
@@ -144,6 +155,7 @@ class Thread:
             "closed": self.closed_at is not None,
             "messages": self.messages,
             "unread_by_concierge": self.unread,
+            "unread_answers": self.answers,
         }
 
 
@@ -156,7 +168,9 @@ def check_text(value: object) -> str:
 _THREAD_SELECT = """SELECT t.id, t.principal, p.name, t.created_at, t.updated_at, t.closed_at,
         (SELECT COUNT(*) FROM concierge_message m WHERE m.thread = t.id),
         (SELECT COUNT(*) FROM concierge_message m
-            WHERE m.thread = t.id AND m.seq > t.read_upto AND m.concierge = 0)
+            WHERE m.thread = t.id AND m.seq > t.read_upto AND m.concierge = 0),
+        (SELECT COUNT(*) FROM concierge_message m
+            WHERE m.thread = t.id AND m.seq > t.seen_upto AND m.concierge = 1)
     FROM concierge_thread t JOIN principal p ON p.id = t.principal"""
 
 
@@ -170,6 +184,7 @@ def _thread(row: sqlite3.Row | tuple[object, ...]) -> Thread:
         closed_at=None if row[5] is None else str(row[5]),
         messages=int(str(row[6])),
         unread=int(str(row[7])),
+        answers=int(str(row[8])),
     )
 
 
@@ -397,6 +412,16 @@ class Threads:
             conn.execute(
                 "UPDATE concierge_thread SET read_upto = MAX(read_upto, ?) WHERE id = ?",
                 (upto, thread_id),
+            )
+
+    def mark_seen(self, who: Principal, thread_id: str, upto: int) -> None:
+        """Mark ``who``'s own thread read by them up to ``upto``, the last message they were
+        given. On anyone else's thread this does nothing. The mark never moves back."""
+        with self._store.transaction() as conn:
+            conn.execute(
+                "UPDATE concierge_thread SET seen_upto = MAX(seen_upto, ?)"
+                " WHERE id = ? AND principal = ? AND seen_upto < ?",
+                (upto, thread_id, who.id, upto),
             )
 
     def close(self, who: Principal, thread_id: str) -> Thread:

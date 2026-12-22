@@ -26,8 +26,10 @@ from typing import Any
 from mvd.core.context import Core
 from mvd.core.identity import IdentityError, Kind, Principal, Restriction
 from mvd.core.storage import utc_now
+from mvd.system import certificates
 from mvd.system.actions import AGENT_POLL, AGENT_REPORT
 from mvd.system.errors import RouteError, StateError
+from mvd.system.inventory import without_states
 
 MACHINE = re.compile(r"[a-z0-9][a-z0-9-]{0,30}")
 CODE_MINUTES = 15
@@ -67,13 +69,14 @@ _COLUMNS: tuple[str, ...] = (
     "enrolled_at",
     "last_seen",
     "agent_version",
+    "paused_reason",
     "reported_at",
 )
 
 
 _SELECT = (
     "SELECT name, principal, created_at, created_by, code_expires, enrolled_at, last_seen,"
-    " agent_version, reported_at, report FROM system_machine"
+    " agent_version, paused_reason, reported_at, report FROM system_machine"
 )
 
 
@@ -100,16 +103,31 @@ class Machines:
         if row is None:
             raise StateError("machine_unknown")
         found = self._summary(row)
-        found["report"] = json.loads(row[-1]) if row[-1] else None
+        report = found["report"] = json.loads(row[-1]) if row[-1] else None
+        # With the state of each, as on the list of all certificates.
+        found["certificates"] = certificates.soonest_first(
+            certificates.of_report(found["name"], report or {}, _now())
+        )
         return found
 
     def _summary(self, row: tuple[Any, ...]) -> dict[str, Any]:
         found = dict(zip(_COLUMNS, row[:-1], strict=True))
         found.pop("principal")
+        # Why is on the machine's routes, for whoever may read those.
+        found["paused"] = found.pop("paused_reason") is not None
         found["code_pending"] = found.pop("code_expires") is not None
         found["enrolled"] = found["enrolled_at"] is not None
         report = json.loads(row[-1]) if row[-1] else None
         found["counts"] = None if report is None else counts(report)
+        sites = ((report or {}).get("caddy") or {}).get("sites") or []
+        found["unmanaged"] = sum(not s.get("managed") for s in sites)
+        ends = [
+            c["expires"]
+            for c in certificates.soonest_first(
+                certificates.of_report(found["name"], report or {}, _now())
+            )
+        ]
+        found["next_expiry"] = ends[0] if ends else None
         return found
 
     def by_principal(self, principal_id: str) -> str | None:
@@ -167,6 +185,7 @@ class Machines:
                 self._cut_off(str(row[0]))
                 self._core.identities.set_active(str(row[0]), False)
             conn.execute("DELETE FROM system_machine_route WHERE machine = ?", (name,))
+            conn.execute("DELETE FROM system_machine_seen WHERE machine = ?", (name,))
             conn.execute("DELETE FROM system_machine WHERE name = ?", (name,))
 
     def _cut_off(self, principal_id: str) -> int:
@@ -249,11 +268,16 @@ class Machines:
             )
 
     def unchanged(self, name: str, report: dict[str, Any]) -> bool:
+        """Whether nothing changed but the state of a service or container, which is not worth
+        an audit entry."""
         with self._store.reading() as conn:
             row = conn.execute(
                 "SELECT report FROM system_machine WHERE name = ?", (name,)
             ).fetchone()
-        return row is not None and row[0] == _canonical(report)
+        if row is None or row[0] is None:
+            return False
+        before = without_states(json.loads(row[0]))
+        return _canonical(before) == _canonical(without_states(report))
 
     def report(self, name: str, report: dict[str, Any]) -> bool:
         """Keep the agent's report; True when it differs from the one kept before."""
