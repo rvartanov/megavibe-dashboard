@@ -1,0 +1,11 @@
+[Unit]
+Description=Visitors per site for mvd-agent, every five minutes
+
+[Timer]
+# Also at midnight sharp: that run throws away the key of the day before.
+OnCalendar=*:0/5
+AccuracySec=1s
+OnBootSec=1min
+
+[Install]
+WantedBy=timers.target

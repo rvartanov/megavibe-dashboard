@@ -1,0 +1,12 @@
+# The key of the day and who was counted, for mvd-agent-visits.service: a folder in memory that is
+# never swapped out (Linux 6.4 or newer), for that user alone. Install it under this exact name.
+[Unit]
+Description=Memory of mvd-agent-visits
+# Counting stopped: then the key goes as well.
+PartOf=mvd-agent-visits.timer
+
+[Mount]
+What=tmpfs
+Where=/run/mvd-agent-visits
+Type=tmpfs
+Options=noswap,mode=0700,uid=mvd-agent-visits,gid=mvd-agent-visits,size=64M,nodev,nosuid,noexec

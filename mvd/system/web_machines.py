@@ -6,12 +6,14 @@ People: ``GET /machines``, ``GET /machines/{name}`` (``system.machine.read``);
 token yet), then with its token ``GET /agent/desired`` (``system.agent.poll``) and
 ``POST /agent/report`` (``system.agent.report``), both scoped to its own machine.
 ``GET /agent/desired`` also lists the checks the agent measures for monitoring, and
-``POST /agent/checks`` takes their results (through ``Core.machine_checks``).
+``POST /agent/checks`` takes their results (through ``Core.machine_checks``). ``POST /agent/visits``
+takes the visitor totals of the public sites this machine serves (through ``Core.visits``).
 """
 
 from __future__ import annotations
 
-from typing import Any
+from datetime import date
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, HTTPException, Request, status
 from fastapi.concurrency import run_in_threadpool
@@ -188,6 +190,28 @@ class LateResult(CheckResult):
 
 class LateResults(Strict):
     results: list[LateResult] = Field(min_length=1, max_length=100)
+
+
+Count = Annotated[StrictInt, Field(ge=0, le=10**9)]
+TopKind = Literal["page", "referrer", "search", "country", "device", "browser", "download", "error"]
+TopName = Annotated[str, Field(min_length=1, max_length=130)]
+
+
+class SiteDay(Strict):
+    """The totals of one site on one day; nothing about one visitor."""
+
+    site: str = Field(pattern=r"^[a-z0-9][a-z0-9.-]{2,251}[a-z0-9]$")
+    visitors: Count
+    views: Count
+    downloads: Count
+    bots: Count
+    own: Count
+    tops: dict[TopKind, Annotated[list[tuple[TopName, Count]], Field(max_length=100)]]
+
+
+class VisitDay(Strict):
+    day: date
+    sites: list[SiteDay] = Field(min_length=1, max_length=20)
 
 
 def _change(body: MachineChange) -> model.Change:
@@ -487,6 +511,36 @@ def routes(api: APIRouter, core: Core, errors: Any) -> None:
                 return stored
 
         return {"stored": await run_in_threadpool(store_late)}
+
+    @api.post("/agent/visits")
+    async def visits(request: Request, who: CallerDep) -> dict[str, int]:
+        """Totals per site and day; sent again whenever they grew, so this is not audited."""
+        name = own_machine(who)
+        try:
+            body = VisitDay.model_validate_json(await _limited(request))
+        except ValueError:
+            raise _invalid() from None
+        port = core.visits
+        if port is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "nobody keeps visitor counts here")
+
+        def store() -> int:
+            with errors():
+                require(core, who, actions.AGENT_REPORT, scope(name))
+                sites = [s.model_dump() for s in body.sites]
+                try:
+                    stored: int = perform(
+                        core,
+                        who,
+                        actions.AGENT_POLL,
+                        lambda: port.record(name, body.day, sites),
+                        scope=scope(name),
+                    )
+                except ValueError:
+                    raise _invalid() from None
+                return stored
+
+        return {"stored": await run_in_threadpool(store)}
 
     @api.post("/agent/report")
     async def report(request: Request, who: CallerDep) -> dict[str, Any]:

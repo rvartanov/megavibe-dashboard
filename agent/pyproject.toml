@@ -1,7 +1,7 @@
 [project]
 name = "mvd-agent"
 version = "0.0.1-alpha.1"
-description = "MegaVibe Dashboard agent: the small program on each machine (checks, tunnel, estate peers)"
+description = "MegaVibe Dashboard agent: the small program on each machine (health, routes, orders)"
 license = "MIT"
 requires-python = ">=3.11"
 # Standard library only, so it installs on any machine; the extras below are opt-in. Pin every dependency exactly.
@@ -23,6 +23,7 @@ runner = [
 [project.scripts]
 mvd-agent = "mvd_agent.cli:main"
 mvd-agent-logs = "mvd_agent.logs:main"
+mvd-agent-visits = "mvd_agent.visits:main"
 mvd-agent-runner = "mvd_agent.runner.service:main"
 
 [build-system]

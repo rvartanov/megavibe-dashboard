@@ -3,6 +3,9 @@
 ``monitoring.observation.record`` is meant for agents with a restricted token scoped to
 one check (``check:<check-id>``): it can report for that check and nothing else.
 
+``monitoring.visitors.view`` stands apart from the other rights to read: how many people visit a
+site is no business of whoever watches whether it is up.
+
 Only ``monitoring.registry.manage`` is ``risky``: a check makes the server call the address it
 names, also an internal one, and a check that is removed watches nothing any more. The other
 actions run the checks that exist, report for one or close an incident.
@@ -20,6 +23,7 @@ OBSERVATION_RECORD = "monitoring.observation.record"
 INCIDENT_CLOSE = "monitoring.incident.close"
 REGISTRY_READ = "monitoring.registry.read"
 REGISTRY_MANAGE = "monitoring.registry.manage"
+VISITORS_VIEW = "monitoring.visitors.view"
 
 ACTIONS = (
     Action(STATUS_READ, Risk.READ, "action.monitoring.status.read"),
@@ -31,6 +35,7 @@ ACTIONS = (
     # What is watched and how, never a sign-in or a key in an address (``registry.dump``).
     Action(REGISTRY_READ, Risk.READ, "action.monitoring.registry.read"),
     Action(REGISTRY_MANAGE, Risk.RISKY, "action.monitoring.registry.manage"),
+    Action(VISITORS_VIEW, Risk.READ, "action.monitoring.visitors.view"),
 )
 
 READ_ACTIONS = (STATUS_READ, INCIDENT_READ)

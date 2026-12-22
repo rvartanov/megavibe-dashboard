@@ -1,6 +1,8 @@
 # Changelog / Wijzigingen
 
 ## Unreleased / Niet uitgebracht
+- New page Visitors: how many people come to every public site, which pages they open and where they came from, counted on the machine that serves the sites from Caddy's access logs (`mvd-agent-visits`). MVD gets totals per day; no address of a visitor is kept and nobody can be followed to the next day. Own right `monitoring.visitors.view`. Monitoring migration 6; ADR 0008 changed (#63).
+- Nieuwe pagina Bezoekers: hoeveel mensen op elke publieke site komen, welke pagina's ze openen en waar ze vandaan kwamen, geteld uit de toegangslogs van Caddy op de machine waar de sites op draaien (`mvd-agent-visits`). MVD krijgt totalen per dag; er wordt geen adres van een bezoeker bewaard en niemand is naar de volgende dag te volgen. Eigen recht `monitoring.visitors.view`. Monitoring-migratie 6; ADR 0008 aangepast (#63).
 
 ## 0.0.1-alpha.1 - 23-12-2026
 - MVD has version numbers from now on, and release steps: `docs/releases.md` (#236). The first is 0.0.1-alpha.1, shown in Settings > About.

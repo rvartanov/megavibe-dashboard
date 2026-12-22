@@ -292,6 +292,8 @@ def build_core(
             core.wakes.secrets = server_settings.secrets
         if domain.machine_checks is not None:
             core.machine_checks = domain.machine_checks(core)
+        if domain.visits is not None:
+            core.visits = domain.visits(core)
     for domain in domains:
         if domain.links is not None:
             core.links.register(domain.links(core))

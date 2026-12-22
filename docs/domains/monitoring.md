@@ -452,6 +452,37 @@ Asking disks and reading the firewall takes heavy rights (`CAP_SYS_ADMIN`, `CAP_
 treat the program as root: it only reads, but a fault in it would not be harmless. Leave the unit
 out on a machine where these checks are not wanted; the other checks work without it.
 
+## Visitors of the public sites
+
+The page `#/visitors` (Visitors) shows how many people come to every public site, today, in 7
+and in 30 days, with a line of the last 30 days and whether this week is busier than the one
+before. A site opens to any period with visitors and pages opened per day, the pages, the
+downloads, where people came from, countries, devices and browsers. Details holds what was not
+counted as a visit (bots, our own checks) and the pages that gave an error. A new site appears by
+itself once somebody visits it. The numbers are kept for good.
+
+`mvd-agent-visits` counts on the machine that serves the sites, every five minutes, from the
+access logs of Caddy ([units and settings](system.md#visitors-from-the-access-logs)). MVD gets
+totals per site and day, never a line of a log or anything else about one visitor:
+
+- **Someone counts once per site per day.** Over more days the visitors of each day are added up,
+  so whoever comes back the next day counts again. MVD cannot tell that it was the same person,
+  and that is on purpose.
+- **Never shown**: how long somebody stayed, the size of the screen, the way through a site. That
+  would take a script or a cookie in the pages.
+- **Left out**: known bots, what does not behave like a browser, and our own monitors and
+  addresses. That is an estimate: a program that behaves exactly like a browser counts.
+- A path can hold a secret. What comes after `?` is never kept, paths such as `/reset` and
+  `/invite` are left out, and a piece that looks like a long key, a long number, a date or an address
+  shows as `…`. That is an estimate too: a name written as ordinary words stays. Leave out a site
+  where people sign in (`skip_sites`).
+- Countries come from the free database IP to Country Lite of [DB-IP](https://db-ip.com)
+  (CC BY 4.0) on the machine itself; without that file the list stays away.
+
+A day never gets smaller: a machine that lost its counts cannot take history away. It may send a
+day up to 20 days back. The numbers of a site are the sum of what every machine sent for it, so
+they are as good as the machines: one that was broken into could add visitors that never came.
+
 ## Notices
 
 A person gets notices by push, mail, both (the default) or not at all, as chosen on Notifications
@@ -551,6 +582,7 @@ registry stays, is a `warning` too: to stop monitoring for good, take the regist
 | `monitoring.incident.close` | write | Close an incident by hand, with a reason. |
 | `monitoring.registry.read` | read | Every system and check with its settings, with only the host of a web address. |
 | `monitoring.registry.manage` | risky | Change what is watched. |
+| `monitoring.visitors.view` | read | The visitor numbers of the public sites. |
 
 `monitoring.registry.manage` is risky because a check makes the server call the address it
 names, also an internal one. No template or wildcard covers it; the first administrator of an
@@ -558,7 +590,8 @@ existing install gets it with `mvd init --data DIR --top-up --admin NAME`. A per
 a fresh browser session, never with a bearer token.
 
 Role templates: `monitoring-watcher` (the status and the incidents) and `monitoring-operator`
-(those, run and close). Reporting is not in a template: give an agent a grant of
+(those, run and close). Neither gives the visitor numbers; that is a right of its own. Who may read everything (the
+template `viewer`) sees them too. Reporting is not in a template: give an agent a grant of
 `monitoring.observation.record` with scope `check:<check-id>` and a token restricted to the
 same action and scope, so it can report for that one check and nothing else. Every write
 action is audited together with its change.
@@ -584,6 +617,8 @@ All routes are under `/api/monitoring` and go through `perform`, so each is chec
 | `POST /registry/import?preview=true` (changes nothing) | `monitoring.registry.read` |
 | `POST /registry/import` | `monitoring.registry.manage` |
 | `POST /incidents/{id}/close` with `{"reason": "..."}` | `monitoring.incident.close` |
+| `GET /visitors` (every site: today, 7 and 30 days, and the total) | `monitoring.visitors.view` |
+| `GET /visitors/{site}?days=30` or `?start=2026-01-01&end=2026-01-31` | `monitoring.visitors.view` |
 
 A refused change answers 422, or 409 when only the present state is in the way, with a `code`
 (`required`, `out_of_range`, `server_only`, `open_incident`, `import_first`, ...) and the `field`.

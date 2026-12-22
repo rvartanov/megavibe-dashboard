@@ -53,6 +53,21 @@ TEXTS: dict[str, dict[str, str]] = {
         "logs.config.error": "mvd-agent-logs: the configuration is wrong at {where}",
         "logs.journal.error": "mvd-agent-logs: the journal cannot be read by this user",
         "logs.error": "mvd-agent-logs: cannot read or write in {path} ({kind})",
+        "cli.visits.help": "the file mvd-agent-visits writes",
+        "visits.help": (
+            "count the visitors of the public sites in Caddy's access logs for mvd-agent"
+        ),
+        "visits.logs.help": "the folder with Caddy's access logs (JSON)",
+        "visits.memory.help": "a folder that is only in memory, for the key of today",
+        "visits.config.help": "what does not count (TOML), on top of the built-in lists",
+        "visits.countries.help": "a database with the country per address (MaxMind DB format)",
+        "visits.countries.error": "mvd-agent-visits: {path} cannot be read; no countries this time",
+        "visits.missed": (
+            "mvd-agent-visits: {count} logs could not be read; the next run tries again"
+        ),
+        "visits.config.error": "mvd-agent-visits: the configuration is wrong at {where}",
+        "visits.error": "mvd-agent-visits: cannot read or write its files ({kind})",
+        "visits.unreadable": "{path} is not usable ({kind})",
         "facts.help": "write what only root can read to a file for mvd-agent",
         "facts.out.help": "the file to write",
         "facts.error": "mvd-agent-facts: cannot write {path} ({kind})",
@@ -141,6 +156,23 @@ TEXTS: dict[str, dict[str, str]] = {
         "logs.config.error": "mvd-agent-logs: de configuratie klopt niet bij {where}",
         "logs.journal.error": "mvd-agent-logs: deze gebruiker kan het journaal niet lezen",
         "logs.error": "mvd-agent-logs: kan {path} niet lezen of schrijven ({kind})",
+        "cli.visits.help": "het bestand dat mvd-agent-visits schrijft",
+        "visits.help": (
+            "tel voor mvd-agent de bezoekers van de publieke sites in de toegangslogs van Caddy"
+        ),
+        "visits.logs.help": "de map met de toegangslogs van Caddy (JSON)",
+        "visits.memory.help": (
+            "een map die alleen in het geheugen staat, voor de sleutel van vandaag"
+        ),
+        "visits.config.help": "wat niet meetelt (TOML), boven op de ingebouwde lijsten",
+        "visits.countries.help": "een database met het land per adres (MaxMind DB-formaat)",
+        "visits.countries.error": (
+            "mvd-agent-visits: {path} is niet te lezen; deze keer geen landen"
+        ),
+        "visits.missed": "mvd-agent-visits: {count} logs niet te lezen; de volgende keer opnieuw",
+        "visits.config.error": "mvd-agent-visits: de configuratie klopt niet bij {where}",
+        "visits.error": "mvd-agent-visits: kan zijn bestanden niet lezen of schrijven ({kind})",
+        "visits.unreadable": "{path} is niet bruikbaar ({kind})",
         "facts.help": "schrijf wat alleen root kan lezen naar een bestand voor mvd-agent",
         "facts.out.help": "het bestand om te schrijven",
         "facts.error": "mvd-agent-facts: kan {path} niet schrijven ({kind})",

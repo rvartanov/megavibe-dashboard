@@ -1,0 +1,10 @@
+[Unit]
+Description=Country database for mvd-agent-visits, once a month
+
+[Timer]
+OnCalendar=*-*-03 04:00
+RandomizedDelaySec=6h
+Persistent=yes
+
+[Install]
+WantedBy=timers.target

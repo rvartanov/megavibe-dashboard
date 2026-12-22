@@ -17,8 +17,9 @@ from mvd.core.identity import Principal
 from mvd.core.links import LinkResolver, Target
 from mvd.core.settings import Kind, Setting, TopicStatus
 from mvd.core.tools import Tool
+from mvd.core.visits import Visits
 from mvd.monitoring import web
-from mvd.monitoring.actions import ACTIONS, ROLES, STATUS_READ
+from mvd.monitoring.actions import ACTIONS, ROLES, STATUS_READ, VISITORS_VIEW
 from mvd.monitoring.agents import AgentChecks
 from mvd.monitoring.catalog import AlreadyInDatabase, OtherList
 from mvd.monitoring.editor import EditError
@@ -128,6 +129,9 @@ def domain(settings: Settings | None = None) -> Domain:
     def machine_checks(core: Core) -> AgentChecks:
         return AgentChecks(Service(core, settings))
 
+    def visits(core: Core) -> Visits:
+        return Service(core, settings).visits()
+
     # The scheduled round every minute; it keeps its own heartbeat row. Not used while
     # nothing is watched (no registry).
     jobs = (
@@ -165,13 +169,17 @@ def domain(settings: Settings | None = None) -> Domain:
         actions=ACTIONS,
         roles=ROLES,
         schemas=(SCHEMA,),
-        nav=(NavItem("/monitoring", "domain.monitoring", "activity", STATUS_READ, group="estate"),),
+        nav=(
+            NavItem("/monitoring", "domain.monitoring", "activity", STATUS_READ, group="estate"),
+            NavItem("/visitors", "visitors.title", "footprints", VISITORS_VIEW, group="estate"),
+        ),
         router=router,
         health=health,
         tools=tools,
         settings=SETTINGS,
         setup=setup,
         machine_checks=machine_checks,
+        visits=visits,
         jobs=jobs,
         links=links,
         order=50,

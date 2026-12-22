@@ -1,0 +1,47 @@
+# What mvd-agent-visits does not count as a visitor, and how it names what it counts.
+# The lists of /etc/mvd-agent/visits.toml come on top of these. Patterns are Python regular
+# expressions and ignore capitals.
+
+# Sites that are never counted.
+skip_sites = []
+
+# Paths that are not pages for people; everything that starts like this is left out.
+skip_paths = ["/api/", "/mcp", "/oauth/", "/oidc/", "/.well-known/", "/static/", "/admin/", "/login", "/signin", "/logout",
+  "/reset", "/invite", "/join/", "/verify", "/confirm", "/activate", "/unsubscribe", "/share/", "/u/",
+  "/user", "/account", "/profile", "/token", "/api-key"]
+
+# Our own monitors and agents, by the name they give themselves (User-Agent).
+own_agents = ["^mvd-monitoring/"]
+
+# Addresses of our own, as networks. Private and tailnet addresses always count as own.
+own_addresses = []
+
+# Known bots. Whatever does not look like a browser is a bot as well.
+bots = [
+  "bot", "crawl", "spider", "slurp", "scan", "preview", "fetch", "monitor", "uptime", "archive",
+  "headless", "phantom", "lighthouse", "pagespeed", "python", "curl", "wget", "go-http", "java/",
+  "okhttp", "axios", "node", "libwww", "httpclient", "facebookexternalhit", "meta-external",
+  "compatible;", "\\+https?:", "inspect", "check", "censys", "zgrab", "nmap", "feed", "rss",
+]
+
+# Apps that play or download; they are no browser, but there is a person behind them.
+players = [
+  "AppleCoreMedia", "^Podcasts/", "Overcast/", "AntennaPod", "Pocket ?Casts", "Castro", "Spotify/",
+  "ExoPlayer", "stagefright", "VLC/", "iTunes/",
+]
+
+# Files that count as a download, one per visitor per day.
+downloads = [".mp3", ".m4a", ".m4b", ".ogg", ".mp4", ".pdf", ".epub", ".zip", ".gpx", ".fit"]
+
+# Where someone came from: these are search engines; anything else is shown by its domain.
+[search]
+Google = "^(www\\.)?google\\.(com|[a-z]{2}|com?\\.[a-z]{2})$"
+Bing = "^(www\\.|cn\\.)?bing\\.com$"
+DuckDuckGo = "^(www\\.|html\\.|lite\\.)?duckduckgo\\.com$"
+Ecosia = "^(www\\.)?ecosia\\.org$"
+Startpage = "^([a-z0-9-]+\\.)?startpage\\.com$"
+Qwant = "^([a-z]+\\.)?qwant\\.com$"
+Brave = "^search\\.brave\\.com$"
+Yahoo = "^([a-z.]+\\.)?search\\.yahoo\\.com$"
+Yandex = "^(www\\.)?yandex\\.(com|[a-z]{2}|com\\.[a-z]{2})$"
+Kagi = "^kagi\\.com$"

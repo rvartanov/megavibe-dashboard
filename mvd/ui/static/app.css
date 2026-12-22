@@ -196,6 +196,24 @@ a.mvd-mon-row:hover .mvd-mon-row__body strong{text-decoration:underline}
 .mvd-day--none{height:4px;background:var(--line)}
 .mvd-spark{width:100%;height:60px;display:block}
 .mvd-spark__line{fill:none;stroke:var(--accent);stroke-width:2;vector-effect:non-scaling-stroke}
+/* Visitors: a card per site; a site without visitors stays readable, only quieter. */
+.mvd-visits{list-style:none;margin:var(--space-4) 0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,20rem),1fr));align-items:start;gap:var(--space-3)}
+.mvd-visits h2,.mvd-visits__total h2{font-size:var(--type-body);margin:0 0 var(--space-2);overflow-wrap:anywhere}
+.mvd-visits h2 a{display:inline-flex;align-items:center;min-height:var(--target-min)}
+.mvd-visits__site--quiet{background:var(--subtle)}
+.mvd-visits__figures{display:flex;flex-wrap:wrap;gap:var(--space-2) var(--space-5);margin:0 0 var(--space-2)}
+.mvd-visits__figures dt{color:var(--secondary);font-size:var(--type-secondary)}
+.mvd-visits__figures dd{margin:0;font-size:var(--type-h3);font-weight:600;font-variant-numeric:tabular-nums}
+.mvd-visits__trend{margin:var(--space-2) 0 0}
+.mvd-visits__list{list-style:none;margin:0;padding:0}
+.mvd-visits__list li{display:flex;justify-content:space-between;gap:var(--space-3);padding:var(--space-1) 0;border-top:1px solid var(--subtle);overflow-wrap:anywhere}
+.mvd-visits__list li span:first-child{min-width:0}
+.mvd-visits__n{font-variant-numeric:tabular-nums;white-space:nowrap}
+.mvd-visits__period{display:flex;flex-wrap:wrap;align-items:flex-end;gap:var(--space-3);margin-bottom:var(--space-3)}
+.mvd-visits__period .ds-field{margin:0}
+.mvd-visits__table{width:100%;font-size:var(--type-secondary);border-collapse:collapse;font-variant-numeric:tabular-nums}
+.mvd-visits__table th,.mvd-visits__table td{padding:var(--space-1) 0 var(--space-1) var(--space-1);text-align:end;font-weight:400;border-top:1px solid var(--subtle)}
+.mvd-visits__table th:first-child{text-align:start;white-space:nowrap}
 .mvd-hint{font-size:var(--type-small);margin:var(--space-1) 0 0}
 .mvd-problem-days{list-style:none;margin:var(--space-2) 0 0;padding:0;display:grid;gap:var(--space-1)}
 .mvd-problem-days li{display:flex;align-items:center;gap:var(--space-1)}
