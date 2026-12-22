@@ -11,8 +11,10 @@ Each part gives a ``state``: ``ok``, ``absent`` (that program is not on this mac
 
 from __future__ import annotations
 
+import glob
 import json
 import re
+import shlex
 from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import Any
@@ -25,7 +27,9 @@ DAY = 86400
 MAX_PACKAGES = 500
 MAX_JAILS = 20
 MAX_LOGS = 50
+MAX_INTERFACES = 10
 KEEP_BANS = 7 * DAY
+INTERFACE = re.compile(r"[A-Za-z0-9_.*@-]{1,16}")
 JAIL = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 PACKAGE = re.compile(r"[a-z0-9][a-z0-9+.:-]{0,127}")
 
@@ -41,9 +45,11 @@ def _table(value: Any) -> dict[str, Any]:
 
 # -- updates ------------------------------------------------------------------------------
 
-# What ``apt`` touches when it fetches the package lists.
-LISTS = (
-    "var/lib/apt/periodic/update-success-stamp",
+# When the package lists were last fetched. The first is written only after a success, but not on
+# every system; without it the newest of the others counts.
+FETCHED = "var/lib/apt/periodic/update-success-stamp"
+FETCHED_PERHAPS = (
+    "var/lib/apt/periodic/update-stamp",
     "var/lib/apt/lists/partial",
     "var/lib/apt/lists",
 )
@@ -64,19 +70,44 @@ def security_packages(output: str) -> list[str]:
 
 
 def updates(now: float, before: Any, runner: Run, root: Path = Path("/")) -> dict[str, Any]:
-    """The waiting security updates, each with when it was first seen."""
-    answer = runner(["apt-get", "--simulate", "-o", "Debug::NoLocking=1", "dist-upgrade"])
+    """The waiting security updates, each with when it was first seen; held ones too."""
+    seen = _table(_table(before).get("waiting"))
+    # A run that fails must not forget since when an update waits.
+    failed = {**ERROR, "waiting": seen}
+    answer = runner(
+        [
+            "apt-get",
+            "--simulate",
+            "--ignore-hold",
+            "-o",
+            "Debug::NoLocking=1",
+            "-o",
+            "APT::Get::Always-Include-Phased-Updates=true",
+            "dist-upgrade",
+        ]
+    )
     if answer is None:
         return ABSENT
-    if answer[0] != 0:
-        return ERROR
-    seen = _table(_table(before).get("waiting"))
+    policy = runner(["apt-cache", "policy"])
+    if answer[0] != 0 or policy is None or policy[0] != 0:
+        return failed
+    names = security_packages(answer[1])
     waiting = {}
-    for name in security_packages(answer[1]):
+    for name in names:
         since = whole(seen.get(name))
         waiting[name] = int(now) if since is None or since > now else since
-    fetched = [int(t) for t in (_changed(root / name) for name in LISTS) if t is not None]
-    return {"state": "ok", "waiting": waiting, "fetched_at": max(fetched, default=None)}
+    fetched = _changed(root / FETCHED)
+    if fetched is None:
+        perhaps = [t for t in (_changed(root / name) for name in FETCHED_PERHAPS) if t is not None]
+        fetched = max(perhaps, default=None)
+    every = sum(line.startswith("Inst ") for line in answer[1].splitlines())
+    return {
+        "state": "ok",
+        "waiting": waiting,
+        "others": max(every - len(names), 0),
+        "security_archive": "-security" in policy[1].lower(),
+        "fetched_at": None if fetched is None else int(fetched),
+    }
 
 
 def _changed(path: Path) -> float | None:
@@ -105,56 +136,176 @@ def firewall(runner: Run, root: Path = Path("/")) -> dict[str, Any]:
         items = None
     if not isinstance(items, list):
         return ERROR
-    closed = closed_families(items)
+    rules = Rules(items)
+    ipv4, ipv6 = rules.closed("ip"), rules.closed("ip6")
+    if ipv4 is None and _old_iptables(root):
+        return ERROR  # there are rules, but not where they can be read
     return {
         "state": "ok",
-        "ipv4": bool(closed & {"inet", "ip"}),
-        "ipv6": bool(closed & {"inet", "ip6"}),
+        "ipv4": ipv4 is not None,
+        "ipv6": ipv6 is not None,
         "has_ipv6": _has_ipv6(root),
+        # Where everything may come in, for example the network card of a private network.
+        "open_interfaces": sorted((ipv4 or set()) | (ipv6 or set()))[:MAX_INTERFACES],
     }
 
 
-def closed_families(items: list[Any]) -> set[str]:
-    """The families with an input chain that refuses what no rule accepts."""
-    chains: dict[tuple[Any, Any, Any], str] = {}
-    verdicts: dict[tuple[Any, Any, Any], str] = {}
-    for item in items:
-        chain = _table(_table(item).get("chain"))
-        if chain.get("hook") == "input" and chain.get("type") == "filter":
-            key = (chain.get("family"), chain.get("table"), chain.get("name"))
-            chains[key] = str(chain.get("policy"))
-        rule = _table(_table(item).get("rule"))
-        key = (rule.get("family"), rule.get("table"), rule.get("chain"))
-        if key in chains and key not in verdicts:
-            verdict = _for_all(rule.get("expr"))
-            if verdict is not None:
-                verdicts[key] = verdict  # the rules after this one never count
-    return {
-        str(key[0])
-        for key, policy in chains.items()
-        if verdicts.get(key, policy) in ("drop", "reject")
-    }
+ACCEPT, REFUSE, GO_ON, UNCLEAR = "accept", "refuse", "go on", "unclear"
+FINAL = {"accept": ACCEPT, "drop": REFUSE, "reject": REFUSE, "return": GO_ON}
 
 
-def _for_all(expr: Any) -> str | None:
-    """The verdict of a rule that holds for every packet; None for any other rule."""
-    if not isinstance(expr, list):
+class Rules:
+    """The rules as ``nft --json`` gives them, and what happens to a packet no rule names."""
+
+    def __init__(self, items: list[Any]) -> None:
+        self.chains: dict[tuple[Any, Any, Any], dict[str, Any]] = {}
+        self.rules: dict[tuple[Any, Any, Any], list[list[Any]]] = {}
+        asleep = set()
+        for item in items:
+            table = _table(_table(item).get("table"))
+            if "dormant" in str(table.get("flags", "")):
+                asleep.add((table.get("family"), table.get("name")))
+            chain = _table(_table(item).get("chain"))
+            if chain:
+                self.chains[self._key(chain, "name")] = chain
+            rule = _table(_table(item).get("rule"))
+            if isinstance(rule.get("expr"), list):
+                self.rules.setdefault(self._key(rule, "chain"), []).append(rule["expr"])
+        for key in [k for k in self.chains if k[:2] in asleep]:
+            del self.chains[key]
+
+    @staticmethod
+    def _key(item: Mapping[str, Any], name: str) -> tuple[Any, Any, Any]:
+        return item.get("family"), item.get("table"), item.get(name)
+
+    def closed(self, family: str) -> set[str] | None:
+        """None when nothing refuses the rest; otherwise the interfaces that are open anyway."""
+        for key, chain in self.chains.items():
+            if key[0] not in (family, "inet"):
+                continue
+            if chain.get("hook") != "input" or chain.get("type") != "filter":
+                continue
+            open_to: set[str] = set()
+            end = self._walk(key, open_to, 0)
+            if end == GO_ON:
+                end = FINAL.get(str(chain.get("policy")), ACCEPT)
+            if end == REFUSE:
+                return open_to  # refusing is final, whatever another chain accepts
         return None
-    parts = [key for part in expr for key in _table(part)]
-    rest = [part for part in parts if part not in ("counter", "log")]
-    return rest[0] if len(rest) == 1 and rest[0] in ("accept", "drop", "reject") else None
+
+    def _walk(self, key: tuple[Any, Any, Any], open_to: set[str], depth: int) -> str:
+        """Where a packet that matches no condition ends in this chain."""
+        if key not in self.chains or depth > 32:
+            return UNCLEAR
+        some_return = False
+        for expr in self.rules.get(key, []):
+            parts = [part for part in expr if isinstance(part, dict)]
+            parts = [p for p in parts if not set(p) <= {"counter", "log", "comment"}]
+            if not parts:
+                continue
+            *conditions, last = parts
+            interfaces = [self._interface(c) for c in conditions]
+            if None in interfaces:
+                # About a port, an address or a state, not about everything. But what goes back
+                # here is not refused further on in this chain (ufw does this); an answer to
+                # the machine's own traffic is always welcome and does not count.
+                if "return" in last and depth and not any(_by_state(c) for c in conditions):
+                    some_return = True
+                continue
+            for name, verdict in self._verdicts(last):
+                names = {n for n in (*interfaces, name) if n}
+                inner: set[str] = set()
+                end = self._follow(key, verdict, inner, depth)
+                open_to |= inner
+                if names:  # only what comes in there
+                    if end in (ACCEPT, UNCLEAR):
+                        open_to |= names - {"lo"}
+                    continue
+                if end == REFUSE and some_return:
+                    return GO_ON
+                if end != GO_ON:
+                    return end
+                if "goto" in verdict:
+                    return GO_ON
+        return GO_ON
+
+    def _follow(
+        self, key: tuple[Any, Any, Any], verdict: Mapping[str, Any], open_to: set[str], depth: int
+    ) -> str:
+        for kind in ("jump", "goto"):
+            if kind in verdict:
+                target = _table(verdict[kind]).get("target")
+                return self._walk((key[0], key[1], target), open_to, depth + 1)
+        return next((FINAL[kind] for kind in verdict if kind in FINAL), GO_ON)
+
+    @staticmethod
+    def _verdicts(last: Mapping[str, Any]) -> list[tuple[str, dict[str, Any]]]:
+        """The verdicts at the end of a rule, each with the interface it is for (or "")."""
+        if "vmap" not in last:
+            return [("", dict(last))]
+        table = _table(last["vmap"])
+        if not _by_interface(table.get("key")):
+            return []  # by state or port
+        pairs = _table(table.get("data")).get("set")
+        found = []
+        for pair in pairs if isinstance(pairs, list) else []:
+            if isinstance(pair, list) and len(pair) == 2:
+                found.append((_name(pair[0]), _table(pair[1])))
+        return found or [("?", {"accept": None})]  # a named map: not known, so say so
+
+    @staticmethod
+    def _interface(condition: Mapping[str, Any]) -> str | None:
+        """The interface a condition is about; None for a condition about something else."""
+        match = _table(condition.get("match"))
+        if not _by_interface(match.get("left")):
+            return None
+        name = _name(match.get("right"))
+        return name if match.get("op") in ("==", "in") else f"not {name}"
 
 
-def _has_ipv6(root: Path) -> bool:
-    """Whether the machine has an IPv6 address besides its own loopback."""
+def _by_interface(value: Any) -> bool:
+    return _table(_table(value).get("meta")).get("key") in ("iif", "iifname")
+
+
+def _by_state(condition: Mapping[str, Any]) -> bool:
+    left = _table(_table(condition.get("match")).get("left"))
+    return _table(left.get("ct")).get("key") == "state"
+
+
+def _name(value: Any) -> str:
+    if isinstance(value, dict) and isinstance(value.get("set"), list):
+        return ", ".join(_name(v) for v in value["set"])[:64]
+    good = isinstance(value, str) and INTERFACE.fullmatch(value)
+    return str(value) if good else "?"
+
+
+def _old_iptables(root: Path) -> bool:
     try:
-        lines = (root / "proc/net/if_inet6").read_text(encoding="ascii").splitlines()
+        return bool((root / "proc/net/ip_tables_names").read_text(encoding="ascii").strip())
     except (OSError, ValueError):
         return False
+
+
+def _has_ipv6(root: Path) -> bool | None:
+    """Whether the machine has an IPv6 address besides its own loopback; None: not known."""
+    try:
+        lines = (root / "proc/net/if_inet6").read_text(encoding="ascii").splitlines()
+    except FileNotFoundError:
+        return False  # the kernel has no IPv6
+    except (OSError, ValueError):
+        return None
     return any(line.split()[-1:] != ["lo"] for line in lines if line.strip())
 
 
 # -- SSH ----------------------------------------------------------------------------------
+
+
+ROOT = ("no", "key", "yes")
+PASSWORD_KEYS = (
+    "passwordauthentication",
+    "kbdinteractiveauthentication",
+    "challengeresponseauthentication",
+)
 
 
 def ssh(runner: Run, root: Path = Path("/")) -> dict[str, Any]:
@@ -167,39 +318,58 @@ def ssh(runner: Run, root: Path = Path("/")) -> dict[str, Any]:
     )
     if answer[0] != 0 or "passwordauthentication" not in settings:
         return ERROR
+    try:
+        some = _in_match(root)
+    except (OSError, ValueError):
+        return ERROR
     return {
         "state": "ok",
         "password": settings["passwordauthentication"] == "yes"
         or settings.get("kbdinteractiveauthentication") == "yes",
-        "password_for_some": _password_in_match(root / "etc/ssh"),
-        "root": {"no": "no", "yes": "yes"}.get(settings.get("permitrootlogin", ""), "key"),
+        "password_for_some": "password" in some,
+        "root": max(
+            [
+                {"no": "no", "yes": "yes"}.get(settings.get("permitrootlogin", ""), "key"),
+                *(some - {"password"}),
+            ],
+            key=ROOT.index,
+        ),
     }
 
 
-def _password_in_match(folder: Path) -> bool:
-    """Whether a ``Match`` block, which ``sshd -T`` leaves out, allows a password."""
-    for path in (folder / "sshd_config", *sorted(folder.glob("sshd_config.d/*.conf"))):
-        try:
-            lines = path.read_text(encoding="utf-8", errors="replace").lower().splitlines()
-        except OSError:
-            continue
-        inside = False
-        for line in lines:
-            words = re.split(r"[\s=]+", line.split("#", 1)[0].strip().replace('"', ""))
-            if words[0] == "match":
-                inside = words[1:] != ["all"]
-            elif (
-                inside
-                and words[0]
-                in (
-                    "passwordauthentication",
-                    "kbdinteractiveauthentication",
-                    "challengeresponseauthentication",
-                )
-                and words[1:] == ["yes"]
-            ):
-                return True
-    return False
+def _in_match(root: Path) -> set[str]:
+    """What the ``Match`` blocks, which ``sshd -T`` leaves out, allow: ``password``, and
+    ``key`` or ``yes`` for root. Follows ``Include``; raises when a file cannot be read."""
+    found: set[str] = set()
+    files = 0
+
+    def scan(path: Path, inside: bool, depth: int) -> None:
+        nonlocal files
+        files += 1
+        if depth > 16 or files > 200:
+            raise ValueError("too many files")
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            words = shlex.split(line.replace("=", " ", 1), comments=True)
+            if not words:
+                continue
+            key, values = words[0].lower(), words[1:]
+            value = values[0].lower() if values else ""
+            if key == "match":
+                inside = [v.lower() for v in values] != ["all"]
+            elif key == "include":
+                for pattern in values:
+                    inner = pattern if pattern.startswith("/") else f"/etc/ssh/{pattern}"
+                    for name in sorted(glob.glob(str(root) + inner)):
+                        scan(Path(name), inside, depth + 1)
+            elif inside and key in PASSWORD_KEYS and value == "yes":
+                found.add("password")
+            elif inside and key == "permitrootlogin" and value != "no":
+                found.add("yes" if value == "yes" else "key")
+
+    main = root / "etc/ssh/sshd_config"
+    if main.exists():
+        scan(main, False, 0)
+    return found
 
 
 # -- fail2ban -----------------------------------------------------------------------------
@@ -218,32 +388,35 @@ def _count(text: str, label: str) -> int | None:
     return int(value) if value is not None and re.fullmatch(r"\d{1,12}", value) else None
 
 
-def fail2ban(now: float, before: Any, runner: Run) -> dict[str, Any]:
+def fail2ban(now: float, before: Any, runner: Run, root: Path = Path("/")) -> dict[str, Any]:
     """The jails: bans now and over a day and a week, and whether their logs still grow."""
     answer = runner(["fail2ban-client", "status"])
     if answer is None:
         return ABSENT
     names = _field(answer[1], "Jail list")
-    if answer[0] != 0 or names is None:
-        return ERROR  # not running
     earlier = _table(_table(before).get("jails"))
+    if answer[0] != 0 or names is None:
+        return {**ERROR, "jails": earlier}  # not running; keep the bans of the week
+    # The socket is made anew when fail2ban starts, and with it the count of bans.
+    socket = _changed(root / "run/fail2ban/fail2ban.sock")
+    started = None if socket is None else int(socket)
     jails = {}
     for name in [n.strip() for n in names.split(",") if JAIL.fullmatch(n.strip())][:MAX_JAILS]:
         status = runner(["fail2ban-client", "status", name])
-        jails[name] = (
-            jail(now, _table(earlier.get(name)), status[1])
-            if status is not None and status[0] == 0
-            else ERROR
-        )
+        known = _table(earlier.get(name))
+        text = status[1] if status is not None and status[0] == 0 else ""
+        jails[name] = jail(now, known, text, started)
     return {"state": "ok", "jails": jails}
 
 
-def jail(now: float, before: Mapping[str, Any], text: str) -> dict[str, Any]:
+def jail(
+    now: float, before: Mapping[str, Any], text: str, started: int | None = None
+) -> dict[str, Any]:
     """One jail. fail2ban counts since its own start, so the bans over time come from the
     growth of that count between two runs, kept as ``[time, bans]`` for a week."""
     banned, total = _count(text, "Currently banned"), _count(text, "Total banned")
     if banned is None or total is None:
-        return ERROR
+        return {**before, **ERROR}
     history = [
         [when, count]
         for when, count in _pairs(before.get("history"))
@@ -253,21 +426,22 @@ def jail(now: float, before: Mapping[str, Any], text: str) -> dict[str, Any]:
     since = whole(before.get("since"))
     if last is None or since is None or since > now:
         since, history = int(now), []  # the first time there is nothing to compare with
-    else:
-        # After a restart fail2ban counts the bans it puts back as new ones; those are not.
-        grown = total - last if total >= last else max(total - banned, 0)
-        if grown:
-            history.append([int(now), grown])
+    elif before.get("started") == started and total > last:
+        history.append([int(now), total - last])
+    # After a restart the count starts again, with the bans fail2ban puts back in it: which of
+    # them are new is not known, so that run only gives a new starting point.
     files = (_field(text, "File list") or "").split()
     return {
         "state": "ok",
         "banned": banned,
         "total": total,
+        "started": started,
         "since": since,
         "history": history,
         "bans_day": sum(count for when, count in history if when > now - DAY),
         "bans_week": sum(count for _, count in history),
-        "log_changed_at": _newest(files),
+        "log": ("file" if (changed := _newest(files)) else "missing") if files else "journal",
+        "log_changed_at": changed if files else None,
     }
 
 
@@ -295,5 +469,5 @@ def collect(now: float, before: Any, runner: Run, root: Path = Path("/")) -> dic
         "updates": updates(now, known.get("updates"), runner, root),
         "firewall": firewall(runner, root),
         "ssh": ssh(runner, root),
-        "fail2ban": fail2ban(now, known.get("fail2ban"), runner),
+        "fail2ban": fail2ban(now, known.get("fail2ban"), runner, root),
     }

@@ -1,7 +1,6 @@
 # What only root can read on this machine, written to a file for mvd-agent (made-up paths).
 # It takes no input, has no internet access and changes nothing but its own file.
 # Install the agent where only root can write; the program refuses to run as root otherwise.
-# Use the Python of the system (a Python in a home folder is hidden from this unit).
 [Unit]
 Description=Facts for mvd-agent
 
@@ -12,11 +11,14 @@ ExecStart=/opt/mvd-agent/bin/python -I -m mvd_agent.facts
 Group=mvd-agent
 StateDirectory=mvd-agent-facts
 StateDirectoryMode=0750
+# sshd wants this folder, also when it only shows its settings.
+RuntimeDirectory=sshd
+RuntimeDirectoryPreserve=yes
 UMask=0027
 TimeoutStartSec=15min
 
 ProtectSystem=strict
-ProtectHome=yes
+ProtectHome=read-only
 PrivateTmp=yes
 ProtectKernelModules=yes
 ProtectKernelTunables=yes

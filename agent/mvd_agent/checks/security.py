@@ -24,7 +24,7 @@ from mvd_agent.checks.result import (
     rising,
 )
 from mvd_agent.facts import DEFAULT_OUT
-from mvd_agent.facts_security import DAY, JAIL, MAX_JAILS, whole
+from mvd_agent.facts_security import DAY, INTERFACE, JAIL, MAX_JAILS, whole
 
 Judge = Callable[[Mapping[str, Any], Mapping[str, Any], datetime], Result]
 
@@ -59,6 +59,12 @@ def security_updates(raw: Mapping[str, Any], part: Mapping[str, Any], now: datet
     waiting, fetched = part.get("waiting"), whole(part.get("fetched_at"))
     if part.get("state") != "ok" or not isinstance(waiting, Mapping) or fetched is None:
         return _unknown("The updates could not be read", "De updates zijn niet te lezen")
+    if part.get("security_archive") is not True:
+        return Result(
+            "degraded",
+            "No archive with security updates is set up",
+            "Er is geen bron met beveiligingsupdates ingesteld",
+        )
     since = [s for s in map(whole, waiting.values()) if s is not None]
     oldest = _days(now.timestamp() - min(since)) if since else 0.0
     list_age = _days(now.timestamp() - fetched)
@@ -66,6 +72,7 @@ def security_updates(raw: Mapping[str, Any], part: Mapping[str, Any], now: datet
         "security_updates": float(len(waiting)),
         "waiting_days": oldest,
         "list_age_days": list_age,
+        "other_updates": float(whole(part.get("others")) or 0),
     }
     count = len(waiting)
     if count and oldest >= warn:
@@ -96,7 +103,12 @@ def security_updates(raw: Mapping[str, Any], part: Mapping[str, Any], now: datet
 
 
 def firewall(raw: Mapping[str, Any], part: Mapping[str, Any], now: datetime) -> Result:
-    only(raw, ())
+    only(raw, {"trusted_interfaces"})
+    trusted = raw.get("trusted_interfaces", [])
+    if not isinstance(trusted, list) or not all(
+        isinstance(n, str) and INTERFACE.fullmatch(n) for n in trusted
+    ):
+        raise ValueError("trusted_interfaces must be a list of interface names")
     if part.get("state") == "absent":
         return _unknown(
             "Not measured: the program nft is not installed",
@@ -114,6 +126,19 @@ def firewall(raw: Mapping[str, Any], part: Mapping[str, Any], now: datetime) -> 
             "failed",
             "The firewall is off for IPv6",
             "De firewall staat uit voor IPv6",
+            facts=facts,
+        )
+    found = part.get("open_interfaces")
+    if not isinstance(found, list):
+        return _unknown("The firewall could not be read", "De firewall is niet te lezen")
+    wide = [str(name) for name in found if name not in trusted]
+    if wide:
+        listed = ", ".join(wide[:3])
+        facts["open_interfaces"] = ", ".join(wide)[:200]
+        return Result(
+            "degraded",
+            f"The firewall lets everything in over {listed}",
+            f"De firewall laat alles binnen via {listed}",
             facts=facts,
         )
     return Result("healthy", "The firewall is on", "De firewall staat aan", facts=facts)
@@ -219,6 +244,7 @@ def fail2ban(raw: Mapping[str, Any], part: Mapping[str, Any], now: datetime) -> 
     missing: list[str] = []
     unread: list[str] = []
     silent: list[str] = []
+    lost: list[str] = []
     jumped: list[str] = []
     for name in expected:
         jail = found.get(name)
@@ -231,6 +257,8 @@ def fail2ban(raw: Mapping[str, Any], part: Mapping[str, Any], now: datetime) -> 
             continue
         metrics[f"{name}.banned"] = float(numbers[0] or 0)
         metrics[f"{name}.bans_7d"] = float(numbers[1] or 0)
+        if jail.get("log") not in ("file", "journal"):
+            lost.append(name)
         changed = whole(jail.get("log_changed_at"))
         if changed is not None and now.timestamp() - changed > quiet:
             silent.append(name)
@@ -239,6 +267,12 @@ def fail2ban(raw: Mapping[str, Any], part: Mapping[str, Any], now: datetime) -> 
     for names, status, en, nl in (
         (missing, "failed", "fail2ban does not guard", "fail2ban bewaakt dit niet"),
         (unread, "unknown", "fail2ban gives no numbers for", "fail2ban geeft geen cijfers voor"),
+        (
+            lost,
+            "unknown",
+            "The log fail2ban reads cannot be found",
+            "Het log dat fail2ban leest is niet te vinden",
+        ),
         (
             silent,
             "degraded",
