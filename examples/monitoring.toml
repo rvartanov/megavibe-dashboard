@@ -34,7 +34,7 @@ id = "web-app.http"
 system = "web-app"
 type = "http"
 url = "https://app.example.test/health"
-contains = "ok"
+health = true
 interval_seconds = 60
 severity = 1
 
