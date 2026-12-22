@@ -290,6 +290,7 @@
   "cli.hub.imported": "Geïmporteerd: {pages} pagina's met {versions} versies ({owners} met een eigenaar), {registers} registers met {entries} regels in {entry_versions} versies ({retired} buiten gebruik), {values} waarden, {log} logregels; {conversations} gesprekken in {spaces} ruimtes, {members} leden, {messages} berichten, {tasks} taken ({open} open), {markers} leesmarkeringen.",
   "cli.hub.token_revoked": "Het hubtoken is ingetrokken; de /v0-compatibiliteitslistener weigert het vanaf nu.",
   "cli.hub.token_unknown": "Er is geen geldig geïmporteerd hubtoken met dat id; er is niets veranderd.",
+  "cli.init.bad_name": "{name} kan geen naam zijn: gebruik 1 tot 48 kleine letters, cijfers, . _ of -, te beginnen met een letter of cijfer (bijvoorbeeld alex-example). Er is niets gewijzigd.",
   "cli.init.done": "Beheerder {name} gemaakt. Het token hieronder wordt één keer getoond:",
   "cli.init.exists": "Deze datamap heeft al mensen of agents; er is niets gewijzigd.",
   "cli.init.not_first_admin": "{name} is niet de eerste beheerder van deze datamap; er is niets gewijzigd.",
