@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import shutil
 import sqlite3
+import stat
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -434,3 +435,64 @@ def test_no_way_out_of_the_credentials_directory(tmp_path: Path) -> None:
     alias = tmp_path / "alias"
     alias.symlink_to(creds)
     assert read_key(alias / "vault-master", str(creds)) == KEY
+
+
+@pytest.mark.usefixtures("as_service_user")
+def test_a_credentials_directory_of_another_user_keeps_the_strict_rule(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    creds, key = _credential(tmp_path)
+    assert read_key(key, str(creds)) == KEY
+    real_fstat = os.fstat
+
+    def fstat(fd: int) -> os.stat_result:
+        st = real_fstat(fd)
+        if not stat.S_ISDIR(st.st_mode):
+            return st
+        fields = list(st)
+        fields[stat.ST_UID] = st.st_uid + 1  # neither root nor the service user
+        return os.stat_result(fields)
+
+    monkeypatch.setattr(os, "fstat", fstat)
+    with pytest.raises(VaultError, match="private"):
+        read_key(key, str(creds))
+
+
+@pytest.mark.usefixtures("as_service_user")
+def test_the_credential_is_opened_through_the_checked_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Swapping the directory after the check cannot bring in another file."""
+    creds, key = _credential(tmp_path)
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "vault-master").write_bytes(b"\x01" * 32)
+    os.chmod(other / "vault-master", 0o440)
+    real_ok = service_module._credentials_dir_ok
+
+    def swap_after_check(st: os.stat_result) -> bool:
+        ok = real_ok(st)
+        creds.rename(tmp_path / "moved")
+        other.rename(creds)
+        return ok
+
+    monkeypatch.setattr(service_module, "_credentials_dir_ok", swap_after_check)
+    assert read_key(key, str(creds)) == KEY
+
+
+@pytest.mark.usefixtures("as_service_user")
+def test_a_directory_swapped_for_a_symlink_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    creds, key = _credential(tmp_path)
+    real_name = service_module._credential_name
+
+    def swap_after_resolve(path: Path, credentials: str | None) -> tuple[str, str] | None:
+        found = real_name(path, credentials)
+        creds.rename(tmp_path / "moved")
+        creds.symlink_to(tmp_path / "moved")
+        return found
+
+    monkeypatch.setattr(service_module, "_credential_name", swap_after_resolve)
+    with pytest.raises(VaultError, match="cannot be opened"):
+        read_key(key, str(creds))
