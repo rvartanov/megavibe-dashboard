@@ -40,6 +40,7 @@ from mvd.core.sessions import Sessions
 from mvd.core.settings import Settings
 from mvd.core.standing import StandingOrders
 from mvd.core.storage import Store, utc_now
+from mvd.core.taskport import TaskBridge
 from mvd.core.wake import Wakes
 
 T = TypeVar("T")
@@ -77,6 +78,7 @@ class Core:
     links: Links
     domains: Sequence[Domain] = field(default_factory=tuple)
     origins: Origins = field(default_factory=Origins)
+    tasks: TaskBridge = field(default_factory=TaskBridge)
 
     def on_behalf(self, person_id: str, via: str) -> Principal | None:
         """The principal through which ``via`` carries out an instruction of a person (ADR

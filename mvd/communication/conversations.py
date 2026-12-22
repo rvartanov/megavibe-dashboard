@@ -39,6 +39,7 @@ from typing import Any
 
 from mvd.core.identity import Kind, Principal
 from mvd.core.storage import Migration, Schema, Store, utc_now
+from mvd.core.taskport import TaskBridge, TaskPort, TaskPortError
 from mvd.core.wake import Wakes
 
 READ = "communication.conversation.read"
@@ -396,11 +397,19 @@ def _message(row: sqlite3.Row | tuple[Any, ...]) -> Message:
 class Conversations:
     """Conversations, members and messages in the core store."""
 
-    def __init__(self, store: Store, wakes: Wakes | None = None) -> None:
+    def __init__(
+        self, store: Store, wakes: Wakes | None = None, tasks: TaskBridge | None = None
+    ) -> None:
         self._store = store
+        # A message of kind ``task`` is a task on a board as well (ADR 0015 decision 12).
+        self._tasks = tasks
         # A mention or a task wakes its member when that member has a wake option
         # (ADR 0013 decision 7, ADR 0009 decision 5); push stays off.
         self._wakes = wakes
+
+    @property
+    def _port(self) -> TaskPort | None:
+        return self._tasks.port if self._tasks is not None else None
 
     # -- reading ----------------------------------------------------------
 
@@ -485,6 +494,19 @@ class Conversations:
         if row is None:
             raise NotFound(message_id)
         return _message(row)
+
+    def tasks_given(self) -> list[tuple[str, str, str, str | None, str, str, str, str | None]]:
+        """Every message of kind ``task``, without its words, for ``mvd tasks import``: id,
+        space, author, role, assignee, status, when it was written and when it last moved."""
+        with self._store.reading() as conn:
+            return [
+                tuple(r)
+                for r in conn.execute(
+                    "SELECT m.id, c.space, m.author, m.role, m.assignee, m.status, m.created_at,"
+                    " m.status_at FROM comm_message m JOIN comm_conversation c"
+                    " ON c.id = m.conversation WHERE m.kind = 'task' ORDER BY m.seq"
+                )
+            ]
 
     def last_seq(self) -> int:
         with self._store.reading() as conn:
@@ -608,6 +630,12 @@ class Conversations:
             )
         return {"up_to": self.last_seq(), "direct": direct, "conversations": listed}
 
+    def _holds(self, who: Principal, task: Message) -> bool:
+        """Whether a task given to ``who`` is still theirs: on the board it may have been
+        given to someone else since."""
+        port = self._port
+        return port is None or port.message_held(task.id, who.id)
+
     def attention(self, who: Principal, conversations: Sequence[Conversation]) -> dict[str, Any]:
         """What waits for ``who``: conversations with unread messages for them (mentions and
         private conversations) and open tasks given to them, newest first; other unread
@@ -661,7 +689,7 @@ class Conversations:
             ).fetchall()
         for task in map(_message, rows):
             task_in = by_id.get(task.conversation)
-            if task_in is None:
+            if task_in is None or not self._holds(who, task):
                 continue
             items.append(
                 {
@@ -926,8 +954,15 @@ class Conversations:
                 status="open" if task_for else None,
                 created_at=now,
             )
+            port = self._port
+            if port is not None and task_for is not None:
+                try:
+                    # Joins this transaction. The tasks domain tells the assignee.
+                    port.message_posted(who, message_id, conversation.space, task_for)
+                except TaskPortError as exc:
+                    raise Conflict(str(exc)) from None
             if self._wakes is not None:
-                woken = {*mentioned, *([task_for] if task_for else [])}
+                woken = {*mentioned, *([task_for] if task_for and port is None else [])}
                 if conversation.private:
                     woken |= members
                 # Joins this transaction: the wake is marked only when the message is kept.
@@ -945,6 +980,8 @@ class Conversations:
             raise ConversationError("this message is not a task")
         if task.assignee != who.id:
             raise NotAssignee("only the assignee sets the status")
+        if not self._holds(who, task):
+            raise NotAssignee("this task was given to someone else since")
         if status not in ("accepted", "done", "refused"):
             raise ConversationError("status is accepted, done or refused")
         if status not in NEXT_STATUS.get(str(task.status), ()):
@@ -956,7 +993,23 @@ class Conversations:
             ).rowcount
             if not changed:
                 raise Conflict("the task changed meanwhile")
+            port = self._port
+            if port is not None:
+                try:
+                    port.message_moved(who, message_id, str(status))
+                except TaskPortError as exc:
+                    raise Conflict(str(exc)) from None
         return self.message(message_id)
+
+    def mirror_status(self, who: Principal, message_id: str, status: str, task: str) -> None:
+        """The task on the board changed: write its status on the message too, so this
+        domain's own column always holds the present state."""
+        with self._store.unit() as conn:
+            conn.execute(
+                "UPDATE comm_message SET status = ?, status_at = ?"
+                " WHERE id = ? AND kind = 'task' AND status <> ?",
+                (status, utc_now(), message_id, status),
+            )
 
     def mark_read(self, who: Principal, conversation_id: str, upto: int | None = None) -> int:
         """Mark a conversation of ``who`` read up to ``upto`` (default: its newest message).

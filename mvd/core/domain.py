@@ -23,6 +23,7 @@ from mvd.core.links import LinkResolver
 from mvd.core.permissions import RoleTemplate
 from mvd.core.settings import SecretStore, Setting, TopicStatus
 from mvd.core.storage import Schema
+from mvd.core.taskport import TaskMirror, TaskPort
 from mvd.core.tools import InstructionCheck, Tool
 
 if TYPE_CHECKING:
@@ -108,5 +109,9 @@ class Domain:
     # The kinds of reference this domain owns (ADR 0015 decision 4), each with how to find
     # its title and state for one viewer; other domains ask through ``core.links``.
     links: Callable[[Core], Mapping[str, LinkResolver]] | None = None
+    # The one task list (ADR 0015 decision 12): only the tasks domain gives the port, and a
+    # domain whose own things have a task there gives how to write that task's status back.
+    task_port: Callable[[Core], TaskPort] | None = None
+    task_mirrors: Callable[[Core], Mapping[str, TaskMirror]] | None = None
     # Lower numbers come first in the menu.
     order: int = 100

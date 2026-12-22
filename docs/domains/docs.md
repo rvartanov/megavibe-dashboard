@@ -42,6 +42,9 @@ lower-case words with `-` (at most 40 characters); an entry's key likewise (at m
   or a private identifier are refused: say where a secret is kept, never its value.
 - **Defining** a register again changes its title, text and fields; old entries keep their
   data. Registers are never deleted.
+- The register **`waiting`** (open points for the maintainer) is tied to the task list once
+  `mvd tasks import` has run: an open entry is a task, and closing or reopening either one
+  writes the other, as a new version of the entry ([tasks](tasks.md)).
 - **Checks** list what needs attention: a required field left empty, a principal who is not
   active, a component or page that does not exist, a due date that passed, a date older than
   its `max_age_days`. In `components` also a status `missing` or `broken`, no owner and no

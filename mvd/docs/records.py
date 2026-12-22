@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field
 
 from mvd.core.context import Core
 from mvd.core.identity import Principal
+from mvd.core.taskport import WAITING, TaskPortError
 from mvd.core.tools import Tool, ToolError
 from mvd.core.web import CallerDep, perform
 from mvd.docs import log as logbook
@@ -115,15 +116,42 @@ class _Ops:
         retired: bool,
     ) -> regs.Entry:
         checked, why = self.registers.clean_entry(name, key, data, reason)
+
+        def run() -> regs.Entry:
+            entry = self.registers.put(who, name, key, checked, base, reason=why, retired=retired)
+            if name == WAITING:
+                self._to_task(who, entry)
+            return entry
+
         result: regs.Entry = self.act(
             who,
             regs.REGISTER_WRITE,
-            lambda: self.registers.put(who, name, key, checked, base, reason=why, retired=retired),
+            run,
             scope=regs.scope(name),
             detail=_entry_detail(name, key, checked, why) + (" retired" if retired else ""),
             outcome_detail=lambda e: f"v{e.version}",
         )
         return result
+
+    def _to_task(self, who: Principal, entry: regs.Entry) -> None:
+        """An entry of ``waiting`` is a task as well (ADR 0015 decision 13): saved in the
+        same transaction, or neither."""
+        port = self.core.tasks.port
+        state, what = entry.data.get("status"), entry.data.get("what")
+        if port is None or state not in ("open", "done") or not isinstance(what, str):
+            return  # a register of this name with other fields has no tasks
+        before = next(iter(self.registers.history(entry.register, entry.key)[1:2]), None)
+        try:
+            port.entry_written(
+                who,
+                entry.key,
+                "retired" if entry.retired else state,
+                what=what,
+                new_text=before is None or before.data.get("what") != what,
+                page=entry.data.get("page"),
+            )
+        except TaskPortError as exc:
+            raise regs.RegisterError(str(exc), code="task") from None
 
     def set_value(self, who: Principal, key: object, value: object, reason: object) -> vals.Value:
         name, text, why = vals.check_value(key, value, reason)

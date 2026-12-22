@@ -19,7 +19,9 @@ Participants are principals; the hub's domains are **spaces**. Everything works 
   member is refused, so a mention always reaches its reader. An `@word` that names nobody is
   plain text.
 - A **task** names one member as its assignee and starts `open`. Only the assignee moves it:
-  `open` to `accepted`, `done` or `refused`; `accepted` to `done` or `refused`.
+  `open` to `accepted`, `done` or `refused`; `accepted` to `done` or `refused`. It is a task on a
+  board as well ([tasks](tasks.md)): written together, with one status. A change on the board
+  shows on the message, and a task given to someone else there leaves the assignee's list.
 - Each member has a **read marker** per conversation; writing marks what came before as read.
   The **inbox** counts unread messages per conversation (no text). The **attention** list
   names the conversations with unread messages for you (a mention, or a private conversation)

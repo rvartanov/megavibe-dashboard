@@ -21,6 +21,7 @@ from mvd.tasks.store import Task, Tasks
 
 log = logging.getLogger(__name__)
 
+READ = "tasks.task.read"
 DUE_AT = time(8)
 
 
@@ -44,6 +45,17 @@ def _owners(core: Core, task: Task) -> list[Principal]:
     return []
 
 
+def _page(core: Core, person: Principal, task: Task) -> str:
+    """Where a person sees the task: on its board, or in the conversation it was given in
+    when the board is not theirs to read (ADR 0015 decision 12)."""
+    source = Tasks(core.store).source(task.number)
+    if source is not None and not core.permissions.allowed(person, READ, task.scope):
+        shown = core.links.show(person, *source)
+        if shown["available"]:
+            return str(shown["href"])
+    return f"#/tasks?id={task.id}"
+
+
 def ping(core: Core, task: Task, key: str, *, but: str | None = None) -> None:
     """Tell the owner, except principal ``but`` (nobody is told of their own change)."""
     owners = [p for p in _owners(core, task) if p.id != but]
@@ -52,7 +64,7 @@ def ping(core: Core, task: Task, key: str, *, but: str | None = None) -> None:
         if person.kind is not Kind.PERSON:
             continue
         try:
-            core.push.from_system(person, task.id, both(key), f"#/tasks?id={task.id}")
+            core.push.from_system(person, task.id, both(key), _page(core, person, task))
         except PushError as exc:  # a message must never stop the change it is about
             log.warning("task ping not queued: %s", type(exc).__name__)
 

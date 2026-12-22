@@ -61,6 +61,7 @@ from mvd.core.identity import Kind, Principal
 from mvd.core.links import LinkResolver, Target
 from mvd.core.mcp import credential_still_valid
 from mvd.core.permissions import Mode, RoleTemplate
+from mvd.core.taskport import MESSAGE
 from mvd.core.tools import Tool, ToolError
 from mvd.core.web import CallerDep
 from mvd.core.web import perform as web_perform
@@ -100,7 +101,7 @@ class Service:
     def __init__(self, core: Core, perform: Perform) -> None:
         self._core = core
         self._perform = perform
-        self.store = Conversations(core.store, core.wakes)
+        self.store = Conversations(core.store, core.wakes, core.tasks)
 
     def _require_some(self, who: Principal, action: str) -> None:
         """Refuse (and record it) when ``who`` may not do ``action`` on any conversation."""
@@ -832,5 +833,6 @@ DOMAIN = Domain(
     router=router,
     tools=tools,
     links=links,
+    task_mirrors=lambda core: {MESSAGE: Conversations(core.store).mirror_status},
     order=20,
 )

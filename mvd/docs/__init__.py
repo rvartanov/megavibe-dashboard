@@ -41,11 +41,12 @@ from mvd.core.heartbeat import Job
 from mvd.core.identity import Principal
 from mvd.core.links import LinkResolver, Target
 from mvd.core.permissions import RoleTemplate
+from mvd.core.taskport import WAITING, TaskMirror
 from mvd.core.tools import Tool
 from mvd.docs import records, web
 from mvd.docs.log import LOG_DECIDE, LOG_READ, LOG_WRITE
 from mvd.docs.pages import PAGE_META, PAGE_READ, PAGE_WRITE, PageError, PageNotFound, Pages
-from mvd.docs.registers import REGISTER_DEFINE, REGISTER_READ, REGISTER_WRITE
+from mvd.docs.registers import REGISTER_DEFINE, REGISTER_READ, REGISTER_WRITE, Registers
 from mvd.docs.schema import SCHEMA
 from mvd.docs.values import VALUE_READ, VALUE_WRITE
 
@@ -114,6 +115,16 @@ def links(core: Core) -> dict[str, LinkResolver]:
     return {"page": page}
 
 
+def _waiting_status(core: Core) -> TaskMirror:
+    """How a change of a task reaches the entry of the register ``waiting`` it came from."""
+    book = Registers(core.store)
+
+    def write(who: Principal, key: str, status: str, task: str) -> None:
+        book.set_status(who, WAITING, key, status, task)
+
+    return write
+
+
 DOMAIN = Domain(
     name="docs",
     label="domain.docs",
@@ -127,5 +138,6 @@ DOMAIN = Domain(
     tools=tools,
     jobs=JOBS,
     links=links,
+    task_mirrors=lambda core: {WAITING: _waiting_status(core)},
     order=30,
 )

@@ -147,6 +147,25 @@ SCHEMA = Schema(
             "the due date an owner was told about",
             ("ALTER TABLE task ADD COLUMN due_told TEXT",),
         ),
+        Migration(
+            3,
+            "tasks from conversations and from the register waiting",
+            (
+                # ADR 0015 decisions 12 and 13: the message or entry a task was made from.
+                """CREATE TABLE task_source (
+                    kind TEXT NOT NULL CHECK (kind IN ('message', 'waiting')),
+                    ref  TEXT NOT NULL,
+                    task INTEGER NOT NULL UNIQUE REFERENCES task(number),
+                    PRIMARY KEY (kind, ref)
+                ) STRICT""",
+                # Who the entries of ``waiting`` wait on, set by ``mvd tasks import``; while
+                # it is empty that register is an ordinary one.
+                """CREATE TABLE task_waiting (
+                    one   INTEGER PRIMARY KEY CHECK (one = 1),
+                    owner TEXT NOT NULL REFERENCES principal(id)
+                ) STRICT""",
+            ),
+        ),
     ),
 )
 
@@ -496,9 +515,38 @@ class Tasks:
         found: dict[str, Any] = json.loads(str(row[0]))
         return found
 
+    def sourced(self, kind: str, ref: str) -> int | None:
+        """The number of the task made from a message or a register entry."""
+        with self._store.reading() as conn:
+            row = conn.execute(
+                "SELECT task FROM task_source WHERE kind = ? AND ref = ?", (kind, ref)
+            ).fetchone()
+        return None if row is None else int(row[0])
+
+    def source(self, number: int) -> tuple[str, str] | None:
+        """The message or register entry a task was made from, as its kind and reference."""
+        with self._store.reading() as conn:
+            row = conn.execute(
+                "SELECT kind, ref FROM task_source WHERE task = ?", (number,)
+            ).fetchone()
+        return None if row is None else (str(row[0]), str(row[1]))
+
+    def waiting_owner(self) -> str | None:
+        """Who the entries of ``waiting`` wait on; None until the register was imported."""
+        with self._store.reading() as conn:
+            row = conn.execute("SELECT owner FROM task_waiting").fetchone()
+        return None if row is None else str(row[0])
+
     # -- changing -----------------------------------------------------------
 
-    def add(self, who: Principal, board: str, fields: Mapping[str, Any]) -> Task:
+    def add(
+        self,
+        who: Principal,
+        board: str,
+        fields: Mapping[str, Any],
+        *,
+        source: tuple[str, str] | None = None,
+    ) -> Task:
         """A new task at the bottom of ``todo``. ``fields`` were checked by the caller."""
         with self._store.unit() as conn:
             self._room(conn, board)
@@ -518,7 +566,7 @@ class Tasks:
                     fields["priority"],
                     json.dumps(fields["labels"], ensure_ascii=False),
                     json.dumps(fields["links"], ensure_ascii=False),
-                    self._bottom(conn, board, "todo"),
+                    self.bottom(conn, board, "todo"),
                     now,
                     who.id,
                     who.role,
@@ -526,6 +574,11 @@ class Tasks:
                 ),
             ).fetchone()
             task = self.get(int(row[0]))
+            if source is not None:
+                conn.execute(
+                    "INSERT INTO task_source (kind, ref, task) VALUES (?, ?, ?)",
+                    (*source, task.number),
+                )
             self._record(conn, who, task, "created", [])
         return task
 
@@ -562,7 +615,7 @@ class Tasks:
                 for k, v in changed.items()
             }
             if board != now.board or status != now.status:
-                columns["position"] = self._bottom(conn, board, status)
+                columns["position"] = self.bottom(conn, board, status)
             if status != now.status and "done" in (status, now.status):
                 columns["closed_at"] = at if status == "done" else None
             columns["updated_at"] = at
@@ -666,7 +719,7 @@ class Tasks:
             raise Conflict(f"a board holds at most {MAX_OPEN} open tasks")
 
     @staticmethod
-    def _bottom(conn: sqlite3.Connection, board: str, status: str) -> int:
+    def bottom(conn: sqlite3.Connection, board: str, status: str) -> int:
         (last,) = conn.execute(
             "SELECT COALESCE(MAX(position), 0) FROM task WHERE board = ? AND status = ?",
             (board, status),
