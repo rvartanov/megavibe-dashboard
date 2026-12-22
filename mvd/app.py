@@ -441,6 +441,7 @@ def hub_import(core: Core, source: Path, *, apply: bool) -> HubImportReport:
             f" pages={handbook.pages} versions={handbook.versions}"
             f" registers={handbook.registers} entry_versions={handbook.entry_versions}"
             f" values={handbook.values} log={handbook.log} flagged={handbook.flagged}"
+            f" unnamed={handbook.unnamed} operator={handbook.operator}"
             f" conversations={conversations.conversations} members={conversations.members}"
             f" messages={conversations.messages} tasks={conversations.tasks}"
             f" hub_tokens={conversations.tokens}",

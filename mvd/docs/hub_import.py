@@ -286,7 +286,7 @@ def write(
     db.executemany(
         "INSERT INTO docs_page (path, version, owner, created_at, updated_at)"
         " VALUES (?, ?, ?, ?, ?)",
-        [(p[0], p[1], None if p[2] is None else ids[p[2]], p[3], p[4]) for p in rows.pages],
+        [(p[0], p[1], None if p[2] is None else pid(p[2]), p[3], p[4]) for p in rows.pages],
     )
     db.executemany(
         "INSERT INTO docs_version (path, version, title, body, reason, source, author, actor,"
