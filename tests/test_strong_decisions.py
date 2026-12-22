@@ -3,6 +3,7 @@ a second step. A session of any other kind is refused and changes nothing. Synth
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -109,3 +110,19 @@ def test_a_password_with_its_second_step_decides(
     assert second.status_code == 200, second.text
     decided = page.post(f"/api/core/{kind}/{asked}/decision", json=body, headers=ORIGIN)
     assert decided.status_code == 200, decided.text
+
+
+@pytest.mark.parametrize(("make", "kind", "body"), CASES)
+def test_a_strong_but_old_session_does_not_decide(
+    core: Core, make: Any, kind: str, body: dict[str, object]
+) -> None:
+    who, _ = _admin(core)
+    asked = make(core, who)
+    page = _token_session(core, who)
+    make_strong(core, page)
+    old = (datetime.now(UTC) - timedelta(minutes=16)).isoformat(timespec="seconds")
+    with core.store.transaction() as conn:
+        conn.execute("UPDATE web_session SET created_at = ?", (old,))
+    refused = page.post(f"/api/core/{kind}/{asked}/decision", json=body, headers=ORIGIN)
+    assert refused.status_code == 403
+    assert [o["id"] for o in page.get(f"/api/core/{kind}").json()["to_decide"]] == [asked]
