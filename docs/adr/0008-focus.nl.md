@@ -1,6 +1,7 @@
 # ADR 0008: Waar MVD voor is, en wat het aan andere producten laat
 
-- Status: aangenomen, 19-12-2026 (richting van de beheerder)
+- Status: aangenomen, 19-12-2026 (richting van de beheerder); gewijzigd 22-12-2026: bezoekcijfers
+  van de publieke sites horen bij MVD
 - Bouwt op: [ADR 0001](0001-mvd-monorepo.nl.md), [ADR 0004](0004-concierge.nl.md) (Concierge),
   [ADR 0006](0006-central-routes-dns-certificates.nl.md) (routes per machine)
 - English: [0008-focus.md](0008-focus.md)
@@ -44,19 +45,25 @@ bewaakt en beheert alles op de estate, en het dashboard geeft daar het overzicht
    staat de estate ervoor en waar is een besluit nodig"; het is geen tweede controlepaneel voor
    een product dat er zelf een heeft.
 3. **Overgelaten aan andere producten.** MVD heeft geen DNS-bewerkscherm (de eigen console van
-   de provider is er een; ADR 0006 besluit 6), bouwt geen eigen webstatistieken en kopieert
-   geen serverconsoles, hostingpanelen of andere beheerdashboards. Waar zo'n product bestaat,
+   de provider is er een; ADR 0006 besluit 6) en kopieert geen serverconsoles, hostingpanelen of
+   andere beheerdashboards. Waar zo'n product bestaat,
    linkt MVD ernaar of laat het de Concierge het gebruiken via een koppeling (ADR 0002), met een
    actie in het register en de gewone rechtencontrole.
 4. **Een nieuw domein of nieuwe pagina begint met deze toets.** Gaat het over de estate als
    geheel, over AI die erop handelt, of over wie wat mag? Als het alleen het scherm van een
    bestaand product herhaalt, blijft het eruit.
+5. **Bezoekcijfers van de publieke sites horen erbij** (22-12-2026, in plaats van de eerdere keuze
+   om webstatistieken buiten MVD te laten). Of iemand een dienst gebruikt hoort bij de stand van de
+   estate, en de toegangslogs staan al op de machine. Het blijft klein: totalen per site en dag,
+   geen adres bewaard, geen script of cookie in de sites, en niemand gevolgd van de ene op de andere
+   dag. Een campagne, een trechter of een profiel van een bezoeker blijft bij producten die daarvoor
+   gemaakt zijn.
 
 ## Gevolgen
 
 - De DNS-pagina blijft, alleen lezen; een DNS-wijziging is een actie van de Concierge op
   verzoek (ADR 0006).
-- De pagina met bezoekersstatistieken wordt geparkeerd.
+- De pagina Bezoekers toont de cijfers (`docs/domains/monitoring.md`), met een eigen recht.
 - RelaySynergy hoort niet bij de kern; later (lage prioriteit) kan het de stem van MVD en de Concierge worden.
 - Monitoring, routes per machine, de machinelijst en het dienstenoverzicht blijven en groeien
   naar wat de Concierge nodig heeft om te bewaken en te handelen.

@@ -15,6 +15,7 @@ import { showMachines } from "/static/machines.js";
 import { showDomains } from "/static/domains.js";
 import { showSearch } from "/static/search.js";
 import { showServices } from "/static/services.js";
+import { showVisitors } from "/static/visitors.js";
 import { showRoles } from "/static/roles.js";
 import { showOAuth } from "/static/oauth.js";
 import { showOidc } from "/static/oidc.js";
@@ -602,6 +603,7 @@ async function route() {
     else if (page === "machines") await showMachines({ main, t, i18n, json, icons, loadIcon, signin: () => showSignin() });
     else if (page === "domains") await showDomains({ main, t, i18n, json, icons, loadIcon, signin: () => showSignin() });
     else if (page === "services") await showServices({ main, t, i18n, json, icons, loadIcon, signin: () => showSignin() });
+    else if (page === "visitors") await showVisitors({ main, t, i18n, json });
     else if (page === "oauth") await showOAuth({ main, t, i18n, json, icons, loadIcon });
     else if (page === "oidc") await showOidc({ main, t, json, passkey: passkeysSupported() ? signInWithPasskey : null });
     else if (page === "docs") await showWiki({ main, t, i18n, json, signin: () => showSignin() });

@@ -1,6 +1,7 @@
 # ADR 0008: What MVD is for, and what it leaves to other products
 
-- Status: accepted, 19-12-2026 (the maintainer's direction)
+- Status: accepted, 19-12-2026 (the maintainer's direction); changed 22-12-2026: visitor numbers
+  of the public sites are part of MVD
 - Builds on: [ADR 0001](0001-mvd-monorepo.md), [ADR 0004](0004-concierge.md) (Concierge),
   [ADR 0006](0006-central-routes-dns-certificates.md) (routes per machine)
 - Nederlands: [0008-focus.nl.md](0008-focus.nl.md)
@@ -42,18 +43,23 @@ the estate, and the dashboard gives the overview of it.
    the state of the estate and what needs a decision"; it is not a second control panel for a
    product that has its own.
 3. **Left to other products.** MVD has no DNS editor (the provider's own console is
-   one; ADR 0006 decision 6), does not build its own web analytics, and does not
-   copy server consoles, hosting panels or other admin dashboards. Where such a product exists,
+   one; ADR 0006 decision 6) and does not copy server consoles, hosting panels or other admin
+   dashboards. Where such a product exists,
    MVD links to it or lets the Concierge use it through a connection (ADR 0002), with an
    action in the registry and the normal permission check.
 4. **A new domain or page starts with this test.** Is it about the estate as a whole, about AI
    acting on it, or about who may do what? If it only repeats an existing product's screen, it
    stays out.
+5. **Visitor numbers of the public sites are in** (22-12-2026, instead of the earlier choice to
+   leave web analytics out). Whether anybody uses a service is part of the state of the estate, and
+   the access logs are already on the machine. It stays small: totals per site and day, no address
+   kept, no script or cookie in the sites, nobody followed from one day to the next. A campaign, a
+   funnel or a profile of a visitor stays with products made for that.
 
 ## Consequences
 
 - The DNS page stays read only; a DNS change is a Concierge action on request (ADR 0006).
-- The visitor statistics page is parked.
+- The page Visitors shows the numbers (`docs/domains/monitoring.md`), under a right of its own.
 - RelaySynergy is not part of the core; later (low priority) it may become the voice of MVD and the Concierge.
 - Monitoring, routes per machine, the machines list and the service overview stay and grow
   toward what the Concierge needs to watch and act.

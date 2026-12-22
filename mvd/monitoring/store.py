@@ -165,6 +165,35 @@ SCHEMA = Schema(
                 "ALTER TABLE monitoring_runner ADD COLUMN registry TEXT",
             ),
         ),
+        Migration(
+            6,
+            "the visitors of the public sites, per site and day",
+            (
+                # Totals only, as the machine counted them (``mvd.core.visits``).
+                """CREATE TABLE monitoring_visits (
+                    machine     TEXT NOT NULL,
+                    site        TEXT NOT NULL,
+                    day         TEXT NOT NULL,
+                    visitors    INTEGER NOT NULL,
+                    views       INTEGER NOT NULL,
+                    downloads   INTEGER NOT NULL,
+                    bots        INTEGER NOT NULL,
+                    own         INTEGER NOT NULL,
+                    received_at TEXT NOT NULL,
+                    PRIMARY KEY (site, day, machine)
+                ) STRICT, WITHOUT ROWID""",
+                "CREATE INDEX monitoring_visits_day ON monitoring_visits (day)",
+                """CREATE TABLE monitoring_visits_top (
+                    machine TEXT NOT NULL,
+                    site    TEXT NOT NULL,
+                    day     TEXT NOT NULL,
+                    kind    TEXT NOT NULL,
+                    name    TEXT NOT NULL,
+                    n       INTEGER NOT NULL,
+                    PRIMARY KEY (site, kind, day, machine, name)
+                ) STRICT, WITHOUT ROWID""",
+            ),
+        ),
     ),
 )
 

@@ -177,6 +177,7 @@ class Seed:
             )
         ]
         self.call(agent, "POST", "system/agent/checks", {"results": results})
+        self.visits(agent)
         for name, status in (("backup", "healthy"), ("job", "failed")):
             seen = {
                 "schema_version": 2,
@@ -188,6 +189,28 @@ class Seed:
                 "observed_at": self.at(),
             }
             self.call(me, "POST", f"monitoring/checks/web-app.{name}/observations", seen)
+
+    def visits(self, agent: dict[str, str]) -> None:
+        """Two sites with visitors, and one that only bots ask for."""
+        for back in range(20):
+            sites = []
+            for site, people in (("blog.example.test", 30 + back % 7), ("old.example.test", 0)):
+                tops = {
+                    "page": [["/", people], ["/a-long-title-of-a-page-that-somebody-wrote/", 9]],
+                    "referrer": [["news.example.test", 4]],
+                    "search": [["DuckDuckGo", 6]],
+                    "country": [["NL", people - 3], ["??", 3]],
+                    "device": [["phone", people]],
+                    "browser": [["Safari", people - 2], ["other", 2]],
+                    "download": [["/episode-1.mp3", 2]],
+                    "error": [["404 /gone/", 3]],
+                }
+                counts = {"visitors": people, "views": people * 2, "downloads": 2 if people else 0}
+                sites.append(
+                    {"site": site, **counts, "bots": 12, "own": 5, "tops": tops if people else {}}
+                )
+            day = self.at(days=-back)[:10]
+            self.call(agent, "POST", "system/agent/visits", {"day": day, "sites": sites})
 
     def wiki_and_talk(
         self, me: dict[str, str], keeper: dict[str, str], writer: dict[str, str]

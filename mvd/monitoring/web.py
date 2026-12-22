@@ -6,7 +6,7 @@ import json
 import re
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import date, datetime
 from typing import Annotated, Any, Literal, TypeVar
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
@@ -40,6 +40,7 @@ from mvd.monitoring.service import (
     system_json,
     target_of,
 )
+from mvd.monitoring.visits import MOST_DAYS, SITE
 
 _CHECK_ID = re.compile(ID_RE.pattern)
 Body = TypeVar("Body", bound=BaseModel)
@@ -380,6 +381,28 @@ def router(core: Core, settings: Settings | None = None) -> APIRouter:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "not found")
         with _errors():
             return perform(core, who, actions.STATUS_READ, lambda: service().history(system_id))
+
+    @api.get("/visitors")
+    def read_visitors(who: CallerDep) -> dict[str, Any]:
+        with _errors():
+            return perform(core, who, actions.VISITORS_VIEW, service().visits().overview)
+
+    @api.get("/visitors/{site}")
+    def read_site_visitors(
+        site: str,
+        who: CallerDep,
+        days: int = Query(30, ge=1, le=MOST_DAYS),
+        start: date | None = None,
+        end: date | None = None,
+    ) -> dict[str, Any]:
+        """One site: the last ``days`` days, or from ``start`` up to and including ``end``."""
+        if not SITE.fullmatch(site):
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "not found")
+        found = service().visits()
+        with _errors():
+            return perform(
+                core, who, actions.VISITORS_VIEW, lambda: found.site(site, start, end, days)
+            )
 
     @api.get("/incidents")
     def read_incidents(

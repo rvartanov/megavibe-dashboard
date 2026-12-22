@@ -1,0 +1,10 @@
+# What mvd-agent-visits does not count (/etc/mvd-agent/visits.toml), on top of its own lists
+# (agent/mvd_agent/visits.toml). Patterns are Python regular expressions.
+
+# Apps people sign in to, where a path may say something about a person.
+skip_sites = ["app.example.test"]
+skip_paths = ["/preview/"]
+
+# Our own monitors, by name or by address.
+own_agents = ["^example-monitor/"]
+own_addresses = ["192.0.2.10/32"]

@@ -467,6 +467,46 @@ names, addresses and paths, made with a key that stays on the machine.
 - During a flood of lines the program reads as far as it can in a minute; more than an hour
   behind it skips to now, so the count is then too low.
 
+### Visitors from the access logs
+
+`mvd-agent-visits` counts the visitors of the public sites this machine serves, for the page
+[Visitors](monitoring.md#visitors-of-the-public-sites). It is a program of its own, under its own
+user: an access log holds the address of every visitor, so the agent that talks to MVD cannot read
+it, and the program that can has no network. It reads on every five minutes from where it stopped,
+also in files that Caddy rolled and packed; the first run reads everything that is there.
+
+| Where | What | Who can read it |
+|---|---|---|
+| `/var/lib/mvd-agent-visits/visits.json` | Totals per site and day, the last 15 days; this goes to MVD | the agent |
+| `/var/lib/mvd-agent-visits/state.json` | The same totals with longer lists, and how far each log was read | the program |
+| `/run/mvd-agent-visits/today.json` | The key of today and a keyed hash per visitor; only in memory, never swapped out | the program |
+
+- **No address is written anywhere.** Who was counted already is a hash of the address (of an IPv6
+  address the first half), the name of the browser and the site, made with a random key.
+- **The key lives one day.** It is never on a disk or in a backup. A run first takes it out of the
+  folder and at the end puts back only what belongs to today, so it is gone after the first run of
+  a new day, also when that run fails or is killed. Stopping the timer empties the folder; a
+  run started by hand after that fills it again until the next stop or restart. After a
+  restart of the machine, or a run that broke off, someone may count twice that day.
+- **Days** follow the time zone of the machine.
+- The access logs themselves do hold addresses. How long they stay is a setting of Caddy
+  (`roll_keep_for`), not of this program.
+
+Setting it up on the machine that serves the sites:
+
+1. Make the users that the units name, and install [`mvd-agent-visits.service` and
+   `.timer`, `run-mvd\x2dagent\x2dvisits.mount`](../../examples/systemd) and, for countries,
+   `mvd-agent-countries.service` and `.timer`. The mount needs Linux 6.4 or newer.
+2. Every site needs an access log in JSON in `/var/log/caddy`, in a file of its own that ends in
+   `.log`, with `mode 0640`: without it Caddy makes files that only Caddy can read.
+3. Give the folder and the files in it the group `mvd-agent-visits` (the service unit says how).
+   Nobody else goes in that group, and neither the agent nor this program goes in Caddy's. An agent
+   that runs as the user `caddy` can read the logs, so do not do that on this machine.
+4. Put your own monitors, addresses and the apps to leave out in `/etc/mvd-agent/visits.toml`
+   ([example](../../examples/mvd-agent-visits.toml)). They come on top of
+   [the lists that ship with it](../../agent/mvd_agent/visits.toml).
+5. Start both timers. The agent sends the totals with its next report.
+
 Update MVD before the agents: an older MVD refuses a report with an inventory or errors.
 
 ### Running the agent
@@ -518,7 +558,8 @@ that the running configuration serves every host and that every changed route an
 back, reloads, and reports the failure (`caddy_invalid`, `reload_failed`, `check_failed`,
 `file_invalid`); MVD then pauses changes to the machine until a person resumes them. The agent sends a result again on every poll until MVD has it, and a file it finds on disk with the desired revision (an earlier run may have stopped halfway) is validated, reloaded and checked before it counts as applied. The agent
 user needs write access to the managed file's folder and must be able to run `caddy validate`
-on the Caddyfile (for example as the `caddy` user or group).
+on the Caddyfile (for example through the `caddy` group; not where [visitors are
+counted](#visitors-from-the-access-logs) with logs that this group can read).
 
 **Taking over a hand-written site.** The agent reports every host its Caddy serves. MVD calls a
 site managed when its name is in the routes the agent last applied; the others are hand-written

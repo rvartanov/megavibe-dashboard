@@ -1,0 +1,56 @@
+# Counts the visitors of the public sites from Caddy's access logs, for mvd-agent (made-up
+# paths). Its own user: the logs hold the address of every visitor, and the agent, which talks
+# to MVD, does not get to read those.
+#   useradd --system --no-create-home --shell /usr/sbin/nologin mvd-agent-visits
+# It reads the logs through a group that nobody else is in, not through Caddy's own:
+#   chown caddy:mvd-agent-visits /var/log/caddy /var/log/caddy/*
+#   chmod 2750 /var/log/caddy        # new files get the same group
+# and in the Caddyfile, per log: output file /var/log/caddy/NAME.log { mode 0640 }
+[Unit]
+Description=Visitors per site for mvd-agent
+# The folder in memory; it goes, with what is in it, when the timer stops.
+Requires=run-mvd\x2dagent\x2dvisits.mount
+After=run-mvd\x2dagent\x2dvisits.mount
+
+[Service]
+Type=oneshot
+ExecStart=/opt/mvd-agent/bin/python -I -m mvd_agent.visits
+User=mvd-agent-visits
+# The agent's group may read the totals; the state is for this user alone.
+Group=mvd-agent
+SupplementaryGroups=mvd-agent-visits
+StateDirectory=mvd-agent-visits
+StateDirectoryMode=0750
+ReadWritePaths=/run/mvd-agent-visits
+UMask=0077
+# The first run reads every log that is there.
+TimeoutStartSec=30min
+Nice=10
+IOSchedulingClass=idle
+
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+ProtectProc=invisible
+NoNewPrivileges=yes
+RestrictAddressFamilies=none
+IPAddressDeny=any
+MemoryDenyWriteExecute=yes
+MemoryMax=1G
+# What it holds in memory never reaches a disk by way of swap or a crash.
+MemorySwapMax=0
+LimitCORE=0
+LockPersonality=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+CapabilityBoundingSet=

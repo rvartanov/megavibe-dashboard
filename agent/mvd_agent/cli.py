@@ -40,8 +40,11 @@ from mvd_agent.facts import DEFAULT_OUT
 from mvd_agent.logs import DEFAULT_OUT as ERRORS_FILE
 from mvd_agent.messages import text
 from mvd_agent.vault import VaultReader
+from mvd_agent.visits import DEFAULT_OUT as VISITS_FILE
+from mvd_agent.visits import for_mvd
 
 DEFAULT_ADMIN = "http://127.0.0.1:2019"
+MAX_VISIT_MARKS = 2000
 _sleep = time.sleep
 
 
@@ -189,6 +192,25 @@ def send_late(base: str, token: str, rounds: Rounds) -> None:
         rounds.late_delivered(len(late))
 
 
+def send_visits(base: str, token: str, path: Path, sent: dict[str, str]) -> None:
+    """The visitors per site and day, as far as they changed since this agent told them."""
+    try:
+        for name, mark, body in for_mvd(path, sent):
+            try:
+                call(base, "POST", "/api/system/agent/visits", body, token=token)
+            except AgentError as exc:
+                if exc.away:
+                    raise
+                # An MVD that does not take it never will; the totals change soon enough.
+                print(f"mvd-agent: {exc}", file=sys.stderr, flush=True)
+            sent[name] = mark
+        for old in sorted(sent)[: -MAX_VISIT_MARKS or None]:
+            del sent[old]
+    except (OSError, ValueError, TypeError) as exc:
+        reason = text("visits.unreadable", path=path, kind=type(exc).__name__)
+        print(f"mvd-agent: {reason}", file=sys.stderr, flush=True)
+
+
 def report(args: argparse.Namespace) -> int:
     base = check_url(args.url)
     applying = applier(args)
@@ -201,6 +223,7 @@ def report(args: argparse.Namespace) -> int:
     except ValueError:
         raise AgentError("error.backup_marker") from None
     rounds = rounds_for(args, marks)
+    visits_sent: dict[str, str] = {}
     while True:
         measured = False
         try:
@@ -240,6 +263,7 @@ def report(args: argparse.Namespace) -> int:
                 )
                 rounds.delivered(stored.get("answers") if isinstance(stored, dict) else None)
             send_late(base, token, rounds)
+            send_visits(base, token, args.visits, visits_sent)
             if args.once:
                 print(text("cli.report.changed" if answer.get("changed") else "cli.report.done"))
                 return 0
@@ -290,6 +314,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     p_report.add_argument("--facts", type=Path, default=DEFAULT_OUT, help=text("cli.facts.help"))
     p_report.add_argument("--errors", type=Path, default=ERRORS_FILE, help=text("cli.errors.help"))
+    p_report.add_argument("--visits", type=Path, default=VISITS_FILE, help=text("cli.visits.help"))
     p_report.add_argument(
         "--version-file",
         action="append",

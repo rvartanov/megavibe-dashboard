@@ -71,6 +71,7 @@ from mvd.monitoring.registry import (
 from mvd.monitoring.rules import Event, Policy, in_quiet_hours
 from mvd.monitoring.runner import SILENCE_SOURCES, Measured, Outcome
 from mvd.monitoring.store import CHANGED, RECOVERY_ACTOR, Incident, Ledger, Notice
+from mvd.monitoring.visits import SiteVisits
 
 log = logging.getLogger(__name__)
 
@@ -407,6 +408,9 @@ class Service:
             )
         except (KeyError, ValueError, OSError):
             raise BadTimezone("the server time zone is not a known time zone") from None
+
+    def visits(self) -> SiteVisits:
+        return SiteVisits(self.core.store, self.now, lambda: self.policy().timezone)
 
     def setup(self) -> list[TopicStatus]:
         """The Settings status line of monitoring's notices. Never an address, a path or a
