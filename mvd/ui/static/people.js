@@ -121,11 +121,23 @@ function signInPart(ctx, person, may, me) {
   return `<section class="mvd-mon-section"><h2>${esc(t("people.sign_in"))}</h2><p>${esc(ways || t("people.method.none"))}</p>${stuck}${link}${change}</section>`;
 }
 
-function tokensPart(ctx, tokens, may) {
+function tokensPart(ctx, tokens, may, own) {
   const { t } = ctx;
   // The token behind a passkey goes with that passkey, so it is not a separate thing to show.
   const live = tokens.filter((k) => !k.passkey && !k.revoked_at && (!k.expires_at || Date.parse(k.expires_at) > Date.now()));
-  if (!live.length) return "";
+  // A token acts as its person, so people only make them for themselves.
+  const add = own && may("core.token.issue")
+    ? `<details class="mvd-mon-more"><summary>${esc(t("people.token.add"))}</summary><form class="mvd-route-form" data-token>
+      <label class="ds-field"><span class="ds-label">${esc(t("people.token.name"))}</span>
+      <input class="ds-input" name="label" required maxlength="100" autocomplete="off"><span class="ds-hint">${esc(t("people.token.name_hint"))}</span></label>
+      <fieldset class="ds-field mvd-choice"><legend class="ds-label">${esc(t("people.token.may"))}</legend>
+      <label class="ds-check"><input type="radio" name="reach" value="read" checked> ${esc(t("people.token.may_read"))}</label>
+      <label class="ds-check"><input type="radio" name="reach" value="all"> ${esc(t("people.token.may_all"))}</label></fieldset>
+      <label class="ds-field"><span class="ds-label">${esc(t("agents.key.days"))}</span>
+      <input class="ds-input" name="days" type="number" min="1" max="365" value="90" required></label>
+      <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("people.token.make"))}</button></div></form></details>`
+    : "";
+  if (!live.length && !add) return "";
   const rows = live.map((k) => {
     const facts = [t("agents.connection.made", { date: formatDay(k.created_at) }), k.expires_at ? t("agents.connection.until", { date: formatDay(k.expires_at) }) : t("people.token.no_end")];
     const revoke = may("core.token.revoke")
@@ -133,7 +145,7 @@ function tokensPart(ctx, tokens, may) {
       : "";
     return `<li class="mvd-route"><span class="mvd-route__body"><strong>${esc(k.label)}</strong><span class="ds-muted">${esc(facts.join(" · "))}</span></span>${revoke}</li>`;
   }).join("");
-  return `<section class="mvd-mon-section"><h2>${esc(t("people.tokens"))}</h2><p class="ds-muted">${esc(t("people.tokens.about"))}</p><ul class="mvd-role__list">${rows}</ul></section>`;
+  return `<section class="mvd-mon-section"><h2>${esc(t("people.tokens"))}</h2><p class="ds-muted">${esc(t("people.tokens.about"))}</p>${rows ? `<ul class="mvd-role__list">${rows}</ul>` : `<p class="ds-muted">${esc(t("people.tokens.empty"))}</p>`}${add}</section>`;
 }
 
 async function showPerson(ctx, id) {
@@ -175,7 +187,7 @@ async function showPerson(ctx, id) {
     <p>${esc(seenText(ctx, person))}<br><span class="ds-muted">${esc(made)}</span></p>
     ${signInPart(ctx, person, may, me)}${rolesPart(ctx, person, roles, may, me)}
     ${rightsPart(ctx, { title: t("people.rights"), grants, rights: choice, can: may("core.grant.manage") && !own, empty: t("people.rights.empty") })}
-    ${tokensPart(ctx, tokens, may)}${recent}
+    ${tokensPart(ctx, tokens, may, own)}${recent}
     ${pause ? `<section class="mvd-mon-section">${pause}</section>` : ""}`;
   bindOnce(ctx, main);
   if (linkProblem) {
@@ -191,6 +203,12 @@ async function showPerson(ctx, id) {
     change(() => send(ctx, `${API}/estate/assignments/${encodeURIComponent(el.dataset.endRole)}`, "DELETE"), "agents.role.ended"));
   on("form[data-add-role]", "submit", (el, data) =>
     change(() => send(ctx, `${API}/estate/roles/${encodeURIComponent(data.get("role"))}/assignments`, "POST", { principal: id }), "agents.role.given"));
+  on("form[data-token]", "submit", (el, data) =>
+    change(async () => {
+      const label = data.get("label").trim();
+      const answer = await send(ctx, `${API}/principals/${at}/tokens`, "POST", { label, days: Number(data.get("days")), ...(data.get("reach") === "read" ? { patterns: ["*.read"] } : {}) });
+      keepOnce(`token:${answer.id}`, { by: me.id, title: t("people.token.for", { name: label }), text: t("people.token.once"), fields: [{ label: t("agents.credential.token"), value: answer.token }] });
+    }, "people.token.made"));
   on("[data-revoke]", "click", (el) =>
     change(() => send(ctx, `${API}/tokens/${encodeURIComponent(el.dataset.revoke)}`, "DELETE"), "people.token.revoked"));
   on("[data-active]", "click", (el) =>

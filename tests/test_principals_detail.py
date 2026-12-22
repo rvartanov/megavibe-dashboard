@@ -610,3 +610,19 @@ def test_the_pages_are_in_the_menu_and_served(core: Core, client: TestClient) ->
     assert paths.index("/agents") < paths.index("/people") < paths.index("/roles")
     for name in ("access", "agents", "people", "roles"):
         assert client.get(f"/static/{name}.js").status_code == 200
+
+
+def test_a_token_only_to_look_changes_nothing(core: Core, client: TestClient) -> None:
+    admin = _admin(core)
+    _session(core, client, admin)
+    made = client.post(
+        f"/api/core/principals/{admin.id}/tokens",
+        json={"label": "backup", "days": 30, "patterns": ["*.read"]},
+        headers=ORIGIN,
+    )
+    assert made.status_code == 201
+    client.cookies.clear()
+    headers = {"Authorization": f"Bearer {made.json()['token']}"}
+    assert client.get("/api/core/principals", headers=headers).status_code == 200
+    body = {"name": "person-a", "kind": "person"}
+    assert client.post("/api/core/principals", json=body, headers=headers).status_code == 403
