@@ -687,6 +687,7 @@
   "monitoring.edit.error.approval_required": "This change waits for approval. Nothing has changed yet.",
   "monitoring.edit.error.busy": "Too many tests at once. Try again in a moment.",
   "monitoring.edit.error.failed": "That did not work. Try again.",
+  "monitoring.edit.error.file_elsewhere": "The scheduled run uses a registry file this server does not know. Set that up on the server first; the monitoring documentation says how.",
   "monitoring.edit.error.gone": "This is no longer in the list.",
   "monitoring.edit.error.has_checks": "Remove its checks first.",
   "monitoring.edit.error.has_systems": "Something still runs on this. Change that first.",

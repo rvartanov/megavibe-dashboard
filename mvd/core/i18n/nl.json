@@ -687,6 +687,7 @@
   "monitoring.edit.error.approval_required": "Deze wijziging wacht op goedkeuring. Er is nog niets veranderd.",
   "monitoring.edit.error.busy": "Te veel tests tegelijk. Probeer het zo weer.",
   "monitoring.edit.error.failed": "Dat lukte niet. Probeer het opnieuw.",
+  "monitoring.edit.error.file_elsewhere": "De geplande controle gebruikt een bestand dat deze server niet kent. Regel dat eerst op de server; hoe staat in de documentatie van monitoring.",
   "monitoring.edit.error.gone": "Dit staat niet meer in de lijst.",
   "monitoring.edit.error.has_checks": "Verwijder eerst de controles die erbij horen.",
   "monitoring.edit.error.has_systems": "Er draait nog iets op. Wijzig dat eerst.",
