@@ -226,8 +226,7 @@ def test_a_wrong_sign_in_is_refused_and_says_nothing_secret(
 
 
 def test_a_silent_device_is_cut_off_at_the_time_limit() -> None:
-    # The socket stays bound and never answers. A port that was only just closed can go to
-    # the device of a test that runs in parallel, which does answer.
+    # The port stays taken: a freed one can go to the device of a test that runs at the same time.
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as silent:
         silent.bind(("127.0.0.1", 0))
         port = silent.getsockname()[1]
