@@ -32,7 +32,7 @@ bewaakt en beheert alles op de estate, en het dashboard geeft daar het overzicht
      in het logboek.
    - Bewaking van machines en diensten, met meldingen (monitoring).
    - De mvd-agent op elke machine: meldt de stand van de machine, past de Caddy-routes toe
-     (ADR 0006) en draagt Aria, de tunnel naar de machine; later volgen meer modules.
+     (ADR 0006) en draagt de tunnel naar de machine; later volgen meer modules.
    - Een overzicht voor de beheerder van de diensten, de machines en DNS (alleen lezen; records
      wijzigen alleen als de Concierge erom gevraagd wordt, ADR 0006 besluit 6, nooit vanaf een
      pagina).

@@ -1,6 +1,6 @@
 # ADR 0004: The Concierge, a role with a lasting conversation
 
-- Status: proposed, 18-12-2026 (design only; nothing is built from this ADR yet)
+- Status: proposed, 18-12-2026; built: conversations, the page, acting on an instruction, and waking the agent
 - Builds on: [ADR 0001](0001-mvd-monorepo.md) (AI is a layer, everything works without it),
   [ADR 0003](0003-roles-and-entities.md) decisions 1, 9, 15 to 18
 - Nederlands: [0004-concierge.nl.md](0004-concierge.nl.md)

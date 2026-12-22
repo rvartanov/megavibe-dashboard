@@ -49,7 +49,7 @@ export const VITALITY_NAV = {
 const NAMED_THEME = new Set(["volt", "stroom", "hartslag", "led"]);
 export const PALETTES = ["vitality", "volt", "stroom", "hartslag", "led"];
 
-/** Colour theme, as in Vitality #57: "vitality" (or the old name "luxor") removes data-palette. */
+/** Colour theme, as in Vitality #57: "vitality" (or an unknown or former name) removes data-palette. */
 export function setPalette(palette, root = document.documentElement) {
   const value = PALETTES.includes(palette) ? palette : "vitality";
   if (value === "vitality") root.removeAttribute("data-palette");

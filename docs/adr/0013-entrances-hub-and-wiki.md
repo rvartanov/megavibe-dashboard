@@ -1,6 +1,6 @@
 # ADR 0013: Entrances, and the hub and estate wiki in MVD
 
-- Status: proposed, 21-12-2026
+- Status: proposed, 21-12-2026; built: entrances, conversations with the `/v0` listener, the wiki with registers, and the import
 - Builds on: [ADR 0001](0001-mvd-monorepo.md) (migration gate), [ADR 0003](0003-roles-and-entities.md),
   [ADR 0004](0004-concierge.md), [ADR 0007](0007-agent-identity.md),
   [ADR 0008](0008-focus.md) (hub and estate wiki are core), [ADR 0010](0010-password-and-mail-recovery.md),
@@ -21,7 +21,7 @@ may need its own front door.
 
 Today every `--origin` is the same: every sign-in way, every page, every API. The hub runs on
 its own public address with its own tokens, OAuth clients, passkeys and `/v0` API, used by
-agents (MoMo, ONE, Codex) every day.
+AI agents every day.
 
 ## Decision
 

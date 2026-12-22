@@ -1,6 +1,6 @@
 """The roles API under ``/api/core/estate`` (ADR 0003 decisions 1 to 5 and 9).
 
-Roles here are the estate's jobs (``ONE``, ``concierge``...), filled by entities through
+Roles here are the estate's jobs (``director``, ``concierge``...), filled by entities through
 assignments; ``/api/core/roles`` lists the permission templates. Every change goes
 through :meth:`Core.perform` and the checks in :mod:`mvd.core.roles` and
 :mod:`mvd.core.permissions`; this module only translates HTTP.

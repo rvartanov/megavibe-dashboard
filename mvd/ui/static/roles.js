@@ -1,4 +1,4 @@
-// The Roles page (docs/design/product.md 2.10): the jobs in the estate (ONE, concierge...) and
+// The Roles page (docs/design/product.md 2.10): the jobs in the estate (director, concierge...) and
 // exactly what each may do (ADR 0003). #/roles is the list, #/roles/<id> one role. Connecting
 // an AI service and waking it are on the Agents page. Plain ES module, no build step.
 import { esc } from "/static/ds/js/nav.js";
