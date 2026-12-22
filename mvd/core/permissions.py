@@ -928,6 +928,31 @@ class Permissions:
             return Mode.APPROVE
         return found
 
+    def holder_allowed(self, holder: Holder, action: str, scope: str | None = None) -> bool:
+        """Whether an active role, or a group (with the umbrella groups over it), holds
+        ``action`` on ``scope``: what whoever acts as it may do, also while nobody does."""
+        try:
+            registered = self._actions.get(action)
+        except UnknownActionError:
+            return False
+        holders = [holder]
+        with self._store.reading() as conn:
+            if holder.kind == "role":
+                row = conn.execute("SELECT active FROM role WHERE id = ?", (holder.id,)).fetchone()
+                if row is None or not row[0]:
+                    return False
+            else:
+                rows = conn.execute(
+                    "SELECT umbrella FROM umbrella_member WHERE grp = ?", (holder.id,)
+                ).fetchall()
+                holders += [Holder("group", str(r[0])) for r in rows]
+        return any(
+            _grant_covers(grant, scope)
+            and any(_covers(p, registered.name, registered.risk) for p in self._patterns(grant))
+            for h in holders
+            for grant in self.holder_grants(h)
+        )
+
     def _patterns(self, grant: Grant | HolderGrant) -> tuple[str, ...]:
         if grant.pattern is not None:
             return (grant.pattern,)
