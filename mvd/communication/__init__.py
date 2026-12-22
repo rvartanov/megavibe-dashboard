@@ -414,11 +414,16 @@ class Service:
         return result.to_json()
 
     def rules(self, who: Principal) -> list[dict[str, Any]]:
-        """The caller's own standing permissions. They are the caller's, so no grant."""
+        """The caller's own standing permissions. They are the caller's, so no grant; a
+        narrowed token does not see them."""
+        if who.restriction is not None or who.assignment is not None:
+            return []
         return [r.to_json() for r in self.requests.rules.of(who.id)]
 
     def change_rule(self, who: Principal, rule_id: str, change: Change) -> dict[str, Any]:
         """Stopping needs no grant (it only takes away); going on again does."""
+        if who.restriction is not None or who.assignment is not None:
+            raise NotFound(rule_id)
         if change == "resume":
             self._require_some(who, DECIDE)
         with self._core.store.atomic():
@@ -1156,7 +1161,8 @@ def tools(core: Core) -> list[Tool]:
             "request_return",
             "Hand a request that a standing permission approved (its rule is set) back to the"
             " person, before you do the work: when its kind is not honest, or it goes further"
-            " than you think they meant. reason says why. It waits for their answer again.",
+            " than you think they meant. reason says why. It waits for their answer again, and the"
+            " permission pauses.",
             request_return,
             action=WRITE,
             read_only=False,

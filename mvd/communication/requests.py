@@ -130,6 +130,7 @@ class Request:
     # A person's rule approved it (ADR 0019 part B), until the worker handed it back.
     rule: str | None
     returned_at: str | None
+    returned_note: str | None
 
     @property
     def by_rule(self) -> bool:
@@ -141,7 +142,8 @@ class Request:
 
 _SELECT = """SELECT r.id, r.message, r.conversation, r.asker, a.name, r.asker_role, r.worker,
         w.name, r.person, p.name, r.kind, r.summary, r.action, r.created_at, r.expires_at,
-        r.status, r.decided_at, r.note, r.rule, r.returned_at
+        r.status, r.decided_at, r.note, r.rule, r.returned_at,
+        r.returned_note
     FROM comm_request r JOIN principal a ON a.id = r.asker
         JOIN principal w ON w.id = r.worker JOIN principal p ON p.id = r.person"""
 
@@ -153,20 +155,21 @@ _BLANK = (
 )
 
 
-def _hidden(char: str, before: str = "") -> bool:
-    """Whether ``char`` (after ``before``) does not show, or makes the text read differently
-    from what is stored: the person must see all that the one who does the work will read.
-    The joiner and the style selectors of emoji count only right after a symbol, and letters
+def _hidden(char: str, before: str, after: str) -> bool:
+    """Whether ``char`` (between ``before`` and ``after``) does not show, or makes the text
+    read differently from what is stored: the person must see all that the one who does the
+    work will read. The joiner and the style selectors count only inside an emoji, and letters
     written from right to left are refused because they move the numbers next to them."""
-    if char in "\n\t \u00a0\u202f":
+    if char in "\n\t \u00a0\u2009\u202f":
         return False
-    if char in "\u200d\ufe0e\ufe0f":
-        symbol = before != "" and (
-            unicodedata.category(before) in ("So", "Sk", "Sm") or _new_emoji(before)
-        )
-        keycap = char == "\ufe0f" and before != "" and before in "0123456789#*\u203c\u2049"
-        return not (symbol or keycap or (char == "\u200d" and before == "\ufe0f"))
-    if _new_emoji(char):
+    if char == "\u200d":
+        joins = _picture(before) or before == "\ufe0f" or "\U0001f3fb" <= before <= "\U0001f3ff"
+        return not (joins and _picture(after))
+    if char in ("\ufe0e", "\ufe0f"):
+        if after == "\u20e3":
+            return before == "" or before not in "0123456789#*"
+        return not (_picture(before) or before in _STYLED)
+    if _picture(char):
         return False
     return (
         unicodedata.category(char) in ("Cc", "Cf", "Cn", "Co", "Cs", "Zl", "Zp", "Zs")
@@ -177,13 +180,21 @@ def _hidden(char: str, before: str = "") -> bool:
     )
 
 
-def _new_emoji(char: str) -> bool:
-    """An emoji newer than this Python's Unicode table: it shows as a picture or a box."""
-    return "\U0001f300" <= char <= "\U0001faff" and unicodedata.category(char) == "Cn"
+# Signs that have an emoji form but are not in the symbol category.
+_STYLED = tuple("\u203c\u2049\u2139\u2194\u25fb\u25fc\u25fd\u25fe\u2934\u2935\u3030\u303d")
+
+
+def _picture(char: str) -> bool:
+    """A symbol, or an emoji newer than this Python's Unicode table (it shows as a box)."""
+    if char == "" or char in _BLANK:
+        return False
+    category = unicodedata.category(char)
+    return category == "So" or (category == "Cn" and "\U0001f300" <= char <= "\U0001faff")
 
 
 def _misleading(text: str) -> bool:
-    return any(_hidden(c, text[i - 1] if i else "") for i, c in enumerate(text))
+    around = f"\0{text}\0"
+    return any(_hidden(c, around[i], around[i + 2]) for i, c in enumerate(text))
 
 
 def _iso(moment: datetime) -> str:
@@ -428,7 +439,8 @@ class Requests:
         self, who: Principal, conversation: Conversation, request_id: str, reason: object
     ) -> Request:
         """The one who does the work gives a request that a rule approved back to the person,
-        who then decides on it as usual."""
+        who then decides on it as usual. The rule pauses: the asker cannot simply ask again,
+        and only the person lets it go on."""
         why = clean_text(reason, "reason", MAX_NOTE)
         now = _iso(datetime.now(UTC))
         with self._store.unit() as conn:
@@ -439,7 +451,11 @@ class Requests:
                 raise Conflict("only a request that a standing permission approved goes back")
             if found.expires_at <= now:
                 raise Conflict("this request has ended; ask again")
-            conn.execute("UPDATE comm_request SET returned_at = ? WHERE id = ?", (now, found.id))
+            conn.execute(
+                "UPDATE comm_request SET returned_at = ?, returned_note = ? WHERE id = ?",
+                (now, why, found.id),
+            )
+            self.rules.pause(conn, str(found.rule), now)
             self._conversations.post(
                 who,
                 conversation,

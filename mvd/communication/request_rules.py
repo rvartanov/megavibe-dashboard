@@ -60,6 +60,7 @@ MIGRATION = Migration(
         BEGIN SELECT RAISE(ABORT, 'a rule ends once'); END""",
         "ALTER TABLE comm_request ADD COLUMN rule TEXT REFERENCES comm_request_rule(id)",
         "ALTER TABLE comm_request ADD COLUMN returned_at TEXT",
+        "ALTER TABLE comm_request ADD COLUMN returned_note TEXT",
         "CREATE INDEX comm_request_by_rule ON comm_request (rule, created_at)",
         # The store itself refuses a yes by a rule that does not fit the request.
         """CREATE TRIGGER comm_request_rule_fits BEFORE INSERT ON comm_request
@@ -71,10 +72,12 @@ MIGRATION = Migration(
         BEGIN SELECT RAISE(ABORT, 'the rule does not cover this request'); END""",
         """CREATE TRIGGER comm_request_rule_once BEFORE UPDATE OF rule ON comm_request
         BEGIN SELECT RAISE(ABORT, 'a request is fixed'); END""",
-        """CREATE TRIGGER comm_request_returned BEFORE UPDATE OF returned_at ON comm_request
+        """CREATE TRIGGER comm_request_returned BEFORE UPDATE OF returned_at, returned_note
+            ON comm_request
         WHEN OLD.rule IS NULL OR OLD.returned_at IS NOT NULL OR NEW.returned_at IS NULL
         BEGIN SELECT RAISE(ABORT, 'a request is handed back once'); END""",
-        """CREATE TRIGGER comm_request_by_rule_decided BEFORE UPDATE OF status ON comm_request
+        """CREATE TRIGGER comm_request_by_rule_decided BEFORE UPDATE OF status, decided_at, note
+            ON comm_request
         WHEN OLD.rule IS NOT NULL AND OLD.returned_at IS NULL
         BEGIN SELECT RAISE(ABORT, 'a rule approved this request'); END""",
     ),
@@ -152,11 +155,13 @@ class RequestRules:
         most = _whole(per_day, "per_day", MAX_PER_DAY)
         now = datetime.now(UTC)
         rule_id = "rr_" + secrets.token_hex(8)
-        # A new rule for the same thing takes the place of the old one.
+        # One rule at most covers a request, or their limits would add up: the new one takes the
+        # place of the same one, of a wider one, and of the narrower ones it includes.
         conn.execute(
             "UPDATE comm_request_rule SET ended_at = ? WHERE person = ? AND asker = ?"
-            " AND worker = ? AND kind = ? AND conversation IS ? AND ended_at IS NULL",
-            (_iso(now), person, asker, worker, kind, conversation),
+            " AND worker = ? AND kind = ? AND ended_at IS NULL"
+            " AND (? IS NULL OR conversation IS NULL OR conversation = ?)",
+            (_iso(now), person, asker, worker, kind, conversation, conversation),
         )
         conn.execute(
             "INSERT INTO comm_request_rule (id, person, asker, worker, kind, conversation,"
@@ -195,10 +200,18 @@ class RequestRules:
             " AND u.worker = ? AND u.kind = ? AND (u.conversation IS NULL OR u.conversation = ?)"
             " AND u.ended_at IS NULL AND u.paused_at IS NULL AND u.ends_at > ?"
             " AND (SELECT COUNT(*) FROM comm_request r WHERE r.rule = u.id AND r.created_at > ?)"
-            " < u.per_day ORDER BY u.conversation IS NULL, u.created_at DESC LIMIT 1",
+            " < u.per_day",
             (person, asker, worker, kind, conversation, _iso(now), _iso(now - timedelta(days=1))),
         ).fetchone()
         return None if row is None else str(row[0])
+
+    def pause(self, conn: sqlite3.Connection, rule_id: str, now: str) -> None:
+        """A request of this rule was handed back: it waits until the person lets it go on."""
+        conn.execute(
+            "UPDATE comm_request_rule SET paused_at = COALESCE(paused_at, ?)"
+            " WHERE id = ? AND ended_at IS NULL",
+            (now, rule_id),
+        )
 
     def of(self, person: str) -> list[Rule]:
         """The rules of ``person`` that have not ended, newest first."""

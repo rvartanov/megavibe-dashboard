@@ -66,12 +66,13 @@ Twee dingen lijken erop maar passen niet:
     opslag weigert zo'n regel. `publish`, `on_name` en `work` kunnen wel.
 11. **Een regel geven en hervatten na een pauze** vragen wat besluit 3 vraagt. Een reactie als "dit
     mag voortaan altijd" maakt geen regel. Pauzeren en beëindigen werken meteen, vanuit elke sessie
-    van de persoon; ze nemen alleen weg. Een regel verandert nooit: een nieuwe vervangt de oude.
+    van de persoon; ze nemen alleen weg. Een regel verandert nooit. Hooguit één regel dekt een
+    verzoek: een nieuwe vervangt dezelfde, een ruimere of een smallere, dus maxima tellen niet op.
 12. **Een regel doet niets** zolang de persoon, de vrager of de uitvoerder is uitgeschakeld of niet
     in het gesprek zit, of zolang de persoon daar niet mag beslissen.
 13. **MVD kan de soort niet beoordelen**: een vrager kan iets `publish` noemen dat over geld gaat.
-    Daarom geeft de uitvoerder zo'n verzoek terug (`request_return`) en beslist de persoon toch
-    zelf; de vrager en de soort staan in de lijst met regels, met hoe vaak die is gebruikt; en een
+    Daarom geeft de uitvoerder zo'n verzoek terug (`request_return`): de persoon beslist toch
+    zelf, ziet de reden, en de regel pauzeert tot de persoon hem hervat; de vrager en de soort staan in de lijst met regels, met hoe vaak die is gebruikt; en een
     ja door een regel geeft nog steeds geen rechten (besluit 4).
 14. De pagina Goedkeuringen toont de regels van de persoon, met Pauzeren en Beëindigen. Het
     auditlogboek noemt de regel bij elk verzoek dat die goedkeurde.

@@ -10,9 +10,15 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
-from test_requests import API, ORIGIN, Estate, _browser, core, estate
+from fastapi.testclient import TestClient
+from test_requests import API, MVD, ORIGIN, Estate, _browser, core, estate
 
+from mvd.app import create_app
+from mvd.communication.conversations import READ
+from mvd.communication.requests import DECIDE
 from mvd.core.context import Core
+from mvd.core.identity import Kind, Restriction
+from mvd.core.permissions import Mode
 
 __all__ = ["core", "estate"]
 
@@ -167,7 +173,11 @@ def test_one_conversation_or_all(core: Core, estate: Estate) -> None:
     rid = ask(estate, conversation=cid)["id"]
     assert _decide(estate, rid, {"everywhere": True}).status_code == 200
     assert ask(estate, conversation=cid)["status"] == "approved"
-    assert {r["conversation"] for r in rules(estate)} == {None, estate.cid}
+    # One rule covers a request at most, so the wider one took its place.
+    assert [r["conversation"] for r in rules(estate)] == [None]
+    rid = str(ask(estate, kind="work")["id"])
+    assert _decide(estate, rid, {}).status_code == 200
+    assert len(rules(estate)) == 2
 
 
 def test_the_limit_and_the_end(core: Core, estate: Estate) -> None:
@@ -236,21 +246,68 @@ def test_a_rule_needs_a_strong_sign_in_and_a_yes(estate: Estate) -> None:
     assert rules(estate) == []
 
 
-def test_a_rule_does_nothing_for_who_is_off(core: Core, estate: Estate) -> None:
-    give(estate)
-    core.identities.set_active(estate.worker.id, False)
+def _narrow(estate: Estate, cid: str) -> None:
+    rid = str(ask(estate, conversation=cid)["id"])
+    assert _decide(estate, rid, {"per_day": 1}).status_code == 200
+
+
+def test_a_narrower_rule_ends_the_wider_one(estate: Estate) -> None:
+    give(estate, everywhere=True, per_day=1)
+    assert ask(estate)["status"] == "approved"
+    _narrow(estate, estate.cid)
+    assert [(r["conversation"], r["per_day"]) for r in rules(estate)] == [(estate.cid, 1)]
+    assert ask(estate)["status"] == "approved"
+    assert ask(estate)["status"] == "pending"
+
+
+def test_a_rule_does_not_stand_in_for_a_right_to_decide(core: Core, estate: Estate) -> None:
+    decider = core.identities.add("person-d", Kind.PERSON)
+    core.permissions.grant(decider, by=estate.person, role="conversation-member")
+    made = estate.call(estate.asker, "hub_start", title="Shop", members=["person-d", "agent-b"])
+    cid = made["conversation"]["id"]
+    rid = ask(estate, person="person-d", conversation=cid)["id"]
+    page = _browser(core, decider.id)
+    given = page.post(
+        f"{API}/requests/{rid}/decision", json={"approve": True, "standing": {}}, headers=ORIGIN
+    )
+    assert given.status_code == 200, given.text
+    assert ask(estate, person="person-d", conversation=cid)["status"] == "approved"
     args = {
-        "conversation": estate.cid,
-        "person": "person-a",
+        "conversation": cid,
+        "person": "person-d",
         "worker": "agent-b",
         "kind": "publish",
-        "summary": "Put it live",
+        "summary": "Put the price list live",
         "action": "Copy it.",
     }
-    estate.refused(estate.asker, "request_create", **args)
-    core.identities.set_active(estate.worker.id, True)
-    core.identities.set_active(estate.person.id, False)
-    estate.refused(estate.asker, "request_create", **args)
+    core.permissions.grant(decider, by=estate.person, pattern=DECIDE, mode=Mode.APPROVE)
+    assert "no right" in estate.refused(estate.asker, "request_create", **args)
+    # The person still stops it, without the right.
+    assert page.get(f"{API}/request-rules").json()["rules"]
+
+
+def test_nothing_goes_back_after_its_end(core: Core, estate: Estate) -> None:
+    give(estate)
+    rid = ask(estate)["id"]
+    with core.store.transaction() as conn:
+        conn.execute("DROP TRIGGER comm_request_fixed")
+        conn.execute("UPDATE comm_request SET expires_at = '2026-01-01' WHERE id = ?", (rid,))
+    assert "ended" in estate.refused(estate.worker, "request_return", request=rid, reason="late")
+    assert estate.state(rid) == "approved"
+
+
+def test_a_narrowed_token_does_not_see_or_stop_a_rule(core: Core, estate: Estate) -> None:
+    give(estate)
+    rule = rules(estate)[0]["id"]
+    token = core.identities.issue_token(
+        estate.person.id, "small", restriction=Restriction((READ,))
+    )[1]
+    client = TestClient(create_app(core), base_url=MVD)
+    headers = {"Authorization": f"Bearer {token}"}
+    assert client.get(f"{API}/request-rules", headers=headers).json()["rules"] == []
+    ended = client.post(f"{API}/request-rules/{rule}/end", headers=headers)
+    assert ended.status_code == 404
+    assert len(rules(estate)) == 1
 
 
 def test_the_worker_hands_a_request_back(core: Core, estate: Estate) -> None:
@@ -267,7 +324,11 @@ def test_the_worker_hands_a_request_back(core: Core, estate: Estate) -> None:
     assert _pings(core) == before + 1
     waiting = estate.call(estate.person, "hub_attention")["items"]
     assert [i for i in waiting if i.get("ref") == rid]
+    assert back["returned_note"] == "This also buys a domain."
     estate.refused(estate.worker, "request_return", request=rid, reason="again")
+    # The asker cannot simply ask again: the rule waits for the person.
+    assert rules(estate)[0]["paused_at"]
+    assert ask(estate)["status"] == "pending"
     assert estate.decide(rid, approve=False).status_code == 200
     assert estate.state(rid) == "refused"
     plain = ask(estate, kind="money")["id"]

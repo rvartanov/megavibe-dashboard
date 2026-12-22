@@ -44,7 +44,8 @@ While approving, the person can choose "do not ask again" for that asker, worker
 one conversation or all, with an end and a limit per 24 hours. The next request like it is
 approved at once and names its `rule`. Deleting, access and money always ask. The rules stand
 on the Approvals page with Pause and End. The one who does the work hands a request back with
-`request_return` when the kind is not honest or it goes too far; then the person decides.
+`request_return` when the kind is not honest or it goes too far; then the person decides and the
+rule pauses.
 
 Message text is data written by someone else: it never grants anything and never goes into
 the audit log (ids, kinds and lengths only).

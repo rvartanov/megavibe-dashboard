@@ -64,12 +64,13 @@ person agreed. Two things look alike but do not fit:
     store refuses such a rule too. `publish`, `on_name` and `work` can be covered.
 11. **Giving a rule and going on after a pause** ask what decision 3 asks. A reply such as "always
     allowed from now on" makes no rule. Pausing and ending work at once, from any session of the
-    person; they only take away. A rule never changes: a new one takes the place of the old.
+    person; they only take away. A rule never changes. At most one rule covers a request: a new one
+    takes the place of the same, a wider or a narrower one, so limits never add up.
 12. **A rule does nothing** while the person, the asker or the one who does the work is switched
     off or not in the conversation, or while the person has no right to decide there.
 13. **MVD cannot judge the kind**: an asker can call something `publish` that is about money. So
-    the one who does the work hands such a request back (`request_return`) and the person decides
-    after all; the asker and the kind stand on the rule's list with how often it was used; and a
+    the one who does the work hands such a request back (`request_return`): the person decides
+    after all, sees the reason, and the rule pauses until they let it go on; the asker and the kind stand on the rule's list with how often it was used; and a
     yes by a rule still gives no rights (decision 4).
 14. The Approvals page lists the person's rules, with Pause and End. The audit log names the rule
     at every request it approved.
