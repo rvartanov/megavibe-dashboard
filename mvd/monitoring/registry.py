@@ -1,7 +1,8 @@
 """The registry: which systems exist, how they hang together, and which checks watch them.
 
-One TOML file whose path is configured (``--registry`` or ``MVD_MONITORING_REGISTRY``);
-the real file stays outside the repository. Systems form a tree through ``parent``
+A TOML file whose path is configured (``--registry`` or ``MVD_MONITORING_REGISTRY``) until it
+is imported into the database (see ``catalog``); :func:`dump` writes the same format back.
+The real file stays outside the repository. Systems form a tree through ``parent``
 (network > machine > service), so a machine can group its services. Checks name a monitor
 type and its settings; there are no free-form commands, by design.
 
@@ -11,11 +12,14 @@ Mail settings do not belong here: they live in the environment or a separate fil
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 import tomllib
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
 
 from mvd.monitoring.model import has_control
 
@@ -163,3 +167,74 @@ def load(path: Path, known_types: frozenset[str]) -> Registry:
     except tomllib.TOMLDecodeError as exc:
         raise RegistryError(f"{path.name}: {exc}") from exc
     return parse(data, known_types)
+
+
+# -- writing the file format -----------------------------------------------------------------
+
+# Settings that hold a web address, which may carry a sign-in or a key.
+ADDRESSES = frozenset({"url", "rdap_base"})
+_BARE_KEY = re.compile(r"[A-Za-z0-9_-]+\Z")
+
+
+def _text(value: str) -> str:
+    # A JSON string is a TOML basic string, except that TOML also escapes DEL.
+    return json.dumps(value, ensure_ascii=False).replace("\x7f", "\\u007f")
+
+
+def _key(name: str) -> str:
+    return name if _BARE_KEY.match(name) else _text(name)
+
+
+def _value(value: object) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, str):
+        return _text(value)
+    if isinstance(value, int | float):
+        return repr(value)
+    if isinstance(value, list):
+        return "[" + ", ".join(_value(v) for v in value) + "]"
+    if isinstance(value, dict):
+        return "{" + ", ".join(f"{_key(str(k))} = {_value(v)}" for k, v in value.items()) + "}"
+    raise RegistryError(f"a setting of type {type(value).__name__} cannot be written")
+
+
+def _without_keys(url: object) -> str:
+    """A web address without a sign-in and without the values after ``?``."""
+    try:
+        parts = urlsplit(url if isinstance(url, str) else "")
+    except ValueError:
+        return "removed"
+    if not parts.netloc:
+        return "removed"
+    host = parts.netloc.rpartition("@")[2]
+    return urlunsplit((parts.scheme, host, parts.path, "removed" if parts.query else "", ""))
+
+
+def dump(registry: Registry, *, hide_keys: bool = False) -> str:
+    """The registry in the file format; :func:`parse` gives the same registry back.
+    ``hide_keys`` leaves a sign-in and the query out of web addresses, for a copy kept elsewhere."""
+    lines = ["# Monitoring registry, written by MVD."]
+    for system in registry.systems.values():
+        lines += ["", "[[system]]", f"id = {_text(system.id)}", f"kind = {_text(system.kind)}"]
+        lines.append(f"name = {_text(system.name)}")
+        if system.parent is not None:
+            lines.append(f"parent = {_text(system.parent)}")
+    for check in registry.checks.values():
+        lines += ["", "[[check]]", f"id = {_text(check.id)}", f"system = {_text(check.system)}"]
+        lines.append(f"type = {_text(check.type)}")
+        lines.append(f"interval_seconds = {check.interval_seconds}")
+        lines.append(f"severity = {check.severity}")
+        for name, value in check.settings.items():
+            shown = _without_keys(value) if hide_keys and name in ADDRESSES else value
+            lines.append(f"{_key(name)} = {_value(shown)}")
+    return "\n".join(lines) + "\n"
+
+
+def digest(registry: Registry) -> str:
+    """Tells one list of systems and checks from another; comments and layout do not count."""
+    # A date is allowed in a file and only refused by the import, so do not fail on one here.
+    data = [[asdict(s) for s in registry.systems.values()]]
+    data.append([asdict(c) for c in registry.checks.values()])
+    text = json.dumps(data, sort_keys=True, default=str)
+    return hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()

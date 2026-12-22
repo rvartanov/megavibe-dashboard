@@ -86,8 +86,10 @@ from mvd.docs import export as docs_export_module
 from mvd.docs import hub_import as docs_hub
 from mvd.docs.pages import PageError
 from mvd.docs.registers import RegisterNotFound, Registers
+from mvd.monitoring import catalog as monitoring_catalog
 from mvd.monitoring import importer as monitoring_importer
 from mvd.monitoring import model as monitoring_model
+from mvd.monitoring import registry as monitoring_registry_file
 from mvd.security import compat as security_compat
 from mvd.security import importer as security_importer
 from mvd.security import service as security_service
@@ -310,6 +312,11 @@ def system_service(core: Core, settings: system.Settings | None = None) -> syste
 def system_export(core: Core, out: Path) -> dict[str, int]:
     """The daily export of the desired state (``mvd system export``, ADR 0006 decision 10)."""
     done = system_export_module.export(core, out)
+    # What is watched, once the database holds it; without sign-ins or keys in addresses.
+    checks = monitoring_catalog.Catalog(core.store).read()
+    if checks is not None:
+        text = monitoring_registry_file.dump(checks, hide_keys=True)
+        done["changed"] += system_export_module.write(out / "monitoring.toml", text)
     heartbeat.beat(core.store, system.JOB_EXPORT)
     return done
 
@@ -388,6 +395,11 @@ def check_monitoring_environment() -> None:
 def load_monitoring_registry(path: Path) -> monitoring.Registry:
     """Read and validate a monitoring registry file; raises ``monitoring.RegistryError``."""
     return monitoring.load_registry(path)
+
+
+def monitoring_dump(registry: monitoring.Registry) -> str:
+    """The registry in the file format (``mvd monitoring export``)."""
+    return monitoring_registry_file.dump(registry)
 
 
 MONITORING_IMPORT_ERRORS = (monitoring_importer.ArgosImportError,)

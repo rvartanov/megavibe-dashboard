@@ -40,10 +40,11 @@ from mvd.core.settings import (
     TopicStatus,
 )
 from mvd.monitoring import engine, notify, runner
+from mvd.monitoring.catalog import AlreadyInDatabase, Catalog, ImportReport, OtherList
 from mvd.monitoring.model import Observation, ObservationError, Status, worst
 from mvd.monitoring.monitors import PULL, PUSH, PullType, known_types, validate
 from mvd.monitoring.monitors.common import setting_int
-from mvd.monitoring.registry import Check, Registry, RegistryError, load
+from mvd.monitoring.registry import Check, Registry, RegistryError, digest, load
 from mvd.monitoring.rules import Event, Policy, in_quiet_hours
 from mvd.monitoring.runner import SILENCE_SOURCES, Measured, Outcome
 from mvd.monitoring.store import RECOVERY_ACTOR, Incident, Ledger, Notice
@@ -188,6 +189,7 @@ class Service:
         self.core = core
         self.settings = settings or Settings()
         self.ledger = Ledger(core.store)
+        self.catalog = Catalog(core.store)
 
     # -- configuration ------------------------------------------------------------
 
@@ -201,10 +203,63 @@ class Service:
         value = self.environ.get(ENV_REGISTRY)
         return Path(value) if value else None
 
-    def registry(self) -> Registry | None:
-        """The registry, read afresh; None when none is configured."""
+    def file_registry(self) -> Registry | None:
+        """The registry file, read afresh; None when none is configured."""
         path = self.registry_path()
         return None if path is None else load_registry(path)
+
+    def registry(self) -> Registry | None:
+        """What is watched: the database once the file was imported, until then the file
+        (read afresh); None when there is neither."""
+        found = self.catalog.read()
+        return self.file_registry() if found is None else found
+
+    def registry_source(self) -> str:
+        """``database``, ``file`` or ``none``."""
+        if self.catalog.active():
+            return "database"
+        return "none" if self.registry_path() is None else "file"
+
+    def registry_state(self) -> dict[str, Any]:
+        """Where the registry is, whether a file is (still) configured, and its size."""
+        registry = self.registry()
+        return {
+            "source": self.registry_source(),
+            "file": self.registry_path() is not None,
+            "systems": 0 if registry is None else len(registry.systems),
+            "checks": 0 if registry is None else len(registry.checks),
+        }
+
+    def preview_import(self) -> ImportReport:
+        """What :meth:`import_registry` would do; changes nothing."""
+        return self._import_report(self._file_to_import(), applied=False)
+
+    def import_registry(self, by: str) -> ImportReport:
+        """Move the registry file into the database, once and whole. Run inside one
+        transaction. Refused (:class:`OtherList`) when the scheduled run uses another list."""
+        registry = self._file_to_import()
+        report = self._import_report(registry, applied=True)
+        if not report.same_as_last_run:
+            raise OtherList
+        self.catalog.fill(registry, by, self.now())
+        return report
+
+    def _file_to_import(self) -> Registry:
+        if self.catalog.active():
+            raise AlreadyInDatabase
+        registry = self.file_registry()
+        if registry is None:
+            raise NotConfigured("no registry is configured")
+        return registry
+
+    def _import_report(self, registry: Registry, *, applied: bool) -> ImportReport:
+        used = self.ledger.last_registry()
+        return ImportReport(
+            applied,
+            len(registry.systems),
+            len(registry.checks),
+            used == digest(registry) or (used is None and self.ledger.last_generated() is None),
+        )
 
     def require_registry(self) -> Registry:
         registry = self.registry()
@@ -890,7 +945,7 @@ class Service:
                     outcomes = self.apply(batch)
                     if only is None:
                         # The scheduled pass went through, whether or not a check was due.
-                        self.ledger.beat(self.now())
+                        self.ledger.beat(self.now(), digest(batch.registry))
                     if outcomes:
                         events = ",".join(e.value for o in outcomes for e in o.events)
                         self.core.audit.append(

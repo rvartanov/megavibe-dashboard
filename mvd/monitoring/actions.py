@@ -1,9 +1,11 @@
 """The actions of the monitoring domain and the role templates over them.
 
 ``monitoring.observation.record`` is meant for agents with a restricted token scoped to
-one check (``check:<check-id>``): it can report for that check and nothing else. No action
-here is ``risky``: the worst a holder can do is run the registry's own checks, report for
-one check or close an incident, and every one of those is audited.
+one check (``check:<check-id>``): it can report for that check and nothing else.
+
+Only ``monitoring.registry.manage`` is ``risky``: a check makes the server call the address it
+names, also an internal one, and a check that is removed watches nothing any more. The other
+actions run the checks that exist, report for one or close an incident.
 """
 
 from __future__ import annotations
@@ -16,6 +18,8 @@ INCIDENT_READ = "monitoring.incident.read"
 CHECK_RUN = "monitoring.check.run"
 OBSERVATION_RECORD = "monitoring.observation.record"
 INCIDENT_CLOSE = "monitoring.incident.close"
+REGISTRY_READ = "monitoring.registry.read"
+REGISTRY_MANAGE = "monitoring.registry.manage"
 
 ACTIONS = (
     Action(STATUS_READ, Risk.READ, "action.monitoring.status.read"),
@@ -24,6 +28,9 @@ ACTIONS = (
     Action(CHECK_RUN, Risk.WRITE, "action.monitoring.check.run", proposable=False),
     Action(OBSERVATION_RECORD, Risk.WRITE, "action.monitoring.observation.record"),
     Action(INCIDENT_CLOSE, Risk.WRITE, "action.monitoring.incident.close"),
+    # What is watched and how, never a sign-in or a key in an address (``registry.dump``).
+    Action(REGISTRY_READ, Risk.READ, "action.monitoring.registry.read"),
+    Action(REGISTRY_MANAGE, Risk.RISKY, "action.monitoring.registry.manage"),
 )
 
 READ_ACTIONS = (STATUS_READ, INCIDENT_READ)
