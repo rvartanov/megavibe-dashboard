@@ -198,3 +198,21 @@ a.mvd-mon-row:hover .mvd-mon-row__body strong{text-decoration:underline}
 .mvd-settings__said:empty{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 .mvd-settings__jobs li{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2);padding:var(--space-2) 0;border-top:1px solid var(--subtle)}
 .mvd-settings__jobs .ds-hint{flex-basis:100%}
+.mvd-request {
+  display: grid;
+  gap: var(--space-2);
+  overflow-wrap: anywhere;
+}
+.mvd-request p,
+.mvd-request h2,
+.mvd-request h3 {
+  margin: 0;
+}
+.mvd-request h2,
+.mvd-request h3 {
+  font-size: var(--type-body);
+}
+.mvd-request__line {
+  display: flex;
+  gap: var(--space-2);
+}

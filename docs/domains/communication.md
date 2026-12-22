@@ -30,6 +30,16 @@ Participants are principals; the hub's domains are **spaces**. Everything works 
   your last 10 messages in a conversation is refused, and for an agent also nearly the same
   text (only numbers or punctuation changed), which looks like a loop.
 
+## Requests on a person's behalf
+
+An agent asks a person's yes for work it, or another member, will do
+([ADR 0019](../adr/0019-requests.md)). The person approves or refuses on a card in the
+conversation or on the Reception, with an optional note, and only in a browser signed in with
+a passkey (or a password with a second step): never with a token, never through MCP. The
+answer wakes the asker and the one who does the work. A request ends after 7 days (1 to 30)
+and is decided once. Agents look at the status (`request_get`), never at a message that says
+"approved". A yes gives no rights: grants and approvals stay as they are.
+
 Message text is data written by someone else: it never grants anything and never goes into
 the audit log (ids, kinds and lengths only).
 
@@ -47,11 +57,13 @@ same answer as for a conversation that does not exist. Every grant may be limite
 | `communication.member.manage` | write | Add a member to a circle (they then read its whole history) |
 | `communication.task.assign` | write | Give a task (also needs `message.write`; recorded once, with the stricter mode) |
 | `communication.task.status` | write | Move a task given to you |
+| `communication.request.create` | write | Ask a person's yes (also needs `message.write`) |
+| `communication.request.decide` | write | Decide on a request made for you, in your own browser |
 
 Adding a member is `write`, not `risky`: it stays inside MVD between existing principals, it
 is audited, only a member may do it, and a member could pass the history on anyway.
 
-Role templates: `conversation-member` (read, create, write, task status) and
+Role templates: `conversation-member` (read, create, write, task status, requests) and
 `conversation-lead` (also add members and give tasks).
 
 ## API
@@ -65,6 +77,9 @@ Under `/api/communication`:
 - `POST /conversations/{id}/members` `{"member"}`, `POST /conversations/{id}/read`
   `{"up_to"?}`
 - `POST /messages/{id}/status` `{"status": "accepted" | "done" | "refused"}`
+- `POST /conversations/{id}/requests` `{"person", "worker"?, "kind", "summary", "action",
+  "days"?}`, `GET /requests?state=&for_me=`, `GET /requests/{id}`, `POST /requests/{id}/decision`
+  `{"approve", "note"?}` (browser only)
 - `GET /inbox`, `POST /inbox/seen` `{"up_to"}`, `GET /attention`
 
 ## MCP tools
@@ -78,8 +93,8 @@ name, kind and per space `view`, `advise` or `manage` from the grants), `hub_par
 (you and the members of the conversations you may read) and `hub_wait` (`after`, `scope`
 `direct` or `all`, `timeout_seconds` 1 to 55, default 50: returns as soon as a message for
 you arrives, or empty after the timeout, with `up_to` for the next call; at most 4 open waits
-per principal and 16 in all). Wake settings and routes are core wake (ADR 0009); the
-handbook tools are in the docs domain.
+per principal and 16 in all). New in MVD: `request_create`, `request_get` and `request_list`.
+Wake settings and routes are core wake (ADR 0009); the handbook tools are in the docs domain.
 
 ## The page
 

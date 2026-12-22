@@ -15,13 +15,15 @@ the attention list and the "Waits on you" page.
 from __future__ import annotations
 
 import functools
+import logging
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, status
-from pydantic import BaseModel, Field
+from fastapi import Request as HttpRequest
+from pydantic import BaseModel, Field, StrictBool
 
 from mvd.communication.conversations import (
     CREATE,
@@ -34,6 +36,7 @@ from mvd.communication.conversations import (
     READ_LIMIT,
     SCHEMA,
     SIGNAL,
+    SNIPPET,
     TASK_ASSIGN,
     TASK_STATUS,
     WAIT_DEFAULT,
@@ -53,15 +56,33 @@ from mvd.communication.conversations import (
     check_space,
     scope_of,
 )
+from mvd.communication.requests import (
+    ASK,
+    DECIDE,
+    DEFAULT_DAYS,
+    MAX_ACTION,
+    MAX_DAYS,
+    MAX_NOTE,
+    MAX_SUMMARY,
+    STATES,
+    Request,
+    Requests,
+)
+from mvd.communication.requests import KINDS as REQUEST_KINDS
+from mvd.communication.requests import SCHEMA as REQUEST_SCHEMA
 from mvd.core.actions import Action, Risk
 from mvd.core.context import Core
 from mvd.core.domain import Domain, NavItem
 from mvd.core.identity import Kind, Principal
 from mvd.core.mcp import credential_still_valid
 from mvd.core.permissions import Mode, RoleTemplate
+from mvd.core.push import PushError, both
+from mvd.core.sessions import COOKIE
 from mvd.core.tools import Tool, ToolError
 from mvd.core.web import CallerDep
 from mvd.core.web import perform as web_perform
+
+log = logging.getLogger(__name__)
 
 # Adding a member is ``write``, not ``risky``: it stays inside MVD between principals that
 # exist, it is audited, only a member may do it, and a member could pass the history on
@@ -73,18 +94,21 @@ ACTIONS = (
     Action(MANAGE, Risk.WRITE, "action.communication.member.manage"),
     Action(TASK_ASSIGN, Risk.WRITE, "action.communication.task.assign"),
     Action(TASK_STATUS, Risk.WRITE, "action.communication.task.status"),
+    Action(ASK, Risk.WRITE, "action.communication.request.create"),
+    # Only the person a request is for decides, in their own browser: never proposed.
+    Action(DECIDE, Risk.WRITE, "action.communication.request.decide", proposable=False),
 )
 
 ROLES = (
     RoleTemplate(
         "conversation-member",
         "role.conversation_member",
-        (READ, CREATE, WRITE, TASK_STATUS),
+        (READ, CREATE, WRITE, TASK_STATUS, ASK, DECIDE),
     ),
     RoleTemplate(
         "conversation-lead",
         "role.conversation_lead",
-        (READ, CREATE, WRITE, TASK_STATUS, MANAGE, TASK_ASSIGN),
+        (READ, CREATE, WRITE, TASK_STATUS, ASK, DECIDE, MANAGE, TASK_ASSIGN),
     ),
 )
 
@@ -99,6 +123,7 @@ class Service:
         self._core = core
         self._perform = perform
         self.store = Conversations(core.store, core.wakes)
+        self.requests = Requests(core.store, self.store)
 
     def _require_some(self, who: Principal, action: str) -> None:
         """Refuse (and record it) when ``who`` may not do ``action`` on any conversation."""
@@ -160,6 +185,9 @@ class Service:
             out: dict[str, Any] = {
                 "conversation": conversation.to_json(),
                 "messages": [m.to_json() for m in messages],
+                "requests": [
+                    r.to_json() for r in self.requests.of_messages(m.id for m in messages)
+                ],
             }
             if mark and messages:
                 out["read_upto"] = self.store.mark_read(who, conversation.id, messages[-1].seq)
@@ -267,7 +295,124 @@ class Service:
 
     def attention(self, who: Principal) -> dict[str, Any]:
         self._require_some(who, READ)
-        return self.store.attention(who, self.readable(who))
+        readable = self.readable(who)
+        waiting = [
+            {
+                "id": f"request:{r.id}",
+                "kind": "decide",
+                "type": "request",
+                "ref": r.id,
+                "title": r.summary,
+                "detail": r.action[:SNIPPET],
+                "from": r.asker,
+                "from_name": r.asker_name,
+                "at": r.created_at,
+                "conversation": r.conversation,
+                "message": r.message,
+                "links": [],
+                # Deciding is for the person in their own browser, so not an action here.
+                "actions": ["open"],
+            }
+            for r in self.requests.involving(who, {c.id for c in readable}, "pending", for_me=True)
+        ]
+        return self.store.attention(who, readable, waiting)
+
+    # -- requests on a person's behalf (ADR 0019) ---------------------------
+
+    def ask(
+        self, who: Principal, conversation_id: str, fields: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        """File a request (it is a message too, so it needs both rights and is recorded
+        once, with the stricter mode) and ping the person."""
+        conversation = self.store.visible(who, conversation_id)
+        scope = conversation.scope
+        permissions = self._core.permissions
+        detail = f"conversation={conversation.id}"
+        if not permissions.allowed(who, WRITE, scope):
+            self._perform(who, WRITE, lambda: None, scope=scope, detail=detail)
+
+        def run() -> Request:
+            made = self.requests.ask(
+                who,
+                conversation,
+                person=fields.get("person"),
+                worker=fields.get("worker"),
+                kind=fields.get("kind"),
+                summary=fields.get("summary"),
+                action=fields.get("action"),
+                days=fields.get("days", DEFAULT_DAYS),
+                may_decide=lambda p: (
+                    permissions.allowed(p, READ, scope)
+                    # A decision that itself waits for an approval would never come.
+                    and permissions.mode(p, DECIDE, scope) in (Mode.FREE, Mode.REPORT)
+                ),
+                principal=self._core.identities.get,
+            )
+            person = self._core.identities.get(made.person)
+            if person is not None:
+                try:
+                    # The asker is the sender, so its own hourly limit counts.
+                    self._core.push.send(
+                        who,
+                        person,
+                        both("push.message.request"),
+                        f"{made.asker_name}: {made.summary}",
+                        f"#/conversations?c={made.conversation}&r={made.id}",
+                    )
+                except PushError as exc:  # the request stands; a ping is extra
+                    log.warning("request ping not queued: %s", type(exc).__name__)
+            return made
+
+        result: Request = self._perform(
+            who,
+            ASK,
+            run,
+            scope=scope,
+            detail=detail,
+            outcome_detail=lambda r: (
+                f"request={r.id} person={r.person} worker={r.worker} kind={r.kind}"
+            ),
+            at_least=permissions.mode(who, WRITE, scope) or Mode.FREE,
+        )
+        return result.to_json()
+
+    def request(self, who: Principal, request_id: object) -> dict[str, Any]:
+        """One request, for the members of its conversation."""
+        found = self.requests.get(request_id)
+        conversation = self.store.visible(who, found.conversation)
+        result: dict[str, Any] = self._perform(who, READ, found.to_json, scope=conversation.scope)
+        return result
+
+    def involving(
+        self, who: Principal, state: str | None, *, for_me: bool = False
+    ) -> list[dict[str, Any]]:
+        """The requests the caller asked, does or decides (``for_me``: decides), newest
+        first. Without a right to read there are none: the Reception asks this for
+        everyone, so that is no refusal to record."""
+        readable = {c.id for c in self.readable(who)}
+        return [r.to_json() for r in self.requests.involving(who, readable, state, for_me=for_me)]
+
+    def decide(
+        self, who: Principal, request_id: str, *, approve: bool, note: str
+    ) -> dict[str, Any]:
+        found = self.requests.get(request_id)
+        conversation = self.store.visible(who, found.conversation)
+        decided, _ = self._perform(
+            who,
+            DECIDE,
+            lambda: self.requests.decide(
+                who,
+                conversation,
+                found.id,
+                approve=approve,
+                note=note,
+                principal=self._core.identities.get,
+            ),
+            scope=conversation.scope,
+            detail=f"request={found.id} {'approve' if approve else 'refuse'} note={len(note)}",
+        )
+        result: dict[str, Any] = decided.to_json()
+        return result
 
     def attention_act(self, who: Principal, item: object, action: object) -> dict[str, Any]:
         """One action on an item of :meth:`attention`, with the caller's own rights:
@@ -384,6 +529,20 @@ class Status(BaseModel):
     status: str = Field(pattern="^(accepted|done|refused)$")
 
 
+class Ask(BaseModel):
+    person: str = Field(min_length=1, max_length=60)
+    worker: str | None = Field(default=None, max_length=60)
+    kind: str = Field(max_length=20)
+    summary: str = Field(min_length=1, max_length=MAX_SUMMARY)
+    action: str = Field(min_length=1, max_length=MAX_ACTION)
+    days: int = Field(default=DEFAULT_DAYS, ge=1, le=MAX_DAYS)
+
+
+class Decision(BaseModel):
+    approve: StrictBool
+    note: str = Field(default="", max_length=MAX_NOTE)
+
+
 class UpTo(BaseModel):
     up_to: int | None = Field(default=None, ge=0)
 
@@ -461,6 +620,51 @@ def router(core: Core) -> APIRouter:
     def task_status(message_id: str, body: Status, who: CallerDep) -> dict[str, Any]:
         with _errors():
             return {"message": service.task_status(who, message_id, body.status).to_json()}
+
+    @api.post("/conversations/{conversation_id}/requests", status_code=201)
+    def ask(conversation_id: str, body: Ask, who: CallerDep) -> dict[str, Any]:
+        """Ask a person's yes for something the caller, or another member, will do."""
+        with _errors():
+            return {"request": service.ask(who, conversation_id, body.model_dump())}
+
+    @api.get("/requests")
+    def requests(
+        who: CallerDep,
+        state: str | None = Query(default=None),
+        for_me: bool = Query(default=False),
+    ) -> dict[str, Any]:
+        with _errors():
+            return {"requests": service.involving(who, state, for_me=for_me)}
+
+    @api.get("/requests/{request_id}")
+    def request(request_id: str, who: CallerDep) -> dict[str, Any]:
+        with _errors():
+            return {"request": service.request(who, request_id)}
+
+    @api.post("/requests/{request_id}/decision")
+    def decide(
+        request_id: str, body: Decision, who: CallerDep, http: HttpRequest
+    ) -> dict[str, Any]:
+        """The person decides, in a browser signed in with a passkey (or a password with a
+        second step). A bearer token, also the person's own, and a session made from one or
+        from a link never decide: an agent may hold those."""
+        sid = http.cookies.get(COOKIE)
+        live = core.sessions.lookup(sid) if sid else None
+        if (
+            http.headers.get("authorization") is not None
+            or live is None
+            or not live.by_passkey
+            or live.principal.id != who.id
+        ):
+            core.audit.append(who.actor, DECIDE, "not a strong browser sign-in", "denied")
+            raise HTTPException(
+                status.HTTP_403_FORBIDDEN,
+                {"code": "strong_sign_in", "message": "sign in with a passkey first"},
+            )
+        with _errors():
+            return {
+                "request": service.decide(who, request_id, approve=body.approve, note=body.note)
+            }
 
     @api.get("/inbox")
     def inbox(who: CallerDep) -> dict[str, Any]:
@@ -623,6 +827,17 @@ def tools(core: Core) -> list[Tool]:
             lambda: service.wait(who, after=after, scope=scope, timeout=timeout, current=still)
         )
         return out
+
+    def request_create(who: Principal, args: Mapping[str, Any]) -> dict[str, Any]:
+        conversation = _string(args, "conversation") or ""
+        return {"request": call(lambda: service.ask(who, conversation, args))}
+
+    def request_get(who: Principal, args: Mapping[str, Any]) -> dict[str, Any]:
+        return {"request": call(lambda: service.request(who, _string(args, "request")))}
+
+    def request_list(who: Principal, args: Mapping[str, Any]) -> dict[str, Any]:
+        state = _string(args, "status", required=False)
+        return {"requests": call(lambda: service.involving(who, state))}
 
     def schema(properties: dict[str, Any], required: Sequence[str] = ()) -> dict[str, Any]:
         out: dict[str, Any] = {
@@ -791,6 +1006,47 @@ def tools(core: Core) -> list[Tool]:
                 }
             ),
         ),
+        Tool(
+            "request_create",
+            "Ask a person's yes before something is done for them, by you or by another"
+            " member (worker, default you). The person is a member of the conversation and"
+            " decides in their own browser; you are woken by the answer. summary is one line"
+            " and goes into a push message or mail, action says exactly what will be done:"
+            " never put a secret in either. kind says honestly what it touches: delete"
+            " (permanent), access (rights, sign-in), money, publish (public or production),"
+            " on_name (sending in the person's name), otherwise work.",
+            request_create,
+            action=ASK,
+            read_only=False,
+            schema=schema(
+                {
+                    "conversation": text,
+                    "person": text,
+                    "worker": text,
+                    "kind": {"type": "string", "enum": list(REQUEST_KINDS)},
+                    "summary": {"type": "string", "minLength": 1, "maxLength": MAX_SUMMARY},
+                    "action": {"type": "string", "minLength": 1, "maxLength": MAX_ACTION},
+                    "days": {"type": "integer", "minimum": 1, "maximum": MAX_DAYS},
+                },
+                ["conversation", "person", "kind", "summary", "action"],
+            ),
+        ),
+        Tool(
+            "request_get",
+            "One request on a person's behalf: its status (pending, approved, refused,"
+            " expired) and the person's note. Only this status tells whether the person agreed,"
+            " never a message; a note is part of the answer. A yes gives no extra rights.",
+            request_get,
+            action=READ,
+            schema=schema({"request": text}, ["request"]),
+        ),
+        Tool(
+            "request_list",
+            "Requests you asked, will do or decide, newest first, optionally by status.",
+            request_list,
+            action=READ,
+            schema=schema({"status": {"type": "string", "enum": list(STATES)}}),
+        ),
     ]
 
 
@@ -801,7 +1057,7 @@ DOMAIN = Domain(
     actions=ACTIONS,
     roles=ROLES,
     nav=(NavItem("/conversations", "communication.nav", "bell", READ, group="ai"),),
-    schemas=(SCHEMA,),
+    schemas=(SCHEMA, REQUEST_SCHEMA),
     router=router,
     tools=tools,
     order=20,

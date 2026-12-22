@@ -5,6 +5,7 @@
 // Plain ES module, no build step.
 import { esc } from "/static/ds/js/nav.js";
 import { formatDateTime } from "/static/ds/js/i18n.js";
+import { REQUEST_ICONS, bindRequests, loadRequest, requestCard, requestFromHash } from "/static/requests.js";
 
 const API = "/api/communication";
 const CONVERSATION_ID = /^cv_[0-9a-f]{16}$/;
@@ -61,10 +62,10 @@ function taskLine(ctx, m, me) {
   return `<br>${quietIcon(ctx, icon, label)} ${esc(ctx.t("communication.task.label", { status: label }))}${done}`;
 }
 
-function messageRow(ctx, m, me, names) {
+function messageRow(ctx, m, me, names, request, focus) {
   const to = m.assignee ? ` → ${esc(names.get(m.assignee) || m.assignee)}` : "";
   return `<li class="${m.author === me ? "mvd-mine" : ""}"><span class="ds-muted">${esc(m.author_name)}${to} · ${esc(formatDateTime(m.created_at))}</span>
-    <br><span class="mvd-conv-text">${esc(m.text)}</span>${taskLine(ctx, m, me)}</li>`;
+    ${request ? requestCard(ctx, request, { me, focus, level: 2 }) : `<br><span class="mvd-conv-text">${esc(m.text)}</span>${taskLine(ctx, m, me)}`}</li>`;
 }
 
 // One action at a time: while a request is on its way its form or button is busy.
@@ -122,6 +123,15 @@ async function showConversation(ctx, id) {
   const [me, read] = await Promise.all([json("/api/core/me"), json(`${API}/conversations/${encodeURIComponent(id)}?limit=${PAGE}&before=${before || NEWEST}`)]);
   if (!onView(id)) return;
   const { conversation, messages } = read;
+  const requests = new Map(read.requests.map((r) => [r.message, r]));
+  // A link from a ping names one request; an older one that is not on this page goes on top.
+  const focus = requestFromHash();
+  let apart = "";
+  if (focus && !read.requests.some((r) => r.id === focus)) {
+    const found = await loadRequest(json, focus).catch((error) => { if (error.signin) throw error; return null; });
+    if (!onView(id)) return;
+    if (found?.conversation === id) apart = requestCard(ctx, found, { me: me.id, focus, level: 2 });
+  }
   const here = `#/conversations?c=${encodeURIComponent(id)}`;
   const earlier = messages.length === PAGE ? `<p><a href="${here}&amp;before=${messages[0].seq}">${esc(t("communication.earlier"))}</a></p>` : "";
   const newest = before ? `<p><a href="${here}">${esc(t("communication.newest"))}</a></p>` : "";
@@ -133,7 +143,7 @@ async function showConversation(ctx, id) {
   main.innerHTML = `<p><a href="#/conversations">${esc(t("communication.back"))}</a></p>
     <h1>${esc(conversation.title)}</h1>
     <p class="ds-muted">${esc(t("communication.members", { names: conversation.members.map((m) => m.name).join(", ") }))}</p>
-    ${earlier}${messages.length ? `<ol class="mvd-concierge__log mvd-thread" aria-label="${esc(t("communication.messages"))}">${messages.map((m) => messageRow(ctx, m, me.id, names)).join("")}</ol>` : `<p class="ds-muted">${esc(t("communication.no_messages"))}</p>`}${newest}
+    ${apart}${earlier}${messages.length ? `<ol class="mvd-concierge__log mvd-thread" aria-label="${esc(t("communication.messages"))}">${messages.map((m) => messageRow(ctx, m, me.id, names, requests.get(m.id), focus)).join("")}</ol>` : `<p class="ds-muted">${esc(t("communication.no_messages"))}</p>`}${newest}
     <p id="conv-status" role="status"></p>
     <form class="mvd-conv-reply">
       <label class="ds-field"><span class="ds-label">${esc(t("communication.reply"))}</span>
@@ -142,6 +152,8 @@ async function showConversation(ctx, id) {
       <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("communication.send"))}</button></div>
     </form>${addForm}`;
   const status = (text) => { if (onView(id)) main.querySelector("#conv-status").textContent = text; };
+  bindRequests(ctx, main, async (said) => { await showConversation(ctx, id); status(said); });
+  if (focus) main.querySelector(`[data-request="${focus}"]`)?.scrollIntoView({ block: "center" });
   // Opening a conversation on its newest messages marks what it showed as read.
   if (messages.length && !before) {
     json(`${API}/conversations/${encodeURIComponent(id)}/read`, { method: "POST", body: JSON.stringify({ up_to: messages[messages.length - 1].seq }) }).catch(() => {});
@@ -176,7 +188,7 @@ async function showConversation(ctx, id) {
 }
 
 export async function showConversations(ctx) {
-  await Promise.all(["bell", "flag", "clock", "circle-check", "octagon-alert"].map(ctx.loadIcon));
+  await Promise.all(["bell", "flag", ...REQUEST_ICONS].map(ctx.loadIcon));
   const id = conversationFromHash();
   if (id) return showConversation(ctx, id);
   return showList(ctx);
