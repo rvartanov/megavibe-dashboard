@@ -26,8 +26,10 @@ curl -s -X POST https://mvd.example.test/api/core/services \
 
 - `name`: 1 to 48 lower-case letters, digits, `.`, `_` or `-`; it is the grant scope
   `service:<name>`.
-- `redirect_uris`: 1 to 10 exact addresses (https, or http on this computer only); a request
-  must name one of them exactly.
+- `label` and `url` (both optional): the name and the address the Services page shows.
+- `redirect_uris`: 0 to 10 exact addresses (https, or http on this computer only); a request
+  must name one of them exactly. Without any, the service is only a link on the Services
+  page: nobody signs in to it through MVD and it has no secret.
 - `confidential` (default true): the answer holds `client_secret` once; MVD keeps only its
   SHA-256 digest. A public client (`false`) proves itself with PKCE only.
 - `logout_uri`: kept for the back-channel sign-out of a later step.
@@ -38,8 +40,17 @@ The answer also holds the `client_id`. Other routes, all audited:
 | --- | --- | --- |
 | `GET /api/core/services` | `core.service.read` | list services (never a secret) |
 | `POST /api/core/services` | `core.service.manage` | register |
+| `PUT /api/core/services/<name>` | `core.service.manage` | change `label`, `url`, `redirect_uris`, `logout_uri` or `forward`; a field left out stays |
 | `POST /api/core/services/<name>/secret` | `core.service.manage` | new secret, shown once; the old one stops working |
 | `POST /api/core/services/<name>/disable` | `core.service.manage` | turn off and end every sign-in it holds |
+| `POST /api/core/services/<name>/enable` | `core.service.manage` | turn on again; the old secret works again, ended sign-ins stay ended |
+
+The same is on the **Services** page (`#/services`). What a change ends:
+
+- a redirect address taken away: open sign-in requests and unused codes for that address;
+- the last redirect address taken away: every sign-in, and the secret;
+- a forward service moved to another host: every sign-in;
+- `forward` can only change while the service has no redirect addresses.
 
 ## Who may use a service
 

@@ -1,0 +1,256 @@
+"""The Services page (product design 2.5): a service as only a link, its display name and
+address, changing it, and turning it on again; what a change ends."""
+
+from __future__ import annotations
+
+import subprocess
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+from mvd.app import build_core, create_app
+from mvd.core.context import Core
+from mvd.core.identity import Kind, Principal
+from mvd.core.oidc import OIDC
+from mvd.core.storage import utc_now
+
+MVD = "https://mvd.example.test"
+URL = "https://svc.example.test/"
+CALLBACK = "https://svc.example.test/callback"
+OTHER = "https://svc.example.test/other"
+FORWARD = "https://svc.example.test/_mvd/callback"
+SERVICES = "/api/core/services"
+
+
+@pytest.fixture
+def core(tmp_path: Path) -> Iterator[Core]:
+    built = build_core(tmp_path / "data", origins=[MVD])
+    yield built
+    built.store.close()
+
+
+@pytest.fixture
+def client(core: Core) -> Iterator[TestClient]:
+    with TestClient(create_app(core), base_url=MVD, follow_redirects=False) as c:
+        who = core.identities.add("admin", Kind.PERSON)
+        core.permissions.grant(who, by=who, bootstrap=True, role="admin")
+        core.permissions.grant(who, by=who, bootstrap=True, pattern="core.service.manage")
+        token = core.identities.issue_token(who.id, "test")[1]
+        c.headers["Authorization"] = f"Bearer {token}"
+        yield c
+
+
+def _add(client: TestClient, name: str = "svc", **body: Any) -> dict[str, Any]:
+    made = client.post(SERVICES, json={"name": name, **body})
+    assert made.status_code == 201, made.text
+    return dict(made.json())
+
+
+def _admin(core: Core) -> Principal:
+    found = core.identities.by_name("admin")
+    assert found is not None
+    return found
+
+
+def _sign_in(core: Core, client_id: str, redirect: str, suffix: str = "a") -> str:
+    """A live grant with an unused code and an access token, and an open request, as a
+    sign-in leaves them (synthetic rows). Returns the grant id."""
+    grant = f"g-{suffix}"
+    later = "2099-01-01T00:00:00+00:00"
+    person = _admin(core).id
+    with core.store.transaction() as conn:
+        conn.execute(
+            "INSERT INTO oidc_grant (id, client_id, principal, session_hash, issuer, auth_time,"
+            " by_passkey, created_at) VALUES (?, ?, ?, 'h', ?, 0, 1, ?)",
+            (grant, client_id, person, MVD, utc_now()),
+        )
+        conn.execute(
+            "INSERT INTO oidc_code (hash, grant_id, client_id, redirect_uri, challenge, issuer,"
+            " expires_at) VALUES (?, ?, ?, ?, 'c', ?, ?)",
+            (f"code-{suffix}", grant, client_id, redirect, MVD, later),
+        )
+        conn.execute(
+            "INSERT INTO oidc_access (hash, grant_id, expires_at) VALUES (?, ?, ?)",
+            (f"access-{suffix}", grant, later),
+        )
+        conn.execute(
+            "INSERT INTO oidc_request (id, client_id, redirect_uri, challenge, issuer, created_at,"
+            " expires_at) VALUES (?, ?, ?, 'c', ?, ?, ?)",
+            (f"oidr_{suffix}", client_id, redirect, MVD, utc_now(), later),
+        )
+    return grant
+
+
+def _column(core: Core, sql: str) -> set[str]:
+    with core.store.reading() as conn:
+        return {str(row[0]) for row in conn.execute(sql).fetchall()}
+
+
+def _live(core: Core) -> set[str]:
+    return _column(core, "SELECT id FROM oidc_grant WHERE revoked_at IS NULL")
+
+
+def test_a_service_can_be_only_a_link(core: Core, client: TestClient) -> None:
+    made = _add(client, label=" Notes ", url=URL)
+    assert made["label"] == "Notes"
+    assert made["url"] == URL
+    assert made["sign_in"] == "none"
+    assert made["confidential"] is False
+    assert made["client_secret"] is None
+    # Nobody signs in to it: no address is known, and it cannot hold a secret.
+    params = {"response_type": "code", "client_id": made["client_id"], "redirect_uri": CALLBACK}
+    assert client.get("/oidc/authorize", params=params).status_code == 400
+    assert client.post(f"{SERVICES}/svc/secret").status_code == 404
+    refused = client.post(SERVICES, json={"name": "b", "confidential": True})
+    assert refused.status_code == 400
+    assert client.post(SERVICES, json={"name": "c", "forward": True}).status_code == 400
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        {"url": "javascript:alert(1)"},
+        {"url": "data:text/html,x"},
+        {"url": "//svc.example.test"},
+        {"url": "svc.example.test"},
+        {"url": "https://user:pass@svc.example.test/"},
+        {"url": "https://svc.example.test\\@other.example.test/"},
+        {"url": "https://svc.example.test/a b"},
+        {"url": "https://svc.example.test:port/"},
+        {"url": ""},
+        {"label": " "},
+        {"label": "x" * 81},
+        {"label": "two\nlines"},
+        {"redirect_uris": ["http://svc.example.test/cb"]},
+        {"redirect_uris": [CALLBACK], "logout_uri": "http://svc.example.test/x"},
+    ],
+)
+def test_a_wrong_value_is_refused_and_changes_nothing(
+    core: Core, client: TestClient, field: dict[str, Any]
+) -> None:
+    assert client.post(SERVICES, json={"name": "new", **field}).status_code == 400
+    before = _add(client, label="Notes", url=URL, redirect_uris=[CALLBACK])
+    assert client.put(f"{SERVICES}/svc", json=field).status_code == 400
+    del before["client_secret"]
+    assert client.get(SERVICES).json() == [before]
+
+
+def test_only_the_fields_given_change(core: Core, client: TestClient) -> None:
+    made = _add(client, label="Notes", url=URL, redirect_uris=[CALLBACK])
+    grant = _sign_in(core, made["client_id"], CALLBACK)
+    changed = client.put(f"{SERVICES}/svc", json={"label": None})
+    assert changed.status_code == 200, changed.text
+    del made["client_secret"]
+    assert changed.json() == {**made, "label": None}
+    assert _live(core) == {grant}
+    assert client.put(f"{SERVICES}/svc", json={"name": "other"}).status_code == 422
+    assert client.put(f"{SERVICES}/nope", json={"label": "x"}).status_code == 404
+
+
+def test_a_removed_redirect_address_ends_what_pointed_at_it(core: Core, client: TestClient) -> None:
+    made = _add(client, redirect_uris=[CALLBACK, OTHER])
+    first = _sign_in(core, made["client_id"], CALLBACK, "a")
+    second = _sign_in(core, made["client_id"], OTHER, "b")
+    assert client.put(f"{SERVICES}/svc", json={"redirect_uris": [OTHER]}).status_code == 200
+    assert _column(core, "SELECT id FROM oidc_request") == {"oidr_b"}
+    assert _column(core, "SELECT hash FROM oidc_code") == {"code-b"}
+    # Someone who is signed in already stays signed in, and the secret still works.
+    assert _live(core) == {first, second}
+    assert core.oidc.authenticate_client(made["client_id"], made["client_secret"]).name == "svc"
+
+
+def test_turning_sign_in_off_ends_everything(core: Core, client: TestClient) -> None:
+    made = _add(client, redirect_uris=[CALLBACK])
+    _sign_in(core, made["client_id"], CALLBACK)
+    off = client.put(f"{SERVICES}/svc", json={"redirect_uris": []}).json()
+    assert (off["sign_in"], off["confidential"]) == ("none", False)
+    assert _live(core) == set()
+    assert _column(core, "SELECT id FROM oidc_request") == set()
+    assert _column(core, "SELECT hash FROM oidc_access") == set()
+    with pytest.raises(Exception, match="client authentication"):
+        core.oidc.authenticate_client(made["client_id"], made["client_secret"])
+    # The old secret does not come back with a new address; a new one is made by name.
+    client.put(f"{SERVICES}/svc", json={"redirect_uris": [CALLBACK]})
+    with pytest.raises(Exception, match="client authentication"):
+        core.oidc.authenticate_client(made["client_id"], made["client_secret"])
+    assert client.post(f"{SERVICES}/svc/secret").status_code == 200
+
+
+def test_how_people_sign_in_changes_only_through_off(core: Core, client: TestClient) -> None:
+    made = _add(client, redirect_uris=[CALLBACK])
+    refused = client.put(f"{SERVICES}/svc", json={"redirect_uris": [FORWARD], "forward": True})
+    assert refused.status_code == 400
+    assert core.oidc.services()[0].redirect_uris == (CALLBACK,)
+    client.put(f"{SERVICES}/svc", json={"redirect_uris": []})
+    on = client.put(f"{SERVICES}/svc", json={"redirect_uris": [FORWARD], "forward": True}).json()
+    assert (on["sign_in"], on["forward_host"]) == ("forward", "svc.example.test")
+    # A new host is a new place: whoever was signed in at the old one is not any more.
+    _sign_in(core, made["client_id"], FORWARD)
+    moved = client.put(
+        f"{SERVICES}/svc", json={"redirect_uris": ["https://new.example.test/_mvd/callback"]}
+    )
+    assert moved.json()["forward_host"] == "new.example.test"
+    assert _live(core) == set()
+    # Two services never share a host.
+    _add(client, "second", redirect_uris=[FORWARD], forward=True)
+    taken = client.put(f"{SERVICES}/svc", json={"redirect_uris": [FORWARD]})
+    assert taken.status_code == 400
+    assert client.put(f"{SERVICES}/svc", json={"redirect_uris": [CALLBACK]}).status_code == 400
+
+
+def test_a_service_can_be_turned_on_again(core: Core, client: TestClient) -> None:
+    made = _add(client, redirect_uris=[CALLBACK])
+    _sign_in(core, made["client_id"], CALLBACK)
+    assert client.post(f"{SERVICES}/svc/enable").json() == {"disabled": False, "changed": False}
+    client.post(f"{SERVICES}/svc/disable")
+    assert client.post(f"{SERVICES}/svc/enable").json() == {"disabled": False, "changed": True}
+    assert client.get(SERVICES).json()[0]["disabled"] is False
+    assert _live(core) == set()
+    assert client.post(f"{SERVICES}/nope/enable").status_code == 404
+
+
+def test_changing_needs_the_right_and_the_audit_names_no_address(
+    core: Core, client: TestClient
+) -> None:
+    _add(client, redirect_uris=[CALLBACK])
+    reader = core.identities.add("reader", Kind.PERSON)
+    core.permissions.grant(reader, by=_admin(core), bootstrap=True, pattern="core.service.read")
+    token = core.identities.issue_token(reader.id, "t")[1]
+    other = {"Authorization": f"Bearer {token}"}
+    assert client.get(SERVICES, headers=other).status_code == 200
+    changed = client.put(f"{SERVICES}/svc", json={"label": "x"}, headers=other)
+    assert changed.status_code == 403
+    assert client.post(f"{SERVICES}/svc/enable", headers=other).status_code == 403
+    client.put(f"{SERVICES}/svc", json={"redirect_uris": [OTHER], "url": URL})
+    entries = [e for e in core.audit.recent(20) if e.action == "core.service.manage"]
+    assert "update redirect_uris,url" in entries[0].target
+    assert not any("example.test" in e.target for e in entries)
+
+
+def test_the_menu_shows_services_to_who_may_read_them(core: Core, client: TestClient) -> None:
+    items = [i for d in client.get("/api/core/nav").json() for i in d["items"]]
+    found = [i for i in items if i["path"] == "/services"]
+    assert found
+    assert found[0]["group"] == "estate"
+
+
+def test_services_from_before_get_no_name_or_address(core: Core) -> None:
+    """Migration 4 only adds two empty columns: an old row keeps its sign-in."""
+    with core.store.transaction() as conn:
+        conn.execute(
+            "INSERT INTO oidc_service (name, client_id, redirect_uris, salt, created_at,"
+            " created_by) VALUES ('old', 'mvdsvc_old', ?, 's', ?, 'x')",
+            (f'["{CALLBACK}"]', utc_now()),
+        )
+    assert isinstance(core.oidc, OIDC)
+    old = core.oidc.service("old")
+    assert old is not None
+    assert (old.label, old.url, old.sign_in) == (None, None, "oidc")
+
+
+def test_the_page_is_valid_javascript() -> None:
+    page = Path(__file__).parent.parent / "mvd" / "ui" / "static" / "services.js"
+    subprocess.run(["node", "--check", str(page)], check=True, timeout=30)  # noqa: S607

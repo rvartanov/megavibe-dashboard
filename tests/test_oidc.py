@@ -743,7 +743,6 @@ def test_registering_shows_the_secret_once_and_keeps_a_digest(
     "body",
     [
         {"name": "Bad Name", "redirect_uris": [CALLBACK]},
-        {"name": "svc", "redirect_uris": []},
         {"name": "svc", "redirect_uris": ["http://svc.example.test/cb"]},
         {"name": "svc", "redirect_uris": ["https://svc.example.test/*"]},
         {"name": "svc", "redirect_uris": [CALLBACK + "#x"]},
