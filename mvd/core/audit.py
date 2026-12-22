@@ -240,12 +240,15 @@ class AuditChain:
         with self._store.reading() as conn:
             return list(_read_entries(conn))
 
-    def recent(self, limit: int) -> list[Entry]:
-        """The newest ``limit`` entries, newest first."""
+    def recent(self, limit: int, actor: str | None = None) -> list[Entry]:
+        """The newest ``limit`` entries, newest first. With ``actor`` (``agent:<name>``,
+        ``person:<name>`` or ``role:<name>``) only those that name it as acting, also when it
+        acted as a role or for someone."""
+        only = "WHERE instr(' ' || actor || ' ', ' ' || ? || ' ') > 0 " if actor else ""
         with self._store.reading() as conn:
             rows = conn.execute(
-                f"SELECT {', '.join(_FIELDS)} FROM audit_log ORDER BY seq DESC LIMIT ?",  # noqa: S608
-                (limit,),
+                f"SELECT {', '.join(_FIELDS)} FROM audit_log {only}ORDER BY seq DESC LIMIT ?",  # noqa: S608
+                (actor, limit) if actor else (limit,),
             ).fetchall()
         return [Entry(int(r[0]), *(str(v) for v in r[1:])) for r in rows]
 

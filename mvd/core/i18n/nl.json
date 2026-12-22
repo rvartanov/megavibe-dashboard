@@ -63,6 +63,7 @@
   "action.core.passkey.remove": "Een passkey verwijderen",
   "action.core.password.remove": "Een wachtwoord verwijderen",
   "action.core.password.set": "Een wachtwoord instellen",
+  "action.core.principal.link": "Een eenmalige inloglink voor iemand anders maken",
   "action.core.principal.manage": "Mensen en agents toevoegen of wijzigen",
   "action.core.principal.read": "Mensen en agents bekijken",
   "action.core.proposal.decide": "Beslissen over voorstellen",

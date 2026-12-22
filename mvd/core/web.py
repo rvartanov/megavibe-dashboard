@@ -33,6 +33,7 @@ from fastapi import (
     BackgroundTasks,
     Depends,
     HTTPException,
+    Query,
     Request,
     Response,
     status,
@@ -281,6 +282,8 @@ def caller(request: Request) -> Principal:
         principal = core.sessions.principal(sid) if sid else None
         if principal is not None and request.method in UNSAFE_METHODS:
             require_same_origin(request)
+    if principal is not None:
+        core.identities.seen(principal.id)
     stand_for = request.headers.get(STANDING_HEADER)
     if stand_for is not None and principal is not None:
         # An agent acting for a person under that person's standing order (plan step 0b).
@@ -441,6 +444,9 @@ def bad_request(exc: Exception) -> HTTPException:
     return HTTPException(status.HTTP_400_BAD_REQUEST, str(exc))
 
 
+# The action behind a sign-in link for someone else (:mod:`mvd.core.web_principals`).
+LINK_FOR = "core.principal.link"
+
 # The second-step ticket cookie: a __Host- cookie must have Path=/ (browsers refuse it
 # otherwise); it is HttpOnly, SameSite=Strict and lives 5 minutes.
 TICKET_PATH = "/"
@@ -450,6 +456,8 @@ TICKET_PATH = "/"
 ACTIONS = (
     Action("core.principal.read", Risk.READ, "action.core.principal.read"),
     Action("core.principal.manage", Risk.WRITE, "action.core.principal.manage"),
+    # A one-time sign-in link for another person (recovery): whoever opens it is that person.
+    Action(LINK_FOR, Risk.RISKY, "action.core.principal.link", proposable=False),
     Action("core.token.issue", Risk.RISKY, "action.core.token.issue", proposable=False),
     Action("core.token.revoke", Risk.WRITE, "action.core.token.revoke"),
     Action(
@@ -1099,11 +1107,6 @@ def router(core: Core) -> APIRouter:
         method_notice(core, who, "core.passkey.remove", background)
         return {"removed": True}
 
-    @api.get("/principals")
-    def principals(who: CallerDep) -> list[dict[str, Any]]:
-        found = perform(core, who, "core.principal.read", core.identities.all)
-        return [_principal_json(p) for p in found]
-
     @api.post("/principals", status_code=201)
     def add_principal(body: NewPrincipal, who: CallerDep) -> dict[str, Any]:
         try:
@@ -1139,11 +1142,15 @@ def router(core: Core) -> APIRouter:
 
     @api.get("/principals/{principal_id}/tokens")
     def tokens(principal_id: str, who: CallerDep) -> list[dict[str, Any]]:
+        # ``passkey``: the token behind a passkey, which goes with the passkey itself.
         return perform(
             core,
             who,
             "core.principal.read",
-            lambda: core.identities.tokens(target_of(principal_id).id),
+            lambda: [
+                {**t, "passkey": core.passkeys.owns_token(str(t["id"]))}
+                for t in core.identities.tokens(target_of(principal_id).id)
+            ],
             scope=f"principal:{principal_id}",
         )
 
@@ -1623,6 +1630,9 @@ def router(core: Core) -> APIRouter:
     from mvd.core import web_settings  # imports this module; only at router time
 
     web_settings.routes(api, core)
+    from mvd.core import web_principals  # imports this module; only at router time
+
+    web_principals.routes(api, core)
     from mvd.core import web_roles  # imports this module; only at router time
 
     web_roles.routes(api, core)
@@ -1636,9 +1646,17 @@ def router(core: Core) -> APIRouter:
     web_oidc.api_routes(api, core)
 
     @api.get("/audit")
-    def audit(who: CallerDep, limit: int = 100) -> list[dict[str, Any]]:
+    def audit(
+        who: CallerDep,
+        limit: int = 100,
+        actor: Annotated[str | None, Query(max_length=100)] = None,
+    ) -> list[dict[str, Any]]:
+        """The newest entries; ``actor`` (``agent:<name>``) keeps what that one did."""
         entries = perform(
-            core, who, "core.audit.read", lambda: core.audit.recent(max(1, min(limit, 1000)))
+            core,
+            who,
+            "core.audit.read",
+            lambda: core.audit.recent(max(1, min(limit, 1000)), actor or None),
         )
         return [e.__dict__ for e in entries]
 

@@ -63,6 +63,7 @@
   "action.core.passkey.remove": "Remove a passkey",
   "action.core.password.remove": "Remove a password",
   "action.core.password.set": "Set a password",
+  "action.core.principal.link": "Make a one-time sign-in link for another person",
   "action.core.principal.manage": "Add or change people and agents",
   "action.core.principal.read": "See people and agents",
   "action.core.proposal.decide": "Decide on proposals",

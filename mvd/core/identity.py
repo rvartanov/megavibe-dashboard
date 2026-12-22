@@ -31,6 +31,7 @@ MAX_TOKEN_LENGTH = 200
 DEFAULT_TOKEN_DAYS = 90
 MAX_TOKEN_DAYS = 3650
 ACTOR_ROLES_MAX = 600  # characters of extra role names in an audit actor
+SEEN_SECONDS = 60  # a visit is written at most this often
 NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,47}")
 
 SCHEMA = Schema(
@@ -146,6 +147,15 @@ SCHEMA = Schema(
             (
                 # The token that replaced this one (issue #101): a token is renewed once.
                 "ALTER TABLE token ADD COLUMN replaced_by TEXT",
+            ),
+        ),
+        Migration(
+            5,
+            "last seen",
+            (
+                # When the principal last made an authenticated call or visit (written at
+                # most once a minute). Empty: not since this was recorded.
+                "ALTER TABLE principal ADD COLUMN last_seen_at TEXT",
             ),
         ),
     ),
@@ -361,6 +371,28 @@ class Identities:
             ).fetchone()
         return str(row[0]) if row and row[0] is not None else None
 
+    def seen(self, principal_id: str) -> None:
+        """The principal made an authenticated call or visit; written once a minute."""
+        now = datetime.now(UTC)
+        cutoff = (now - timedelta(seconds=SEEN_SECONDS)).isoformat(timespec="microseconds")
+        with self._store.reading() as conn:
+            row = conn.execute(
+                "SELECT last_seen_at FROM principal WHERE id = ?", (principal_id,)
+            ).fetchone()
+        if row is None or (row[0] is not None and str(row[0]) > cutoff):
+            return
+        with self._store.transaction() as conn:
+            conn.execute(
+                "UPDATE principal SET last_seen_at = ? WHERE id = ?",
+                (now.isoformat(timespec="microseconds"), principal_id),
+            )
+
+    def times(self) -> dict[str, tuple[str, str | None]]:
+        """``{principal id: (created_at, last_seen_at)}`` of every principal."""
+        with self._store.reading() as conn:
+            rows = conn.execute("SELECT id, created_at, last_seen_at FROM principal").fetchall()
+        return {str(r[0]): (str(r[1]), str(r[2]) if r[2] is not None else None) for r in rows}
+
     def set_active(self, principal_id: str, active: bool) -> None:
         with self._store.transaction() as conn:
             conn.execute(
@@ -466,11 +498,11 @@ class Identities:
         """The tokens of a principal, without their digests."""
         with self._store.reading() as conn:
             rows = conn.execute(
-                "SELECT id, label, created_at, expires_at, revoked_at FROM token"
+                "SELECT id, label, created_at, expires_at, revoked_at, via, assignment FROM token"
                 " WHERE principal = ? ORDER BY created_at",
                 (principal_id,),
             ).fetchall()
-        keys = ("id", "label", "created_at", "expires_at", "revoked_at")
+        keys = ("id", "label", "created_at", "expires_at", "revoked_at", "via", "assignment")
         return [dict(zip(keys, row, strict=True)) for row in rows]
 
     def rotate_token(

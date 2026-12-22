@@ -1,0 +1,363 @@
+"""People and agents in detail (design plan step 7): last seen, roles, sign-in methods, OAuth
+connections and a one-time sign-in link for another person. Synthetic data."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+from mvd.app import build_core, create_app
+from mvd.core.context import Core
+from mvd.core.identity import Kind, Principal
+from mvd.core.oauth import digest
+from mvd.core.permissions import Mode
+from mvd.core.sessions import COOKIE
+
+MVD = "https://mvd.example.test"
+ORIGIN = {"Origin": MVD}
+RISKY = ("core.token.issue", "core.grant.manage", "core.role.manage", "core.principal.link")
+
+
+@pytest.fixture
+def core(tmp_path: Path) -> Iterator[Core]:
+    built = build_core(tmp_path / "data", origins=[MVD])
+    yield built
+    built.store.close()
+
+
+@pytest.fixture
+def client(core: Core) -> Iterator[TestClient]:
+    with TestClient(create_app(core), base_url=MVD) as c:
+        yield c
+
+
+def _admin(core: Core, name: str = "admin", risky: tuple[str, ...] = RISKY) -> Principal:
+    who = core.identities.add(name, Kind.PERSON)
+    core.permissions.grant(who, by=who, bootstrap=True, role="admin")
+    for action in risky:
+        core.permissions.grant(who, by=who, bootstrap=True, pattern=action)
+    return who
+
+
+def _passkey(core: Core, who: Principal) -> str:
+    """A token owned by a passkey of this person (synthetic row): a strong sign-in."""
+    token_id, _ = core.identities.issue_token(who.id, "passkey")
+    with core.store.transaction() as conn:
+        conn.execute(
+            "INSERT INTO passkey (id, principal, credential_id, public_key, user_handle, rp_id,"
+            " name, token, created_at)"
+            " VALUES (?, ?, ?, x'00', x'00', 'mvd.example.test', 'key', ?, ?)",
+            (f"pk_{token_id}", who.id, f"cred_{token_id}", token_id, "2026-01-01T00:00:00+00:00"),
+        )
+    return token_id
+
+
+def _strong(core: Core, client: TestClient, who: Principal) -> str:
+    sid, _, _ = core.sessions.start(_passkey(core, who))
+    client.cookies.clear()
+    client.cookies.set(COOKIE, sid)
+    return sid
+
+
+def _bearer(core: Core, who: Principal) -> dict[str, str]:
+    return {"Authorization": f"Bearer {core.identities.issue_token(who.id, 'test')[1]}"}
+
+
+def _detail(client: TestClient, who: Principal, headers: dict[str, str]) -> dict[str, Any]:
+    answer = client.get(f"/api/core/principals/{who.id}", headers=headers)
+    assert answer.status_code == 200, answer.text
+    return dict(answer.json())
+
+
+# -- last seen, roles, methods --------------------------------------------------------------
+
+
+def test_the_list_says_when_someone_was_last_seen_and_which_roles_they_fill(
+    core: Core, client: TestClient
+) -> None:
+    admin = _admin(core)
+    role = core.roles.create_role("watcher", by=admin)
+    core.permissions.grant_holder(role.holder, by=admin, pattern="core.role.read")
+    agent, assignment, token = core.roles.connect(role.id, "agent-a", by=admin, days=30)
+    headers = _bearer(core, admin)
+    rows = {r["name"]: r for r in client.get("/api/core/principals", headers=headers).json()}
+    assert rows["admin"]["last_seen_at"] is not None  # this very call
+    assert rows["agent-a"]["last_seen_at"] is None
+    assert rows["agent-a"]["created_at"]
+    assert rows["agent-a"]["roles"] == [
+        {
+            "id": role.id,
+            "name": "watcher",
+            "assignment": assignment.id,
+            "group": None,
+            "ends_at": None,
+        }
+    ]
+    client.get("/api/core/me", headers={"Authorization": f"Bearer {token}"})
+    assert _detail(client, agent, headers)["last_seen_at"] is not None
+    core.roles.end_assignment(assignment.id, by=admin)
+    assert _detail(client, agent, headers)["roles"] == []
+
+
+def test_last_seen_is_written_at_most_once_a_minute(core: Core) -> None:
+    who = core.identities.add("agent-a", Kind.AGENT)
+    core.identities.seen(who.id)
+    first = core.identities.times()[who.id][1]
+    core.identities.seen(who.id)
+    assert core.identities.times()[who.id][1] == first
+    old = (datetime.now(UTC) - timedelta(minutes=2)).isoformat(timespec="microseconds")
+    with core.store.transaction() as conn:
+        conn.execute("UPDATE principal SET last_seen_at = ? WHERE id = ?", (old, who.id))
+    core.identities.seen(who.id)
+    assert (core.identities.times()[who.id][1] or "") > old
+
+
+def test_a_refused_credential_is_not_a_visit(core: Core, client: TestClient) -> None:
+    who = core.identities.add("agent-a", Kind.AGENT)
+    token_id, token = core.identities.issue_token(who.id, "test")
+    core.identities.revoke_token(token_id)
+    assert client.get("/api/core/me", headers={"Authorization": f"Bearer {token}"}).is_error
+    assert core.identities.times()[who.id][1] is None
+
+
+def test_the_detail_tells_how_a_person_signs_in_without_secrets(
+    core: Core, client: TestClient
+) -> None:
+    admin = _admin(core)
+    person = core.identities.add("person-a", Kind.PERSON, created_by=admin.id)
+    headers = _bearer(core, admin)
+    none = {"passkeys": 0, "password": False, "totp": False, "email_confirmed": False}
+    found = _detail(client, person, headers)
+    assert found["methods"] == none
+    assert found["created_by"] == "admin"
+    token_id = _passkey(core, person)
+    with core.store.transaction() as conn:
+        conn.execute(
+            "INSERT INTO person_email (principal, address, confirmed_at)"
+            " VALUES (?, 'person-a@example.test', '2026-01-01T00:00:00+00:00')",
+            (person.id,),
+        )
+    answer = client.get(f"/api/core/principals/{person.id}", headers=headers)
+    assert answer.json()["methods"] == {**none, "passkeys": 1, "email_confirmed": True}
+    assert "example.test" not in answer.text
+    tokens = client.get(f"/api/core/principals/{person.id}/tokens", headers=headers).json()
+    assert [(t["id"], t["passkey"]) for t in tokens] == [(token_id, True)]
+    # An agent has no sign-in methods.
+    agent = core.identities.add("agent-a", Kind.AGENT)
+    assert "methods" not in _detail(client, agent, headers)
+
+
+def test_the_detail_needs_the_read_right(core: Core, client: TestClient) -> None:
+    admin = _admin(core)
+    nobody = core.identities.add("person-a", Kind.PERSON)
+    refused = client.get(f"/api/core/principals/{admin.id}", headers=_bearer(core, nobody))
+    assert refused.status_code == 403
+    unknown = client.get("/api/core/principals/p_none", headers=_bearer(core, admin))
+    assert unknown.status_code == 404
+
+
+def test_the_audit_can_be_read_for_one_actor(core: Core, client: TestClient) -> None:
+    admin = _admin(core)
+    for actor in (
+        "agent:a",
+        "role:watcher via agent:a",
+        "agent:ab",
+        "role:x via agent:ab with role:y",
+    ):
+        core.audit.append(actor, "core.role.manage", "core", "ok")
+    found = client.get(
+        "/api/core/audit", params={"actor": "agent:a"}, headers=_bearer(core, admin)
+    ).json()
+    assert [e["actor"] for e in found] == ["role:watcher via agent:a", "agent:a"]
+
+
+# -- OAuth connections ----------------------------------------------------------------------
+
+
+def _grant(core: Core, admin: Principal, name: str = "agent-a") -> tuple[Principal, str, str]:
+    """An OAuth connection with an access token (synthetic rows): entity, id, access token."""
+    role = core.roles.role_by_name("watcher") or core.roles.create_role("watcher", by=admin)
+    entity, assignment, _ = core.roles.connect(role.id, name, by=admin, days=30, via=None)
+    later = (datetime.now(UTC) + timedelta(days=1)).isoformat(timespec="microseconds")
+    grant, access = f"og_{name}", f"mvda_{name}"
+    with core.store.transaction() as conn:
+        conn.execute(
+            "INSERT OR IGNORE INTO oauth_client (id, kind, name, redirect_uris, created_at)"
+            " VALUES ('c1', 'registered', 'Example Client',"
+            " '[\"https://client.example.test/callback\"]', ?)",
+            (later,),
+        )
+        conn.execute(
+            "INSERT INTO oauth_grant (id, client, principal, assignment, resource, refresh_hash,"
+            " expires_at, created_by, created_at) VALUES (?, 'c1', ?, ?, ?, ?, ?, ?, ?)",
+            (grant, entity.id, assignment.id, f"{MVD}/mcp", f"r_{name}", later, admin.actor, later),
+        )
+        conn.execute(
+            "INSERT INTO oauth_access (hash, grant_id, expires_at) VALUES (?, ?, ?)",
+            (digest(access), grant, later),
+        )
+    return entity, grant, access
+
+
+def test_oauth_connections_are_listed_and_ended(core: Core, client: TestClient) -> None:
+    admin = _admin(core)
+    entity, grant, access = _grant(core, admin)
+    other, _, other_access = _grant(core, admin, "agent-b")
+    headers = _bearer(core, admin)
+    everything = client.get("/api/core/oauth/connections", headers=headers).json()
+    assert {c["principal"] for c in everything} == {entity.id, other.id}
+    answer = client.get(
+        "/api/core/oauth/connections", params={"principal": entity.id}, headers=headers
+    )
+    [found] = answer.json()
+    assert (found["client"], found["host"]) == ("Example Client", "client.example.test")
+    assert (found["role"], found["principal_name"]) == ("watcher", "agent-a")
+    assert found["live"] is True
+    assert found["used"] is True
+    assert digest(access) not in answer.text
+    assert "r_agent-a" not in answer.text
+    assert core.oauth.authenticate(access, issuer=MVD) is not None
+
+    ended = client.delete(f"/api/core/oauth/connections/{grant}", headers=headers)
+    assert ended.json() == {"ended": True}
+    assert core.oauth.authenticate(access, issuer=MVD) is None
+    assert core.roles.live_roles(entity) == []
+    assert core.oauth.authenticate(other_access, issuer=MVD) is not None
+    assert client.delete(f"/api/core/oauth/connections/{grant}", headers=headers).status_code == 404
+    assert client.delete("/api/core/oauth/connections/og_none", headers=headers).status_code == 404
+
+
+def test_a_connection_of_a_paused_agent_is_not_live(core: Core, client: TestClient) -> None:
+    admin = _admin(core)
+    entity, _, _ = _grant(core, admin)
+    core.identities.set_active(entity.id, False)
+    [found] = client.get("/api/core/oauth/connections", headers=_bearer(core, admin)).json()
+    assert found["live"] is False
+
+
+def test_ending_a_connection_needs_the_revoke_right(core: Core, client: TestClient) -> None:
+    admin = _admin(core)
+    _, grant, access = _grant(core, admin)
+    reader = core.identities.add("person-a", Kind.PERSON)
+    core.permissions.grant(reader, by=admin, pattern="core.principal.read")
+    headers = _bearer(core, reader)
+    assert client.get("/api/core/oauth/connections", headers=headers).status_code == 200
+    assert client.delete(f"/api/core/oauth/connections/{grant}", headers=headers).status_code == 403
+    assert core.oauth.authenticate(access, issuer=MVD) is not None
+
+
+# -- a sign-in link for another person ------------------------------------------------------
+
+
+def _link(client: TestClient, who: Principal, headers: dict[str, str] = ORIGIN) -> Any:
+    return client.post(f"/api/core/principals/{who.id}/link", headers=headers)
+
+
+def test_a_maintainer_makes_a_one_time_link_for_another_person(
+    core: Core, client: TestClient
+) -> None:
+    admin = _admin(core)
+    person = core.identities.add("person-a", Kind.PERSON)
+    _strong(core, client, admin)
+    made = _link(client, person)
+    assert made.status_code == 201, made.text
+    path = made.json()["path"]
+    assert path.startswith("/#link=")
+    secret = path.removeprefix("/#link=")
+    assert secret not in "".join(e.target for e in core.audit.recent(20))
+    done = core.audit.recent(1)[0]
+    assert (done.actor, done.action, done.outcome) == ("person:admin", "core.principal.link", "ok")
+    client.cookies.clear()
+    signed = client.post("/api/core/session/link", json={"secret": secret}, headers=ORIGIN)
+    assert signed.json()["name"] == "person-a"
+    client.cookies.clear()
+    again = client.post("/api/core/session/link", json={"secret": secret}, headers=ORIGIN)
+    assert again.status_code == 401
+
+
+def test_the_other_person_is_told_about_the_link(
+    core: Core, client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mvd.core import web_principals
+
+    told: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        web_principals,
+        "method_notice",
+        lambda _core, who, action, _bg: told.append((who.name, action)),
+    )
+    admin = _admin(core)
+    person = core.identities.add("person-a", Kind.PERSON)
+    _strong(core, client, admin)
+    assert _link(client, person).status_code == 201
+    assert told == [("person-a", "core.session.link")]
+
+
+def test_a_link_needs_a_fresh_strong_browser_session(core: Core, client: TestClient) -> None:
+    admin = _admin(core)
+    person = core.identities.add("person-a", Kind.PERSON)
+    # A bearer token, also of the maintainer, never makes one.
+    assert _link(client, person, {**ORIGIN, **_bearer(core, admin)}).status_code == 403
+    # Nor a session from a token.
+    sid, _, _ = core.sessions.start(core.identities.issue_token(admin.id, "plain")[0])
+    client.cookies.set(COOKIE, sid)
+    weak = _link(client, person)
+    assert weak.status_code == 403
+    assert weak.json()["detail"]["code"] == "strong_sign_in"
+    # Nor another site, nor an old session.
+    _strong(core, client, admin)
+    assert _link(client, person, {"Origin": "https://evil.example.test"}).status_code == 403
+    old = (datetime.now(UTC) - timedelta(hours=1)).isoformat(timespec="microseconds")
+    with core.store.transaction() as conn:
+        conn.execute("UPDATE web_session SET created_at = ?", (old,))
+    assert _link(client, person).status_code == 403
+    with core.store.reading() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM signin_link").fetchone()[0] == 0
+
+
+def test_a_link_never_gives_more_rights_than_the_maker_has(core: Core, client: TestClient) -> None:
+    admin = _admin(core)
+    helper = _admin(core, "helper", ("core.principal.link",))
+    _strong(core, client, helper)
+    refused = _link(client, admin)
+    assert refused.status_code == 403
+    assert refused.json()["detail"]["code"] == "more_rights"
+    # Rights the other person has through a role count too.
+    person = core.identities.add("person-a", Kind.PERSON)
+    role = core.roles.create_role("issuer", by=admin)
+    core.permissions.grant_holder(role.holder, by=admin, pattern="core.token.issue")
+    core.roles.assign(role.id, by=admin, principal=person)
+    assert _link(client, person).status_code == 403
+
+
+def test_a_link_needs_the_right_by_name_and_an_active_other_person(
+    core: Core, client: TestClient
+) -> None:
+    admin = _admin(core)
+    plain = _admin(core, "helper", ())  # the admin template does not hold a risky action
+    person = core.identities.add("person-a", Kind.PERSON)
+    _strong(core, client, plain)
+    assert _link(client, person).status_code == 403
+    _strong(core, client, admin)
+    assert _link(client, admin).status_code == 400
+    agent = core.identities.add("agent-a", Kind.AGENT)
+    assert _link(client, agent).status_code == 400
+    core.identities.set_active(person.id, False)
+    assert _link(client, person).status_code == 400
+    assert client.post("/api/core/principals/p_none/link", headers=ORIGIN).status_code == 404
+
+
+def test_a_maintainer_whose_link_right_waits_for_approval_does_not_get_one(
+    core: Core, client: TestClient
+) -> None:
+    admin = _admin(core)
+    helper = _admin(core, "helper", ())
+    core.permissions.grant(helper, by=admin, pattern="core.principal.link", mode=Mode.APPROVE)
+    person = core.identities.add("person-a", Kind.PERSON)
+    _strong(core, client, helper)
+    assert _link(client, person).status_code == 202
