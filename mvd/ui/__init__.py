@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse
 from mvd.core import i18n
 from mvd.core.actions import Action, Risk
 from mvd.core.context import Core
-from mvd.core.domain import Domain, Health, NavItem, Status
+from mvd.core.domain import Domain, NavItem
 from mvd.core.web import CallerDep, perform
 
 STATIC = Path(__file__).resolve().parent / "static"
@@ -39,17 +39,15 @@ def router(core: Core) -> APIRouter:
         def overview() -> list[dict[str, Any]]:
             rows = []
             for domain in core.domains:
-                if domain.name in ("core", "ui", "concierge"):
+                # A domain without a health check is not built yet: no tile (ADR 0011).
+                if domain.health is None:
                     continue
-                health = domain.health(core) if domain.health else Health(Status.OK)
                 rows.append(
                     {
                         "domain": domain.name,
                         "label": domain.label,
                         "icon": domain.icon,
-                        # A domain without a health check has not moved into MVD yet.
-                        "moved": domain.health is not None,
-                        **health.to_json(),
+                        **domain.health(core).to_json(),
                     }
                 )
             return rows
