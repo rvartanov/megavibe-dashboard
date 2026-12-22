@@ -288,8 +288,13 @@ branch counts GitHub Actions only; a pull request counts every check run, but no
 reports the older commit status. Of the pull requests
 untouched for a day, the twenty that waited longest are looked at in one run; the line says how many were not.
 
-Alerts are shown as open or not, never which or how many: that is for who may read the
-repository, at GitHub. Alerts that are off at GitHub, or that the App may not read, are named
+The status, the notices and the history say of alerts only that one is open, never which or how
+many. **Which** they are is on the page of the problem, for who holds `monitoring.alert.read` on
+the check: per dependency the package, the severity, what is wrong, the version that fixes it and
+a link to the alert at GitHub; of a leaked secret only its kind and the link. MVD asks GitHub at
+that moment, at most once a minute per check, and stores nothing of it; each look is in the log.
+No role template gives this right, except the administrator's: grant it on `check:<check-id>`.
+Alerts that are off at GitHub, or that the App may not read, are named
 and change nothing else.
 
 It uses the GitHub App of Settings › GitHub ([security.md](security.md#github-tokens-per-role)),
@@ -454,6 +459,13 @@ out on a machine where these checks are not wanted; the other checks work withou
 
 ## Notices
 
+Each problem in a mail, and a push about one problem, opens the page of that problem
+(`#/monitoring/problem/<id>`): what is wrong, since when, who is on it, and for a repository the
+link to GitHub and the open alerts. **Assign** there makes a [task](tasks.md) for a person or an
+agent, with links to the problem, its case and the repository; you see and change the title and
+the text first, because everyone who reads the board reads them. The page and the list of problems then show
+the owner of that task as the one who is on it. It needs `tasks.task.create` and `tasks.task.read`.
+
 A person gets notices by push, mail, both (the default) or not at all, as chosen on Notifications
 ([push.md](../push.md)); severity 1 always goes out. The rest of this section is about the mail.
 
@@ -572,6 +584,8 @@ All routes are under `/api/monitoring` and go through `perform`, so each is chec
 | `GET /status` (with `timeline`: incidents opened, recovered or closed by hand in the last 7 days; a closing by hand has no status) | `monitoring.status.read` |
 | `GET /systems/{system}/history` | `monitoring.status.read` |
 | `GET /incidents?state=open\|closed\|all&limit=50` | `monitoring.incident.read` |
+| `GET /incidents/{id}`, one incident with its course | `monitoring.incident.read` |
+| `GET /incidents/{id}/alerts`, the open alerts at GitHub of a repository; `allowed: false` without the second right | `monitoring.incident.read` and `monitoring.alert.read` |
 | `POST /checks/run` with `{"check": "<id>"}` or no check | `monitoring.check.run` |
 | `POST /checks/{check}/observations` with an observation (schema version 2) | `monitoring.observation.record` |
 | `GET /checks` (systems, checks with settings, the fields per type; whole addresses only for who may change them now, without an approval; for a person in a fresh session) | `monitoring.registry.read` |

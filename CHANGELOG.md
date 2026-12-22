@@ -1,6 +1,8 @@
 # Changelog / Wijzigingen
 
 ## Unreleased / Niet uitgebracht
+- A monitoring notice now leads somewhere: each problem in the mail, and a push about one, opens the page of that problem. For a repository it links to GitHub and shows which alerts are open: package, severity and the version that fixes it (new right `monitoring.alert.read`, asked at that moment, not stored). "Assign" makes a task for someone, and the page shows who is on it. Tasks can link to a problem and be found by a link; MCP tool `monitoring_incident_alerts`.
+- Een melding van de bewaking brengt je nu ergens: elk probleem in de mail, en een push over één probleem, opent de pagina van dat probleem. Bij een repository staat daar een link naar GitHub en welke meldingen open staan: pakket, ernst en de versie met de oplossing (nieuw recht `monitoring.alert.read`, op dat moment gevraagd, niet bewaard). "Toewijzen" maakt er een taak van voor iemand, en de pagina toont wie ermee bezig is. Taken kunnen naar een probleem verwijzen en zijn op een koppeling te vinden; MCP-tool `monitoring_incident_alerts`.
 
 ## 0.0.1-alpha.1 - 23-12-2026
 - MVD has version numbers from now on, and release steps: `docs/releases.md` (#236). The first is 0.0.1-alpha.1, shown in Settings > About.

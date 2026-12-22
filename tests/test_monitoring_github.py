@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 import time
 from collections.abc import Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -15,9 +15,12 @@ import httpx
 import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
+from fastapi.testclient import TestClient
 
-from mvd.app import build_core, monitoring_service
+from mvd import monitoring
+from mvd.app import MONITORING, build_core, create_app, monitoring_service
 from mvd.core.context import Core
+from mvd.core.identity import Kind
 from mvd.monitoring.model import Observation, Status
 from mvd.monitoring.monitors import repository
 from mvd.monitoring.registry import Check
@@ -349,3 +352,184 @@ def test_a_look_that_takes_too_long_is_unknown(
 def test_nobody_can_ask_for_the_watch_token() -> None:
     assert "watch" not in github.LEVELS
     assert "watch" not in github.ACTION_OF
+
+
+# -- which alerts, for who may see them ---------------------------------------------------
+
+
+def dependency(number: int, severity: str, name: str, fixed: str | None) -> dict[str, Any]:
+    return {
+        "number": number,
+        "html_url": "https://elsewhere.example.test/",
+        "dependency": {
+            "package": {"name": name, "ecosystem": "pip"},
+            "manifest_path": "uv.lock",
+        },
+        "security_advisory": {"ghsa_id": "GHSA-aaaa-bbbb-cccc", "summary": "Reads\n too far"},
+        "security_vulnerability": {
+            "severity": severity,
+            "vulnerable_version_range": "< 2.0",
+            "first_patched_version": {"identifier": fixed} if fixed else None,
+        },
+    }
+
+
+@pytest.fixture
+def client(core: Core, hub: FakeGithub, tmp_path: Path) -> Iterator[TestClient]:
+    """The app with one open problem of the repository."""
+    hub.dependencies = (200, [{"number": 5}])
+    now = datetime.now(UTC)
+    clock = [now, now + timedelta(minutes=20)]
+    settings = replace(MONITORING, registry=tmp_path / "monitoring.toml", clock=lambda: clock[0])
+    service = monitoring.Service(core, settings)
+    service.run()
+    clock.pop(0)
+    service.run()
+    with TestClient(create_app(core)) as opened:
+        yield opened
+
+
+def reader(core: Core, *grants: dict[str, str]) -> dict[str, str]:
+    who = core.identities.add(f"agent-{len(core.identities.all())}", Kind.AGENT)
+    for grant in ({"pattern": "monitoring.incident.read"}, *grants):
+        core.permissions.grant(who, by=who, bootstrap=True, **grant)
+    return {"Authorization": f"Bearer {core.identities.issue_token(who.id, 't')[1]}"}
+
+
+READS = {"pattern": "monitoring.alert.read", "scope": "check:repo-app.github"}
+ALERTS = "/api/monitoring/incidents/1/alerts"
+
+
+def test_who_has_the_right_sees_which_alerts_are_open(
+    core: Core, hub: FakeGithub, client: TestClient
+) -> None:
+    hub.dependencies = (
+        200,
+        [dependency(5, "medium", "calm-pkg", None), dependency(6, "critical", "leaky-pkg", "2.0")],
+    )
+    hub.secrets = (
+        200,
+        [{"number": 7, "secret": "synthetic-leak", "secret_type_display_name": "Some Token"}],
+    )
+    me = reader(core, READS)
+    answer = client.get(ALERTS, headers=me)
+    assert answer.status_code == 200
+    found = answer.json()
+    assert (found["allowed"], found["error"]) == (True, None)
+    first, second = found["dependencies"]["alerts"]
+    assert first == {
+        "package": "leaky-pkg",
+        "ecosystem": "pip",
+        "file": "uv.lock",
+        "severity": "critical",
+        "summary": "Reads too far",
+        "advisory": "GHSA-aaaa-bbbb-cccc",
+        "affected": "< 2.0",
+        "fixed_in": "2.0",
+        "link": "https://github.com/Acme/App/security/dependabot/6",
+    }
+    assert (second["package"], second["fixed_in"]) == ("calm-pkg", None)
+    (secret,) = found["secrets"]["alerts"]
+    assert secret == {
+        "name": "Some Token",
+        "link": "https://github.com/Acme/App/security/secret-scanning/7",
+    }
+    assert "synthetic-leak" not in answer.text
+    assert hub.queries["/secret-scanning/alerts"]["hide_secret"] == "true"
+    assert hub.seen[-1] == ("DELETE", "/installation/token")
+    # The page also has the plain address of the repository.
+    row = client.get("/api/monitoring/incidents/1", headers=me).json()
+    assert row["link"] == "https://github.com/Acme/App"
+
+
+@pytest.mark.parametrize(
+    "grant",
+    [
+        None,
+        {"pattern": "monitoring.alert.read", "scope": "check:repo-other.github"},
+        {"pattern": "security.github.read", "scope": "github:acme/app"},
+        {"pattern": "*.read"},
+        {**READS, "mode": "approve"},
+    ],
+)
+def test_nobody_else_learns_which_and_github_is_not_asked(
+    core: Core, hub: FakeGithub, client: TestClient, grant: dict[str, str] | None
+) -> None:
+    hub.seen.clear()
+    answer = client.get(ALERTS, headers=reader(core, *([grant] if grant else [])))
+    assert (answer.status_code, answer.json()) == (200, {"allowed": False})
+    assert hub.seen == []
+
+
+def test_the_right_on_alerts_does_not_replace_the_right_on_problems(
+    core: Core, client: TestClient
+) -> None:
+    who = core.identities.add("agent-x", Kind.AGENT)
+    core.permissions.grant(who, by=who, bootstrap=True, **READS)
+    me = {"Authorization": f"Bearer {core.identities.issue_token(who.id, 't')[1]}"}
+    assert client.get(ALERTS, headers=me).status_code == 403
+
+
+@pytest.mark.parametrize(
+    ("answer", "said"),
+    [
+        ((500, {}), "GitHub gave no usable answer."),
+        ((200, [{"number": 5}]), "GitHub gave no usable answer."),
+        ((200, ["text"]), "GitHub gave no usable answer."),
+    ],
+)
+def test_an_answer_that_cannot_be_read_says_so(
+    core: Core, hub: FakeGithub, client: TestClient, answer: Any, said: str
+) -> None:
+    hub.dependencies = answer
+    found = client.get(ALERTS, headers=reader(core, READS)).json()
+    assert (found["allowed"], found["error"]["en"]) == (True, said)
+    assert "dependencies" not in found
+
+
+def test_each_look_is_in_the_log_and_github_is_asked_once_a_minute(
+    core: Core, hub: FakeGithub, client: TestClient
+) -> None:
+    hub.dependencies = (200, [dependency(6, "high", "leaky-pkg", "2.0")])
+    me = reader(core, {**READS, "mode": "report"})
+    hub.seen.clear()
+    for _ in range(2):
+        assert client.get(ALERTS, headers=me).json()["allowed"] is True
+    assert hub.seen.count(("GET", "/repos/acme/app/dependabot/alerts")) == 1
+    logged = [e for e in core.audit.entries() if e.action == "monitoring.alert.read"]
+    assert [e.target for e in logged] == ["check:repo-app.github"] * 2
+    assert "leaky-pkg" not in str(core.audit.entries())
+
+
+def test_the_most_serious_alerts_come_first_also_when_they_are_old(
+    core: Core, hub: FakeGithub, client: TestClient
+) -> None:
+    calm = [dependency(n, "low", f"calm-{n}", None) for n in range(30, 5, -1)]
+    hub.dependencies = (200, [*calm, dependency(1, "critical", "leaky-pkg", "2.0")])
+    found = client.get(ALERTS, headers=reader(core, READS)).json()["dependencies"]
+    assert found["alerts"][0]["package"] == "leaky-pkg"
+    assert (len(found["alerts"]), found["more"]) == (20, True)
+
+
+def test_alerts_exist_only_for_a_problem_of_a_repository(core: Core, client: TestClient) -> None:
+    answer = client.get("/api/monitoring/incidents/99/alerts", headers=reader(core, READS))
+    assert answer.status_code == 404
+
+
+def test_an_agent_reads_the_same_with_a_tool(
+    core: Core, hub: FakeGithub, client: TestClient
+) -> None:
+    hub.dependencies = (200, [dependency(6, "high", "leaky-pkg", "2.0")])
+    who = core.identities.add("agent-t", Kind.AGENT)
+    for grant in ({"pattern": "monitoring.incident.read"}, READS):
+        core.permissions.grant(who, by=who, bootstrap=True, **grant)
+    call = {"name": "monitoring_incident_alerts", "arguments": {"incident": 1}}
+    answer = client.post(
+        "/mcp",
+        json={"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": call},
+        headers={
+            "Authorization": f"Bearer {core.identities.issue_token(who.id, 't')[1]}",
+            "Accept": "application/json, text/event-stream",
+        },
+    )
+    assert "leaky-pkg" in answer.text

@@ -23,6 +23,8 @@ from mvd.core.mcp import run_tool, tools_of, visible
 from mvd.core.proposals import ProposalError
 from mvd.core.tools import ToolError
 from mvd.docs.pages import Pages
+from mvd.monitoring.model import Status
+from mvd.monitoring.store import Ledger
 from mvd.tasks import BOARD_MANAGE, CLOSE, COMMENT, CREATE, MOVE, READ, UPDATE, pings
 from mvd.tasks import store as task_store
 
@@ -738,6 +740,42 @@ def test_a_link_to_a_watched_thing_needs_the_right_to_see_monitoring(
     seen, gone = a("GET", "/tasks/T-1")["links"]
     assert (seen["title"], seen["href"]) == ("Server A", "#/monitoring/thing/server-a")
     assert not gone["available"]
+
+
+def test_tasks_are_found_by_what_they_link_to(
+    core: Core, client: TestClient, admin: Principal, a: User
+) -> None:
+    a.add("First", links=[{"kind": "incident", "ref": "1"}])
+    a.add("Second", links=[{"kind": "incident", "ref": "12"}, {"kind": "case", "ref": "1"}])
+    a.add("Third")
+    a.add("Elsewhere", links=[{"kind": "url", "ref": "https://example.test/a:b"}])
+
+    def titles(link: str) -> list[str]:
+        return sorted(t["title"] for t in a("GET", f"/tasks?link={link}")["tasks"])
+
+    assert titles("incident") == ["First", "Second"]
+    assert titles("incident:1") == ["First"]
+    assert titles("url:https://example.test/a:b") == ["Elsewhere"]
+    a("GET", "/tasks?link=nonsense:1", 400)
+    found = _tool(core, a, "task_list", {"owner": "anyone", "link": "case"})
+    assert [t["title"] for t in found["tasks"]] == ["Second"]
+    # A board that is not yours stays out of it.
+    b = _user(core, client, admin, "agent-b", (READ,), scope="board:household")
+    assert b("GET", "/tasks?link=incident")["tasks"] == []
+
+
+def test_a_link_to_a_problem_shows_its_name_to_who_may_see_problems(
+    core: Core, admin: Principal, a: User
+) -> None:
+    at = datetime.fromisoformat("2026-12-11T12:00:00+00:00")
+    opened = Ledger(core.store).open_incident("web-a.http", "web-a", 2, Status.FAILED, at)
+    a.add(links=[{"kind": "incident", "ref": str(opened)}, {"kind": "incident", "ref": "x"}])
+    assert [x["available"] for x in a("GET", "/tasks/T-1")["links"]] == [False, False]
+    core.permissions.grant(a.who, by=admin, pattern="monitoring.incident.read")
+    seen, wrong = a("GET", "/tasks/T-1")["links"]
+    assert (seen["title"], seen["state"]) == ("web-a", "open")
+    assert seen["href"] == f"#/monitoring/problem/{opened}"
+    assert not wrong["available"]
 
 
 def _pushes(core: Core) -> list[tuple[str, str, str]]:

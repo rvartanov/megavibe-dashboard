@@ -33,7 +33,16 @@ OPEN = STATUSES[:3]
 OUTCOMES = ("done", "refused", "dropped")
 PRIORITIES = ("normal", "high")
 OWNER_KINDS = ("principal", "role", "group")
-LINK_KINDS = ("conversation", "message", "case", "page", "resource", "approval", "url")
+LINK_KINDS = (
+    "conversation",
+    "message",
+    "case",
+    "incident",
+    "page",
+    "resource",
+    "approval",
+    "url",
+)
 
 MAX_TITLE = 200
 MAX_TEXT = 8_000
@@ -247,6 +256,14 @@ def check_links(value: object) -> list[dict[str, str]]:
     return out
 
 
+def check_link_filter(value: object) -> tuple[str, str | None]:
+    """``case`` for every task with a link of that kind, ``case:<id>`` for one thing."""
+    if not isinstance(value, str) or len(value) > MAX_REF:
+        raise TaskError("link is a kind, or kind:ref")
+    kind, _, ref = value.partition(":")
+    return check_choice(kind, "a link kind", LINK_KINDS), ref or None
+
+
 def check_choice(value: object, what: str, choices: Collection[str]) -> str:
     if not isinstance(value, str) or value not in choices:
         raise TaskError(f"{what} is one of {', '.join(choices)}")
@@ -429,6 +446,7 @@ class Tasks:
         label: str | None = None,
         due_before: str | None = None,
         query: str | None = None,
+        link: tuple[str, str | None] | None = None,
         old: bool = False,
         limit: int = LIST_LIMIT,
     ) -> list[Task]:
@@ -452,6 +470,12 @@ class Tasks:
         if label is not None:
             where.append("EXISTS (SELECT 1 FROM json_each(task.labels) WHERE value = ?)")
             values.append(label)
+        if link is not None:
+            where.append(
+                "EXISTS (SELECT 1 FROM json_each(task.links) WHERE value ->> 'kind' = ?"
+                " AND (? IS NULL OR value ->> 'ref' = ?))"
+            )
+            values += [link[0], link[1], link[1]]
         if query:
             like = "%" + re.sub(r"([\\%_])", r"\\\1", query) + "%"
             where.append("(title LIKE ? ESCAPE '\\' OR text LIKE ? ESCAPE '\\')")

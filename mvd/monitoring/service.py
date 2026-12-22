@@ -494,7 +494,7 @@ class Service:
         address = self.core.settings.text(ADDRESS)
         if not address:
             return None
-        return address.rstrip("/") + "/#/monitoring"
+        return address.rstrip("/") + "/" + notify.PAGE
 
     def mail_configs(self) -> list[notify.MailConfig] | None:
         """One mail setting per recipient, or None when no mail is set up. Raises
@@ -812,6 +812,21 @@ class Service:
         row["course"] = course
         return row
 
+    def watched_repository(self, incident_id: int) -> Check:
+        """The check behind an incident of a repository. Raises :class:`UnknownIncident` when
+        there is no such incident, or it is about something else or no longer watched."""
+        found = self.ledger.incident(incident_id)
+        registry = self.registry() if found else None
+        check = registry.checks.get(found.check_id) if found and registry else None
+        if check is None or repository.link(check) is None:
+            raise UnknownIncident(incident_id)
+        return check
+
+    def alerts(self, check: Check) -> dict[str, Any]:
+        """Which alerts GitHub has open for it now. Outside any transaction: it waits for the
+        network."""
+        return repository.open_alerts(self._github(), check)
+
     def mail_state(self) -> str:
         """``configured``, ``missing`` (no mail is set up) or ``broken`` (set up, unreadable)."""
         try:
@@ -836,6 +851,7 @@ class Service:
             row["system_name"] = system.name if system else None
             row["type"] = check.type if check else None
             row["target"] = target_of(check) if check else None
+            row["link"] = repository.link(check) if check else None
             # What was wrong: for an ended incident the last bad reading, not today's.
             # What went wrong, kept on the incident: a first good reading while the incident
             # is still open (or pruning after it ended) never replaces it.
@@ -931,13 +947,19 @@ class Service:
     def _pull(self) -> Mapping[str, PullType]:
         """The pull types, with what only this installation has: the GitHub App and the keys."""
         pull = dict(self.settings.pull)
-        github = self.settings.github
-        if github is not None:
-            run = repository.monitor(lambda name, seconds: github(self.core, name, seconds))
+        connect = self._github()
+        if connect is not None:
+            run = repository.monitor(connect)
             pull[repository.TYPE] = replace(PULL[repository.TYPE], run=run)
         if pull.get(usage.TYPE) is PULL[usage.TYPE]:
             pull[usage.TYPE] = replace(PULL[usage.TYPE], run=usage.monitor(self._usage_key))
         return pull
+
+    def _github(self) -> repository.Connect | None:
+        github = self.settings.github
+        if github is None:
+            return None
+        return lambda name, seconds: github(self.core, name, seconds)
 
     def _usage_key(self, provider: str) -> str | None:
         return self.core.settings.secret(USAGE_KEYS[provider])
@@ -1052,8 +1074,8 @@ class Service:
         """A queued notice as the mail builder takes it; a check that was removed
         since still has its incident, so its notice goes out."""
         check = registry.checks.get(notice.check_id)
+        incident = self.ledger.incident(notice.incident_id) if notice.incident_id else None
         if check is None:
-            incident = self.ledger.incident(notice.incident_id) if notice.incident_id else None
             if incident is None:
                 return None
             check = Check(notice.check_id, incident.system_id, "removed", 1, notice.severity, {})
@@ -1068,7 +1090,7 @@ class Service:
             generated=True,
         )
         events = [] if notice.kind == "reminder" else [Event(notice.kind)]
-        return Outcome(check, obs, events, True)
+        return Outcome(check, obs, events, True, incident)
 
     def _mail(self, registry: Registry) -> Delivery:
         """Send the queued notices that may go out now, in one mail. Notices wait in the
@@ -1174,7 +1196,7 @@ class Service:
                 person,
                 "monitoring",
                 PUSH_TITLES.get(notice.kind, "push.event.problem"),
-                "#/monitoring",
+                notify.problem_page(notice.incident_id),
                 system,
                 # The number alone could come back after old notices are cleaned up.
                 ref=f"monitoring:{notice.id}:{notice.created_at.isoformat()}",

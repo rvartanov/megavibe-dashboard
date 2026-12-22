@@ -63,6 +63,7 @@ def test_an_incident_opens_one_case_and_its_recovery_closes_it(
     assert len(found) == 1
     case = found[0]
     assert case["kind"] == "monitoring.incident"
+    assert case["incident"] == 7  # the page of the problem
     assert case["subject"] == "check:web-a"
     assert case["entries"] == 2
     assert case["last"]["text"] == {"en": "No answer", "nl": "Geen antwoord"}

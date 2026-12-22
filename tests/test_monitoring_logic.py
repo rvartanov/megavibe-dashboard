@@ -21,7 +21,7 @@ from mvd.monitoring.monitors import PULL, PullType, known_types, validate
 from mvd.monitoring.registry import Check, Registry, RegistryError, System, load, parse
 from mvd.monitoring.rules import CheckState, Event, Policy, in_quiet_hours, should_notify, step
 from mvd.monitoring.runner import SILENCE, Measured, apply_all, is_due, measure
-from mvd.monitoring.store import SCHEMA, Ledger
+from mvd.monitoring.store import SCHEMA, Incident, Ledger
 
 T0 = datetime(2026, 12, 11, 12, 0, tzinfo=UTC)  # 13:00 in Amsterdam
 P = Policy()
@@ -353,6 +353,22 @@ def outcome(status: Status, events: list[Event], notify_: bool = True) -> Any:
 
 def test_nothing_to_send() -> None:
     assert notify.build([outcome(Status.FAILED, [], False)], REGISTRY, T0, P) is None
+
+
+def test_each_problem_in_a_mail_links_to_its_own_page() -> None:
+    incident = Incident(
+        7, CHECK.id, CHECK.system, 2, "", None, Status.FAILED, None, None, Status.FAILED
+    )
+    about = replace(outcome(Status.FAILED, [Event.OPENED]), incident=incident)
+    page = "https://mvd.example.test/#/monitoring"
+    mail = notify.build([about], REGISTRY, T0, P, link=page, language="en")
+    assert mail is not None
+    assert f"{page}/problem/7" in notify.render_text(mail)
+    assert f'href="{page}/problem/7"' in notify.render_html(mail)
+    # An address of the operator's own may not be MVD: nothing is made up behind it.
+    mail = notify.build([about], REGISTRY, T0, P, link="https://status.example.test/")
+    assert mail is not None
+    assert mail.items[0].link is None
 
 
 def test_a_problem_and_a_recovery_share_one_mail() -> None:

@@ -115,6 +115,8 @@ decisions 1, 2 and 7 are not needed for it.
    `secret_scanning_alerts`: no code and no writing. It is not a level: nobody can ask for it,
    it is never handed out, and MVD revokes it after each look. The operator chooses the
    repositories in the monitoring registry; the run is audited, not each token.
+   With the same token MVD reads which alerts are open when someone with `monitoring.alert.read`
+   on that check looks at a problem; that look is audited, and nobody gets the token.
 4. **The grant is the consent.** There is no second permission path: a role (or a person or
    agent) holds a grant for a level on the scope `github:<owner>/<repository>`, or
    `github:<owner>` for every repository of that owner the App can reach. GitHub does not

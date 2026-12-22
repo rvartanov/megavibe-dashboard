@@ -47,6 +47,19 @@ system = "web-app"
 type = "push"
 interval_seconds = 3600
 
+[[system]]
+id = "repo-app"
+kind = "external"
+name = "Repository app"
+
+[[check]]
+id = "repo-app.github"
+system = "repo-app"
+type = "github"
+interval_seconds = 3600
+severity = 3
+repository = "acme/app"
+
 [[check]]
 id = "server-a.load"
 system = "server-a"
@@ -188,6 +201,31 @@ class Seed:
                 "observed_at": self.at(),
             }
             self.call(me, "POST", f"monitoring/checks/web-app.{name}/observations", seen)
+        self.problem()
+
+    def problem(self) -> None:
+        """An open problem of a repository: two bad looks in a row, without asking GitHub."""
+        from mvd.app import monitoring_service
+        from mvd.monitoring.monitors.common import result
+        from mvd.monitoring.runner import Measured
+        from mvd.monitoring.service import Batch, Status
+
+        service = monitoring_service(self.core)
+        registry = service.require_registry()
+        check = registry.checks["repo-app.github"]
+        said = (
+            "An alert about a vulnerable dependency is open.",
+            "Er staat een melding open over een kwetsbare afhankelijkheid.",
+        )
+        seen = None
+        for minutes in (-60, 0):
+            at = self.now + timedelta(minutes=minutes)
+            look = result(check, at, Status.DEGRADED, *said)
+            batch = Batch(registry, at, [Measured(check, look, seen)])
+            with self.core.store.atomic():
+                outcomes = service.apply(batch)
+            service.publish(outcomes, "operator:cli")
+            seen = at
 
     def wiki_and_talk(
         self, me: dict[str, str], keeper: dict[str, str], writer: dict[str, str]

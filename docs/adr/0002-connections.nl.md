@@ -121,6 +121,9 @@ hieronder; besluiten 1, 2 en 7 zijn er niet voor nodig.
    geen niveau: niemand kan erom vragen, het wordt nooit uitgegeven en MVD trekt het na elke
    keer kijken in. De beheerder kiest de repositories in het bewakingsregister; de ronde staat
    in de audit, niet elk token.
+   Met hetzelfde token leest MVD welke meldingen open staan als iemand met
+   `monitoring.alert.read` op die controle een storing bekijkt; dat kijken staat in de audit en
+   niemand krijgt het token.
 4. **Het recht is de toestemming.** Er komt geen tweede weg voor rechten: een rol (of een persoon
    of agent) heeft een recht voor een niveau op de scope `github:<eigenaar>/<repository>`, of
    `github:<eigenaar>` voor elke repository van die eigenaar waar de App bij kan. GitHub maakt
