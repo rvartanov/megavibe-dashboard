@@ -67,7 +67,8 @@ whole list, with the rules of the file format and of the type.
 - **Try first.** `POST /checks/test` measures a check once and stores nothing. It waits at most 30
   seconds, and at most three run at a time (429 above that).
 - **Pause.** Until a moment at most a year ahead a check is not measured, not counted in the
-  status, and opens, closes and mails nothing. Reports for a push check are kept. It goes on by
+  status, and opens, closes and mails nothing. Reports for a push check, and what a machine's
+  agent measures, are kept to look back at but do not count in the uptime. It goes on by
   itself. An open incident stays open.
 - **Remove.** A check with an open incident cannot be removed, nor a system with checks or other
   systems on it. The measurements and incidents of a removed check stay as long as others do.
