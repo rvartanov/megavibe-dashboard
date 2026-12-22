@@ -247,6 +247,8 @@ def compat_app(
         if len(values) != 1 or not values[0].startswith("Bearer ") or len(values[0]) > AUTH_LIMIT:
             return _error(401, "token_required")
         who = core.identities.authenticate(values[0][7:])
+        if who is not None:
+            core.identities.seen(who.id)
         try:
             form = await _form(request)
             handler = _tokens if path in TOKEN_PATHS else _handle

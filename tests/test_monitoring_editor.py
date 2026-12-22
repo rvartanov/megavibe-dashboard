@@ -640,3 +640,29 @@ def test_an_install_whose_file_is_gone_can_go_on_with_an_empty_one(tmp_path: Pat
     )
     assert made.id == "x"
     old.core.store.close()
+
+
+def test_a_check_of_a_machine_agent_is_added_on_the_server_and_kept_whole(
+    world: World, client: TestClient, tmp_path: Path
+) -> None:
+    file = tmp_path / "disk.toml"
+    row = '[[check]]\nid = "a.disk"\nsystem = "web-app"\ntype = "disk"\nwarn_percent = 70\n'
+    file.write_text(row, "utf-8")
+    with pytest.raises(EditError, match="needs via"):
+        world.service.merge_file(file, "op", apply=True)
+    file.write_text(row + 'via = "server-a"\n', "utf-8")
+    world.service.merge_file(file, "op", apply=True)
+    # Another change, and one of the check itself, keep the machine.
+    client.post(f"{BASE}/systems", json={"name": "Zed", "kind": "service"})
+    done = client.put(f"{BASE}/checks/a.disk", json={"severity": 1})
+    assert done.status_code == 200, done.text
+    found = check(world, "a.disk")
+    assert (found.via, found.severity, found.settings) == ("server-a", 1, {"warn_percent": 70})
+    # The machine and the settings stay the server's; so does adding one.
+    for change in ({"via": "server-b"}, {"settings": {"warn_percent": 60}}):
+        assert client.put(f"{BASE}/checks/a.disk", json=change).status_code == 422
+    new = {"system": "web-app", "type": "disk", "settings": {}}
+    assert code(client.post(f"{BASE}/checks", json=new)) == "server_only"
+    until = (world.now + timedelta(hours=1)).isoformat()
+    assert client.put(f"{BASE}/checks/a.disk/pause", json={"until": until}).status_code == 200
+    assert check(world, "a.disk").via == "server-a"

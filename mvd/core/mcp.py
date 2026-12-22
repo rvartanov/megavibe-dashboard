@@ -405,6 +405,7 @@ class McpServer:
                 {"WWW-Authenticate": challenge(self._core, request)},
             )(scope, receive, send)
             return
+        await anyio.to_thread.run_sync(self._core.identities.seen, who.id)
         if who.kind is Kind.AGENT:
             # An agent that calls in has seen what it was woken for (no reminder).
             await anyio.to_thread.run_sync(self._core.wakes.seen, who.id)

@@ -14,6 +14,7 @@ const MANAGE = "core.settings.manage";
 // "Read the zones now" uses the read-only overview's own route with a fresh read.
 const DNS_READ = "system.dns.read";
 const DNS_API = "/api/system/dns?fresh=true";
+const GITHUB_API = "/api/security/github/check";
 
 // state → design-system tone, icon and word: never colour alone.
 const STATE = {
@@ -176,7 +177,7 @@ function fieldHtml(ctx, s, may, secrets, clears) {
     return `<form class="mvd-settings__field" data-key="${esc(s.key)}" data-kind="secret">
       <label class="ds-field" for="${id}"><span class="ds-label">${esc(t(s.label))}</span>
       <input class="ds-input" id="${id}" name="value" type="password" autocomplete="new-password" maxlength="16384" required>
-      <span class="ds-hint">${esc(t(s.present ? "settings.secret.is_set" : "settings.secret.not_set"))}${s.present ? ` ${esc(sourceText(ctx, s))}` : ""}</span></label>
+      ${hint}<span class="ds-hint">${esc(t(s.present ? "settings.secret.is_set" : "settings.secret.not_set"))}${s.present ? ` ${esc(sourceText(ctx, s))}` : ""}</span></label>
       <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t(s.present ? "settings.secret.replace" : "settings.secret.set"))}</button>
       ${s.present ? `<button class="ds-btn" type="button" data-clear>${esc(t("settings.secret.remove"))}</button>` : ""}</div>${said}</form>`;
   }
@@ -245,12 +246,15 @@ function cardHtml(ctx, topic, rows, line, byKey, may, secrets, mayDns, clearing)
   } else if (topic === "dns" && mayDns) {
     extra = `<div class="mvd-form-actions"><button class="ds-btn" type="button" data-dns-test>${esc(t("settings.dns.test"))}</button></div>
       <p class="ds-muted">${esc(t("settings.dns.read_only"))} <a href="#/system">${esc(t("settings.dns.overview"))}</a></p>`;
+  } else if (topic === "github") {
+    extra = `<div class="mvd-form-actions"><button class="ds-btn" type="button" data-github-check>${esc(t("settings.github.check"))}</button></div>
+      <p class="ds-muted">${esc(t("settings.github.roles"))} <a href="#/roles">${esc(t("domain.roles"))}</a></p>`;
   } else if (topic === "background") {
     extra = jobsHtml(ctx, line);
   } else if (topic === "about") {
     extra = aboutHtml(ctx, line);
   }
-  const said = topic === "mail" || topic === "dns" ? '<p class="mvd-settings__said" role="status" aria-live="polite"></p>' : "";
+  const said = ["mail", "dns", "github"].includes(topic) ? '<p class="mvd-settings__said" role="status" aria-live="polite"></p>' : "";
   return `<section class="ds-card mvd-settings__card" data-topic="${esc(topic)}" aria-labelledby="settings-${topic}">${head}${status}${intro}${fields}${extra}${said}</section>`;
 }
 
@@ -265,6 +269,10 @@ function problemKey(error) {
   if (code === "send_failed") return "settings.mail.failed";
   if (code === "dns_not_configured") return "settings.dns.not_set_up";
   if (code === "dns_settings_invalid") return "settings.dns.invalid";
+  if (code === "github_not_set_up") return "settings.github.not_set_up";
+  if (code === "github_settings_invalid") return "settings.github.invalid";
+  if (code === "github_app_refused") return "settings.github.refused";
+  if (code && code.startsWith("github_")) return "settings.github.unavailable";
   if (code === "dns_unavailable") return "settings.dns.unavailable";
   if (error.status === 400) return "settings.error.invalid";
   if (error.status === 403) return "settings.error.forbidden";
@@ -397,6 +405,18 @@ export async function showSettings(ctx) {
         say(dns, "settings.dns.read", { zones: found.zones.length, records });
       } catch (error) {
         fail(dns, error);
+      }
+      return;
+    }
+    const github = event.target.closest("button[data-github-check]");
+    if (github) {
+      say(github, "settings.github.checking");
+      try {
+        const found = await json(GITHUB_API);
+        const where = found.accounts.length ? "settings.github.works" : "settings.github.nowhere";
+        say(github, where, { app: found.app, accounts: found.accounts.join(", ") });
+      } catch (error) {
+        fail(github, error);
       }
       return;
     }

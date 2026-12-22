@@ -5,7 +5,8 @@ rules as a registry file (:func:`mvd.monitoring.registry.parse`) and the rules o
 monitor type; only then is the one row written. Nothing here checks permissions, and every
 writing method is meant to run inside the transaction of its action.
 
-What stays fixed: an id (the history hangs on it), and the type and system of a check. A
+What stays fixed: an id (the history hangs on it), and the type, system and machine (``via``)
+of a check. A
 setting that a type marks ``server_only``, and one that this version does not know, is kept as
 it is and only changes with ``mvd monitoring merge`` on the server.
 """
@@ -21,7 +22,8 @@ from typing import Any
 
 from mvd.monitoring.catalog import Catalog, settings_text
 from mvd.monitoring.model import has_control
-from mvd.monitoring.monitors import PUSH, PullType
+from mvd.monitoring.monitors import PUSH, PullType, validate_check
+from mvd.monitoring.monitors.agent import AGENT
 from mvd.monitoring.monitors.common import Field
 from mvd.monitoring.registry import (
     ADDRESSES,
@@ -199,14 +201,17 @@ class Editor:
             raise KeyError(check_id)
         return found
 
+    def _known(self, registry: Registry) -> frozenset[str]:
+        used = {c.type for c in registry.checks.values()}
+        return frozenset({*self.pull, *PUSH, *AGENT, *used})
+
     def _validated(self, registry: Registry, check: Check | None = None) -> None:
         """The whole registry as a file would be judged; a type of another version that is
         in it already does not stand in the way."""
-        known = set(self.pull) | PUSH | {c.type for c in registry.checks.values()}
         try:
-            parse(to_tables(registry), frozenset(known))
-            if check is not None and check.type in self.pull:
-                self.pull[check.type].validate(check)
+            parse(to_tables(registry), self._known(registry))
+            if check is not None:
+                validate_check(check, self.pull)
         except ValueError as exc:
             raise EditError("invalid", str(exc)) from None
 
@@ -253,6 +258,8 @@ class Editor:
         if type_ in PUSH:
             return None
         kind = self.pull.get(type_)
+        if type_ in AGENT:
+            raise EditError("server_only", "add this kind of check on the server", "type")
         if kind is None:
             raise EditError("unknown_type", "there is no such kind of check", "type")
         if not kind.fields:
@@ -331,7 +338,7 @@ class Editor:
 
     def _measure_again(self, check: Check, old: Check, at: datetime) -> None:
         """The last reading is about the old settings: note that, and the check is due."""
-        if check.settings == old.settings or check.type in PUSH:
+        if check.settings == old.settings or check.type not in self.pull:
             return
         self.ledger.note_change(check.id, changed_note(check, at))
         state = self.ledger.state(check.id)
@@ -373,7 +380,9 @@ class Editor:
                 keep = {k: kept[k] for k in ("interval_seconds", "severity") if k in kept}
                 rows[str(row.get("id"))] = {**keep, **row}
             tables[key] = [*rows.values()]
-        known = frozenset(set(self.pull) | PUSH | {c.type for c in registry.checks.values()})
+        known = frozenset(
+            set(self.pull) | PUSH | set(AGENT) | {c.type for c in registry.checks.values()}
+        )
         whole = parse({**data, **tables}, known)
         result = Merge([], [])
         for system in whole.systems.values():
@@ -389,11 +398,10 @@ class Editor:
                 check = replace(check, paused_until=old.paused_until)
             if check == old:
                 continue
-            if check.type in self.pull:
-                try:
-                    self.pull[check.type].validate(check)
-                except ValueError as exc:
-                    raise EditError("invalid", str(exc)) from None
+            try:
+                validate_check(check, self.pull)
+            except ValueError as exc:
+                raise EditError("invalid", str(exc)) from None
             settings_text(check)  # what cannot be stored fails in the dry run too
             (result.added if old is None else result.changed).append(check.id)
             checks.append(check)

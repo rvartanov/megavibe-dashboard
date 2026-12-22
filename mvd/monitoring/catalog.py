@@ -82,7 +82,7 @@ class Catalog:
                 "SELECT id, kind, name, parent FROM monitoring_system ORDER BY rowid"
             ).fetchall()
             checks = conn.execute(
-                "SELECT id, system, type, interval_seconds, severity, settings, paused_until"
+                "SELECT id, system, type, interval_seconds, severity, settings, paused_until, via"
                 " FROM monitoring_check ORDER BY rowid"
             ).fetchall()
         return Registry(
@@ -96,6 +96,7 @@ class Catalog:
                     severity=r[4],
                     settings=json.loads(r[5]),
                     paused_until=None if r[6] is None else datetime.fromisoformat(r[6]),
+                    via=r[7],
                 )
                 for r in checks
             },
@@ -133,10 +134,11 @@ class Catalog:
         with self._store.transaction() as conn:
             conn.execute(
                 "INSERT INTO monitoring_check"
-                " (id, system, type, interval_seconds, severity, settings, paused_until)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET"
+                " (id, system, type, interval_seconds, severity, settings, paused_until, via)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET"
                 " interval_seconds = excluded.interval_seconds, severity = excluded.severity,"
-                " settings = excluded.settings, paused_until = excluded.paused_until",
+                " settings = excluded.settings, paused_until = excluded.paused_until,"
+                " via = excluded.via",
                 (
                     check.id,
                     check.system,
@@ -145,6 +147,7 @@ class Catalog:
                     check.severity,
                     settings_text(check),
                     None if until is None else ts(until),
+                    check.via,
                 ),
             )
 

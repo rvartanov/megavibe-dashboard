@@ -240,12 +240,19 @@ class AuditChain:
         with self._store.reading() as conn:
             return list(read_entries(conn))
 
-    def recent(self, limit: int) -> list[Entry]:
-        """The newest ``limit`` entries, newest first."""
+    def recent(self, limit: int, actor: str | None = None) -> list[Entry]:
+        """The newest ``limit`` entries, newest first. With ``actor`` (``agent:<name>``,
+        ``person:<name>`` or ``role:<name>``) only those that name it as acting, also when it
+        acted as a role or for someone."""
+        only = (
+            "WHERE instr(' ' || replace(actor, ',', ' ') || ' ', ' ' || ? || ' ') > 0 "
+            if actor
+            else ""
+        )
         with self._store.reading() as conn:
             rows = conn.execute(
-                f"SELECT {', '.join(_FIELDS)} FROM audit_log ORDER BY seq DESC LIMIT ?",  # noqa: S608
-                (limit,),
+                f"SELECT {', '.join(_FIELDS)} FROM audit_log {only}ORDER BY seq DESC LIMIT ?",  # noqa: S608
+                (actor, limit) if actor else (limit,),
             ).fetchall()
         return [Entry(int(r[0]), *(str(v) for v in r[1:])) for r in rows]
 
@@ -262,7 +269,8 @@ class AuditChain:
         """Up to ``limit`` entries, newest first, filtered.
 
         ``before`` pages back (entries with a lower ``seq``), ``actor`` matches part of the
-        actor case-insensitively, ``action`` is a prefix, and ``since``/``until`` bound the
+        actor case-insensitively, or with a kind (``agent:<name>``) that whole name and no longer
+        one, ``action`` is a prefix, and ``since``/``until`` bound the
         time (``since`` inclusive, ``until`` exclusive; UTC ISO 8601 as written here).
         """
         where: list[str] = []
@@ -271,7 +279,10 @@ class AuditChain:
             where.append("seq < ?")
             params.append(before)
         if actor:
-            where.append("instr(lower(actor), lower(?)) > 0")
+            if ":" in actor:
+                where.append("instr(' ' || replace(actor, ',', ' ') || ' ', ' ' || ? || ' ') > 0")
+            else:
+                where.append("instr(lower(actor), lower(?)) > 0")
             params.append(actor)
         if action:
             where.append("substr(action, 1, ?) = ?")

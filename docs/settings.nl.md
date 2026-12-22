@@ -8,7 +8,8 @@ mailadres en meldingen staan op je eigen pagina's (Passkeys, Meldingen), nooit h
 
 ## Voor een persoon
 
-- De pagina heeft één kaart per onderwerp: Algemeen, Mail, Waarschuwingen van bewaking, DNS, Kluis, Deze server,
+- De pagina heeft één kaart per onderwerp: Algemeen, Mail, Waarschuwingen van bewaking, DNS,
+  GitHub, Kluis, Deze server,
   Achtergrondwerk, Over. Elke kaart begint met een statusregel: een icoon en een woord (Werkt,
   Niet ingesteld, Probleem, Niet in gebruik), en wat er ontbreekt.
 - Elk invulveld heeft een eigen **Opslaan**; **Terug naar standaard** haalt een opgeslagen
@@ -18,7 +19,7 @@ mailadres en meldingen staan op je eigen pagina's (Passkeys, Meldingen), nooit h
   instelling" voor een variabele die van vroeger nog werkt). Haal hem op de server weg om hem
   hier te wijzigen. Een waarde op de server die niet past, toont "De waarde op de server is
   niet geldig" naast het veld (nooit de waarde zelf), en de kaart noemt hem onder "Niet geldig".
-- Een geheim (het SMTP-wachtwoord, de DNS-sleutel) is alleen te schrijven: **Instellen**, **Vervangen**,
+- Een geheim (het SMTP-wachtwoord, de DNS-sleutel, de sleutel van de GitHub App) is alleen te schrijven: **Instellen**, **Vervangen**,
   **Weghalen**. Het wordt nooit teruggetoond. Zonder kluis is het veld grijs: "Heeft de kluis
   nodig, of een credential op de server".
 - Mail heeft **Stuur mij een testmail**: die gaat naar je eigen bevestigde mailadres.
@@ -35,6 +36,11 @@ mailadres en meldingen staan op je eigen pagina's (Passkeys, Meldingen), nooit h
   die niet past (bijvoorbeeld een zonelijst zonder geldige zone) is een probleem op de kaart:
   MVD leest en wijzigt dan helemaal geen DNS, zodat een ongeldige zonelijst nooit uitgroeit
   tot elke zone van het account.
+- GitHub heeft het App ID en de privésleutel van de GitHub App (alleen te schrijven, plak het hele
+  .pem-bestand), en **Controleer de App**: die vraagt GitHub of ze bij elkaar horen en zegt op
+  welke accounts de App geïnstalleerd is. Wie een token krijgt, bepalen de rechten van een rol
+  ([security.md](domains/security.md#github-tokens-per-role)). Zonder App toont de kaart "Niet in
+  gebruik".
 - Achtergrondwerk toont elke taak (bewakingsronde, machines, certificaten en registerdatums in de gaten houden, agents wekken,
   de dagelijkse exports) met de status, de laatste keer, en, als hij te laat is of nooit
   draaide, het commando dat de timer op de server moet draaien, in de volgorde van de tabel

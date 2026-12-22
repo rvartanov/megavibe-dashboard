@@ -35,6 +35,7 @@ import secrets
 import sqlite3
 import stat
 import threading
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
@@ -79,6 +80,8 @@ MAX_NONCE_LENGTH = 500
 MAX_SCOPE_LENGTH = 500
 MAX_AGE_LIMIT = 10**9
 MAX_PENDING_REQUESTS = 200
+MAX_LABEL_LENGTH = 80
+MAX_URL_LENGTH = 2000
 SCOPES = frozenset({"openid", "profile", "offline_access"})
 WRAP_FILE = "oidc-wrap.key"
 REQUEST_ID = re.compile(r"oidr_[0-9a-f]{24}")
@@ -201,12 +204,27 @@ SCHEMA = Schema(
                 "CREATE INDEX oidc_agent_token_expiry ON oidc_agent_token (expires_at)",
             ),
         ),
+        Migration(
+            4,
+            "the Services page: a display name and the address people open",
+            (
+                "ALTER TABLE oidc_service ADD COLUMN label TEXT",
+                "ALTER TABLE oidc_service ADD COLUMN url TEXT",
+            ),
+        ),
     ),
 )
 
 
 class ServiceError(ValueError):
     """A service registration or change is not acceptable."""
+
+
+class UnknownService(ServiceError):
+    """There is no service with this name."""
+
+    def __init__(self, name: str) -> None:
+        super().__init__(f"no service named {name}")
 
 
 class KeyFileError(Exception):
@@ -232,6 +250,16 @@ class Service:
     created_by: str
     disabled: bool
     forward_host: str | None = None
+    label: str | None = None
+    url: str | None = None
+
+    @property
+    def sign_in(self) -> str:
+        """How people sign in: ``none`` (only a link on the Services page), ``oidc`` (the
+        service speaks OpenID Connect) or ``forward`` (the estate proxy asks MVD)."""
+        if self.forward_host is not None:
+            return "forward"
+        return "oidc" if self.redirect_uris else "none"
 
     @property
     def scope(self) -> str:
@@ -248,6 +276,9 @@ class Service:
             "created_by": self.created_by,
             "disabled": self.disabled,
             "forward_host": self.forward_host,
+            "label": self.label,
+            "url": self.url,
+            "sign_in": self.sign_in,
         }
 
 
@@ -463,6 +494,44 @@ def forward_host_of(uris: tuple[str, ...]) -> str:
     return host
 
 
+def _clean_label(label: object) -> str | None:
+    """The display name of a service: one line of 1 to 80 characters, or none."""
+    if label is None:
+        return None
+    text = label.strip() if isinstance(label, str) else ""
+    if not text or len(text) > MAX_LABEL_LENGTH or not text.isprintable():
+        raise ServiceError(f"a display name is one line of 1 to {MAX_LABEL_LENGTH} characters")
+    return text
+
+
+def _clean_url(url: object) -> str | None:
+    """The address people open: http or https, never with user info (it is shown as a link)."""
+    if url is None:
+        return None
+    problem = ServiceError("the address of a service is a full http or https address")
+    text = url.strip() if isinstance(url, str) else ""
+    if not text or len(text) > MAX_URL_LENGTH or not text.isprintable() or " " in text:
+        raise problem
+    if "\\" in text:
+        raise problem
+    try:
+        parts = urlsplit(text)
+        _ = parts.port
+    except ValueError:
+        raise problem from None
+    if parts.scheme not in ("http", "https") or not parts.hostname or "@" in parts.netloc:
+        raise problem
+    return text
+
+
+def _clean_logout(uri: object) -> str | None:
+    if uri is None:
+        return None
+    if not isinstance(uri, str) or not valid_redirect_uri(uri) or not uri.startswith("https://"):
+        raise ServiceError("the sign-out address must be an https address")
+    return uri
+
+
 class OIDC:
     """Registered services, sign-in requests, codes, grants and tokens in one store."""
 
@@ -496,11 +565,13 @@ class OIDC:
             created_by=str(row[6]),
             disabled=row[7] is not None,
             forward_host=str(row[8]) if row[8] is not None else None,
+            label=str(row[9]) if row[9] is not None else None,
+            url=str(row[10]) if row[10] is not None else None,
         )
 
     _SELECT = (
         "SELECT name, client_id, secret_hash, redirect_uris, logout_uri, created_at, created_by,"
-        " disabled_at, forward_host FROM oidc_service"
+        " disabled_at, forward_host, label, url FROM oidc_service"
     )
 
     def services(self) -> list[Service]:
@@ -529,16 +600,24 @@ class OIDC:
         logout_uri: str | None,
         by: Principal,
         forward: bool = False,
+        label: str | None = None,
+        url: str | None = None,
     ) -> tuple[Service, str | None]:
         """Register a service: ``(service, secret)``; the secret (confidential clients
         only) is returned once and stored as its digest.
+
+        Without redirect addresses it is only a link on the Services page: nobody signs in
+        to it through MVD and it has no secret.
 
         A forward service (``forward``) is a web interface without sign-in code behind the
         estate proxy: its one redirect address is ``https://<host>/_mvd/callback``, MVD
         itself takes the code there, and it has no secret (no one else may use its code)."""
         if not NAME.fullmatch(name):
             raise ServiceError("a service name is 1 to 48 lower-case letters, digits, . _ or -")
-        uris = _clean_uris(redirect_uris)
+        uris = _clean_uris(redirect_uris) if redirect_uris or forward else ()
+        if confidential and not uris:
+            raise ServiceError("a service without sign-in through MVD has no secret")
+        shown, address = _clean_label(label), _clean_url(url)
         forward_host = None
         if forward:
             forward_host = forward_host_of(uris)
@@ -546,10 +625,7 @@ class OIDC:
                 raise ServiceError("a forward service has no secret")
             if self.forward_service(forward_host) is not None:
                 raise ServiceError(f"a forward service for {forward_host} exists")
-        if logout_uri is not None and (
-            not valid_redirect_uri(logout_uri) or not logout_uri.startswith("https://")
-        ):
-            raise ServiceError("the sign-out address must be an https address")
+        logout_uri = _clean_logout(logout_uri)
         if self.service(name) is not None:
             raise ServiceError(f"a service named {name} exists")
         client_id = CLIENT_PREFIX + secrets.token_urlsafe(16)
@@ -557,8 +633,8 @@ class OIDC:
         with self._store.unit() as conn:
             conn.execute(
                 "INSERT INTO oidc_service (name, client_id, secret_hash, redirect_uris,"
-                " logout_uri, salt, created_at, created_by, forward_host)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " logout_uri, salt, created_at, created_by, forward_host, label, url)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     name,
                     client_id,
@@ -569,12 +645,125 @@ class OIDC:
                     utc_now(),
                     by.actor,
                     forward_host,
+                    shown,
+                    address,
                 ),
             )
         found = self.service(name)
         if found is None:
-            raise ServiceError(f"no service named {name}")
+            raise UnknownService(name)
         return found, secret
+
+    def update(self, name: str, changes: Mapping[str, object]) -> tuple[Service, str | None]:
+        """Change a service: ``(service, secret)``; only the fields in ``changes`` change
+        (``label``, ``url``, ``redirect_uris``, ``logout_uri``, ``forward``). Its name,
+        client id and subjects stay.
+
+        When a service gets sign-in of its own (from no addresses to some) it also gets a
+        new secret, returned once, unless ``confidential`` is given as false: a service
+        never becomes a public client without someone saying so.
+
+        A redirect address that goes away also ends what still pointed at it: open sign-in
+        requests and unused codes. Without any address left, or when a forward service moves
+        to another host, every sign-in it holds ends too. ``forward`` can only be chosen
+        while the service has no sign-in yet."""
+        unknown = set(changes) - {
+            "label",
+            "url",
+            "redirect_uris",
+            "logout_uri",
+            "forward",
+            "confidential",
+        }
+        if unknown:
+            raise ServiceError("unknown field: " + ", ".join(sorted(unknown)))
+        with self._store.unit() as conn:
+            row = conn.execute(self._SELECT + " WHERE name = ?", (name,)).fetchone()
+            if row is None:
+                raise UnknownService(name)
+            old = self._service(row)
+            label = _clean_label(changes["label"]) if "label" in changes else old.label
+            url = _clean_url(changes["url"]) if "url" in changes else old.url
+            logout = (
+                _clean_logout(changes["logout_uri"]) if "logout_uri" in changes else old.logout_uri
+            )
+            uris = old.redirect_uris
+            if "redirect_uris" in changes:
+                wanted = changes["redirect_uris"]
+                uris = _clean_uris(wanted) if wanted else ()
+            was_forward = old.forward_host is not None
+            forward = bool(changes.get("forward", was_forward))
+            if old.redirect_uris and uris and forward != was_forward:
+                raise ServiceError("turn sign-in off first to change how people sign in")
+            forward_host = forward_host_of(uris) if forward and uris else None
+            if forward_host is not None and forward_host != old.forward_host:
+                taken = conn.execute(
+                    "SELECT 1 FROM oidc_service WHERE forward_host = ? AND name <> ?",
+                    (forward_host, name),
+                ).fetchone()
+                if taken is not None:
+                    raise ServiceError(f"a forward service for {forward_host} exists")
+            starts = bool(uris) and not old.redirect_uris
+            wants = changes.get("confidential")
+            if wants is not None and (not starts or (forward and wants)):
+                raise ServiceError(
+                    "confidential is chosen when a service without a proxy gets its first"
+                    " redirect addresses"
+                )
+            secret = None
+            if starts and not forward and wants is not False:
+                secret = SECRET_PREFIX + secrets.token_urlsafe(32)
+            conn.execute(
+                "UPDATE oidc_service SET label = ?, url = ?, redirect_uris = ?, logout_uri = ?,"
+                " forward_host = ?, secret_hash = CASE WHEN ? THEN secret_hash ELSE ? END"
+                " WHERE name = ?",
+                (
+                    label,
+                    url,
+                    json.dumps(list(uris)),
+                    logout,
+                    forward_host,
+                    bool(old.redirect_uris and uris),
+                    digest(secret) if secret else None,
+                    name,
+                ),
+            )
+            if old.redirect_uris and (not uris or forward_host != old.forward_host):
+                self._end_sign_ins(conn, old.client_id)
+            else:
+                for gone in set(old.redirect_uris) - set(uris):
+                    for table in ("oidc_request", "oidc_code"):
+                        conn.execute(
+                            f"DELETE FROM {table}"  # noqa: S608 (two fixed names)
+                            " WHERE client_id = ? AND redirect_uri = ?"
+                            + (" AND used_at IS NULL" if table == "oidc_code" else ""),
+                            (old.client_id, gone),
+                        )
+        found = self.service(name)
+        if found is None:
+            raise UnknownService(name)
+        return found, secret
+
+    def _end_sign_ins(self, conn: sqlite3.Connection, client_id: str) -> None:
+        """End every sign-in a service holds and every one that is still under way."""
+        for (grant_id,) in conn.execute(
+            "SELECT id FROM oidc_grant WHERE client_id = ? AND revoked_at IS NULL", (client_id,)
+        ).fetchall():
+            self._revoke_grant(conn, str(grant_id))
+        conn.execute("DELETE FROM oidc_request WHERE client_id = ?", (client_id,))
+        conn.execute("DELETE FROM oidc_forward_start WHERE client_id = ?", (client_id,))
+
+    def enable(self, name: str) -> bool:
+        """Turn a service on again; False if it is on. Its secret works again as it was, but
+        the sign-ins that ended when it was turned off stay ended."""
+        with self._store.unit() as conn:
+            row = conn.execute(
+                "SELECT disabled_at FROM oidc_service WHERE name = ?", (name,)
+            ).fetchone()
+            if row is None:
+                raise UnknownService(name)
+            conn.execute("UPDATE oidc_service SET disabled_at = NULL WHERE name = ?", (name,))
+        return row[0] is not None
 
     def disable(self, name: str) -> bool:
         """Turn a service off and end every sign-in it holds. False if already off."""
@@ -583,33 +772,28 @@ class OIDC:
                 "SELECT client_id, disabled_at FROM oidc_service WHERE name = ?", (name,)
             ).fetchone()
             if row is None:
-                raise ServiceError(f"no service named {name}")
+                raise UnknownService(name)
             if row[1] is not None:
                 return False
             conn.execute(
                 "UPDATE oidc_service SET disabled_at = ? WHERE name = ?", (utc_now(), name)
             )
-            for (grant_id,) in conn.execute(
-                "SELECT id FROM oidc_grant WHERE client_id = ? AND revoked_at IS NULL",
-                (str(row[0]),),
-            ).fetchall():
-                self._revoke_grant(conn, str(grant_id))
-            conn.execute("DELETE FROM oidc_request WHERE client_id = ?", (str(row[0]),))
-            conn.execute("DELETE FROM oidc_forward_start WHERE client_id = ?", (str(row[0]),))
+            self._end_sign_ins(conn, str(row[0]))
         return True
 
     def rotate_secret(self, name: str) -> str:
         """A new client secret (shown once); the old one stops working now. A public
-        client becomes confidential."""
+        client becomes confidential. Also while the service is off, so a leaked secret can be
+        replaced before it is turned on again."""
         secret = SECRET_PREFIX + secrets.token_urlsafe(32)
         with self._store.unit() as conn:
             changed = conn.execute(
-                "UPDATE oidc_service SET secret_hash = ? WHERE name = ? AND disabled_at IS NULL"
-                " AND forward_host IS NULL",
+                "UPDATE oidc_service SET secret_hash = ? WHERE name = ?"
+                " AND forward_host IS NULL AND redirect_uris <> '[]'",
                 (digest(secret), name),
             ).rowcount
         if not changed:
-            raise ServiceError(f"no enabled service named {name} that can hold a secret")
+            raise ServiceError(f"no service named {name} that can hold a secret")
         return secret
 
     def authenticate_client(self, client_id: str, secret: str | None) -> Service:
@@ -762,7 +946,8 @@ class OIDC:
         if row is None or _past(row[10]):
             return None
         service = self.by_client(str(row[1]))
-        if service is None or service.disabled:
+        # The address is checked again: it may be gone since the request came in.
+        if service is None or service.disabled or str(row[2]) not in service.redirect_uris:
             return None
         return PendingSignIn(
             str(row[0]),
@@ -872,6 +1057,14 @@ class OIDC:
         # Raised outside the unit, so spending the code (or ending a replayed grant) stays.
         raise redeemed
 
+    @staticmethod
+    def _registered(conn: sqlite3.Connection, client_id: str) -> tuple[str, ...]:
+        """The redirect addresses of a client as they are now."""
+        row = conn.execute(
+            "SELECT redirect_uris FROM oidc_service WHERE client_id = ?", (client_id,)
+        ).fetchone()
+        return tuple(json.loads(str(row[0]))) if row is not None else ()
+
     def _redeem(
         self,
         conn: sqlite3.Connection,
@@ -909,7 +1102,7 @@ class OIDC:
                 or not hmac.compare_digest(redirect_uri.encode(), str(row[2]).encode())
                 or str(row[7]) != issuer
                 or not pkce_matches(verifier, str(row[3]))
-            ):
+            ) or redirect_uri not in self._registered(conn, service.client_id):
                 pass
             elif self._live_grant(conn, grant_id) is None:
                 failure = OAuthError("invalid_grant", "the sign-in has ended")

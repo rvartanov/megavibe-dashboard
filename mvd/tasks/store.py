@@ -198,7 +198,10 @@ def check_due(value: object) -> str | None:
 def check_labels(value: object) -> list[str]:
     if not isinstance(value, Sequence) or isinstance(value, str) or len(value) > MAX_LABELS:
         raise TaskError(f"labels is a list of at most {MAX_LABELS}")
-    return list(dict.fromkeys(clean(v, "a label", MAX_LABEL, lines=False) for v in value))
+    labels = list(dict.fromkeys(clean(v, "a label", MAX_LABEL, lines=False) for v in value))
+    if any("," in label for label in labels):
+        raise TaskError("a label holds no comma")  # the page separates labels with one
+    return labels
 
 
 def check_links(value: object) -> list[dict[str, str]]:
