@@ -147,9 +147,10 @@ def test_a_public_sign_in_is_mailed_and_audited(core: Core, outbox: Outbox) -> N
 
 
 def test_a_passkey_made_inside_signs_in_outside_and_is_mailed(core: Core, outbox: Outbox) -> None:
-    who, _, token = ready(core, outbox)
+    who, _, _ = ready(core, outbox)
     inside = browser(core, MVD)
-    assert sign_in_token(inside, token, MVD).status_code == 200
+    link = {"secret": core.sessions.new_link(who.id)}
+    assert inside.post(f"{SESSION}/link", json=link, headers={"Origin": MVD}).status_code == 200
     device = Device()
     add_passkey(inside, device)
     outside = browser(core, CONNECT)

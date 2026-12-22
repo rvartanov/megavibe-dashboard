@@ -252,8 +252,9 @@ async function showPasskeys() {
     [rows, state] = await Promise.all([json("/api/core/passkeys"), json("/api/core/account/sign-in")]);
   } catch (error) {
     if (error.status !== 403) throw error;
-    // Only a fresh, full browser session manages passkeys: say so and offer a new sign-in.
-    main.innerHTML = `<h1>${esc(t("passkeys.title"))}</h1><p role="alert">${esc(t("passkeys.sign_in_again"))}</p>
+    // Only a fresh, full browser session manages passkeys, and a token session no longer once
+    // the first method is set: say so and offer a new sign-in.
+    main.innerHTML = `<h1>${esc(t("passkeys.title"))}</h1><p id="passkeys-status" role="status"></p><p role="alert">${esc(t("passkeys.sign_in_again"))}</p>
       <button class="ds-btn ds-btn--primary" type="button">${esc(t("passkeys.sign_in_again_button"))}</button>`;
     main.querySelector("button").addEventListener("click", signOut);
     return;
@@ -299,6 +300,13 @@ async function showPasskeys() {
       }
     });
   }
+}
+
+// After a change the page was drawn again: with its password section, or asking to sign in.
+function sayMethods(key) {
+  const line = main.querySelector(".mvd-password-methods [role=status]") || document.getElementById("passkeys-status");
+  line.scrollIntoView({ block: "center" });
+  line.textContent = t(key);
 }
 
 // Mail address, authenticator and password on the account page (ADR 0010). A password
@@ -348,7 +356,7 @@ function showPasswordMethods(box, state) {
       await call();
       // The whole page again: a password change decides whether the last passkey may go.
       await showPasskeys();
-      main.querySelector(".mvd-password-methods [role=status]").textContent = t(key);
+      sayMethods(key);
     } catch (error) {
       if (error.signin) return showSignin();
       say(error.status === 403 ? "passkeys.sign_in_again" : error.status === 409 ? "account.refused" : "error.load");
@@ -399,9 +407,7 @@ function showTotpSetup(box, setup, replacing) {
     try {
       await json("/api/core/account/totp/confirm", { method: "POST", body: JSON.stringify({ code }) });
       await showPasskeys();
-      const status = main.querySelector(".mvd-password-methods [role=status]");
-      status.scrollIntoView({ block: "center" });
-      status.textContent = t(replacing ? "account.totp.replaced" : "account.totp.added");
+      sayMethods(replacing ? "account.totp.replaced" : "account.totp.added");
     } catch (error) {
       if (error.signin) return showSignin();
       // Next to the code: the status line at the top of the section can be out of view.

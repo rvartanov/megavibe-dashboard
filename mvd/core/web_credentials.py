@@ -23,7 +23,7 @@ from mvd.core.credentials import (
     LastSecondStepError,
 )
 from mvd.core.sessions import COOKIE
-from mvd.core.web import BrowserDep, CallerDep, method_notice, send_mail
+from mvd.core.web import CallerDep, MethodDep, method_notice, send_mail
 
 
 class NewPassword(BaseModel):
@@ -71,7 +71,7 @@ def routes(api: APIRouter, core: Core) -> None:
 
     @api.put("/account/password")
     def set_password(
-        body: NewPassword, who: BrowserDep, request: Request, background: BackgroundTasks
+        body: NewPassword, who: MethodDep, request: Request, background: BackgroundTasks
     ) -> dict[str, bool]:
         try:
             core.credentials.set_password(who, body.password, request.cookies.get(COOKIE))
@@ -82,7 +82,7 @@ def routes(api: APIRouter, core: Core) -> None:
 
     @api.delete("/account/password")
     def remove_password(
-        who: BrowserDep, request: Request, background: BackgroundTasks
+        who: MethodDep, request: Request, background: BackgroundTasks
     ) -> dict[str, bool]:
         try:
             core.credentials.remove_password(who, request.cookies.get(COOKIE))
@@ -95,7 +95,7 @@ def routes(api: APIRouter, core: Core) -> None:
         return {"removed": True}
 
     @api.post("/account/totp")
-    def begin_totp(who: BrowserDep) -> dict[str, str]:
+    def begin_totp(who: MethodDep) -> dict[str, str]:
         try:
             secret, uri = core.credentials.totp_begin(who)
         except CredentialError as exc:
@@ -104,7 +104,7 @@ def routes(api: APIRouter, core: Core) -> None:
 
     @api.post("/account/totp/confirm")
     def confirm_totp(
-        body: Code, who: BrowserDep, request: Request, background: BackgroundTasks
+        body: Code, who: MethodDep, request: Request, background: BackgroundTasks
     ) -> dict[str, bool]:
         try:
             replaced = core.credentials.totp_confirm(who, body.code, request.cookies.get(COOKIE))
@@ -117,7 +117,7 @@ def routes(api: APIRouter, core: Core) -> None:
 
     @api.delete("/account/totp")
     def remove_totp(
-        who: BrowserDep, request: Request, background: BackgroundTasks
+        who: MethodDep, request: Request, background: BackgroundTasks
     ) -> dict[str, bool]:
         try:
             core.credentials.totp_remove(who, request.cookies.get(COOKIE))
@@ -130,7 +130,7 @@ def routes(api: APIRouter, core: Core) -> None:
         return {"removed": True}
 
     @api.put("/account/email", status_code=202)
-    def begin_email(body: Address, who: BrowserDep, background: BackgroundTasks) -> dict[str, bool]:
+    def begin_email(body: Address, who: MethodDep, background: BackgroundTasks) -> dict[str, bool]:
         try:
             address, code = core.credentials.email_begin(who, body.address)
         except CredentialError as exc:
@@ -140,7 +140,7 @@ def routes(api: APIRouter, core: Core) -> None:
 
     @api.post("/account/email/confirm")
     def confirm_email(
-        body: Code, who: BrowserDep, request: Request, background: BackgroundTasks
+        body: Code, who: MethodDep, request: Request, background: BackgroundTasks
     ) -> dict[str, bool]:
         try:
             old = core.credentials.email_confirm(who, body.code, request.cookies.get(COOKIE))
@@ -152,7 +152,7 @@ def routes(api: APIRouter, core: Core) -> None:
 
     @api.delete("/account/email")
     def remove_email(
-        who: BrowserDep, request: Request, background: BackgroundTasks
+        who: MethodDep, request: Request, background: BackgroundTasks
     ) -> dict[str, bool]:
         try:
             old = core.credentials.email_remove(who, request.cookies.get(COOKIE))
