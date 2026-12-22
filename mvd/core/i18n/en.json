@@ -572,6 +572,8 @@
   "docs.proposal.conflict": "This proposal or its page changed meanwhile. Open it again.",
   "docs.proposal.done": "Done.",
   "docs.proposal.forbidden": "You may not do this with this proposal.",
+  "docs.proposal.merge": "The page changed since your text. Take these changes over in your text first:",
+  "docs.proposal.merged": "My text holds the newer changes",
   "docs.proposal.note": "Note",
   "docs.proposal.outdated": "The page moved on since: this text builds on version {base}, the page is at version {current}. It can be accepted after the proposer brings it up to date.",
   "docs.proposal.page": "To the page",

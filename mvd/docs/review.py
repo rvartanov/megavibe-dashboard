@@ -38,9 +38,11 @@ from mvd.docs.proposals import (
     LIVE,
     OPEN,
     PAGE_PROPOSE,
+    PROPOSAL_ID,
     STATUSES,
     NotYours,
     Proposal,
+    ProposalNotFound,
     Proposals,
     check_note,
 )
@@ -96,13 +98,24 @@ class _Review:
         result: list[dict[str, Any]] = self.act(who, PAGE_READ, run)
         return result
 
+    def find(self, who: Principal, proposal_id: str) -> Proposal:
+        """The proposal, for a caller who may read the wiki: nobody else learns that it exists
+        or which page it is about. An id that is none never reaches the audit."""
+        if not PROPOSAL_ID.fullmatch(proposal_id):
+            raise ProposalNotFound("no such proposal")
+        found: Proposal = self.act(who, PAGE_READ, lambda: self.proposals.get(proposal_id))
+        return found
+
     def read(self, who: Principal, proposal_id: str) -> dict[str, Any]:
+        self.find(who, proposal_id)
+
         def run() -> dict[str, Any]:
             found = self.proposals.get(proposal_id)
             return {
                 **found.to_json(),
                 "body": found.body,
                 "diff": self.proposals.diff(found),
+                "page_diff": self.proposals.page_diff(found) if found.outdated else "",
                 "steps": [s.to_json() for s in self.proposals.steps(found.id)],
                 "mine": found.author == who.id,
                 "may_decide": self.may_decide(who, found),
@@ -119,6 +132,8 @@ class _Review:
         # Refused here, a bad text is not audited as a failed change.
         check_path(path)
         body, reason, _ = check_text(body, reason)
+        # The answers below tell the page's version: only for who may read it.
+        self.act(who, PAGE_READ, lambda: None)
         made: Proposal = self.act(
             who,
             PAGE_PROPOSE,
@@ -132,7 +147,7 @@ class _Review:
     def revise(
         self, who: Principal, proposal_id: str, body: str, base: int, reason: str
     ) -> dict[str, Any]:
-        found = self.proposals.get(proposal_id)
+        found = self.find(who, proposal_id)
         body, reason, _ = check_text(body, reason)
         saved: Proposal = self.act(
             who,
@@ -149,7 +164,7 @@ class _Review:
         self, who: Principal, proposal_id: str, decision: str, note: object, revision: int | None
     ) -> dict[str, Any]:
         text = check_note(note, required=decision in ("changes", "comment"))
-        found = self.proposals.get(proposal_id)
+        found = self.find(who, proposal_id)
         own = decision in ("comment", "withdraw")
         done: Proposal = self.act(
             who,
@@ -268,7 +283,7 @@ def tools(core: Core) -> list[Tool]:
         proposal_id = text(args, "id", required=False)
         if not proposal_id:
             return call(lambda: review.propose(who, path, body, base, reason))
-        if call(lambda: review.proposals.get(proposal_id)).path != path:
+        if call(lambda: review.find(who, proposal_id)).path != path:
             raise ToolError("that proposal is about another page")
         return call(lambda: review.revise(who, proposal_id, body, base, reason))
 
@@ -302,7 +317,8 @@ def tools(core: Core) -> list[Tool]:
             "Propose a new text for a wiki page you may not write yourself, or a new page"
             " (base_version 0). base_version is the page's current version, as for hb_write;"
             " reason says why. With id: revise your own proposal after a comment or when the"
-            " page moved on. Someone who may write the page decides.",
+            " page moved on: then merge what page_diff in hb_proposals shows first."
+            " Someone who may write the page decides.",
             hb_propose,
             action=PAGE_PROPOSE,
             read_only=False,

@@ -33,8 +33,8 @@ exact request for a week, which does not fit a text that people discuss and revi
 
 Accepting saves through the same check as every save: a proposal on an older version is shown
 as outdated and cannot be accepted (409). The proposer builds the text on the current version
-and revises. A decision also names the revision it is about, so a text that was revised in the
-meantime is never accepted unseen.
+and revises. The page shows the proposer what changed there first. Accepting a text that was
+revised names the revision, so it is never accepted unseen.
 
 ## Where it lives
 

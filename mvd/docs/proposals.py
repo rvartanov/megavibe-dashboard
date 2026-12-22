@@ -211,6 +211,15 @@ class Proposals:
         old = self._pages.version(proposal.path, base).body if base else ""
         return diff_text(old, proposal.body, f"{proposal.path} v{base}", "proposal")
 
+    def page_diff(self, proposal: Proposal) -> str:
+        """What changed on the page since the version the proposal builds on."""
+        base = proposal.base_version
+        old = self._pages.version(proposal.path, base).body if base else ""
+        new = self._pages.version(proposal.path)
+        return diff_text(
+            old, new.body, f"{proposal.path} v{base}", f"{proposal.path} v{new.version}"
+        )
+
     # -- proposing --------------------------------------------------------
 
     def _check(self, path: str, body: str, base_version: int) -> None:

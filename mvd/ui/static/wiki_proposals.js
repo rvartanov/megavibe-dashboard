@@ -59,9 +59,13 @@ export async function showProposal(ctx, id, done = "") {
     p.may_comment ? button("comment", "docs.proposal.comment") : "",
     p.mine && live ? button("withdraw", "docs.proposal.withdraw") : "",
   ].join("");
-  // The proposer builds a revision on the page as it is now.
+  // A revision builds on the page as it is now: when it moved on, the proposer first sees what
+  // changed there and says it is taken over, so no newer text is undone unseen.
   const revise = p.mine && live ? `<details><summary>${esc(t("docs.proposal.revise"))}</summary>
     <form class="mvd-route-form" data-revise>
+      ${p.outdated ? `<p>${esc(t("docs.proposal.merge"))}</p>
+      <pre class="mvd-diff" tabindex="0" aria-label="${esc(t("docs.proposal.merge"))}">${esc(p.page_diff)}</pre>
+      <label class="ds-check"><input type="checkbox" required> <span>${esc(t("docs.proposal.merged"))}</span></label>` : ""}
       <label class="ds-field"><span class="ds-label">${esc(t("docs.edit.body"))}</span>
         <textarea class="ds-textarea" name="body" rows="14" required maxlength="200000">${esc(p.body)}</textarea>
         <span class="ds-hint">${esc(t("docs.edit.body_hint"))}</span></label>

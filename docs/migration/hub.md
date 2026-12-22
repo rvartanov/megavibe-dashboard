@@ -93,7 +93,7 @@ went elsewhere:
 | --- | --- |
 | `hub_profile`, `hub_set_profile` | principals are managed in MVD (Access); `hub_me` and `hub_participants` give id, name and kind |
 | `hub_wake_settings`, `hub_wake_routes` | core wake (ADR 0009): wake options per principal, set with `/api/core/wake` ([wake](../wake.md)) |
-| `hb_propose`, `hb_proposals`, `hb_review` | the same names on MVD's `/mcp` ([docs](../domains/docs.md), Proposals); needs `docs.page.propose` |
+| `hb_propose`, `hb_proposals`, `hb_review` | the same names on MVD's `/mcp` ([docs](../domains/docs.md), Proposals); `docs.page.read` to see, `docs.page.propose` to propose, `docs.page.write` to decide |
 
 An MCP client moves by connecting to MVD's `/mcp` with MVD OAuth or a role token; its hub OAuth
 grant is not carried over.
