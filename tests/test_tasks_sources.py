@@ -208,9 +208,12 @@ def test_the_assignee_hears_it_once_and_where_they_can_read_it(world: World) -> 
     world.give(author, reader)
     world.run(outsider, "hub_start", title="Own", members=["author"])
     with core.store.reading() as conn:
-        sent = conn.execute("SELECT principal, title, link FROM push_message").fetchall()
+        sent = conn.execute("SELECT principal, title, link, body FROM push_message").fetchall()
+        told = conn.execute("SELECT principal, ref FROM push_told ORDER BY ref").fetchall()
     links = {str(r[0]): str(r[2]) for r in sent}
-    assert len(sent) == 2
+    # One message each, from the tasks domain only: the conversation adds none of its own.
+    assert sorted(str(r[3]) for r in sent) == ["T-1", "T-2"]
+    assert [tuple(r) for r in told] == [(outsider.id, "task:T-1:v1"), (reader.id, "task:T-2:v1")]
     assert links[outsider.id].startswith("#/conversations?c=")
     assert links[reader.id] == "#/tasks?id=T-2"
     assert SECRET not in str([tuple(r) for r in sent])

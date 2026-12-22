@@ -771,7 +771,7 @@ def test_a_new_owner_is_told_once_and_never_of_an_own_change(
     a("PATCH", "/tasks/T-1", version=2, owner="admin")
     [(name, text, link)] = _pushes(core)
     assert (name, link) == ("admin", "#/tasks?id=T-1")
-    assert text.startswith("T-1 ")
+    assert text == "Een taak voor jou / A task for you T-1"
     assert "Secret" not in text
     # The same owner again, another field, a move, a comment and closing say nothing.
     a("PATCH", "/tasks/T-1", version=3, owner="admin", title="Other")
@@ -783,7 +783,8 @@ def test_a_new_owner_is_told_once_and_never_of_an_own_change(
     a("POST", "/tasks/T-1/reopen")
     a("PATCH", "/tasks/T-1", version=a("GET", "/tasks/T-1")["task"]["version"], owner=None)
     a("POST", "/tasks/T-1/undo", to_version=3)
-    assert len(_pushes(core)) == 2
+    # What still waits to be sent is one message.
+    assert [text for _, text, _ in _pushes(core)] == ["Een taak voor jou / A task for you T-1 (2x)"]
 
 
 def test_a_role_reaches_who_fills_it_and_a_group_nobody(

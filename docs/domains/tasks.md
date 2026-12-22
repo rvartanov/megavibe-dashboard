@@ -87,11 +87,11 @@ task links to the case. Closing the case does not close the task; the link then 
 
 ## Pings
 
-A new owner is told once, by someone else's change only: a person by push (mail without a
-device), an agent by its wake, a role through everyone who fills it, a group not at all. At
+A new owner is told once, by someone else's change only: a person as they chose for
+tasks on Notifications (push, mail, both or none), an agent by its wake, a role through everyone who fills it, a group not at all. At
 08:00 in the server's time zone the owner of an open task that is due that day is told once
 per due date; the server's loop does it, or `mvd wake send` from a timer. The message says
-"T-42" with a link, never what the task says. Moving, commenting and closing send nothing.
+"A task for you" or "A task for today" and "T-42", with a link, never what the task says. Moving, commenting and closing send nothing.
 
 A person who may not read the board of a task given to them in a conversation gets a link to
 that conversation instead.
