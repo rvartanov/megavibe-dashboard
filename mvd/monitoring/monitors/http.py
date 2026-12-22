@@ -1,7 +1,8 @@
 """Monitor type `http`: is a web address answering as expected, seen from outside.
 
 Settings: url (required), expect_status (200), contains (text that must be in the
-body), slow_ms (3000; slower is degraded), timeout_seconds (10). Redirects are not
+body), health (false; true reads the answer as the health of one of our own apps, see
+``health``), slow_ms (3000; slower is degraded), timeout_seconds (10). Redirects are not
 followed: a redirect is a status code like any other, so a moved site is noticed.
 """
 
@@ -11,7 +12,7 @@ import time
 from datetime import datetime
 
 from mvd.monitoring.model import Observation, Status
-from mvd.monitoring.monitors import net
+from mvd.monitoring.monitors import health, net
 from mvd.monitoring.monitors.common import plain_error, result, setting_int, timeout
 from mvd.monitoring.registry import Check
 
@@ -23,6 +24,25 @@ def validate(check: Check) -> None:
     url = check.settings.get("url")
     if not isinstance(url, str) or not url.startswith(("https://", "http://")):
         raise ValueError(f"check {check.id}: url must start with https:// or http://")
+    if not isinstance(check.settings.get("health", False), bool):
+        raise ValueError(f"check {check.id}: health must be true or false")
+
+
+def _reported(
+    check: Check,
+    now: datetime,
+    told: health.Health,
+    metrics: dict[str, float],
+    facts: dict[str, str | int | float | bool],
+) -> Observation:
+    """The app itself says that something is wrong."""
+    failed = told.status is Status.FAILED
+    en = "The app reports a failure" if failed else "The app reports a warning"
+    nl = "De app meldt een storing" if failed else "De app meldt een waarschuwing"
+    parts = told.described()
+    if parts:
+        en, nl = f"{en}: {parts}", f"{nl}: {parts}"
+    return result(check, now, told.status, en, nl, metrics, facts)
 
 
 def run(check: Check, now: datetime) -> Observation:
@@ -31,6 +51,7 @@ def run(check: Check, now: datetime) -> Observation:
     expect = setting_int(check, "expect_status", 200)
     slow_ms = setting_int(check, "slow_ms", 3000)
     contains = check.settings.get("contains")
+    own_app = check.settings.get("health", False)
     started = time.monotonic()
     body = b""
     try:
@@ -38,7 +59,7 @@ def run(check: Check, now: datetime) -> Observation:
             url,
             net.Deadline(timeout(check)),
             headers={"User-Agent": USER_AGENT},
-            max_bytes=MAX_BODY if contains is not None else 0,
+            max_bytes=MAX_BODY if contains is not None or own_app else 0,
         )
         code = response.status
         body = response.body
@@ -48,6 +69,17 @@ def run(check: Check, now: datetime) -> Observation:
     ms = round((time.monotonic() - started) * 1000, 1)
     metrics = {"response_ms": ms}
     facts: dict[str, str | int | float | bool] = {"status_code": code}
+    told: health.Health | None = None
+    if own_app:
+        try:
+            told = health.read(body)
+        except health.HealthError:
+            told = None
+        else:
+            facts["health"] = told.status.value
+        if told is not None and told.status is Status.FAILED:
+            # Whatever the status code: an app that reports a failure mostly answers 503.
+            return _reported(check, now, told, metrics, facts)
     if code != expect:
         return result(
             check,
@@ -68,6 +100,18 @@ def run(check: Check, now: datetime) -> Observation:
             metrics,
             facts,
         )
+    if own_app and told is None:
+        return result(
+            check,
+            now,
+            Status.UNKNOWN,
+            "Answered, but not with a health answer that can be read",
+            "Antwoordt, maar niet met een leesbaar gezondheidsantwoord",
+            metrics,
+            facts,
+        )
+    if told is not None and told.status is Status.DEGRADED:
+        return _reported(check, now, told, metrics, facts)
     if ms > slow_ms:
         return result(
             check,

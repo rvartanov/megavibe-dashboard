@@ -86,7 +86,7 @@ Settings per type (`site` refuses a setting it does not know):
 
 | Type | Settings (default) |
 |---|---|
-| `http` | `url`, `expect_status` (200), `contains`, `slow_ms` (3000, slower is degraded), `timeout_seconds` (10). Redirects are not followed. |
+| `http` | `url`, `expect_status` (200), `contains`, `health` (false; true for [our own apps](#the-health-answer-of-our-own-apps)), `slow_ms` (3000, slower is degraded), `timeout_seconds` (10). Redirects are not followed. |
 | `tls` | `host`, `port` (443), `warn_days` (30), `fail_days` (7), `timeout_seconds`. An untrusted or mismatched certificate is failed whatever its dates. |
 | `site` | `url` (the https address of a page that answers 200), `internal_names` (at most 20), `timeout_seconds` (30). See [Public websites](#public-websites-site). |
 | `domain` | `name`, `warn_days`, `fail_days`, `timeout_seconds` (20). Some registries publish no expiry date; then only the status counts. An answer that is not an RDAP domain object (empty, wrong shape, bad date) is `unknown`. |
@@ -119,6 +119,40 @@ reach these checks.
 worker with the same limit). A pass of the checks measures for at most 120 seconds; checks it
 does not reach are recorded as `unknown` with the reason, and a check that raises is `unknown`
 while the rest of the pass goes on.
+
+### The health answer of our own apps
+
+Our own apps answer `GET /health` without a sign-in in one shape, based on
+`application/health+json`. An `http` check with `health = true` reads it:
+
+```json
+{
+  "status": "warn",
+  "checks": {
+    "database": [{"status": "pass"}],
+    "backup": [{"status": "warn", "output": "last one is 3 days old"}]
+  }
+}
+```
+
+| `status` | Meaning | HTTP status | Result |
+|---|---|---|---|
+| `pass` | everything works | 200 | healthy (or degraded when slow) |
+| `warn` | it works, but something needs attention | 200 | degraded |
+| `fail` | it does not do its work | 503 | failed |
+
+- `checks` is optional: the parts of the app by name, each a list of results with a `status` and,
+  when it is not `pass`, a short `output`. The incident names the parts that are wrong, the worst
+  first (three at most, the rest as a number).
+- The top `status` decides. A part that is worse than the whole is not counted: the app knows
+  which of its parts matter.
+- `fail` is failed whatever the status code. Otherwise the code must be `expect_status`. An
+  answer with another shape is `unknown`. `contains` still works next to it.
+- The other spellings are read too: `ok` and `up` for `pass`, `warning` for `warn`, `error` and
+  `down` for `fail`.
+- Everybody can read this answer. It names no hosts, addresses, versions, paths, people or error
+  texts; choose fixed names and sentences. MVD treats the texts as untrusted: shortened, on one
+  line, without control characters.
 
 ### Public websites (`site`)
 
