@@ -40,6 +40,7 @@ cat "$FAKE_DIR/$method.status"
 """
 
 SH = shutil.which("sh") or "/bin/sh"
+CAT = shutil.which("cat") or "/bin/cat"
 pytestmark = pytest.mark.skipif(shutil.which("jq") is None, reason="needs jq")
 
 
@@ -128,7 +129,7 @@ def test_a_due_token_is_renewed_privately(tmp_path: Path, env: dict[str, str]) -
 
 @pytest.mark.parametrize(
     ("status", "body"),
-    [(409, {"detail": "only a valid token can be renewed"}), (502, {"detail": "bad gateway"})],
+    [(409, {"detail": "only a valid token can be renewed"}), (401, {"detail": "unauthorised"})],
 )
 def test_a_refused_renewal_fails_and_keeps_the_file(
     tmp_path: Path, env: dict[str, str], status: int, body: object
@@ -176,15 +177,26 @@ def test_an_answer_without_a_usable_token_is_kept(
     assert "mvd operator renew" in done.stderr
 
 
-def test_the_new_token_survives_a_failed_write(tmp_path: Path, env: dict[str, str]) -> None:
+@pytest.mark.parametrize(
+    ("tool", "script"),
+    [
+        ("mv", "exit 1"),
+        ("cat", f'case "$1" in *.new.*) ;; *) exec {CAT} "$@" ;; esac'),
+    ],  # the rename fails; the file reads back empty
+)
+def test_the_new_token_survives_a_failed_write(
+    tmp_path: Path, env: dict[str, str], tool: str, script: str
+) -> None:
     token = _token_file(tmp_path)
     _due(env)
     _answer(env, "POST", 201, {"token": NEW, "expires_at": "2027-03-22T10:00:00+00:00"})
-    (token.parent / "agent-a.token.new").mkdir()  # the new file cannot be made
+    broken = Path(env["FAKE_DIR"]) / "bin" / tool
+    broken.write_text(f"#!/bin/sh\n{script}\n")
+    broken.chmod(0o755)
     done = _run(env, URL, str(token))
     assert done.returncode == 1
     assert token.read_text() == OLD + "\n"
-    [kept] = [p for p in _kept(token) if p.is_file()]
+    [kept] = _kept(token)
     assert json.loads(kept.read_text())["token"] == NEW
     assert NEW not in done.stdout + done.stderr
 
@@ -199,6 +211,34 @@ def test_a_lost_answer_to_the_renewal_says_what_to_do(tmp_path: Path, env: dict[
     done = _run(env, URL, str(token))
     assert done.returncode == 1
     assert "mvd operator renew" in done.stderr
+    assert _kept(token) == []
+
+
+def test_a_gateway_error_on_the_renewal_says_what_to_do(
+    tmp_path: Path, env: dict[str, str]
+) -> None:
+    token = _token_file(tmp_path)
+    _due(env)
+    _answer(env, "POST", 502, {"detail": "bad gateway"})
+    done = _run(env, URL, str(token))
+    assert done.returncode == 1
+    assert token.read_text() == OLD + "\n"
+    assert "mvd operator renew" in done.stderr
+
+
+def test_a_stopped_run_leaves_nothing_behind(tmp_path: Path, env: dict[str, str]) -> None:
+    token = _token_file(tmp_path)
+    curl = Path(env["FAKE_DIR"]) / "bin" / "curl"
+    curl.write_text("#!/bin/sh\nkill -TERM $SCRIPT_PID\n")
+    wrapper = f'export SCRIPT_PID=$$; exec "{SH}" "{SCRIPT}" "$@"'
+    done = subprocess.run(
+        [SH, "-c", wrapper, "sh", URL, str(token)],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert done.returncode == 143
     assert _kept(token) == []
 
 

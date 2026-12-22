@@ -21,17 +21,19 @@ umask 077
 # The answer goes next to the token file, so a directory that cannot be written fails before
 # the renewal. Once a renewal may have happened, the answer can hold the only copy of the new
 # token: from then on it is kept unless the new token is in place or MVD refused.
-answer=$(mktemp "$file.answer.XXXXXX")
 keep=
+new=
+answer=$(mktemp "$file.answer.XXXXXX")
 cleanup() {
   if [ -n "$keep" ] && [ -s "$answer" ]; then
     echo "renew-mvd-token: MVD's answer is kept in $answer" >&2
   else
     rm -f -- "$answer"
   fi
-  rm -f -- "$file.new"
+  [ -z "$new" ] || rm -f -- "$new"
 }
 trap cleanup EXIT
+trap 'exit 143' HUP INT TERM
 
 # call METHOD PATH: the HTTP status; the body goes to $answer. The header comes from stdin.
 call() {
@@ -55,14 +57,17 @@ lost='the old token may stop within the hour; if so, use mvd operator renew on t
 keep=1
 status=$(call POST /api/core/token/rotate) ||
   { echo "renew-mvd-token: no complete answer to the renewal; $lost" >&2; exit 1; }
-if [ "$status" != 201 ]; then
-  keep=
-  echo "renew-mvd-token: renewal refused ($status)" >&2
-  exit 1
-fi
-jq -er '.token | select(type == "string" and test("^[!-~]+$"))' "$answer" > "$file.new" ||
+case $status in
+  201) ;;
+  4??) keep=; echo "renew-mvd-token: renewal refused ($status)" >&2; exit 1 ;;
+  *) echo "renew-mvd-token: MVD answered $status to the renewal; $lost" >&2; exit 1 ;;
+esac
+# Read the written file back: a full disk must never put an empty token in place.
+new=$(mktemp "$file.new.XXXXXX") &&
+  token=$(jq -er '.token | select(type == "string" and test("^[!-~]+$"))' "$answer") &&
+  printf '%s\n' "$token" > "$new" && [ "$(cat "$new")" = "$token" ] ||
   { echo "renew-mvd-token: the new token could not be written; $lost" >&2; exit 1; }
-mv -f -- "$file.new" "$file" ||
+mv -f -- "$new" "$file" ||
   { echo "renew-mvd-token: the new token could not be put in place; $lost" >&2; exit 1; }
 keep=
 echo "renew-mvd-token: renewed, the new token ends $(jq -r .expires_at "$answer")"
