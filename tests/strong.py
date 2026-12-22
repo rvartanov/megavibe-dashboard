@@ -22,7 +22,7 @@ def make_strong(core: Core, browser: TestClient) -> None:
         ).fetchone()
         token, person = str(row[0]), str(row[1])
         conn.execute(
-            "INSERT INTO passkey (id, principal, credential_id, public_key, user_handle, rp_id,"
+            "INSERT OR IGNORE INTO passkey (id, principal, credential_id, public_key, user_handle, rp_id,"
             " name, token, created_at) VALUES (?, ?, ?, x'00', x'00',"
             " 'mvd.example.test', 'key a', ?, '2026-01-01T00:00:00+00:00')",
             ("pk_" + token, person, "cred-" + token, token),

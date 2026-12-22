@@ -35,6 +35,9 @@ function errorText(ctx, error) {
   return ctx.t("oauth.error.generic");
 }
 
+// The session is too old, or was not started with a passkey or a password and second step.
+const needsSignIn = (error) => error.status === 403 && (!error.detail?.code || error.detail.code === "strong_sign_in");
+
 function signInAgain(ctx) {
   const { main, t } = ctx;
   main.innerHTML = `<h1>${esc(t("oauth.title"))}</h1><p role="alert">${esc(t("oauth.sign_in_again"))}</p>
@@ -77,7 +80,7 @@ export async function showOAuth(ctx) {
     actions = await ctx.json(`${API}/actions`);
   } catch (error) {
     if (error.signin) throw error;
-    if (error.status === 403 && !error.detail?.code) return signInAgain(ctx);
+    if (needsSignIn(error)) return signInAgain(ctx);
     main.innerHTML = `<h1>${esc(t("oauth.title"))}</h1><p class="ds-callout ds-callout--warning" role="alert">${esc(errorText(ctx, error))}</p>`;
     return;
   }
@@ -129,7 +132,7 @@ export async function showOAuth(ctx) {
       location.assign(answer.redirect);
     } catch (error) {
       for (const button of main.querySelectorAll("button")) button.disabled = false;
-      if (error.status === 403 && !error.detail?.code) return signInAgain(ctx);
+      if (needsSignIn(error)) return signInAgain(ctx);
       say(errorText(ctx, error));
     }
   };

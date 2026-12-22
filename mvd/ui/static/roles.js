@@ -280,7 +280,7 @@ export async function showRoles(ctx) {
         await again("roles.connect.done");
         main.querySelector(`[data-copied="${CSS.escape(answer.assignment)}"]`)?.closest(".ds-callout")?.querySelector("input")?.focus();
       } catch (error) {
-        say(error?.status === 403 && !error.detail?.code ? t("roles.connect.sign_in_again") : errorText(ctx, error));
+        say(error?.status === 403 && (!error.detail?.code || error.detail.code === "strong_sign_in") ? t("roles.connect.sign_in_again") : errorText(ctx, error));
       }
     });
   }
