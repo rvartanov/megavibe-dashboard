@@ -85,6 +85,8 @@ def tools(service: Service, actions: Mapping[str, str]) -> list[Tool]:
 
     def create(who: Principal, args: Mapping[str, Any]) -> dict[str, Any]:
         given = {k: v for k, v in args.items() if k != "title"}
+        if set(given) - set(content):
+            raise ToolError(f"fields are title, {', '.join(content)}")
         return {"task": service.create(who, args.get("title"), **given)}
 
     def move(who: Principal, args: Mapping[str, Any]) -> dict[str, Any]:

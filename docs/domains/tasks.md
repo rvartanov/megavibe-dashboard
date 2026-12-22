@@ -21,7 +21,9 @@ the API and the MCP tools. The page, pings and the move of conversation tasks an
 - A **link** is a kind (`conversation`, `message`, `case`, `page`, `resource`, `approval`,
   `url`) and a reference, never a copy of what it points at.
 - **Every change is a version**, with who made it, as which role and when. Undo puts an
-  earlier version back as a new one. The order within a column is not part of a version.
+  earlier version back as a new one. When an agent acts for a person (an instruction or a
+  standing order), `via` names the agent. What a task said, in versions or comments, while it
+  was on a board you may not read stays hidden. The order within a column is not part of a version.
   Tasks, versions and comments are never deleted (the store refuses it). At most 1,000 open
   tasks per board and 200 comments of 4,000 characters per task.
 
@@ -44,7 +46,9 @@ The scope is the board: `board:<name>`. Without `tasks.task.read` on its board a
 | `tasks.board.manage` | write | Add, rename or archive a board |
 
 Moving a task to another board needs `update` on both. An undo needs every right the same
-change by hand needs. Such a change is recorded once, in the strictest mode of those rights.
+change by hand needs. Such a change is recorded once, in the strictest mode of those rights and
+under the right that asks for it, so an approver must hold that right. When two of the rights
+each ask for an approval, the change is refused: do it in steps, or let a person do it.
 
 Role templates: `task-reader` (read) and `task-editor` (everything except managing boards).
 

@@ -237,6 +237,8 @@ def test_undo_puts_back_and_needs_the_rights_of_the_change(
     assert (closed["status"], closed["outcome"], closed["note"]) == ("done", "refused", "no")
     assert closed["closed_at"]
     a("POST", "/tasks/T-1/undo", 400, to_version=99)
+    a("POST", "/tasks/T-1/undo", 400, to_version=10**30)
+    a("POST", "/tasks/T-1/undo", 400, to_version=-1)
 
 
 def test_the_strictest_mode_of_all_rights_counts(
@@ -257,9 +259,13 @@ def test_history_of_a_board_out_of_reach_stays_hidden(
     a("POST", "/boards", 201, name="household", title="Household")
     a.add("Private wording", board="household")
     a("PATCH", "/tasks/T-1", version=1, title="Neutral wording")
+    a("POST", "/tasks/T-1/comments", 201, text="Private wording too")
     a("PATCH", "/tasks/T-1", version=2, board="estate")
+    a("POST", "/tasks/T-1/comments", 201, text="Now here")
     b = _user(core, client, admin, "agent-b", scope="board:estate")
     seen = b("GET", "/tasks/T-1")
+    assert [c["text"] for c in seen["comments"]] == [None, "Now here"]
+    assert a("GET", "/tasks/T-1")["comments"][0]["text"] == "Private wording too"
     assert [v["task"] is None for v in seen["versions"]] == [False, True, True]
     assert "Private wording" not in str(seen)
     b("POST", "/tasks/T-1/undo", 400, to_version=1)
@@ -498,6 +504,9 @@ def test_the_tools_do_the_same_with_the_same_rights(
         ("task_list", {"limit": -1}),
         ("task_list", {"owner": 3}),
         ("task_undo", {"id": "T-1", "to_version": True}),
+        ("task_undo", {"id": "T-1", "to_version": 10**30}),
+        ("task_create", {"title": "x", "who": "y"}),
+        ("task_create", {"title": "x", "status": "done"}),
     ],
 )
 def test_bad_tool_arguments_get_a_message(
@@ -506,3 +515,65 @@ def test_bad_tool_arguments_get_a_message(
     a.add()
     with pytest.raises(ToolError):
         _tool(core, a, name, args)
+
+
+def test_an_approver_must_hold_the_right_that_asks(
+    core: Core, client: TestClient, admin: Principal, a: User
+) -> None:
+    a("POST", "/boards", 201, name="household", title="Household")
+    a.add()
+    b = _user(core, client, admin, "agent-b", (READ,))
+    core.permissions.grant(b.who, by=admin, pattern=UPDATE, scope="board:estate")
+    core.permissions.grant(b.who, by=admin, pattern=UPDATE, scope="board:household", mode="approve")
+    body = {"version": 1, "board": "household"}
+    waiting = b("PATCH", "/tasks/T-1", 202, **body)["detail"]
+    with core.store.reading() as conn:
+        row = conn.execute("SELECT action, scope FROM approval").fetchone()
+    assert (waiting["status"], *row) == ("approval_required", UPDATE, "board:household")
+    # Both rights in mode approve: one approver could not answer for both.
+    c = _user(core, client, admin, "agent-c", (READ,))
+    core.permissions.grant(c.who, by=admin, pattern=UPDATE, mode="approve")
+    c("PATCH", "/tasks/T-1", 400, **body)
+    assert a("GET", "/tasks/T-1")["task"]["board"] == "estate"
+
+
+def test_a_proposal_covers_one_missing_right_and_is_spent_with_the_change(
+    core: Core, client: TestClient, admin: Principal, a: User
+) -> None:
+    a("POST", "/boards", 201, name="household", title="Household")
+    a.add()
+    b = _user(core, client, admin, "agent-b", (READ,))
+    b.headers["MVD-Propose"] = "1"
+    body = {"version": 1, "board": "household"}
+    # Two rights missing: refused, nothing filed.
+    b("PATCH", "/tasks/T-1", 403, **body)
+    core.permissions.grant(b.who, by=admin, pattern=UPDATE, scope="board:estate")
+    b("PATCH", "/tasks/T-1", 202, **body)
+    with core.store.reading() as conn:
+        rows = conn.execute("SELECT action, scope FROM proposal").fetchall()
+    assert [tuple(r) for r in rows] == [(UPDATE, "board:household")]
+
+
+def test_only_who_may_set_an_owner_learns_whether_a_name_exists(
+    core: Core, client: TestClient, admin: Principal, a: User
+) -> None:
+    a.add()
+    b = _user(core, client, admin, "agent-b", (READ,))
+    for name in ("agent-a", "no-such-name"):
+        b("PATCH", "/tasks/T-1", 403, version=1, owner=name)
+        assert b("GET", f"/tasks?owner={name}")["tasks"] == []
+    a("PATCH", "/tasks/T-1", 400, version=1, owner="no-such-name")
+
+
+def test_the_history_names_who_acts_for_a_person(core: Core, admin: Principal, a: User) -> None:
+    a.add()
+    acting = core.on_behalf(admin.id, "role:concierge via agent:helper instruction=x")
+    assert acting is not None
+    service = tasks.Service(core, core.perform)
+    service.comment(acting, "T-1", "for you")
+    service.close(acting, "T-1", "done")
+    seen = a("GET", "/tasks/T-1")
+    for entry in (seen["versions"][0], seen["comments"][0]):
+        assert entry["author_name"] == "admin"
+        assert entry["via"].startswith("role:concierge via agent:helper")
+    assert seen["versions"][1]["via"] is None

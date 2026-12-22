@@ -91,7 +91,12 @@ ROLES = (
 )
 
 Perform = Callable[..., Any]
+_KEEP = object()
 UPDATABLE = ("title", "text", "owner", "due", "priority", "labels", "links", "board")
+
+
+class UnknownOwner(TaskError):
+    """Nobody by this name: only told to someone who may give a task an owner."""
 
 
 class Service:
@@ -136,15 +141,20 @@ class Service:
         outcome: Callable[[Any], str] | None = None,
     ) -> Any:
         """Run one change that needs every ``(action, scope)`` of ``needs``: recorded once,
-        under the first, in the strictest of their modes."""
-        permissions = self._core.permissions
-        (action, scope), *others = needs
-        floors = []
-        for other, on in others:
-            mode = permissions.mode(who, other, on)
-            if mode is None:
-                self._perform(who, other, lambda: None, scope=on, detail=detail)
-            floors.append(mode or Mode.FREE)
+        in the strictest of their modes and under the right that asks for it, so whoever
+        approves it or a proposal for it is judged on that right."""
+        modes = [(need, self._core.permissions.mode(who, *need)) for need in dict.fromkeys(needs)]
+        missing = [need for need, mode in modes if mode is None]
+        held = [(need, mode) for need, mode in modes if mode is not None]
+        floor = strictest(mode for _, mode in held)
+        if len(missing) > 1:
+            # One proposal covers one right, so this cannot be proposed (nor done).
+            floor = Mode.APPROVE
+        elif not missing and [m for _, m in held].count(Mode.APPROVE) > 1:
+            raise TaskError(
+                "this change needs two approvals; do it in steps or ask a person to do it"
+            )
+        action, scope = missing[0] if missing else next(n for n, m in held if m is floor)
         return self._perform(
             who,
             action,
@@ -152,7 +162,7 @@ class Service:
             scope=scope,
             detail=detail,
             outcome_detail=outcome,
-            at_least=strictest(floors),
+            at_least=floor,
         )
 
     # -- owners ---------------------------------------------------------------
@@ -182,7 +192,7 @@ class Service:
             )
             if found is not None and found.active:
                 return "principal", found.id
-        raise TaskError("no such owner")
+        raise UnknownOwner("no such owner")
 
     def owner_reads(self, kind: str, ref: str, board: str) -> bool:
         """Whether an owner can read the board: with its own or its groups' rights, or
@@ -301,7 +311,10 @@ class Service:
         if owner == "me":
             owners = self.mine(who)
         elif owner is not None and owner != "nobody":
-            kind, ref = self._owner(who, owner)
+            try:
+                kind, ref = self._owner(who, owner)
+            except UnknownOwner:
+                return []
             owners = [(kind, ref)] if kind and ref else None
         found = self.store.find(
             boards,
@@ -321,9 +334,18 @@ class Service:
         task = self._visible(who, task_id)
         return {
             "task": self.show(task),
-            "comments": self.store.comments(task.number),
+            "comments": self.comments(who, task),
             "versions": self.versions(who, task),
         }
+
+    def comments(self, who: Principal, task: Task) -> list[dict[str, Any]]:
+        """The comments; the words of one written while the task was on a board the caller
+        may not read are left out."""
+        found = self.store.comments(task.number)
+        for comment in found:
+            if not self._reads(who, comment.pop("board")):
+                comment["text"] = None
+        return found
 
     def versions(self, who: Principal, task: Task) -> list[dict[str, Any]]:
         """The last versions. What the task held while it was on a board the caller may not
@@ -384,14 +406,14 @@ class Service:
             "board": check_board_name,
         }
         for name, value in given.items():
-            if name == "owner":
-                fields["owner_kind"], fields["owner"] = self._owner(who, value)
-            else:
+            if name != "owner":
                 fields[name] = checks[name](value)
         needs = [(UPDATE, task.scope)]
         if fields.get("board", task.board) != task.board:
             needs.append((UPDATE, board_scope(fields["board"])))
-        return self._change(who, task, needs, fields, "updated", version=version)
+        return self._change(
+            who, task, needs, fields, "updated", version=version, owner=given.get("owner", _KEEP)
+        )
 
     def move(
         self,
@@ -477,10 +499,16 @@ class Service:
     def comment(self, who: Principal, task_id: object, text: object) -> dict[str, Any]:
         task = self._visible(who, task_id)
         size = len(text) if isinstance(text, str) else 0
+
+        def run() -> dict[str, Any]:
+            made = self.store.comment(who, task, text)
+            made.pop("board")
+            return made
+
         result: dict[str, Any] = self._do(
             who,
             [(COMMENT, task.scope)],
-            lambda: self.store.comment(who, task, text),
+            run,
             f"task={task.id} len={size}",
             lambda c: f"comment={c['id']}",
         )
@@ -494,20 +522,25 @@ class Service:
         fields: Mapping[str, Any],
         change: str,
         version: int | None = None,
+        owner: object = _KEEP,
     ) -> dict[str, Any]:
         def run() -> Task:
-            board = fields.get("board", task.board)
-            if "owner" in fields or "owner_kind" in fields or board != task.board:
+            put = dict(fields)
+            if owner is not _KEEP:
+                # Looked up only now: whether a name exists is for who may change the owner.
+                put["owner_kind"], put["owner"] = self._owner(who, owner)
+            board = put.get("board", task.board)
+            if "owner" in put or "owner_kind" in put or board != task.board:
                 self._check_owner(
-                    fields.get("owner_kind", task.owner_kind),
-                    fields.get("owner", task.owner),
+                    put.get("owner_kind", task.owner_kind),
+                    put.get("owner", task.owner),
                     board,
                 )
             if board != task.board:
                 self.store.board(board)
-            return self.store.change(who, task, fields, change, version=version)
+            return self.store.change(who, task, put, change, version=version)
 
-        named = ",".join(sorted(fields))
+        named = ",".join(sorted({*fields, *(() if owner is _KEEP else ("owner",))}))
         done = self._do(
             who, needs, run, f"task={task.id} {change} fields={named}", lambda t: f"v{t.version}"
         )

@@ -50,6 +50,7 @@ MAX_BOARDS = 50
 LIST_LIMIT = 500
 VERSIONS_SHOWN = 20
 CLOSED_DAYS = 30
+MAX_VERSION = 2**31
 
 BOARD = re.compile(r"[a-z][a-z0-9_-]{0,39}")
 _URL = re.compile(r"https?://[^\s<>\"']+")
@@ -109,6 +110,7 @@ SCHEMA = Schema(
                     at       TEXT NOT NULL,
                     author   TEXT NOT NULL REFERENCES principal(id),
                     role     TEXT,
+                    via      TEXT,
                     change   TEXT NOT NULL,
                     fields   TEXT NOT NULL,
                     snapshot TEXT NOT NULL,
@@ -121,6 +123,8 @@ SCHEMA = Schema(
                     at     TEXT NOT NULL,
                     author TEXT NOT NULL REFERENCES principal(id),
                     role   TEXT,
+                    via    TEXT,
+                    board  TEXT NOT NULL,
                     text   TEXT NOT NULL,
                     UNIQUE (task, seq)
                 ) STRICT""",
@@ -296,6 +300,14 @@ def _board(row: sqlite3.Row | tuple[Any, ...]) -> Board:
     return Board(str(row[0]), str(row[1]), json.loads(str(row[2])), row[3] is not None)
 
 
+def acting_for(who: Principal) -> str | None:
+    """Who really acts when someone acts for a person (an instruction or a standing order):
+    the history names it next to that person."""
+    if who.standing is not None:
+        return who.standing.agent_actor
+    return who.via
+
+
 def parse_id(value: object) -> int:
     """``T-42`` or ``42``; anything else is no task."""
     if isinstance(value, str) and (m := re.fullmatch(r"(?:[Tt]-)?([1-9]\d{0,11})", value)):
@@ -433,28 +445,30 @@ class Tasks:
     def comments(self, number: int) -> list[dict[str, Any]]:
         with self._store.reading() as conn:
             rows = conn.execute(
-                "SELECT c.id, c.at, c.author, p.name, c.role, c.text FROM task_comment c"
+                "SELECT c.id, c.at, c.author, p.name, c.role, c.via, c.board, c.text"
+                " FROM task_comment c"
                 " JOIN principal p ON p.id = c.author WHERE c.task = ? ORDER BY c.seq",
                 (number,),
             ).fetchall()
-        keys = ("id", "at", "author", "author_name", "role", "text")
+        keys = ("id", "at", "author", "author_name", "role", "via", "board", "text")
         return [dict(zip(keys, r, strict=True)) for r in rows]
 
     def versions(self, number: int, limit: int = VERSIONS_SHOWN) -> list[dict[str, Any]]:
         """The newest versions first: who changed what, and the task as it was then."""
         with self._store.reading() as conn:
             rows = conn.execute(
-                "SELECT v.version, v.at, v.author, p.name, v.role, v.change, v.fields, v.snapshot"
+                "SELECT v.version, v.at, v.author, p.name, v.role, v.via, v.change, v.fields,"
+                " v.snapshot"
                 " FROM task_version v JOIN principal p ON p.id = v.author"
                 " WHERE v.task = ? ORDER BY v.version DESC LIMIT ?",
                 (number, limit),
             ).fetchall()
-        keys = ("version", "at", "author", "author_name", "role", "change")
+        keys = ("version", "at", "author", "author_name", "role", "via", "change")
         return [
             {
-                **dict(zip(keys, r[:6], strict=True)),
-                "fields": json.loads(str(r[6])),
-                "task": json.loads(str(r[7])),
+                **dict(zip(keys, r[:7], strict=True)),
+                "fields": json.loads(str(r[7])),
+                "task": json.loads(str(r[8])),
             }
             for r in rows
         ]
@@ -462,6 +476,8 @@ class Tasks:
     def snapshot(self, number: int, version: object) -> dict[str, Any]:
         if not isinstance(version, int) or isinstance(version, bool):
             raise TaskError("a version is a whole number")
+        if not 1 <= version <= MAX_VERSION:
+            raise TaskError("this task has no such version")
         with self._store.reading() as conn:
             row = conn.execute(
                 "SELECT snapshot FROM task_version WHERE task = ? AND version = ?",
@@ -588,8 +604,8 @@ class Tasks:
             if count >= MAX_COMMENTS:
                 raise Conflict(f"a task holds at most {MAX_COMMENTS} comments")
             conn.execute(
-                "INSERT INTO task_comment (id, task, seq, at, author, role, text)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO task_comment (id, task, seq, at, author, role, via, board, text)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     "tc_" + secrets.token_hex(8),
                     task.number,
@@ -597,6 +613,8 @@ class Tasks:
                     utc_now(),
                     who.id,
                     who.role,
+                    acting_for(who),
+                    task.board,
                     body,
                 ),
             )
@@ -630,14 +648,15 @@ class Tasks:
         conn: sqlite3.Connection, who: Principal, task: Task, change: str, fields: Sequence[str]
     ) -> None:
         conn.execute(
-            "INSERT INTO task_version (task, version, at, author, role, change, fields, snapshot)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO task_version (task, version, at, author, role, via, change, fields,"
+            " snapshot) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 task.number,
                 task.version,
                 task.updated_at,
                 who.id,
                 who.role,
+                acting_for(who),
                 change,
                 json.dumps(list(fields)),
                 json.dumps(task.snapshot(), ensure_ascii=False),
