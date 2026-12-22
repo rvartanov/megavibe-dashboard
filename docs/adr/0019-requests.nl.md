@@ -32,7 +32,9 @@ Twee dingen lijken erop maar passen niet:
    "goedgekeurd" betekent niets.
 3. **Alleen die persoon beslist**, als zichzelf, in een browser met een passkey-inlog (of een
    wachtwoord met tweede stap). Een bearer-token, ook dat van de persoon zelf, en een sessie uit
-   een token of link worden geweigerd, omdat een agent die kan hebben. Er is geen MCP-tool om te
+   een token of link worden geweigerd, omdat een agent die kan hebben. (Wie het volledige, onbeperkte
+   token van een persoon heeft, kan daar nu nog een passkey mee toevoegen; dat dichten hoort bij
+   het inloggen in core, dus een agent krijgt nooit zo'n token.) Er is geen MCP-tool om te
    beslissen. De sessie hoeft niet vers te zijn (anders dan bij een goedkeuring), dus het is één
    tik: een sessie stopt toch na 30 minuten stilte, en het antwoord geeft geen rechten.
 4. **Een ja is een antwoord, geen recht.** De uitvoerder heeft nog steeds zijn eigen rechten
@@ -46,8 +48,9 @@ Twee dingen lijken erop maar passen niet:
    Afwijzen en een aanvulling die meegaat; de aandachtslijst (soort `decide`); en een push met de
    vrager en de samenvatting, per mail als er geen apparaat is. De vrager is de afzender, dus
    zijn eigen limiet van 10 per uur telt.
-7. **Het antwoord** staat ook als bericht van de persoon in het gesprek. Het noemt de vrager en
-   de uitvoerder, wat beide wekt. Niemand krijgt bericht van een verlopen verzoek; het staat in
+7. **Het antwoord** staat ook als bericht van de persoon in het gesprek: vaste woorden, het id van
+   het verzoek en de eigen aanvulling, nooit tekst van de vrager. Het noemt de vrager en de
+   uitvoerder, wat beide wekt. Niemand krijgt bericht van een verlopen verzoek; het staat in
    `request_list`.
 8. **Rechten:** `communication.request.create` (vraagt ook `message.write`) en
    `communication.request.decide`, beide `write`, in beide rolsjablonen voor gesprekken. Aan

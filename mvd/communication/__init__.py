@@ -313,8 +313,7 @@ class Service:
                 # Deciding is for the person in their own browser, so not an action here.
                 "actions": ["open"],
             }
-            for r in self.requests.involving(who, {c.id for c in readable}, "pending")
-            if r.person == who.id
+            for r in self.requests.involving(who, {c.id for c in readable}, "pending", for_me=True)
         ]
         return self.store.attention(who, readable, waiting)
 
@@ -343,7 +342,9 @@ class Service:
                 action=fields.get("action"),
                 days=fields.get("days", DEFAULT_DAYS),
                 may_decide=lambda p: (
-                    permissions.allowed(p, READ, scope) and permissions.allowed(p, DECIDE, scope)
+                    permissions.allowed(p, READ, scope)
+                    # A decision that itself waits for an approval would never come.
+                    and permissions.mode(p, DECIDE, scope) in (Mode.FREE, Mode.REPORT)
                 ),
                 principal=self._core.identities.get,
             )
@@ -382,11 +383,14 @@ class Service:
         result: dict[str, Any] = self._perform(who, READ, found.to_json, scope=conversation.scope)
         return result
 
-    def involving(self, who: Principal, state: str | None) -> list[dict[str, Any]]:
-        """The requests the caller asked, does or decides, newest first."""
-        self._require_some(who, READ)
+    def involving(
+        self, who: Principal, state: str | None, *, for_me: bool = False
+    ) -> list[dict[str, Any]]:
+        """The requests the caller asked, does or decides (``for_me``: decides), newest
+        first. Without a right to read there are none: the Reception asks this for
+        everyone, so that is no refusal to record."""
         readable = {c.id for c in self.readable(who)}
-        return [r.to_json() for r in self.requests.involving(who, readable, state)]
+        return [r.to_json() for r in self.requests.involving(who, readable, state, for_me=for_me)]
 
     def decide(
         self, who: Principal, request_id: str, *, approve: bool, note: str
@@ -624,9 +628,13 @@ def router(core: Core) -> APIRouter:
             return {"request": service.ask(who, conversation_id, body.model_dump())}
 
     @api.get("/requests")
-    def requests(who: CallerDep, state: str | None = Query(default=None)) -> dict[str, Any]:
+    def requests(
+        who: CallerDep,
+        state: str | None = Query(default=None),
+        for_me: bool = Query(default=False),
+    ) -> dict[str, Any]:
         with _errors():
-            return {"requests": service.involving(who, state)}
+            return {"requests": service.involving(who, state, for_me=for_me)}
 
     @api.get("/requests/{request_id}")
     def request(request_id: str, who: CallerDep) -> dict[str, Any]:

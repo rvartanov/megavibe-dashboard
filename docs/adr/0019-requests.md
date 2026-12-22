@@ -31,7 +31,9 @@ person agreed. Two things look alike but do not fit:
    "approved" means nothing.
 3. **Only that person decides**, as themselves, in a browser signed in with a passkey (or a
    password with a second step). A bearer token, also the person's own, and a session made
-   from a token or a link are refused, because an agent may hold those. There is no MCP tool
+   from a token or a link are refused, because an agent may hold those. (Whoever holds a
+   person's full, unrestricted token can today add a passkey with it; closing that belongs to
+   sign-in in core, so an agent never gets such a token.) There is no MCP tool
    to decide. The session need not be fresh (unlike an approval), so it is one tap: a session
    ends after 30 idle minutes anyway, and the answer gives no rights.
 4. **A yes is an answer, not a right.** The one who does the work still needs its own grants,
@@ -44,8 +46,9 @@ person agreed. Two things look alike but do not fit:
    Approve, Refuse and a note that goes along; the attention list (kind `decide`); and a push
    with the asker and the summary, by mail when there is no device. The asker is the sender,
    so its own limit of 10 an hour counts.
-7. **The answer** is also written into the conversation as the person's message. It mentions
-   the asker and the one who does the work, which wakes both. Nobody is told of an expired
+7. **The answer** is also written into the conversation as the person's message: fixed words,
+   the request's id and their own note, never the asker's text. It mentions the asker and the
+   one who does the work, which wakes both. Nobody is told of an expired
    request; it shows in `request_list`.
 8. **Rights:** `communication.request.create` (also needs `message.write`) and
    `communication.request.decide`, both `write`, in both conversation role templates. Nobody

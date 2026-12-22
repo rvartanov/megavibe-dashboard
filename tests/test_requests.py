@@ -17,6 +17,7 @@ from mvd.communication.requests import ASK, DECIDE, PENDING_LIMIT
 from mvd.core.context import Core
 from mvd.core.identity import Kind, Principal
 from mvd.core.mcp import run_tool, tools_of, visible
+from mvd.core.permissions import Mode
 from mvd.core.sessions import COOKIE
 
 MVD = "https://mvd.example.test"
@@ -143,7 +144,11 @@ def test_ask_approve_with_a_note_and_the_worker_sees_it(estate: Estate) -> None:
     read = estate.call(estate.worker, "hub_read", conversation=estate.cid)
     assert [r["id"] for r in read["requests"]] == [asked["id"]]
     assert read["messages"][-1]["reply_to"] == asked["message"]
-    assert "Only the homepage" in read["messages"][-1]["text"]
+    # Under the person's name: fixed words and their own note, nothing the asker wrote.
+    assert read["messages"][-1]["author"] == estate.person.id
+    assert read["messages"][-1]["text"] == (
+        f"Toegestaan / Approved ({asked['id']})\n\nOnly the homepage"
+    )
 
 
 def test_refuse_and_decide_once(estate: Estate) -> None:
@@ -220,6 +225,10 @@ def test_deciding_needs_the_grant(core: Core, estate: Estate) -> None:
         ({"days": 0}, "days is"),
         ({"days": True}, "days is"),
         ({"summary": "two\nlines"}, "one line"),
+        ({"summary": "two\u2028lines"}, "one line"),
+        ({"summary": "two\x85lines"}, "one line"),
+        ({"summary": "live \u202eton od"}, "reading direction"),
+        ({"action": "live \u2067ton od"}, "reading direction"),
         ({"action": "x" * 4001}, "longer"),
     ],
 )
@@ -350,7 +359,7 @@ def test_the_answer_wakes_the_asker_and_the_worker(
     assert {estate.asker.id, estate.worker.id} <= set(woken)
 
 
-def test_a_note_or_summary_with_an_at_sign_never_blocks_the_answer(estate: Estate) -> None:
+def test_a_note_with_an_at_sign_never_blocks_the_answer(estate: Estate) -> None:
     rid = estate.ask()["id"]
     assert estate.decide(rid, note="Ask @agent-c first").status_code == 200
 
@@ -391,3 +400,78 @@ def test_open_requests_per_asker_are_limited(core: Core, estate: Estate) -> None
         action="A thing",
     )
     assert "open requests" in why
+
+
+def test_nobody_is_asked_whose_answer_would_wait_for_an_approval(
+    core: Core, estate: Estate
+) -> None:
+    strict = core.identities.add("person-c", Kind.PERSON)
+    for pattern in (READ, WRITE):
+        core.permissions.grant(strict, by=estate.person, pattern=pattern)
+    core.permissions.grant(strict, by=estate.person, pattern=DECIDE, mode=Mode.APPROVE)
+    made = estate.call(estate.asker, "hub_start", title="Two", members=["person-c"])
+    why = estate.refused(
+        estate.asker,
+        "request_create",
+        conversation=made["conversation"]["id"],
+        person="person-c",
+        kind="work",
+        summary="A line",
+        action="A thing",
+    )
+    assert "no right to decide" in why
+
+
+def test_the_routes_ask_list_and_show(core: Core, estate: Estate) -> None:
+    client = TestClient(create_app(core), base_url=MVD)
+
+    def bearer(who: Principal) -> dict[str, str]:
+        return {"Authorization": f"Bearer {core.identities.issue_token(who.id, 't')[1]}"}
+
+    body = {"person": "person-a", "kind": "work", "summary": "A line", "action": "A thing"}
+    url = f"{API}/conversations/{estate.cid}/requests"
+    made = client.post(url, json=body, headers=bearer(estate.asker))
+    assert made.status_code == 201, made.text
+    request = made.json()["request"]
+    assert request["worker"] == estate.asker.id  # default: the asker does it itself
+    assert client.post(url, json=body, headers=bearer(estate.outsider)).status_code == 404
+
+    def listed(who: Principal, query: str = "") -> list[str]:
+        answer = client.get(f"{API}/requests{query}", headers=bearer(who))
+        assert answer.status_code == 200, answer.text
+        return [r["id"] for r in answer.json()["requests"]]
+
+    assert listed(estate.person, "?state=pending&for_me=true") == [request["id"]]
+    assert listed(estate.asker) == [request["id"]]
+    assert listed(estate.asker, "?for_me=true") == []
+    assert listed(estate.outsider) == []
+    assert client.get(f"{API}/requests?state=x", headers=bearer(estate.asker)).status_code == 400
+    one = f"{API}/requests/{request['id']}"
+    assert client.get(one, headers=bearer(estate.worker)).json()["request"] == request
+    assert client.get(one, headers=bearer(estate.outsider)).status_code == 404
+
+
+def test_the_reception_question_without_rights_is_not_a_refusal(core: Core, estate: Estate) -> None:
+    nobody = core.identities.add("person-c", Kind.PERSON)
+    before = estate.audit().count("denied")
+    answer = _browser(core, nobody.id).get(f"{API}/requests?state=pending&for_me=true")
+    assert answer.json() == {"requests": []}
+    assert estate.audit().count("denied") == before
+
+
+def test_a_link_session_and_a_standing_order_header_do_not_decide(
+    core: Core, estate: Estate
+) -> None:
+    rid = estate.ask()["id"]
+    url = f"{API}/requests/{rid}/decision"
+    sid, _, _ = core.sessions.redeem_link(core.sessions.new_link(estate.person.id))
+    browser = TestClient(create_app(core), base_url=MVD)
+    browser.cookies.set(COOKIE, sid)
+    assert browser.post(url, json={"approve": True}, headers=ORIGIN).status_code == 403
+    agent = {
+        "Authorization": f"Bearer {core.identities.issue_token(estate.asker.id, 't')[1]}",
+        "MVD-For": "person-a",
+    }
+    client = TestClient(create_app(core), base_url=MVD)
+    assert client.post(url, json={"approve": True}, headers=agent).status_code == 403
+    assert estate.state(rid) == "pending"

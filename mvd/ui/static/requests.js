@@ -65,12 +65,17 @@ export function bindRequests(ctx, root, after) {
             method: "POST",
             body: JSON.stringify({ approve, note: card.querySelector("[name=note]").value.trim() }),
           });
-          await after(t(approve ? "communication.request.approved" : "communication.request.refused"));
         } catch (error) {
           if (error.signin) return ctx.signin();
           for (const b of buttons) b.disabled = false;
-          card.querySelector("[data-said]").textContent = t(error?.detail?.code === "strong_sign_in" ? "communication.request.strong" : "communication.request.failed");
+          card.querySelector("[data-said]").textContent = t(error?.detail?.code === "strong_sign_in" ? "communication.request.strong"
+            : error?.status === 202 ? "communication.error.waits" : "communication.request.failed");
+          return;
         }
+        // The answer is recorded; a page that does not redraw must not read as a failure.
+        const said = t(approve ? "communication.request.approved" : "communication.request.refused");
+        card.querySelector("[data-said]").textContent = said;
+        await after(said).catch((error) => { if (error.signin) ctx.signin(); });
       });
     }
   }
@@ -82,12 +87,11 @@ export async function requestsBlock(ctx) {
   let found;
   let me;
   try {
-    [me, { requests: found }] = await Promise.all([json("/api/core/me"), json(`${API}/requests?state=pending`)]);
+    [me, { requests: found }] = await Promise.all([json("/api/core/me"), json(`${API}/requests?state=pending&for_me=true`)]);
   } catch (error) {
     if (error.signin) throw error;
     return "";
   }
-  found = found.filter((r) => r.person === me.id);
   if (!found.length) return "";
   await Promise.all(REQUEST_ICONS.map(ctx.loadIcon));
   return `<section class="mvd-waits" aria-labelledby="reception-requests"><h2 id="reception-requests">${esc(t("communication.request.waiting", { count: found.length }))}</h2>

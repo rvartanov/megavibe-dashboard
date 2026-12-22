@@ -78,7 +78,7 @@ Under `/api/communication`:
   `{"up_to"?}`
 - `POST /messages/{id}/status` `{"status": "accepted" | "done" | "refused"}`
 - `POST /conversations/{id}/requests` `{"person", "worker"?, "kind", "summary", "action",
-  "days"?}`, `GET /requests?state=`, `GET /requests/{id}`, `POST /requests/{id}/decision`
+  "days"?}`, `GET /requests?state=&for_me=`, `GET /requests/{id}`, `POST /requests/{id}/decision`
   `{"approve", "note"?}` (browser only)
 - `GET /inbox`, `POST /inbox/seen` `{"up_to"}`, `GET /attention`
 
@@ -93,8 +93,8 @@ name, kind and per space `view`, `advise` or `manage` from the grants), `hub_par
 (you and the members of the conversations you may read) and `hub_wait` (`after`, `scope`
 `direct` or `all`, `timeout_seconds` 1 to 55, default 50: returns as soon as a message for
 you arrives, or empty after the timeout, with `up_to` for the next call; at most 4 open waits
-per principal and 16 in all). New in MVD: `request_create`, `request_get` and `request_list`. Wake settings and routes are core wake (ADR 0009); the
-handbook tools are in the docs domain.
+per principal and 16 in all). New in MVD: `request_create`, `request_get` and `request_list`.
+Wake settings and routes are core wake (ADR 0009); the handbook tools are in the docs domain.
 
 ## The page
 

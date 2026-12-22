@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import secrets
 import sqlite3
+import unicodedata
 from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -51,6 +52,8 @@ LIST_LIMIT = 100
 
 # What a request is about. Everything but ``work`` is marked on the card.
 KINDS = ("work", "delete", "access", "money", "publish", "on_name")
+# Controls that make a text read differently from what it says.
+BIDI = frozenset(("LRE", "RLE", "LRO", "RLO", "PDF", "LRI", "RLI", "FSI", "PDI"))
 STATES = ("pending", "approved", "refused", "expired")
 
 SCHEMA = Schema(
@@ -166,19 +169,25 @@ class Requests:
         return [_request(r, now) for r in rows if r is not None]
 
     def involving(
-        self, who: Principal, conversations: Collection[str], state: str | None = None
+        self,
+        who: Principal,
+        conversations: Collection[str],
+        state: str | None = None,
+        *,
+        for_me: bool = False,
     ) -> list[Request]:
         """Requests that ``who`` asked, does or decides, in these conversations, newest
-        first; with ``state`` only those in that state."""
+        first; with ``state`` only those in that state, with ``for_me`` only those that
+        ``who`` decides."""
         if state is not None and state not in STATES:
             raise ConversationError("status is pending, approved, refused or expired")
         now = _iso(datetime.now(UTC))
         found: list[Request] = []
         with self._store.reading() as conn:
             for row in conn.execute(
-                _SELECT + " WHERE r.asker = ? OR r.worker = ? OR r.person = ?"
+                _SELECT + " WHERE r.person = ? OR (? AND (r.asker = ? OR r.worker = ?))"
                 " ORDER BY r.created_at DESC",
-                (who.id,) * 3,
+                (who.id, not for_me, who.id, who.id),
             ):
                 request = _request(row, now)
                 if request.conversation in conversations and state in (None, request.status):
@@ -209,9 +218,12 @@ class Requests:
         if not isinstance(days, int) or isinstance(days, bool) or not 1 <= days <= MAX_DAYS:
             raise ConversationError(f"days is 1 to {MAX_DAYS}")
         line = clean_text(summary, "summary", MAX_SUMMARY)
-        if "\n" in line or "\t" in line:
+        if any(unicodedata.category(c) in ("Cc", "Zl", "Zp") for c in line):
             raise ConversationError("summary is one line")
         what = clean_text(action, "action", MAX_ACTION)
+        if any(unicodedata.bidirectional(c) in BIDI for c in line + what):
+            # The person must read what is stored.
+            raise ConversationError("no characters that change the reading direction")
         by = {m.principal: m.principal for m in conversation.members}
         by |= {m.name: m.principal for m in conversation.members if m.name not in by}
 
@@ -303,7 +315,9 @@ class Requests:
                 " WHERE id = ? AND status = 'pending'",
                 (status, _iso(datetime.now(UTC)), extra or None, found.id),
             )
-            text = f"{both('communication.request.said.' + status)}: {found.summary} ({found.id})"
+            # Under the person's name stand only fixed words and their own note, never what
+            # the asker wrote; ``reply_to`` points at the request.
+            text = f"{both('communication.request.said.' + status)} ({found.id})"
             message = self._conversations.post(
                 who,
                 conversation,
