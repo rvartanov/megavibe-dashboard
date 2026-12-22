@@ -256,6 +256,22 @@ def hub_db(path: Path) -> Path:
     return path
 
 
+def default_registers(source: Path) -> None:
+    """The registers a real hub makes by itself (hub ``registers._ensure_defaults``): named by
+    nobody, so without ``updated_by`` or owner, and without entries."""
+    db = sqlite3.connect(source)
+    db.executemany(
+        "INSERT INTO hb_register (name, title, about, fields, class, updated_at)"
+        " VALUES (?, ?, '', ?, 'shared', ?)",
+        [
+            (name, name.title(), json.dumps([{"name": "what", "type": "text"}]), at(2))
+            for name in ("access", "roles", "repos", "waiting")
+        ],
+    )
+    db.commit()
+    db.close()
+
+
 @pytest.fixture
 def setup(tmp_path: Path) -> tuple[Path, Path]:
     data = tmp_path / "data"
@@ -389,6 +405,37 @@ def test_apply_carries_the_handbook_with_every_version(
     ]
     assert same_moment(log[0][5], at(1, 23))
     core.store.close()
+
+
+def test_registers_the_hub_made_itself_go_to_the_first_administrator(
+    setup: tuple[Path, Path], capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    _, source = setup
+    default_registers(source)
+    data = tmp_path / "fresh"
+    # Without an administrator nobody can stand in: refused, also in the dry run.
+    for args in ((), ("--apply",)):
+        code, out = run(capsys, "--data", str(data), "--hub-db", str(source), *args)
+        assert code == 1
+        assert "mvd init" in out
+    assert counts(data)["principal"] == 0
+    assert cli.main(["init", "--data", str(data), "--admin", "admin-a"], env=EN) == 0
+    capsys.readouterr()
+    for args in ((), ("--apply",)):
+        code, out = run(capsys, "--data", str(data), "--hub-db", str(source), *args)
+        assert code == 0, out
+        assert "4 registers name nobody who changed them" in out
+    core = build_core(data)
+    admin = core.identities.by_name("admin-a")
+    alex = core.identities.by_name("alex-example")
+    assert admin
+    assert alex
+    with core.store.reading() as db:
+        by = dict(db.execute("SELECT name, updated_by FROM docs_register").fetchall())
+    core.store.close()
+    # A register that names who changed it keeps that name.
+    assert by.pop("components") == alex.id
+    assert by == dict.fromkeys(("access", "roles", "repos", "waiting"), admin.id)
 
 
 def test_apply_carries_conversations_members_messages_and_markers(
