@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from strong import make_strong
 
 from mvd.app import build_core, create_app
 from mvd.core import web as core_web
@@ -151,6 +152,7 @@ def test_a_decision_wakes_the_requester(core: Core) -> None:
     approval = _ask(client, token)
     browser = TestClient(create_app(core), base_url=MVD)
     assert browser.post(SESSION, json={"token": admin_token}, headers=ORIGIN).status_code == 200
+    make_strong(core, browser)
     decided = browser.post(
         f"/api/core/approvals/{approval}/decision", json={"approve": True}, headers=ORIGIN
     )

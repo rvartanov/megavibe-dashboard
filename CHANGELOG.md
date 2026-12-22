@@ -2,6 +2,8 @@
 
 ## Unreleased / Niet uitgebracht
 
+- Deciding an approval or a proposal asks for a strong sign-in from the last 15 minutes, as a standing order already did: a passkey, or a password with its second step. The page says so when the sign-in is another kind.
+- Een goedkeuring of voorstel beslissen vraagt een sterke aanmelding van hooguit 15 minuten oud, zoals een staande opdracht al deed: een passkey, of een wachtwoord met de tweede stap. De pagina zegt het als je anders bent aangemeld.
 - DNS key (#139): the systemd credential `dns-transip-key` works directly, by the same rule as the vault key; elsewhere the key file must be the service user's own, mode 0400 or 0600, and not a symlink.
 - DNS-sleutel (#139): de systemd-credential `dns-transip-key` werkt direct, met dezelfde regel als de kluissleutel; elders moet het sleutelbestand van de servicegebruiker zelf zijn, met modus 0400 of 0600, en geen symlink.
 - `mvd-agent` can measure the health of its machine, read only: timers that did not run on time, load, temperature, and the age of the last good backup and restore test from marker files (#159, first part). A machine without a sensor gives "not available", not a problem. The registry types follow with the agent's own checks (#54).

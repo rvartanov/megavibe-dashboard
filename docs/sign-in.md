@@ -23,8 +23,8 @@ People sign in to MVD in one of these ways (ADR 0001, ADR 0010):
   works; afterwards add a passkey or set up a password.
 
 A passkey, and a password with its second step, count as a **strong** sign-in: only those show
-vault values, mark Concierge messages as instructions and sign in to other services through
-MVD. A link (by mail or from `mvd link`) and a token do not.
+vault values, mark Concierge messages as instructions, sign in to other services through MVD,
+decide approvals and proposals, and give standing orders. A link (by mail or from `mvd link`) and a token do not.
 
 ## The last way to sign in
 

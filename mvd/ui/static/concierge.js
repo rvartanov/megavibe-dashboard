@@ -24,6 +24,7 @@ function onView(id) {
 function errorText(ctx, error) {
   if (error?.status === 429) return ctx.t("concierge.page.error.too_many");
   if (error?.status === 404) return ctx.t("concierge.page.error.not_found");
+  if (error?.detail?.code === "strong_sign_in") return ctx.t("approvals.strong");
   if (error?.status === 403) return ctx.t("concierge.page.error.forbidden");
   return ctx.t("concierge.page.error.generic");
 }

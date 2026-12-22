@@ -15,6 +15,7 @@ from typing import Any
 import pytest
 from fake_tailscale import TailscaleStub, entry
 from fastapi.testclient import TestClient
+from strong import make_strong
 
 from mvd.app import build_core, create_app
 from mvd.core.audit import Entry
@@ -941,6 +942,7 @@ def _approve(w: World, admin: dict[str, str], approval: str) -> None:
     browser = TestClient(w.client.app, base_url="https://testserver")
     origin = {"Origin": "https://testserver"}
     assert browser.post("/api/core/session", json=admin, headers=origin).status_code == 200
+    make_strong(w.core, browser)
     decided = browser.post(
         f"/api/core/approvals/{approval}/decision", json={"approve": True}, headers=origin
     )
