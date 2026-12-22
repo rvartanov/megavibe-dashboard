@@ -37,6 +37,7 @@ from mvd.core.push import Push
 from mvd.core.roles import Roles
 from mvd.core.sessions import Sessions
 from mvd.core.settings import Settings
+from mvd.core.signout import SignOuts
 from mvd.core.standing import StandingOrders
 from mvd.core.storage import Store, utc_now
 from mvd.core.wake import Wakes
@@ -69,6 +70,7 @@ class Core:
     proposals: Proposals
     oauth: OAuth
     oidc: OIDC
+    signouts: SignOuts
     wakes: Wakes
     standing: StandingOrders
     push: Push

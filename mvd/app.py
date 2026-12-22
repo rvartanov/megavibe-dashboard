@@ -65,6 +65,7 @@ from mvd.core.permissions import Permissions
 from mvd.core.proposals import Proposals
 from mvd.core.roles import Roles
 from mvd.core.sessions import Sessions
+from mvd.core.signout import SignOuts
 from mvd.core.standing import StandingOrders
 from mvd.core.storage import Store
 from mvd.docs import export as docs_export_module
@@ -179,6 +180,7 @@ def build_core(
     identities = Identities(store)
     web_sessions = Sessions(store, identities)
     provider = OIDC(store, identities, web_sessions, perms)
+    trail = AuditChain(store)
     roles = Roles(store, identities, perms)
     working = WorkingMethods(allowed.rp_ids(), mail_sender is not None)
     core = Core(
@@ -186,7 +188,7 @@ def build_core(
         actions=actions,
         identities=identities,
         permissions=perms,
-        audit=AuditChain(store),
+        audit=trail,
         events=EventBus(),
         sessions=web_sessions,
         passkeys=Passkeys(store, identities, web_sessions, working),
@@ -204,6 +206,7 @@ def build_core(
         proposals=Proposals(store, perms),
         oauth=OAuth(store, identities, oauth_fetch),
         oidc=provider,
+        signouts=SignOuts(store, identities, perms, provider, trail),
         wakes=wake.Wakes(store, provider.keys.derived),
         standing=StandingOrders(store, identities, perms, roles),
         push=push.Push(
@@ -297,6 +300,11 @@ def wake_send(core: Core) -> int:
     sent = core.wakes.deliver_due()
     heartbeat.beat(core.store, heartbeat.WAKE.name)
     return sent
+
+
+def send_sign_outs(core: Core) -> int:
+    """Tell services which sign-ins ended (ADR 0005 decision 5), once."""
+    return core.signouts.run()
 
 
 def system_settings_from(
@@ -485,6 +493,11 @@ async def _send_wakes(core: Core) -> None:
     """Send due wakes while the server runs (ADR 0009 decision 5); ``mvd wake send`` does the
     same once from a timer. Claims are atomic, so both may run."""
     while True:
+        try:
+            # Sign-ins that ended in MVD end at the services too (ADR 0005 decision 5).
+            await anyio.to_thread.run_sync(send_sign_outs, core)
+        except Exception:  # a store hiccup must not stop the loop
+            log.exception("sending sign-outs failed")
         try:
             await anyio.to_thread.run_sync(wake_send, core)
         except Exception:  # a store hiccup must not stop the loop

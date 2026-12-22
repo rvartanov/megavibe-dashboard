@@ -1,6 +1,10 @@
 # ADR 0005: One sign-in for every estate service
 
-- Status: proposed, 18-12-2026 (design only; nothing is built from this ADR yet)
+- Status: proposed, 18-12-2026. Built: step 1 (OpenID Connect, service registry,
+  `core.service.use`, back-channel sign-out) and step 2 (forward sign-in with the proxy
+  recipe), described in [docs/sso.md](../sso.md). Not built: service roles per service
+  (decision 3), the emergency door and runbook per service (decision 9), a post-quantum
+  signature (decision 10), and steps 3 and 4 (the pilot and the other services)
 - Builds on: [ADR 0001](0001-mvd-monorepo.md) decision 4 (one sign-in, owned by `core`),
   [ADR 0002](0002-connections.md) (connections), [ADR 0003](0003-roles-and-entities.md)
   (roles, groups, grants)

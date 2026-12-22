@@ -2,9 +2,9 @@
 
 MVD is the identity provider for people ([ADR 0005](adr/0005-single-sign-on.md)): a web
 service of the estate sends the browser to MVD, the person signs in once (passkey, as for
-MVD itself), and the service gets an OpenID Connect ID token. This page covers the first
-build steps: the service registry, the grant, the OpenID Connect endpoints and forward
-sign-in for services without OpenID Connect. Back-channel sign-out comes later.
+MVD itself), and the service gets an OpenID Connect ID token. This page covers what is
+built: the service registry, the grant, the OpenID Connect endpoints, sign-out at the services
+and forward sign-in for services without OpenID Connect.
 
 Sign-in for services works on the configured public origins (`mvd serve --origin`), as
 passkeys do; without one the endpoints answer 404.
@@ -30,7 +30,8 @@ curl -s -X POST https://mvd.example.test/api/core/services \
   must name one of them exactly.
 - `confidential` (default true): the answer holds `client_secret` once; MVD keeps only its
   SHA-256 digest. A public client (`false`) proves itself with PKCE only.
-- `logout_uri`: kept for the back-channel sign-out of a later step.
+- `logout_uri` (optional): an https address where MVD tells the service that a sign-in ended;
+  see [Sign-out at the services](#sign-out-at-the-services). It is set at registration.
 
 The answer also holds the `client_id`. Other routes, all audited:
 
@@ -61,8 +62,8 @@ the grant is the consent.
 - **Codes** work once, within 60 seconds, for the client, redirect address, PKCE verifier and
   nonce they were given with. A code used twice ends the sign-in it gave.
 - **ID token**: a JWT signed with Ed25519 (`alg` `EdDSA`). Claims: `iss`, `aud` and `azp`
-  (the client id), `sub`, `name`, `iat`, `exp` (one hour), `auth_time`, `nonce`, `amr`
-  and `acr` (see [How the person signed in](#how-the-person-signed-in)). No e-mail address.
+  (the client id), `sub`, `name`, `iat`, `exp` (one hour), `auth_time`, `nonce`, `sid`
+  (the session, for sign-out; opaque and different at every service), `amr` and `acr` (see [How the person signed in](#how-the-person-signed-in)). No e-mail address.
 - **Subject**: pairwise. `sub` is an HMAC of the person with a salt of the service, so it is
   stable for one service and differs between services; it is never the MVD principal id.
 - **Access tokens** (for `userinfo`) last one hour. **Refresh tokens** rotate at every use; a
@@ -99,6 +100,54 @@ the grant is the consent.
 - MVD does not check hardware attestation, so it never says `hwk`.
 - Forward sign-in sends the same `amr` values, separated by spaces, in `X-MVD-AMR`. Compare
   the values one by one, not the header as a whole.
+
+## Sign-out at the services
+
+When a sign-in ends in MVD, MVD tells every service it was used for that has a `logout_uri`
+([OpenID Connect Back-Channel Logout 1.0](https://openid.net/specs/openid-connect-backchannel-1_0.html);
+discovery says `backchannel_logout_supported` and `backchannel_logout_session_supported`):
+
+```http
+POST /logout
+content-type: application/x-www-form-urlencoded
+
+logout_token=<JWT>
+```
+
+The logout token is signed with the same keys as the ID token, with `typ` `logout+jwt` and the
+claims `iss`, `aud` (the client id), `sub`, `sid`, `iat`, `exp` (two minutes), `jti` and
+`events` (`{"http://schemas.openid.net/event/backchannel-logout": {}}`), never a `nonce`.
+
+**What the service does**: check the token as an ID token (signature, `iss`, `aud`, `exp`),
+check `events`, refuse one with a `nonce`, end the sessions with that `sid`, and answer 200
+(400 for a bad token). Match on `sid`: with only `sub` a person who has just signed in again
+would be signed out too. Without a `sid` in the token, end all sessions of `sub`; that happens
+for a sign-in from before MVD gave a `sid`, and for a forward service (it gets no ID token).
+
+**When**: within about 20 seconds after
+
+- the person signs out of MVD, or signs in again in the same browser (the new session
+  replaces the old one);
+- the session is ended elsewhere: a changed or removed password, authenticator or mail address
+  ends the other password sessions, removing a passkey ends its sessions, and so does revoking
+  the token a session was started with;
+- the person is disabled, or no longer holds `core.service.use` on the service;
+- the service is disabled, or MVD ends the sign-in because a code or refresh token was used
+  twice.
+
+An MVD session that only goes idle (30 minutes) or runs out (12 hours) sends nothing: it is
+not a sign-out. The service then cannot renew, so its own session ends within the hour when
+it follows the lifetime of the ID token. MVD still tells the service when one of the events
+above happens within a day after the session ran out.
+
+**Delivery**: signing out never waits for a service. The server's loop posts each message with
+a 5 second timeout and follows no redirects. When the service cannot be reached or answers
+408, 425, 429 or 5xx, MVD tries again after 1, 2, 4, 8 and 16 minutes, each time with a new
+token, and then gives up; any other answer than 2xx is final. The audit log has one
+`core.service.sign_out` line per message, `ok` or `failed` with the reason, without the token
+or the address. The address may be a private one of the estate; its certificate must be one the
+MVD machine trusts (for an own authority, set `SSL_CERT_FILE` for the server). The server must
+run: `mvd wake send` does not send these.
 
 ## Signing keys
 
@@ -138,7 +187,8 @@ What MVD answers the proxy, from `X-Forwarded-Host`, `X-Forwarded-Proto` (must b
 - MVD's session cookie stays on MVD's host; the service's host gets only its own cookie,
   kept at MVD as a digest.
 - The cookie is checked against the MVD session and the grant at every request: signing
-  out of MVD, losing the grant or disabling the service ends access at the next request.
+  out of MVD, losing the grant or disabling the service ends access at the next request. A
+  `logout_uri` is therefore only useful when the service keeps a session of its own.
   After an hour the cookie expires and a page load signs in again without a question while
   the MVD session lives.
 - The sign-in to the service is audited once as `core.service.use`; a callback that fails
