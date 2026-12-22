@@ -10,15 +10,17 @@ them lives next to the other sign-in calls in :mod:`mvd.core.web`.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, status
 from pydantic import BaseModel, Field
 
 from mvd.core.context import Core
 from mvd.core.credentials import PASSWORD_MAX, CredentialError, LastMethodError
+from mvd.core.language import set_language
 from mvd.core.sessions import COOKIE
-from mvd.core.web import CallerDep, MethodDep, method_notice, send_mail
+from mvd.core.web import LANGUAGE_SET, CallerDep, MethodDep, method_notice, send_mail
+from mvd.core.web_push import PersonDep
 
 
 class NewPassword(BaseModel):
@@ -31,6 +33,11 @@ class Code(BaseModel):
 
 class Address(BaseModel):
     address: str = Field(min_length=3, max_length=254)
+
+
+class Language(BaseModel):
+    # None: follow the browser.
+    language: Literal["nl", "en"] | None
 
 
 def _refused(exc: CredentialError) -> HTTPException:
@@ -59,6 +66,15 @@ def routes(api: APIRouter, core: Core) -> None:
             "email_pending": found.email_pending,
             "mail": core.credentials.mail,
         }
+
+    @api.put("/account/language")
+    def put_language(body: Language, who: PersonDep) -> dict[str, str | None]:
+        """A preference, not a sign-in method: any browser session of the person will do."""
+        with core.store.atomic():
+            set_language(core.store, who, body.language)
+            chosen = body.language or "browser"
+            core.audit.append(who.actor, LANGUAGE_SET, f"principal:{who.id} {chosen}", "ok")
+        return {"language": body.language}
 
     @api.put("/account/password")
     def set_password(

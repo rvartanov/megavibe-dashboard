@@ -44,6 +44,7 @@ from mvd.core import (
     credentials,
     heartbeat,
     identity,
+    language,
     mail,
     oauth,
     oidc,
@@ -168,6 +169,7 @@ def build_core(
         oidc.SCHEMA,
         wake.SCHEMA,
         push.SCHEMA,
+        language.SCHEMA,
         core_settings.SCHEMA,
         heartbeat.SCHEMA,
     ]

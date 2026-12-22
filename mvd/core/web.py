@@ -60,6 +60,7 @@ from mvd.core.identity import (
     Principal,
     Restriction,
 )
+from mvd.core.language import language_of
 from mvd.core.passkeys import (
     CHALLENGE_MINUTES,
     PasskeyError,
@@ -472,6 +473,8 @@ TICKET_PATH = "/"
 
 # -- the core domain ----------------------------------------------------------
 
+LANGUAGE_SET = "core.account.language"
+
 ACTIONS = (
     Action("core.principal.read", Risk.READ, "action.core.principal.read"),
     Action("core.principal.manage", Risk.WRITE, "action.core.principal.manage"),
@@ -517,6 +520,8 @@ ACTIONS = (
     Action("core.totp.remove", Risk.WRITE, "action.core.totp.remove"),
     Action("core.email.set", Risk.WRITE, "action.core.email.set"),
     Action("core.email.remove", Risk.WRITE, "action.core.email.remove"),
+    # The language a person reads MVD in: their own preference, so no grant either.
+    Action(LANGUAGE_SET, Risk.WRITE, "action.core.account.language"),
     # A person's decision on an approval request is audited directly: the decider must
     # hold the requested action themselves, which is the check that matters.
     Action("core.approval.decide", Risk.WRITE, "action.core.approval.decide"),
@@ -603,7 +608,7 @@ def send_mail(
     return True
 
 
-METHODS_LINK = "#/passkeys"
+METHODS_LINK = "#/account"
 
 
 def method_notice(
@@ -764,9 +769,19 @@ def router(core: Core) -> APIRouter:
         return {**_principal_json(who), "actions": core.permissions.allowed_actions(who)}
 
     @api.get("/me")
-    def me(who: CallerDep) -> dict[str, Any]:
+    def me(who: CallerDep, request: Request) -> dict[str, Any]:
         # Everyone may see their own account and rights; nothing else is shown.
-        return _me(who)
+        sid = None if "authorization" in request.headers else request.cookies.get(COOKIE)
+        live = core.sessions.lookup(sid) if sid else None
+        return {
+            **_me(who),
+            # None: follow the browser.
+            "language": language_of(core.store, who),
+            # The browser session this came in on; None for a token.
+            "session": {"started_at": live.started_at.isoformat(), "strong": live.by_passkey}
+            if live
+            else None,
+        }
 
     @api.get("/nav")
     def nav(who: CallerDep) -> list[dict[str, Any]]:
