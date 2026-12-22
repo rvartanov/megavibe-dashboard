@@ -144,6 +144,11 @@ def build_parser(lang: str) -> argparse.ArgumentParser:
         metavar="PATH",
         help=t("cli.help.serve_vault_compat_devices"),
     )
+    serve.add_argument(
+        "--hub-compat",
+        metavar="HOST:PORT",
+        help=t("cli.help.serve_hub_compat"),
+    )
     serve.set_defaults(func=_serve)
 
     _monitoring_parsers(commands, t)
@@ -184,6 +189,12 @@ def _hub_parsers(commands: Any, t: Callable[[str], str]) -> None:
     )
     imp.add_argument("--apply", action="store_true", help=t("cli.help.hub_import_apply"))
     imp.set_defaults(func=_hub_import)
+    token = sub.add_parser("token", help=t("cli.help.hub_token"))
+    token_sub = token.add_subparsers(dest="hub_token_command", metavar="COMMAND")
+    revoke = token_sub.add_parser("revoke", help=t("cli.help.hub_token_revoke"))
+    revoke.add_argument("--data", type=Path, required=True, help=t("cli.help.data"))
+    revoke.add_argument("--id", required=True, metavar="ID", help=t("cli.help.hub_token_id"))
+    revoke.set_defaults(func=_hub_token_revoke)
 
 
 def _monitoring_parsers(commands: Any, t: Callable[[str], str]) -> None:
@@ -796,6 +807,15 @@ def _serve(args: argparse.Namespace, lang: str) -> int:
                 file=sys.stderr,
             )
             return EXIT_UNREADABLE
+    hub_listen = None
+    if args.hub_compat:
+        hub_listen = _host_port(args.hub_compat)
+        if hub_listen is None:
+            print(
+                i18n.translate("cli.serve.bad_hub_compat", lang, address=args.hub_compat),
+                file=sys.stderr,
+            )
+            return EXIT_UNREADABLE
     public_listen = None
     if args.public_origin or args.public_listen:
         # A public entrance has its own listener: what makes a request public is the port it
@@ -833,6 +853,8 @@ def _serve(args: argparse.Namespace, lang: str) -> int:
     compat_thread: Any = None
     public_server: Any = None
     public_thread: Any = None
+    hub_server: Any = None
+    hub_thread: Any = None
     try:
         # The server must come up even when Caddy does not: sign-in may sit behind it.
         try:
@@ -858,6 +880,21 @@ def _serve(args: argparse.Namespace, lang: str) -> int:
                     file=sys.stderr,
                 )
                 return EXIT_UNREADABLE
+        if hub_listen is not None:
+            from mvd.app import hub_compat_app
+
+            try:
+                # The hub's /v0 on its old address (ADR 0013 decision 12); the client
+                # address for its limits comes from a proxy on this machine only.
+                hub_server, hub_thread = _start_listener(
+                    hub_compat_app(core), hub_listen, "", "hub-compat"
+                )
+            except OSError:
+                print(
+                    i18n.translate("cli.serve.hub_compat_down", lang, address=args.hub_compat),
+                    file=sys.stderr,
+                )
+                return EXIT_UNREADABLE
         if public_listen is not None:
             try:
                 public_server, public_thread = _start_listener(
@@ -880,6 +917,10 @@ def _serve(args: argparse.Namespace, lang: str) -> int:
             log_config=mcp_log_config(),
         )
     finally:
+        if hub_server is not None:
+            hub_server.should_exit = True
+            if hub_thread is not None:
+                hub_thread.join(timeout=10)
         if public_server is not None:
             public_server.should_exit = True
             if public_thread is not None:
@@ -1110,6 +1151,13 @@ def _hub_import(args: argparse.Namespace, lang: str) -> int:
     finally:
         core.store.close()
     hb, cv, people = report.handbook, report.conversations, report.people
+    tokens = t(
+        "cli.hub.import_tokens",
+        tokens=cv.tokens,
+        revoked=cv.tokens_revoked,
+        expired=cv.tokens_expired,
+        left_out=cv.tokens_left_out,
+    )
     print(
         t(
             "cli.hub.imported" if report.applied else "cli.hub.import_dry_run",
@@ -1140,6 +1188,7 @@ def _hub_import(args: argparse.Namespace, lang: str) -> int:
             inactive=people.new_inactive,
         )
     )
+    print(tokens)
     if hb.flagged:
         print(t("cli.hub.import_flagged", count=hb.flagged))
     left = (hb.proposals, cv.archived, cv.moves, cv.markers_of_non_members, cv.private_to_circle)
@@ -1154,6 +1203,22 @@ def _hub_import(args: argparse.Namespace, lang: str) -> int:
                 circles=cv.private_to_circle,
             )
         )
+    return EXIT_OK
+
+
+def _hub_token_revoke(args: argparse.Namespace, lang: str) -> int:
+    """End one imported hub token on the /v0 compatibility listener."""
+    from mvd.app import build_core, hub_token_revoke
+
+    core = build_core(args.data)
+    try:
+        done = hub_token_revoke(core, args.id)
+    finally:
+        core.store.close()
+    if not done:
+        print(i18n.translate("cli.hub.token_unknown", lang), file=sys.stderr)
+        return EXIT_PROBLEMS
+    print(i18n.translate("cli.hub.token_revoked", lang))
     return EXIT_OK
 
 

@@ -124,6 +124,30 @@ SCHEMA = Schema(
                 BEGIN SELECT RAISE(ABORT, 'messages are fixed'); END""",
             ),
         ),
+        Migration(
+            2,
+            "hub tokens and participant ids for the /v0 compatibility listener",
+            (
+                # ADR 0013 decision 12: the hub's bearer tokens, as the hub kept them (the
+                # SHA-256 of the token, never the token), each naming the principal its
+                # participant became. A token only says who calls; rights come from grants.
+                """CREATE TABLE comm_hub_token (
+                    id         TEXT PRIMARY KEY,
+                    hash       TEXT NOT NULL UNIQUE,
+                    principal  TEXT NOT NULL REFERENCES principal(id),
+                    label      TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    expires_at TEXT,
+                    revoked_at TEXT
+                ) STRICT""",
+                # The hub's participant id of each imported principal, so old callers can
+                # keep naming members, assignees and mentions by it.
+                """CREATE TABLE comm_hub_participant (
+                    hub_id    TEXT PRIMARY KEY,
+                    principal TEXT NOT NULL UNIQUE REFERENCES principal(id)
+                ) STRICT""",
+            ),
+        ),
     ),
 )
 
