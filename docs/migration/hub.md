@@ -223,16 +223,16 @@ old hub keeps running for `/v0/aria/check`, so on one machine one of them needs 
 1. **Rehearse on a copy**, with a test MVD.
    1. Copy the hub database with SQLite's backup API, and issue two check tokens on the copy
       (`hub --db COPY token NAME --label check --days 1`): one for a participant who gets
-      rights, one for a participant who gets none.
+      rights, one for an active participant you give none in this rehearsal.
    2. Create the administrator first: `mvd init --data DIR --admin NAME`, with a name in MVD's
-      spelling (`admin-a`, not `Admin A`) **that no hub participant has**. The import matches
-      by name: a participant with that name becomes the administrator, so its old hub tokens
-      get the administrator's rights, and nobody can give it the grants above (nobody grants
-      rights to themselves).
+      spelling (`admin-a`, not `Admin A`) **that no hub participant has**, also not once the
+      import has put the hub's names in that spelling (`Admin A` becomes `admin-a`). The import
+      matches by name: a participant with that name becomes the administrator, so its old hub
+      tokens get the administrator's rights, and nobody can give it the grants above (nobody
+      grants rights to themselves).
    3. `mvd hub import --data DIR --hub-db COPY` (dry run, counts only). Read "matched to an
-      existing principal by name": it must be 0, or each match must be the same person or
-      agent, and none may be the administrator (for an MVD that already runs, see step 2).
-      Then again with `--apply`.
+      existing principal by name": in a fresh MVD it must be 0; for an MVD that already runs,
+      see step 2. Then again with `--apply`.
    4. Start `mvd serve --data DIR --hub-compat 127.0.0.1:PORT`.
    5. Give the rights (the section above).
    6. Check with the first token that `/v0/me`, a read, a post and a handbook write answer, and
@@ -245,29 +245,44 @@ old hub keeps running for `/v0/aria/check`, so on one machine one of them needs 
    switch the old hub gets no new messages, so it wakes nobody any more, without an error. List
    the agents that use an MVD proof (made with `hub mvd-link`; the hub has no command that
    lists them: read table `mvd_link` in a copy, with `token` for the participant and for
-   whether it is revoked). Find every client that calls the hub's own port on the machine
-   instead of the proxy, and move it to the proxy's address: nothing else can keep it off the
-   old copy. List every timer or script that runs the hub's own command line
-   (`handbook-import`, `handbook-export`, `conv-*`): it works on the database directly, past
-   the proxy. Move the old hub to a new port and change the proxy with it; check
-   `/v0/aria/check` through the proxy. The hub's old port is for MVD's `/v0` listener.
+   whether it is revoked; a blocked participant's link does not work). Find every client that
+   calls the hub's own port on the machine instead of the proxy, and move it to the proxy's
+   address: nothing else can keep it off the old copy. List every timer or script that runs the
+   hub's own command line (`handbook-import`, `handbook-export`, `conv-*`): it works on the
+   database directly, past the proxy. Move the old hub to a new port and change the proxy with
+   it; check `/v0/aria/check` through the proxy. The hub's old port is for MVD's `/v0`
+   listener.
    **An MVD that already runs** keeps its administrator (`mvd init` refuses it), so rehearse
    with a copy of its data directory too. The import refuses, also in the dry run, when its
-   docs or conversation tables hold data. If a hub participant has the administrator's name,
-   it becomes the administrator: allowed only when it is that same person, never an agent, and
-   then revoke that participant's hub tokens in MVD (`mvd hub token revoke`) after the import,
-   before the listener starts.
+   docs or conversation tables hold data. The dry run only counts the matches by name, so find
+   out who they are: put the names in the hub's `participant` table in MVD's spelling and
+   compare them with `GET /api/core/principals`. That spelling is: lower case, each run of
+   spaces or tabs a `-`, `ß` as `ss`, every sign other than `a-z`, `0-9`, `.`, `_` and `-` left
+   out, then any `.`, `_` or `-` at the start dropped, cut at 48 characters. The number you
+   find must be the number the dry run prints; if it differs, do not import. Each match must be
+   the same person or agent. Its old hub tokens get every right that principal already has in
+   MVD. Is that more than the table above gives (always so for the administrator), then its hub
+   tokens must not work in MVD: revoke them **on the copy, before the import** (`hub --db COPY
+   revoke ID`, one per token; the ids: `SELECT t.id, t.label FROM token t JOIN participant p ON
+   p.id = t.participant WHERE p.name = 'NAME' AND t.revoked_at IS NULL`, with NAME as the hub
+   spells it; no rows for a participant who has tokens means the name is wrong). They stay
+   valid in the old hub, for the shell tunnel and a rollback; keep them on a list, "revoked in
+   MVD only". That participant uses MVD's own sign-in from then on.
 3. **Short stop.** Make the proxy refuse the hub's paths except `/v0/aria/check`, switch off
    the timers and scripts from step 2 and stop the hub, so that open connections end too. Issue
    one check token per kind of participant (`hub --db FILE token NAME --label check --days 1`,
    with the hub's own database file), because MVD keeps hashes only. Take a fresh consistent
    copy and start the hub again on its new port, for `/v0/aria/check`; this check is down for
-   those seconds, so do it when nobody opens a tunnel. Then the dry run, with its matches by
+   those seconds, so do it when nobody opens a tunnel. Then, for an MVD that already runs,
+   revoke on this fresh copy as in step 2, and look the ids up again in it and bring the list
+   up to date: a token issued since the rehearsal is a new row (a check token of such a
+   participant is revoked too, and gets `401` in MVD). Then the dry run, with its matches by
    name, `mvd hub import --data DIR --hub-db COPY --apply`, start MVD with `--hub-compat` and
    give the rights. Check with the check tokens, then revoke those in both (`hub --db FILE
-   revoke ID` and `mvd hub token revoke --data DIR --id ID`), and check that the old hub's
-   newest message (`max(seq)`) and number of page versions are still those of the copy, before
-   the switch.
+   revoke ID` and `mvd hub token revoke --data DIR --id ID`; for one already revoked on the
+   copy MVD says there is no live token, which is right), and check that the old hub's newest
+   message (`max(seq)`) and number of page versions are still those of the copy, before the
+   switch.
 4. **Switch.** The proxy sends the hub's `/v0` paths to MVD's listener, and to the old hub
    exactly `/v0/aria/check`, plus the beacon paths while something still asks them (they
    answer, but never signal again). Never its `/mcp`, `/oauth/*`, `/v0/session*` or web pages:
@@ -278,27 +293,31 @@ old hub keeps running for `/v0/aria/check`, so on one machine one of them needs 
    list of named paths, never "everything else". Check that a post to the hub's address through
    the proxy arrives in MVD. Then, and again after a day, compare the old hub with the copy
    again as in step 3.
-5. **Rollback window: 14 days.** The old hub's database is kept next to the copy; only
-   tokens, switched-off participants and the audit log may still change.
-   - **Revoke in both, always.** The hub does not know what was revoked in MVD. A token revoked
-     only with `mvd hub token revoke` works again after a rollback, and until then still passes
-     `/v0/aria/check`. Revoke it in the hub too, at the same moment, and keep a list of what
-     was revoked. The same goes for a principal switched off in MVD: switch the participant off
-     in the hub, and the other way round. Read the warning about blocking below first.
+5. **Rollback window: 14 days.** The old hub's database is kept next to the copy; only tokens,
+   switched-off participants and the audit log may still change, and at a rollback layers and
+   page ownership.
+   - **Revoke in both, always**, except the list "revoked in MVD only" from step 2; a token on
+     that list that must end everywhere is revoked in the hub too and leaves the list. The hub
+     does not know what was revoked in MVD. A token revoked only with `mvd hub token revoke`
+     works again after a rollback, and until then still passes `/v0/aria/check`. Revoke it in
+     the hub too, at the same moment, and keep a list of what was revoked. The same goes for a
+     principal switched off in MVD: switch the participant off in the hub, and the other way
+     round. Read the warning about blocking below first.
    - **Rollback:** first compare the revoked tokens and switched-off principals in MVD with the
-     hub and revoke there what is missing. Do the same for anyone whose rights were narrowed in
-     MVD, because the hub's own rights count again: a layer with `hub grant DOMAIN NAME LAYER`;
-     page ownership with `PUT /v0/handbook/meta` on the hub's own port and a trusted person's
-     token. For the role `admin` or `trusted` the hub has no command: block the participant
-     (`hub block NAME`) until the maintainer has the role changed in the database. A blocked
-     participant can open no new shell tunnel (the hub does not close an open one). The command
-     line cannot unblock: only another trusted participant can, for an `admin` or `trusted` one
-     (`POST /v0/participants/{id}/unblock` on the hub's own port). So never block the last
-     trusted participant, nor the one whose tunnel you work through. Then **stop writing in
-     MVD**: restart `mvd serve` without `--hub-compat` (all of MVD is away for a moment), and
-     take away every right that covers `docs.*` or `communication.*` from every principal
-     except the administrator, also the ones given later, through a role or group, or with the
-     role `admin` or the pattern `*`. Keep the list. Own rights: `GET
+     hub and revoke or block there what is missing (not what is on the list "revoked in MVD
+     only"). Do the same for anyone whose rights were narrowed in MVD, because the hub's own
+     rights count again: a layer with `hub grant DOMAIN NAME LAYER`; page ownership with `PUT
+     /v0/handbook/meta` on the hub's own port and a trusted person's token. For the role
+     `admin` or `trusted` the hub has no command: block the participant (`hub block NAME`)
+     until the maintainer has the role changed in the database. A blocked participant can open
+     no new shell tunnel (the hub does not close an open one). The command line cannot unblock:
+     only another trusted participant can, for an `admin` or `trusted` one (`POST
+     /v0/participants/{id}/unblock` on the hub's own port). So never block the last trusted
+     participant, nor the one whose tunnel you work through. Then **stop writing in MVD**:
+     restart `mvd serve` without `--hub-compat` (all of MVD is away for a moment), and take
+     away every right that covers `docs.*` or `communication.*` from every principal except the
+     administrator, also the ones given later, through a role or group, or with the role
+     `admin` or the pattern `*`. Keep the list. Own rights: `GET
      /api/core/principals/{id}/grants`; those of a role: `GET /api/core/estate/roles` (the
      Roles page shows them without ids); remove both with `DELETE /api/core/grants/{id}`. **The
      `approve` rows of the house rules go last**, after every role and every other right: the

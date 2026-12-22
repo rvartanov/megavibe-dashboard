@@ -236,16 +236,17 @@ andere poort nodig (`--port`), net als de `/v0`-listener.
 1. **Oefenen op een kopie**, met een test-MVD.
    1. Kopieer de hub-database met de backup-API van SQLite, en geef op de kopie twee
       controletokens uit (`hub --db KOPIE token NAAM --label check --days 1`): een voor een
-      deelnemer die rechten krijgt, een voor een deelnemer die er geen krijgt.
+      deelnemer die rechten krijgt, een voor een actieve deelnemer die je er in deze oefening
+      geen geeft.
    2. Maak eerst de beheerder: `mvd init --data MAP --admin NAAM`, met een naam in de spelling
-      van MVD (`admin-a`, niet `Admin A`) **die geen hubdeelnemer heeft**. De import koppelt op
-      naam: een deelnemer met die naam wordt de beheerder, dus zijn oude hubtokens krijgen de
-      rechten van de beheerder, en niemand kan hem de rechten hierboven geven (niemand geeft
-      zichzelf rechten).
+      van MVD (`admin-a`, niet `Admin A`) **die geen hubdeelnemer heeft**, ook niet nadat de
+      import de namen van de hub in die spelling heeft gezet (`Admin A` wordt `admin-a`). De
+      import koppelt op naam: een deelnemer met die naam wordt de beheerder, dus zijn oude
+      hubtokens krijgen de rechten van de beheerder, en niemand kan hem de rechten hierboven
+      geven (niemand geeft zichzelf rechten).
    3. `mvd hub import --data MAP --hub-db KOPIE` (proefdraai, alleen aantallen). Lees "op naam
-      gekoppeld aan een bestaande principal": dat moet 0 zijn, of elke koppeling moet dezelfde
-      mens of agent zijn, en geen ervan mag de
-      beheerder zijn (voor een MVD die al draait, zie stap 2). Daarna opnieuw met `--apply`.
+      gekoppeld aan een bestaande principal": in een verse MVD moet dat 0 zijn; voor een MVD
+      die al draait, zie stap 2. Daarna opnieuw met `--apply`.
    4. Start `mvd serve --data MAP --hub-compat 127.0.0.1:POORT`.
    5. Geef de rechten (de paragraaf hierboven).
    6. Controleer met het eerste token dat `/v0/me`, lezen, een bericht en een handboekwijziging
@@ -258,30 +259,45 @@ andere poort nodig (`--port`), net als de `/v0`-listener.
    omschakeling krijgt de oude hub geen nieuwe berichten, dus wekt hij niemand meer, zonder
    foutmelding. Maak een lijst van de agents met een MVD-bewijs (gemaakt met `hub mvd-link`; de
    hub heeft geen commando dat ze toont: lees tabel `mvd_link` in een kopie, met `token` voor
-   de deelnemer en of het is ingetrokken). Zoek elke client die op de machine zelf de poort van
-   de hub aanroept in plaats van de proxy, en zet die over op het adres van de proxy: niets
-   anders houdt hem van de oude kopie af. Maak een lijst van elke timer of elk script dat de
-   opdrachtregel van de hub gebruikt (`handbook-import`, `handbook-export`, `conv-*`): die
-   werkt direct op de database, langs de proxy heen. Verhuis de oude hub naar een nieuwe poort
-   en pas de proxy meteen aan; controleer `/v0/aria/check` via de proxy. De oude poort van de
-   hub is voor de `/v0`-listener van MVD.
+   de deelnemer en of het is ingetrokken; de koppeling van een geblokkeerde deelnemer werkt
+   niet). Zoek elke client die op de machine zelf de poort van de hub aanroept in plaats van de
+   proxy, en zet die over op het adres van de proxy: niets anders houdt hem van de oude kopie
+   af. Maak een lijst van elke timer of elk script dat de opdrachtregel van de hub gebruikt
+   (`handbook-import`, `handbook-export`, `conv-*`): die werkt direct op de database, langs de
+   proxy heen. Verhuis de oude hub naar een nieuwe poort en pas de proxy meteen aan; controleer
+   `/v0/aria/check` via de proxy. De oude poort van de hub is voor de `/v0`-listener van MVD.
    **Een MVD die al draait** houdt zijn beheerder (`mvd init` weigert er), dus oefen ook met
    een kopie van zijn datamap. De import weigert, ook in de proefdraai, als de tabellen van
-   docs of gesprekken al gegevens hebben. Heeft een hubdeelnemer de naam van de beheerder, dan
-   wordt hij de beheerder: dat mag alleen als het dezelfde mens is, nooit een agent, en trek
-   dan de hubtokens van die deelnemer in MVD in (`mvd hub token revoke`), na de import en
-   voordat de listener start.
+   docs of gesprekken al gegevens hebben. De proefdraai telt de koppelingen op naam alleen, dus
+   zoek uit wie het zijn: zet de namen uit de tabel `participant` van de hub in de spelling van
+   MVD en vergelijk ze met `GET /api/core/principals`. Die spelling is: kleine letters, elke
+   reeks spaties of tabs een `-`, `ß` als `ss`, elk teken buiten `a-z`, `0-9`, `.`, `_` en `-`
+   weggelaten, daarna elke `.`, `_` of `-` vooraan weg, afgekapt op 48 tekens. Het aantal dat
+   je vindt moet het aantal zijn dat de proefdraai noemt; wijkt het af, importeer dan niet.
+   Elke koppeling moet dezelfde mens of agent zijn. Zijn oude hubtokens krijgen elk recht dat
+   die principal in MVD al heeft. Is dat meer dan de tabel hierboven geeft (bij de beheerder
+   altijd), dan mogen zijn hubtokens in MVD niet werken: trek ze in **op de kopie, vóór de
+   import** (`hub --db KOPIE revoke ID`, één per token; de id's: `SELECT t.id, t.label FROM
+   token t JOIN participant p ON p.id = t.participant WHERE p.name = 'NAAM' AND t.revoked_at IS
+   NULL`, met NAAM zoals de hub hem schrijft; geen rijen bij een deelnemer die tokens heeft,
+   betekent een verkeerde naam). In de oude hub blijven ze geldig, voor de shelltunnel en het
+   terugdraaien; houd ze bij op een lijst, "alleen in MVD ingetrokken". Die deelnemer gebruikt
+   vanaf dan de eigen aanmelding van MVD.
 3. **Korte stop.** Laat de proxy de paden van de hub weigeren behalve `/v0/aria/check`, zet de
    timers en scripts uit stap 2 uit en stop de hub, zodat ook open verbindingen eindigen. Geef
    per soort deelnemer één controletoken uit (`hub --db BESTAND token NAAM --label check --days
    1`, met het eigen databasebestand van de hub), want MVD bewaart alleen hashes. Maak een
    verse consistente kopie en start de hub weer op zijn nieuwe poort, voor `/v0/aria/check`;
-   die controle ligt die seconden plat, dus doe het als niemand een tunnel opent. Dan de
-   proefdraai, met de koppelingen op naam, `mvd hub import --data MAP --hub-db KOPIE --apply`,
-   start MVD met `--hub-compat` en geef de rechten. Controleer met de controletokens, trek die
-   daarna in beide in (`hub --db BESTAND revoke ID` en `mvd hub token revoke --data MAP --id
-   ID`), en controleer dat het nieuwste bericht (`max(seq)`) en het aantal paginaversies van de
-   oude hub nog die van de kopie zijn, vóór de omschakeling.
+   die controle ligt die seconden plat, dus doe het als niemand een tunnel opent. Trek dan,
+   voor een MVD die al draait, op deze verse kopie in zoals in stap 2, en zoek de id's er
+   opnieuw in op en werk de lijst bij: een token dat sinds de oefening is uitgegeven, is een
+   nieuwe rij (een controletoken van zo'n deelnemer wordt mee ingetrokken en krijgt in MVD
+   `401`). Dan de proefdraai, met de koppelingen op naam, `mvd hub import --data MAP --hub-db
+   KOPIE --apply`, start MVD met `--hub-compat` en geef de rechten. Controleer met de
+   controletokens, trek die daarna in beide in (`hub --db BESTAND revoke ID` en `mvd hub token
+   revoke --data MAP --id ID`; bij een token dat al op de kopie is ingetrokken, meldt MVD dat
+   er geen geldig token is, en dat klopt), en controleer dat het nieuwste bericht (`max(seq)`)
+   en het aantal paginaversies van de oude hub nog die van de kopie zijn, vóór de omschakeling.
 4. **Omschakelen.** De proxy stuurt de `/v0`-paden van de hub naar de listener van MVD, en naar
    de oude hub precies `/v0/aria/check`, plus de beaconpaden zolang iets die nog bevraagt (ze
    antwoorden, maar geven nooit meer een signaal). Nooit zijn `/mcp`, `/oauth/*`,
@@ -294,22 +310,25 @@ andere poort nodig (`--port`), net als de `/v0`-listener.
    het adres van de hub via de proxy in MVD aankomt. Vergelijk dan, en na een dag opnieuw, de
    oude hub weer met de kopie zoals in stap 3.
 5. **Terugdraaivenster: 14 dagen.** De database van de oude hub blijft naast de kopie staan;
-   alleen tokens, uitgeschakelde deelnemers en het auditlogboek mogen nog veranderen.
-   - **Trek altijd in beide in.** De hub weet niet wat in MVD is ingetrokken. Een token dat
-     alleen met `mvd hub token revoke` is ingetrokken, werkt na terugdraaien weer, en komt tot
-     die tijd nog door `/v0/aria/check`. Trek het op hetzelfde moment ook in de hub in, en houd
-     een lijst bij. Hetzelfde geldt voor een principal die in MVD is uitgeschakeld: schakel de
-     deelnemer ook in de hub uit, en andersom. Lees eerst de waarschuwing over blokkeren
-     hieronder.
+   alleen tokens, uitgeschakelde deelnemers en het auditlogboek mogen nog veranderen, en bij
+   terugdraaien lagen en pagina-eigenaarschap.
+   - **Trek altijd in beide in**, behalve de lijst "alleen in MVD ingetrokken" uit stap 2; een
+     token op die lijst dat overal moet stoppen, trek je ook in de hub in en haal je van de
+     lijst. De hub weet niet wat in MVD is ingetrokken. Een token dat alleen met `mvd hub token
+     revoke` is ingetrokken, werkt na terugdraaien weer, en komt tot die tijd nog door
+     `/v0/aria/check`. Trek het op hetzelfde moment ook in de hub in, en houd een lijst bij.
+     Hetzelfde geldt voor een principal die in MVD is uitgeschakeld: schakel de deelnemer ook
+     in de hub uit, en andersom. Lees eerst de waarschuwing over blokkeren hieronder.
    - **Terugdraaien:** vergelijk eerst de ingetrokken tokens en uitgeschakelde principals in
-     MVD met de hub, en trek daar in wat ontbreekt. Doe hetzelfde voor wie in MVD minder
-     rechten kreeg, want de eigen rechten van de hub tellen weer: een laag met `hub grant
-     DOMEIN NAAM LAAG`; pagina-eigenaarschap met `PUT /v0/handbook/meta` op de eigen poort van
-     de hub en het token van een vertrouwd mens. Voor de rol `admin` of `trusted` heeft de hub
-     geen commando: blokkeer de deelnemer (`hub block NAAM`) tot de maintainer de rol in de
-     database heeft laten wijzigen. Een geblokkeerde deelnemer kan geen nieuwe shelltunnel
-     openen (een open tunnel sluit de hub niet). De opdrachtregel kan niet deblokkeren: een
-     `admin` of `trusted` deblokkeren kan alleen een andere vertrouwde deelnemer (`POST
+     MVD met de hub, en trek daar in of blokkeer wat ontbreekt (niet wat op de lijst "alleen in
+     MVD ingetrokken" staat). Doe hetzelfde voor wie in MVD minder rechten kreeg, want de eigen
+     rechten van de hub tellen weer: een laag met `hub grant DOMEIN NAAM LAAG`;
+     pagina-eigenaarschap met `PUT /v0/handbook/meta` op de eigen poort van de hub en het token
+     van een vertrouwd mens. Voor de rol `admin` of `trusted` heeft de hub geen commando:
+     blokkeer de deelnemer (`hub block NAAM`) tot de maintainer de rol in de database heeft
+     laten wijzigen. Een geblokkeerde deelnemer kan geen nieuwe shelltunnel openen (een open
+     tunnel sluit de hub niet). De opdrachtregel kan niet deblokkeren: een `admin` of `trusted`
+     deblokkeren kan alleen een andere vertrouwde deelnemer (`POST
      /v0/participants/{id}/unblock` op de eigen poort van de hub). Blokkeer dus nooit de
      laatste vertrouwde deelnemer, en ook niet degene via wiens tunnel je werkt. **Stop dan het
      schrijven in MVD**: herstart `mvd serve` zonder `--hub-compat` (heel MVD is dan even weg)
