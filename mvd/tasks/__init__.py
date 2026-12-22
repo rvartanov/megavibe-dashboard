@@ -1,0 +1,730 @@
+"""Tasks: one list and board for people, services and agents (ADR 0015).
+
+Storage is in :mod:`mvd.tasks.store`; this module holds the actions, the checks and the API
+under ``/api/tasks``. The scope of every action is the board (``board:<name>``). A task on a
+board the caller may not read answers "no such task", like one that does not exist.
+
+A change that needs more than one right (moving a task to another board, an undo that puts
+back a status) needs all of them, and is recorded once with the strictest of their modes.
+
+Not here yet (later steps of ADR 0015): the MCP tools and link titles, the page, pings, and
+the conversation tasks and ``waiting`` register moving in.
+"""
+
+from __future__ import annotations
+
+import functools
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from typing import Any
+
+from fastapi import APIRouter, HTTPException, Query, status
+from pydantic import BaseModel, ConfigDict, Field
+
+from mvd.core.actions import Action, Risk
+from mvd.core.context import Core
+from mvd.core.domain import Domain
+from mvd.core.identity import Principal
+from mvd.core.permissions import Holder, Mode, RoleTemplate, strictest
+from mvd.core.web import CallerDep
+from mvd.core.web import perform as web_perform
+from mvd.tasks.store import (
+    CONTENT,
+    ESTATE,
+    LIST_LIMIT,
+    MAX_COMMENT,
+    MAX_LABELS,
+    MAX_LINKS,
+    MAX_NOTE,
+    MAX_REF,
+    MAX_TEXT,
+    MAX_TITLE,
+    MAX_WAITING,
+    OPEN,
+    OUTCOMES,
+    PRIORITIES,
+    SCHEMA,
+    STATE,
+    STATUSES,
+    Board,
+    Conflict,
+    NotFound,
+    Task,
+    TaskError,
+    Tasks,
+    board_scope,
+    check_board_name,
+    check_choice,
+    check_due,
+    check_labels,
+    check_links,
+    clean,
+    parse_id,
+)
+
+READ = "tasks.task.read"
+CREATE = "tasks.task.create"
+UPDATE = "tasks.task.update"
+MOVE = "tasks.task.move"
+CLOSE = "tasks.task.close"
+COMMENT = "tasks.task.comment"
+BOARD_MANAGE = "tasks.board.manage"
+
+# No action is risky: a task changes nothing in the estate (ADR 0015 decision 14).
+ACTIONS = (
+    Action(READ, Risk.READ, "action.tasks.task.read"),
+    Action(CREATE, Risk.WRITE, "action.tasks.task.create"),
+    Action(UPDATE, Risk.WRITE, "action.tasks.task.update"),
+    Action(MOVE, Risk.WRITE, "action.tasks.task.move"),
+    Action(CLOSE, Risk.WRITE, "action.tasks.task.close"),
+    Action(COMMENT, Risk.WRITE, "action.tasks.task.comment"),
+    Action(BOARD_MANAGE, Risk.WRITE, "action.tasks.board.manage"),
+)
+
+ROLES = (
+    RoleTemplate("task-reader", "role.task_reader", (READ,)),
+    RoleTemplate("task-editor", "role.task_editor", (READ, CREATE, UPDATE, MOVE, CLOSE, COMMENT)),
+)
+
+Perform = Callable[..., Any]
+UPDATABLE = ("title", "text", "owner", "due", "priority", "labels", "links", "board")
+
+
+class Service:
+    """The domain's operations, each through ``perform`` (``Core.perform`` or the web
+    variant that answers 403 and 202)."""
+
+    def __init__(self, core: Core, perform: Perform) -> None:
+        self._core = core
+        self._perform = perform
+        self.store = Tasks(core.store)
+
+    # -- rights ---------------------------------------------------------------
+
+    def _reads(self, who: Principal, board: str) -> bool:
+        return self._core.permissions.allowed(who, READ, board_scope(board))
+
+    def _require_some(self, who: Principal) -> None:
+        """Refuse (and record it) when ``who`` may not read any board."""
+        if READ not in self._core.permissions.allowed_actions(who):
+            self._perform(who, READ, lambda: None)
+
+    def _visible(self, who: Principal, task_id: object) -> Task:
+        self._require_some(who)
+        task = self.store.get(parse_id(task_id))
+        if not self._reads(who, task.board):
+            raise NotFound("no such task")
+        return task
+
+    def _visible_board(self, who: Principal, name: object) -> Board:
+        self._require_some(who)
+        board = check_board_name(name)
+        if not self._reads(who, board):
+            raise NotFound("no such board")
+        return self.store.board(board)
+
+    def _do(
+        self,
+        who: Principal,
+        needs: Sequence[tuple[str, str]],
+        run: Callable[[], Any],
+        detail: str,
+        outcome: Callable[[Any], str] | None = None,
+    ) -> Any:
+        """Run one change that needs every ``(action, scope)`` of ``needs``: recorded once,
+        under the first, in the strictest of their modes."""
+        permissions = self._core.permissions
+        (action, scope), *others = needs
+        floors = []
+        for other, on in others:
+            mode = permissions.mode(who, other, on)
+            if mode is None:
+                self._perform(who, other, lambda: None, scope=on, detail=detail)
+            floors.append(mode or Mode.FREE)
+        return self._perform(
+            who,
+            action,
+            run,
+            scope=scope,
+            detail=detail,
+            outcome_detail=outcome,
+            at_least=strictest(floors),
+        )
+
+    # -- owners ---------------------------------------------------------------
+
+    def _owner(self, who: Principal, value: object) -> tuple[str | None, str | None]:
+        """``me``, a principal's name or id, ``role:<name>`` or ``group:<name>``; None or
+        empty for nobody."""
+        if value is None or value == "":
+            return None, None
+        if not isinstance(value, str) or len(value) > 200:
+            raise TaskError("an owner is a name, role:<name> or group:<name>")
+        core = self._core
+        kind, _, name = value.partition(":")
+        if kind == "role" and name:
+            role = core.roles.role_by_name(name)
+            if role is not None and role.active:
+                return "role", role.id
+        elif kind == "group" and name:
+            for group in core.roles.groups():
+                if group.name == name:
+                    return "group", group.id
+        else:
+            found = (
+                core.identities.get(who.id)
+                if value == "me"
+                else core.identities.by_name(value) or core.identities.get(value)
+            )
+            if found is not None and found.active:
+                return "principal", found.id
+        raise TaskError("no such owner")
+
+    def owner_reads(self, kind: str, ref: str, board: str) -> bool:
+        """Whether an owner can read the board: with its own or its groups' rights, or
+        through a role it fills right now."""
+        core = self._core
+        scope = board_scope(board)
+        holds = core.permissions.holder_allowed
+        if kind != "principal":
+            return holds(Holder(kind, ref), READ, scope)
+        person = core.identities.get(ref)
+        if person is None or not person.active:
+            return False
+        return core.permissions.allowed(person, READ, scope) or any(
+            holds(role.holder, READ, scope) for _, role in core.roles.live_roles(person)
+        )
+
+    def _check_owner(self, kind: str | None, ref: str | None, board: str) -> None:
+        if kind is not None and ref is not None and not self.owner_reads(kind, ref, board):
+            raise TaskError("this owner cannot read the board")
+
+    def mine(self, who: Principal) -> list[tuple[str, str]]:
+        """What counts as "me": the caller, its groups and the roles it fills."""
+        roles = self._core.roles
+        return [
+            ("principal", who.id),
+            *(("group", g.id) for g in roles.groups_of(who)),
+            *dict.fromkeys(("role", r.id) for _, r in roles.live_roles(who)),
+        ]
+
+    # -- showing --------------------------------------------------------------
+
+    def _shower(self) -> Callable[..., dict[str, Any]]:
+        """Shows tasks as JSON; names and board rights are looked up once per answer."""
+        core = self._core
+
+        @functools.cache
+        def principal(ref: str) -> str:
+            found = core.identities.get(ref)
+            return found.name if found else ref
+
+        @functools.cache
+        def owner(kind: str, ref: str, board: str) -> dict[str, Any]:
+            if kind == "principal":
+                name = principal(ref)
+            else:
+                named = core.roles.role(ref) if kind == "role" else core.roles.group(ref)
+                name = named.name if named else ref
+            return {
+                "kind": kind,
+                "id": ref,
+                "name": name,
+                "can_read": self.owner_reads(kind, ref, board),
+            }
+
+        def show(task: Task, *, full: bool = True) -> dict[str, Any]:
+            out: dict[str, Any] = {
+                "id": task.id,
+                "board": task.board,
+                "title": task.title,
+                "status": task.status,
+                "outcome": task.outcome,
+                "note": task.note,
+                "waiting_on": task.waiting_on,
+                "owner": (
+                    owner(task.owner_kind, task.owner, task.board)
+                    if task.owner_kind and task.owner
+                    else None
+                ),
+                "due": task.due,
+                "priority": task.priority,
+                "labels": task.labels,
+                "links": task.links,
+                "created_at": task.created_at,
+                "created_by": {"id": task.created_by, "name": principal(task.created_by)},
+                "created_role": task.created_role,
+                "updated_at": task.updated_at,
+                "closed_at": task.closed_at,
+                "version": task.version,
+            }
+            if full:
+                out["text"] = task.text
+            return out
+
+        return show
+
+    def show(self, task: Task) -> dict[str, Any]:
+        return self._shower()(task)
+
+    # -- reading --------------------------------------------------------------
+
+    def boards(self, who: Principal) -> list[dict[str, Any]]:
+        self._require_some(who)
+        return [b.to_json() for b in self.store.boards() if self._reads(who, b.name)]
+
+    def find(
+        self,
+        who: Principal,
+        *,
+        board: object = None,
+        owner: object = None,
+        status: object = None,
+        label: object = None,
+        due_before: object = None,
+        query: object = None,
+        old: bool = False,
+        limit: int = LIST_LIMIT,
+    ) -> list[dict[str, Any]]:
+        """``owner``: ``me`` (with my roles and groups), ``nobody``, an owner, or None for
+        everyone's."""
+        self._require_some(who)
+        if board is None:
+            boards = [b.name for b in self.store.boards() if self._reads(who, b.name)]
+        else:
+            boards = [self._visible_board(who, board).name]
+        owners: list[tuple[str, str]] | None = None
+        if owner == "me":
+            owners = self.mine(who)
+        elif owner is not None and owner != "nobody":
+            kind, ref = self._owner(who, owner)
+            owners = [(kind, ref)] if kind and ref else None
+        found = self.store.find(
+            boards,
+            owners=owners,
+            unowned=owner == "nobody",
+            status=None if status is None else check_choice(status, "status", STATUSES),
+            label=None if label is None else clean(label, "a label", MAX_TITLE),
+            due_before=check_due(due_before),
+            query=None if not query else clean(query, "query", MAX_TITLE),
+            old=old,
+            limit=limit,
+        )
+        show = self._shower()
+        return [show(t, full=False) for t in found]
+
+    def read(self, who: Principal, task_id: object) -> dict[str, Any]:
+        task = self._visible(who, task_id)
+        return {
+            "task": self.show(task),
+            "comments": self.store.comments(task.number),
+            "versions": self.versions(who, task),
+        }
+
+    def versions(self, who: Principal, task: Task) -> list[dict[str, Any]]:
+        """The last versions. What the task held while it was on a board the caller may not
+        read is left out: only that there was a version, who made it and when."""
+        found = self.store.versions(task.number)
+        for version in found:
+            if not self._reads(who, version["task"]["board"]):
+                version["task"] = None
+                version["fields"] = []
+        return found
+
+    # -- changing -------------------------------------------------------------
+
+    def create(self, who: Principal, title: object, **given: Any) -> dict[str, Any]:
+        board = check_board_name(given.get("board") or ESTATE)
+        fields: dict[str, Any] = {
+            "title": clean(title, "the title", MAX_TITLE, lines=False),
+            "text": clean(given.get("text") or "", "the text", MAX_TEXT, empty=True),
+            "due": check_due(given.get("due")),
+            "priority": check_choice(given.get("priority") or "normal", "priority", PRIORITIES),
+            "labels": check_labels(given.get("labels") or []),
+            "links": check_links(given.get("links") or []),
+        }
+
+        def run() -> Task:
+            self.store.board(board)
+            kind, ref = self._owner(who, given.get("owner"))
+            self._check_owner(kind, ref, board)
+            return self.store.add(who, board, {**fields, "owner_kind": kind, "owner": ref})
+
+        task = self._do(
+            who,
+            [(CREATE, board_scope(board))],
+            run,
+            f"len={len(fields['title'])}+{len(fields['text'])}",
+            lambda t: f"task={t.id}",
+        )
+        return self.show(task)
+
+    def update(
+        self, who: Principal, task_id: object, version: object, given: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        """Change what a task says. ``version`` is the one the change builds on."""
+        task = self._visible(who, task_id)
+        if not isinstance(version, int) or isinstance(version, bool):
+            raise TaskError("version is the version you read")
+        unknown = set(given) - set(UPDATABLE)
+        if unknown or not given:
+            raise TaskError(f"fields are {', '.join(UPDATABLE)}")
+        fields: dict[str, Any] = {}
+        checks: dict[str, Callable[[object], Any]] = {
+            "title": lambda v: clean(v, "the title", MAX_TITLE, lines=False),
+            "text": lambda v: clean(v, "the text", MAX_TEXT, empty=True),
+            "due": check_due,
+            "priority": lambda v: check_choice(v, "priority", PRIORITIES),
+            "labels": check_labels,
+            "links": check_links,
+            "board": check_board_name,
+        }
+        for name, value in given.items():
+            if name == "owner":
+                fields["owner_kind"], fields["owner"] = self._owner(who, value)
+            else:
+                fields[name] = checks[name](value)
+        needs = [(UPDATE, task.scope)]
+        if fields.get("board", task.board) != task.board:
+            needs.append((UPDATE, board_scope(fields["board"])))
+        return self._change(who, task, needs, fields, "updated", version=version)
+
+    def move(
+        self,
+        who: Principal,
+        task_id: object,
+        to: object,
+        *,
+        waiting_on: object = None,
+        before: object = None,
+        version: int | None = None,
+    ) -> dict[str, Any]:
+        """To ``todo``, ``doing`` or ``waiting``, and above ``before`` in that column."""
+        task = self._visible(who, task_id)
+        target = check_choice(to, "status", OPEN)
+        if task.status == "done":
+            raise Conflict("the task is closed: reopen it first")
+        above = None if before is None else parse_id(before)
+        reason = clean(waiting_on or "", "waiting on", MAX_WAITING, empty=True, lines=False)
+        if reason and target != "waiting":
+            raise TaskError("only a waiting task waits on something")
+        fields: dict[str, Any] = {"status": target}
+        if target != "waiting" or waiting_on is not None:
+            fields["waiting_on"] = reason
+
+        def run() -> Task:
+            moved = self.store.change(who, task, fields, "moved", version=version)
+            if above is not None:
+                self.store.place(moved.number, above)
+            return self.store.get(moved.number)
+
+        done = self._do(who, [(MOVE, task.scope)], run, f"task={task.id} {task.status}->{target}")
+        return self.show(done)
+
+    def close(
+        self,
+        who: Principal,
+        task_id: object,
+        outcome: object,
+        note: object = "",
+        version: int | None = None,
+    ) -> dict[str, Any]:
+        task = self._visible(who, task_id)
+        if task.status == "done":
+            raise Conflict("the task is closed already")
+        fields = {
+            "status": "done",
+            "outcome": check_choice(outcome, "outcome", OUTCOMES),
+            "note": clean(note or "", "the note", MAX_NOTE, empty=True),
+            "waiting_on": "",
+        }
+        return self._change(who, task, [(CLOSE, task.scope)], fields, "closed", version=version)
+
+    def reopen(self, who: Principal, task_id: object, version: int | None = None) -> dict[str, Any]:
+        task = self._visible(who, task_id)
+        if task.status != "done":
+            raise Conflict("the task is open")
+        fields = {"status": "todo", "outcome": None, "note": ""}
+        return self._change(who, task, [(CLOSE, task.scope)], fields, "reopened", version=version)
+
+    def undo(self, who: Principal, task_id: object, to_version: object) -> dict[str, Any]:
+        """Put an earlier version back as a new one. It needs every right that making the
+        same change by hand needs."""
+        task = self._visible(who, task_id)
+        old = self.store.snapshot(task.number, to_version)
+        now = task.snapshot()
+        differ = {k for k in old if old[k] != now[k]}
+        # What was on a board the caller may not read stays unseen, also through an undo.
+        if not self._reads(who, old["board"]):
+            raise TaskError("this version was on a board you cannot read")
+        needs: list[tuple[str, str]] = []
+        if differ & {*CONTENT, "board"}:
+            needs.append((UPDATE, task.scope))
+        if "board" in differ:
+            needs.append((UPDATE, board_scope(old["board"])))
+        if differ & set(STATE):
+            done = "done" in (old["status"], now["status"])
+            needs.append((CLOSE if done else MOVE, task.scope))
+        if not needs:
+            return self.show(task)
+        fields = {k: old[k] for k in differ}
+        return self._change(who, task, needs, fields, f"undo to {to_version}", version=task.version)
+
+    def comment(self, who: Principal, task_id: object, text: object) -> dict[str, Any]:
+        task = self._visible(who, task_id)
+        size = len(text) if isinstance(text, str) else 0
+        result: dict[str, Any] = self._do(
+            who,
+            [(COMMENT, task.scope)],
+            lambda: self.store.comment(who, task, text),
+            f"task={task.id} len={size}",
+            lambda c: f"comment={c['id']}",
+        )
+        return result
+
+    def _change(
+        self,
+        who: Principal,
+        task: Task,
+        needs: Sequence[tuple[str, str]],
+        fields: Mapping[str, Any],
+        change: str,
+        version: int | None = None,
+    ) -> dict[str, Any]:
+        def run() -> Task:
+            board = fields.get("board", task.board)
+            if "owner" in fields or "owner_kind" in fields or board != task.board:
+                self._check_owner(
+                    fields.get("owner_kind", task.owner_kind),
+                    fields.get("owner", task.owner),
+                    board,
+                )
+            if board != task.board:
+                self.store.board(board)
+            return self.store.change(who, task, fields, change, version=version)
+
+        named = ",".join(sorted(fields))
+        done = self._do(
+            who, needs, run, f"task={task.id} {change} fields={named}", lambda t: f"v{t.version}"
+        )
+        return self.show(done)
+
+    # -- boards ---------------------------------------------------------------
+
+    def add_board(
+        self, who: Principal, name: object, title: object, labels: object = None
+    ) -> dict[str, Any]:
+        board = check_board_name(name)
+        made: Board = self._do(
+            who,
+            [(BOARD_MANAGE, board_scope(board))],
+            lambda: self.store.add_board(who, board, title, labels),
+            "added",
+        )
+        return made.to_json()
+
+    def change_board(
+        self, who: Principal, name: object, given: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        board = self._visible_board(who, name)
+        changed: Board = self._do(
+            who,
+            [(BOARD_MANAGE, board.scope)],
+            lambda: self.store.change_board(board.name, **given),
+            f"changed fields={','.join(sorted(given))}",
+        )
+        return changed.to_json()
+
+
+# -- HTTP ---------------------------------------------------------------------
+
+
+class Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class LinkBody(Strict):
+    kind: str = Field(max_length=20)
+    ref: str = Field(max_length=MAX_REF)
+
+
+class Create(Strict):
+    title: str = Field(max_length=MAX_TITLE)
+    board: str | None = Field(default=None, max_length=40)
+    text: str = Field(default="", max_length=MAX_TEXT)
+    owner: str | None = Field(default=None, max_length=200)
+    due: str | None = Field(default=None, max_length=10)
+    priority: str = Field(default="normal", max_length=10)
+    labels: list[str] = Field(default_factory=list, max_length=MAX_LABELS)
+    links: list[LinkBody] = Field(default_factory=list, max_length=MAX_LINKS)
+
+
+class Update(Strict):
+    version: int
+    title: str | None = Field(default=None, max_length=MAX_TITLE)
+    text: str | None = Field(default=None, max_length=MAX_TEXT)
+    owner: str | None = Field(default=None, max_length=200)
+    due: str | None = Field(default=None, max_length=10)
+    priority: str | None = Field(default=None, max_length=10)
+    labels: list[str] | None = Field(default=None, max_length=MAX_LABELS)
+    links: list[LinkBody] | None = Field(default=None, max_length=MAX_LINKS)
+    board: str | None = Field(default=None, max_length=40)
+
+
+class Move(Strict):
+    status: str = Field(max_length=10)
+    waiting_on: str | None = Field(default=None, max_length=MAX_WAITING)
+    before: str | None = Field(default=None, max_length=20)
+    version: int | None = None
+
+
+class Close(Strict):
+    outcome: str = Field(max_length=10)
+    note: str = Field(default="", max_length=MAX_NOTE)
+    version: int | None = None
+
+
+class Reopen(Strict):
+    version: int | None = None
+
+
+class Undo(Strict):
+    to_version: int
+
+
+class CommentBody(Strict):
+    text: str = Field(max_length=MAX_COMMENT)
+
+
+class NewBoard(Strict):
+    name: str = Field(max_length=40)
+    title: str = Field(max_length=MAX_TITLE)
+    labels: dict[str, str] = Field(default_factory=dict)
+
+
+class ChangeBoard(Strict):
+    title: str | None = Field(default=None, max_length=MAX_TITLE)
+    labels: dict[str, str] | None = None
+    archived: bool | None = None
+
+
+@contextmanager
+def _errors() -> Iterator[None]:
+    try:
+        yield
+    except NotFound as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from None
+    except Conflict as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
+    except TaskError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from None
+
+
+def router(core: Core) -> APIRouter:
+    api = APIRouter()
+    service = Service(core, functools.partial(web_perform, core))
+
+    @api.get("/boards")
+    def boards(who: CallerDep) -> dict[str, Any]:
+        return {"boards": service.boards(who)}
+
+    @api.post("/boards", status_code=201)
+    def add_board(body: NewBoard, who: CallerDep) -> dict[str, Any]:
+        with _errors():
+            return {"board": service.add_board(who, body.name, body.title, body.labels)}
+
+    @api.patch("/boards/{name}")
+    def change_board(name: str, body: ChangeBoard, who: CallerDep) -> dict[str, Any]:
+        with _errors():
+            given = body.model_dump(exclude_unset=True)
+            return {"board": service.change_board(who, name, given)}
+
+    @api.get("/tasks")
+    def find(
+        who: CallerDep,
+        board: str | None = None,
+        owner: str | None = None,
+        state: str | None = Query(default=None, alias="status"),
+        label: str | None = None,
+        due_before: str | None = None,
+        query: str | None = None,
+        old: bool = False,
+        limit: int = Query(default=LIST_LIMIT, ge=1, le=LIST_LIMIT),
+    ) -> dict[str, Any]:
+        """The tasks the caller may read; ``owner=me`` includes its roles and groups."""
+        with _errors():
+            found = service.find(
+                who,
+                board=board,
+                owner=owner,
+                status=state,
+                label=label,
+                due_before=due_before,
+                query=query,
+                old=old,
+                limit=limit,
+            )
+        return {"tasks": found}
+
+    @api.post("/tasks", status_code=201)
+    def create(body: Create, who: CallerDep) -> dict[str, Any]:
+        with _errors():
+            return {"task": service.create(who, **body.model_dump())}
+
+    @api.get("/tasks/{task_id}")
+    def read(task_id: str, who: CallerDep) -> dict[str, Any]:
+        with _errors():
+            return service.read(who, task_id)
+
+    @api.patch("/tasks/{task_id}")
+    def update(task_id: str, body: Update, who: CallerDep) -> dict[str, Any]:
+        with _errors():
+            given = body.model_dump(exclude_unset=True, exclude={"version"})
+            return {"task": service.update(who, task_id, body.version, given)}
+
+    @api.post("/tasks/{task_id}/move")
+    def move(task_id: str, body: Move, who: CallerDep) -> dict[str, Any]:
+        with _errors():
+            moved = service.move(
+                who,
+                task_id,
+                body.status,
+                waiting_on=body.waiting_on,
+                before=body.before,
+                version=body.version,
+            )
+        return {"task": moved}
+
+    @api.post("/tasks/{task_id}/close")
+    def close(task_id: str, body: Close, who: CallerDep) -> dict[str, Any]:
+        with _errors():
+            return {"task": service.close(who, task_id, body.outcome, body.note, body.version)}
+
+    @api.post("/tasks/{task_id}/reopen")
+    def reopen(task_id: str, body: Reopen, who: CallerDep) -> dict[str, Any]:
+        with _errors():
+            return {"task": service.reopen(who, task_id, body.version)}
+
+    @api.post("/tasks/{task_id}/undo")
+    def undo(task_id: str, body: Undo, who: CallerDep) -> dict[str, Any]:
+        with _errors():
+            return {"task": service.undo(who, task_id, body.to_version)}
+
+    @api.post("/tasks/{task_id}/comments", status_code=201)
+    def comment(task_id: str, body: CommentBody, who: CallerDep) -> dict[str, Any]:
+        with _errors():
+            return {"comment": service.comment(who, task_id, body.text)}
+
+    return api
+
+
+DOMAIN = Domain(
+    name="tasks",
+    label="domain.tasks",
+    icon="check",
+    actions=ACTIONS,
+    roles=ROLES,
+    schemas=(SCHEMA,),
+    router=router,
+    order=25,
+)

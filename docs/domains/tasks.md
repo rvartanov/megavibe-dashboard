@@ -1,0 +1,64 @@
+# Tasks: one list and board
+
+One list of open work for people, services and agents
+([ADR 0015](../adr/0015-tasks.md)). Everything works without AI. Built so far: boards, tasks
+and the API. The MCP tools, the page, pings and the move of conversation tasks and the
+`waiting` register follow in the ADR's build order.
+
+## What there is
+
+- A **board** has a name (1 to 40 lower-case letters, digits, `-` or `_`), a title and own
+  labels for its four columns. `estate` is always there. A board with open tasks cannot be
+  archived; an archived board takes no new tasks. At most 50 boards.
+- A **task** has a number (`T-42`), a title (200 characters), a text (8,000), an owner, a due
+  date (`YYYY-MM-DD` in the API), a priority (`normal`, `high`), up to 10 labels and 20 links.
+- **Status** is `todo`, `doing`, `waiting` (with what it waits on) or `done` (with an outcome
+  `done`, `refused` or `dropped` and an optional note). A closed task is reopened before it
+  moves again. Tasks closed more than 30 days ago are left out of lists unless asked for.
+- An **owner** is a person or agent (name or id), `role:<name>`, `group:<name>`, `me`, or
+  nobody. MVD refuses an owner who cannot read the board: by its own or its groups' rights, or
+  through a role it fills. An owner who loses that right stays, shown with `can_read: false`.
+- A **link** is a kind (`conversation`, `message`, `case`, `page`, `resource`, `approval`,
+  `url`) and a reference, never a copy of what it points at.
+- **Every change is a version**, with who made it, as which role and when. Undo puts an
+  earlier version back as a new one. The order within a column is not part of a version.
+  Tasks, versions and comments are never deleted (the store refuses it). At most 1,000 open
+  tasks per board and 200 comments of 4,000 characters per task.
+
+Text in a task is data written by someone else: it never grants anything and never goes into
+the audit log (numbers, field names and lengths only).
+
+## Rights
+
+The scope is the board: `board:<name>`. Without `tasks.task.read` on its board a task answers
+"no such task", like one that does not exist.
+
+| Action | Risk | What |
+|---|---|---|
+| `tasks.task.read` | read | See boards, tasks, comments and history |
+| `tasks.task.create` | write | Add a task |
+| `tasks.task.update` | write | Title, text, owner, due date, priority, labels, links, board |
+| `tasks.task.move` | write | Change status or order |
+| `tasks.task.close` | write | Close with an outcome, reopen |
+| `tasks.task.comment` | write | Add a comment |
+| `tasks.board.manage` | write | Add, rename or archive a board |
+
+Moving a task to another board needs `update` on both. An undo needs every right the same
+change by hand needs. Such a change is recorded once, in the strictest mode of those rights.
+
+Role templates: `task-reader` (read) and `task-editor` (everything except managing boards).
+
+## API
+
+Under `/api/tasks`:
+
+- `GET /boards`, `POST /boards` `{"name", "title", "labels"?}`,
+  `PATCH /boards/{name}` `{"title"?, "labels"?, "archived"?}`
+- `GET /tasks?board=&owner=&status=&label=&due_before=&query=&old=&limit=` (`owner=me`
+  includes your groups and roles, `owner=nobody` finds unowned tasks), `POST /tasks`
+  `{"title", "board"?, "text"?, "owner"?, "due"?, "priority"?, "labels"?, "links"?}`
+- `GET /tasks/{id}`: the task, its comments and its last 20 versions
+- `PATCH /tasks/{id}` `{"version", ...}`: 409 when `version` is not the current one
+- `POST /tasks/{id}/move` `{"status", "waiting_on"?, "before"?, "version"?}`,
+  `/close` `{"outcome", "note"?, "version"?}`, `/reopen`, `/undo` `{"to_version"}`,
+  `/comments` `{"text"}`
