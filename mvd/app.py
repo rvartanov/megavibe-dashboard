@@ -110,6 +110,7 @@ from mvd.system import export as system_export_module
 from mvd.system import model as system_model
 from mvd.system import watch as system_watch_module
 from mvd.tasks import importer as tasks_importer
+from mvd.ui.pages import Release
 
 
 @contextlib.contextmanager
@@ -789,8 +790,8 @@ def create_app(core: Core, public_listener: bool = False) -> FastAPI:
         if request.url.path.startswith("/api/") or request.url.path == public.API_DESCRIPTION:
             response.headers.setdefault("Cache-Control", "no-store")
         elif request.url.path == "/" or request.url.path.startswith("/static/"):
-            # Ask every time whether it changed (a 304 when not). Without this a browser keeps
-            # some modules after an update; an old one next to new ones is an empty page.
+            # Ask every time whether it changed (a 304 when not). The scripts of the page have
+            # an address per release and are kept (``mvd.ui.pages``).
             response.headers.setdefault("Cache-Control", "no-cache")
         return response
 
@@ -822,7 +823,9 @@ def create_app(core: Core, public_listener: bool = False) -> FastAPI:
     # One MCP server for every entity (ADR 0001 decision 6); the tools come from the domains.
     app.router.routes.append(Route(MCP_PATH, mcp, methods=["GET", "POST", "DELETE"]))
     app.router.routes.append(Route(MCP_URL_PATH, mcp, methods=["GET", "POST", "DELETE"]))
-    app.add_api_route("/", ui.index, include_in_schema=False)
+    release = Release(ui.STATIC)
+    app.add_api_route("/", release.index, include_in_schema=False)
+    app.add_api_route("/static/v-{version}/{name:path}", release.file, include_in_schema=False)
     # The service worker must come from the root to serve the whole app (ADR 0014).
     app.add_api_route("/sw.js", ui.service_worker, include_in_schema=False)
     app.mount("/static", StaticFiles(directory=ui.STATIC), name="static")

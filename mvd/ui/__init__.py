@@ -57,10 +57,6 @@ def router(core: Core) -> APIRouter:
     return api
 
 
-def index() -> FileResponse:
-    return FileResponse(STATIC / "index.html", media_type="text/html")
-
-
 def service_worker() -> FileResponse:
     """The push service worker; never cached, so a new version takes over at once."""
     return FileResponse(
