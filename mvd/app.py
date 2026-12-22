@@ -365,6 +365,18 @@ class HubImportReport:
     handbook: docs_hub.Report
 
 
+def _first_administrator(core: Core) -> str | None:
+    """The id of the person ``mvd init`` made administrator: the oldest active one with the
+    ``admin`` role on everything that it gave itself, which only ``mvd init`` can do."""
+    with core.store.reading() as db:
+        row = db.execute(
+            "SELECT p.id FROM grant_entry g JOIN principal p ON p.id = g.principal"
+            " WHERE g.role = 'admin' AND g.scope IS NULL AND p.active = 1 AND p.kind = 'person'"
+            " AND g.granted_by = p.kind || ':' || p.name ORDER BY g.granted_at, p.id LIMIT 1"
+        ).fetchone()
+    return None if row is None else str(row[0])
+
+
 def hub_import(core: Core, source: Path, *, apply: bool) -> HubImportReport:
     """Import a copy of the hub database (``mvd hub import``, ADR 0013 decision 13): its
     participants as principals, its handbook into the wiki and its conversations, once, into
@@ -393,13 +405,24 @@ def hub_import(core: Core, source: Path, *, apply: bool) -> HubImportReport:
             "these tables already hold data (" + ", ".join(filled) + ");"
             " the import runs once, into empty tables"
         )
+    stand_in = _first_administrator(core)
+    if handbook.unnamed and stand_in is None:
+        raise communication_hub.HubImportError(
+            f"{handbook.unnamed} registers name nobody who changed them and MVD has no active"
+            " first administrator (made by mvd init) to stand in"
+        )
+    if conversations.public_unread and stand_in is None:
+        raise communication_hub.HubImportError(
+            f"{conversations.public_unread} public conversations have no reader left and MVD"
+            " has no active first administrator (made by mvd init) to stand in"
+        )
     report = HubImportReport(apply, people, conversations, handbook)
     if not apply:
         return report
     with core.store.atomic() as db:
         ids = people.create(core.identities)
-        docs_hub.write(db, handbook_rows, ids, people.actors())
-        communication_hub.write(db, conversation_rows, ids)
+        docs_hub.write(db, handbook_rows, ids, people.actors(), stand_in)
+        communication_hub.write(db, conversation_rows, ids, stand_in)
         core.audit.append(
             "operator:cli",
             "hub.import",

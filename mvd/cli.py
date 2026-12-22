@@ -1231,6 +1231,16 @@ def _hub_import(args: argparse.Namespace, lang: str) -> int:
         )
     )
     print(tokens)
+    if cv.public_to_circle:
+        print(
+            t(
+                "cli.hub.import_public",
+                count=cv.public_to_circle,
+                unread=cv.public_unread,
+            )
+        )
+    if hb.unnamed:
+        print(t("cli.hub.import_unnamed", count=hb.unnamed))
     if hb.flagged:
         print(t("cli.hub.import_flagged", count=hb.flagged))
     left = (hb.proposals, cv.archived, cv.moves, cv.markers_of_non_members, cv.private_to_circle)
