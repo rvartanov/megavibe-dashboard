@@ -53,8 +53,11 @@ def _choice(values: Sequence[str]) -> dict[str, Any]:
 def tools(service: Service, actions: Mapping[str, str]) -> list[Tool]:
     """``actions`` maps the short verb of a tool to its registered action."""
 
-    def handler(run: Callable[[Principal, Mapping[str, Any]], Any]) -> Any:
+    def handler(run: Callable[[Principal, Mapping[str, Any]], Any], known: Sequence[str]) -> Any:
         def call(who: Principal, args: Mapping[str, Any]) -> Any:
+            # A misspelled ``version`` must not silently skip the check it asks for.
+            if unknown := sorted(set(args) - set(known)):
+                raise ToolError(f"unknown: {', '.join(unknown)}; fields are {', '.join(known)}")
             try:
                 return run(who, args)
             except TaskError as exc:
@@ -85,8 +88,6 @@ def tools(service: Service, actions: Mapping[str, str]) -> list[Tool]:
 
     def create(who: Principal, args: Mapping[str, Any]) -> dict[str, Any]:
         given = {k: v for k, v in args.items() if k != "title"}
-        if set(given) - set(content):
-            raise ToolError(f"fields are title, {', '.join(content)}")
         return {"task": service.create(who, args.get("title"), **given)}
 
     def move(who: Principal, args: Mapping[str, Any]) -> dict[str, Any]:
@@ -138,7 +139,8 @@ def tools(service: Service, actions: Mapping[str, str]) -> list[Tool]:
         schema: dict[str, Any],
     ) -> Tool:
         read_only = verb == "read"
-        return Tool(name, description, handler(run), actions[verb], schema, read_only)
+        call = handler(run, tuple(schema["properties"]))
+        return Tool(name, description, call, actions[verb], schema, read_only)
 
     return [
         tool(

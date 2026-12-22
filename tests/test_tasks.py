@@ -13,9 +13,11 @@ from fastapi.testclient import TestClient
 
 from mvd import tasks
 from mvd.app import build_core, create_app
+from mvd.core.approvals import ApprovalError
 from mvd.core.context import Core
 from mvd.core.identity import Kind, Principal
 from mvd.core.mcp import run_tool, tools_of, visible
+from mvd.core.proposals import ProposalError
 from mvd.core.tools import ToolError
 from mvd.tasks import BOARD_MANAGE, CLOSE, COMMENT, CREATE, MOVE, READ, UPDATE
 from mvd.tasks import store as task_store
@@ -507,6 +509,7 @@ def test_the_tools_do_the_same_with_the_same_rights(
         ("task_undo", {"id": "T-1", "to_version": 10**30}),
         ("task_create", {"title": "x", "who": "y"}),
         ("task_create", {"title": "x", "status": "done"}),
+        ("task_close", {"id": "T-1", "outcome": "done", "versoin": 1}),
     ],
 )
 def test_bad_tool_arguments_get_a_message(
@@ -577,3 +580,75 @@ def test_the_history_names_who_acts_for_a_person(core: Core, admin: Principal, a
         assert entry["author_name"] == "admin"
         assert entry["via"].startswith("role:concierge via agent:helper")
     assert seen["versions"][1]["via"] is None
+
+
+def _decider(core: Core, admin: Principal, name: str, board: str) -> Principal:
+    who = core.identities.add(name, Kind.PERSON)
+    core.permissions.grant(who, by=admin, pattern=READ)
+    core.permissions.grant(who, by=admin, pattern=UPDATE, scope=f"board:{board}")
+    return who
+
+
+def _status(core: Core, table: str) -> str:
+    with core.store.reading() as conn:
+        return str(conn.execute(f"SELECT status FROM {table}").fetchone()[0])
+
+
+def test_an_approval_runs_once_and_survives_a_failed_change(
+    core: Core, client: TestClient, admin: Principal, a: User
+) -> None:
+    a("POST", "/boards", 201, name="household", title="Household")
+    a.add()
+    b = _user(core, client, admin, "agent-b", (READ,))
+    core.permissions.grant(b.who, by=admin, pattern=UPDATE, scope="board:estate")
+    core.permissions.grant(b.who, by=admin, pattern=UPDATE, scope="board:household", mode="approve")
+    body = {"version": 2, "board": "household"}
+    approval = b("PATCH", "/tasks/T-1", 202, **body)["detail"]["approval"]
+    with pytest.raises(ApprovalError):
+        core.approvals.decide(approval, _decider(core, admin, "p-estate", "estate"), approve=True)
+    b.headers["MVD-Approval"] = approval
+    b("PATCH", "/tasks/T-1", 403, **body)
+    core.approvals.decide(approval, _decider(core, admin, "p-house", "household"), approve=True)
+    b("PATCH", "/tasks/T-1", 409, **body)
+    assert _status(core, "approval") == "approved"
+    a("PATCH", "/tasks/T-1", version=1, title="Changed")
+    b("PATCH", "/tasks/T-1", 403, **body, title="Something else")
+    b("PATCH", "/tasks/T-1", 200, **body)
+    b("PATCH", "/tasks/T-1", 403, **body)
+    assert a("GET", "/tasks/T-1")["task"]["board"] == "household"
+
+
+def test_a_proposal_is_decided_by_who_holds_the_missing_right_and_reports(
+    core: Core, client: TestClient, admin: Principal, a: User
+) -> None:
+    a("POST", "/boards", 201, name="household", title="Household")
+    a.add()
+    b = _user(core, client, admin, "agent-b", (READ,))
+    core.permissions.grant(b.who, by=admin, pattern=UPDATE, scope="board:estate", mode="report")
+    b.headers["MVD-Propose"] = "1"
+    body = {"version": 1, "board": "household"}
+    proposal = b("PATCH", "/tasks/T-1", 202, **body)["detail"]["proposal"]
+    with pytest.raises(ProposalError):
+        core.proposals.decide(proposal, _decider(core, admin, "p-estate", "estate"), "approve")
+    core.proposals.decide(proposal, _decider(core, admin, "p-house", "household"), "approve")
+    del b.headers["MVD-Propose"]
+    b.headers["MVD-Proposal"] = proposal
+    b("PATCH", "/tasks/T-1", 200, **body)
+    assert _status(core, "proposal") == "used"
+    # The held right is in mode report, so the change is reported as well.
+    with core.store.reading() as conn:
+        assert conn.execute("SELECT count(*) FROM report_entry").fetchone()[0] == 1
+
+
+def test_a_proposal_does_not_go_around_a_held_right_that_asks(
+    core: Core, client: TestClient, admin: Principal, a: User
+) -> None:
+    a("POST", "/boards", 201, name="household", title="Household")
+    a.add()
+    b = _user(core, client, admin, "agent-b", (READ,))
+    core.permissions.grant(b.who, by=admin, pattern=UPDATE, scope="board:estate", mode="approve")
+    b.headers["MVD-Propose"] = "1"
+    b("PATCH", "/tasks/T-1", 403, version=1, board="household")
+    with core.store.reading() as conn:
+        for table in ("proposal", "approval"):
+            assert conn.execute(f"SELECT count(*) FROM {table}").fetchone()[0] == 0
