@@ -58,6 +58,8 @@ function machineRow(ctx, machine, canManage, canRoutes) {
     ${details}${routes}<span class="mvd-machine__notice" role="status"></span></span>${actions}</li>`;
 }
 
+// What an agent reports is not checked: only a plain name becomes a link.
+const watchable = (host) => typeof host === "string" && host !== "" && !host.includes("*");
 // A link to the form for a new check, filled in; for who may change what is watched.
 const watchLink = (ctx, type, setting, value, host) =>
   ` · <a href="#/monitoring/new?${esc(new URLSearchParams({ type, [setting]: value }).toString())}" aria-label="${esc(ctx.t("system.machine.watch_named", { name: host }))}">${esc(ctx.t("system.machine.watch"))}</a>`;
@@ -69,8 +71,8 @@ function reportHtml(ctx, report, canWatch) {
   const serve = report.tailscale || [];
   const list = (items, render) => (items.length ? `<ul class="mvd-machine__list">${items.map(render).join("")}</ul>` : `<p class="ds-muted">${esc(t("system.machine.none"))}</p>`);
   const site = (s) => `<li><strong>${esc(s.host)}</strong> ${s.upstreams.length ? `→ ${esc(s.upstreams.join(", "))}` : ""}
-    <span class="ds-muted">· ${esc(t(s.managed ? "system.machine.managed" : "system.machine.unmanaged"))}</span>${canWatch && !s.host.includes("*") ? watchLink(ctx, "http", "url", `https://${s.host}`, s.host) : ""}</li>`;
-  const cert = (c) => `<li><strong>${esc(c.host)}</strong> <span class="ds-muted">· ${esc(c.issuer || t("system.machine.unknown"))}${c.not_after ? ` · ${esc(t("system.certificate.expires", { date: formatDateTime(c.not_after) }))}` : ""}</span>${canWatch && !c.host.includes("*") ? watchLink(ctx, "tls", "host", c.host, c.host) : ""}</li>`;
+    <span class="ds-muted">· ${esc(t(s.managed ? "system.machine.managed" : "system.machine.unmanaged"))}</span>${canWatch && watchable(s.host) ? watchLink(ctx, "http", "url", `https://${s.host}`, s.host) : ""}</li>`;
+  const cert = (c) => `<li><strong>${esc(c.host)}</strong> <span class="ds-muted">· ${esc(c.issuer || t("system.machine.unknown"))}${c.not_after ? ` · ${esc(t("system.certificate.expires", { date: formatDateTime(c.not_after) }))}` : ""}</span>${canWatch && watchable(c.host) ? watchLink(ctx, "tls", "host", c.host, c.host) : ""}</li>`;
   const entry = (e) => `<li>${esc(String(e.port))} · ${esc(e.target)}${e.funnel ? ` <span class="ds-muted">· ${esc(t("system.access.funnel"))}</span>` : ""}</li>`;
   return `<h4>${esc(t("system.machine.sites"))}</h4>${list(sites, site)}
     <h4>${esc(t("system.machine.certificates"))}</h4>${list(certs, cert)}

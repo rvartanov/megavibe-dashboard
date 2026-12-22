@@ -34,8 +34,10 @@ const fieldName = (ctx, name) => textOr(ctx, `monitoring.field.${name}`, name);
 
 function problemText(ctx, error) {
   const { code, field } = error.detail || {};
-  // Changing needs a sign-in of the last minutes; the page only offers it to who may do it.
-  if (error.status === 403) return ctx.t("monitoring.edit.sign_in_again");
+  // Changing needs a sign-in of the last minutes. The form stays as it is.
+  if (error.signin || code === "sign_in_again") return ctx.t("monitoring.edit.sign_in_again");
+  if (error.status === 403) return ctx.t("monitoring.edit.not_allowed");
+  if (error.status === 429) return ctx.t("monitoring.edit.error.busy");
   if (code === "approval_required") return ctx.t("monitoring.edit.error.approval_required");
   if (code) {
     const key = `monitoring.edit.error.${code}`;
@@ -55,12 +57,12 @@ function tell(box, text, bad = false) {
 async function change(ctx, button, box, work) {
   button.disabled = true;
   tell(box, "");
+  ctx.main.querySelectorAll("[aria-invalid]").forEach((x) => x.removeAttribute("aria-invalid"));
   try {
     await work();
   } catch (error) {
-    if (error.signin) return location.reload();
     tell(box, problemText(ctx, error), true);
-    const wrong = error.detail?.field && ctx.main.querySelector(`[name="f_${CSS.escape(error.detail.field)}"]`);
+    const wrong = error.detail?.field && ctx.main.querySelector(["f_", ""].map((x) => `[name="${x}${CSS.escape(error.detail.field)}"]`).join(","));
     if (wrong) {
       wrong.setAttribute("aria-invalid", "true");
       wrong.closest("details")?.setAttribute("open", "");
@@ -69,7 +71,6 @@ async function change(ctx, button, box, work) {
   } finally {
     button.disabled = false;
   }
-  return undefined;
 }
 
 const send = (ctx, method, path, body) =>
@@ -203,7 +204,6 @@ function readFields(form, fields) {
   for (const field of fields) {
     const input = form.elements[`f_${field.name}`];
     if (!input) continue;
-    input.removeAttribute("aria-invalid");
     if (field.kind === "flag") {
       settings[field.name] = input.checked;
       continue;
@@ -310,10 +310,7 @@ function newCheck(ctx, list, params) {
       let system = form.elements.system.value;
       if (!system) {
         const name = form.elements.thing.value.trim();
-        if (!name) {
-          form.elements.thing.focus();
-          throw wrongInput("thing", "required");
-        }
+        if (!name) throw wrongInput("thing", "required");
         const made = await send(ctx, "POST", "/systems", { name, kind: form.elements.kind.value, parent: form.elements.parent.value || null });
         // Should the check be refused, then Save goes on with the thing that is there now.
         form.elements.system.insertAdjacentHTML("beforeend", option(made.id, made.name, true));
@@ -353,7 +350,7 @@ function pauseHtml(ctx, check) {
 
 // How something reports by itself: the command, for a token that may only report this check.
 function reportHtml(ctx, check) {
-  const every = Math.min(2 * check.interval_seconds, 7 * 86400);
+  const every = Math.min(2 * check.interval_seconds, 2 * 86400);
   const body = `{"schema_version":2,"resource_id":"${check.system}","source":"backup","observed_at":"'$(date -u +%Y-%m-%dT%H:%M:%SZ)'","fresh_for_seconds":${every},"status":"healthy","summary":{"en":"Done","nl":"Klaar"}}`;
   const command = `curl -fsS -X POST ${location.origin}${API}/checks/${check.id}/observations \\\n  -H "Authorization: Bearer $(cat /path/to/token)" \\\n  -H "Content-Type: application/json" \\\n  -d '${body}'`;
   return `<section class="mvd-mon-section"><h2>${esc(ctx.t("monitoring.report.title"))}</h2><p>${esc(ctx.t("monitoring.report.text"))}</p>
@@ -440,6 +437,11 @@ export async function editView(ctx, route, shown) {
   if (location.hash !== shown) return;
   if (!list.can_manage || list.source === "file") {
     page(ctx, ctx.t("domain.monitoring"), `<p class="ds-callout ds-callout--warning" role="alert">${esc(ctx.t(list.can_manage ? "monitoring.edit.error.import_first" : "monitoring.edit.not_allowed"))}</p>`);
+    return;
+  }
+  // Say so before someone fills in a form, not after.
+  if (list.sign_in_again) {
+    page(ctx, ctx.t("domain.monitoring"), `<p class="ds-callout ds-callout--warning" role="alert">${esc(ctx.t("monitoring.edit.sign_in_again"))}</p>`);
     return;
   }
   const check = list.checks.find((c) => c.id === route.id);
