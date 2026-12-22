@@ -280,7 +280,7 @@ A problem is `{"detail": {"code", "message", "reason"}}`; the interface translat
 (`stale`). Route ids are derived from the revision and the route, so a reviewed new route is
 the same route when it is applied.
 
-The page `#/system` shows the same: the routes with an icon per access type, a form
+The tab "This server" (`#/machines/_server`) shows the same: the routes with an icon per access type, a form
 (save, review, apply; public access types are greyed with their reason when you may not use
 them; a public change needs a confirmation checkbox), going back with a preview, the domains
 and the certificates.
@@ -466,7 +466,7 @@ ExecStart=/usr/local/bin/mvd-export-commit /var/lib/mvd/ops
 | `laddy/web.py` plan with token | a plan id over the revision and the routes; nothing is kept on the server |
 | `laddy/web.py` apply with `ack_public` | `system.route.publish` plus `acknowledge_public` |
 | `laddy/browser_auth.py`, `web-password`, `web-username` | **replaced** by MVD sign-in and permissions; not imported |
-| `laddy/ui.py` | `mvd/ui/static/system.js` on the design system |
+| `laddy/ui.py` | `mvd/ui/static/own_caddy.js` on the design system |
 | `--tailscale`, `--public-https-port`, `--public-http-port`, `--proxy-port`, `--caddy` | `MVD_SYSTEM_TAILSCALE`, `MVD_SYSTEM_PUBLIC_*`, `MVD_SYSTEM_PROXY_PORT`, `MVD_SYSTEM_CADDY` |
 | `--trusted-serve-host`, `--trusted-device-file` | not needed: sign-in is core's; route MVD itself with an ordinary route |
 
