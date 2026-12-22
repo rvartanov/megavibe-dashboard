@@ -24,6 +24,7 @@ from mvd.core.machine_checks import MachineChecks
 from mvd.core.permissions import RoleTemplate
 from mvd.core.settings import SecretStore, Setting, TopicStatus
 from mvd.core.storage import Schema
+from mvd.core.taskport import TaskMirror, TaskPort
 from mvd.core.tools import InstructionCheck, Tool
 
 if TYPE_CHECKING:
@@ -115,5 +116,9 @@ class Domain:
     # For a scope type of this domain that has one spelling (``github``): whether a scope is
     # in that form. A grant or an exception in another form is refused.
     scope_checks: Mapping[str, Callable[[str], bool]] = field(default_factory=dict)
+    # The one task list (ADR 0015 decision 12): only the tasks domain gives the port, and a
+    # domain whose own things have a task there gives how to write that task's status back.
+    task_port: Callable[[Core], TaskPort] | None = None
+    task_mirrors: Callable[[Core], Mapping[str, TaskMirror]] | None = None
     # Lower numbers come first in the menu.
     order: int = 100

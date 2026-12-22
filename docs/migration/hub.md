@@ -233,6 +233,9 @@ old hub keeps running for `/v0/aria/check`, so on one machine one of them needs 
    3. `mvd hub import --data DIR --hub-db COPY` (dry run, counts only). Read "matched to an
       existing principal by name": in a fresh MVD it must be 0; for an MVD that already runs,
       see step 2. Then again with `--apply`.
+      Then `mvd tasks import --data DIR --waiting-owner NAME`, first as a dry run and then with
+      `--apply`: every conversation task and every open entry of the register `waiting` gets its
+      task ([tasks](../domains/tasks.md)). It changes nothing in what the hub import wrote.
    4. Start `mvd serve --data DIR --hub-compat 127.0.0.1:PORT`.
    5. Give the rights (the section above).
    6. Check with the first token that `/v0/me`, a read, a post and a handbook write answer, and
@@ -277,7 +280,8 @@ old hub keeps running for `/v0/aria/check`, so on one machine one of them needs 
    revoke on this fresh copy as in step 2, and look the ids up again in it and bring the list
    up to date: a token issued since the rehearsal is a new row (a check token of such a
    participant is revoked too, and gets `401` in MVD). Then the dry run, with its matches by
-   name, `mvd hub import --data DIR --hub-db COPY --apply`, start MVD with `--hub-compat` and
+   name, `mvd hub import --data DIR --hub-db COPY --apply`,
+   `mvd tasks import --data DIR --waiting-owner NAME --apply`, start MVD with `--hub-compat` and
    give the rights. Check with the check tokens, then revoke those in both (`hub --db FILE
    revoke ID` and `mvd hub token revoke --data DIR --id ID`; for one already revoked on the
    copy MVD says there is no live token, which is right), and check that the old hub's newest

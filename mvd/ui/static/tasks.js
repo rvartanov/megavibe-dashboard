@@ -116,6 +116,8 @@ async function oneAtATime(el, work) {
   }
 }
 
+// A task without a title of its own (from a conversation the reader is not in) names itself.
+const named = ({ t }, task) => (task.title_label ? { ...task, title: t(task.title_label) } : task);
 const post = (ctx, path, body, method = "POST") => ctx.json(`${API}${path}`, { method, body: JSON.stringify(body) });
 const taskPath = (id) => `/tasks/${encodeURIComponent(id)}`;
 
@@ -266,7 +268,7 @@ function frame(ctx, view, boards, board, body) {
 
 async function showMine(ctx, boards) {
   const shown = location.hash;
-  const { tasks } = await ctx.json(`${API}/tasks?owner=me`);
+  const tasks = (await ctx.json(`${API}/tasks?owner=me`)).tasks.map((x) => named(ctx, x));
   if (!still(shown)) return;
   const mine = sortMine(tasks);
   frame(ctx, "mine", boards, "", mine.length ? rows(ctx, mine) : `<p class="ds-muted">${esc(ctx.t("tasks.none_mine"))}</p>`);
@@ -280,7 +282,7 @@ async function showBoard(ctx, boards, route) {
   // Per column, so a long one never pushes another off the board.
   const answers = await Promise.all(STATUSES.map((s) => ctx.json(`${API}/tasks?board=${encodeURIComponent(board.name)}&status=${s}`)));
   if (!still(shown)) return;
-  const tasks = answers.flatMap((answer) => answer.tasks);
+  const tasks = answers.flatMap((answer) => answer.tasks.map((x) => named(ctx, x)));
   const count = (s) => (of(s).length < LIST_LIMIT ? of(s).length : `${LIST_LIMIT}+`);
   const here = `${PAGE}?view=board&amp;board=${esc(board.name)}`;
   const current = route.status || "todo";
@@ -346,7 +348,7 @@ async function showAll(ctx, boards, route) {
   if (route.status) query.set("status", route.status);
   if (route.query) query.set("query", route.query);
   if (route.old) query.set("old", "true");
-  const { tasks } = await ctx.json(`${API}/tasks?${query}`);
+  const tasks = (await ctx.json(`${API}/tasks?${query}`)).tasks.map((x) => named(ctx, x));
   if (!still(shown)) return;
   const filters = `<form class="mvd-route-form" data-filter role="search">
     ${field(t("tasks.search"), `<input class="ds-input" name="q" type="search" maxlength="200" value="${esc(route.query)}">`)}
@@ -450,7 +452,8 @@ async function showTask(ctx, boards, id) {
     return;
   }
   if (!still(shown)) return;
-  const { task, links, comments, versions } = read;
+  const { links, comments, versions } = read;
+  const task = named(ctx, read.task);
   const may = new Set(read.may);
   const board = boards.find((b) => b.name === task.board);
   const fact = (label, value) => (value ? `<dt>${esc(label)}</dt><dd>${esc(value)}</dd>` : "");
@@ -559,7 +562,7 @@ export async function tasksBlock(ctx) {
     if (error.signin) throw error;
     return "";
   }
-  const waiting = sortMine(tasks).filter((task) => task.status === "todo" || isDue(task));
+  const waiting = sortMine(tasks.map((x) => named(ctx, x))).filter((task) => task.status === "todo" || isDue(task));
   if (!waiting.length) return "";
   return `<section class="ds-card mvd-waits" aria-labelledby="reception-tasks"><h2 id="reception-tasks">${esc(t("tasks.waits", { count: waiting.length }))}</h2>
     ${rows(ctx, waiting.slice(0, 5))}<p><a href="${PAGE}">${esc(t("tasks.all_mine"))}</a></p></section>`;

@@ -9,8 +9,8 @@ back a status) needs all of them, and is recorded once with the strictest of the
 
 The MCP tools are in :mod:`mvd.tasks.tools`.
 
-Not here yet (later steps of ADR 0015): link titles, the page, pings, and the
-conversation tasks and the ``waiting`` register moving in.
+Tasks given in a conversation and the entries of the ``waiting`` register come in through
+:mod:`mvd.tasks.port`.
 """
 
 from __future__ import annotations
@@ -26,12 +26,13 @@ from pydantic import BaseModel, ConfigDict, Field
 from mvd.core.actions import Action, Risk
 from mvd.core.context import Core
 from mvd.core.domain import Domain, Health, NavItem, Status
+from mvd.core.i18n import translate
 from mvd.core.identity import Principal
 from mvd.core.permissions import Holder, Mode, RoleTemplate, strictest
 from mvd.core.tools import Tool
 from mvd.core.web import CallerDep
 from mvd.core.web import perform as web_perform
-from mvd.tasks import pings
+from mvd.tasks.port import Port, changed
 from mvd.tasks.store import (
     CONTENT,
     ESTATE,
@@ -93,6 +94,7 @@ ROLES = (
 
 Perform = Callable[..., Any]
 _KEEP = object()
+FROM_CONVERSATION = "tasks.from_conversation"
 UPDATABLE = ("title", "text", "owner", "due", "priority", "labels", "links", "board")
 
 
@@ -225,8 +227,21 @@ class Service:
 
     # -- showing --------------------------------------------------------------
 
-    def _shower(self) -> Callable[..., dict[str, Any]]:
-        """Shows tasks as JSON; names and board rights are looked up once per answer."""
+    def _title(self, who: Principal, task: Task) -> tuple[str, str | None]:
+        """A task's title, and the i18n key it stands for when it is not a title. A task
+        from a conversation holds none: a member sees the message's first line, anyone else
+        only that it comes from a conversation (ADR 0015 decision 12)."""
+        source = None if task.title else self.store.source(task.number)
+        if source is None:
+            return task.title, None
+        shown = self._core.links.show(who, *source)
+        if shown["available"]:
+            return shown["title"], None
+        return translate(FROM_CONVERSATION, "en"), FROM_CONVERSATION
+
+    def _shower(self, who: Principal) -> Callable[..., dict[str, Any]]:
+        """Shows tasks as JSON to ``who``; names and board rights are looked up once per
+        answer."""
         core = self._core
 
         @functools.cache
@@ -249,10 +264,12 @@ class Service:
             }
 
         def show(task: Task, *, full: bool = True) -> dict[str, Any]:
+            title, label = self._title(who, task)
             out: dict[str, Any] = {
                 "id": task.id,
                 "board": task.board,
-                "title": task.title,
+                "title": title,
+                "title_label": label,
                 "status": task.status,
                 "outcome": task.outcome,
                 "note": task.note,
@@ -279,8 +296,8 @@ class Service:
 
         return show
 
-    def show(self, task: Task) -> dict[str, Any]:
-        return self._shower()(task)
+    def show(self, who: Principal, task: Task) -> dict[str, Any]:
+        return self._shower(who)(task)
 
     # -- reading --------------------------------------------------------------
 
@@ -364,14 +381,14 @@ class Service:
             old=old,
             limit=limit,
         )
-        show = self._shower()
+        show = self._shower(who)
         return [show(t, full=False) for t in found]
 
     def read(self, who: Principal, task_id: object) -> dict[str, Any]:
         task = self._visible(who, task_id)
         show = self._core.links.show
         return {
-            "task": self.show(task),
+            "task": self.show(who, task),
             # What the links point at, as far as the caller may see it (decision 4).
             "links": [show(who, link["kind"], link["ref"]) for link in task.links],
             "may": self.may(who, task.board),
@@ -416,7 +433,7 @@ class Service:
             kind, ref = self._owner(who, given.get("owner"))
             self._check_owner(kind, ref, board)
             made = self.store.add(who, board, {**fields, "owner_kind": kind, "owner": ref})
-            pings.assigned(self._core, who, None, made)
+            changed(self._core, who, None, made)
             return made
 
         task = self._do(
@@ -426,7 +443,7 @@ class Service:
             f"len={len(fields['title'])}+{len(fields['text'])}",
             lambda t: f"task={t.id}",
         )
-        return self.show(task)
+        return self.show(who, task)
 
     def update(
         self, who: Principal, task_id: object, version: object, given: Mapping[str, Any]
@@ -451,6 +468,9 @@ class Service:
         for name, value in given.items():
             if name != "owner":
                 fields[name] = checks[name](value)
+        if not task.title and fields.get("title") == self._title(who, task)[0]:
+            # Sent back as it was shown: a message's words must not end up on the board.
+            del fields["title"]
         needs = [(UPDATE, task.scope)]
         if fields.get("board", task.board) != task.board:
             needs.append((UPDATE, board_scope(fields["board"])))
@@ -483,12 +503,13 @@ class Service:
 
         def run() -> Task:
             moved = self.store.change(who, task, fields, "moved", version=version)
+            changed(self._core, who, task, moved)
             if above is not None:
                 self.store.place(moved.number, above)
             return self.store.get(moved.number)
 
         done = self._do(who, [(MOVE, task.scope)], run, f"task={task.id} {task.status}->{target}")
-        return self.show(done)
+        return self.show(who, done)
 
     def close(
         self,
@@ -535,7 +556,7 @@ class Service:
             done = "done" in (old["status"], now["status"])
             needs.append((CLOSE if done else MOVE, task.scope))
         if not needs:
-            return self.show(task)
+            return self.show(who, task)
         fields = {k: old[k] for k in differ}
         return self._change(who, task, needs, fields, f"undo to {to_version}", version=task.version)
 
@@ -583,14 +604,14 @@ class Service:
                 self.store.board(board)
             before = self.store.get(task.number)
             after = self.store.change(who, task, put, change, version=version)
-            pings.assigned(self._core, who, before, after)
+            changed(self._core, who, before, after)
             return after
 
         named = ",".join(sorted({*fields, *(() if owner is _KEEP else ("owner",))}))
         done = self._do(
             who, needs, run, f"task={task.id} {change} fields={named}", lambda t: f"v{t.version}"
         )
-        return self.show(done)
+        return self.show(who, done)
 
     # -- boards ---------------------------------------------------------------
 
@@ -837,5 +858,6 @@ DOMAIN = Domain(
     router=router,
     health=health,
     tools=tools,
+    task_port=Port,
     order=25,
 )

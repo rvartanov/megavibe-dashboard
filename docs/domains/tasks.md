@@ -2,8 +2,8 @@
 
 One list of open work for people, services and agents
 ([ADR 0015](../adr/0015-tasks.md)). Everything works without AI. Built so far: boards, tasks,
-the API, the MCP tools, the page and pings. The move of conversation tasks and the
-`waiting` register follows in the ADR's build order.
+the API, the MCP tools, the page, pings, and the tasks from conversations and from the
+`waiting` register. The rest follows in the ADR's build order.
 
 ## What there is
 
@@ -87,6 +87,29 @@ device), an agent by its wake, a role through everyone who fills it, a group not
 08:00 in the server's time zone the owner of an open task that is due that day is told once
 per due date; the server's loop does it, or `mvd wake send` from a timer. The message says
 "T-42" with a link, never what the task says. Moving, commenting and closing send nothing.
+
+A person who may not read the board of a task given to them in a conversation gets a link to
+that conversation instead.
+
+## Tasks from conversations and from `waiting`
+
+- **A message of kind `task`** makes a task, owned by its assignee, on the board named like the
+  conversation's space (else `estate`), in the same transaction. It copies no word: a member of
+  the conversation sees the first line as its title, anyone else "Task from a conversation"
+  (`title_label` in the API). Give it a title of its own by changing the title.
+- **One status.** `open` is `todo`; `accepted` is `doing` or `waiting`; `done` is `done`;
+  `refused` is closed as `refused` or `dropped`. The assignee moves it with `hub_task_status`
+  and needs no right on the board; a change on the board is written on the message.
+- **An entry of the register `waiting`** is a task on `estate` for the person named at the
+  import. Its first line is the title. Closing or reopening the task writes a new version of
+  the entry with the task's number as the reason; a retired entry closes its task as `dropped`.
+  A new text in the entry replaces title and text of the task; a changed title on the board
+  does not go back to the entry.
+- **`mvd tasks import --data DIR --waiting-owner NAME [--apply]`** gives the conversation tasks
+  and open `waiting` entries that `mvd hub import` brought in their task, with their old dates
+  and makers. Without `--apply` it only counts. It tells nobody, changes no message or entry,
+  and running it again adds only what has no task yet. Until it has run, an older message keeps
+  its own status and `waiting` is an ordinary register.
 
 ## MCP tools
 
