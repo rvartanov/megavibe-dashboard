@@ -177,3 +177,15 @@ class Log:
                 (who, kind, page, max(0, before), max(1, min(limit, MAX_LIMIT))),
             ).fetchall()
         return [_line(r) for r in rows]
+
+    def for_export(self, recent: int = 500) -> list[Line]:
+        """Every decision and the last ``recent`` lines, newest first (the daily copy)."""
+        # Fixed text only; no caller input in the query.
+        query = (
+            _SELECT  # noqa: S608
+            + " WHERE l.kind = 'decision'"
+            " OR l.seq > (SELECT coalesce(max(seq), 0) - ? FROM docs_log) ORDER BY l.seq DESC"
+        )
+        with self._store.reading() as conn:
+            rows = conn.execute(query, (max(0, recent),)).fetchall()
+        return [_line(r) for r in rows]

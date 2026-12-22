@@ -1,8 +1,8 @@
 # Docs (the wiki)
 
 The docs domain is the estate wiki (ADR 0013, part C). It holds pages, registers, values and
-the decision log; proposals with review and the daily copy to the handbook-copy repository
-follow in their own changes. The hub's handbook moves in with `mvd hub import` (below).
+the decision log, and writes the daily copy for the handbook-copy repository (below);
+proposals with review follow in their own change. The hub's handbook moves in with `mvd hub import` (below).
 
 ## Pages
 
@@ -129,6 +129,74 @@ Registers and the log keep the hub's names too: `reg_list`, `reg_write`, `reg_de
 `hb_log` and `hb_log_read`. New: `reg_history`, `hb_values`, `hb_value`, and `hb_decide`, the
 decision tool shown to whoever may record decisions (`docs.log.decide`) without
 `docs.log.write`. `hb_log` with kind `decision` checks the same action.
+
+## The daily copy
+
+`mvd docs export --data DIR --out OUT [--no-values]` (ADR 0013 decision 11) renders the wiki to
+plain files for readers without an MVD account, in the layout of the hub's handbook export, so
+the handbook-copy repository keeps its file names:
+
+| File | What |
+| --- | --- |
+| `<path>.md` | the current text of every page, at its path (`services/backups.md`) |
+| `registers/<name>.md` | the register's entries in use as a Markdown table, a principal by name |
+| `registers/<name>.json` | the same rows as JSON (`key`, `version` and the fields under `data`) |
+| `hub-log.md` | every decision and the last 500 lines of the log, newest first |
+| `README.md` | what the directory is |
+| `.mvd-export.json` | the files this export wrote |
+
+- **Values.** By default a `{{placeholder}}` is filled from the values, except a value that
+  looks private (an IP address, a tailnet name, an e-mail address): its placeholder stays.
+  `--no-values` keeps every placeholder; use it for a copy that leaves the machine, such as
+  the Git copy.
+- **Quiet diffs.** The files hold no timestamps, come in a fixed order and end in one Unix
+  newline, so a commit of the directory shows a difference only when the wiki changed. The
+  log shows the day of each line as `dd-mm-yyyy`; its texts follow the language of the
+  command (`MVD_LANG`), so keep that fixed in a timer.
+- **Writing.** Each file is written next to its final name and renamed into place, only when
+  it changed. A file an earlier export wrote (its `.mvd-export.json`) for a page or register
+  that is gone is removed, with its folder when that is empty; a file MVD did not write is
+  never touched: when the export would replace one, it stops before anything is written. A page whose file name the export itself needs (`readme`, `hub-log`, or
+  `registers/<name>` of an existing register) stops the export before anything is written.
+- **Who.** The command runs as the operator on the machine, like `mvd system export`: it
+  reads the store directly, with no principal or grant. It adds one audit entry
+  (`operator:cli`, `docs.export`) with counts only; its output is counts only too (pages,
+  registers, log lines, values filled in, placeholders left, files changed and removed).
+
+Running it daily and committing the directory is an operator step. A systemd example, with
+made-up paths, for a working tree `/srv/wiki-copy` that holds only this copy:
+
+```ini
+# /etc/systemd/system/mvd-wiki-copy.service
+[Unit]
+Description=Daily copy of the MVD wiki
+
+[Service]
+Type=oneshot
+User=mvd
+Environment=MVD_LANG=en
+ExecStart=/opt/mvd/bin/mvd docs export --data /srv/mvd/data --out /srv/wiki-copy --no-values
+ExecStart=/bin/sh -c 'cd /srv/wiki-copy && git add -A && \
+  (git diff --cached --quiet || git commit -q -m "Wiki copy") && \
+  (git remote | grep -q . && git push -q || true)'
+```
+
+```ini
+# /etc/systemd/system/mvd-wiki-copy.timer
+[Unit]
+Description=Daily copy of the MVD wiki
+
+[Timer]
+OnCalendar=*-*-* 03:30
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+```
+
+The hub's script that renders into a fresh folder and copies it over the working tree keeps
+working with `mvd docs export --data DIR --out FOLDER --no-values` in place of
+`hub handbook-export --no-values FOLDER`.
 
 ## Moving in from the hub
 

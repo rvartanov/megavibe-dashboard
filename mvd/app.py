@@ -64,6 +64,7 @@ from mvd.core.roles import Roles
 from mvd.core.sessions import Sessions
 from mvd.core.standing import StandingOrders
 from mvd.core.storage import Store
+from mvd.docs import export as docs_export_module
 from mvd.docs import hub_import as docs_hub
 from mvd.docs.pages import PageError
 from mvd.docs.registers import RegisterNotFound, Registers
@@ -245,6 +246,15 @@ def system_service(core: Core, settings: system.Settings | None = None) -> syste
 def system_export(core: Core, out: Path) -> dict[str, int]:
     """The daily export of the desired state (``mvd system export``, ADR 0006 decision 10)."""
     return system_export_module.export(core, out)
+
+
+DOCS_EXPORT_ERRORS = (docs_export_module.ExportProblem,)
+
+
+def docs_export(core: Core, out: Path, *, with_values: bool, lang: str) -> dict[str, int]:
+    """The daily copy of the wiki to plain files (``mvd docs export``, ADR 0013 decision 11);
+    counts only. Raises one of ``DOCS_EXPORT_ERRORS`` before writing when it cannot run."""
+    return docs_export_module.export(core, out, with_values=with_values, lang=lang)
 
 
 def system_watch(core: Core) -> dict[str, int]:
