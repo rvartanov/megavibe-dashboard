@@ -300,11 +300,13 @@ def routes(api: APIRouter, core: Core, errors: Any, orders: Orders | None = None
         request: Request,
         who: CallerDep,
         wait: Annotated[int, Query(ge=0, le=AGENT_WAIT)] = AGENT_WAIT,
+        full: bool = False,
     ) -> dict[str, Any]:
-        """The next order, signed, and the numbers of orders to stop."""
+        """The next order, signed, and the numbers of orders to stop. ``full``: only the
+        latter, from a machine that has no room for another order now."""
         name = await run_in_threadpool(own_machine, who)
         until = time.monotonic() + wait
-        while not await run_in_threadpool(held.pending, name):
+        while not await run_in_threadpool(held.pending, name, full=full):
             if time.monotonic() >= until:
                 break
             await asyncio.sleep(LOOK_EVERY)
@@ -317,7 +319,11 @@ def routes(api: APIRouter, core: Core, errors: Any, orders: Orders | None = None
             with errors():
                 key = held.key.load()  # no key, no claim
                 payload, stop = perform(
-                    core, live, actions.AGENT_POLL, lambda: held.claim(name), scope=scope(name)
+                    core,
+                    live,
+                    actions.AGENT_POLL,
+                    lambda: held.claim(name, full=full),
+                    scope=scope(name),
                 )
                 # Recorded and committed; only now is there something a machine would obey.
                 signed = None if payload is None else held.key.sign(key, payload)

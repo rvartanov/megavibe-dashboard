@@ -21,6 +21,7 @@ from fastapi.testclient import TestClient
 from mvd_agent.runner import Refused
 from mvd_agent.runner import orders as runner_orders
 from mvd_agent.runner.gate import Gate
+from mvd_agent.runner.service import describe
 
 from mvd.app import build_core, create_app
 from mvd.core.context import Core
@@ -171,6 +172,10 @@ def world(tmp_path: Path) -> Iterator[World]:
 
 def outcomes(core: Core, action: str) -> list[tuple[str, str]]:
     return [(e.outcome, e.target) for e in core.audit.entries() if e.action == action]
+
+
+def client_answer(world: World, path: str, body: dict[str, Any]) -> Any:
+    return world.client.post(f"{BASE}/agent/{path}", json=body, headers=world.agent).json()
 
 
 # -- the whole way ------------------------------------------------------------------------
@@ -501,6 +506,11 @@ def test_the_runner_itself_accepts_the_order(world: World, tmp_path: Path) -> No
     with pytest.raises(Refused, match="order_repeated"):
         gate.decide(message)
 
+    # MVD takes what the runner tells about this machine word for word.
+    told = client_answer(world, "access", {"access": describe(folder, owner)})
+    assert told == {"changed": True}
+    assert world.ask().status_code == 201
+
 
 # -- stopping -----------------------------------------------------------------------------
 
@@ -542,6 +552,17 @@ def test_an_assistant_needs_the_stop_by_name(world: World) -> None:
     assert refused.json()["detail"]["code"] == "stop_by_person"
     world.grant("system.machine.stop", None)
     assert world.client.post(f"{BASE}/stop-all", headers=world.token).status_code == 200
+
+
+def test_a_full_machine_hears_stops_only(world: World) -> None:
+    running = world.ask().json()["id"]
+    number = world.claimed()["number"]
+    world.ask()
+    world.client.post(f"{BASE}/orders/{running}/stop", headers=world.token)
+    full = world.client.post(f"{BASE}/agent/orders/claim?wait=0&full=true", headers=world.agent)
+    assert full.json() == {"order": None, "stop": [number]}
+    assert not Orders(world.core).pending("server-a", full=True)
+    assert world.claim()["order"] is not None
 
 
 def test_a_right_that_ends_stops_the_running_order(world: World) -> None:

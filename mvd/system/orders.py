@@ -362,7 +362,7 @@ class Orders:
 
     # -- the last moment (the machine's agent) --------------------------------------------
 
-    def pending(self, machine: str) -> bool:
+    def pending(self, machine: str, *, full: bool = False) -> bool:
         """Whether a claim would bring something; changes nothing, for the long poll."""
         again = _iso(self._now() - OFFER_AGAIN)
         with self._store.reading() as conn:
@@ -378,6 +378,8 @@ class Orders:
         with self._store.unit() as conn:  # the check of rights reads in steps of its own
             if self._to_stop(conn, machine):
                 return True
+            if full:
+                return False
             return not offered and (bool(waiting) or self._untaken(conn, machine) is not None)
 
     def _untaken(self, conn: sqlite3.Connection, machine: str) -> dict[str, Any] | None:
@@ -390,13 +392,14 @@ class Orders:
         ).fetchone()
         return None if row is None else dict(zip(COLUMNS, row, strict=True))
 
-    def claim(self, machine: str) -> tuple[dict[str, Any] | None, list[int]]:
+    def claim(self, machine: str, *, full: bool = False) -> tuple[dict[str, Any] | None, list[int]]:
         """The next order, checked again and numbered, as the payload to sign; and the numbers
         of running orders that have to stop. One transaction, so claims never overlap.
 
         An order the agent does not confirm (:meth:`taken`) is offered again under the same
         number, before any other: the answer may have gone to a connection that was dead. The
-        runner takes a number once, so it never runs twice."""
+        runner takes a number once, so it never runs twice. A machine that is ``full`` only
+        hears what to stop; its orders wait."""
         with self._store.unit() as conn:
             now = self._now()
             stop = self._to_stop(conn, machine)
@@ -405,6 +408,8 @@ class Orders:
                 " stop_asked_at = COALESCE(stop_asked_at, ?) WHERE machine = ? AND number = ?",
                 [(_iso(now), _iso(now), machine, number) for number in stop],
             )
+            if full:
+                return None, stop
             untaken = self._untaken(conn, machine)
             if untaken is not None and datetime.fromisoformat(untaken["offered_at"]) > (
                 now - OFFER_AGAIN

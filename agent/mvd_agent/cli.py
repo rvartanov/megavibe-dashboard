@@ -5,13 +5,15 @@
                      [--tailscale PATH] [--interval SECONDS] [--once]
                      [--managed-file PATH --caddyfile PATH] [--facts PATH]
                      [--version-file NAME=PATH ...] [--backup-marker NAME=PATH ...]
+    mvd-agent orders --url URL --token-file PATH [--runner-socket PATH]
 
 ``enrol`` trades a one-time code from MVD for the machine's token and stores it in a private
 file. ``report`` reads what the local Caddy serves and what runs (read only) and reports it to
 MVD, once or every ``--interval`` seconds. With ``--managed-file`` it also applies the routes
 MVD wants on this machine to that one file and reloads the local Caddy (:mod:`mvd_agent.apply`);
 without it the agent changes nothing on the machine. It also measures the checks that MVD's
-monitoring asks of this machine (:mod:`mvd_agent.checks`) and reports their results.
+monitoring asks of this machine (:mod:`mvd_agent.checks`) and reports their results. ``orders``
+carries signed orders to ``mvd-agent-runner``, on a machine that has one (:mod:`mvd_agent.courier`).
 """
 
 from __future__ import annotations
@@ -30,6 +32,7 @@ from mvd_agent.apply import Applier
 from mvd_agent.checks import Rounds, types
 from mvd_agent.checks.backup import markers
 from mvd_agent.client import AgentError, call, check_url, read_token, write_token
+from mvd_agent.courier import RUNNER_SOCKET, Courier
 from mvd_agent.facts import DEFAULT_OUT
 from mvd_agent.logs import DEFAULT_OUT as ERRORS_FILE
 from mvd_agent.messages import text
@@ -208,6 +211,13 @@ def report(args: argparse.Namespace) -> int:
         time.sleep(args.interval)
 
 
+def orders(args: argparse.Namespace) -> int:
+    base = check_url(args.url)
+    read_token(args.token_file)  # a missing token is told at once, not over and over
+    Courier(base, args.token_file, args.runner_socket).run()
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="mvd-agent")
     parser.add_argument("--version", action="version", version=f"mvd-agent {__version__}")
@@ -260,6 +270,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         help=text("cli.caddyfile.help"),
     )
     p_report.set_defaults(run=report)
+
+    p_orders = sub.add_parser("orders", help=text("cli.orders.help"))
+    p_orders.add_argument("--url", required=True, help=text("cli.url.help"))
+    p_orders.add_argument(
+        "--token-file", type=Path, required=True, help=text("cli.token_file.help")
+    )
+    p_orders.add_argument(
+        "--runner-socket", type=Path, default=RUNNER_SOCKET, help=text("cli.runner_socket.help")
+    )
+    p_orders.set_defaults(run=orders)
 
     args = parser.parse_args(argv)
     if args.command is None:

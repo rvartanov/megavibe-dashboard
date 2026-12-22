@@ -43,6 +43,7 @@ RIGHTS = ("actions", "sudo")
 FIELDS = {"right", "program", "arguments", "account", "seconds"}
 MAX_ARGUMENTS = 64
 MAX_VALUE = 200
+MAX_VALUES = 200
 MAX_SECONDS = 3600
 
 
@@ -139,7 +140,11 @@ def _parameter(name: str, raw: object) -> Parameter:
         raise ValueError("parameter")
     if set(raw) == {"values"}:
         values = raw["values"]
-        if isinstance(values, list) and values and all(isinstance(v, str) for v in values):
+        if (
+            isinstance(values, list)
+            and 0 < len(values) <= MAX_VALUES
+            and all(isinstance(v, str) for v in values)
+        ):
             found = Parameter(values=tuple(values))
             if all(found.takes(v) for v in values):
                 return found

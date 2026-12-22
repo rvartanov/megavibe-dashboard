@@ -49,7 +49,13 @@ class Gate:
             raise Refused("other_machine")
         orders.check_fresh(order, self.now())
         orders.Numbers(self.numbers, self.owner).take(order.number)
+        try:
+            return self._command(order)
+        except Refused as refused:
+            refused.number = order.number  # used up: whoever asked has to hear of it
+            raise
 
+    def _command(self, order: orders.Order) -> Command:
         allowed = policy.load(self.folder / "policy.toml", self.owner)
         if order.policy != allowed.digest:
             raise Refused("policy_changed")

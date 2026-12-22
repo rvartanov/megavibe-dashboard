@@ -6,6 +6,7 @@ but its owner can read it. The token is never printed or logged.
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import stat
@@ -120,5 +121,5 @@ def call(base: str, method: str, path: str, body: Any = None, token: str | None 
         except (ValueError, AttributeError):
             pass
         raise AgentError("error.http", status=exc.code, code=code) from None
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, http.client.HTTPException) as exc:
         raise AgentError("error.unreachable", kind=type(exc).__name__) from None

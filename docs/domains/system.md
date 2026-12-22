@@ -498,9 +498,9 @@ loopback, LAN and Tailscale interfaces in the firewall.
 ### Orders for a machine (not in use yet)
 
 [ADR 0016](../adr/0016-machine-access.md) lets a role run something on a machine through MVD. Built so
-far: MVD's side, and the part that decides on the machine (`mvd_agent.runner`, extra
-`mvd-agent[runner]`). That part starts nothing yet, `mvd-agent` does not fetch orders yet, and no
-machine has it, so an order for a machine is refused with `machine_no_runner`.
+far: MVD's side, `mvd-agent-runner` on the machine (extra `mvd-agent[runner]`) and `mvd-agent orders`,
+which carries orders between them. There are no MCP tools and no page yet, and no machine has a runner,
+so an order for a machine is refused with `machine_no_runner`.
 
 **In MVD.** A role with the right on that one machine asks for an action from the machine's list. The
 order waits at most five minutes for the machine's agent. When the agent claims it, MVD checks in one
@@ -527,7 +527,32 @@ stopped at the agent's next contact.
   result two minutes after its time limit, and removes log entries older than a year. The Concierge
   case for a lost order comes with the machine page (build step 3).
 
-**On the machine.** The files of the runner, all owned by root and
+**On the machine.** `mvd-agent-runner` runs as root, has no network and listens on a local socket that
+only the user of `mvd-agent` (and root) can use. `mvd-agent orders`, under the agent's own user, waits at MVD for
+an order, hands it over and brings the result back; it cannot make or change an order.
+
+- Every command runs in a systemd unit of its own, `mvd-order-<number>.service` in `mvd-orders.slice`,
+  under the account of the action, with its time limit, 80% of the memory at most and, except for root,
+  without a way to more rights (`NoNewPrivileges`). No shell reads it and nothing in it is expanded. This
+  needs systemd 254 or newer; with an older one nothing runs and every order ends with exit code 1.
+- At most five commands at once; further orders wait in MVD, at most five minutes. A result waits on the
+  machine until MVD has it. The first 64 MiB of the output stays in `/var/lib/mvd-agent-runner/output`
+  for 30 days, 1 GiB of all together, and MVD gets the last 256 KiB of that.
+- When the runner restarts, commands of before are stopped and told as `runner_restarted`.
+- `still_running` with a result means that systemd did not stop the command: look on the machine at
+  `systemctl status mvd-order-<number>.service`. Its own time limit still ends it.
+- Before the first use on a machine, run one harmless action and stop one long one: the runner has no
+  capabilities of its own (`CapabilityBoundingSet=`), so systemd has to accept it as root by its user.
+- `mvd-agent-runner stop` stops everything here without MVD, `start-again` undoes it, and `check` says of
+  the key, the policy and every action whether they can be used.
+
+To install it, on purpose and per machine: put `mvd-agent[runner]` where only root can write, write the
+files below, run `mvd-agent-runner init` once and `mvd-agent-runner check`, and enable the units from
+[`examples/systemd/`](../../examples/systemd) (`mvd-agent-runner.socket`, `mvd-agent-runner.service`,
+`mvd-agent-orders.service`). To take it off, disable them: an order then ends by itself after five minutes, and nothing
+else on the machine depends on it.
+
+The files of the runner, all owned by root and
 writable by nobody else, as are the folders above them (only a sticky folder such as `/tmp` may be
 open to others: they cannot replace a file of root there):
 

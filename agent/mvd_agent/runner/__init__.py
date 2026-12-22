@@ -6,7 +6,8 @@ agent only hands it orders. This package decides **whether** an order may run an
 agent says: the order carries MVD's signature, and the files of root on this machine have the
 last word.
 
-Nothing here starts a command yet, and no machine uses it.
+:mod:`mvd_agent.runner.work` then runs it in a unit of its own, and
+:mod:`mvd_agent.runner.service` is the program around both (``mvd-agent-runner``).
 
 Needs the extra ``mvd-agent[runner]`` (``cryptography``); a machine that only reports does not.
 """
@@ -20,3 +21,5 @@ class Refused(Exception):
     def __init__(self, code: str) -> None:
         super().__init__(code)
         self.code = code
+        # Set when the order's number was already used up: it cannot be offered again.
+        self.number: int | None = None
