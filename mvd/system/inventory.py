@@ -12,6 +12,7 @@ and a clear jump is new until it is over.
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -36,6 +37,8 @@ FORGET_AFTER = timedelta(days=90)
 # Something new that left again stays listed for a while: a job that runs every night is then
 # one case, and a person still has time to mark it.
 LINGER = dict.fromkeys(("service", "timer", "container", "port"), timedelta(days=8))
+# The unit of one order that mvd-agent-runner carries out (its ``unit``): a new number every time.
+OWN_ORDER = re.compile(r"mvd-order-[0-9]+\.service")
 # The row that says a kind was reported before, also when that was an empty list.
 START = ""
 
@@ -57,7 +60,7 @@ def names(report: dict[str, Any]) -> dict[str, set[str]]:
     for kind, part in PARTS.items():
         items = inventory.get(part)
         if items is not None:
-            found[kind] = {str(item["name"]) for item in items}
+            found[kind] = {str(i["name"]) for i in items if not OWN_ORDER.fullmatch(i["name"])}
     ports = report.get("listeners") or []
     if ports:  # a machine without a single port is one whose ports could not be read
         found["port"] = {
@@ -71,7 +74,7 @@ def names(report: dict[str, Any]) -> dict[str, set[str]]:
 def without_states(report: dict[str, Any]) -> dict[str, Any]:
     """The report as it counts for "did something change": a service that starts, stops or
     fails is for monitoring and would fill the audit log here. The same goes for how often a
-    known error came by."""
+    known error came by, and for MVD's own orders."""
     errors = report.get("errors")
     if errors is not None:
         quiet_errors = [
@@ -86,7 +89,11 @@ def without_states(report: dict[str, Any]) -> dict[str, Any]:
     quiet = {
         part: items
         if items is None
-        else [{key: value for key, value in item.items() if key != "state"} for item in items]
+        else [
+            {key: value for key, value in item.items() if key != "state"}
+            for item in items
+            if not OWN_ORDER.fullmatch(str(item["name"]))
+        ]
         for part, items in inventory.items()
     }
     return {**report, "inventory": quiet}

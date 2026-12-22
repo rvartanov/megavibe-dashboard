@@ -135,6 +135,18 @@ def test_something_new_that_comes_and_goes_is_one_case(world: World) -> None:
     assert len(world.cases()) == 1
 
 
+def test_mvds_own_orders_are_not_new(world: World) -> None:
+    world.report()
+    for number in (1700000000001, 1700000000002):
+        world.report(services=service("web.service", f"mvd-order-{number}.service"))
+    assert (world.new(), world.cases()) == ([], [])
+    entries = [e for e in world.core.audit.entries() if e.action == "system.agent.report"]
+    assert len(entries) == 1  # a report that changes nothing is not recorded
+    # Only that exact name: anything that looks like it is still told.
+    world.report(services=service("web.service", "mvd-order-x.service", "mvd-orders.service"))
+    assert len(world.new()) == 2
+
+
 def test_a_notice_lost_in_a_restart_goes_out_with_the_next_report(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:

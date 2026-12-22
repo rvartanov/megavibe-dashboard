@@ -1,6 +1,8 @@
 # Changelog / Wijzigingen
 
 ## Unreleased / Niet uitgebracht
+- MVD's own orders on a machine no longer count as a new service there, so they open no case and wake nobody.
+- MVD's eigen opdrachten op een machine tellen daar niet meer als nieuwe dienst; ze openen geen zaak en wekken niemand.
 - An agent that reads through the old hub address after a wake is no longer reminded an hour later.
 - Een agent die na het wekken via het oude hubadres leest, krijgt een uur later geen herinnering meer.
 - Read aloud with ElevenLabs (ADR 0022, #53): an answer of the Concierge can be read by a more natural voice (Settings > Voice, off by default, own key and voice id). The page first asks which voice and says that ElevenLabs gets the text. A voice on the device still works without it. Same right and limits as speaking. Not with OpenAI: its speech models end on 06-01-2027.
