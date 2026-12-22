@@ -17,7 +17,7 @@ import pytest
 from mvd.core.storage import Store
 from mvd.monitoring import engine, notify
 from mvd.monitoring.model import Observation, ObservationError, Status, worst
-from mvd.monitoring.monitors import PullType, known_types, validate
+from mvd.monitoring.monitors import PULL, PullType, known_types, validate
 from mvd.monitoring.registry import Check, Registry, RegistryError, System, load, parse
 from mvd.monitoring.rules import CheckState, Event, Policy, in_quiet_hours, should_notify, step
 from mvd.monitoring.runner import SILENCE, Measured, apply_all, is_due, measure
@@ -646,6 +646,94 @@ def test_checks_not_reached_in_time_are_recorded_as_unknown_with_a_reason(
     assert [m.observation.status for m in got] == [Status.HEALTHY, Status.UNKNOWN, Status.UNKNOWN]
     assert "ran out of time" in got[1].observation.summary_en
     assert "geen tijd" in got[2].observation.summary_nl
+
+
+class SlowWorld:
+    """Two quick checks around four slow ones; every slow look takes ``seconds``."""
+
+    def __init__(self, seconds: float) -> None:
+        self.seconds, self.time = seconds, 0.0
+        self.ran: list[str] = []
+        types = {"s0": "crawl", "q0": "http", "s1": "crawl", "s2": "crawl", "s3": "crawl"}
+        self.registry = Registry(
+            systems=WEB.systems,
+            checks={
+                name: Check(id=name, system="web-app", type=t, interval_seconds=600, severity=2)
+                for name, t in {**types, "q1": "http"}.items()
+            },
+        )
+
+    def look(self, check: Check, now: datetime) -> Observation:
+        self.ran.append(check.id)
+        self.time += self.seconds if check.type == "crawl" else 0.1
+        return replace(
+            obs(Status.HEALTHY), resource_id="web-app", observed_at=now, fresh_for_seconds=1260
+        )
+
+    def measure(self, ledger: Ledger, now: datetime, only: str | None = None) -> list[Measured]:
+        self.ran = []
+        pull = {
+            "http": PullType(self.look, lambda c: None),
+            "crawl": PullType(self.look, lambda c: None, slow=True),
+        }
+        return measure(self.registry, ledger, now, pull, only, clock=lambda: self.time)
+
+    def run(self, ledger: Ledger, now: datetime) -> list[Measured]:
+        got = self.measure(ledger, now)
+        apply_all(ledger, got, now, P)
+        return got
+
+
+def test_slow_checks_come_last_and_the_rest_wait_for_the_next_pass(ledger: Ledger) -> None:
+    world = SlowWorld(seconds=20.0)
+    got = world.run(ledger, T0)
+    assert world.ran == ["q0", "q1", "s0", "s1"]  # 40 seconds of slow looks: no third
+    assert [m.check.id for m in got] == world.ran  # the others are not noted as unknown
+    world.run(ledger, T0 + timedelta(seconds=60))
+    assert world.ran == ["s2", "s3"]
+    world.run(ledger, T0 + timedelta(seconds=120))
+    assert world.ran == []
+    # All due again: the ones that wait longest go first, whatever their place in the list.
+    world.registry = replace(
+        world.registry, checks=dict(reversed(list(world.registry.checks.items())))
+    )
+    world.run(ledger, T0 + timedelta(seconds=900))
+    assert set(world.ran[2:]) == {"s0", "s1"}
+
+
+def test_quick_checks_that_took_the_whole_pass_leave_slow_ones_due(ledger: Ledger) -> None:
+    world = SlowWorld(seconds=1.0)
+    world.run(ledger, T0)
+    later = T0 + timedelta(seconds=600)
+    ticks = iter([0.0, 0.0, 0.0])
+    pull = {
+        "http": PullType(world.look, lambda c: None),
+        "crawl": PullType(world.look, lambda c: None, slow=True),
+    }
+    got = measure(world.registry, ledger, later, pull, clock=lambda: next(ticks, 500.0))
+    assert [m.check.id for m in got] == ["q0", "q1"]
+
+
+def test_a_slow_check_passed_over_until_its_result_is_stale_is_noted(ledger: Ledger) -> None:
+    world = SlowWorld(seconds=20.0)
+    world.run(ledger, T0)
+    world.run(ledger, T0 + timedelta(seconds=60))
+    later = T0 + timedelta(seconds=1400)
+    got = {m.check.id: m.observation for m in world.run(ledger, later)}
+    assert world.ran == ["q0", "q1", "s0", "s1"]
+    for name in ("s2", "s3"):
+        assert got[name].status is Status.UNKNOWN
+        assert "ran out of time" in got[name].summary_en
+
+
+def test_one_slow_check_can_be_run_by_itself(ledger: Ledger) -> None:
+    world = SlowWorld(seconds=500.0)
+    assert [m.check.id for m in world.measure(ledger, T0, "s3")] == ["s3"]
+
+
+def test_which_types_are_slow() -> None:
+    slow = {name for name, kind in PULL.items() if kind.slow}
+    assert slow == {"site", "github", "usage"}
 
 
 def test_the_migration_marks_old_generated_rows_and_adds_the_outbox(tmp_path: Path) -> None:

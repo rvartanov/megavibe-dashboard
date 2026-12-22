@@ -934,11 +934,9 @@ class Service:
         github = self.settings.github
         if github is not None:
             run = repository.monitor(lambda name, seconds: github(self.core, name, seconds))
-            pull[repository.TYPE] = PullType(run, repository.validate, repository.FIELDS)
+            pull[repository.TYPE] = replace(PULL[repository.TYPE], run=run)
         if pull.get(usage.TYPE) is PULL[usage.TYPE]:
-            pull[usage.TYPE] = PullType(
-                usage.monitor(self._usage_key), usage.validate, usage.FIELDS
-            )
+            pull[usage.TYPE] = replace(PULL[usage.TYPE], run=usage.monitor(self._usage_key))
         return pull
 
     def _usage_key(self, provider: str) -> str | None:

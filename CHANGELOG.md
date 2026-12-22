@@ -1,6 +1,8 @@
 # Changelog / Wijzigingen
 
 ## Unreleased / Niet uitgebracht
+- Monitoring: slow checks (sites, repositories, AI services) come after the quick ones and take at most a small part of a pass. The rest wait for the next pass instead of turning `unknown`, so an urgent check no longer misses its turn (#235).
+- Bewaking: trage controles (sites, repositories, AI-diensten) komen na de snelle en krijgen hooguit een klein deel van een ronde. De rest wacht op de volgende ronde in plaats van `onbekend` te worden, zodat een dringende controle zijn beurt niet meer mist (#235).
 - An agent that reads through the old hub address after a wake is no longer reminded an hour later.
 - Een agent die na het wekken via het oude hubadres leest, krijgt een uur later geen herinnering meer.
 - Read aloud with ElevenLabs (ADR 0022, #53): an answer of the Concierge can be read by a more natural voice (Settings > Voice, off by default, own key and voice id). The page first asks which voice and says that ElevenLabs gets the text. A voice on the device still works without it. Same right and limits as speaking. Not with OpenAI: its speech models end on 06-01-2027.
