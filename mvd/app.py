@@ -269,7 +269,9 @@ def system_service(core: Core, settings: system.Settings | None = None) -> syste
 
 def system_export(core: Core, out: Path) -> dict[str, int]:
     """The daily export of the desired state (``mvd system export``, ADR 0006 decision 10)."""
-    return system_export_module.export(core, out)
+    done = system_export_module.export(core, out)
+    heartbeat.beat(core.store, system.JOB_EXPORT)
+    return done
 
 
 DOCS_EXPORT_ERRORS = (docs_export_module.ExportProblem,)
@@ -278,12 +280,16 @@ DOCS_EXPORT_ERRORS = (docs_export_module.ExportProblem,)
 def docs_export(core: Core, out: Path, *, with_values: bool, lang: str) -> dict[str, int]:
     """The daily copy of the wiki to plain files (``mvd docs export``, ADR 0013 decision 11);
     counts only. Raises one of ``DOCS_EXPORT_ERRORS`` before writing when it cannot run."""
-    return docs_export_module.export(core, out, with_values=with_values, lang=lang)
+    done = docs_export_module.export(core, out, with_values=with_values, lang=lang)
+    heartbeat.beat(core.store, docs.JOB_EXPORT)
+    return done
 
 
 def system_watch(core: Core) -> dict[str, int]:
     """Publish machine and certificate events for the Concierge (``mvd system watch``)."""
-    return system_watch_module.watch(core)
+    done = system_watch_module.watch(core)
+    heartbeat.beat(core.store, system.JOB_WATCH)
+    return done
 
 
 def wake_send(core: Core) -> int:

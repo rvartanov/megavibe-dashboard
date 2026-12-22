@@ -1,0 +1,418 @@
+// Settings (#/settings): the server's own settings, one card per topic with a status line
+// first (ADR 0011, docs/design/product.md section 3). A person's own sign-in methods and
+// notifications are on their account pages, never here. Plain ES module, no build step, no
+// eval; every text goes through ctx.t, every interpolation through esc().
+//
+// Each typed field has its own explicit Save; a value set on the server is read only; a
+// secret is write only (Set / Replace / Remove) and is never shown back.
+import { esc } from "/static/ds/js/nav.js";
+import { formatDateTime } from "/static/ds/js/i18n.js";
+import { iconSvg } from "/static/ds/js/icons.js";
+
+const API = "/api/core/settings";
+const MANAGE = "core.settings.manage";
+// "Read the zones now" uses the read-only overview's own route with a fresh read.
+const DNS_READ = "system.dns.read";
+const DNS_API = "/api/system/dns?fresh=true";
+
+// state → design-system tone, icon and word: never colour alone.
+const STATE = {
+  works: { tone: "success", icon: "circle-check", word: "settings.state.works" },
+  not_set_up: { tone: "warning", icon: "triangle-alert", word: "settings.state.not_set_up" },
+  problem: { tone: "danger", icon: "octagon-alert", word: "settings.state.problem" },
+  not_used: { tone: "info", icon: "info", word: "settings.state.not_used" },
+};
+
+// A time is a text field with a 24-hour HH:MM pattern: type=time hides the default and shows
+// AM/PM in some browser languages.
+const INPUT_TYPE = { number: "number", url: "url", email: "email" };
+const TIME_PATTERN = "([01][0-9]|2[0-3]):[0-5][0-9]";
+
+// Background work in the order of docs/settings.md; an unknown job goes last.
+const JOB_ORDER = ["monitoring.run", "system.watch", "core.wake", "system.export", "docs.export"];
+
+// Any domain's reason key renders as it is; the keys it lists are named "missing", or
+// "not valid" when every one of them is a value on the server that does not fit.
+function statusLine(ctx, line, byKey) {
+  const { t } = ctx;
+  const def = STATE[line.state] || STATE.not_used;
+  const parts = [];
+  if (line.reason) parts.push(t(line.reason, line.values || {}));
+  if (line.missing && line.missing.length) {
+    const names = line.missing.map((k) => (byKey[k] ? t(byKey[k].label) : k)).join(", ");
+    const invalid = line.missing.every((k) => byKey[k] && byKey[k].invalid);
+    parts.push(t(invalid ? "settings.status.not_valid" : "settings.status.missing", { names }));
+  }
+  const values = line.values || {};
+  if (values.last_run_at) parts.push(t("settings.status.last_run", { when: formatDateTime(values.last_run_at) }));
+  return `<p class="mvd-settings__status"><span class="ds-status ds-status--${def.tone}">${iconSvg(def.icon, { size: 16 })}${esc(t(def.word))}</span>
+    ${parts.length ? `<span>${esc(parts.join(" "))}</span>` : ""}</p>`;
+}
+
+// Where a value comes from, and why it cannot be changed here (``locked``).
+function sourceText(ctx, s) {
+  const { t } = ctx;
+  if (s.locked === "deploy-time") return t("settings.source.deploy");
+  if (s.source === "environment") return t(s.legacy ? "settings.source.environment_legacy" : "settings.source.environment");
+  // Not set on the server itself, but the password that goes with it is.
+  if (s.locked === "environment") return t("settings.source.environment_tied");
+  if (s.source === "saved") {
+    const when = s.set_at ? formatDateTime(s.set_at) : "";
+    return s.set_by ? t("settings.source.saved_by", { when, name: s.set_by }) : t("settings.source.saved", { when });
+  }
+  if (!s.editable) return t("settings.source.deploy");
+  // The default shown in words, also when the field is empty (a placeholder is easy to miss).
+  const fallback = s.default;
+  if (fallback !== null && fallback !== undefined && fallback !== "" && s.kind !== "people") {
+    return t("settings.source.default_value", { value: s.kind === "choice" ? t(`settings.choice.${fallback}`) : String(fallback) });
+  }
+  return t("settings.source.default");
+}
+
+function peopleNames(s) {
+  const names = Object.fromEntries((s.people || []).map((p) => [p.id, p.name]));
+  if (Array.isArray(s.value)) return s.value.map((id) => names[id] || id).join(", ");
+  // The default only names who can be reached: the maintainer without a confirmed address
+  // gets nothing, so the page does not promise otherwise.
+  const reachable = new Set((s.people || []).filter((p) => p.address).map((p) => p.id));
+  return (s.default_people || []).filter((p) => reachable.has(p.id)).map((p) => p.name).join(", ");
+}
+
+// A deploy-time setting, or a list of people set on the server (an older single address):
+// the server sends no value, only whether it is set.
+function statusOnly(s) {
+  return (!s.editable && s.locked === "deploy-time") || (s.kind === "people" && s.source === "environment");
+}
+
+function shownValue(ctx, s) {
+  const { t } = ctx;
+  if (statusOnly(s) && !s.invalid && s.kind !== "secret" && s.kind !== "path") {
+    return t(s.present ? "settings.value.on_server" : "settings.value.not_set");
+  }
+  if (s.kind === "people") {
+    const names = peopleNames(s);
+    if (!names) return t("settings.people.nobody");
+    return s.source === "saved" ? names : t("settings.people.default", { names });
+  }
+  if (s.invalid) return t("settings.value.invalid");
+  if (s.kind === "secret" || s.kind === "path") {
+    if (s.present && s.source === "environment") return t("settings.source.environment");
+    return t(s.present ? "settings.value.set" : "settings.value.not_set");
+  }
+  if (s.value === null || s.value === undefined || s.value === "") return t("settings.value.not_set");
+  if (s.kind === "choice") return t(`settings.choice.${s.value}`);
+  return String(s.value);
+}
+
+function inputHtml(ctx, s, id, describedBy = "") {
+  const { t } = ctx;
+  const value = s.source === "saved" ? s.value : "";
+  const placeholder = s.default !== null && s.default !== undefined ? String(s.default) : "";
+  const described = describedBy ? ` aria-describedby="${describedBy}"` : "";
+  if (s.kind === "choice") {
+    const current = s.value ?? s.default ?? "";
+    return `<select class="ds-select" id="${id}" name="value"${described}>${s.choices
+      .map((c) => `<option value="${esc(c)}"${c === current ? " selected" : ""}>${esc(t(`settings.choice.${c}`))}</option>`)
+      .join("")}</select>`;
+  }
+  const type = INPUT_TYPE[s.kind] || "text";
+  let limits = ' maxlength="500"';
+  if (s.kind === "number") {
+    limits = `${s.minimum !== null ? ` min="${esc(s.minimum)}"` : ""}${s.maximum !== null ? ` max="${esc(s.maximum)}"` : ""} inputmode="numeric"`;
+  } else if (s.kind === "time") {
+    limits = ` maxlength="5" pattern="${TIME_PATTERN}" title="${esc(t("settings.time.format"))}"`;
+  }
+  return `<input class="ds-input" id="${id}" name="value" type="${type}"${limits} autocomplete="off" spellcheck="false"${described} value="${esc(value ?? "")}" placeholder="${esc(placeholder)}">`;
+}
+
+// A list of people: a checkbox per active person; one without a confirmed mail address is
+// greyed with that reason (never hidden). One Save for the list.
+function peopleHtml(ctx, s, id) {
+  const { t } = ctx;
+  // Saved: the list as saved (one who lost their address stays ticked, so it can be
+  // unticked). Not saved: the default, but only who can be reached, so that saving the list
+  // as shown always works.
+  const reachable = new Set((s.people || []).filter((p) => p.address).map((p) => p.id));
+  const chosen = new Set(Array.isArray(s.value) ? s.value : (s.default_people || []).map((p) => p.id).filter((id) => reachable.has(id)));
+  const rows = (s.people || []).map((p, i) => {
+    const box = `${id}-${i}`;
+    const off = !p.address && !chosen.has(p.id);
+    const reason = p.address ? "" : `<span class="ds-hint">${esc(t("settings.people.no_address"))}</span>`;
+    return `<li><label class="mvd-settings__person" for="${box}"><input type="checkbox" id="${box}" name="person" value="${esc(p.id)}"${chosen.has(p.id) ? " checked" : ""}${off ? " disabled" : ""}>
+      <span>${esc(p.name)}</span></label>${reason}</li>`;
+  }).join("");
+  return `<fieldset class="mvd-settings__people"><legend class="ds-label">${esc(t(s.label))}</legend>
+    ${rows ? `<ul>${rows}</ul>` : `<p class="ds-muted">${esc(t("settings.people.none"))}</p>`}</fieldset>`;
+}
+
+// A value on the server that does not fit: an icon and words next to the field, never the
+// value itself and never colour alone.
+function invalidHtml(ctx, s) {
+  if (!s.invalid) return "";
+  return `<span class="ds-status ds-status--danger">${iconSvg("octagon-alert", { size: 16 })}${esc(ctx.t("settings.value.invalid"))}</span>`;
+}
+
+function fieldHtml(ctx, s, may, secrets, clears) {
+  const { t } = ctx;
+  const id = `setting-${s.key.replace(/[^a-z0-9]/g, "-")}`;
+  const hint = s.hint ? `<span class="ds-hint">${esc(t(s.hint))}</span>` : "";
+  const source = `<span class="ds-muted">${esc(sourceText(ctx, s))}</span>`;
+  // The result of a save or reset, next to the field it is about.
+  const said = '<p class="mvd-settings__said" role="status" aria-live="polite"></p>';
+  // Read only: set on the server, set when installing, or no right to change it.
+  if (!s.editable || !may) {
+    const shown = shownValue(ctx, s);
+    const value = s.invalid ? invalidHtml(ctx, s) : `<strong>${esc(shown)}</strong>`;
+    // "Set on the server" once, not as the value and again as where it comes from.
+    const from = !s.invalid && shown === sourceText(ctx, s) ? "" : ` ${source}`;
+    return `<div class="mvd-settings__field" data-key="${esc(s.key)}"><p><span class="ds-label">${esc(t(s.label))}</span><br>
+      ${value}${from}</p>${hint}</div>`;
+  }
+  if (s.kind === "secret") {
+    if (!secrets) {
+      return `<div class="mvd-settings__field" data-key="${esc(s.key)}"><p><span class="ds-label">${esc(t(s.label))}</span><br>
+        <strong>${esc(shownValue(ctx, s))}</strong> <span class="ds-muted">${esc(t("settings.secret.needs_vault"))}</span></p></div>`;
+    }
+    return `<form class="mvd-settings__field" data-key="${esc(s.key)}" data-kind="secret">
+      <label class="ds-field" for="${id}"><span class="ds-label">${esc(t(s.label))}</span>
+      <input class="ds-input" id="${id}" name="value" type="password" autocomplete="new-password" maxlength="16384" required>
+      <span class="ds-hint">${esc(t(s.present ? "settings.secret.is_set" : "settings.secret.not_set"))}${s.present ? ` ${esc(sourceText(ctx, s))}` : ""}</span></label>
+      <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t(s.present ? "settings.secret.replace" : "settings.secret.set"))}</button>
+      ${s.present ? `<button class="ds-btn" type="button" data-clear>${esc(t("settings.secret.remove"))}</button>` : ""}</div>${said}</form>`;
+  }
+  if (s.kind === "people") {
+    return `<form class="mvd-settings__field" data-key="${esc(s.key)}" data-kind="people">
+      ${peopleHtml(ctx, s, id)}${hint}
+      <p><span class="ds-muted">${esc(shownValue(ctx, s))}</span>${s.source === "default" ? "" : ` ${source}`}</p>
+      <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("settings.save"))}</button>
+      ${s.source === "saved" ? `<button class="ds-btn" type="button" data-clear>${esc(t("settings.reset"))}</button>` : ""}</div>${said}</form>`;
+  }
+  // Preview of the consequence before the change: a saved password goes with this value.
+  const preview = clears
+    ? `<p class="ds-hint mvd-settings__clears" id="${id}-clears">${iconSvg("triangle-alert", { size: 16 })}<span>${esc(t("settings.secret.clears"))}</span></p>`
+    : "";
+  const described = clears ? ` aria-describedby="${id}-clears"` : "";
+  return `<form class="mvd-settings__field" data-key="${esc(s.key)}" data-kind="${esc(s.kind)}">
+    <label class="ds-field" for="${id}"><span class="ds-label">${esc(t(s.label))}</span>${inputHtml(ctx, s, id, clears ? `${id}-clears` : "")}${hint}</label>
+    ${preview}<p>${source}</p>
+    <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("settings.save"))}</button>
+    ${s.source === "saved" ? `<button class="ds-btn" type="button" data-clear>${esc(t("settings.reset"))}</button>` : ""}</div>${said}</form>`;
+}
+
+function aboutHtml(ctx, line) {
+  const { t } = ctx;
+  const values = (line && line.values) || {};
+  return `<dl class="mvd-settings__about">
+    <dt>${esc(t("settings.about.version"))}</dt><dd>${esc(values.version || "")}</dd>
+    <dt>${esc(t("settings.about.backup"))}</dt><dd>${esc(values.backup_at ? formatDateTime(values.backup_at) : t("settings.about.no_backup"))}</dd></dl>`;
+}
+
+// Background work: one line per job, with its state (icon and word), last run, and the
+// command that should run when it is late or never ran.
+function jobsHtml(ctx, line) {
+  const { t } = ctx;
+  const rank = (job) => (JOB_ORDER.includes(job.job) ? JOB_ORDER.indexOf(job.job) : JOB_ORDER.length);
+  const items = [...((line && line.items) || [])].sort((a, b) => rank(a) - rank(b));
+  if (!items.length) return "";
+  return `<ul class="mvd-settings__jobs">${items.map((job) => {
+    // An optional job that never ran is neutral, not a warning.
+    if (job.state === "not_set_up" && job.required === "false") {
+      return `<li><span class="ds-status ds-status--info">${iconSvg(STATE.not_used.icon, { size: 16 })}${esc(t(STATE.not_used.word))}</span>
+      <strong>${esc(t(job.label))}</strong> <span class="ds-muted">${esc(t("settings.job.optional"))}</span>
+      <span class="ds-hint">${esc(t("settings.job.optional_how"))} <code>${esc(job.command)}</code></span></li>`;
+    }
+    const def = STATE[job.state] || STATE.not_used;
+    const when = job.last_run_at
+      ? t("settings.job.last_run", { when: formatDateTime(job.last_run_at) })
+      : t("settings.job.never");
+    const fix = job.state === "problem" || job.state === "not_set_up"
+      ? `<span class="ds-hint">${esc(t(job.state === "problem" ? "settings.job.late" : "settings.job.not_seen", { minutes: job.late_after_minutes }))} <code>${esc(job.command)}</code></span>`
+      : "";
+    return `<li><span class="ds-status ds-status--${def.tone}">${iconSvg(def.icon, { size: 16 })}${esc(t(def.word))}</span>
+      <strong>${esc(t(job.label))}</strong> <span class="ds-muted">${esc(job.state === "not_used" ? t("settings.job.not_used") : when)}</span>${fix}</li>`;
+  }).join("")}</ul>`;
+}
+
+function cardHtml(ctx, topic, rows, line, byKey, may, secrets, mayDns, clearing) {
+  const { t } = ctx;
+  const head = `<h2 id="settings-${topic}">${esc(t(`settings.topic.${topic}`))}</h2>`;
+  const status = line ? statusLine(ctx, line, byKey) : "";
+  const intro = `<p class="ds-muted">${esc(t(`settings.topic.${topic}.about`))}</p>`;
+  const fields = rows.map((s) => fieldHtml(ctx, s, may, secrets, clearing.has(s.key))).join("");
+  let extra = "";
+  if (topic === "mail" && may) {
+    extra = `<div class="mvd-form-actions"><button class="ds-btn" type="button" data-mail-test>${esc(t("settings.mail.test"))}</button></div>`;
+  } else if (topic === "dns" && mayDns) {
+    extra = `<div class="mvd-form-actions"><button class="ds-btn" type="button" data-dns-test>${esc(t("settings.dns.test"))}</button></div>
+      <p class="ds-muted">${esc(t("settings.dns.read_only"))} <a href="#/system">${esc(t("settings.dns.overview"))}</a></p>`;
+  } else if (topic === "background") {
+    extra = jobsHtml(ctx, line);
+  } else if (topic === "about") {
+    extra = aboutHtml(ctx, line);
+  }
+  const said = topic === "mail" || topic === "dns" ? '<p class="mvd-settings__said" role="status" aria-live="polite"></p>' : "";
+  return `<section class="ds-card mvd-settings__card" data-topic="${esc(topic)}" aria-labelledby="settings-${topic}">${head}${status}${intro}${fields}${extra}${said}</section>`;
+}
+
+function problemKey(error) {
+  const code = error.detail && typeof error.detail === "object" ? error.detail.code : "";
+  if (error.status === 202) return "settings.waits";
+  if (code === "strong_sign_in") return "settings.error.strong";
+  if (code === "needs_vault") return "settings.secret.needs_vault";
+  if (code && code.startsWith("locked_")) return "settings.error.locked";
+  if (code === "no_address") return "settings.mail.no_address";
+  if (code === "mail_not_set_up") return "settings.mail.not_set_up";
+  if (code === "send_failed") return "settings.mail.failed";
+  if (code === "dns_not_configured") return "settings.dns.not_set_up";
+  if (code === "dns_settings_invalid") return "settings.dns.invalid";
+  if (code === "dns_unavailable") return "settings.dns.unavailable";
+  if (error.status === 400) return "settings.error.invalid";
+  if (error.status === 403) return "settings.error.forbidden";
+  return "error.load";
+}
+
+// The status line that belongs to an element: its field's, else its card's.
+function saidFor(root, el) {
+  const field = el && el.closest("[data-key]");
+  const own = field && field.querySelector(":scope > .mvd-settings__said");
+  if (own) return own;
+  const card = el && el.closest(".mvd-settings__card");
+  return (card && card.querySelector(":scope > .mvd-settings__said")) || root.querySelector("#settings-status");
+}
+
+export async function showSettings(ctx) {
+  const { main, t, json } = ctx;
+  const [answer, status, me] = await Promise.all([json(API), json(`${API}/status`), json("/api/core/me")]);
+  const may = (me.actions || []).includes(MANAGE);
+  const mayDns = (me.actions || []).includes(DNS_READ);
+  const labels = Object.fromEntries(answer.settings.map((s) => [s.key, s.label]));
+  const byKey = Object.fromEntries(answer.settings.map((s) => [s.key, s]));
+  // The settings whose change would remove a password saved on this page.
+  const clearing = new Set(
+    answer.settings.filter((s) => s.kind === "secret" && s.source === "saved").flatMap((s) => s.tied || []),
+  );
+  const lines = Object.fromEntries(status.topics.map((l) => [l.topic, l]));
+  const topics = [...answer.topics];
+  for (const l of status.topics) if (!topics.includes(l.topic)) topics.push(l.topic);
+  const order = answer.order || [];
+  const rank = (topic) => (order.includes(topic) ? order.indexOf(topic) : order.length);
+  topics.sort((a, b) => rank(a) - rank(b));
+  const cards = topics
+    .map((topic) => cardHtml(ctx, topic, answer.settings.filter((s) => s.topic === topic), lines[topic], byKey, may, answer.secrets, mayDns, clearing))
+    .join("");
+  main.innerHTML = `<div class="mvd-settings"><h1>${esc(t("settings.title"))}</h1>
+    <p>${esc(t("settings.intro"))} <a href="#/passkeys">${esc(t("passkeys.title"))}</a> · <a href="#/push">${esc(t("push.title"))}</a></p>
+    ${may ? `<p class="ds-muted">${esc(t("settings.strong_note"))}</p>` : ""}
+    <p id="settings-status" role="status" aria-live="polite"></p>${cards}</div>`;
+  const root = main.querySelector(".mvd-settings");
+  // Every message goes next to what it is about: the field, or the card for a test.
+  const say = (near, key, vars) => { saidFor(root, near).textContent = t(key, vars); };
+  const hush = (near) => { saidFor(root, near).textContent = ""; };
+
+  // Redraw after a change; the page reads everything afresh. The message stays next to the
+  // field, the scroll position stays, and focus goes back to the button (or the field when
+  // that button is gone). When the change removed a saved password, say plainly that it
+  // must be entered again.
+  const after = async (near, key, label, changed) => {
+    const fieldKey = near.closest("[data-key]").dataset.key;
+    const which = near.hasAttribute("data-clear") ? "[data-clear]" : near.type === "submit" ? '[type="submit"]' : "";
+    const top = window.scrollY;
+    await showSettings(ctx);
+    const field = main.querySelector(`[data-key="${CSS.escape(fieldKey)}"]`);
+    const cleared = changed && Array.isArray(changed.cleared) && changed.cleared.length;
+    const text = t(key, { name: label });
+    if (field) {
+      const back = (which && field.querySelector(which)) || field.querySelector("input, select, button");
+      if (back) back.focus({ preventScroll: true });
+      saidFor(main, field).textContent = cleared ? `${text} ${t("settings.secret.cleared_again")}` : text;
+    }
+    window.scrollTo(0, top);
+    // The message below the buttons can sit just under the fold: bring it in, no further.
+    if (field) saidFor(main, field).scrollIntoView({ block: "nearest" });
+  };
+  const fail = (near, error, key) => {
+    if (error.signin) return ctx.signin();
+    say(near, key || problemKey(error));
+  };
+
+  // A new edit, or a value the browser refuses, makes an earlier result stale.
+  root.addEventListener("input", (event) => hush(event.target));
+  root.addEventListener("invalid", (event) => hush(event.target), true);
+
+  root.addEventListener("submit", async (event) => {
+    const form = event.target.closest("form[data-key]");
+    if (!form) return;
+    event.preventDefault();
+    const key = form.dataset.key;
+    const field = form.elements.value;
+    const button = event.submitter || form.querySelector('[type="submit"]');
+    let value;
+    if (form.dataset.kind === "people") {
+      value = [...form.querySelectorAll('input[name="person"]:checked')].map((box) => box.value);
+      if (!value.length) {
+        say(form, "settings.people.pick");
+        return;
+      }
+    } else {
+      value = field.value;
+      if (form.dataset.kind === "number") value = value.trim() === "" ? "" : Number(value);
+      if (value === "") {
+        say(form, "settings.error.empty");
+        return;
+      }
+    }
+    try {
+      const changed = await json(`${API}/${encodeURIComponent(key)}`, { method: "PUT", body: JSON.stringify({ value }) });
+      if (field) field.value = "";
+      await after(button, form.dataset.kind === "secret" ? "settings.secret.saved" : "settings.saved", t(labels[key]), changed);
+    } catch (error) {
+      // The server refuses a list with someone it cannot reach: say that, not "does not fit".
+      const people = form.dataset.kind === "people" && error.status === 400 ? "settings.people.refused" : "";
+      fail(form, error, people);
+    }
+  });
+
+  root.addEventListener("click", async (event) => {
+    const clear = event.target.closest("button[data-clear]");
+    if (clear) {
+      const key = clear.closest("[data-key]").dataset.key;
+      try {
+        const changed = await json(`${API}/${encodeURIComponent(key)}`, { method: "DELETE" });
+        await after(clear, "settings.cleared", t(labels[key]), changed);
+      } catch (error) {
+        fail(clear, error);
+      }
+      return;
+    }
+    const dns = event.target.closest("button[data-dns-test]");
+    if (dns) {
+      say(dns, "settings.dns.reading");
+      try {
+        const found = await json(DNS_API);
+        if (!found.configured) {
+          say(dns, "settings.dns.not_set_up");
+          return;
+        }
+        const records = found.zones.reduce((sum, z) => sum + z.records.length, 0);
+        say(dns, "settings.dns.read", { zones: found.zones.length, records });
+      } catch (error) {
+        fail(dns, error);
+      }
+      return;
+    }
+    const test = event.target.closest("button[data-mail-test]");
+    if (test) {
+      hush(test);
+      try {
+        await json(`${API}/mail/test`, { method: "POST" });
+        say(test, "settings.mail.sent");
+      } catch (error) {
+        // "Not set up" from the server also covers a value on the server that does not
+        // fit; the Mail card's own status line tells the two apart.
+        const code = error.detail && typeof error.detail === "object" ? error.detail.code : "";
+        const invalid = code === "mail_not_set_up" && lines.mail && lines.mail.state === "problem";
+        fail(test, error, invalid ? "settings.mail.server_invalid" : "");
+      }
+    }
+  });
+}

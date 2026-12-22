@@ -127,6 +127,8 @@ def status(
             "state": state,
             "command": job.command,
             "late_after_minutes": str(int(job.late_after.total_seconds() // 60)),
+            # An optional job that never ran is not a warning on the page.
+            "required": "true" if job.required else "false",
         }
         if last is not None:
             item["last_run_at"] = _iso(last)

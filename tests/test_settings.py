@@ -4,16 +4,19 @@ the setup status. Synthetic data only."""
 
 from __future__ import annotations
 
+import os
+import shutil
 import sqlite3
 from collections.abc import Iterator
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 
-from mvd.app import build_core, create_app
+from mvd import monitoring, security
+from mvd.app import DOMAINS, build_core, create_app
 from mvd.core import mail
 from mvd.core.context import Core
 from mvd.core.identity import Kind, Principal
@@ -28,8 +31,11 @@ from mvd.core.settings import (
 from mvd.core.settings import (
     Kind as SettingKind,
 )
+from mvd.security.service import Settings as VaultSettings
 
 ORIGIN = "https://mvd.example.test"
+KEY = bytes(range(32))
+FIXTURE = Path(__file__).parent / "fixtures" / "security" / "ss-vault-v3.sqlite3"
 HEADERS = {"Origin": ORIGIN}
 
 
@@ -49,6 +55,19 @@ def make(tmp_path: Path, **kwargs: object) -> Core:
 @pytest.fixture
 def core(tmp_path: Path) -> Iterator[Core]:
     built = make(tmp_path)
+    yield built
+    built.store.close()
+
+
+@pytest.fixture
+def vault_core(tmp_path: Path) -> Iterator[Core]:
+    directory = tmp_path / "vault"
+    directory.mkdir(mode=0o700)
+    shutil.copyfile(FIXTURE, directory / "store.sqlite3")
+    os.chmod(directory / "store.sqlite3", 0o600)
+    vault = VaultSettings(directory=directory, key=KEY)
+    domains = [security.domain(vault) if d.name == "security" else d for d in DOMAINS]
+    built = make(tmp_path, domains=domains)
     yield built
     built.store.close()
 
@@ -153,6 +172,26 @@ def test_the_environment_wins_and_locks(tmp_path: Path) -> None:
     core.store.close()
 
 
+def test_deploy_time_settings_never_show_a_path(tmp_path: Path) -> None:
+    core = make(tmp_path, environ={"MVD_VAULT_DIR": "/srv/example/vault"})
+    client = TestClient(create_app(core), base_url=ORIGIN)
+    admin(core, client)
+    body = client.get("/api/core/settings").json()
+    directory = by_key(body, "security.vault.directory")
+    assert (directory["present"], directory["value"], directory["editable"]) == (
+        True,
+        None,
+        False,
+    )
+    assert "/srv/example" not in str(body)
+    answer = client.put(
+        "/api/core/settings/security.vault.directory", json={"value": "x"}, headers=HEADERS
+    )
+    assert answer.status_code == 409
+    assert answer.json()["detail"]["code"] == "locked_deploy-time"
+    core.store.close()
+
+
 # -- changing -----------------------------------------------------------------
 
 
@@ -252,6 +291,49 @@ def test_a_secret_needs_the_vault(core: Core) -> None:
     assert answer.json()["detail"]["code"] == "needs_vault"
 
 
+def test_a_secret_is_write_only_and_kept_in_the_vault(vault_core: Core) -> None:
+    core = vault_core
+    client = TestClient(create_app(core), base_url=ORIGIN)
+    admin(core, client)
+    assert client.get("/api/core/settings").json()["secrets"] is True
+    for key, value in (
+        (mail.HOST, "smtp.example.test"),
+        (mail.USER, "mvd"),
+        (mail.SENDER, "mvd@example.test"),
+    ):
+        assert (
+            client.put(
+                f"/api/core/settings/{key}", json={"value": value}, headers=HEADERS
+            ).status_code
+            == 200
+        )
+    assert core.credentials.mail is False  # no password yet
+    answer = client.put(
+        f"/api/core/settings/{mail.PASSWORD}", json={"value": "s3cret-example"}, headers=HEADERS
+    )
+    assert answer.status_code == 200
+    assert answer.json()["present"] is True
+    assert answer.json()["value"] is None
+    body = client.get("/api/core/settings")
+    assert "s3cret-example" not in body.text
+    assert core.settings.secret(mail.PASSWORD) == "s3cret-example"
+    assert not any("s3cret-example" in e.target for e in core.audit.entries())
+    # Now mail works, read at each use.
+    found = mail.MailSettings.from_settings(core.settings)
+    assert found is not None
+    assert (found.host, found.port, found.security) == ("smtp.example.test", 465, "tls")
+    assert core.credentials.mail is True
+    status = client.get("/api/core/settings/status").json()["topics"]
+    assert {s["topic"]: s["state"] for s in status}["mail"] == "works"
+    assert {s["topic"]: s["state"] for s in status}["vault"] == "works"
+    # Removing it takes it out of the vault.
+    assert client.delete(f"/api/core/settings/{mail.PASSWORD}", headers=HEADERS).status_code == 200
+    assert core.settings.secret(mail.PASSWORD) is None
+    assert core.settings.secrets is not None
+    assert core.settings.secrets.read("mail-smtp-password") is None
+    assert core.credentials.mail is False
+
+
 # -- mail test and status -----------------------------------------------------
 
 
@@ -292,8 +374,20 @@ def test_the_status_says_what_is_missing(core: Core) -> None:
     found = {t["topic"]: t for t in topics}
     assert found["mail"]["state"] == "not_set_up"
     assert set(found["mail"]["missing"]) == {mail.HOST, mail.USER, mail.SENDER, mail.PASSWORD}
+    assert found["vault"]["state"] == "not_set_up"
+    assert found["dns"]["state"] == "not_set_up"
+    assert found["server"]["state"] == "not_used"
     assert found["about"]["values"]["version"]
-    assert [t["topic"] for t in topics] == ["general", "mail", "background", "about"]
+    assert [t["topic"] for t in topics] == [
+        "general",
+        "mail",
+        "notices",
+        "dns",
+        "vault",
+        "server",
+        "background",
+        "about",
+    ]
 
 
 def test_settings_appear_in_the_menu_only_with_the_read_right(core: Core) -> None:
@@ -354,3 +448,22 @@ def test_locked_settings_cannot_be_cleared_either(tmp_path: Path) -> None:
     with pytest.raises(Locked):
         core.settings.save(mail.HOST, "x.example.test", "nobody")
     core.store.close()
+
+
+def test_monitoring_follows_the_server_time_zone_and_quiet_hours(core: Core) -> None:
+    service = monitoring.Service(core, monitoring.Settings(environ={}))
+    assert service.policy().timezone == "Europe/Amsterdam"
+    core.settings.save(TIMEZONE, "Europe/Lisbon", "nobody")
+    core.settings.save("core.general.quiet_start", "22:30", "nobody")
+    core.settings.save("core.general.quiet_end", "07:15", "nobody")
+    policy = service.policy()
+    assert (policy.timezone, policy.quiet_start, policy.quiet_end) == (
+        "Europe/Lisbon",
+        time(22, 30),
+        time(7, 15),
+    )
+    # The old monitoring variable in its own environment still wins.
+    legacy = monitoring.Service(
+        core, monitoring.Settings(environ={"MVD_MONITORING_TIMEZONE": "UTC"})
+    )
+    assert legacy.policy().timezone == "UTC"

@@ -232,11 +232,13 @@ def test_a_folder_is_made_inside_one_you_hold(core: Core, client: TestClient) ->
 def test_names_are_listed_only_where_allowed(core: Core, client: TestClient) -> None:
     auth = agent(core, "lister", {"pattern": "security.folder.read", "scope": "vault:demo"})
     assert client.get("/api/security/folders", headers=auth).json() == {
-        "folders": ["demo", "demo/child"]
+        "folders": ["demo", "demo/child"],
+        "reserved": [],
     }
     assert client.get("/api/security/folders/demo/child/items", headers=auth).json() == {
         "folder": "demo/child",
         "items": ["nested"],
+        "reserved": False,
     }
     assert client.get("/api/security/folders/infra/items", headers=auth).status_code == 403
     found = client.get("/api/security/search", params={"q": "e"}, headers=auth).json()

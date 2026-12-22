@@ -68,8 +68,10 @@ quiet hours apply, the mail goes at once). A refused change sends nothing.
 
 ## Mail
 
-MVD sends its own mail (codes, links, notices) only when these settings are present in the
-environment of the MVD service; without them, mail is off and the account page says so.
+MVD sends its own mail (codes, links, notices) only when these settings have a value; without
+them, mail is off and the account page says so. Set them on **Settings > Mail** (see
+[settings.md](settings.md)), or in the environment of the MVD service, which wins and locks
+them on the page. The password set on the page is kept in the vault, write only.
 
 | Setting | Meaning |
 | --- | --- |

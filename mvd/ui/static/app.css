@@ -150,3 +150,24 @@ a.mvd-mon-row:hover .mvd-mon-row__body strong{text-decoration:underline}
 .mvd-waits ul {
   padding-left: var(--space-4);
 }
+
+/* Settings (#/settings): one card per topic, the status line first, fields stacked. */
+.mvd-settings{display:grid;gap:var(--space-4)}
+.mvd-settings__card{position:relative;display:grid;gap:var(--space-3)}
+.mvd-settings__card>h2{margin:0}
+.mvd-settings__status{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2);margin:0}
+.mvd-settings__field{position:relative;display:grid;gap:var(--space-2);padding-top:var(--space-3);border-top:1px solid var(--line)}
+.mvd-settings__field p{margin:0}
+.mvd-settings__clears{display:flex;align-items:center;gap:var(--space-1)}
+.mvd-settings__about{display:grid;grid-template-columns:max-content 1fr;gap:var(--space-1) var(--space-3);margin:0}
+.mvd-settings__about dd{margin:0}
+.mvd-settings__people{margin:0;padding:0;border:0}
+.mvd-settings__people ul,.mvd-settings__jobs{display:grid;gap:var(--space-1);margin:0;padding:0;list-style:none}
+.mvd-settings__person{display:inline-flex;align-items:center;gap:var(--space-2);min-height:var(--target-min);cursor:pointer}
+.mvd-settings__person input{width:var(--space-5);height:var(--space-5)}
+.mvd-settings__people li{display:grid;gap:var(--space-1)}
+.mvd-settings__people li>.ds-hint{padding-left:calc(var(--space-5) + var(--space-2))}
+.mvd-settings__said{margin:0;font-weight:600}
+.mvd-settings__said:empty{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.mvd-settings__jobs li{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2);padding:var(--space-2) 0;border-top:1px solid var(--subtle)}
+.mvd-settings__jobs .ds-hint{flex-basis:100%}

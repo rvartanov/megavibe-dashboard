@@ -44,6 +44,7 @@ from mvd.security import actions
 from mvd.security.actions import folder_scope
 from mvd.security.importer import PREFIX as TOKEN_PREFIX
 from mvd.security.importer import SERVICE_PRINCIPAL, plan_for
+from mvd.security.secrets import reserved
 from mvd.security.service import NotConfigured, Service, Settings
 from mvd.security.vault import (
     TokenLifetimeError,
@@ -318,7 +319,8 @@ def compat_app(
         except ValueError:
             # The Secrets Service checked the folder with the rights: a bad one is denied.
             raise _Denied from None
-        if who is None:
+        if who is None or reserved(folder):
+            # The folder MVD keeps its own secrets in: changed on the Settings page only.
             raise _Denied
         vault = service().vault()
         action = actions.SECRET_READ if op == "read" else actions.SECRET_WRITE
@@ -504,7 +506,8 @@ def compat_app(
             check_folder(name)
         except ValueError:
             raise _Denied from None
-        if who is None:
+        if who is None or reserved(name):
+            # The folder MVD keeps its own secrets in is never made or used from here.
             raise _Denied
         vault = service().vault()
         parent, _, _ = name.rpartition("/")

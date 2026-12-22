@@ -54,8 +54,9 @@ the names, never values. A grant can leave folders out with exceptions (read eve
 
 Under `/api/security`, JSON:
 
-- `GET /folders`: the folders whose names the caller may see.
-- `GET /folders/<folder>/items`: the item names in a folder.
+- `GET /folders`: the folders whose names the caller may see, and `reserved`: those kept for
+  MVD itself (below).
+- `GET /folders/<folder>/items`: the item names in a folder, and `reserved` (true or false).
 - `POST /folders` `{"name"}`: create a folder (201).
 - `POST /secrets/read` `{"folder","name"}`: `{"value"}`.
 - `PUT /secrets` `{"folder","name","secret","create_only"?}` (named `secret` so an approval
@@ -69,6 +70,16 @@ the last five minutes to read or change a value (otherwise 403: confirm again); 
 from a token or a sign-in link does not count. They see at
 most 12 values a minute. Reads and writes of values are audited with the folder, never the
 value.
+
+### The folder `mvd/`, used by MVD itself
+
+MVD keeps the secrets set on the Settings page in the folder `mvd/` (`mvd/mail-smtp-password`,
+`mvd/dns-transip-key`; ADR 0011 decision 8). They are set, replaced and removed on the Settings
+page only and never shown back. The Vault page, the vault tools and the compatibility API list
+the folder and its item names, with the shield and "Used by MVD itself", but refuse to read or
+write an item in it or make a folder in it (409 `reserved_folder`; a tool error; the
+compatibility API denies), whoever asks and whatever their grants. Each refusal is audited
+with the folder only.
 
 ## MCP tools
 
@@ -88,7 +99,9 @@ item names. A value appears only after a tap on Show, in a read-only field with 
 and hides itself after a minute; it is never kept when the page changes. Change and Add an
 item use an explicit Save; values keep their line breaks (a key file, for example). When the passkey sign-in is older than five minutes, the page asks
 for a passkey confirmation in place and then repeats the step. Search looks in names only.
-The page uses the API above and holds no rights of its own.
+The folder `mvd/` shows a shield and "Used by MVD itself": its item names without Show,
+Change or Add, and a link to Settings. The page uses the API above and holds no rights of its
+own.
 
 ## Importing Secrets Service tokens
 

@@ -18,15 +18,27 @@ from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
+from datetime import time as day_time
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
+from mvd.core import mail as core_mail
 from mvd.core.context import Core
 from mvd.core.domain import Health
 from mvd.core.domain import Status as Health_
+from mvd.core.identity import Kind as PrincipalKind
 from mvd.core.paths import ensure_private_file
+from mvd.core.settings import (
+    ADDRESS,
+    LANGUAGE,
+    QUIET_END,
+    QUIET_START,
+    TIMEZONE,
+    Source,
+    TopicStatus,
+)
 from mvd.monitoring import engine, notify, runner
 from mvd.monitoring.model import Observation, ObservationError, Status, worst
 from mvd.monitoring.monitors import PULL, PUSH, PullType, known_types, validate
@@ -40,6 +52,9 @@ log = logging.getLogger(__name__)
 
 ENV_REGISTRY = "MVD_MONITORING_REGISTRY"
 ENV_TIMEZONE = "MVD_MONITORING_TIMEZONE"
+ENV_RECIPIENT = "MVD_MONITORING_MAIL_RECIPIENT"
+# Settings > Notices: the people who get the notices (default: the maintainer).
+RECIPIENTS = "monitoring.notices.recipients"
 MAX_REASON = 500
 ORDER = [Status.FAILED, Status.UNKNOWN, Status.DEGRADED, Status.HEALTHY]
 
@@ -198,7 +213,136 @@ class Service:
         return registry
 
     def policy(self) -> Policy:
-        return policy_from(self.environ)
+        """The notice policy: the server time zone and quiet hours of Settings > General
+        (ADR 0011); ``MVD_MONITORING_TIMEZONE`` in this service's environment still wins."""
+        found = policy_from(self.environ)
+        settings = self.core.settings
+        try:
+            start = day_time.fromisoformat(settings.text(QUIET_START) or "23:00")
+            end = day_time.fromisoformat(settings.text(QUIET_END) or "08:00")
+        except ValueError:
+            start, end = found.quiet_start, found.quiet_end
+        zone = found.timezone if self.environ.get(ENV_TIMEZONE) else None
+        try:
+            return replace(
+                found,
+                quiet_start=start,
+                quiet_end=end,
+                timezone=zone or settings.text(TIMEZONE) or found.timezone,
+            )
+        except (KeyError, ValueError, OSError):
+            raise BadTimezone("the server time zone is not a known time zone") from None
+
+    def setup(self) -> list[TopicStatus]:
+        """The Settings status line of monitoring's notices. Never an address, a path or a
+        secret. Its scheduled run is a background job (:data:`mvd.monitoring.JOBS`)."""
+        state = self.mail_state()
+        if state == "configured" and self.legacy_mail():
+            notices = TopicStatus("notices", "works", "settings.status.notices.legacy")
+        elif state == "configured" and self.picked_unreachable():
+            # The notices still go out (to the maintainer), but not to whom was picked.
+            notices = TopicStatus("notices", "problem", "settings.status.notices.fallback")
+        elif state == "configured":
+            count = str(len(self.recipients()))
+            notices = TopicStatus(
+                "notices", "works", "settings.status.notices.works", values={"count": count}
+            )
+        elif state == "broken" and not self.legacy_mail():
+            notices = TopicStatus("notices", "problem", "settings.status.notices.nobody")
+        elif state == "broken":
+            notices = TopicStatus("notices", "problem", "settings.status.notices.broken")
+        else:
+            notices = TopicStatus("notices", "not_set_up", "settings.status.notices.none")
+        return [notices]
+
+    # -- notices: who and how --------------------------------------------------------
+
+    def legacy_mail(self) -> bool:
+        """Whether monitoring's own older mail settings are set (they win, unchanged)."""
+        env = self.environ
+        return bool(env.get(notify.PREFIX + "SMTP_HOST") or env.get(notify.PREFIX + "MAIL_FILE"))
+
+    def recipients(self) -> list[str]:
+        """The addresses the notices go to: the older address set on the server, else the
+        confirmed addresses of the people on Settings > Notices, else the maintainer's. When
+        none of the people picked can be reached, the maintainer gets them (and the card
+        says so: :meth:`picked_unreachable`)."""
+        legacy = self.environ.get(ENV_RECIPIENT, "").strip()
+        found = self.core.settings.resolved(RECIPIENTS)
+        if not legacy and found.source is Source.ENVIRONMENT:
+            legacy = str(found.value or "")
+        if legacy:
+            return [a.strip() for a in legacy.split(",") if a.strip()]
+        addresses = self._addresses(self._picked())
+        if not addresses:
+            maintainer = self.core.permissions.first_administrator()
+            addresses = self._addresses([maintainer] if maintainer else [])
+        return addresses
+
+    def _picked(self) -> list[str]:
+        """The people picked on Settings > Notices (none when set on the server)."""
+        found = self.core.settings.resolved(RECIPIENTS)
+        if found.source is Source.ENVIRONMENT or not isinstance(found.value, list):
+            return []
+        return [i for i in found.value if isinstance(i, str)]
+
+    def _addresses(self, ids: list[str]) -> list[str]:
+        addresses: list[str] = []
+        for principal_id in ids:
+            who = self.core.identities.get(principal_id)
+            if who is None or not who.active or who.kind is not PrincipalKind.PERSON:
+                continue
+            address = self.core.credentials.confirmed_address(principal_id)
+            if address and address not in addresses:
+                addresses.append(address)
+        return addresses
+
+    def picked_unreachable(self) -> bool:
+        """People were picked on Settings > Notices, but none of them can be reached (left,
+        or no confirmed mail address any more): the notices go to the maintainer instead."""
+        if self.environ.get(ENV_RECIPIENT, "").strip():
+            return False
+        picked = self._picked()
+        return bool(picked) and not self._addresses(picked)
+
+    def status_link(self) -> str | None:
+        """The link in a notice: the Monitoring page at the address of this MVD (Settings >
+        General). The older ``MVD_MONITORING_STATUS_URL`` goes with monitoring's own older
+        mail settings (:func:`notify.config_from_environment`)."""
+        address = self.core.settings.text(ADDRESS)
+        if not address:
+            return None
+        return address.rstrip("/") + "/#/monitoring"
+
+    def mail_configs(self) -> list[notify.MailConfig] | None:
+        """One mail setting per recipient, or None when no mail is set up. Raises
+        :class:`notify.NotifyError` for settings that are set but cannot work."""
+        if self.legacy_mail():
+            config = notify.config_from_environment(self.environ)
+            return None if config is None else [config]
+        found = core_mail.MailSettings.from_settings(self.core.settings)
+        if found is None:
+            return None
+        addresses = self.recipients()
+        if not addresses:
+            raise notify.NotifyError("nobody to send notices to")
+        language = self.core.settings.text(LANGUAGE) or notify.DEFAULT_LANGUAGE
+        link = self.status_link()
+        return [
+            notify.MailConfig(
+                host=found.host,
+                port=found.port,
+                user=found.user,
+                sender=found.sender,
+                recipient=address,
+                password_file=found.password_file,
+                status_page=link,
+                language=language,
+                security=found.security,
+                password_reader=found.password_reader,
+            )
+            for address in addresses
+        ]
 
     def check_environment(self) -> None:
         """Refuse a broken setting at start, with a plain error; raises :class:`BadTimezone`."""
@@ -483,10 +627,10 @@ class Service:
     def mail_state(self) -> str:
         """``configured``, ``missing`` (no mail is set up) or ``broken`` (set up, unreadable)."""
         try:
-            config = notify.config_from_environment(self.environ)
+            configs = self.mail_configs()
         except Exception:  # noqa: BLE001 - any fault in the settings means mail will not go
             return "broken"
-        return "missing" if config is None else "configured"
+        return "missing" if configs is None else "configured"
 
     def _incident_rows(
         self, incidents: list[Incident], registry: Registry | None, now: datetime
@@ -686,7 +830,7 @@ class Service:
             ]
             if not due:
                 return Delivery()
-            config = notify.config_from_environment(self.environ)
+            configs = self.mail_configs()
         except Exception as exc:  # noqa: BLE001 - the notices stay queued
             log.warning("monitoring mail not prepared: %s", exc)
             reason = str(exc) if isinstance(exc, notify.NotifyError) else type(exc).__name__
@@ -697,22 +841,32 @@ class Service:
             return Delivery()
         sent = False
         try:
-            if config is None:  # no mail is set up: nothing to send, nothing to keep
+            if configs is None:  # no mail is set up: nothing to send, nothing to keep
                 self.ledger.finish_notices(claimed_ids, now, sent=True, dropped=True)
                 return Delivery()
             outcomes = [o for n in claimed if (o := _outcome(registry, n)) is not None]
-            mail = notify.build(
-                outcomes, registry, now, policy, config.status_page, config.language
-            )
+            first = configs[0]
+            mail = notify.build(outcomes, registry, now, policy, first.status_page, first.language)
             if mail is not None:
-                self.settings.send(mail, config)
+                # One mail per person, so nobody sees another's address. The notices count
+                # as sent when it reached anyone; only when every send failed do they wait.
+                failure: Exception | None = None
+                for config in configs:
+                    try:
+                        self.settings.send(mail, config)
+                        sent = True
+                    except Exception as exc:  # noqa: BLE001 - try the others first
+                        failure = exc
+                        log.warning("monitoring mail not sent to one recipient: %s", exc)
+                if not sent and failure is not None:
+                    raise failure
             sent = True
         except Exception as exc:  # noqa: BLE001 - whatever went wrong, the notice must not be lost
             log.warning("monitoring mail not sent: %s", exc)
             reason = str(exc) if isinstance(exc, notify.NotifyError) else type(exc).__name__
             return Delivery("failed", reason)
         finally:
-            if config is not None:
+            if configs is not None:
                 self.ledger.finish_notices(claimed_ids, now, sent=sent)
         return Delivery("sent" if mail is not None else "none")
 

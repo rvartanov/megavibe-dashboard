@@ -298,13 +298,21 @@ The System page shows the same under "DNS": one block per zone with its records,
 shape and a name for public or private, the time it was read and a button to read again
 (`?fresh=true`). It needs `system.dns.read`; nothing on it changes DNS.
 
-The first provider is TransIP (REST API v6). Settings:
+The first provider is TransIP (REST API v6). Its settings are on Settings › DNS (see
+[settings.md](../settings.md)): the login and the zones are typed fields, the key is write
+only (paste the PEM key; it is kept in the vault as `mvd/dns-transip-key` and never shown).
+**Read the zones now** on that card reads every zone afresh (`GET /api/system/dns?fresh=true`,
+`system.dns.read`) and says how many zones and records it read, or what went wrong. A change on
+the card takes effect at once; no restart. These settings feed only this read-only overview and
+the Concierge's change tools: no page changes a record.
 
-| Setting | Meaning |
-|---|---|
-| `MVD_DNS_TRANSIP_LOGIN` | The account name; without it DNS is not configured. |
-| `MVD_DNS_TRANSIP_KEY_FILE` | The account's private key (PEM, RSA). Default: the systemd credential `dns-transip-key`. It must be a private regular file (no group or other access). |
-| `MVD_DNS_ZONES` | Optional, comma separated: the zones to read. Default: every domain on the account, at most 100; `zones_left_out` in the answer counts the domains past that limit. |
+A value set on the server wins and locks the field:
+
+| Setting (key) | Environment | Meaning |
+|---|---|---|
+| `system.dns.login` | `MVD_DNS_TRANSIP_LOGIN` | The account name; without it DNS is not configured. |
+| `system.dns.transip_key` | `MVD_DNS_TRANSIP_KEY_FILE`, credential `dns-transip-key` | The account's private key (PEM, RSA, no password). A key file must be a private regular file (no group or other access). |
+| `system.dns.zones` | `MVD_DNS_ZONES` | Optional, comma separated: the zones to read. Default: every domain on the account, at most 100; `zones_left_out` in the answer counts the domains past that limit. |
 
 ### Changing records
 
