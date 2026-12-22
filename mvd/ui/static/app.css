@@ -1,6 +1,8 @@
 /* MVD layout on top of the vendored design system. Tokens only, no raw colours. */
 .mvd-spacer{flex:1}
 .mvd-brand-name{font-weight:700;letter-spacing:.04em}
+/* A long name or setting breaks instead of pushing the page wider than the screen. */
+.ds-main{overflow-wrap:break-word}
 /* The Concierge panel: closed until asked for. Beside the page on a wide screen, over it on a
    narrower one, absent on a phone (there Concierge is a tab). */
 .ds-domain-shell .mvd-concierge{--bar:calc(var(--control) + 21px);position:sticky;top:var(--bar);display:flex;flex-direction:column;gap:var(--space-3);height:calc(100vh - var(--bar));padding:var(--space-3);background:var(--surface);border-inline-start:1px solid var(--ring)}
@@ -38,6 +40,9 @@
 .mvd-choices button[aria-pressed=true]{background:var(--wash);color:var(--ink);font-weight:600;box-shadow:inset 0 -3px var(--accent)}
 .mvd-choices button:focus-visible,.mvd-account__menu>a:focus-visible,.mvd-account__signout:focus-visible{outline:var(--focus-ring-width) solid var(--focus);outline-offset:calc(-1 * var(--focus-ring-width))}
 @media (max-width:600px){.mvd-account__name{display:none}}
+/* Account: a remove button under a form, and the next heading, keep their distance. */
+.mvd-password-methods form+.ds-btn,.mvd-password-methods form+form{margin-top:var(--space-3)}
+.mvd-password-methods h3{margin-top:var(--space-5)}
 /* How much waits for you, on Reception in the menu and the phone bar. */
 .mvd-count{min-width:20px;padding:0 5px;border-radius:var(--radius-pill);background:var(--attention);color:var(--on-attention);font:700 12px/20px var(--font-body);text-align:center}
 .ds-domains__all .mvd-count{margin-inline-start:auto}
