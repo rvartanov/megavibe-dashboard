@@ -66,6 +66,7 @@ from mvd.core.domain import Domain, Health, Status
 from mvd.core.events import EventBus
 from mvd.core.identity import Identities
 from mvd.core.last_method import WorkingMethods
+from mvd.core.links import Links
 from mvd.core.mcp import PATH as MCP_PATH
 from mvd.core.mcp import URL_PATH as MCP_URL_PATH
 from mvd.core.mcp import McpServer
@@ -193,6 +194,7 @@ def build_core(
     provider = OIDC(store, identities, web_sessions, perms)
     roles = Roles(store, identities, perms)
     working = WorkingMethods(allowed.rp_ids(), mail_sender is not None)
+    approvals = Approvals(store, perms)
     core = Core(
         store=store,
         actions=actions,
@@ -212,7 +214,7 @@ def build_core(
             mail_source=mail_source,
         ),
         roles=roles,
-        approvals=Approvals(store, perms),
+        approvals=approvals,
         proposals=Proposals(store, perms),
         oauth=OAuth(store, identities, oauth_fetch),
         oidc=provider,
@@ -225,6 +227,7 @@ def build_core(
             allowed.consent or next(iter(allowed.all()), None),
         ),
         settings=server_settings,
+        links=Links(approvals),
         domains=tuple(domains),
         origins=allowed,
     )
@@ -232,6 +235,9 @@ def build_core(
         if domain.secret_store is not None:
             # The vault keeps the secrets set on the Settings page (ADR 0011 decision 8).
             server_settings.secrets = domain.secret_store(core)
+    for domain in domains:
+        if domain.links is not None:
+            core.links.register(domain.links(core))
     for domain in domains:
         if domain.listen is not None:
             domain.listen(core)
