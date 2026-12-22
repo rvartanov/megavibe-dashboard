@@ -205,6 +205,8 @@ class Credentials:
         # How MVD sends mail (codes, recovery, notices); None when the server sends none.
         self.sender = sender
         self.mail = sender is not None
+        # Passkeys live in their own schema; a store without it has none.
+        self._passkeys = "passkeys" in {s.name for s in store.schemas}
         self._hasher = PasswordHasher()
         # Checked when the name is unknown, so both cases take as long.
         self._dummy = self._hasher.hash(secrets.token_urlsafe(16))
@@ -351,8 +353,17 @@ class Credentials:
             self._end_password_sessions(conn, who.id, keep_sid)
 
     def remove_password(self, who: Principal, keep_sid: str | None = None) -> None:
+        """Remove the password; refused while it is the person's last way to sign in (no
+        passkey), so nobody locks themselves out (issue 5, interface rule 47)."""
         _person(who)
         with self._store.transaction() as conn:
+            has_password = conn.execute(
+                "SELECT 1 FROM person_password WHERE principal = ?", (who.id,)
+            ).fetchone()
+            if has_password and not self._has_passkey(conn, who.id):
+                raise CredentialError(
+                    "this is your last way to sign in: add a passkey before removing the password"
+                )
             removed = conn.execute(
                 "DELETE FROM person_password WHERE principal = ?", (who.id,)
             ).rowcount
@@ -621,6 +632,14 @@ class Credentials:
                 raise CredentialError("no mail address is set")
             self._end_password_sessions(conn, who.id, keep_sid)
         return address or ""
+
+    def _has_passkey(self, conn: sqlite3.Connection, principal_id: str) -> bool:
+        if not self._passkeys:
+            return False
+        row = conn.execute(
+            "SELECT 1 FROM passkey WHERE principal = ? LIMIT 1", (principal_id,)
+        ).fetchone()
+        return row is not None
 
     def notice_address(self, who: Principal) -> str | None:
         """Where security notices for this person go: the confirmed address, if mail works."""

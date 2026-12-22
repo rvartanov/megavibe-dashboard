@@ -17,6 +17,9 @@ Agents and MCP clients keep bearer tokens.
   fails. The number of open challenges is capped per purpose: when the sign-in
   cap is full the oldest sign-in challenge is dropped (anonymous callers cannot
   starve anyone), registration refuses instead.
+- The last way to sign in stays: a passkey is removed only while the person keeps another
+  passkey or a password (issue 5, interface rule 47). Recovery by mail or ``mvd link`` is a
+  way back in, not a sign-in method, so it does not count.
 - Sign-in answers must carry the user handle of the passkey (discoverable
   credentials) and it must equal the stored one. A credential id is unique per
   RP ID.
@@ -258,6 +261,15 @@ class PasskeyNotFound(PasskeyError):
     """The person has no such passkey."""
 
 
+class PasskeyLast(PasskeyError):
+    """Removing this passkey would leave the person without a way to sign in."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "this is your last way to sign in: add another passkey or a password first"
+        )
+
+
 def _check_size(credential: Any) -> str:
     text = credential if isinstance(credential, str) else json.dumps(credential)
     if len(text) > CREDENTIAL_MAX:
@@ -279,6 +291,8 @@ class Passkeys:
         self._store = store
         self._identities = identities
         self._sessions = sessions
+        # Passwords live in the credentials schema (ADR 0010); a store without it has none.
+        self._passwords = "credentials" in {s.name for s in store.schemas}
 
     # -- challenges -------------------------------------------------------
 
@@ -520,7 +534,8 @@ class Passkeys:
     def remove(self, who: Principal, pk_id: str) -> str:
         """Remove one of your own passkeys: its token is revoked, its sessions end.
 
-        Returns the passkey's name.
+        Refused with :class:`PasskeyLast` when it is the person's last passkey and no
+        password is set. Returns the passkey's name.
         """
         _person(who)
         with self._store.transaction() as conn:
@@ -530,6 +545,11 @@ class Passkeys:
             ).fetchone()
             if row is None:
                 raise PasskeyNotFound("no such passkey")
+            (others,) = conn.execute(
+                "SELECT COUNT(*) FROM passkey WHERE principal = ? AND id != ?", (who.id, pk_id)
+            ).fetchone()
+            if not others and not self._has_password(conn, who.id):
+                raise PasskeyLast
             conn.execute(
                 "UPDATE token SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL",
                 (utc_now(), row[0]),
@@ -539,6 +559,14 @@ class Passkeys:
         return str(row[1])
 
     # -- helpers ----------------------------------------------------------
+
+    def _has_password(self, conn: sqlite3.Connection, principal_id: str) -> bool:
+        if not self._passwords:
+            return False
+        row = conn.execute(
+            "SELECT 1 FROM person_password WHERE principal = ?", (principal_id,)
+        ).fetchone()
+        return row is not None
 
     def _count(self, principal_id: str) -> int:
         with self._store.reading() as conn:
