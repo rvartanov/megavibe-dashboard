@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+from fastapi.routing import iter_route_contexts
 from fastapi.testclient import TestClient
 from strong import strong_headers
 
@@ -56,6 +58,28 @@ def test_every_page_carries_the_security_headers(client: TestClient) -> None:
 def test_the_api_needs_a_token(client: TestClient) -> None:
     assert client.get("/api/core/me").status_code == 401
     assert client.get("/api/core/me", headers=_auth("mvd_wrong")).status_code == 401
+
+
+def test_the_api_description_names_every_api_route(core: Core) -> None:
+    app = create_app(core)
+    routes = {
+        (method, re.sub(r":\w+}", "}", route.path))  # {folder:path} is described as {folder}
+        for route in iter_route_contexts(app.routes)
+        for method in route.methods or ()
+        if route.path is not None and route.path.startswith("/api/")
+    }
+    assert {path.split("/")[2] for _, path in routes} == {
+        d.name for d in DOMAINS if d.router is not None
+    }
+    described = TestClient(app).get("/openapi.json", headers=_auth(_token(core, "agent-a")))
+    assert described.status_code == 200
+    paths = {
+        (method.upper(), path)
+        for path, item in described.json()["paths"].items()
+        for method in item
+        if path.startswith("/api/")
+    }
+    assert routes == paths
 
 
 def test_the_menu_shows_only_what_the_caller_may_see(core: Core, client: TestClient) -> None:

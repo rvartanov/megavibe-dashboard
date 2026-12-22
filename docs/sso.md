@@ -175,8 +175,7 @@ svc.example.test {
 - The upstream must accept `X-MVD-*` only from the proxy: let it listen on a loopback
   address or a private socket, never on an address others reach.
 - **MVD on another machine.** Use `forward_auth https://mvd.example.test`, with the same
-  `header_up Host mvd.example.test` (`{upstream_hostport}` adds `:443`, which MVD answers with
-  404). The Caddy in front of MVD replaces the `X-Forwarded-*` headers of a client it does not
+  `header_up Host mvd.example.test`. The Caddy in front of MVD replaces the `X-Forwarded-*` headers of a client it does not
   trust, and MVD then answers 403. Let it trust the service's Caddy in its global options:
 
   ```caddyfile
