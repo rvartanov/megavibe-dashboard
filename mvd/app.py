@@ -24,7 +24,6 @@ import anyio.to_thread
 from fastapi import Depends, FastAPI, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
-from fastapi.staticfiles import StaticFiles
 from starlette.routing import Route
 
 from mvd import (
@@ -110,7 +109,7 @@ from mvd.system import export as system_export_module
 from mvd.system import model as system_model
 from mvd.system import watch as system_watch_module
 from mvd.tasks import importer as tasks_importer
-from mvd.ui.pages import Release
+from mvd.ui.pages import Release, Static
 
 
 @contextlib.contextmanager
@@ -825,8 +824,13 @@ def create_app(core: Core, public_listener: bool = False) -> FastAPI:
     app.router.routes.append(Route(MCP_URL_PATH, mcp, methods=["GET", "POST", "DELETE"]))
     release = Release(ui.STATIC)
     app.add_api_route("/", release.index, include_in_schema=False)
-    app.add_api_route("/static/v-{version}/{name:path}", release.file, include_in_schema=False)
+    app.add_api_route(
+        "/static/v-{version}/{name:path}",
+        release.file,
+        methods=["GET", "HEAD"],
+        include_in_schema=False,
+    )
     # The service worker must come from the root to serve the whole app (ADR 0014).
     app.add_api_route("/sw.js", ui.service_worker, include_in_schema=False)
-    app.mount("/static", StaticFiles(directory=ui.STATIC), name="static")
+    app.mount("/static", Static(release, ui.STATIC), name="static")
     return app

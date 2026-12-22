@@ -6,8 +6,11 @@ names its scripts and styles as ``/static/v-<hash>/...``, and so do the scripts 
 themselves. Another release has other addresses, so two releases never meet in one page.
 
 The files are read once, when MVD starts: an update puts new files on the disk while the old
-MVD still answers, and those must not go out under the old address. ``/static/...`` without a
-hash stays for icons and for whatever asks for a file by its plain name.
+MVD still answers, and those must not go out under the old address.
+
+``/static/...`` without a hash stays for icons, and for a page from before an update that a
+browser still shows: it asks for the plain ``app.js`` and gets this release's, which names the
+rest by their address here. So such a page repairs itself.
 """
 
 from __future__ import annotations
@@ -19,6 +22,8 @@ from pathlib import Path
 
 from fastapi import HTTPException, Response
 from fastapi.responses import HTMLResponse
+from fastapi.staticfiles import StaticFiles
+from starlette.types import Scope
 
 from mvd.core import i18n
 
@@ -54,6 +59,17 @@ class Release:
         """The page itself, never kept: it says which release is running."""
         return HTMLResponse(self._page, headers={"Cache-Control": "no-store"})
 
+    def plain(self, name: str, known: str) -> Response | None:
+        """A script or style by its plain name, for the browser to ask for every time;
+        ``known`` is the ``If-None-Match`` it sent. None for any other file."""
+        text = self._files.get(name)
+        if text is None:
+            return None
+        headers = {"Cache-Control": "no-cache", "ETag": f'"{self.version}"'}
+        if headers["ETag"] in known:
+            return Response(status_code=304, headers=headers)
+        return Response(text, media_type=TYPES[Path(name).suffix], headers=headers)
+
     def file(self, version: str, name: str) -> Response:
         text = self._files.get(name) if version == self.version else None
         if text is None:
@@ -64,3 +80,19 @@ class Release:
             media_type=TYPES[Path(name).suffix],
             headers={"Cache-Control": FOREVER},
         )
+
+
+class Static(StaticFiles):
+    """``/static``: scripts and styles from the release, icons and the like from the disk."""
+
+    def __init__(self, release: Release, folder: Path) -> None:
+        super().__init__(directory=folder)
+        self._release = release
+
+    async def get_response(self, path: str, scope: Scope) -> Response:
+        if scope["method"] in ("GET", "HEAD"):
+            sent = dict(scope["headers"]).get(b"if-none-match", b"").decode("latin-1")
+            found = self._release.plain(path, sent)
+            if found is not None:
+                return found
+        return await super().get_response(path, scope)

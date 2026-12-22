@@ -385,6 +385,25 @@ def test_a_plain_file_is_asked_for_again(client: TestClient) -> None:
     assert first.headers["cache-control"] == "no-cache"
     again = client.get("/static/app.js", headers={"If-None-Match": first.headers["etag"]})
     assert again.status_code == 304
+    assert again.headers["cache-control"] == "no-cache"
+    old = client.get("/static/app.js", headers={"If-None-Match": '"of-another-release"'})
+    assert (old.status_code, old.text) == (200, first.text)
+
+
+def test_a_page_from_before_an_update_gets_only_scripts_of_this_release(
+    client: TestClient,
+) -> None:
+    """A browser can still show an old page, which names plain addresses."""
+    base = Release(STATIC).base
+    for name in ("app.js", "app.css", "ds/js/nav.js"):
+        plain = client.get(f"/static/{name}")
+        assert plain.text == client.get(f"{base}{name}").text
+        assert client.head(f"{base}{name}").status_code == 200
+    app = client.get("/static/app.js").text
+    assert f'from "{base}machines.js"' in app
+    assert 'from "/static/machines.js"' not in app
+    assert client.get("/static/icons/icon-192.png").headers["content-type"] == "image/png"
+    assert client.get("/static/../app.py").status_code == 404
 
 
 def _scripts(client: TestClient) -> dict[str, str]:

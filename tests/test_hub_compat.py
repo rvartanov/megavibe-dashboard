@@ -294,6 +294,11 @@ def test_a_call_with_a_hub_token_counts_as_seen_after_a_wake(
     after = core.wakes.get(bot.id)
     assert after is not None
     assert after.seen_at is None
+    # A look again within a long wait is not a new call.
+    assert hub_compat.authenticate(core, [f"Bearer {BOT_TOKEN}"], again=True) is not None
+    after = core.wakes.get(bot.id)
+    assert after is not None
+    assert after.seen_at is None
     call(client, "GET", "/me", BOT_TOKEN)
     after = core.wakes.get(bot.id)
     assert after is not None
