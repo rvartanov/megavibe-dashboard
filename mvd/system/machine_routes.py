@@ -27,15 +27,15 @@ from typing import Any
 
 from mvd.core.context import Core
 from mvd.core.storage import utc_now
-from mvd.system import model
+from mvd.system import model, take_over
 from mvd.system.errors import RouteError, StateError
 from mvd.system.machines import machine_name
+from mvd.system.take_over import CADDY_PORTS
 
 MACHINE_ACCESS = (model.LOCAL_HTTP, model.LOCAL_HTTPS, model.TAILNET_HTTPS, model.PUBLIC)
 LOOPBACK = "127.0.0.0/8 ::1"
 # Tailscale's address ranges (IPv4 CGNAT block and its IPv6 ULA prefix), plus this machine.
 TAILNET_CLIENTS = f"100.64.0.0/10 fd7a:115c:a1e0::/48 {LOOPBACK}"
-CADDY_PORTS = (80, 443)  # the default listeners of the machine's own Caddy
 FILE_HEADER = "# Managed by MVD: changes here are overwritten. Revision {revision}.\n"
 
 
@@ -149,6 +149,10 @@ class MachineRoutes:
             raise StateError("stale")
         new = self._next(name, old, change)
         file = render_caddyfile(new.routes, new.revision)
+        with self._store.reading() as conn:
+            handwritten = take_over.handwritten(
+                conn, machine_name(name), {r.domain for r in new.routes}
+            )
         return {
             "machine": machine_name(name),
             "revision": old.revision,
@@ -156,6 +160,7 @@ class MachineRoutes:
             "diff": model.diff(old, new),
             "file": file,
             "public": model.exposed(old, new),
+            "handwritten": handwritten,
             "plan_id": _digest(json.dumps([old.revision, file])),
         }
 

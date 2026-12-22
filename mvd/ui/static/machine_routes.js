@@ -1,6 +1,7 @@
 // Routes per machine on the System page (ADR 0006 step 3): what MVD wants the machine's own
 // Caddy to serve, whether the agent has applied it, and for people who may change routes a
 // Save, Review, Apply flow, a one-step rollback and Resume after a failed apply.
+// Sites that someone wrote by hand in the machine's Caddyfile can be taken over one at a time.
 // Plain ES module, no build step. Every text goes through ctx.t, every interpolation through esc().
 import { esc } from "/static/ds/js/nav.js";
 import { formatDateTime } from "/static/ds/js/i18n.js";
@@ -18,6 +19,7 @@ const ACCESS_ICON = { local_http: "house", local_https: "shield", tailnet_https:
 const STATUS_ICON = { applied: "circle-check", waiting: "clock", paused: "octagon-alert", empty: "circle-help" };
 export const MACHINE_ROUTE_ICONS = [...new Set([...Object.values(ACCESS_ICON), ...Object.values(STATUS_ICON)])];
 export const READ_ROUTES = ACTION.read;
+const READ_MACHINE = "system.machine.read";
 const POLL_MS = 10_000;
 
 const quietIcon = (ctx, name, label, cls = "") =>
@@ -84,6 +86,7 @@ function form(ctx, can, machine) {
   const field = (name, label, input) => `<label class="ds-field" for="${id(name)}"><span class="ds-label">${esc(ctx.t(label))}</span>${input}</label>`;
   return `<form class="mvd-route-form" data-mr-form novalidate>
     <h4>${esc(ctx.t("system.route.form_new"))}</h4>
+    <p data-mr-form-note role="status" hidden></p>
     ${field("domain", "system.field.domain", `<input class="ds-input" id="${id("domain")}" name="domain" required maxlength="253" autocomplete="off" autocapitalize="none" spellcheck="false">`)}
     ${field("path", "system.field.path", `<input class="ds-input" id="${id("path")}" name="path" value="/" maxlength="255" autocomplete="off" autocapitalize="none" spellcheck="false">`)}
     ${field("port", "system.field.port", `<input class="ds-input" id="${id("port")}" name="port" required inputmode="numeric" autocomplete="off">`)}
@@ -93,8 +96,40 @@ function form(ctx, can, machine) {
     <p data-mr-form-error role="alert"></p></form>`;
 }
 
+// The sites of the machine's own Caddyfile that MVD does not serve, from the agent's report.
+async function handWritten(ctx, machine, routes) {
+  try {
+    const found = await ctx.json(`/api/system/machines/${encodeURIComponent(machine)}`);
+    const wanted = new Set(routes.map((r) => r.domain));
+    return (found.report?.caddy?.sites || []).filter((s) => !s.managed && !wanted.has(s.host.toLowerCase()));
+  } catch (error) {
+    if (error.signin) throw error;
+    return []; // the routes themselves still work without it
+  }
+}
+
+function handWrittenHtml(ctx, sites, machine) {
+  const t = ctx.t;
+  if (!sites.length) return "";
+  const row = (site, n) => {
+    const why = `mr-${esc(machine)}-why-${n}`;
+    const fits = Boolean(site.take_over);
+    return `<li><strong>${esc(site.host)}</strong> ${site.upstreams.length ? `<span class="ds-muted">→ ${esc(site.upstreams.join(", "))}</span>` : ""}
+      <button class="ds-btn" type="button" data-mr-take="${n}" aria-label="${esc(t("system.machine_routes.take_over_named", { name: site.host }))}"${fits ? "" : ` disabled aria-describedby="${why}"`}>${esc(t("system.machine_routes.take_over"))}</button>
+      ${fits ? "" : `<span class="ds-muted" id="${why}">${esc(t("system.machine_routes.take_over_no"))}</span>`}</li>`;
+  };
+  return `<details class="mvd-machine__details" data-mr-hand><summary>${esc(t("system.machine_routes.hand_written", { count: sites.length }))}</summary>
+    <p>${esc(t("system.machine_routes.hand_written_intro"))}</p>
+    <ul class="mvd-machine__list">${sites.map(row).join("")}</ul></details>`;
+}
+
 function planCard(ctx, plan, can) {
   const t = ctx.t;
+  const names = (plan.handwritten || []).join(", ");
+  const handBlock = names
+    ? `<div class="ds-callout ds-callout--warning" role="status"><div class="ds-callout__body"><p>${esc(t("system.machine_routes.hand_steps", { names }))}</p></div></div>
+       <label class="ds-check"><input type="checkbox" data-mr-hand-ack> <span>${esc(t("system.machine_routes.hand_confirm"))}</span></label>`
+    : "";
   const publicBlock = plan.public
     ? `<label class="ds-check"><input type="checkbox" data-mr-ack> <span>${esc(t("system.preview.public_confirm"))}</span></label>
        ${can.publish ? "" : `<p class="ds-callout ds-callout--warning" role="status">${esc(t("system.preview.needs_publish"))}</p>`}`
@@ -105,8 +140,9 @@ function planCard(ctx, plan, can) {
     <p>${esc(t("system.machine_routes.plan", { revision: plan.next_revision }))}</p>
     <details><summary>${esc(t("system.preview.details"))}</summary><pre class="mvd-diff">${esc(plan.diff)}</pre></details>
     <details><summary>${esc(t("system.machine_routes.file"))}</summary><pre class="mvd-diff">${esc(plan.file)}</pre></details>
+    ${handBlock}
     ${publicBlock}
-    <p class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="button" data-mr-apply${plan.public ? " disabled" : ""}>${esc(t("system.preview.apply"))}</button>
+    <p class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="button" data-mr-apply${plan.public || names ? " disabled" : ""}>${esc(t("system.preview.apply"))}</button>
       <button class="ds-btn" type="button" data-mr-discard>${esc(t("system.preview.discard"))}</button></p>
     <p data-mr-plan-error role="alert"></p></section>`;
 }
@@ -117,9 +153,16 @@ function planCard(ctx, plan, can) {
 export async function renderMachineRoutes(ctx, box, machine, has, message = "", stillFree = null) {
   const t = ctx.t;
   const base = `/api/system/machines/${encodeURIComponent(machine)}/routes`;
-  let state;
+  let state, can, byHand;
   try {
     state = await ctx.json(base);
+    can = {
+      apply: has(ACTION.apply),
+      publish: has(ACTION.publish),
+      edit: !state.paused && has(ACTION.preview) && (has(ACTION.apply) || has(ACTION.publish)),
+      rollback: !state.paused && state.rollback_available && has(ACTION.preview) && has(ACTION.rollback),
+    };
+    byHand = can.edit && has(READ_MACHINE) ? await handWritten(ctx, machine, state.routes) : [];
   } catch (error) {
     if (error.signin) return location.reload();
     if (stillFree && !stillFree()) return "busy";
@@ -127,16 +170,11 @@ export async function renderMachineRoutes(ctx, box, machine, has, message = "", 
     return null;
   }
   if (stillFree && !stillFree()) return "busy";
-  const can = {
-    apply: has(ACTION.apply),
-    publish: has(ACTION.publish),
-    edit: !state.paused && has(ACTION.preview) && (has(ACTION.apply) || has(ACTION.publish)),
-    rollback: !state.paused && state.rollback_available && has(ACTION.preview) && has(ACTION.rollback),
-  };
   box.innerHTML = `${message ? `<p class="ds-callout ds-callout--success" role="status">${esc(message)}</p>` : ""}
     ${statusHtml(ctx, state, can)}
     ${state.routes.length ? `<ul class="mvd-machine__list">${state.routes.map((r) => routeRow(ctx, r, can.edit)).join("")}</ul>` : `<p class="ds-muted">${esc(t("system.machine_routes.none"))}</p>`}
     ${can.rollback ? `<p><button class="ds-btn" type="button" data-mr-rollback>${esc(t("system.machine_routes.rollback"))}</button></p>` : ""}
+    ${handWrittenHtml(ctx, byHand, machine)}
     ${can.edit ? form(ctx, can, machine) : ""}
     <div data-mr-plan></div>`;
 
@@ -159,17 +197,20 @@ export async function renderMachineRoutes(ctx, box, machine, has, message = "", 
     planBox.innerHTML = planCard(ctx, plan, can);
     const apply = planBox.querySelector("[data-mr-apply]");
     const ack = planBox.querySelector("[data-mr-ack]");
-    ack?.addEventListener("change", () => { apply.disabled = !(ack.checked && can.publish); });
+    const handAck = planBox.querySelector("[data-mr-hand-ack]");
+    const ready = () => { apply.disabled = Boolean((ack && !(ack.checked && can.publish)) || (handAck && !handAck.checked)); };
+    ack?.addEventListener("change", ready);
+    handAck?.addEventListener("change", ready);
     planBox.querySelector("[data-mr-discard]").addEventListener("click", () => { planBox.innerHTML = ""; });
     apply.addEventListener("click", async () => {
       apply.disabled = true;
-      const sent = { ...body, plan_id: plan.plan_id, acknowledge_public: Boolean(ack?.checked) };
+      const sent = { ...body, plan_id: plan.plan_id, acknowledge_public: Boolean(ack?.checked), acknowledge_handwritten: Boolean(handAck?.checked) };
       try {
         await ctx.json(`${base}/apply`, { method: "POST", body: JSON.stringify(sent) });
       } catch (error) {
         if (error.signin) return location.reload();
         planBox.querySelector("[data-mr-plan-error]").textContent = errorText(ctx, error);
-        if (["stale", "plan_changed", "approval_required"].includes(error.detail?.code)) apply.hidden = true;
+        if (["stale", "plan_changed", "approval_required", "acknowledge_handwritten"].includes(error.detail?.code)) apply.hidden = true;
         else apply.disabled = false;
         return null;
       }
@@ -189,6 +230,11 @@ export async function renderMachineRoutes(ctx, box, machine, has, message = "", 
       errorBox.textContent = t("system.error.port_invalid");
       return;
     }
+    if (!f.elements.access.value) {
+      errorBox.textContent = t("system.machine_routes.choose_access");
+      f.elements.access.focus();
+      return;
+    }
     const route = {
       domain: f.elements.domain.value.trim().toLowerCase(),
       path: f.elements.path.value.trim() || "/",
@@ -197,6 +243,27 @@ export async function renderMachineRoutes(ctx, box, machine, has, message = "", 
       access: f.elements.access.value,
     };
     review({ action: "save_route", route }, errorBox);
+  });
+  box.querySelectorAll("[data-mr-take]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const f = box.querySelector("[data-mr-form]");
+      const found = byHand[Number(button.dataset.mrTake)].take_over;
+      f.reset();
+      f.dataset.edited = "1";
+      f.elements.domain.value = found.domain;
+      f.elements.port.value = String(found.port);
+      // The report does not tell who may use the site, so nothing is chosen beforehand.
+      if (!f.elements.access.querySelector('option[value=""]')) {
+        f.elements.access.insertAdjacentHTML("afterbegin", `<option value="">${esc(t("system.machine_routes.choose_access"))}</option>`);
+      }
+      f.elements.access.value = "";
+      f.querySelector("[data-mr-form-error]").textContent = "";
+      const note = f.querySelector("[data-mr-form-note]");
+      note.hidden = false;
+      note.textContent = t("system.machine_routes.take_over_note", { name: found.domain });
+      planBox.innerHTML = "";
+      f.elements.access.focus();
+    });
   });
   box.querySelectorAll("[data-mr-remove]").forEach((button) => {
     button.addEventListener("click", () => review({ action: "remove_route", route_id: button.dataset.mrRemove }));

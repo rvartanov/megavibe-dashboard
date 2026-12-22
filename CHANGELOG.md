@@ -1,6 +1,8 @@
 # Changelog / Wijzigingen
 
 ## Unreleased / Niet uitgebracht
+- Machines (ADR 0006 step 3, #49): "Take over" fills in the route for a site that someone wrote by hand in the machine's Caddyfile. A change for a name that such a block still serves says so in the preview (`handwritten`) and needs `acknowledge_handwritten`; before, it failed on the machine and paused it. The report of a machine now shows which sites MVD serves.
+- Machines (ADR 0006 stap 3, #49): "Overnemen" vult de route in voor een site die iemand met de hand in de Caddyfile van de machine schreef. Een wijziging voor een naam die zo'n blok nog bedient, meldt dat in het voorbeeld (`handwritten`) en vraagt `acknowledge_handwritten`; eerst mislukte die op de machine en stond die daarna stil. De rapportage van een machine toont nu welke sites MVD bedient.
 - The daily wiki copy (`mvd docs export`) works with a wiki page named `readme`: that page is the readme of the copy and the generated `README.md` is left out. / De dagelijkse wikikopie (`mvd docs export`) werkt met een wikipagina `readme`: die pagina is dan de readme van de kopie en de gemaakte `README.md` vervalt.
 
 - Tasks (ADR 0015 step 7): "Make a task of this" on an open case, on the Concierge page and under Tasks > Mine, opens the add form with the case's name as a title you can change; the task links to the case. Mine has a folded block "From elsewhere" with the open cases and the approvals and proposals you may decide.

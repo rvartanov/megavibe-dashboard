@@ -26,6 +26,7 @@ from typing import Any
 from mvd.core.context import Core
 from mvd.core.identity import IdentityError, Kind, Principal, Restriction
 from mvd.core.storage import utc_now
+from mvd.system import take_over
 from mvd.system.actions import AGENT_POLL, AGENT_REPORT
 from mvd.system.errors import RouteError, StateError
 
@@ -97,10 +98,12 @@ class Machines:
                 _SELECT + " WHERE name = ?",
                 (machine_name(name),),
             ).fetchone()
-        if row is None:
-            raise StateError("machine_unknown")
+            if row is None:
+                raise StateError("machine_unknown")
+            report = json.loads(row[-1]) if row[-1] else None
+            take_over.mark(conn, str(row[0]), report)
         found = self._summary(row)
-        found["report"] = json.loads(row[-1]) if row[-1] else None
+        found["report"] = report
         return found
 
     def _summary(self, row: tuple[Any, ...]) -> dict[str, Any]:

@@ -105,6 +105,7 @@ class MachineChange(Strict):
 class MachineApply(MachineChange):
     plan_id: str = Field(max_length=64)
     acknowledge_public: StrictBool = False
+    acknowledge_handwritten: StrictBool = False
 
 
 class Applied(Strict):
@@ -281,6 +282,8 @@ def routes(api: APIRouter, core: Core, errors: Any) -> None:
                 # Refused and audited before anything about the machine is read.
                 perform(core, who, base, lambda: None, scope=scope(valid))
             found = wanted.plan(valid, _change(body), body.revision)
+            if found["handwritten"] and not body.acknowledge_handwritten:
+                raise StateError("acknowledge_handwritten")
             action, floor = base, Mode.FREE
             if found["public"]:
                 if not body.acknowledge_public:

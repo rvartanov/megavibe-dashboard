@@ -274,7 +274,7 @@ A problem is `{"detail": {"code", "message", "reason"}}`; the interface translat
 | `GET /agent/desired`, `POST /agent/report`, `POST /agent/applied` `{revision, ok, code}`, `POST /agent/checks` `{results}` (results of [monitoring checks](monitoring.md#checks-measured-on-the-machine)) | `system.agent.poll`, `system.agent.report` (the agent's own machine) |
 | `GET /machines/{name}/routes` | `system.route.read` |
 | `POST /machines/{name}/routes/preview` `{action, route, route_id, revision}` | `system.route.preview` |
-| `POST /machines/{name}/routes/apply` (+ `plan_id`, `acknowledge_public`) | `system.route.apply`, or `system.route.rollback`; plus `system.route.publish` for a public change |
+| `POST /machines/{name}/routes/apply` (+ `plan_id`, `acknowledge_public`, `acknowledge_handwritten`) | `system.route.apply`, or `system.route.rollback`; plus `system.route.publish` for a public change |
 | `POST /machines/{name}/routes/resume` | `system.route.apply` |
 | `GET /dns` (`?fresh=true` skips the one-minute cache) | `system.dns.read` |
 | `GET /dns/managed` | `system.dns.read` |
@@ -418,6 +418,17 @@ back, reloads, and reports the failure (`caddy_invalid`, `reload_failed`, `check
 `file_invalid`); MVD then pauses changes to the machine until a person resumes them. The agent sends a result again on every poll until MVD has it, and a file it finds on disk with the desired revision (an earlier run may have stopped halfway) is validated, reloaded and checked before it counts as applied. The agent
 user needs write access to the managed file's folder and must be able to run `caddy validate`
 on the Caddyfile (for example as the `caddy` user or group).
+
+**Taking over a hand-written site.** The agent reports every host its Caddy serves. MVD calls a
+site managed when its name is in the routes the agent last applied; the others are hand-written
+and MVD leaves them alone. Under "Routes managed by MVD" on the machine, "Take over" fills in the
+name and the port of such a site when it is one name for one service on the machine itself. The
+report does not tell paths, headers, sign-in or who may use it: read the block first and choose
+the access yourself. A preview names in `handwritten` the names that a hand-written block still
+serves, and applying then needs `acknowledge_handwritten` (else 409 with that code), because
+Caddy refuses the same name twice: keep a copy of the Caddyfile, remove the block without
+reloading, then apply. If it fails, put the block back and reload, resume the machine and go
+back one change before you try again.
 
 **Certificates for private-network routes.** A `tailnet_https` name is not reachable from the
 internet, so the HTTP challenge cannot work. The machine's own Caddyfile provides the
