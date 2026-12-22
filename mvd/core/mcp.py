@@ -58,15 +58,16 @@ if TYPE_CHECKING:
 PATH = "/mcp"
 URL_PATH = "/mcp/u/{secret}"
 SECRET_IN_PATH = re.compile(r"/mcp/u/[^/?\s\"]+")
+SEARCH_QUERY = re.compile(r"(/search)\?[^\s\"]*")
 
 
 def redact(text: str) -> str:
-    """A log line or address without the secret of a secret MCP URL."""
-    return SECRET_IN_PATH.sub("/mcp/u/•••", text)
+    """A log line or address without the secret of a secret MCP URL or the words of a search."""
+    return SEARCH_QUERY.sub(r"\1?•••", SECRET_IN_PATH.sub("/mcp/u/•••", text))
 
 
 class RedactFilter(logging.Filter):
-    """Keeps the secret of a secret MCP URL out of the access log."""
+    """Keeps the secret of a secret MCP URL and what people search for out of the access log."""
 
     def filter(self, record: logging.LogRecord) -> bool:
         if isinstance(record.args, tuple):

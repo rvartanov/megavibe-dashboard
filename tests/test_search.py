@@ -116,6 +116,17 @@ def test_capitals_do_not_matter_in_any_language(core: Core, filled: dict[str, Pr
     assert set(_found(core, filled["a"], "één café")) == {"page"}
 
 
+def test_a_date_in_a_register_is_found_and_shown_the_way_pages_show_it(core: Core) -> None:
+    who = core.identities.add("keeper-c", Kind.PERSON)
+    core.permissions.grant(who, by=who, bootstrap=True, pattern=REGISTER_READ)
+    registers = Registers(core.store)
+    fields = [{"name": "until", "type": "date"}]
+    registers.define(who, "lamps", "Lamps", fields)
+    registers.put(who, "lamps", "lamp-1", {"until": "2026-01-02"}, 0)
+    found = _found(core, who, "02-01-2026", kind="register")
+    assert found["register"][0]["snippet"] == "02-01-2026"
+
+
 def test_a_register_is_searched_on_values_and_names_not_on_ids(
     core: Core, filled: dict[str, Principal]
 ) -> None:

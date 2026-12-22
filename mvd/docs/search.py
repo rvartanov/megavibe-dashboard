@@ -66,16 +66,16 @@ def sources(core: Core) -> list[Source]:
         found: list[Hit] = []
         for register in registers.registers():
             name = str(register["name"])
-            people = {
-                str(f["name"])
-                for f in registers.register(name).fields
-                if "participant" in (f.get("type"), f.get("of"))
-            }
+            fields = registers.register(name).fields
+            kinds = {str(f["name"]): str(f.get("of") or f["type"]) for f in fields}
 
-            def texts(data: dict[str, object], people: set[str] = people) -> Iterator[str]:
+            def texts(data: dict[str, object], kinds: dict[str, str] = kinds) -> Iterator[str]:
                 for field, value in data.items():
+                    kind = kinds.get(field, "text")
                     for one in value if isinstance(value, list) else [value]:
-                        text = names.get(str(one), "") if field in people else str(one or "")
+                        text = names.get(str(one), "") if kind == "participant" else str(one or "")
+                        if kind == "date":  # as every page shows it: dd-mm-yyyy
+                            text = "-".join(reversed(text.split("-")))
                         if text:
                             yield text
 

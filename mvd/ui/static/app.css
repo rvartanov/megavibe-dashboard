@@ -300,3 +300,7 @@ a.mvd-mon-row:hover .mvd-mon-row__body strong{text-decoration:underline}
 .mvd-search__row .ds-field{flex:1}
 .mvd-search__row .ds-btn{margin:0}
 .mvd-search__filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr));gap:var(--space-3);margin-top:var(--space-2);align-items:start}
+
+/* A long text field that takes focus stays above the phone bar (the design system does this for
+   the other fields; a browser scrolls a text field to its cursor). */
+@media (max-width:600px){html{scroll-padding-bottom:calc(var(--destination-height) + env(safe-area-inset-bottom,0px) + var(--space-4))}}
