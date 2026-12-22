@@ -1,6 +1,7 @@
 # Changelog / Wijzigingen
 
 ## Unreleased / Niet uitgebracht
+- The daily wiki copy (`mvd docs export`) works with a wiki page named `readme`: that page is the readme of the copy and the generated `README.md` is left out. / De dagelijkse wikikopie (`mvd docs export`) werkt met een wikipagina `readme`: die pagina is dan de readme van de kopie en de gemaakte `README.md` vervalt.
 
 - ADR 0018 (accepted): podcasts and small private apps stay outside MVD and join as services; push and mail stay the only message channels, with rules for a later one. Design only.
 - ADR 0018 (aanvaard): podcasts en kleine privé-apps blijven buiten MVD en sluiten aan als dienst; push en mail blijven de enige meldkanalen, met regels voor een later kanaal. Alleen ontwerp.

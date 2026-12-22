@@ -7,7 +7,8 @@ layout of the hub's handbook export, so the daily Git copy keeps its file names:
 - ``registers/<name>.md`` and ``registers/<name>.json``: every register's entries in use, as a
   Markdown table and as JSON, a principal shown by name;
 - ``hub-log.md``: every decision and the last 500 lines of the log, newest first;
-- ``README.md``: what the directory is;
+- ``README.md``: what the directory is, unless the wiki has a page ``readme``: that page is
+  then the directory's readme and keeps its own file (``readme.md``, as in the hub's copy);
 - ``.mvd-export.json``: the files this export wrote, so the next one removes only its own.
 
 With values (the default) a ``{{placeholder}}`` is filled from the wiki's values, except a
@@ -245,10 +246,12 @@ def render(
     files: dict[str, str] = {}
     registers = _registers(core, fill, files)
     files[LOG_FILE], log_lines = _log(core, fill, lang)
-    files[README] = _readme(lang)
-    taken = {name.casefold() for name in (*files, MANIFEST)}
     pages = Pages(core.store)
     listed = pages.pages()
+    # The hub's handbook had its own page ``readme``; it is the readme of the copy then.
+    if not any(f"{page.path}.md".casefold() == README.casefold() for page in listed):
+        files[README] = _readme(lang)
+    taken = {name.casefold() for name in (*files, MANIFEST)}
     clashes = 0
     for page in listed:
         name = f"{page.path}.md"
@@ -258,8 +261,8 @@ def render(
         files[name] = fill(_text(pages.version(page.path).body))
     if clashes:
         raise ExportProblem(
-            f"{clashes} pages have the name of a file the export writes (README, hub-log or"
-            " a register's file); rename them first"
+            f"{clashes} pages have the name of a file the export writes (hub-log or a"
+            " register's file); rename them first"
         )
     counts = {
         "pages": len(listed),

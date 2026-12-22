@@ -193,6 +193,17 @@ def test_a_page_named_like_an_export_file_stops_the_export(core: Core, tmp_path:
     assert (last.action, last.outcome) == ("docs.export", "failed")
 
 
+def test_a_page_named_readme_is_the_readme_of_the_copy(core: Core, tmp_path: Path) -> None:
+    who = keeper(core)
+    Pages(core.store).write(who, "readme", "# Our handbook\n", 0)
+    out = tmp_path / "copy"
+    export(core, out, with_values=False)
+    names = set(tree(out))
+    assert "readme.md" in names
+    assert "README.md" not in names
+    assert (out / "readme.md").read_text() == "# Our handbook\n"
+
+
 def test_one_audit_entry_with_counts_only(core: Core, tmp_path: Path) -> None:
     fill_wiki(core)
     before = len(core.audit.entries())

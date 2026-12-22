@@ -154,7 +154,7 @@ the handbook-copy repository keeps its file names:
 | `registers/<name>.md` | the register's entries in use as a Markdown table, a principal by name |
 | `registers/<name>.json` | the same rows as JSON (`key`, `version` and the fields under `data`) |
 | `hub-log.md` | every decision and the last 500 lines of the log, newest first |
-| `README.md` | what the directory is |
+| `README.md` | what the directory is; left out when the wiki has a page `readme`, which is then the readme of the copy (`readme.md`, as in the hub's copy) |
 | `.mvd-export.json` | the files this export wrote |
 
 - **Values.** By default a `{{placeholder}}` is filled from the values, except a value that
@@ -168,7 +168,7 @@ the handbook-copy repository keeps its file names:
 - **Writing.** Each file is written next to its final name and renamed into place, only when
   it changed. A file an earlier export wrote (its `.mvd-export.json`) for a page or register
   that is gone is removed, with its folder when that is empty; a file MVD did not write is
-  never touched: when the export would replace one, it stops before anything is written. A page whose file name the export itself needs (`readme`, `hub-log`, or
+  never touched: when the export would replace one, it stops before anything is written. A page whose file name the export itself needs (`hub-log`, or
   `registers/<name>` of an existing register) stops the export before anything is written.
 - **Who.** The command runs as the operator on the machine, like `mvd system export`: it
   reads the store directly, with no principal or grant. It adds one audit entry
