@@ -177,3 +177,8 @@ a.mvd-mon-row:hover .mvd-mon-row__body strong{text-decoration:underline}
 .mvd-confirm-step>p{margin:0 0 var(--space-2);max-width:var(--measure)}
 .mvd-choice{margin-inline:0;padding:0;border:0}
 .mvd-step{margin-block-end:var(--space-3)}
+/* A right: what, how it runs (one of three, saves at once) and a way to take it back. */
+.mvd-right{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2) var(--space-3);padding:var(--space-2) 0;border-top:1px solid var(--subtle)}
+.mvd-right .mvd-route__body{flex:1 1 14rem}
+.mvd-modes{display:inline-flex;flex-wrap:wrap;gap:var(--space-1)}
+.mvd-modes [aria-pressed="true"]{background:var(--wash);border-color:var(--accent);font-weight:600}

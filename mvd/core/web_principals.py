@@ -84,6 +84,8 @@ def routes(api: APIRouter, core: Core) -> None:
                         + sorted(tokens.get(p.id, ()))
                     }
                     if p.kind is Kind.AGENT
+                    else {"methods": core.credentials.methods(p.id)}
+                    if p.kind is Kind.PERSON
                     else {}
                 )
                 for p in core.identities.all()

@@ -4,20 +4,14 @@
 import { esc } from "/static/ds/js/nav.js";
 import { formatDay } from "/static/ds/js/i18n.js";
 import {
-  ACCESS_ICONS, API, NAME_PATTERN, bindOnce, changer, confirmPart, credentialEntry, errorText, idFromHash, keepOnce, onceBoxes, quietIcon,
-  recentPart, rights, rolesText, seenText, send,
+  ACCESS_ICONS, API, NAME_PATTERN, bindOnce, changer, confirmPart, credentialEntry, errorText, idFromHash, keepOnce, onceBoxes, onEach,
+  optional, quietIcon, recentPart, rights, rolesText, seenText, send,
 } from "/static/access.js";
 
 const PAGE = "#/agents";
 const MANAGE = "core.role.manage";
 const WAKE_KINDS = ["none", "webhook", "schedule"];
 const CONCIERGE = "concierge";
-
-const optional = (promise, fallback) =>
-  promise.catch((error) => {
-    if (error.signin) throw error;
-    return fallback;
-  });
 
 const loadWakes = async (ctx, may) => {
   if (!may("core.wake.read")) return null;
@@ -155,7 +149,7 @@ function rolesPart(ctx, agent, roles, may) {
     const end = may(MANAGE) && !r.group
       ? confirmPart(ctx, { label: t("agents.role.end"), named: t("agents.role.end_named", { name: r.name }), text: t("agents.role.end_text", { name: r.name }), attr: `data-end-role="${esc(r.assignment)}"` })
       : "";
-    return `<li class="mvd-route"><span class="mvd-route__body"><a href="#/roles"><strong>${esc(r.name)}</strong></a>${facts ? `<span class="ds-muted">${esc(facts)}</span>` : ""}</span>${end}</li>`;
+    return `<li class="mvd-route"><span class="mvd-route__body"><a href="#/roles/${esc(r.id)}"><strong>${esc(r.name)}</strong></a>${facts ? `<span class="ds-muted">${esc(facts)}</span>` : ""}</span>${end}</li>`;
   }).join("");
   const free = roles.filter((r) => r.active && !agent.roles.some((own) => own.id === r.id));
   const add = may(MANAGE) && agent.active && free.length
@@ -272,14 +266,7 @@ async function showAgent(ctx, id) {
   bindOnce(ctx, main);
 
   const change = changer(ctx, me, "agents-status", () => showAgent(ctx, id));
-  const on = (selector, event, handler) => {
-    for (const el of main.querySelectorAll(selector)) {
-      el.addEventListener(event, (e) => {
-        e.preventDefault();
-        handler(el, event === "submit" ? new FormData(el) : null);
-      });
-    }
-  };
+  const on = onEach(main);
   on("[data-end-role]", "click", (el) =>
     change(() => send(ctx, `${API}/estate/assignments/${encodeURIComponent(el.dataset.endRole)}`, "DELETE"), "agents.role.ended"));
   on("form[data-add-role]", "submit", (el, data) =>

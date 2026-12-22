@@ -1,151 +1,126 @@
-// The Roles page: the estate's roles (ONE, concierge...), their rights and who fills them
-// (ADR 0003 decisions 1 to 5). Connecting an AI service and waking it are on the Agents page.
-// Plain ES module, no build step. Every text goes through ctx.t, every interpolation through esc().
+// The Roles page (docs/design/product.md 2.10): the jobs in the estate (ONE, concierge...) and
+// exactly what each may do (ADR 0003). #/roles is the list, #/roles/<id> one role. Connecting
+// an AI service and waking it are on the Agents page. Plain ES module, no build step.
 import { esc } from "/static/ds/js/nav.js";
 import { formatDay } from "/static/ds/js/i18n.js";
+import {
+  ACCESS_ICONS, API, NAME_PATTERN, bindRights, changer, confirmPart, errorText, idFromHash, loadRights, onEach, optional, quietIcon, rights,
+  rightsPart, send,
+} from "/static/access.js";
 
-const API = "/api/core/estate";
-// The same rule as mvd.core.identity.NAME, so the browser says it before the server refuses.
-const NAME_PATTERN = "[a-z0-9][a-z0-9._\\-]{0,47}";
-const MODES = ["free", "report", "approve"];
-const MODE_ICON = { free: "circle-check", report: "scroll-text", approve: "shield" };
-const ICONS = ["circle-check", "clock", "scroll-text", "shield"];
+const PAGE = "#/roles";
+const MANAGE = "core.role.manage";
+const PRESETS = ["", "concierge", "viewer"];
 
-function errorText(ctx, error) {
-  if (error?.detail?.code === "approval_required") return ctx.t("roles.error.approval_required");
-  if (error?.status === 403) return ctx.t("roles.error.forbidden");
-  if (error?.status === 400 && typeof error.detail === "string") return ctx.t("roles.error.refused", { reason: error.detail });
-  return ctx.t("roles.error.generic");
+const open = (role) => role.assignments.filter((a) => !a.ended_at && (!a.ends_at || Date.parse(a.ends_at) > Date.now()));
+const holderName = (a) => a.principal_name || a.group || a.principal;
+
+function roleRow(ctx, role) {
+  const { t } = ctx;
+  const names = open(role).map(holderName);
+  const facts = [names.length ? t("roles.filled", { names: names.join(", ") }) : t("roles.assignments.empty"), t("roles.count", { count: role.grants.length })];
+  return `<li><a class="mvd-mon-row" href="${PAGE}/${esc(role.id)}">${quietIcon(ctx, role.active ? "circle-check" : "clock", t(role.active ? "roles.active" : "roles.paused"), role.active ? "healthy" : "unknown")}
+    <span class="mvd-mon-row__body"><strong>${esc(role.name)}</strong>${role.description ? `<span>${esc(role.description)}</span>` : ""}
+    <span class="ds-muted">${esc(facts.join(" · "))}</span></span></a></li>`;
 }
 
-const quietIcon = (ctx, name, label) =>
-  `<span class="mvd-state" role="img" aria-label="${esc(label)}" title="${esc(label)}">${ctx.icons.get(name) || ""}</span>`;
-
-function grantText(ctx, grant) {
-  const what = grant.role ? ctx.t("roles.grant.template", { name: grant.role }) : grant.pattern;
-  return grant.scope ? ctx.t("roles.grant.scoped", { what, scope: grant.scope }) : what;
+async function showList(ctx) {
+  const { t, main } = ctx;
+  const { may } = await rights(ctx);
+  const roles = await ctx.json(`${API}/estate/roles`);
+  const presets = PRESETS.filter((p) => !p || may("core.grant.manage"));
+  main.innerHTML = `<h1>${esc(t("roles.title"))}</h1><p>${esc(t("roles.intro"))}</p><p id="roles-status" role="status"></p>
+    ${may(MANAGE) ? `<details class="mvd-mon-more"><summary>${esc(t("roles.create"))}</summary><form class="mvd-route-form" data-create>
+      <label class="ds-field"><span class="ds-label">${esc(t("roles.name"))}</span>
+      <input class="ds-input" name="name" required maxlength="48" pattern="${NAME_PATTERN}" autocomplete="off" autocapitalize="none" spellcheck="false"><span class="ds-hint">${esc(t("roles.name_hint"))}</span></label>
+      <label class="ds-field"><span class="ds-label">${esc(t("roles.description"))}</span>
+      <input class="ds-input" name="description" maxlength="500" autocomplete="off"></label>
+      ${presets.length > 1 ? `<fieldset class="ds-field mvd-choice"><legend class="ds-label">${esc(t("roles.preset"))}</legend>
+        ${presets.map((p) => `<label class="ds-check"><input type="radio" name="preset" value="${p}"${p ? "" : " checked"}> ${esc(t(`roles.preset.${p || "empty"}`))}</label>`).join("")}</fieldset>` : ""}
+      <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("roles.create_submit"))}</button></div></form></details>` : ""}
+    ${roles.length ? `<ul class="mvd-mon-list">${roles.map((r) => roleRow(ctx, r)).join("")}</ul>` : `<p>${esc(t("roles.empty"))}</p>`}`;
+  onEach(main)("form[data-create]", "submit", async (form, data) => {
+    const button = form.querySelector("button[type=submit]");
+    button.disabled = true;
+    try {
+      const preset = data.get("preset");
+      const made = await send(ctx, `${API}/estate/roles`, "POST", { name: data.get("name").trim(), description: data.get("description").trim(), ...(preset ? { preset } : {}) });
+      location.hash = `${PAGE}/${made.id}`;
+    } catch (error) {
+      if (error.signin) return ctx.signin();
+      button.disabled = false;
+      document.getElementById("roles-status").textContent = errorText(ctx, error);
+    }
+  });
 }
 
-function grantRow(ctx, grant) {
-  const mode = ctx.t(`roles.mode.${grant.mode}`);
-  return `<li>${quietIcon(ctx, MODE_ICON[grant.mode] || "shield", mode)} <span>${esc(grantText(ctx, grant))}</span>
-    <span class="ds-muted">${esc(mode)}</span></li>`;
-}
-
-function assignmentRow(ctx, assignment, names, can, agents) {
-  const who = assignment.principal ? names.get(assignment.principal) || assignment.principal : assignment.group;
-  const until = assignment.ends_at ? ` <span class="ds-muted">${esc(ctx.t("roles.assignment.until", { date: formatDay(assignment.ends_at) }))}</span>` : "";
-  const end = can.manage
-    ? `<button class="ds-btn" type="button" data-end="${esc(assignment.id)}" aria-label="${esc(ctx.t("roles.assignment.end_named", { name: who }))}">${esc(ctx.t("roles.assignment.end"))}</button>`
+function filledPart(ctx, role, people, may, me) {
+  const { t } = ctx;
+  const page = { agent: "#/agents", person: "#/people" };
+  const filled = open(role);
+  const rows = filled.map((a) => {
+    const name = `<strong>${esc(holderName(a))}</strong>`;
+    const linked = page[a.principal_kind] && may("core.principal.read") ? `<a href="${page[a.principal_kind]}/${esc(a.principal)}">${name}</a>` : name;
+    const until = a.ends_at ? `<span class="ds-muted">${esc(t("roles.assignment.until", { date: formatDay(a.ends_at) }))}</span>` : "";
+    const end = may(MANAGE)
+      ? confirmPart(ctx, { label: t("roles.assignment.end"), named: t("roles.assignment.end_named", { name: holderName(a) }), text: t("roles.assignment.end_text", { name: holderName(a) }), attr: `data-end="${esc(a.id)}"` })
+      : "";
+    return `<li class="mvd-route"><span class="mvd-route__body">${linked}${until}</span>${end}</li>`;
+  }).join("");
+  // Nobody gives themselves a role, so the reader is not in the list.
+  const free = people.filter((p) => p.kind === "person" && p.active && p.id !== me.id && !filled.some((a) => a.principal === p.id));
+  const add = may(MANAGE) && role.active
+    ? `${free.length ? `<details class="mvd-mon-more"><summary>${esc(t("roles.assign"))}</summary><form class="mvd-route-form" data-assign>
+      <label class="ds-field"><span class="ds-label">${esc(t("roles.assign.person"))}</span>
+      <select class="ds-select" name="principal">${free.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join("")}</select></label>
+      <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("agents.role.give"))}</button></div></form></details>` : ""}
+      <p><a href="#/agents/connect?role=${esc(role.id)}">${esc(t("agents.connect"))}</a></p>`
     : "";
-  const name = `<strong>${esc(who)}</strong>`;
-  const linked = agents.has(assignment.principal) ? `<a href="#/agents/${esc(assignment.principal)}">${name}</a>` : name;
-  return `<li class="mvd-route"><span class="mvd-route__body">${linked}${until}</span>${end}</li>`;
+  return `<section class="mvd-mon-section"><h2>${esc(t("roles.assignments"))}</h2>
+    ${rows ? `<ul class="mvd-role__list">${rows}</ul>` : `<p class="ds-muted">${esc(t("roles.assignments.empty"))}</p>`}${add}</section>`;
 }
 
-function modeOptions(ctx) {
-  return MODES.map((m) => `<option value="${m}">${esc(ctx.t(`roles.mode.${m}`))}</option>`).join("");
-}
-
-function roleCard(ctx, role, names, can, agents) {
-  const state = role.active ? ctx.t("roles.active") : ctx.t("roles.paused");
-  const open = role.assignments.filter((a) => !a.ended_at);
-  const grants = role.grants.length
-    ? `<ul class="mvd-role__list">${role.grants.map((g) => grantRow(ctx, g)).join("")}</ul>`
-    : `<p class="ds-muted">${esc(ctx.t("roles.grants.empty"))}</p>`;
-  const filled = open.length
-    ? `<ul class="mvd-role__list">${open.map((a) => assignmentRow(ctx, a, names, can, agents)).join("")}</ul>`
-    : `<p class="ds-muted">${esc(ctx.t("roles.assignments.empty"))}</p>`;
-  const toggle = can.manage
-    ? `<button class="ds-btn" type="button" data-active="${role.active ? "0" : "1"}" data-role="${esc(role.id)}">${esc(ctx.t(role.active ? "roles.pause" : "roles.resume"))}</button>`
-    : "";
-  const grantForm = can.grant
-    ? `<details><summary>${esc(ctx.t("roles.grant.add"))}</summary>
-        <form class="mvd-route-form" data-grant="${esc(role.id)}">
-        <label class="ds-field"><span class="ds-label">${esc(ctx.t("roles.grant.pattern"))}</span>
-        <input class="ds-input" name="pattern" required maxlength="200" autocomplete="off"><span class="ds-hint">${esc(ctx.t("roles.grant.pattern_hint"))}</span></label>
-        <label class="ds-field"><span class="ds-label">${esc(ctx.t("roles.grant.mode"))}</span>
-        <select class="ds-select" name="mode">${modeOptions(ctx)}</select></label>
-        <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(ctx.t("roles.save"))}</button></div></form></details>`
-    : "";
-  const connect = can.manage && role.active
-    ? `<p><a href="#/agents/connect?role=${esc(role.id)}">${esc(ctx.t("agents.connect"))}</a></p>`
-    : "";
-  return `<li class="ds-card mvd-role">
-    <h2>${quietIcon(ctx, role.active ? "circle-check" : "clock", state)} ${esc(role.name)}</h2>
+async function showRole(ctx, id) {
+  const { t, main } = ctx;
+  const { me, may } = await rights(ctx);
+  const [roles, choice, people] = await Promise.all([
+    ctx.json(`${API}/estate/roles`),
+    loadRights(ctx, may),
+    may(MANAGE) && may("core.principal.read") ? optional(ctx.json(`${API}/principals`), []) : [],
+  ]);
+  const role = roles.find((r) => r.id === id);
+  const back = `<p><a href="${PAGE}">${esc(t("roles.back"))}</a></p>`;
+  if (!role) {
+    main.innerHTML = `${back}<h1>${esc(t("roles.title"))}</h1><p>${esc(t("roles.unknown"))}</p>`;
+    return;
+  }
+  const state = t(role.active ? "roles.active" : "roles.paused");
+  const toggle = !may(MANAGE)
+    ? ""
+    : role.active
+      ? confirmPart(ctx, { label: t("roles.pause"), text: t("roles.pause_text"), attr: 'data-active="0"' })
+      : `<button class="ds-btn" type="button" data-active="1">${esc(t("roles.resume"))}</button>`;
+  main.innerHTML = `${back}<h1>${esc(role.name)}</h1><p id="roles-status" role="status"></p>
+    <p class="mvd-mon-head">${quietIcon(ctx, role.active ? "circle-check" : "clock", state, role.active ? "healthy" : "unknown")} ${esc(state)}</p>
     ${role.description ? `<p>${esc(role.description)}</p>` : ""}
-    <p class="ds-muted">${esc(state)}</p>
-    <h3>${esc(ctx.t("roles.grants"))}</h3>${grants}
-    <h3>${esc(ctx.t("roles.assignments"))}</h3>${filled}
-    <div class="mvd-form-actions">${toggle}</div>${grantForm}${connect}</li>`;
+    ${rightsPart(ctx, { title: t("roles.grants"), grants: role.grants, rights: choice, can: may("core.grant.manage"), empty: t("roles.grants.empty") })}
+    ${filledPart(ctx, role, people, may, me)}
+    ${toggle ? `<section class="mvd-mon-section">${toggle}</section>` : ""}`;
+
+  const at = encodeURIComponent(id);
+  const change = changer(ctx, me, "roles-status", () => showRole(ctx, id));
+  const on = onEach(main);
+  bindRights(ctx, change, `${API}/estate/roles/${at}/grants`);
+  on("[data-end]", "click", (el) =>
+    change(() => send(ctx, `${API}/estate/assignments/${encodeURIComponent(el.dataset.end)}`, "DELETE"), "roles.assignment.ended"));
+  on("form[data-assign]", "submit", (el, data) =>
+    change(() => send(ctx, `${API}/estate/roles/${at}/assignments`, "POST", { principal: data.get("principal") }), "agents.role.given"));
+  on("[data-active]", "click", (el) =>
+    change(() => send(ctx, `${API}/estate/roles/${at}/active`, "PUT", { active: el.dataset.active === "1" }), "access.saved"));
 }
 
 export async function showRoles(ctx) {
-  const { main, t } = ctx;
-  await Promise.all(ICONS.map(ctx.loadIcon));
-  const me = await ctx.json("/api/core/me");
-  const actions = new Set(me.actions);
-  const can = {
-    manage: actions.has("core.role.manage"),
-    grant: actions.has("core.grant.manage"),
-  };
-  const [roles, people] = await Promise.all([
-    ctx.json(`${API}/roles`),
-    actions.has("core.principal.read") ? ctx.json("/api/core/principals") : Promise.resolve([]),
-  ]);
-  const names = new Map(people.map((p) => [p.id, p.name]));
-  const agents = new Set(people.filter((p) => p.kind === "agent").map((p) => p.id));
-  const createForm = can.manage
-    ? `<details><summary>${esc(t("roles.create"))}</summary>
-        <form class="mvd-route-form" data-create>
-        <label class="ds-field"><span class="ds-label">${esc(t("roles.name"))}</span>
-        <input class="ds-input" name="name" required maxlength="48" pattern="${NAME_PATTERN}" autocomplete="off" autocapitalize="none" spellcheck="false"><span class="ds-hint">${esc(t("roles.name_hint"))}</span></label>
-        <label class="ds-field"><span class="ds-label">${esc(t("roles.description"))}</span>
-        <input class="ds-input" name="description" maxlength="500" autocomplete="off"></label>
-        <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("roles.save"))}</button></div></form></details>`
-    : "";
-  const list = roles.length
-    ? `<ul class="mvd-roles">${roles.map((r) => roleCard(ctx, r, names, can, agents)).join("")}</ul>`
-    : `<p>${esc(t("roles.empty"))}</p>`;
-  main.innerHTML = `<h1>${esc(t("roles.title"))}</h1><p>${esc(t("roles.intro"))}</p>
-    <p id="roles-status" role="status"></p>${createForm}${list}`;
-
-  const say = (text) => { document.getElementById("roles-status").textContent = text; };
-  const again = async (key) => { await showRoles(ctx); if (key) say(t(key)); };
-  const send = (url, method, body) => ctx.json(url, { method, body: JSON.stringify(body) });
-
-  main.querySelector("form[data-create]")?.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    const data = new FormData(event.target);
-    try {
-      await send(`${API}/roles`, "POST", { name: data.get("name").trim(), description: data.get("description").trim() });
-      await again("roles.created");
-    } catch (error) { say(errorText(ctx, error)); }
-  });
-  for (const button of main.querySelectorAll("button[data-role]")) {
-    button.addEventListener("click", async () => {
-      try {
-        await send(`${API}/roles/${encodeURIComponent(button.dataset.role)}/active`, "PUT", { active: button.dataset.active === "1" });
-        await again("roles.saved");
-      } catch (error) { say(errorText(ctx, error)); }
-    });
-  }
-  for (const button of main.querySelectorAll("button[data-end]")) {
-    button.addEventListener("click", async () => {
-      try {
-        await ctx.json(`${API}/assignments/${encodeURIComponent(button.dataset.end)}`, { method: "DELETE" });
-        await again("roles.assignment.ended");
-      } catch (error) { say(errorText(ctx, error)); }
-    });
-  }
-  for (const form of main.querySelectorAll("form[data-grant]")) {
-    form.addEventListener("submit", async (event) => {
-      event.preventDefault();
-      const data = new FormData(form);
-      try {
-        await send(`${API}/roles/${encodeURIComponent(form.dataset.grant)}/grants`, "POST", { pattern: data.get("pattern").trim(), mode: data.get("mode") });
-        await again("roles.saved");
-      } catch (error) { say(errorText(ctx, error)); }
-    });
-  }
+  await Promise.all(ACCESS_ICONS.map(ctx.loadIcon));
+  const id = idFromHash();
+  return id ? showRole(ctx, id) : showList(ctx);
 }

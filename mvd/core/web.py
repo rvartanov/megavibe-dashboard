@@ -1769,6 +1769,7 @@ DOMAIN = Domain(
     tools=tools,
     nav=(
         NavItem("/agents", "domain.agents", "bot", "core.principal.read", group="ai"),
+        NavItem("/people", "domain.people", "user-round", "core.principal.read", group="access"),
         NavItem("/roles", "domain.roles", "key-round", "core.role.read", group="access"),
         # Server settings and setup status; a person's own things live on Account.
         NavItem("/settings", "domain.settings", "settings", SETTINGS_READ),

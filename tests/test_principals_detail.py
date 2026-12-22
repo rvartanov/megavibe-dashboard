@@ -576,3 +576,13 @@ def test_only_the_person_who_connected_an_agent_renews_its_key(
     assert "connected this agent" in answer.text
     _session(core, client, admin)
     assert client.post(url, json={}, headers=ORIGIN).status_code == 201
+
+
+def test_the_list_says_how_each_person_can_sign_in(core: Core, client: TestClient) -> None:
+    admin = _admin(core)
+    _passkey(core, admin)
+    core.identities.add("person-a", Kind.PERSON)
+    rows = client.get("/api/core/principals", headers=_bearer(core, admin)).json()
+    found = {r["name"]: r["methods"] for r in rows}
+    none = {"password": False, "totp": False, "email_confirmed": False}
+    assert found == {"admin": {"passkeys": 1, **none}, "person-a": {"passkeys": 0, **none}}

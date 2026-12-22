@@ -104,5 +104,5 @@ mvd serve --origin https://mvd.example.test \
 
 ## Without OAuth
 
-A service that cannot do OAuth gets a role token or a secret MCP address, made on the Roles
+A service that cannot do OAuth gets a role token or a secret MCP address, made on the Agents
 page (shown once). Prefer OAuth: nothing long-lived has to be copied.

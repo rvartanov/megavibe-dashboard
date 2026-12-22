@@ -40,6 +40,23 @@ export function errorText(ctx, error) {
   return ctx.t("access.error.generic");
 }
 
+// A part of a page that its reader may not see is left out, not an error for the whole page.
+export const optional = (promise, fallback) =>
+  promise.catch((error) => {
+    if (error.signin) throw error;
+    return fallback;
+  });
+
+// Bind one handler to every match: on(selector, event, (element, FormData or null) => ...).
+export const onEach = (root) => (selector, event, handler) => {
+  for (const el of root.querySelectorAll(selector)) {
+    el.addEventListener(event, (e) => {
+      e.preventDefault();
+      handler(el, event === "submit" ? new FormData(el) : null);
+    });
+  }
+};
+
 // How long ago, for the brackets after an absolute time.
 function ago(ctx, value) {
   const minutes = Math.max(0, Math.round((Date.now() - Date.parse(value)) / 60000));
@@ -182,4 +199,93 @@ export async function recentPart(ctx, kind, name) {
     }).join("")}</ul>`
     : `<p class="ds-muted">${esc(ctx.t("access.recent.empty"))}</p>`;
   return `<section class="mvd-mon-section"><h2>${esc(ctx.t("access.recent"))}</h2>${list}</section>`;
+}
+
+// -- rights: the same table on a role and on a person ----------------------------------------
+
+export const MODES = ["free", "report", "approve"];
+
+const labelled = (ctx, key, fallback) => (ctx.t(key) === key ? fallback : ctx.t(key));
+
+// What to choose from: the templates, and every registered action with its text.
+export async function loadRights(ctx, may) {
+  const [templates, actions] = await Promise.all([
+    may("core.principal.read") ? optional(ctx.json(`${API}/roles`), []) : [],
+    may("core.role.read") ? optional(ctx.json(`${API}/actions`), []) : [],
+  ]);
+  return { templates, actions };
+}
+
+const areaText = (ctx, area) => ctx.t("access.right.area", { name: labelled(ctx, `domain.${area}`, area) });
+
+function rightText(ctx, grant, rights) {
+  if (grant.role) {
+    const template = rights.templates.find((r) => r.name === grant.role);
+    return template ? ctx.t(template.label) : grant.role;
+  }
+  if (grant.pattern === "*") return ctx.t("access.right.all");
+  if (grant.pattern === "*.read") return ctx.t("access.right.all_read");
+  if (grant.pattern.endsWith(".*")) return areaText(ctx, grant.pattern.slice(0, -2));
+  return labelled(ctx, `action.${grant.pattern}`, grant.pattern);
+}
+
+function rightRow(ctx, grant, rights, can) {
+  const { t } = ctx;
+  const what = rightText(ctx, grant, rights);
+  const facts = [
+    grant.role ? t("access.right.template") : "",
+    grant.pattern && what !== grant.pattern ? grant.pattern : "",
+    grant.scope ? t("access.right.only", { scope: grant.scope }) : "",
+    grant.excluded?.length ? t("access.right.except", { scope: grant.excluded.join(", ") }) : "",
+  ].filter(Boolean).join(" · ");
+  const mode = can
+    ? `<span class="mvd-modes" role="group" aria-label="${esc(t("access.mode.of", { name: what }))}">${MODES.map((m) =>
+      `<button class="ds-btn" type="button" data-grant="${esc(grant.id)}" data-mode="${m}" aria-pressed="${m === grant.mode}">${esc(t(`access.mode.${m}`))}</button>`).join("")}</span>`
+    : `<span class="ds-muted">${esc(t(`access.mode.${grant.mode}`))}</span>`;
+  const remove = can
+    ? confirmPart(ctx, { label: t("access.right.remove"), named: t("access.right.remove_named", { name: what }), text: t("access.right.remove_text"), attr: `data-remove-grant="${esc(grant.id)}"` })
+    : "";
+  return `<li class="mvd-right"><span class="mvd-route__body"><strong>${esc(what)}</strong>${facts ? `<span class="ds-muted">${esc(facts)}</span>` : ""}</span>${mode}${remove}</li>`;
+}
+
+function rightForm(ctx, rights) {
+  const { t } = ctx;
+  const option = (value, text) => `<option value="${esc(value)}">${esc(text)}</option>`;
+  const areas = [...new Set(rights.actions.map((a) => a.name.split(".")[0]))];
+  const groups = [
+    [t("access.right.templates"), rights.templates.map((r) => option(`role:${r.name}`, t(r.label)))],
+    [t("access.right.actions"), rights.actions.map((a) => option(`pattern:${a.name}`, a.held ? t(a.label) : t("access.right.not_held", { name: t(a.label) })))],
+    [t("access.right.areas"), areas.map((a) => option(`pattern:${a}.*`, areaText(ctx, a)))],
+  ].filter(([, options]) => options.length);
+  return `<details class="mvd-mon-more"><summary>${esc(t("access.right.add"))}</summary><form class="mvd-route-form" data-add-grant>
+    <label class="ds-field"><span class="ds-label">${esc(t("access.right.what"))}</span>
+    <select class="ds-select" name="what" required>${option("", t("access.right.choose"))}${groups.map(([name, options]) => `<optgroup label="${esc(name)}">${options.join("")}</optgroup>`).join("")}</select>
+    <span class="ds-hint">${esc(t("access.right.what_hint"))}</span></label>
+    <label class="ds-field"><span class="ds-label">${esc(t("access.right.scope"))}</span>
+    <input class="ds-input" name="scope" maxlength="200" autocomplete="off" autocapitalize="none" spellcheck="false"><span class="ds-hint">${esc(t("access.right.scope_hint"))}</span></label>
+    <label class="ds-field"><span class="ds-label">${esc(t("access.mode"))}</span>
+    <select class="ds-select" name="mode">${MODES.map((m) => option(m, t(`access.mode.${m}_long`))).join("")}</select></label>
+    <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("access.right.give"))}</button></div></form></details>`;
+}
+
+export function rightsPart(ctx, { title, grants, rights, can, empty }) {
+  const rows = grants.map((g) => rightRow(ctx, g, rights, can)).join("");
+  return `<section class="mvd-mon-section"><h2>${esc(title)}</h2>
+    ${rows ? `<ul class="mvd-role__list">${rows}</ul>` : `<p class="ds-muted">${esc(empty)}</p>`}${can ? rightForm(ctx, rights) : ""}</section>`;
+}
+
+// `url` is where a new right of this role or person is posted.
+export function bindRights(ctx, change, url) {
+  const on = onEach(ctx.main);
+  on("[data-mode]", "click", (el) => {
+    if (el.getAttribute("aria-pressed") === "true") return;
+    change(() => send(ctx, `${API}/grants/${encodeURIComponent(el.dataset.grant)}/mode`, "PUT", { mode: el.dataset.mode }), "access.saved");
+  });
+  on("[data-remove-grant]", "click", (el) =>
+    change(() => send(ctx, `${API}/grants/${encodeURIComponent(el.dataset.removeGrant)}`, "DELETE"), "access.right.removed"));
+  on("form[data-add-grant]", "submit", (el, data) => {
+    const [kind, ...rest] = data.get("what").split(":");
+    const scope = data.get("scope").trim();
+    change(() => send(ctx, url, "POST", { [kind]: rest.join(":"), mode: data.get("mode"), ...(scope ? { scope } : {}) }), "access.right.given");
+  });
 }
