@@ -145,6 +145,8 @@ svc.example.test {
 }
 ```
 
+- Use Caddy 2.11.9 or newer: CI tests this recipe with that version, with spoofed headers in
+  both spellings (`X-MVD-User` and `X_MVD_User`).
 - Use `route` so the header removal runs before `forward_auth` (outside a `route` block
   Caddy orders `request_header` after `forward_auth`).
 - Keep both `X-Forwarded-*` lines. Caddy passes the values of a client it trusts

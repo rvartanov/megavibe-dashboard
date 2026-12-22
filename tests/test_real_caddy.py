@@ -611,6 +611,7 @@ def test_the_forward_sign_in_recipe_works(
 
         # Signed in: the service gets the person from MVD, never from the browser.
         spoof = {"X-MVD-User": "spoofed", "X-MVD-Extra": "spoofed", "X-MVD-AMR": "spoofed"}
+        spoof["X_MVD_User"] = "spoofed"  # many frameworks read "_" and "-" as the same
         cookie = f"{FORWARD_COOKIE}={done.cookie(FORWARD_COOKIE)}"
         inside = page(SVC_HOST, "/page?x=1", Accept="text/html", Cookie=cookie, **spoof)
         assert served_by(inside) == "svc"
@@ -618,7 +619,8 @@ def test_the_forward_sign_in_recipe_works(
         assert seen["x-mvd-user"] == core.oidc.subject(made.json()["client_id"], who.id)
         assert seen["x-mvd-name"] == "person-a"
         assert seen["x-mvd-amr"] == "pwd"
-        assert "x-mvd-extra" not in seen  # no X-MVD header of the browser, known to MVD or not
+        # No X-MVD header of the browser, known to MVD or not.
+        assert not {"x-mvd-extra", "x_mvd_user"} & set(seen)
         assert page(SVC_HOST, "/page", Accept="*/*", **spoof).status == 401
 
         # The check is for the site that was asked, whatever a trusted client claims: the
