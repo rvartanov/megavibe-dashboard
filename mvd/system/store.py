@@ -155,6 +155,7 @@ SCHEMA = Schema(
                     name       TEXT NOT NULL,
                     first_seen TEXT NOT NULL,
                     expected   INTEGER NOT NULL CHECK (expected IN (0, 1)),
+                    told       INTEGER NOT NULL CHECK (told IN (0, 1)),
                     gone_at    TEXT,
                     PRIMARY KEY (machine, kind, name)
                 ) STRICT""",

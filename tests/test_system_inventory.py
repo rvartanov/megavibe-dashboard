@@ -117,14 +117,38 @@ def test_something_new_opens_one_case_until_it_is_expected(world: World) -> None
     assert world.new() == []
 
 
-def test_something_new_that_goes_away_closes_the_case(world: World) -> None:
+def test_something_new_that_comes_and_goes_is_one_case(world: World) -> None:
     world.report()
-    world.report(services=service("web.service", "odd.service"))
-    assert world.cases()
+    for _ in range(3):
+        world.report(services=service("web.service", "odd.service"))
+        world.report()
+    assert world.new() == ["service odd.service"]  # still there to be marked
+    (case,) = world.cases()
+    assert case["entries"] == 1
+    # It stays away: the case closes, and when it returns it is new again.
+    with world.core.store.unit() as conn:
+        conn.execute("UPDATE system_machine_seen SET gone_at = '2026-01-01T00:00:00+00:00'")
     world.report()
     assert (world.new(), world.cases()) == ([], [])
     world.report(services=service("web.service", "odd.service"))
-    assert world.new() == ["service odd.service"]
+    assert len(world.cases()) == 1
+
+
+def test_a_notice_lost_in_a_restart_goes_out_with_the_next_report(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world.report()
+
+    def crash(*args: Any) -> None:
+        raise RuntimeError
+
+    with monkeypatch.context() as patch:
+        patch.setattr(world.core.events, "publish", crash)
+        with pytest.raises(RuntimeError):
+            world.report(containers=[], services=service("web.service", "odd.service"))
+    assert world.cases() == []
+    world.report(containers=[], services=service("web.service", "odd.service"))
+    assert len(world.cases()) == 1
 
 
 def test_restarts_and_updates_give_no_notice(world: World) -> None:

@@ -386,7 +386,8 @@ the sites, ports and certificates.
   instances with a changing name count as their template (`worker@.service`).
 - **Containers** come from the root program [`mvd-agent-facts`](monitoring.md#what-only-root-can-read)
   (`docker ps` or `podman ps`), because reading the socket itself would make the agent root.
-  Name, image and state; a container with a made-up name counts under its image.
+  Name, image and state; containers with a name Docker made up
+  count together under their image, as `(no name)`.
 - **Own apps**: `--version-file NAME=/path/to/VERSION` (repeat per app) reads the first line of
   that file. Anything that does not look like a version is reported as unknown.
 - A part the agent could not read shows as "could not be read" and changes nothing.
@@ -395,8 +396,9 @@ the sites, ports and certificates.
 machine. The first time a part is read is the starting point and gives no notice. After that a
 name that was not there before is new: the machine page lists it and the Concierge opens one
 case for the machine (`system.inventory`). "This belongs here" (`system.inventory.expect`)
-marks it as expected; the case closes when nothing new is left, also when the thing went away
-again. Restarts, updates, another state or image give no notice. Ports on the loopback address
+marks it as expected; the case closes when nothing new is left. Something that went away again
+stays listed for 8 days, so a job that runs every night gives one case and can still be marked.
+Restarts, updates, another state or image give no notice. Ports on the loopback address
 do not count, and ports from 32768 up count per program, because they change by themselves.
 A name that has been gone for 90 days is forgotten and counts as new when it returns.
 
@@ -419,15 +421,20 @@ names, addresses and paths, made with a key that stays on the machine.
   ([example](../../examples/mvd-agent-logs.toml)). sshd is skipped unless that file names it,
   because anyone on the internet can make it log errors.
 - **A new kind** is a fingerprint this machine did not have. The first run reads a week back, so
-  what already happened is not new. A kind that stays away for a week is forgotten.
+  what already happened is not new. A kind that stays away for ten days is forgotten.
 - **A clear jump** is 20 errors or more in one hour and over twice the busiest hour of the week
   before. It shows for a day.
 - Both open one Concierge case per machine (`system.errors`), not a mail. The case closes when
-  every new kind is marked as known on the machine page (`system.inventory.expect`) or went away.
-- **Finding the lines**: on the machine, as root, `mvd-agent-logs --show FINGERPRINT`, with the
-  fingerprint from the case or the machine page.
-- At most 30 kinds per service; more than that count together as `other`. Containers count when
-  Docker or Podman logs to the journal.
+  every new kind is marked as known on the machine page (`system.inventory.expect`) or was
+  forgotten, and any jump is over.
+- **Finding the lines**: on the machine, as root, `mvd-agent-logs --show FINGERPRINT`. The
+  machine page lists the fingerprint of every new kind; the case names the first one.
+- At most 200 services, 30 kinds per service and about 400 kinds in total; what comes on top
+  counts as `other`, for which there are no lines to show.
+- Containers count when Docker or Podman logs to the journal, and by the text of the line only:
+  there everything on stderr is marked as an error. Services of a user show as `user:NAME`.
+- During a flood of lines the program reads as far as it can in a minute; more than an hour
+  behind it skips to now, so the count is then too low.
 
 Update MVD before the agents: an older MVD refuses a report with an inventory or errors.
 

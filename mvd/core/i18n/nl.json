@@ -1478,7 +1478,7 @@
   "system.inventory.expect": "Dit hoort hier",
   "system.inventory.expect_named": "{name} hoort hier",
   "system.inventory.failed": "mislukt",
-  "system.inventory.kind.app": "App",
+  "system.inventory.gone": "nu niet aanwezig",
   "system.inventory.kind.container": "Container",
   "system.inventory.kind.error": "Nieuwe soort fout",
   "system.inventory.kind.jump": "Veel meer fouten",

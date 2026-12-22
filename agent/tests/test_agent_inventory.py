@@ -70,6 +70,8 @@ def test_containers() -> None:
         "db\texample/db@sha256:0123\texited\n"
         "quirky_tesla\texample/tool:3\trunning\n"
         "odd name\tx\trunning\nshort\n"
+        "app_db\texample/db:1\trunning\n"
+        "sad_noether\tregistry.example.test:5000/x\trunning\n"
     )
 
     def runner(argv: list[str]) -> tuple[int, str] | None:
@@ -77,8 +79,14 @@ def test_containers() -> None:
 
     assert facts.containers(runner) == [
         {"name": "app", "image": "example/app:1.2", "state": "running"},
+        {"name": "app_db", "image": "example/db:1", "state": "running"},
         {"name": "db", "image": "example/db", "state": "exited"},
-        {"name": "example/tool", "image": "example/tool:3", "state": "running"},
+        {"name": "example/tool (no name)", "image": "example/tool:3", "state": "running"},
+        {
+            "name": "registry.example.test:5000/x (no name)",
+            "image": "registry.example.test:5000/x",
+            "state": "running",
+        },
     ]
     assert facts.containers(lambda argv: None) is None
     assert facts.containers(lambda argv: (1, "")) is None
@@ -127,3 +135,27 @@ def test_the_report_shrinks_and_wrong_options_are_told(tmp_path: Path) -> None:
     assert "NAME=" in str(AgentError("error.version_file")) or "NAAM=" in str(
         AgentError("error.version_file")
     )
+
+
+def test_a_part_that_does_not_fit_is_not_read_instead_of_half() -> None:
+    many = [{"name": f"unit-{i}.service", "state": "active"} for i in range(300)]
+    report = {
+        "caddy": {"sites": []},
+        "listeners": [],
+        "certificates": [],
+        "tailscale": [],
+        "inventory": {"services": many, "timers": [], "containers": [], "apps": []},
+        "errors": None,
+    }
+    assert cli.fit(report, budget=2000)["inventory"]["services"] is None
+
+
+@pytest.mark.parametrize(
+    "change", [{"line": "text"}, {"service": "a b"}, {"day": -1}, {"kinds": [{"id": "text"}]}, {}]
+)
+def test_odd_error_counts_are_not_sent(tmp_path: Path, change: dict[str, object]) -> None:
+    path = tmp_path / "errors.json"
+    good = {"service": "web.service", "day": 1, "week": 1, "jump_at": None, "kinds": []}
+    data = {"version": 1, "taken_at": int(NOW.timestamp()), "services": [good, {**good, **change}]}
+    path.write_text(json.dumps(data))
+    assert (inventory.errors(path, NOW) is None) is bool(change)

@@ -204,8 +204,21 @@ def disks(
 CONTAINER = "{{.Names}}\t{{.Image}}\t{{.State}}"
 MAX_CONTAINERS = 300
 WORD = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@-]{0,199}")
-# Docker makes up a name (``quirky_tesla``) for a container that got none.
-MADE_UP = re.compile(r"[a-z]+_[a-z]+\d?")
+# Docker makes up a name (``quirky_tesla``) for a container that got none, always with one of
+# these words first. A name like ``app_db`` is a real one.
+MADE_UP_WORDS = """
+admiring adoring affectionate agitated amazing angry awesome beautiful blissful bold boring
+brave busy charming clever compassionate competent condescending confident cool cranky crazy
+dazzling determined distracted dreamy eager ecstatic elastic elated elegant eloquent epic
+exciting fervent festive flamboyant focused friendly frosty funny gallant gifted goofy
+gracious great happy hardcore heuristic hopeful hungry infallible inspiring intelligent
+interesting jolly jovial keen kind laughing loving lucid magical modest musing mystifying
+naughty nervous nice nifty nostalgic objective optimistic peaceful pedantic pensive practical
+priceless quirky quizzical recursing relaxed reverent romantic sad serene sharp silly sleepy
+stoic strange stupefied suspicious sweet tender thirsty trusting unruffled upbeat vibrant
+vigilant vigorous wizardly wonderful xenodochial youthful zealous zen
+"""
+MADE_UP = re.compile(rf"({'|'.join(MADE_UP_WORDS.split())})_[a-z]+\d?")
 
 
 def containers(runner: Run = run) -> list[dict[str, str]] | None:
@@ -224,7 +237,8 @@ def containers(runner: Run = run) -> list[dict[str, str]] | None:
             name, image, state = parts
             image = image.split("@", 1)[0]
             if MADE_UP.fullmatch(name):
-                name = image.rsplit(":", 1)[0]  # the next one gets another name
+                # The next one gets another name, so the image counts, marked as nameless.
+                name = re.sub(r":[^:/]*$", "", image) + " (no name)"
             found[name] = {"name": name, "image": image, "state": state.lower()}
     return [found[name] for name in sorted(found)][:MAX_CONTAINERS] if answered else None
 

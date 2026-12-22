@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import stat
+import time
 import tomllib
 from collections.abc import Iterator
 from datetime import UTC, datetime
@@ -140,9 +141,16 @@ def test_lines_of_the_journal() -> None:
 
     assert service() == "web.service"
     assert service(unit="worker@7.service") == "worker@.service"
-    assert service(unit="user@1000.service", _SYSTEMD_USER_UNIT="sync.service") == "sync.service"
+    assert service(unit="user@1000.service", _SYSTEMD_USER_UNIT="a.service") == "user:a.service"
     assert service(unit="docker.service", CONTAINER_NAME="app-a") == "container:app-a"
-    assert service(unit="session-1.scope") == ""
+    assert service(unit="libpod-0a1b.scope", CONTAINER_NAME="app-a") == "container:app-a"
+    # Any program can claim to be a container.
+    assert service(unit="cron.service", CONTAINER_NAME="app-a") == "cron.service"
+    assert service(unit="session-1.scope", CONTAINER_NAME="app-a") == ""
+    long = logs.parse(raw("Traceback (most recent call last):\n" + "x" * 9000 + "\nKeyError: a"))
+    assert long is not None
+    assert logs.kind(long.message) == "keyerror: a"
+    assert logs.Rules().counts("web.service", 6, long.message)
     assert logs.parse(b"no json") is None
     assert logs.parse(b"[]") is None
     binary = logs.parse(raw([69, 82, 82, 79, 82, 255]))
@@ -164,9 +172,9 @@ def test_counts_over_runs(state: dict[str, Any]) -> None:
     logs.step(state, KEY, logs.Rules(), NOW + 300, journal)
     assert journal.asked == [[f"--after-cursor=c{NOW}"]]
     assert len(logs.shown(state, NOW + 300)[0]["kinds"]) == 2
-    # A week of silence: the kinds are forgotten, and in the end the service too.
-    assert run(state, now=NOW + 7 * 86400 + 300)["web.service"]["kinds"] == []
-    assert run(state, now=NOW + 9 * 86400) == {}
+    # What goes wrong every week stays known; after longer silence it is forgotten.
+    assert run(state, now=NOW + 7 * 86400 + 600)["web.service"]["kinds"] != []
+    assert run(state, now=NOW + 11 * 86400) == {}
 
 
 def test_nothing_of_a_line_leaves_the_machine(state: dict[str, Any]) -> None:
@@ -212,6 +220,38 @@ def test_behind_is_no_answer(state: dict[str, Any], monkeypatch: pytest.MonkeyPa
     assert (state["ready"], state["cursor"]) == (False, f"c{NOW + 1}")
     run(state, raw("ERROR a", at=NOW + 2))
     assert state["ready"] is True
+    # A flood later on: what was counted stays, and far behind it skips to now.
+    flood = [raw("ERROR a", at=NOW + 10 + i) for i in range(3)]
+    run(state, *flood, now=NOW + 300)
+    assert (state["ready"], state["cursor"]) == (True, f"c{NOW + 11}")
+    run(state, *flood, now=NOW + 7200)
+    assert (state["ready"], state["cursor"], state["read_to"]) == (True, None, NOW + 7200)
+
+
+def test_one_busy_service_leaves_room_for_the_others(state: dict[str, Any]) -> None:
+    words = ["".join(chr(97 + (i // 26**p) % 26) for p in range(3)) for i in range(30)]
+    many = [raw(f"ERROR {w}", unit=f"s{n}x.service") for n in range(20) for w in words]
+    users = [
+        raw("ERROR a", unit="user@1.service", _SYSTEMD_USER_UNIT=f"u{n}x.service")
+        for n in range(300)
+    ]
+    found = run(state, *many, *users, raw("ERROR real", unit="late.service"))
+    assert found["late.service"]["kinds"][0]["id"] != logs.OTHER
+    assert len(found) == 21 + logs.MAX_USER_SERVICES
+
+
+def test_a_container_is_judged_by_its_text() -> None:
+    assert not logs.Rules().counts("container:app-a", 3, "started")
+    assert logs.Rules().counts("container:app-a", 6, "ERROR a")
+
+
+def test_very_long_lines_cost_little() -> None:
+    lines = ["ERROR " + part * 700 for part in ("a.a", "a-a", "://", "'", "@")]
+    start = time.monotonic()
+    for _ in range(200):
+        for line in lines:
+            logs.fingerprint(KEY, "a", line)
+    assert time.monotonic() - start < 1  # a thousand lines
 
 
 def test_a_journal_that_cannot_be_read(state: dict[str, Any]) -> None:

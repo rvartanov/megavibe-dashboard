@@ -70,7 +70,7 @@ function newHtml(ctx, items, canExpect) {
     const button = canExpect && item.kind !== "jump"
       ? ` <button class="ds-btn" type="button" data-expect-kind="${esc(item.kind)}" data-expect-name="${esc(item.name)}" aria-label="${esc(t(named, { name }))}">${esc(t(label))}</button>`
       : "";
-    return `<li><strong>${esc(name)}</strong> <span class="ds-muted">· ${esc(formatDateTime(item.first_seen))}</span>${button}</li>`;
+    return `<li><strong>${esc(name)}</strong> <span class="ds-muted">· ${esc(formatDateTime(item.first_seen))}${item.gone ? ` · ${esc(t("system.inventory.gone"))}` : ""}</span>${button}</li>`;
   };
   return `<h4>${esc(t("system.inventory.new"))}</h4><ul class="mvd-machine__list">${items.map(row).join("")}</ul>`;
 }

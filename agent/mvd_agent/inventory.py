@@ -129,7 +129,35 @@ def errors(path: Path, now: datetime) -> list[dict[str, Any]] | None:
         found = data["services"] if fresh else None
     except (OSError, ValueError, KeyError, TypeError):
         return None
-    return found if isinstance(found, list) else None
+    # MVD refuses a whole report for one odd part, so this file is checked first.
+    return found if isinstance(found, list) and all(map(_is_count, found)) else None
+
+
+SERVICE = re.compile(r"[A-Za-z0-9][A-Za-z0-9:_.@\\-]{0,130}")
+KIND = re.compile(r"[0-9a-f]{12}|other")
+
+
+def _is_count(item: Any) -> bool:
+    def number(value: Any) -> bool:
+        return type(value) is int and value >= 0
+
+    try:
+        return (
+            set(item) == {"service", "day", "week", "jump_at", "kinds"}
+            and SERVICE.fullmatch(item["service"]) is not None
+            and number(item["day"])
+            and number(item["week"])
+            and (item["jump_at"] is None or number(item["jump_at"]))
+            and len(item["kinds"]) <= 50
+            and all(
+                set(kind) == {"id", "first", "last", "count"}
+                and KIND.fullmatch(kind["id"]) is not None
+                and all(number(kind[key]) for key in ("first", "last", "count"))
+                for kind in item["kinds"]
+            )
+        )
+    except (TypeError, KeyError):
+        return False
 
 
 def collect(

@@ -21,7 +21,7 @@ from mvd.core.context import Core
 from mvd.core.identity import Principal
 from mvd.core.machine_checks import Recorded
 from mvd.core.permissions import Mode, strictest
-from mvd.core.web import CallerDep, perform
+from mvd.core.web import CallerDep, perform, require
 from mvd.system import actions, inventory, model
 from mvd.system.errors import StateError, SystemProblem
 from mvd.system.machine_routes import MachineRoutes
@@ -117,7 +117,7 @@ class Errors(Strict):
 
 
 class Seen(Strict):
-    kind: str = Field(pattern=r"^(service|timer|container|app|port|error)$")
+    kind: str = Field(pattern=r"^(service|timer|container|port|error)$")
     name: str = Field(min_length=1, max_length=253)
 
 
@@ -438,36 +438,41 @@ def routes(api: APIRouter, core: Core, errors: Any) -> None:
             raise _invalid() from None
         data = body.model_dump()
         seen = counts(data)
-        if machines.unchanged(name, data):
-            # The same as last time: a sign of life, not a change, so it is not audited.
-            def alive() -> dict[str, Any]:
-                machines.report(name, data)
-                return {"stored": True, "changed": False}
+        found: dict[str, dict[str, Any]] = {}
 
-            with errors():
-                return perform(core, who, actions.AGENT_POLL, alive, scope=scope(name))
-
-        def run() -> dict[str, Any]:
+        def store() -> dict[str, Any]:
             changed = machines.report(name, data)
             found.update(seen_before.update(name, data))
             return {"stored": True, "changed": changed}
 
-        found: dict[str, dict[str, Any]] = {}
         with errors():
-            done: dict[str, Any] = perform(
-                core,
-                who,
-                actions.AGENT_REPORT,
-                run,
-                scope=scope(name),
-                detail=" ".join(f"{k}={v}" for k, v in seen.items()),
-                outcome_detail=lambda done: f"changed={done['changed']}",
-            )
+            if machines.unchanged(name, data):
+                # Nothing but counts and states differ: a sign of life, so it is not audited.
+                # It needs the right to report all the same.
+                require(core, who, actions.AGENT_REPORT, scope(name))
+                done: dict[str, Any] = perform(
+                    core,
+                    who,
+                    actions.AGENT_POLL,
+                    lambda: {**store(), "changed": False},
+                    scope=scope(name),
+                )
+            else:
+                done = perform(
+                    core,
+                    who,
+                    actions.AGENT_REPORT,
+                    store,
+                    scope=scope(name),
+                    detail=" ".join(f"{k}={v}" for k, v in seen.items()),
+                    outcome_detail=lambda done: f"changed={done['changed']}",
+                )
         # For whoever watches the estate (the Concierge's cases, ADR 0009).
         for topic, part in found.items():
-            if part["added"]:
-                news = {"machine": name, **part["added"][0], "count": part["new"]}
+            if part["untold"]:
+                news = {"machine": name, **part["untold"][0], "count": part["new"]}
                 core.events.publish(f"system.{topic}.new", who.actor, news)
+                seen_before.told(name, part["untold"])
             elif part["cleared"]:
                 core.events.publish(f"system.{topic}.settled", who.actor, {"machine": name})
         return done

@@ -82,9 +82,14 @@ def fit(report: dict[str, Any], budget: int = REPORT_BUDGET) -> dict[str, Any]:
         (report, "listeners"),
         (report, "certificates"),
         (report, "tailscale"),
-        *((inventory, key) for key, part in inventory.items() if part),
-        *([(report, "errors")] if report.get("errors") else []),
     ]
+    # Half a list here would look as if the rest went away. "Not read" says nothing.
+    for holder, key in (
+        (report, "errors"),
+        *((inventory, key) for key in ("containers", "timers", "services")),
+    ):
+        if _size(report) > budget and key in holder:
+            holder[key] = None
     while _size(report) > budget:
         holder, key = max(lists, key=lambda hk: len(hk[0][hk[1]]))
         if not holder[key]:

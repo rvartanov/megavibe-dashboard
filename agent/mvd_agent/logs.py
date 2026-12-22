@@ -43,12 +43,18 @@ WEEK = 7 * 24
 # The first run reads this far back, so what already happens every day is not new.
 LOOK_BACK = 7 * 86400
 # A kind that stayed away this long is forgotten.
-FORGET = 7 * 86400
+# Longer than a week, for what goes wrong every week.
+FORGET = 10 * 86400
 MAX_LINES = 200_000
 MAX_SECONDS = 60
 MAX_SERVICES = 200
 MAX_KINDS = 30  # per service; whatever comes on top counts as the kind "other"
 MAX_ALL_KINDS = 400
+OWN_KINDS = 5  # every service has room for these, however busy the others are
+MAX_USER_SERVICES = 40  # any user can make these
+MAX_LINE = 300
+# Further behind than this, the lines in between are skipped.
+MAX_LAG = 3600
 OTHER = "other"
 # A clear jump: this many errors in an hour, and over twice the busiest hour of a week.
 JUMP_FROM = 20
@@ -58,7 +64,8 @@ FIELDS = "MESSAGE,PRIORITY,_SYSTEMD_UNIT,_SYSTEMD_USER_UNIT,CONTAINER_NAME"
 
 ERROR = re.compile(
     r"\b(ERROR|CRITICAL|FATAL)\b|\blevel=(error|fatal)\b|\"level\":\s*\"(error|fatal)\"|^panic: "
-    r"|^[\w.]*(Error|Exception)(:|$)"
+    r"|^[\w.]*(Error|Exception)(:|$)",
+    re.MULTILINE,
 )
 # Anyone on the internet can make sshd log an error; fail2ban is judged for that.
 SKIPPED = frozenset({"ssh.service", "sshd.service", "ssh@.service", "sshd@.service"})
@@ -95,8 +102,10 @@ class Rules:
             return False
         if any(p.search(message) for p in (*self.every.ignore, *own.ignore)):
             return False
+        # Docker and Podman call everything on stderr an error, also plain messages.
+        marked = priority <= 3 and not service.startswith("container:")
         return (
-            priority <= 3
+            marked
             or ERROR.search(message) is not None
             or any(p.search(message) for p in (*self.every.error, *own.error))
         )
@@ -138,15 +147,18 @@ def rules(path: Path) -> Rules:
 
 # -- the kind of an error -------------------------------------------------------------------
 
-# In this order: what differs each time makes place for a sign.
-VARIABLE = (
-    re.compile(r"\"[^\"]*\"|'[^']*'|`[^`]*`"),
-    re.compile(r"\S+@\S+"),
-    re.compile(r"\b[a-z][a-z0-9+.-]*://\S+"),
-    re.compile(r"(?<=[\w-]=)\S+"),
-    re.compile(r"(?<!\w)[~.]{0,2}/\S+"),
-    re.compile(r"\b\S*\d\S*"),
-)
+QUOTED = re.compile(r"\"[^\"]*\"|'[^']*'|`[^`]*`")
+
+
+def _word(word: str) -> str:
+    """A word that differs each time makes place for a sign."""
+    name, equals, _ = word.partition("=")
+    if equals and name:
+        return f"{name}=#"
+    bare = word.lstrip("([{<")
+    if "@" in word or "/" in word or bare.startswith("~") or any(c.isdigit() for c in word):
+        return "#"
+    return word
 
 
 def kind(message: str) -> str:
@@ -156,9 +168,9 @@ def kind(message: str) -> str:
         return ""
     # Python puts what went wrong at the end of a traceback.
     line = lines[-1] if "Traceback (most recent call last)" in message else lines[0]
-    for pattern in VARIABLE:
-        line = pattern.sub("#", line)
-    return " ".join(line.lower().split())[:200]
+    # Short, so a log full of very long lines costs little.
+    line = QUOTED.sub("#", line[:MAX_LINE])
+    return " ".join(_word(word) for word in line.lower().split())[:200]
 
 
 def fingerprint(key: bytes, service: str, message: str) -> str:
@@ -167,6 +179,10 @@ def fingerprint(key: bytes, service: str, message: str) -> str:
 
 
 # -- the journal ----------------------------------------------------------------------------
+
+
+CONTAINER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,99}")
+CONTAINER_UNIT = re.compile(r"docker\.service|libpod-[a-z0-9-]+\.scope")
 
 
 @dataclass(frozen=True)
@@ -191,25 +207,37 @@ def parse(raw: str | bytes) -> Line | None:
             message = bytes(message).decode("utf-8", "replace")
     if not isinstance(message, str):
         message = ""
-    container = data.get("CONTAINER_NAME")
-    if isinstance(container, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,99}", container):
-        service: str | None = f"container:{container}"
-    else:
-        unit = data.get("_SYSTEMD_USER_UNIT") or data.get("_SYSTEMD_UNIT")
-        service = unit_name(unit) if isinstance(unit, str) else None
+    if len(message) > 2000:  # the end too: there a traceback says what went wrong
+        message = f"{message[:1000]}\n{message[-1000:]}"
     try:
         priority = int(data.get("PRIORITY", 6))
     except (ValueError, TypeError):
         priority = 6
-    known = service or ""
-    if not known.endswith(".service") and not known.startswith("container:"):
-        known = ""
-    return Line(cursor, at, known, priority, message[:2000])
+    return Line(cursor, at, _service(data), priority, message)
+
+
+def _service(data: dict[str, Any]) -> str:
+    """Whose line this is, or nothing. The journal itself fills in the fields with a ``_``; a
+    program can claim any container name, so that counts only from a container's own unit."""
+    unit, user_unit = data.get("_SYSTEMD_UNIT"), data.get("_SYSTEMD_USER_UNIT")
+    if not isinstance(unit, str):
+        return ""
+    container = data.get("CONTAINER_NAME")
+    if (
+        CONTAINER_UNIT.fullmatch(unit)
+        and isinstance(container, str)
+        and CONTAINER.fullmatch(container)
+    ):
+        return f"container:{container}"
+    name = unit_name(user_unit if isinstance(user_unit, str) else unit)
+    if name is None or not name.endswith(".service"):
+        return ""
+    return f"user:{name}" if isinstance(user_unit, str) else name
 
 
 def journal(start: Sequence[str]) -> Iterator[bytes]:
     """The raw lines of the journal from a place on; stops the program when the reader does."""
-    argv = [JOURNAL, "--output=json", f"--output-fields={FIELDS}", "--no-pager", "--quiet"]
+    argv = [JOURNAL, "--output=json", f"--output-fields={FIELDS}", "--no-pager", "--quiet", "--all"]
     try:
         child = subprocess.Popen(  # noqa: S603 - fixed program, arguments from our own state
             [*argv, *start],
@@ -240,21 +268,26 @@ def journal(start: Sequence[str]) -> Iterator[bytes]:
 def count(state: dict[str, Any], lines: Iterable[Line], key: bytes, rule: Rules) -> None:
     """Add the errors among these lines to the state."""
     services = state["services"]
+    total = sum(len(s["kinds"]) for s in services.values())
+    users = sum(name.startswith("user:") for name in services)
     for line in lines:
         state["cursor"], state["read_to"] = line.cursor, line.at
         if not line.service or not rule.counts(line.service, line.priority, line.message):
             continue
-        if line.service not in services and len(services) >= MAX_SERVICES:
-            continue
+        if line.service not in services:
+            user = line.service.startswith("user:")
+            if len(services) >= MAX_SERVICES or (user and users >= MAX_USER_SERVICES):
+                continue
+            users += user
         seen = services.setdefault(line.service, {"hours": {}, "kinds": {}, "jump_at": None})
         hour = str(line.at // HOUR)
         seen["hours"][hour] = seen["hours"].get(hour, 0) + 1
         found = fingerprint(key, line.service, line.message)
-        total = sum(len(s["kinds"]) for s in services.values())
-        if found not in seen["kinds"] and (
-            len(seen["kinds"]) >= MAX_KINDS or total >= MAX_ALL_KINDS
-        ):
-            found = OTHER
+        number = len(seen["kinds"])
+        full = number >= MAX_KINDS or (total >= MAX_ALL_KINDS and number >= OWN_KINDS)
+        if found not in seen["kinds"]:
+            found = OTHER if full else found
+            total += found not in seen["kinds"]
         known = seen["kinds"].setdefault(found, {"first": line.at, "last": line.at, "count": 0})
         known["last"] = max(known["last"], line.at)
         known["count"] += 1
@@ -351,8 +384,8 @@ def _start(state: Mapping[str, Any], now: int) -> list[str]:
 def step(state: dict[str, Any], key: bytes, rule: Rules, now: int, read: Any = journal) -> None:
     """Read on from where the last run stopped, for a bounded time.
 
-    ``ready`` is false until the first look back is complete, and while a flood of lines keeps
-    the program behind: half a count is no answer.
+    ``ready`` is false until the first look back is complete. Later a flood of lines may keep
+    the program behind; what it counted stays valid, and too far behind it skips to now.
     """
     had = state["read_to"]
     stop = time.monotonic() + MAX_SECONDS
@@ -384,7 +417,9 @@ def step(state: dict[str, Any], key: bytes, rule: Rules, now: int, read: Any = j
         raise JournalError  # a week without a single line: this user may not read the journal
     if state["ready"]:
         jumps(state, had or now)
-    state["ready"] = not behind
+    state["ready"] = state["ready"] or not behind
+    if state["ready"] and behind and now - state["read_to"] > MAX_LAG:
+        state["cursor"], state["read_to"] = None, now
     tidy(state, now)
 
 

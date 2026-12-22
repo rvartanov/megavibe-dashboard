@@ -3,7 +3,7 @@
 The agent reports the names and states of services, timers and containers and the versions of
 the estate's own apps, next to the listening ports. Here MVD remembers which names it has seen
 per machine. The first report of a kind is the starting point; a name that comes later is
-**new** until a person marks it as expected or it is gone again. States and versions never
+**new** until a person marks it as expected or it stays away. States and versions never
 make something new, so a restart or an update gives no notice.
 
 Errors in the logs work the same way (issue 163): a kind of error is a fingerprint per service,
@@ -16,25 +16,26 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from mvd.core.context import Core
-from mvd.core.storage import utc_now
 
 # Two topics, each with its own case: what is there, and what goes wrong in the logs.
 TOPICS = {
     "service": "inventory",
     "timer": "inventory",
     "container": "inventory",
-    "app": "inventory",
     "port": "inventory",
     "error": "errors",
     "jump": "errors",
 }
 # A jump is always news, also in the first report, and nobody can mark it as normal.
 ALWAYS_NEW = frozenset({"jump"})
-PARTS = {"service": "services", "timer": "timers", "container": "containers", "app": "apps"}
+PARTS = {"service": "services", "timer": "timers", "container": "containers"}
 # From here up, programs get a port by chance, so there the program counts and not the number.
 CHANCE_PORTS = 32768
 # A name that was gone this long is new when it comes back.
 FORGET_AFTER = timedelta(days=90)
+# Something new that left again stays listed for a while: a job that runs every night is then
+# one case, and a person still has time to mark it.
+LINGER = dict.fromkeys(("service", "timer", "container", "port"), timedelta(days=8))
 # The row that says a kind was reported before, also when that was an empty list.
 START = ""
 
@@ -98,18 +99,13 @@ class Inventory:
         self._store = core.store
 
     def update(self, machine: str, report: dict[str, Any]) -> dict[str, dict[str, Any]]:
-        """Compare a report with what was seen before. Per topic: ``added`` holds the names
-        that are new now, ``new`` how many there are in total, and ``cleared`` is true when the
-        last new name was gone again."""
-        now = utc_now()
-        limit = (datetime.now(UTC) - FORGET_AFTER).isoformat(timespec="seconds")
-        added: list[dict[str, str]] = []
-        gone_new: set[str] = set()
+        """Compare a report with what was seen before. Per topic: ``untold`` holds the new names
+        nobody was told about yet (see :meth:`told`), ``new`` how many there are in total, and
+        ``cleared`` is true when the last new name went away."""
+        moment = datetime.now(UTC)
+        now = moment.isoformat(timespec="seconds")
+        dropped: set[str] = set()
         with self._store.unit() as conn:
-            conn.execute(
-                "DELETE FROM system_machine_seen WHERE machine = ? AND gone_at < ?",
-                (machine, limit),
-            )
             for kind, present in names(report).items():
                 rows = conn.execute(
                     "SELECT name, expected, gone_at FROM system_machine_seen"
@@ -121,43 +117,59 @@ class Inventory:
                 for name in sorted((present | {START} if first else present) - set(seen)):
                     conn.execute(
                         "INSERT INTO system_machine_seen (machine, kind, name, first_seen,"
-                        " expected) VALUES (?, ?, ?, ?, ?)",
+                        " expected, told) VALUES (?, ?, ?, ?, ?, 0)",
                         (machine, kind, name, now, int(first)),
                     )
-                    if not first:
-                        added.append({"kind": kind, "name": name})
                 for name, (expected, gone) in seen.items():
                     if name == START:
                         continue
-                    if name in present and gone is not None:
-                        conn.execute(
-                            "UPDATE system_machine_seen SET gone_at = NULL"
-                            " WHERE machine = ? AND kind = ? AND name = ?",
-                            (machine, kind, name),
-                        )
-                    elif name not in present and not expected:
-                        # Never marked as expected: when it comes back it is new again.
-                        conn.execute(
-                            "DELETE FROM system_machine_seen"
-                            " WHERE machine = ? AND kind = ? AND name = ?",
-                            (machine, kind, name),
-                        )
-                        gone_new.add(TOPICS[kind])
-                    elif name not in present and gone is None:
+                    if name in present:
+                        if gone is not None:
+                            conn.execute(
+                                "UPDATE system_machine_seen SET gone_at = NULL"
+                                " WHERE machine = ? AND kind = ? AND name = ?",
+                                (machine, kind, name),
+                            )
+                        continue
+                    keep = FORGET_AFTER if expected else LINGER.get(kind, timedelta(0))
+                    if gone is None and keep:
                         conn.execute(
                             "UPDATE system_machine_seen SET gone_at = ?"
                             " WHERE machine = ? AND kind = ? AND name = ?",
                             (now, machine, kind, name),
                         )
+                    elif gone is None or moment - datetime.fromisoformat(gone) >= keep:
+                        conn.execute(
+                            "DELETE FROM system_machine_seen"
+                            " WHERE machine = ? AND kind = ? AND name = ?",
+                            (machine, kind, name),
+                        )
+                        if not expected:
+                            dropped.add(TOPICS[kind])
             left = self.left(machine)
+            untold = conn.execute(
+                "SELECT kind, name FROM system_machine_seen"
+                " WHERE machine = ? AND expected = 0 AND told = 0 ORDER BY kind, name",
+                (machine,),
+            ).fetchall()
         return {
             topic: {
-                "added": [item for item in added if TOPICS[item["kind"]] == topic],
+                "untold": [{"kind": k, "name": n} for k, n in untold if TOPICS[k] == topic],
                 "new": number,
-                "cleared": topic in gone_new and number == 0,
+                "cleared": topic in dropped and number == 0,
             }
             for topic, number in left.items()
         }
+
+    def told(self, machine: str, items: list[dict[str, str]]) -> None:
+        """The notice about these names went out. Kept, so a restart in between loses none."""
+        with self._store.unit() as conn:
+            for item in items:
+                conn.execute(
+                    "UPDATE system_machine_seen SET told = 1"
+                    " WHERE machine = ? AND kind = ? AND name = ?",
+                    (machine, item["kind"], item["name"]),
+                )
 
     def left(self, machine: str) -> dict[str, int]:
         """How many new names there are per topic."""
@@ -166,15 +178,19 @@ class Inventory:
             found[TOPICS[item["kind"]]] += 1
         return found
 
-    def new(self, machine: str) -> list[dict[str, str]]:
-        """What is there now and was not marked as expected, oldest first."""
+    def new(self, machine: str) -> list[dict[str, Any]]:
+        """What came later and was not marked as expected, oldest first; ``gone`` when it is
+        not there at the moment."""
         with self._store.reading() as conn:
             rows = conn.execute(
-                "SELECT kind, name, first_seen FROM system_machine_seen"
+                "SELECT kind, name, first_seen, gone_at FROM system_machine_seen"
                 " WHERE machine = ? AND expected = 0 ORDER BY first_seen, kind, name",
                 (machine,),
             ).fetchall()
-        return [{"kind": str(k), "name": str(n), "first_seen": str(at)} for k, n, at in rows]
+        return [
+            {"kind": str(k), "name": str(n), "first_seen": str(at), "gone": gone is not None}
+            for k, n, at, gone in rows
+        ]
 
     def expect(self, machine: str, items: list[tuple[str, str]]) -> dict[str, Any]:
         """Mark names as expected; how many were marked, how many new ones are left, and the

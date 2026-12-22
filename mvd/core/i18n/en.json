@@ -1478,7 +1478,7 @@
   "system.inventory.expect": "This belongs here",
   "system.inventory.expect_named": "{name} belongs here",
   "system.inventory.failed": "failed",
-  "system.inventory.kind.app": "App",
+  "system.inventory.gone": "not there now",
   "system.inventory.kind.container": "Container",
   "system.inventory.kind.error": "New kind of error",
   "system.inventory.kind.jump": "Many more errors",
