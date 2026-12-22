@@ -21,6 +21,7 @@ them through ``Core.perform`` with ``core.role.manage``, which is ``risky``.
 
 from __future__ import annotations
 
+import re
 import secrets
 import sqlite3
 from dataclasses import dataclass
@@ -36,7 +37,7 @@ from mvd.core.identity import (
     live_assignment,
     principal_groups,
 )
-from mvd.core.permissions import Holder, Permissions
+from mvd.core.permissions import Holder, Mode, Permissions
 from mvd.core.storage import Store, utc_now
 
 DESCRIPTION_LENGTH = 500
@@ -52,6 +53,8 @@ class Role:
     name: str
     description: str
     active: bool
+    # A second name the role answers to, such as that of the agent that fills it.
+    alias: str | None = None
 
     @property
     def holder(self) -> Holder:
@@ -80,7 +83,8 @@ class Assignment:
 
 
 def _role(row: sqlite3.Row | tuple[object, ...]) -> Role:
-    return Role(str(row[0]), str(row[1]), str(row[2]), bool(row[3]))
+    alias = None if row[4] is None else str(row[4])
+    return Role(str(row[0]), str(row[1]), str(row[2]), bool(row[3]), alias)
 
 
 def _group(row: sqlite3.Row | tuple[object, ...]) -> Group:
@@ -96,6 +100,9 @@ def _assignment(row: sqlite3.Row | tuple[object, ...]) -> Assignment:
     )
 
 
+_ROLE_COLUMNS = "id, name, description, active, alias"
+# MVD finds this role by its name (``mvd.core.proposals``), so that name stays put.
+FIXED = "concierge"
 _ASSIGNMENT_COLUMNS = "id, role, principal, grp, ends_at, ended_at"
 
 
@@ -110,12 +117,13 @@ class Roles:
     # -- roles ------------------------------------------------------------
 
     def create_role(self, name: str, *, by: Principal, description: str = "") -> Role:
-        _check_name(name)
+        _check_role_name(name)
         if len(description) > DESCRIPTION_LENGTH:
             raise RoleError("the description is too long")
         role = Role("r_" + secrets.token_hex(8), name, description, True)
         try:
-            with self._store.transaction() as conn:
+            with self._store.unit() as conn:
+                self._check_free(conn, name)
                 conn.execute(
                     "INSERT INTO role (id, name, description, created_by, created_at)"
                     " VALUES (?, ?, ?, ?, ?)",
@@ -128,23 +136,106 @@ class Roles:
     def role(self, role_id: str) -> Role | None:
         with self._store.reading() as conn:
             row = conn.execute(
-                "SELECT id, name, description, active FROM role WHERE id = ?", (role_id,)
+                f"SELECT {_ROLE_COLUMNS} FROM role WHERE id = ?",  # noqa: S608 (fixed columns)
+                (role_id,),
             ).fetchone()
         return _role(row) if row else None
 
     def role_by_name(self, name: str) -> Role | None:
+        """The role with this name or this alias; no two roles share one."""
         with self._store.reading() as conn:
             row = conn.execute(
-                "SELECT id, name, description, active FROM role WHERE name = ?", (name,)
+                f"SELECT {_ROLE_COLUMNS} FROM role WHERE name = ? OR alias = ?",  # noqa: S608
+                (name, name),
             ).fetchone()
         return _role(row) if row else None
 
     def roles(self) -> list[Role]:
         with self._store.reading() as conn:
             rows = conn.execute(
-                "SELECT id, name, description, active FROM role ORDER BY name"
+                f"SELECT {_ROLE_COLUMNS} FROM role ORDER BY name"  # noqa: S608 (fixed columns)
             ).fetchall()
         return [_role(r) for r in rows]
+
+    @staticmethod
+    def _check_free(conn: sqlite3.Connection, name: str, but: str = "") -> None:
+        if conn.execute(
+            "SELECT 1 FROM role WHERE id <> ? AND (name = ? OR alias = ?)", (but, name, name)
+        ).fetchone():
+            raise RoleError(f"role name already in use: {name!r}")
+        if conn.execute(
+            "SELECT 1 FROM role_past_name WHERE role <> ? AND name = ?", (but, name)
+        ).fetchone():
+            raise RoleError(f"another role was called {name!r}: a machine or service may mean it")
+
+    def role_once_named(self, name: str) -> Role | None:
+        """The role that had this name before it was renamed."""
+        with self._store.reading() as conn:
+            row = conn.execute("SELECT role FROM role_past_name WHERE name = ?", (name,)).fetchone()
+        return self.role(str(row[0])) if row else None
+
+    def describe_role(
+        self, role_id: str, *, by: Principal, name: str, alias: str | None, description: str
+    ) -> Role:
+        """Change what a role is called and what it says about itself; its rights, whoever
+        fills it and their keys stay. With the old name as the alias, everything that names
+        the role keeps finding it; without it, no other role ever gets that name.
+
+        A machine's own policy names a role (ADR 0016), so like its rights this is not for
+        whoever fills the role."""
+        self._check_authority(by)
+        _check_role_name(name)
+        if alias is not None:
+            _check_role_name(alias)
+            if alias == name:
+                raise RoleError("the alias is another name than the role's own")
+        if len(description) > DESCRIPTION_LENGTH:
+            raise RoleError("the description is too long")
+        with self._store.unit() as conn:
+            role = self.role(role_id)
+            if role is None:
+                raise RoleError("unknown role")
+            if self._permissions.part_of(by, role.holder) or self._permissions.touches_stand_in(
+                by, role.holder
+            ):
+                raise RoleError("nobody renames a role they fill")
+            if name != role.name:
+                if FIXED in (name, role.name):
+                    raise RoleError(f"the name {FIXED} belongs to one role and stays")
+                self._check_unscoped(conn, role.name)
+                self._check_unscoped(conn, name)
+            if alias == FIXED:
+                raise RoleError(f"the name {FIXED} belongs to one role and stays")
+            for wanted in filter(None, (name, alias)):
+                self._check_free(conn, wanted, role.id)
+            if name != role.name:
+                conn.execute(
+                    "INSERT OR IGNORE INTO role_past_name (name, role) VALUES (?, ?)",
+                    (role.name, role.id),
+                )
+            conn.execute(
+                "UPDATE role SET name = ?, alias = ?, description = ? WHERE id = ?",
+                (name, alias, description, role.id),
+            )
+        return Role(role.id, name, description, role.active, alias)
+
+    @staticmethod
+    def _check_unscoped(conn: sqlite3.Connection, name: str) -> None:
+        """A right or a key limited to ``role:<name>`` (agent tokens for that role) would
+        point at nothing, and later at whoever gets the name: end it first."""
+        scope = f"role:{name}"
+        inside = f'%"{scope}"%'
+        for table, extra in (
+            ("grant_entry", "excluded"),
+            ("holder_grant", "excluded"),
+            ("token", "also"),
+        ):
+            live = " AND revoked_at IS NULL" if table == "token" else ""
+            if conn.execute(
+                f"SELECT 1 FROM {table} WHERE (scope = ? OR {extra} LIKE ?){live}",  # noqa: S608 (fixed names)
+                (scope, inside),
+            ).fetchone():
+                raise RoleError(f"a right or a key is limited to {scope}: end that first")
 
     def set_role_active(self, role_id: str, active: bool, *, by: Principal) -> None:
         """Disabling a role stops every entity acting as it, at the next request.
@@ -361,6 +452,7 @@ class Roles:
         by: Principal,
         days: int,
         via: str | None = "bearer",
+        agent: str | None = None,
     ) -> tuple[Principal, Assignment, str | None]:
         """Connect an AI service as a role (ADR 0003 decision 9): a new agent entity, its
         assignment of the role and one credential for it, in one step.
@@ -371,6 +463,8 @@ class Roles:
         role can make itself helpers. The person must hold every grant of the role and
         not fill it. Returns ``(entity, assignment, token)``; the token is shown once. With
         ``via=None`` no token is made: an OAuth grant is the credential (:mod:`mvd.core.oauth`).
+        ``agent`` is the id of the agent this is one more connection of (decision 19): tasks
+        for that agent then reach this one too, so the person must be able to manage it.
         """
         role = self.role(role_id)
         if role is None:
@@ -386,9 +480,15 @@ class Roles:
         if self._permissions.touches_stand_in(by, role.holder):
             raise RoleError("a standing order never hands out a role its agent fills")
         self._check_holder(by, role.holder)
+        if agent is not None and self._permissions.mode(
+            by, "core.principal.manage", f"principal:{agent}"
+        ) not in (Mode.FREE, Mode.REPORT):
+            raise RoleError("you cannot add a connection to that agent")
         with self._store.unit() as conn:
             try:
                 entity = self._identities.add(name, Kind.AGENT, created_by=by.id)
+                if agent is not None:
+                    self._identities.set_connection_of(entity.id, agent)
             except IdentityError as exc:
                 raise RoleError(str(exc)) from None
             assignment = Assignment(
@@ -611,6 +711,13 @@ class Roles:
         if not group.umbrella:
             return self.members(group.id)
         return sorted({p for g in self.members(group.id) for p in self.members(g)})
+
+
+def _check_role_name(name: str) -> None:
+    """A scope names a role by its id or its name, so a name never looks like an id."""
+    _check_name(name)
+    if re.fullmatch(r"r_[0-9a-f]{16}", name):
+        raise RoleError(f"invalid name: {name!r}")
 
 
 def _check_name(name: str) -> None:

@@ -9,7 +9,9 @@ screen: it is written once to a new file that only the operator can read (``0600
 
 - ``service``: register a service for sign-in and agent tokens (``core.service.manage``).
 - ``role``: create a role if missing and give it grants (``core.role.manage``,
-  ``core.grant.manage``). Run again, it only adds what is missing.
+  ``core.grant.manage``). Run again, it only adds what is missing. ``--rename`` and
+  ``--alias`` change what it is called.
+- ``connection``: an agent is a connection of another agent (``core.principal.manage``).
 - ``connect``: a new agent with the role and one token for it (``core.role.manage``), as
   the web interface's connection flow (ADR 0003 decision 9).
 - ``renew``: a new token for an agent that fills the role (``core.role.manage``): its
@@ -80,7 +82,15 @@ def add_parsers(commands: Any, t: Callable[[str], str]) -> None:
         metavar="ACTION[@SCOPE]",
         help=t("cli.help.operator_grant"),
     )
+    role.add_argument("--rename", metavar="NAME", help=t("cli.help.operator_rename"))
+    role.add_argument("--alias", metavar="NAME", help=t("cli.help.operator_alias"))
     role.set_defaults(func=_role)
+
+    connection = sub.add_parser("connection", help=t("cli.help.operator_connection"))
+    common(connection)
+    connection.add_argument("--agent", required=True, help=t("cli.help.operator_connection_agent"))
+    connection.add_argument("--of", required=True, help=t("cli.help.operator_connection_of"))
+    connection.set_defaults(func=_connection)
 
     connect = sub.add_parser("connect", help=t("cli.help.operator_connect"))
     common(connect)
@@ -180,7 +190,13 @@ def _service(args: argparse.Namespace, lang: str) -> int:
 def _role(args: argparse.Namespace, lang: str) -> int:
     def step(core: Any, admin: Any) -> str:
         wanted = [_parse_grant(g, lang) for g in args.grant]
+        changes = args.rename is not None or args.alias is not None
         role = core.roles.role_by_name(args.name)
+        if role is None and changes:
+            # Run again after the rename: the role is known by its new name now.
+            role = core.roles.role_once_named(args.name)
+            if role is None or role.name != args.rename:
+                raise Refused(i18n.translate("cli.operator.no_role", lang, name=args.name))
         if role is None:
             role = _perform(
                 core,
@@ -194,6 +210,20 @@ def _role(args: argparse.Namespace, lang: str) -> int:
             created = True
         else:
             created = False
+        if changes:
+            old, name = role, args.rename or role.name
+            alias = role.alias if args.alias is None else args.alias or None
+            role = _perform(
+                core,
+                admin,
+                lang,
+                "core.role.manage",
+                lambda: core.roles.describe_role(
+                    old.id, by=admin, name=name, alias=alias, description=old.description
+                ),
+                scope=f"role:{old.id}",
+                detail=f"was={old.name} name={name} alias={alias} {VIA}",
+            )
         have = {
             (g.pattern, g.scope)
             for g in core.permissions.holder_grants(role.holder)
@@ -221,6 +251,32 @@ def _role(args: argparse.Namespace, lang: str) -> int:
             added += 1
         key = "cli.operator.role_created" if created else "cli.operator.role_exists"
         return i18n.translate(key, lang, name=role.name, count=added)
+
+    return _run(args, lang, step)
+
+
+def _connection(args: argparse.Namespace, lang: str) -> int:
+    def step(core: Any, admin: Any) -> str:
+        from mvd.core.identity import Kind
+
+        def agent(name: str) -> Any:
+            found = core.identities.by_name(name)
+            if found is None or found.kind is not Kind.AGENT:
+                raise Refused(i18n.translate("cli.operator.no_agent", lang, name=name))
+            return found
+
+        one = agent(args.agent)
+        head = agent(args.of).id if args.of else None
+        _perform(
+            core,
+            admin,
+            lang,
+            "core.principal.manage",
+            lambda: core.identities.set_connection_of(one.id, head),
+            scope=f"principal:{one.id}",
+            detail=f"connection_of={head} {VIA}",
+        )
+        return i18n.translate("cli.operator.linked", lang, name=one.name)
 
     return _run(args, lang, step)
 

@@ -5,7 +5,7 @@ import { esc } from "/static/ds/js/nav.js";
 import { figurePage } from "/static/brand.js";
 import { formatDay } from "/static/ds/js/i18n.js";
 import {
-  ACCESS_ICONS, API, NAME_PATTERN, bindOnce, changer, confirmPart, credentialEntry, errorText, idFromHash, keepOnce, onceBoxes, onEach,
+  ACCESS_ICONS, API, NAME_PATTERN, agentChoice, bindOnce, changer, confirmPart, credentialEntry, errorText, idFromHash, keepOnce, onceBoxes, onEach,
   optional, quietIcon, recentPart, rights, rolesText, seenText, send, wakeErrorText,
 } from "/static/access.js";
 
@@ -34,7 +34,7 @@ function connectsText(ctx, agent) {
 
 // -- the list --------------------------------------------------------------------------------
 
-function agentRow(ctx, agent, wakes) {
+function agentRow(ctx, agent, wakes, connections = []) {
   const wake = wakes?.get(agent.id);
   const failing = Boolean(wake?.failures);
   const [icon, word, tone] = !agent.active
@@ -48,7 +48,9 @@ function agentRow(ctx, agent, wakes) {
   return `<li><a class="mvd-mon-row" href="${PAGE}/${esc(agent.id)}">${quietIcon(ctx, icon, ctx.t(word), tone)}
     <span class="mvd-mon-row__body"><strong>${esc(agent.name)}</strong>
     ${agent.roles ? `<span>${esc(rolesText(ctx, agent))}</span>` : ""}
-    <span class="ds-muted">${esc(facts.join(" · "))}</span></span></a></li>`;
+    <span class="ds-muted">${esc(facts.join(" · "))}</span></span></a>
+    ${connections.length ? `<details class="mvd-mon-more"><summary>${esc(ctx.t("agents.more_connections", { count: connections.length, name: agent.name }))}</summary>
+      <ul class="mvd-mon-list">${connections.map((c) => agentRow(ctx, c, wakes)).join("")}</ul></details>` : ""}</li>`;
 }
 
 async function showList(ctx) {
@@ -60,9 +62,11 @@ async function showList(ctx) {
   const isMachine = (a) => a.name.startsWith("machine.") && !(a.roles || []).length;
   const machines = all.filter((a) => a.active && isMachine(a));
   const agents = all.filter((a) => !isMachine(a));
-  const active = agents.filter((a) => a.active);
-  const paused = agents.filter((a) => !a.active);
-  const rows = (list) => `<ul class="mvd-mon-list">${list.map((a) => agentRow(ctx, a, wakes)).join("")}</ul>`;
+  // An agent is there once, with its connections under it; those of a paused agent stand alone.
+  const heads = agents.filter((a) => !agents.some((other) => other.active && other.id === a.connection_of));
+  const active = heads.filter((a) => a.active);
+  const paused = heads.filter((a) => !a.active);
+  const rows = (list) => `<ul class="mvd-mon-list">${list.map((a) => agentRow(ctx, a, wakes, a.active ? agents.filter((c) => c.connection_of === a.id) : [])).join("")}</ul>`;
   const nobody = people.every((p) => p.roles) && !people.some((p) => p.active && p.roles.some((r) => r.name === CONCIERGE));
   main.innerHTML = `<h1>${esc(t("agents.title"))}</h1><p>${esc(t("agents.intro"))}</p>
     ${onceBoxes(ctx, me)}
@@ -85,7 +89,10 @@ async function showConnect(ctx) {
     main.innerHTML = `<p><a href="${PAGE}">${esc(t("agents.back"))}</a></p><h1>${esc(t("agents.connect"))}</h1><p>${esc(t("access.error.forbidden"))}</p>`;
     return;
   }
-  const every = await ctx.json(`${API}/estate/roles`);
+  const [every, people] = await Promise.all([
+    ctx.json(`${API}/estate/roles`),
+    may("core.principal.read") ? optional(ctx.json(`${API}/principals`), []) : [],
+  ]);
   const roles = every.filter((r) => r.active);
   const wanted = new URLSearchParams(location.hash.split("?")[1] || "").get("role");
   const address = `${location.origin}/mcp`;
@@ -105,6 +112,7 @@ async function showConnect(ctx) {
       <label class="ds-field"><span class="ds-label">${esc(t("agents.key.role"))}</span>
       <select class="ds-select" name="role">${roles.map((r) => `<option value="${esc(r.id)}"${r.id === wanted ? " selected" : ""}>${esc(r.name)}</option>`).join("")}</select>
       <span class="ds-hint">${esc(t("agents.key.role_hint"))}</span></label>
+      ${agentChoice(ctx, people)}
       <fieldset class="ds-field mvd-choice"><legend class="ds-label">${esc(t("agents.key.via"))}</legend>
       <label class="ds-check"><input type="radio" name="via" value="bearer" checked> ${esc(t("agents.key.via_bearer"))}</label>
       <label class="ds-check"><input type="radio" name="via" value="url"> ${esc(t("agents.key.via_url"))}</label></fieldset>
@@ -133,7 +141,7 @@ async function showConnect(ctx) {
     const name = data.get("name").trim();
     button.disabled = true;
     try {
-      const answer = await send(ctx, `${API}/estate/roles/${encodeURIComponent(data.get("role"))}/connections`, "POST", { name, via: data.get("via"), days: Number(data.get("days")) });
+      const answer = await send(ctx, `${API}/estate/roles/${encodeURIComponent(data.get("role"))}/connections`, "POST", { name, via: data.get("via"), days: Number(data.get("days")), ...(data.get("agent") ? { agent: data.get("agent") } : {}) });
       const role = roles.find((r) => r.id === data.get("role"))?.name || "";
       keepOnce(answer.assignment, credentialEntry(ctx, answer, name, role, me.id));
       // Without the right to see agents there is no page to go to: show the key here.
@@ -208,6 +216,20 @@ function connectionsPart(ctx, agent, clients, tokens, may, me) {
     ${rows.length ? `<ul class="mvd-role__list">${rows.join("")}</ul>` : `<p class="ds-muted">${esc(t("agents.connections.empty"))}</p>`}</section>`;
 }
 
+// The agent this one is a connection of, or the connections it has itself.
+function belongsPart(ctx, agent, people, may) {
+  const { t } = ctx;
+  const link = (a) => `<a href="${PAGE}/${esc(a.id)}">${esc(a.name)}</a>`;
+  const own = people.filter((p) => p.connection_of === agent.id);
+  const head = people.find((p) => p.id === agent.connection_of);
+  const choice = !own.length && may("core.principal.manage") ? agentChoice(ctx, people, { but: agent.id, chosen: agent.connection_of || "" }) : "";
+  if (!own.length && !head && !choice) return "";
+  return `<section class="mvd-mon-section"><h2>${esc(t(own.length ? "agents.own_connections" : "agents.connection_of"))}</h2>
+    ${own.length ? `<ul class="mvd-role__list">${own.map((a) => `<li class="mvd-route">${link(a)}</li>`).join("")}</ul>` : `<p>${head ? link(head) : esc(t("agents.connection_of.none"))}</p>`}
+    ${choice ? `<details class="mvd-mon-more"><summary>${esc(t("agents.connection_of.change"))}</summary><form class="mvd-route-form" data-belongs>${choice}
+      <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("access.save"))}</button></div></form></details>` : ""}</section>`;
+}
+
 // How an agent is woken (ADR 0009 decision 5): a quiet line, and for whoever may set it a
 // small form. A webhook's secret is shown once, after saving; the key of a Claude task goes
 // the other way: into the vault, and never back to this page.
@@ -258,25 +280,28 @@ async function showAgent(ctx, id) {
     return;
   }
   const at = encodeURIComponent(id);
-  const [clients, tokens, wakes, roles, recent] = await Promise.all([
+  const [clients, tokens, wakes, roles, recent, people] = await Promise.all([
     ctx.json(`${API}/oauth/connections?principal=${at}`),
     ctx.json(`${API}/principals/${at}/tokens`),
     loadWakes(ctx, may),
     may(MANAGE) && may("core.role.read") ? optional(ctx.json(`${API}/estate/roles`), []) : [],
     may("core.audit.read") ? recentPart(ctx, "agent", agent.name) : "",
+    optional(ctx.json(`${API}/principals`), []),
   ]);
   const made = agent.created_by
     ? t("access.made_by", { date: formatDay(agent.created_at), name: agent.created_by })
     : t("access.made", { date: formatDay(agent.created_at) });
+  // Pausing the agent people see stops all of it; each connection is resumed on its own page.
+  const own = people.filter((p) => p.connection_of === id && p.active);
   const pause = !may("core.principal.manage")
     ? ""
     : agent.active
-      ? confirmPart(ctx, { label: t("agents.pause"), text: t("agents.pause_text"), attr: 'data-active="0"' })
+      ? confirmPart(ctx, { label: t("agents.pause"), text: t(own.length ? "agents.pause_all_text" : "agents.pause_text", { count: own.length }), attr: 'data-active="0"' })
       : `<button class="ds-btn" type="button" data-active="1">${esc(t("agents.resume"))}</button>`;
   main.innerHTML = `${back}<h1>${esc(agent.name)}</h1><p id="agents-status" role="status"></p>${onceBoxes(ctx, me)}
     <p class="mvd-mon-head">${quietIcon(ctx, agent.active ? "circle-check" : "clock", t(agent.active ? "agents.state.active" : "agents.state.paused"), agent.active ? "healthy" : "unknown")} ${esc(t(agent.active ? "agents.state.active" : "agents.state.paused"))}</p>
     <p>${esc(seenText(ctx, agent))}<br><span class="ds-muted">${esc(made)}</span></p>
-    ${rolesPart(ctx, agent, roles, may)}${connectionsPart(ctx, agent, clients, tokens, may, me)}
+    ${rolesPart(ctx, agent, roles, may)}${connectionsPart(ctx, agent, clients, tokens, may, me)}${belongsPart(ctx, agent, people, may)}
     ${wakes ? wakePart(ctx, wakes.get(id), may) : ""}${recent}
     ${pause ? `<section class="mvd-mon-section">${pause}</section>` : ""}`;
   bindOnce(ctx, main);
@@ -285,6 +310,8 @@ async function showAgent(ctx, id) {
   const on = onEach(main);
   on("[data-end-role]", "click", (el) =>
     change(() => send(ctx, `${API}/estate/assignments/${encodeURIComponent(el.dataset.endRole)}`, "DELETE"), "agents.role.ended"));
+  on("form[data-belongs]", "submit", (el, data) =>
+    change(() => send(ctx, `${API}/principals/${at}/connection-of`, "PUT", { agent: data.get("agent") || null }), "access.saved"));
   on("form[data-add-role]", "submit", (el, data) =>
     change(() => send(ctx, `${API}/estate/roles/${encodeURIComponent(data.get("role"))}/assignments`, "POST", { principal: id }), "agents.role.given"));
   on("[data-end-client]", "click", (el) =>
@@ -298,8 +325,19 @@ async function showAgent(ctx, id) {
       const now = await ctx.json(`${API}/me`).catch(() => me);
       keepOnce(`renew:${el.dataset.renew}`, credentialEntry(ctx, answer, agent.name, agent.roles?.find((r) => r.assignment === el.dataset.renew)?.name || "", now.id));
     }, "agents.connection.renewed"));
-  on("[data-active]", "click", (el) =>
-    change(() => send(ctx, `${API}/principals/${at}/active`, "PUT", { active: el.dataset.active === "1" }), "access.saved"));
+  on("[data-active]", "click", (el) => {
+    const active = el.dataset.active === "1";
+    const set = (one) => send(ctx, `${API}/principals/${encodeURIComponent(one)}/active`, "PUT", { active });
+    const left = [];
+    change(async () => {
+      await set(id);
+      // One that cannot be paused does not keep the others going.
+      for (const one of active ? [] : own) await set(one.id).catch(() => left.push(one.name));
+    }, "access.saved").then(() => {
+      const said = document.getElementById("agents-status");
+      if (left.length && said) said.textContent = t("agents.pause_left", { names: left.join(", ") });
+    });
+  });
   const wakeForm = main.querySelector("form[data-wake]");
   if (wakeForm) {
     const fit = () => {

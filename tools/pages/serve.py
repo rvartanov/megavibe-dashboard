@@ -129,6 +129,12 @@ class Seed:
         for role, agent in (("concierge", "assistant-a"), ("writer", "assistant-b")):
             made = self.core.roles.connect(roles[role], agent, by=admin, days=30)
             agents[agent] = {"Authorization": f"Bearer {made[-1]}"}
+        # A second connection of the first agent, and a role with an alias.
+        first = self.core.identities.by_name("assistant-a")
+        connect = self.core.roles.connect
+        connect(roles["concierge"], "assistant-a-2", by=admin, days=30, agent=first.id)
+        names = {"name": "writer", "alias": "scribe", "description": "Keeps the wiki"}
+        self.call(me, "PUT", f"core/estate/roles/{roles['writer']}", names)
         self.core.identities.add("sam", Kind.PERSON)
 
         # On, so the pages show the buttons; ``voice.mjs`` answers in place of the providers.

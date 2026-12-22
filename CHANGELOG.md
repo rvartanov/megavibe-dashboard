@@ -1,6 +1,10 @@
 # Changelog / Wijzigingen
 
 ## Unreleased / Niet uitgebracht
+- Tasks: the list of owners holds people and agents only, each once. An agent can have several connections, each with its own key, roles and name in the log ("Connection of" on the Agents page and while connecting); lists show the agent, and a task for it wakes whichever connection has the waker. A task that a role owns keeps that owner.
+- Taken: de lijst met eigenaren bevat alleen mensen en agents, elk één keer. Een agent kan meer verbindingen hebben, elk met een eigen sleutel, rollen en naam in het logboek ("Verbinding van" op de pagina Agents en bij het verbinden); lijsten tonen de agent, en een taak voor hem wekt de verbinding die de wekker heeft. Een taak van een rol houdt die eigenaar.
+- Roles can be renamed and have an alias, so a role can be named after its job while commands still find it by its old name; rights and keys stay (ADR 0003 decision 19, `mvd operator role --rename --alias`). A machine's own policy needs the new name at the same moment.
+- Rollen kun je hernoemen en een alias geven, zodat een rol naar het werk kan heten terwijl opdrachten hem nog onder de oude naam vinden; rechten en sleutels blijven (ADR 0003 besluit 19, `mvd operator role --rename --alias`). Het eigen beleid van een machine heeft op hetzelfde moment de nieuwe naam nodig.
 
 ## 0.0.1-alpha.1 - 23-12-2026
 - MVD has version numbers from now on, and release steps: `docs/releases.md` (#236). The first is 0.0.1-alpha.1, shown in Settings > About.

@@ -113,7 +113,9 @@ def _audience(core: Core, audience: str) -> tuple[str, bytes]:
         return service_scope(name), core.oidc.salt(service.client_id)
     if kind == "role":
         role = core.roles.role_by_name(name)
-        if role is None or not role.active:
+        # By its own name only: an alias can move to another role, and a receiver that checks
+        # the proof by itself could not tell.
+        if role is None or not role.active or role.name != name:
             raise unknown
         return role_scope(name), core.oidc.keys.derived(b"agent-token role " + name.encode())
     raise unknown

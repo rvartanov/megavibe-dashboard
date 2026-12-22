@@ -649,3 +649,40 @@ def test_a_token_only_to_look_changes_nothing(core: Core, client: TestClient) ->
     assert client.get("/api/core/principals", headers=headers).status_code == 200
     body = {"name": "person-a", "kind": "person"}
     assert client.post("/api/core/principals", json=body, headers=headers).status_code == 403
+
+
+def test_an_agent_becomes_a_connection_and_a_role_gets_a_name(
+    core: Core, client: TestClient
+) -> None:
+    admin = _admin(core)
+    me = _bearer(core, admin)
+    agent = core.identities.add("agent-x", Kind.AGENT)
+    role = core.roles.create_role("agent-x", by=admin)
+    entity, _, _ = core.roles.connect(role.id, "agent-x-one", by=admin, days=5)
+    url = f"/api/core/principals/{entity.id}/connection-of"
+    assert client.put(url, json={"agent": agent.id}, headers=me).status_code == 403
+    _strong(core, client, admin)
+    answer = client.put(url, json={"agent": agent.id}, headers=ORIGIN)
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["connection_of"] == agent.id
+    listed = client.get("/api/core/principals").json()
+    shown = {p["name"]: p["connection_of"] for p in listed}
+    assert shown["agent-x-one"] == agent.id
+    assert shown["agent-x"] is None
+    assert client.put(url, json={"agent": admin.id}, headers=ORIGIN).status_code == 400
+    assert client.put(url, json={"agent": None}, headers=ORIGIN).json()["connection_of"] is None
+    # An agent that may manage the one but not the other cannot link them.
+    core.permissions.grant(
+        agent, by=admin, pattern="core.principal.manage", scope=f"principal:{entity.id}"
+    )
+    client.cookies.clear()
+    mine = client.put(url, json={"agent": agent.id}, headers=_bearer(core, agent))
+    assert mine.status_code == 403
+    # A role is renamed in a strong sign-in only, like its other lasting changes.
+    path = f"/api/core/estate/roles/{role.id}"
+    names = {"name": "devops", "alias": "agent-x", "description": "Keeps things running"}
+    assert client.put(path, json=names, headers=me).status_code == 403
+    _strong(core, client, admin)
+    named = client.put(path, json=names, headers=ORIGIN)
+    assert named.status_code == 200, named.text
+    assert (named.json()["name"], named.json()["alias"]) == ("devops", "agent-x")

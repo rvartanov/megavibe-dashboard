@@ -22,7 +22,7 @@ function roleRow(ctx, role) {
   const names = open(role).map(holderName);
   const facts = [names.length ? t("roles.filled", { names: names.join(", ") }) : t("roles.assignments.empty"), t("roles.count", { count: role.grants.length })];
   return `<li><a class="mvd-mon-row" href="${PAGE}/${esc(role.id)}">${quietIcon(ctx, role.active ? "circle-check" : "clock", t(role.active ? "roles.active" : "roles.paused"), role.active ? "healthy" : "unknown")}
-    <span class="mvd-mon-row__body"><strong>${esc(role.name)}</strong>${role.description ? `<span>${esc(role.description)}</span>` : ""}
+    <span class="mvd-mon-row__body"><strong>${esc(role.name)}</strong>${role.alias ? `<span>${esc(t("roles.also", { name: role.alias }))}</span>` : ""}${role.description ? `<span>${esc(role.description)}</span>` : ""}
     <span class="ds-muted">${esc(facts.join(" · "))}</span></span></a></li>`;
 }
 
@@ -82,6 +82,20 @@ function filledPart(ctx, role, people, may, me) {
     ${rows ? `<ul class="mvd-role__list">${rows}</ul>` : `<p class="ds-muted">${esc(t("roles.assignments.empty"))}</p>`}${add}</section>`;
 }
 
+// What the role is called: the name says what it is, the alias who people know it as.
+function namesPart(ctx, role) {
+  const { t } = ctx;
+  const input = (name, label, value, hint, more) => `<label class="ds-field"><span class="ds-label">${esc(t(label))}</span>
+    <input class="ds-input" name="${name}" value="${esc(value)}" autocomplete="off" ${more}>${hint ? `<span class="ds-hint">${esc(t(hint))}</span>` : ""}</label>`;
+  const slug = `maxlength="48" pattern="${NAME_PATTERN}" autocapitalize="none" spellcheck="false"`;
+  return `<details class="mvd-mon-more"><summary>${esc(t("roles.rename"))}</summary><form class="mvd-route-form" data-names>
+    ${input("name", "roles.name", role.name, "roles.name_hint", `required ${slug}`)}
+    ${input("alias", "roles.alias", role.alias || "", "roles.alias_hint", slug)}
+    ${input("description", "roles.description", role.description, "", 'maxlength="500"')}
+    <p class="ds-hint">${esc(t("roles.rename_hint"))}</p>
+    <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("access.save"))}</button></div></form></details>`;
+}
+
 async function showRole(ctx, id) {
   const { t, main } = ctx;
   const { me, may } = await rights(ctx);
@@ -108,7 +122,8 @@ async function showRole(ctx, id) {
       : `<button class="ds-btn" type="button" data-active="1">${esc(t("roles.resume"))}</button>`;
   main.innerHTML = `${back}<h1>${esc(role.name)}</h1><p id="roles-status" role="status"></p>
     <p class="mvd-mon-head">${quietIcon(ctx, role.active ? "circle-check" : "clock", state, role.active ? "healthy" : "unknown")} ${esc(state)}</p>
-    ${role.description ? `<p>${esc(role.description)}</p>` : ""}
+    ${role.alias ? `<p>${esc(t("roles.also", { name: role.alias }))}</p>` : ""}${role.description ? `<p>${esc(role.description)}</p>` : ""}
+    ${may(MANAGE) && !mine ? namesPart(ctx, role) : ""}
     ${rightsPart(ctx, { title: t("roles.grants"), grants: outsideVault(role.grants, vault), rights: choice, can, empty: t("roles.grants.empty") })}
     ${roleVaultPart(ctx, role, vault, can)}
     ${mine && may("core.grant.manage") ? `<p class="ds-muted">${esc(t("roles.own"))}</p>` : ""}
@@ -120,6 +135,8 @@ async function showRole(ctx, id) {
   const on = onEach(main);
   bindRights(ctx, change, `${API}/estate/roles/${at}/grants`);
   bindRoleVault(ctx, change, `${API}/estate/roles/${at}/grants`);
+  on("form[data-names]", "submit", (el, data) =>
+    change(() => send(ctx, `${API}/estate/roles/${at}`, "PUT", { name: data.get("name").trim(), alias: data.get("alias").trim() || null, description: data.get("description").trim() }), "access.saved"));
   on("[data-end]", "click", (el) =>
     change(() => send(ctx, `${API}/estate/assignments/${encodeURIComponent(el.dataset.end)}`, "DELETE"), "roles.assignment.ended"));
   on("form[data-assign]", "submit", (el, data) =>

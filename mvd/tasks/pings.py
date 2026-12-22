@@ -2,9 +2,9 @@
 at 08:00 on the day it is due.
 
 A person is told as they chose for tasks (:meth:`mvd.core.push.Push.event`); an agent is
-woken (:mod:`mvd.core.wake`); a role reaches everyone who fills it; a group gets nothing, its
-members see the task under Mine. The message holds the task's number and a link only: what
-the task says shows after sign-in.
+woken, through its connections too (:mod:`mvd.core.wake`); a role reaches everyone who fills
+it; a group gets nothing, its members see the task under Mine. The message holds the task's
+number and a link only: what the task says shows after sign-in.
 """
 
 from __future__ import annotations
@@ -29,12 +29,23 @@ def local_now(core: Core, now: datetime | None = None) -> datetime:
     return (now or datetime.now(UTC)).astimezone(ZoneInfo(core.settings.text(TIMEZONE) or "UTC"))
 
 
+def reads(core: Core, who: Principal, scope: str) -> bool:
+    """Whether someone reads a board: with their own or their groups' rights, or through a
+    role they fill right now."""
+    return core.permissions.allowed(who, READ, scope) or any(
+        core.permissions.holder_allowed(role.holder, READ, scope)
+        for _, role in core.roles.live_roles(who)
+    )
+
+
 def _owners(core: Core, task: Task) -> list[Principal]:
     if task.owner is None:
         return []
     if task.owner_kind == "principal":
-        found = core.identities.get(task.owner)
-        return [found] if found is not None and found.active else []
+        # An agent is also reached through its connections that work on the board: the waker
+        # can be on any of them.
+        party = [p for ref in core.identities.party(task.owner) if (p := core.identities.get(ref))]
+        return [p for p in party if p.active and (p.id == task.owner or reads(core, p, task.scope))]
     if task.owner_kind == "role":
         return [
             p
@@ -56,9 +67,11 @@ def _page(core: Core, person: Principal, task: Task) -> str:
 
 
 def ping(core: Core, task: Task, key: str, ref: str, *, but: str | None = None) -> None:
-    """Tell the owner, except principal ``but`` (nobody is told of their own change). ``ref``
-    names the occasion: a person hears about it once."""
-    owners = [p for p in _owners(core, task) if p.id != but]
+    """Tell the owner, except principal ``but`` (nobody is told of their own change; an agent
+    and its connections count as one). ``ref`` names the occasion: a person hears about it
+    once."""
+    own = core.identities.party(but) if but is not None else []
+    owners = [p for p in _owners(core, task) if p.id not in own]
     core.wakes.wake(p.id for p in owners if p.kind is Kind.AGENT)
     for person in owners:
         if person.kind is not Kind.PERSON:

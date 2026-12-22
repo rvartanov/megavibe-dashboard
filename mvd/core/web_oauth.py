@@ -302,6 +302,8 @@ class OAuthDecision(BaseModel):
     # (ADR 0003: an assignment always carries a whole role).
     grants: list[SeparateGrant] | None = Field(default=None, min_length=1, max_length=30)
     name: str | None = Field(default=None, min_length=1, max_length=48)
+    # The id of the agent this is one more connection of (ADR 0003 decision 19).
+    agent: str | None = Field(default=None, max_length=64)
     days: int = Field(default=DEFAULT_TOKEN_DAYS, ge=1, le=MAX_TOKEN_DAYS)
 
 
@@ -383,7 +385,7 @@ def api_routes(api: APIRouter, core: Core) -> None:
 
         def run() -> tuple[Principal, str, str]:
             entity, assignment, _ = core.roles.connect(
-                role_id, name, by=who, days=body.days, via=None
+                role_id, name, by=who, days=body.days, via=None, agent=body.agent
             )
             extras = [core.roles.assign(r, by=who, principal=entity).id for r in also]
             redirect = core.oauth.approve(
@@ -399,6 +401,7 @@ def api_routes(api: APIRouter, core: Core) -> None:
                 run,
                 scope=f"role:{role_id}",
                 detail=f"connect name={name} via=oauth days={body.days}"
+                + (f" agent={body.agent}" if body.agent else "")
                 + (f" also={' '.join(also)}" if also else ""),
                 outcome_detail=lambda r: f"principal={r[0].id} assignment={r[1]}",
                 at_least=strictest([m for m in modes if m is not None] + [Mode.FREE]),
@@ -448,7 +451,9 @@ def _connect_with_rights(core: Core, who: Principal, request_id: str, body: OAut
                 scope=wanted.scope,
                 mode=wanted.mode,
             )
-        entity, assignment, _ = core.roles.connect(role.id, name, by=who, days=body.days, via=None)
+        entity, assignment, _ = core.roles.connect(
+            role.id, name, by=who, days=body.days, via=None, agent=body.agent
+        )
         redirect = core.oauth.approve(
             request_id, entity=entity, assignment=assignment.id, days=body.days, by=who
         )
@@ -461,7 +466,11 @@ def _connect_with_rights(core: Core, who: Principal, request_id: str, body: OAut
             who,
             "core.role.manage",
             run,
-            detail=f"connect name={name} via=oauth days={body.days} rights={rights}"[:600],
+            detail=(
+                f"connect name={name} via=oauth days={body.days}"
+                + (f" agent={body.agent}" if body.agent else "")
+                + f" rights={rights}"
+            )[:600],
             outcome_detail=lambda r: f"role={r[2]} principal={r[0].id} assignment={r[1]}",
             at_least=grant_mode or Mode.FREE,
         )
