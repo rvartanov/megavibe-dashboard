@@ -244,7 +244,11 @@ class AuditChain:
         """The newest ``limit`` entries, newest first. With ``actor`` (``agent:<name>``,
         ``person:<name>`` or ``role:<name>``) only those that name it as acting, also when it
         acted as a role or for someone."""
-        only = "WHERE instr(' ' || actor || ' ', ' ' || ? || ' ') > 0 " if actor else ""
+        only = (
+            "WHERE instr(' ' || replace(actor, ',', ' ') || ' ', ' ' || ? || ' ') > 0 "
+            if actor
+            else ""
+        )
         with self._store.reading() as conn:
             rows = conn.execute(
                 f"SELECT {', '.join(_FIELDS)} FROM audit_log {only}ORDER BY seq DESC LIMIT ?",  # noqa: S608

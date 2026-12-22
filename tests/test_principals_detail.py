@@ -3,6 +3,7 @@ connections and a one-time sign-in link for another person. Synthetic data."""
 
 from __future__ import annotations
 
+import sqlite3
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -16,7 +17,7 @@ from mvd.core.context import Core
 from mvd.core.identity import Kind, Principal
 from mvd.core.oauth import digest
 from mvd.core.permissions import Mode
-from mvd.core.sessions import COOKIE
+from mvd.core.sessions import COOKIE, SessionError
 
 MVD = "https://mvd.example.test"
 ORIGIN = {"Origin": MVD}
@@ -167,13 +168,14 @@ def test_the_audit_can_be_read_for_one_actor(core: Core, client: TestClient) -> 
         "agent:a",
         "role:watcher via agent:a",
         "agent:ab",
-        "role:x via agent:ab with role:y",
+        "role:x via agent:ab with role:y,role:z",
     ):
         core.audit.append(actor, "core.role.manage", "core", "ok")
     found = client.get(
         "/api/core/audit", params={"actor": "agent:a"}, headers=_bearer(core, admin)
     ).json()
     assert [e["actor"] for e in found] == ["role:watcher via agent:a", "agent:a"]
+    assert len(core.audit.recent(10, "role:z")) == 1
 
 
 # -- OAuth connections ----------------------------------------------------------------------
@@ -289,13 +291,13 @@ def test_the_other_person_is_told_about_the_link(
     monkeypatch.setattr(
         web_principals,
         "method_notice",
-        lambda _core, who, action, _bg: told.append((who.name, action)),
+        lambda _core, who, _action, _bg, what: told.append((who.name, what)),
     )
     admin = _admin(core)
     person = core.identities.add("person-a", Kind.PERSON)
     _strong(core, client, admin)
     assert _link(client, person).status_code == 201
-    assert told == [("person-a", "core.session.link")]
+    assert told == [("person-a", "mail.notice.link_for_you")]
 
 
 def test_a_link_needs_a_fresh_strong_browser_session(core: Core, client: TestClient) -> None:
@@ -333,6 +335,45 @@ def test_a_link_never_gives_more_rights_than_the_maker_has(core: Core, client: T
     core.permissions.grant_holder(role.holder, by=admin, pattern="core.token.issue")
     core.roles.assign(role.id, by=admin, principal=person)
     assert _link(client, person).status_code == 403
+
+
+def test_a_link_is_only_for_a_person_who_cannot_sign_in_yet(core: Core, client: TestClient) -> None:
+    admin = _admin(core)
+    person = core.identities.add("person-a", Kind.PERSON)
+    _strong(core, client, admin)
+    first = _link(client, person).json()["path"].removeprefix("/#link=")
+    opened, _, _ = core.sessions.redeem_link(first)
+    unused = _link(client, person).json()["path"].removeprefix("/#link=")
+    # A newer link ends what an earlier one opened, and an earlier unused link.
+    assert core.sessions.lookup(opened) is None
+    assert _link(client, person).status_code == 201
+    with pytest.raises(SessionError):
+        core.sessions.redeem_link(unused)
+    token_id = _passkey(core, person)
+    # Also when someone revoked the token behind the passkey, so that it no longer works.
+    core.identities.revoke_token(token_id)
+    refused = _link(client, person)
+    assert refused.status_code == 409
+    assert refused.json()["detail"]["code"] == "has_sign_in"
+
+
+def test_a_busy_database_does_not_fail_the_call(
+    core: Core, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    who = core.identities.add("agent-a", Kind.AGENT)
+
+    def locked() -> None:
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(core.store, "transaction", locked)
+    core.identities.seen(who.id)
+
+
+def test_roles_show_only_with_the_right_to_read_them(core: Core, client: TestClient) -> None:
+    admin = _admin(core)
+    reader = core.identities.add("person-a", Kind.PERSON)
+    core.permissions.grant(reader, by=admin, pattern="core.principal.read")
+    assert _detail(client, admin, _bearer(core, reader))["roles"] is None
 
 
 def test_a_link_needs_the_right_by_name_and_an_active_other_person(

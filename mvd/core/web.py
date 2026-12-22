@@ -590,20 +590,25 @@ METHODS_LINK = "#/passkeys"
 
 
 def method_notice(
-    core: Core, who: Principal, action: str, background: BackgroundTasks, also: str = ""
+    core: Core,
+    who: Principal,
+    action: str,
+    background: BackgroundTasks,
+    also: str = "",
+    what: str = "",
 ) -> None:
     """The security notice for a sign-in method added or removed (issue 5): a mail to the
     confirmed address (and ``also``, an old address), and a push when the person has a
-    device for it. It names the change only, never a secret, code or address."""
-    texts = {"what": "action." + action}
+    device for it. It names the change only (``what``, a catalogue key, or else the action),
+    never a secret, code or address."""
+    what = what or "action." + action
+    texts = {"what": what}
     for address in {core.credentials.notice_address(who), also or None} - {None}:
         background.add_task(send_mail, core, str(address), "mail.notice", texts)
     if not core.push.has_devices(who.id):
         return
     try:
-        core.push.from_system(
-            who, both("push.message.signin_change"), both("action." + action), METHODS_LINK
-        )
+        core.push.from_system(who, both("push.message.signin_change"), both(what), METHODS_LINK)
     except PushError as exc:  # the mail still goes; a push is extra
         log.warning("sign-in notice not pushed: %s", type(exc).__name__)
 

@@ -223,14 +223,25 @@ class Sessions:
 
     # -- sign-in links ----------------------------------------------------
 
-    def new_link(self, principal_id: str) -> str:
-        """A secret for a one-time sign-in link of an active person (shown once)."""
+    def new_link(self, principal_id: str, *, only: bool = False) -> str:
+        """A secret for a one-time sign-in link of an active person (shown once). With
+        ``only`` it is the one way in: earlier unused links and open sessions of the person
+        end, so whoever made or opened an earlier link does not stay signed in as them."""
         person = self._identities.get(principal_id)
         if person is None or not person.active or person.kind is not Kind.PERSON:
             raise SessionError("a sign-in link is for an active person")
         secret = secrets.token_urlsafe(32)
         now = datetime.now(UTC)
         with self._store.transaction() as conn:
+            if only:
+                conn.execute(
+                    "UPDATE signin_link SET used_at = ? WHERE principal = ? AND used_at IS NULL",
+                    (iso(now), person.id),
+                )
+                conn.execute(
+                    "UPDATE web_session SET ended_at = ? WHERE principal = ? AND ended_at IS NULL",
+                    (iso(now), person.id),
+                )
             conn.execute(
                 "INSERT INTO signin_link (hash, principal, created_at, expires_at)"
                 " VALUES (?, ?, ?, ?)",

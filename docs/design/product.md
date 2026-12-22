@@ -169,12 +169,13 @@ Superseded in wording and layout by [monitoring.md](monitoring.md); the routes b
 - List: name, sign-in methods as icons (passkey, password+second step, mail confirmed), roles,
   last seen, active. "Add person" → name → one-time sign-in link shown once (today
   `mvd init` / `mvd link` only).
-- Detail: roles and own grants (add/remove, scope, mode), tokens, "New sign-in link"
-  (recovery by the maintainer), deactivate. Never shows or sets another person's password.
+- Detail: roles and own grants (add/remove, scope, mode), tokens, "First sign-in link"
+  (while the person cannot sign in yet), deactivate. Never shows or sets another person's password.
 - Exists: principals/grants/tokens routes above. Missing: sign-in method summary per person
   (`methods: {passkeys: n, password, totp, email_confirmed}`) in `GET /core/principals/{id}`;
-  `POST /core/principals/{id}/link` (make a one-time link; today only the CLI `mvd link`
-  makes one, `/session/link` only redeems it): risky, fresh session, not proposable.
+  `POST /core/principals/{id}/link` (a first sign-in link, only for a person without a passkey
+  or password, so a maintainer never acts as someone with an account; recovery stays mail or
+  the CLI `mvd link`): risky, fresh session, not proposable.
 
 ### 2.10 Roles (`#/roles`, detail `#/roles/{id}`)
 - Purpose: the jobs in the estate and exactly what each may do.

@@ -17,6 +17,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import logging
 import re
 import secrets
 import sqlite3
@@ -25,6 +26,8 @@ from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 
 from mvd.core.storage import Migration, Schema, Store, utc_now
+
+log = logging.getLogger(__name__)
 
 TOKEN_PREFIX = "mvd_"  # noqa: S105 (a prefix, not a secret)
 MAX_TOKEN_LENGTH = 200
@@ -372,7 +375,8 @@ class Identities:
         return str(row[0]) if row and row[0] is not None else None
 
     def seen(self, principal_id: str) -> None:
-        """The principal made an authenticated call or visit; written once a minute."""
+        """The principal made an authenticated call or visit; written once a minute. Best
+        effort: a database busy with another writer never fails the call itself."""
         now = datetime.now(UTC)
         cutoff = (now - timedelta(seconds=SEEN_SECONDS)).isoformat(timespec="microseconds")
         with self._store.reading() as conn:
@@ -381,11 +385,14 @@ class Identities:
             ).fetchone()
         if row is None or (row[0] is not None and str(row[0]) > cutoff):
             return
-        with self._store.transaction() as conn:
-            conn.execute(
-                "UPDATE principal SET last_seen_at = ? WHERE id = ?",
-                (now.isoformat(timespec="microseconds"), principal_id),
-            )
+        try:
+            with self._store.transaction() as conn:
+                conn.execute(
+                    "UPDATE principal SET last_seen_at = ? WHERE id = ?",
+                    (now.isoformat(timespec="microseconds"), principal_id),
+                )
+        except sqlite3.OperationalError as exc:
+            log.warning("last seen not written: %s", exc)
 
     def times(self) -> dict[str, tuple[str, str | None]]:
         """``{principal id: (created_at, last_seen_at)}`` of every principal."""

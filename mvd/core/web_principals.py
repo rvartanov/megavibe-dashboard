@@ -1,12 +1,15 @@
 """The people and agents API under ``/api/core/principals`` (design plan step 7): who there
 is with their roles and when they were last seen, one of them in detail, the OAuth
-connections of the agents, and a one-time sign-in link for another person.
+connections of the agents, and a first sign-in link for another person.
 
-A sign-in link signs its reader in as that person, so making one for someone else is as far
-as a maintainer can go for another account. It is recovery, with these limits: a person in a
-fresh browser session of a strong sign-in, holding ``core.principal.link`` and every right the
-other person has (nobody gains rights through it); the link works once, for a short time; it
-is audited, and the other person gets the same notice as for a change to their sign-in.
+A sign-in link signs its reader in as that person, and what the reader sets up then stays.
+So making one for someone else is only for a person who cannot sign in yet: they have no
+passkey and no password. For a person with an account it would let a maintainer act as them
+(decide their own requests, read what is theirs); recovery is then the person's own link by
+mail, or ``mvd link`` on the server. The maker is a person in a fresh browser session of a
+strong sign-in, holding ``core.principal.link`` and every right the other person has. The
+link works once, for a short time, and ends earlier links and sessions of the person; it is
+audited and the person is told.
 """
 
 from __future__ import annotations
@@ -29,10 +32,13 @@ from mvd.core.web import (
 from mvd.core.web_settings import strong_session
 
 READ = "core.principal.read"
+ROLES = "core.role.read"
 REVOKE = "core.token.revoke"
 
 
-def _view(core: Core, p: Principal, times: dict[str, tuple[str, str | None]]) -> dict[str, Any]:
+def _view(
+    core: Core, who: Principal, p: Principal, times: dict[str, tuple[str, str | None]]
+) -> dict[str, Any]:
     created, seen = times.get(p.id, (None, None))
     return {
         **_principal_json(p),
@@ -48,7 +54,10 @@ def _view(core: Core, p: Principal, times: dict[str, tuple[str, str | None]]) ->
                 "ends_at": a.ends_at,
             }
             for a, role in core.roles.live_roles(p)
-        ],
+        ]
+        # Who fills which role is for whoever may read the roles.
+        if core.permissions.allowed(who, ROLES)
+        else None,
     }
 
 
@@ -64,7 +73,7 @@ def routes(api: APIRouter, core: Core) -> None:
     def principals(who: CallerDep) -> list[dict[str, Any]]:
         def run() -> list[dict[str, Any]]:
             times = core.identities.times()
-            return [_view(core, p, times) for p in core.identities.all()]
+            return [_view(core, who, p, times) for p in core.identities.all()]
 
         return perform(core, who, READ, run)
 
@@ -75,7 +84,7 @@ def routes(api: APIRouter, core: Core) -> None:
             maker = core.identities.created_by(target.id)
             named = core.identities.get(maker) if maker else None
             answer = {
-                **_view(core, target, core.identities.times()),
+                **_view(core, who, target, core.identities.times()),
                 "created_by": named.name if named else None,
             }
             if target.kind is Kind.PERSON:
@@ -88,7 +97,7 @@ def routes(api: APIRouter, core: Core) -> None:
     def sign_in_link(
         principal_id: str, who: BrowserDep, request: Request, background: BackgroundTasks
     ) -> dict[str, Any]:
-        """A one-time sign-in link for another person, shown once."""
+        """A first sign-in link for another person, shown once."""
         strong_session(core, request, who, f"principal:{principal_id}", LINK_FOR)
 
         def run() -> str:
@@ -106,13 +115,24 @@ def routes(api: APIRouter, core: Core) -> None:
                         " than you",
                     },
                 )
+            if core.credentials.has_own(target.id):
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT,
+                    {
+                        "code": "has_sign_in",
+                        "message": "this person can already sign in; they get back in with a"
+                        " link by mail, or with mvd link on the server",
+                    },
+                )
             try:
-                return core.sessions.new_link(target.id)
+                return core.sessions.new_link(target.id, only=True)
             except SessionError as exc:
                 raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from None
 
         secret = perform(core, who, LINK_FOR, run, scope=f"principal:{principal_id}")
-        method_notice(core, target_of(principal_id), "core.session.link", background)
+        method_notice(
+            core, target_of(principal_id), LINK_FOR, background, what="mail.notice.link_for_you"
+        )
         # In the fragment: it never reaches a server log or a Referer header.
         return {"path": f"/#link={secret}", "minutes": LINK_MINUTES}
 
@@ -122,6 +142,7 @@ def routes(api: APIRouter, core: Core) -> None:
 
         def run() -> list[dict[str, Any]]:
             names = {p.id: p.name for p in core.identities.all()}
+            roles = core.permissions.allowed(who, ROLES)
             found = []
             for c in core.oauth.connections(principal):
                 assignment = core.roles.assignment(c.assignment)
@@ -130,7 +151,7 @@ def routes(api: APIRouter, core: Core) -> None:
                     {
                         **c.__dict__,
                         "principal_name": names.get(c.principal),
-                        "role": role.name if role else None,
+                        "role": role.name if role and roles else None,
                     }
                 )
             return found

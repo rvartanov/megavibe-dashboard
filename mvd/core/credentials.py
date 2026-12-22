@@ -299,6 +299,17 @@ class Credentials:
                 "email_confirmed": _confirmed_address(conn, principal_id) is not None,
             }
 
+    def has_own(self, principal_id: str) -> bool:
+        """Whether a person set up a passkey or a password of their own, also a passkey that
+        does not work now (its token revoked by someone else, or made for an old address)."""
+        with self._store.reading() as conn:
+            row = conn.execute(
+                "SELECT EXISTS (SELECT 1 FROM passkey WHERE principal = ?)"
+                " OR EXISTS (SELECT 1 FROM person_password WHERE principal = ?)",
+                (principal_id, principal_id),
+            ).fetchone()
+        return bool(row[0])
+
     # -- the authenticator ------------------------------------------------
 
     def totp_begin(self, who: Principal) -> tuple[str, str]:
