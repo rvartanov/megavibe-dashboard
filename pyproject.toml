@@ -1,6 +1,6 @@
 [project]
 name = "megavibe-dashboard"
-version = "0.0.1.dev0"
+version = "0.0.1-alpha.1"
 description = "MegaVibe Dashboard: one dashboard for the whole estate, for people and AI agents"
 readme = "README.md"
 license = "MIT"
