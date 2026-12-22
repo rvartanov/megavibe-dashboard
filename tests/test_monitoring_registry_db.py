@@ -414,6 +414,17 @@ def test_without_a_file_there_is_nothing_to_import(tmp_path: Path) -> None:
 # -- the command line --------------------------------------------------------------------
 
 
+def test_the_export_keeps_the_machine_that_measures() -> None:
+    """Without ``via`` an exported agent check could not be read back."""
+    registry = monitoring.load_registry(EXAMPLE)
+    assert any(c.via for c in registry.checks.values())
+    for hide in (False, True):
+        back = parse(tomllib.loads(dump(registry, hide_keys=hide)), known_types())
+        assert {c.id: c.via for c in back.checks.values()} == {
+            c.id: c.via for c in registry.checks.values()
+        }
+
+
 def test_the_command_line_imports_and_exports(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

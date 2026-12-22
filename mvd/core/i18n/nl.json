@@ -825,6 +825,7 @@
   "monitoring.type.memory": "Geheugen",
   "monitoring.type.push": "Meldt zich",
   "monitoring.type.reboot": "Herstart nodig",
+  "monitoring.type.site": "Beveiliging openbare site",
   "monitoring.type.tcp": "Poort antwoordt",
   "monitoring.type.tls": "Certificaat geldig",
   "monitoring.type.units": "Systeemdiensten draaien",
