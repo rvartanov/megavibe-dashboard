@@ -57,7 +57,6 @@ from mvd.core.actions import Action, Risk
 from mvd.core.context import Core
 from mvd.core.domain import Domain, NavItem
 from mvd.core.identity import Kind, Principal
-from mvd.core.mcp import credential_still_valid
 from mvd.core.permissions import Mode, RoleTemplate
 from mvd.core.tools import Tool, ToolError
 from mvd.core.web import CallerDep
@@ -612,10 +611,8 @@ def tools(core: Core) -> list[Tool]:
         timeout = _integer(args, "timeout_seconds", WAIT_DEFAULT)
 
         def still() -> Principal | None:
-            # The caller as it called (a role token stays that role), while its credential
-            # still signs in (an expired or revoked token ends the wait) and it is active.
-            if not credential_still_valid():
-                return None
+            # The caller as it called (a role token stays that role), while it is active.
+            # Rechecking the MCP credential itself comes with the core hook (own pull request).
             found = core.identities.get(who.id)
             return who if found is not None and found.active else None
 

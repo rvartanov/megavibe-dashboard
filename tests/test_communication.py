@@ -582,23 +582,6 @@ def test_hub_wait_me_participants_and_attention_act(core: Core, admin: Principal
         _tool(core, b, "hub_wait", {"scope": "everything", "timeout_seconds": 1})
 
 
-def test_hub_wait_ends_when_the_mcp_credential_no_longer_signs_in(
-    core: Core, admin: Principal
-) -> None:
-    from mvd.core import mcp
-
-    _someone(core, admin, "agent-lead", (*MEMBER, TASK_ASSIGN))
-    b, _ = _someone(core, admin, "agent-b")
-    reset = mcp._still_valid.set(lambda: False)
-    try:
-        began = time.monotonic()
-        with pytest.raises(ToolError):
-            _tool(core, b, "hub_wait", {"timeout_seconds": 30})
-        assert time.monotonic() - began < 5
-    finally:
-        mcp._still_valid.reset(reset)
-
-
 def test_hub_wait_reads_every_batch_before_it_sleeps(
     core: Core, admin: Principal, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -29,7 +29,7 @@ import copy
 import json
 import logging
 import re
-from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any
 
@@ -116,16 +116,6 @@ RESERVED: Mapping[str, Mapping[str, Any]] = {
 }
 
 _caller: ContextVar[Principal | None] = ContextVar("mvd_mcp_caller", default=None)
-# Checks again that the credential of the running call still signs in as its caller (a
-# long tool such as ``hub_wait`` asks it on every look; an expired or revoked token ends it).
-_still_valid: ContextVar[Callable[[], bool] | None] = ContextVar("mvd_mcp_still", default=None)
-
-
-def credential_still_valid() -> bool:
-    """True while the credential of the running MCP call still signs in as the same
-    caller; True outside an MCP call (the caller checks its own credential there)."""
-    check = _still_valid.get()
-    return True if check is None else check()
 
 
 def tools_of(core: Core) -> dict[str, Tool]:
@@ -355,15 +345,9 @@ class McpServer:
         kind, _, token = header.partition(" ")
         secret = scope.get("path_params", {}).get("secret")
         who = None
-        again: Callable[[], Principal | None] | None = None
         if isinstance(secret, str):
             # A secret URL (decision 9c) is the only credential on that address.
-            if not header:
-                url_secret = secret
-
-                def again() -> Principal | None:
-                    return self._core.identities.authenticate(url_secret, via="url")
-
+            who = None if header else self._core.identities.authenticate(secret, via="url")
             header = header or "secret-url"
         elif kind.lower() == "bearer" and token.strip():
             presented = token.strip()
@@ -373,16 +357,9 @@ class McpServer:
 
                 # Its audience: only the MCP server address the grant was made for.
                 issuer = issuer_of(self._core, request)
-
-                def again() -> Principal | None:
-                    return self._core.oauth.authenticate(presented, issuer=issuer)
+                who = self._core.oauth.authenticate(presented, issuer=issuer)
             else:
-
-                def again() -> Principal | None:
-                    return self._core.identities.authenticate(presented)
-
-        if again is not None:
-            who = again()
+                who = self._core.identities.authenticate(presented)
         if who is None:
             # As on the API: a valid token always works; only failing clients slow down.
             try:
@@ -408,16 +385,8 @@ class McpServer:
         if who.kind is Kind.AGENT:
             # An agent that calls in has seen what it was woken for (no reminder).
             await anyio.to_thread.run_sync(self._core.wakes.seen, who.id)
-        signed_in = who
-
-        def still_valid() -> bool:
-            found = again() if again is not None else None
-            return found is not None and found.id == signed_in.id
-
         reset = _caller.set(who)
-        reset_check = _still_valid.set(still_valid)
         try:
             await self._asgi(scope, receive, send)
         finally:
-            _still_valid.reset(reset_check)
             _caller.reset(reset)
