@@ -1444,7 +1444,7 @@
   "system.error.not_configured": "Er is geen Caddy ingesteld, dus routes zijn niet te wijzigen.",
   "system.error.nothing_changed": "Er zou niets veranderen.",
   "system.error.order_action_unknown": "Deze machine heeft geen actie met deze naam.",
-  "system.error.order_hidden_parameter": "Een mens kan deze opdracht niet goedkeuren: de goedkeuring zou een van de waarden verbergen.",
+  "system.error.order_hidden_parameter": "Een mens kan deze opdracht niet goedkeuren: de goedkeuring zou een van de waarden verbergen of een geheim tonen.",
   "system.error.order_key_unusable": "De sleutel die opdrachten tekent is geen privébestand van de server.",
   "system.error.order_not_allowed_there": "De machine zelf staat dit niet toe aan deze rol.",
   "system.error.order_parameters_invalid": "Geef precies de gegevens die deze actie vraagt.",

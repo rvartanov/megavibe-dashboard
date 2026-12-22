@@ -127,7 +127,44 @@ def test_too_many_waiting_calls_answer_at_once(
 def test_a_token_that_ended_ends_the_wait(tools: Tools, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(machine_tools, "LOOK_EVERY", 0.01)
     monkeypatch.setattr(machine_tools, "credential_still_valid", lambda: False)
-    assert "sign in again" in tools.bad("machine_action_run", {**RESTART, "wait": 5})
+    said = tools.bad("machine_action_run", {**RESTART, "wait": 5})
+    # The order stands, so the answer names it, and it can be found again.
+    (mine,) = tools.good("machine_output")["orders"]
+    assert "sign in again" in said
+    assert mine["id"] in said
+    assert mine["status"] == "waiting"
+
+
+def test_a_right_to_look_that_ends_ends_the_wait(
+    tools: Tools, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(machine_tools, "LOOK_EVERY", 0.01)
+    order = tools.good("machine_action_run", RESTART)["id"]
+    tools.world.revoke("system.machine.read")
+    began = time.monotonic()
+    assert "not allowed" in tools.bad("machine_output", {"order": order, "wait": 20})
+    assert time.monotonic() - began < 5
+    assert "not allowed" in tools.bad("machine_list")
+
+
+def test_a_right_on_a_machine_that_is_gone_shows_nothing(tools: Tools) -> None:
+    tools.world.revoke("system.machine.read")
+    tools.world.grant("system.machine.read", "machine:server-z")
+    assert tools.good("machine_list")["machines"] == []
+
+
+def test_a_secret_never_reaches_the_approver(tools: Tools) -> None:
+    tools.world.revoke("system.machine.actions")
+    tools.world.grant("system.machine.actions", "machine:server-a", Mode.APPROVE)
+    leaking = {**RESTART, "reason": "use sk-made-up-example"}
+    assert "order_hidden_parameter" in tools.bad("machine_action_run", leaking)
+
+
+def test_who_acts_for_a_person_does_not_stop_everything(tools: Tools) -> None:
+    acting = tools.world.core.on_behalf(tools.world.person.id, "agent-a instruction=x#1")
+    assert acting is not None
+    tools.who = acting
+    assert "stop_by_person" in tools.bad("machine_stop", {"all": True})
 
 
 def test_what_the_api_refuses_the_tool_refuses(tools: Tools) -> None:
@@ -158,6 +195,7 @@ def test_an_order_of_another_is_unknown(tools: Tools) -> None:
     order = tools.good("machine_action_run", RESTART)["id"]
     other = Tools(tools.world)
     other.who = tools.world.person
+    assert other.good("machine_output") == {"orders": []}
     assert "order_unknown" in other.bad("machine_output", {"order": order, "wait": 0})
     assert "order_unknown" in other.bad("machine_stop", {"order": order})
 

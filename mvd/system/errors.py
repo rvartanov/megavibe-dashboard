@@ -80,7 +80,8 @@ MESSAGES = {
     "order_parameters_invalid": "Give exactly the parameters this action asks for.",
     "order_queue_full": "Too many orders wait for this machine. Try again later.",
     "order_hidden_parameter": (
-        "A person cannot approve this order: the approval would hide one of its values."
+        "A person cannot approve this order: the approval would hide one of its values or show"
+        " a secret."
     ),
     "stop_by_person": "Only a person, or a role with this right by name, stops everything.",
     "order_unknown": "This order does not exist, or it is not yours.",

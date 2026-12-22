@@ -32,7 +32,15 @@ from mvd.core.web import CallerDep, caller, perform
 from mvd.system import actions
 from mvd.system.errors import RouteError, StateError
 from mvd.system.machines import Machines, machine_name, scope
-from mvd.system.orders import LOST, MAX_REASON, RUNNING, WAITING, Orders, Result
+from mvd.system.orders import (
+    LOST,
+    MAX_REASON,
+    RUNNING,
+    SECRET_VALUE,
+    WAITING,
+    Orders,
+    Result,
+)
 
 DIGEST = "^[0-9a-f]{64}$"
 SMALL_NAME = "^[a-z][a-z0-9_-]{0,62}$"
@@ -123,8 +131,11 @@ def give(core: Core, held: Orders, who: Principal, name: str, body: NewOrder) ->
     if core.permissions.mode(who, right, on) is Mode.APPROVE:
         # Nobody is asked to approve what could not be ordered anyway.
         held.check(who, name, body.action, body.parameters, right)
-        if any(SECRET_KEY.search(p) for p in body.parameters):
-            raise RouteError("order_hidden_parameter")  # masked for the approver
+        if any(SECRET_KEY.search(p) for p in body.parameters) or any(
+            SECRET_VALUE.search(v) for v in (body.reason, *body.parameters.values())
+        ):
+            # Masked for the approver, or a secret shown to them.
+            raise RouteError("order_hidden_parameter")
     made = perform(
         core,
         who,
@@ -157,9 +168,11 @@ def stop_every(core: Core, held: Orders, who: Principal) -> dict[str, int]:
     def run() -> dict[str, int]:
         # The role templates give this to every person who sees the machines. An assistant
         # needs it by name: only a person can start everything again (ADR 0016 decision 11).
-        if who.kind is not Kind.PERSON and not any(
+        # An agent that acts for a person is not that person here.
+        by_name = any(
             g.pattern == actions.MACHINE_STOP for g in core.permissions.effective_grants(who)
-        ):
+        )
+        if who.via or who.standing or (who.kind is not Kind.PERSON and not by_name):
             raise StateError("stop_by_person")
         return held.stop_all(who)
 

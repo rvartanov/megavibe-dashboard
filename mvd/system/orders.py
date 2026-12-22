@@ -372,6 +372,16 @@ class Orders:
             raise StateError("order_unknown")
         return found
 
+    def recent(self, who: Principal, limit: int = 10) -> list[dict[str, Any]]:
+        """The entity's own latest orders, for a caller that lost the answer with the id."""
+        with self._store.reading() as conn:
+            rows = conn.execute(
+                SELECT + " WHERE principal = ? AND assignment IS ? AND restriction IS ?"
+                " ORDER BY created_at DESC LIMIT ?",
+                (who.id, who.assignment, _limits(who), limit),
+            ).fetchall()
+        return [dict(zip(COLUMNS, row, strict=True)) for row in rows]
+
     def shown(self, row: dict[str, Any], *, output: bool = False) -> dict[str, Any]:
         found = {name: row[name] for name in SHOWN}
         found["parameters"] = _masked(json.loads(row["parameters"]))

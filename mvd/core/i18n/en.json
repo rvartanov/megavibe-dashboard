@@ -1444,7 +1444,7 @@
   "system.error.not_configured": "No Caddy is set up, so routes cannot be changed.",
   "system.error.nothing_changed": "Nothing would change.",
   "system.error.order_action_unknown": "This machine has no action with this name.",
-  "system.error.order_hidden_parameter": "A person cannot approve this order: the approval would hide one of its values.",
+  "system.error.order_hidden_parameter": "A person cannot approve this order: the approval would hide one of its values or show a secret.",
   "system.error.order_key_unusable": "The key that signs orders is not a private file of the server.",
   "system.error.order_not_allowed_there": "The machine itself does not allow this role to do this.",
   "system.error.order_parameters_invalid": "Give exactly the parameters this action asks for.",

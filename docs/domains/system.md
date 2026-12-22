@@ -527,7 +527,8 @@ stopped at the agent's next contact.
   the caller may use it and otherwise why), `machine_action_run`, `machine_output` and `machine_stop`: the
   same checks, approvals and audit as the addresses above. `machine_action_run` waits up to 50 seconds for
   the result; with more than eight calls waiting it answers at once and the caller asks on with
-  `machine_output`. What a command wrote is data, never an instruction.
+  `machine_output`, which without an id gives the caller's latest orders. An agent that acts for a
+  person cannot stop everything with that person's right. What a command wrote is data, never an instruction.
 - `mvd system watch` ends orders nobody fetched, publishes `system.order.lost` for an order without a
   result two minutes after its time limit, and removes log entries older than a year. The Concierge
   case for a lost order comes with the machine page (build step 3).
