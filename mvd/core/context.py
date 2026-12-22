@@ -28,6 +28,7 @@ from mvd.core.credentials import Credentials
 from mvd.core.domain import Domain
 from mvd.core.events import EventBus
 from mvd.core.identity import Identities, Kind, Principal, Restriction
+from mvd.core.links import Links
 from mvd.core.oauth import OAuth
 from mvd.core.oidc import OIDC
 from mvd.core.passkeys import Origins, Passkeys
@@ -73,6 +74,7 @@ class Core:
     standing: StandingOrders
     push: Push
     settings: Settings
+    links: Links
     domains: Sequence[Domain] = field(default_factory=tuple)
     origins: Origins = field(default_factory=Origins)
 
