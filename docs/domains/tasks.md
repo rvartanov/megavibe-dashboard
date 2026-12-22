@@ -3,7 +3,7 @@
 One list of open work for people, services and agents
 ([ADR 0015](../adr/0015-tasks.md)). Everything works without AI. Built so far: boards, tasks,
 the API, the MCP tools, the page, pings, and the tasks from conversations and from the
-`waiting` register. The rest follows in the ADR's build order.
+`waiting` register.
 
 ## What there is
 
@@ -79,6 +79,11 @@ Under `/api/tasks`:
 page per task (`#/tasks?id=T-42`). Mine puts overdue tasks and those due today first. Dragging
 a card moves it to a column or above another card; the buttons on the task do the same, so
 nothing needs dragging. Reception lists your tasks that are to do, due today or overdue.
+
+Under Mine a folded block "From elsewhere" lists the open cases and the approvals and proposals
+you may decide, from their own lists; they are not tasks. A case has "Make a task of this", there
+and on the Concierge page: it opens the add form with the case's name as the title, and the
+task links to the case. Closing the case does not close the task; the link then says "closed".
 
 ## Pings
 
