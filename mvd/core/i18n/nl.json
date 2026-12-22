@@ -637,6 +637,8 @@
   "docs.proposal.conflict": "Dit voorstel of de pagina is intussen gewijzigd. Open het opnieuw.",
   "docs.proposal.done": "Gedaan.",
   "docs.proposal.forbidden": "Dat mag je niet doen met dit voorstel.",
+  "docs.proposal.merge": "De pagina is gewijzigd na jouw tekst. Neem deze wijzigingen eerst over in je tekst:",
+  "docs.proposal.merged": "De nieuwere wijzigingen staan in mijn tekst",
   "docs.proposal.note": "Notitie",
   "docs.proposal.outdated": "De pagina is intussen gewijzigd: deze tekst bouwt op versie {base}, de pagina staat op versie {current}. Accepteren kan nadat de voorsteller de tekst heeft bijgewerkt.",
   "docs.proposal.page": "Naar de pagina",

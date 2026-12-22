@@ -19,7 +19,7 @@ and the conversations in one transaction. Carried over, with their times:
 History is kept as it was: the privacy check that refuses new text does not refuse an old
 version. The import counts the page versions, entry versions and log lines it would refuse
 now (values are meant to hold such things and are hidden when read). The hub's proposals
-are not imported here: MVD's review of proposals arrives in its own change.
+are not imported: decide on them in the hub first.
 """
 
 from __future__ import annotations

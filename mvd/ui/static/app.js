@@ -484,16 +484,20 @@ async function renderNav(menu) {
   boot({ domains: model, t, icon: (name) => icons.get(name) || "" });
 }
 
-// How much waits for you, on the Reception entry of the menu: approvals and proposals to
+// Whether the menu has the wiki: without it, asking for proposals is only a refusal in the audit.
+let readsWiki = false;
+
+// How much waits for you, on the Reception entry of the menu: approvals and proposals (also for the wiki) to
 // decide and open cases. A list you may not read counts as nothing.
 async function countWaiting() {
   const list = (url, pick) => json(url).then(pick, () => []);
-  const [approvals, proposals, cases] = await Promise.all([
+  const [approvals, proposals, wiki, cases] = await Promise.all([
     list("/api/core/approvals", (a) => a.to_decide),
     list("/api/core/proposals", (p) => p.to_decide),
+    readsWiki ? list("/api/docs/proposals?to_decide=true", (p) => p.proposals) : [],
     loadCases(json).then((found) => found || [], () => []),
   ]);
-  const count = approvals.length + proposals.length + cases.length;
+  const count = approvals.length + proposals.length + wiki.length + cases.length;
   for (const link of document.querySelectorAll('.ds-domains a[data-page="reception"]')) {
     link.querySelector(".mvd-count")?.remove();
     if (count) link.insertAdjacentHTML("beforeend", `<span class="mvd-count"><span aria-hidden="true">${count > 99 ? "99+" : count}</span><span class="ds-visually-hidden">${esc(t("nav.waiting", { count }))}</span></span>`);
@@ -504,7 +508,7 @@ async function showReception() {
   const ctx = { t, json, icons, loadIcon, signin: () => showSignin() };
   const [rows, cases, waiting, asked, tasks, proposed] = await Promise.all([
     json("/api/ui/reception"), loadCases(json), approvalsBlock({ t, json }), requestsBlock(ctx), tasksBlock(ctx),
-    proposalsBlock({ t, json }),
+    readsWiki ? proposalsBlock({ t, json }) : "",
   ]);
   await Promise.all(CASE_ICONS.map(loadIcon));
   const state = { ok: "success", warning: "warning", down: "danger" };
@@ -654,6 +658,7 @@ async function start() {
   const [person, menu] = await Promise.all([json("/api/core/me"), json("/api/core/nav")]);
   me = person;
   useLanguage(person.language);
+  readsWiki = menu.some((d) => d.domain === "docs");
   await renderNav(menu);
   setSignedIn(person, menu);
   i18n.apply(document);
