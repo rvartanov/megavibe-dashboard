@@ -12,6 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 from mvd_agent import apply, cli, collect
 from mvd_agent.client import AgentError
+from strong import strong_headers
 
 from mvd.app import build_core, create_app
 from mvd.core.context import Core
@@ -79,7 +80,7 @@ def code_for(core: Core, client: TestClient) -> str:
     made = client.post(
         "/api/system/machines",
         json={"name": "server-a"},
-        headers={"Authorization": f"Bearer {token}"},
+        headers=strong_headers(core, token),
     )
     return str(made.json()["code"])
 

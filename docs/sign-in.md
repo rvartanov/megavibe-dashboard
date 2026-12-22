@@ -37,6 +37,15 @@ A passkey, and a password with its second step, count as a **strong** sign-in: o
 vault values, mark Concierge messages as instructions and sign in to other services through
 MVD. A link (by mail or from `mvd link`) and a token do not.
 
+Making access that lasts asks a strong sign-in of at most 15 minutes old too: issuing a token,
+giving a right or changing its mode, giving a role a right or a person or agent a role,
+turning a role or an account back on, connecting an AI service, registering a service or
+renewing its secret, setting how an agent is woken, and adding a machine or handing out its
+code. Anything else gets 403 `strong_sign_in`, also a person's own bearer token: sign
+in again in the browser, or use `mvd operator` on the server for services, roles and
+connecting an agent. Taking access away (revoke, end, block, disable)
+does not ask this. Agents and standing orders are held by their grants, as before.
+
 ## The last way to sign in
 
 Passkeys and the password (with its second step) are the sign-in methods; a link by mail or

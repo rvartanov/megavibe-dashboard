@@ -15,6 +15,7 @@ const WAKE_KINDS = ["none", "webhook", "schedule"];
 
 function errorText(ctx, error) {
   if (error?.detail?.code === "approval_required") return ctx.t("roles.error.approval_required");
+  if (needsSignIn(error)) return ctx.t("error.strong_sign_in");
   if (error?.status === 403) return ctx.t("roles.error.forbidden");
   if (error?.status === 400 && typeof error.detail === "string") return ctx.t("roles.error.refused", { reason: error.detail });
   return ctx.t("roles.error.generic");

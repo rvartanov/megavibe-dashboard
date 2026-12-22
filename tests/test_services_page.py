@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from strong import strong_headers
 
 from mvd.app import build_core, create_app
 from mvd.core.context import Core
@@ -39,7 +40,7 @@ def client(core: Core) -> Iterator[TestClient]:
         core.permissions.grant(who, by=who, bootstrap=True, role="admin")
         core.permissions.grant(who, by=who, bootstrap=True, pattern="core.service.manage")
         token = core.identities.issue_token(who.id, "test")[1]
-        c.headers["Authorization"] = f"Bearer {token}"
+        c.headers.update(strong_headers(core, token))
         yield c
 
 

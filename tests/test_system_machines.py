@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from strong import strong_headers
 
 from mvd.app import build_core, create_app
 from mvd.core.context import Core
@@ -29,7 +30,7 @@ def person(core: Core, name: str, *grants: dict[str, str]) -> dict[str, str]:
     who = core.identities.add(name, Kind.PERSON)
     for grant in grants:
         core.permissions.grant(who, by=who, bootstrap=True, **grant)
-    return bearer(core.identities.issue_token(who.id, "t")[1])
+    return strong_headers(core, core.identities.issue_token(who.id, "t")[1])
 
 
 def bearer(token: str) -> dict[str, str]:
@@ -286,7 +287,7 @@ def test_the_agent_records_who_made_the_machine(world: tuple[Core, TestClient]) 
     core, client = world
     who = core.identities.add("maker", Kind.PERSON)
     core.permissions.grant(who, by=who, bootstrap=True, pattern="system.machine.manage")
-    auth = bearer(core.identities.issue_token(who.id, "t")[1])
+    auth = strong_headers(core, core.identities.issue_token(who.id, "t")[1])
     code = client.post(f"{BASE}/machines", json={"name": "server-a"}, headers=auth).json()["code"]
     assert enrol(client, "server-a", code).status_code == 200
     agent = core.identities.by_name("machine.server-a")

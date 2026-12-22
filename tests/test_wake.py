@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from strong import strong_headers
 
 from mvd.app import build_core, create_app
 from mvd.core.context import Core
@@ -187,7 +188,7 @@ def test_wake_role_wakes_who_fills_it(core: Core) -> None:
 def test_the_api_sets_a_wake_option_once_with_its_secret(core: Core) -> None:
     person = _person(core)
     agent = core.identities.add("agent-a", Kind.AGENT)
-    auth = {"Authorization": f"Bearer {core.identities.issue_token(person.id, 't')[1]}"}
+    auth = strong_headers(core, core.identities.issue_token(person.id, "t")[1])
     with TestClient(create_app(core), base_url=MVD) as client:
         made = client.put(
             f"/api/core/wake/{agent.id}", json={"kind": "webhook", "url": HOOK}, headers=auth
