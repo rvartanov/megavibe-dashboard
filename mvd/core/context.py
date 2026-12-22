@@ -32,6 +32,7 @@ from mvd.core.links import Links
 from mvd.core.machine_checks import MachineChecks
 from mvd.core.oauth import OAuth
 from mvd.core.oidc import OIDC
+from mvd.core.outbox import Outbox
 from mvd.core.passkeys import Origins, Passkeys
 from mvd.core.permissions import Mode, Permissions, strictest
 from mvd.core.proposals import CONCIERGE, ProposalFiled, Proposals
@@ -77,6 +78,7 @@ class Core:
     wakes: Wakes
     standing: StandingOrders
     push: Push
+    outbox: Outbox
     settings: Settings
     links: Links
     domains: Sequence[Domain] = field(default_factory=tuple)

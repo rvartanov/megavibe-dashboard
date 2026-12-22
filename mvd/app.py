@@ -50,6 +50,7 @@ from mvd.core import (
     mail,
     oauth,
     oidc,
+    outbox,
     passkeys,
     permissions,
     public,
@@ -153,6 +154,7 @@ def database_schemas(domains: Sequence[Domain] = DOMAINS) -> list[Schema]:
         oidc.SCHEMA,
         wake.SCHEMA,
         push.SCHEMA,
+        outbox.SCHEMA,
         language.SCHEMA,
         core_settings.SCHEMA,
         heartbeat.SCHEMA,
@@ -216,6 +218,16 @@ def build_core(
         lambda: (mail_source() if mail_source else fixed_sender) is not None,
     )
     approvals = Approvals(store, perms)
+    sign_in = credentials.Credentials(
+        store,
+        identities,
+        web_sessions,
+        provider.keys.derived,
+        working,
+        sender=mail_sender,
+        mail_source=mail_source,
+    )
+    standing = StandingOrders(store, identities, perms, roles)
     core = Core(
         store=store,
         actions=actions,
@@ -225,15 +237,7 @@ def build_core(
         events=EventBus(),
         sessions=web_sessions,
         passkeys=Passkeys(store, identities, web_sessions, working),
-        credentials=credentials.Credentials(
-            store,
-            identities,
-            web_sessions,
-            provider.keys.derived,
-            working,
-            sender=mail_sender,
-            mail_source=mail_source,
-        ),
+        credentials=sign_in,
         roles=roles,
         approvals=approvals,
         proposals=Proposals(store, perms),
@@ -241,13 +245,14 @@ def build_core(
         oidc=provider,
         signouts=SignOuts(store, identities, perms, provider, trail),
         wakes=wake.Wakes(store, provider.keys.derived),
-        standing=StandingOrders(store, identities, perms, roles),
+        standing=standing,
         push=push.Push(
             store,
             identities,
             provider.keys.derived(b"web push server key"),
             allowed.consent or next(iter(allowed.all()), None),
         ),
+        outbox=outbox.Outbox(store, identities, perms, standing, sign_in, trail),
         settings=server_settings,
         links=Links(approvals),
         domains=tuple(domains),
@@ -592,6 +597,11 @@ async def _send_wakes(core: Core) -> None:
             await anyio.to_thread.run_sync(core_web.deliver_push, core)
         except Exception:  # a push service hiccup must not stop the loop
             log.exception("sending push messages failed")
+        try:
+            # Mail to people that is due (core.mail.send).
+            await anyio.to_thread.run_sync(core.outbox.deliver_due)
+        except Exception:  # a store hiccup must not stop the loop
+            log.exception("sending mail to people failed")
         await anyio.sleep(WAKE_INTERVAL)
 
 
