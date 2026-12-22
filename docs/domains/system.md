@@ -401,7 +401,7 @@ default `/etc/caddy/Caddyfile`) the agent also applies the routes MVD wants on t
 machine's Caddyfile imports that file (`import mvd.d/*.caddy`); the rest stays the machine's
 own. On a new revision the agent writes the file in one step (never over a file without MVD's
 header: `managed_foreign`), runs `caddy validate`, `caddy reload --address <admin>`, and checks
-that the running configuration serves every host and that every changed route answers through the local Caddy (a 502, 503 or 504, or no answer, counts as broken). When a step fails it puts the previous file
+that the running configuration serves every host and that every changed route answers through the local Caddy (a 502, 503 or 504, or no answer, counts as broken; for a new `local_https` name it waits up to five seconds for the local certificate). When a step fails it puts the previous file
 back, reloads, and reports the failure (`caddy_invalid`, `reload_failed`, `check_failed`,
 `file_invalid`); MVD then pauses changes to the machine until a person resumes them. The agent sends a result again on every poll until MVD has it, and a file it finds on disk with the desired revision (an earlier run may have stopped halfway) is validated, reloaded and checked before it counts as applied. The agent
 user needs write access to the managed file's folder and must be able to run `caddy validate`
@@ -409,8 +409,8 @@ on the Caddyfile (for example as the `caddy` user or group).
 
 **Certificates for private-network routes.** A `tailnet_https` name is not reachable from the
 internet, so the HTTP challenge cannot work. The machine's own Caddyfile provides the
-certificate, for example with a wildcard site for the domain plus `auto_https prefer_wildcard`
-in the global options (Caddy 2.10 and later), or with a DNS challenge in the global options
+certificate, for example with a wildcard site for the domain (Caddy 2.10 and later use its
+certificate for every name it covers, without an option), or with a DNS challenge in the global options
 (`acme_dns <provider> ...`, in a Caddy built with that provider's module). The DNS record of the
 name points at the machine's Tailscale address; the Concierge can make it on request. The range
 `100.64.0.0/10` is shared address space that some internet providers also use: where the
@@ -503,6 +503,43 @@ with synthetic data.
 6. **Rollback.** "Go back one change" on the System page restores the previous routes; to leave
    MVD for a machine, remove the managed import from its Caddyfile and put the site blocks back
    from the daily export. Keep Laddy's directory until the rollback window has passed.
+
+### Checks with a real Caddy and Tailscale
+
+The CI job `real-caddy` runs `tests/test_real_caddy.py` against a pinned Caddy release: the
+agent's apply and rollback, the managed Caddy, and the forward sign-in recipe of
+[sso.md](../sso.md). To run it yourself, on a machine where ports 80 and 443 are free and open
+to you and `mvd.example.test` resolves to 127.0.0.1:
+
+```bash
+MVD_TEST_CADDY=/path/to/caddy uv run pytest tests/test_real_caddy.py
+```
+
+CI has no tailnet, so check the Tailscale part by hand, on a test machine, before routes move
+and after a Tailscale upgrade that changes `serve`. Use a service made for the test: a Funnel
+route is open to the internet. Keep the output of the commands out of issues and pull requests;
+it holds the names of the machine and the tailnet.
+
+1. **Status.** `tailscale status --json --peers=false` has `BackendState` `Running` and
+   `Self.DNSName` ending in `.ts.net.`; `tailscale serve status --json` answers `{}`, `null` or
+   an object. Save the second output to compare at the end.
+2. **Serve.** Apply a `tailnet` route on a free port, for example 8450. The status now has
+   `TCP["8450"].HTTPS` `true`, and in `Web` one name ending in `:8450` with only the handler
+   `/` to `http://127.0.0.1:28450`; `AllowFunnel` does not name it. The route answers from
+   another tailnet device and not from outside the tailnet.
+3. **Funnel.** With `system.route.publish`, apply a `funnel` route on 8443. `AllowFunnel` has
+   that name with `true`, and the route answers from outside the tailnet (a phone on mobile
+   data).
+4. **Certificate.** On both, a browser trusts the certificate and it is for the `.ts.net` name
+   (HTTPS certificates must be on for the tailnet). MVD shows "Managed by Tailscale".
+5. **Not MVD's.** Make an entry by hand on another port. A route on that port is refused
+   (`tailscale_port_used`) and the entry stays as it was. Remove it by hand.
+6. **Restart.** Restart `mvd serve`: health is `ok` and both routes answer. Switch MVD's serve
+   entry off by hand and run `mvd system recheck`: changes pause with `edge_mismatch`.
+7. **Removal.** Remove both routes in MVD and run `mvd system recheck`. The serve status equals
+   the one saved in step 1, neither address answers and changes are not paused.
+8. **Agent.** With an entry present, `mvd-agent report --once --tailscale PATH` shows its port,
+   target and Funnel flag on the System page.
 
 ### Routes per machine
 

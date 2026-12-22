@@ -133,10 +133,11 @@ svc.example.test {
 		request_header -X-MVD-Name
 		request_header -X-MVD-Auth-Time
 		request_header -X-MVD-AMR
-		forward_auth https://mvd.example.test {
+		# MVD itself on this machine (the port of `mvd serve`), not its https address.
+		forward_auth 127.0.0.1:8470 {
 			uri /api/core/forward-auth
-			# MVD answers only on its own configured address.
-			header_up Host {upstream_hostport}
+			# MVD answers only for its own address: the host exactly as in `--origin`.
+			header_up Host mvd.example.test
 			copy_headers X-MVD-User X-MVD-Name X-MVD-Auth-Time X-MVD-AMR
 		}
 		reverse_proxy 127.0.0.1:8080
@@ -148,5 +149,19 @@ svc.example.test {
   Caddy orders `request_header` after `forward_auth`).
 - The upstream must accept `X-MVD-*` only from the proxy: let it listen on a loopback
   address or a private socket, never on an address others reach.
+- **MVD on another machine.** Use `forward_auth https://mvd.example.test`, with the same
+  `header_up Host mvd.example.test` (`{upstream_hostport}` adds `:443`, which MVD answers with
+  404). The Caddy in front of MVD replaces the `X-Forwarded-*` headers of a client it does not
+  trust, and MVD then answers 403. Let it trust the address of the service's Caddy, and no
+  wider range, in its global options:
+
+  ```caddyfile
+  {
+  	servers {
+  		trusted_proxies static 192.0.2.10/32
+  	}
+  }
+  ```
+
 - `forward_auth` passes MVD's non-2xx answers (the redirect, the callback's cookie, 401,
   403) to the browser unchanged.

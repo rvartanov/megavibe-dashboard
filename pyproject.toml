@@ -54,6 +54,7 @@ mvd-verify = { workspace = true }
 [tool.pytest.ini_options]
 testpaths = ["tests", "agent/tests", "verify/tests"]
 addopts = ["-ra", "--strict-markers", "--import-mode=importlib"]
+markers = ["real_caddy: runs a real Caddy; skipped unless MVD_TEST_CADDY names the program"]
 
 [tool.ruff]
 target-version = "py311"
