@@ -58,7 +58,9 @@ MCP tools: `concierge_cases`, `concierge_case`, `concierge_case_note` and
 
 The `concierge` role holds what it may read freely, and the estate's change actions in mode
 `approve` (ADR 0009 decision 3): the Concierge can propose every fix, and each one runs only
-after the maintainer confirms the exact action with a passkey. On the Roles page give the role:
+after the maintainer confirms the exact action with a passkey. Agents › Connect an AI service
+offers "Make the Concierge role" while there is none (for whoever may also
+give rights, `core.grant.manage`), and gives it exactly this:
 
 | Grant | Mode |
 |---|---|

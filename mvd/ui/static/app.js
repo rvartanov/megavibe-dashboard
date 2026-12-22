@@ -8,6 +8,8 @@ import { createI18n, formatDateTime, formatDay, resolveLocale } from "/static/ds
 import { CASE_ICONS, casesSection, loadCases } from "/static/cases.js";
 import { showMonitoring } from "/static/monitoring.js";
 import { showSystem } from "/static/system.js";
+import { showAgents } from "/static/agents.js";
+import { showPeople } from "/static/people.js";
 import { showServices } from "/static/services.js";
 import { showRoles } from "/static/roles.js";
 import { showOAuth } from "/static/oauth.js";
@@ -531,8 +533,10 @@ async function route() {
     else if (page === "push") await showPush({ main, t, json });
     else if (page === "monitoring") await showMonitoring({ main, t, i18n, json, icons, loadIcon });
     else if (page === "system") await showSystem({ main, t, i18n, json, icons, loadIcon });
+    else if (page === "agents") await showAgents({ main, t, i18n, json, icons, loadIcon, signin: () => showSignin() });
+    else if (page === "people") await showPeople({ main, t, i18n, json, icons, loadIcon, signin: () => showSignin() });
+    else if (page === "roles") await showRoles({ main, t, i18n, json, icons, loadIcon, signin: () => showSignin() });
     else if (page === "services") await showServices({ main, t, json, icons, loadIcon, signin: () => showSignin() });
-    else if (page === "roles") await showRoles({ main, t, i18n, json, icons, loadIcon });
     else if (page === "oauth") await showOAuth({ main, t, i18n, json, icons, loadIcon });
     else if (page === "oidc") await showOidc({ main, t, json, passkey: passkeysSupported() ? signInWithPasskey : null });
     else if (page === "docs") await showWiki({ main, t, i18n, json, signin: () => showSignin() });

@@ -203,6 +203,16 @@ a.mvd-mon-row:hover .mvd-mon-row__body strong{text-decoration:underline}
 .mvd-settings__said:empty{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 .mvd-settings__jobs li{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2);padding:var(--space-2) 0;border-top:1px solid var(--subtle)}
 .mvd-settings__jobs .ds-hint{flex-basis:100%}
+
+/* Agents and People: a step that cannot be taken back opens in place and says what it does. */
+.mvd-confirm-step>summary{display:inline-flex;align-items:center;min-height:var(--control);color:var(--secondary);cursor:pointer;text-decoration:underline}
+.mvd-confirm-step>p{margin:0 0 var(--space-2);max-width:var(--measure)}
+.mvd-step{margin-block-end:var(--space-3)}
+/* A right: what, how it runs (one of three, saves at once) and a way to take it back. */
+.mvd-right{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2) var(--space-3);padding:var(--space-2) 0;border-top:1px solid var(--subtle)}
+.mvd-right .mvd-route__body{flex:1 1 14rem}
+.mvd-modes{display:inline-flex;flex-wrap:wrap;gap:var(--space-1)}
+.mvd-modes [aria-pressed="true"]{background:var(--wash);border-color:var(--accent);font-weight:600}
 .mvd-request {
   display: grid;
   gap: var(--space-2);

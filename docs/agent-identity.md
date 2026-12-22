@@ -142,7 +142,7 @@ mvd operator connect --data DIR --admin NAME --role agent-role --agent agent-a \
 - `connect`: a new agent that fills the role, with one token (`--days`, default 90). An
   existing name is refused: a second token for an agent is `renew`.
 - `renew --role ROLE --agent NAME --token-file PATH`: a new token for an agent that fills
-  the role. Its current token is renewed with the same reach and keeps working for
+  the role. Only for the person who connected the agent, holding every right of all its roles. Its current token is renewed with the same reach and keeps working for
   `--grace-hours` (default 24, 0 stops it now); when it has no valid token left, a fresh one
   is made on the same assignment.
 

@@ -61,6 +61,15 @@ def _view(
     }
 
 
+def _sign_in(core: Core, p: Principal) -> dict[str, Any]:
+    """How a person signs in. ``has_sign_in`` also counts a way that does not work now, such
+    as a revoked passkey: then no first link is made for them."""
+    return {
+        "methods": core.credentials.methods(p.id),
+        "has_sign_in": core.credentials.has_own(p.id),
+    }
+
+
 def routes(api: APIRouter, core: Core) -> None:
     def target_of(principal_id: str) -> Principal:
         """The principal a route acts on; 404 only after the permission check."""
@@ -73,7 +82,25 @@ def routes(api: APIRouter, core: Core) -> None:
     def principals(who: CallerDep) -> list[dict[str, Any]]:
         def run() -> list[dict[str, Any]]:
             times = core.identities.times()
-            return [_view(core, who, p, times) for p in core.identities.all()]
+            tokens = core.identities.token_kinds()
+            clients = {c.principal for c in core.oauth.connections() if c.live}
+            return [
+                _view(core, who, p, times)
+                | (
+                    # How an agent connects: with a person's own sign-in, a key, a secret URL.
+                    {
+                        "connects": (["oauth"] if p.id in clients else [])
+                        + sorted(tokens.get(p.id, ()))
+                    }
+                    if p.kind is Kind.AGENT
+                    else _sign_in(core, p)
+                    # Nobody gives a role to a person they added themselves.
+                    | {"added_by_you": core.identities.created_by(p.id) == who.id}
+                    if p.kind is Kind.PERSON
+                    else {}
+                )
+                for p in core.identities.all()
+            ]
 
         return perform(core, who, READ, run)
 
@@ -88,7 +115,7 @@ def routes(api: APIRouter, core: Core) -> None:
                 "created_by": named.name if named else None,
             }
             if target.kind is Kind.PERSON:
-                answer["methods"] = core.credentials.methods(target.id)
+                answer |= _sign_in(core, target)
             return answer
 
         return perform(core, who, READ, run, scope=f"principal:{principal_id}")
