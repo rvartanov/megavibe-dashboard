@@ -286,6 +286,7 @@ def build_core(
         if domain.secret_store is not None:
             # The vault keeps the secrets set on the Settings page (ADR 0011 decision 8).
             server_settings.secrets = domain.secret_store(core)
+            core.wakes.secrets = server_settings.secrets
         if domain.machine_checks is not None:
             core.machine_checks = domain.machine_checks(core)
     for domain in domains:

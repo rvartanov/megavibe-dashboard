@@ -39,6 +39,19 @@ export function errorText(ctx, error) {
   return ctx.t("access.error.generic");
 }
 
+// Why waking failed. A Claude task answers with a bare HTTP status: say what to do about it.
+export function wakeErrorText(ctx, option, error = option?.last_error) {
+  if (option?.kind === "claude") {
+    const code = /^HTTP (\d{3})$/.exec(error || "")?.[1];
+    if (code === "401" || code === "403") return ctx.t("agents.wake.claude.refused");
+    if (code === "404") return ctx.t("agents.wake.claude.gone");
+    if (code === "400") return ctx.t("agents.wake.claude.paused");
+    if (code === "429") return ctx.t("agents.wake.claude.limit");
+    if (/vault/.test(error || "")) return ctx.t("agents.wake.claude.no_key");
+  }
+  return error || "";
+}
+
 // A part of a page that its reader may not see is left out, not an error for the whole page.
 export const optional = (promise, fallback) =>
   promise.catch((error) => {
