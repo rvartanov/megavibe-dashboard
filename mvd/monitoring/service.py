@@ -749,13 +749,25 @@ class Service:
             return Health(Health_.WARNING, "registry invalid")
         if registry is None:
             return Health(Health_.OK, "no registry")
+        status, reasons = Health_.OK, []
         open_incidents = self.ledger.open_incidents()
-        if not open_incidents:
-            return Health(Health_.OK)
         urgent = sum(1 for i in open_incidents if i.severity == 1)
         if urgent:
-            return Health(Health_.DOWN, f"{urgent} incident(s) of severity 1 open")
-        return Health(Health_.WARNING, f"{len(open_incidents)} incident(s) open")
+            status = Health_.DOWN
+            reasons.append(f"{urgent} incident(s) of severity 1 open")
+        elif open_incidents:
+            status = Health_.WARNING
+            reasons.append(f"{len(open_incidents)} incident(s) open")
+        if registry.checks:
+            beat = self.ledger.last_beat()
+            if beat is None:
+                # The timer was never started: not set up yet, as Settings > Background work
+                # says it, so an outside check on ``/health`` stays quiet.
+                reasons.append("the scheduled run never ran")
+            elif self.now() - beat > RUNNER_STOPPED:
+                status = Health_.DOWN if status is Health_.DOWN else Health_.WARNING
+                reasons.append("the scheduled run stopped")
+        return Health(status, "; ".join(reasons))
 
     # -- running checks -----------------------------------------------------------
 

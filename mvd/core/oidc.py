@@ -61,6 +61,7 @@ from mvd.core.oauth import (
     valid_redirect_uri,
     with_query,
 )
+from mvd.core.passkeys import https_host
 from mvd.core.permissions import Permissions, scope_segment
 from mvd.core.sessions import LiveSession, Sessions
 from mvd.core.storage import Migration, Schema, Store, utc_now
@@ -89,7 +90,7 @@ FORWARD_CALLBACK = "/_mvd/callback"
 FORWARD_PREFIX = "mvdfs_"
 FORWARD_SECONDS = 60 * 60
 _LABEL = r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?"
-HOST = re.compile(rf"{_LABEL}(\.{_LABEL})+(:[0-9]{{1,5}})?")
+HOST = re.compile(rf"{_LABEL}(\.{_LABEL})+(:[1-9][0-9]{{0,4}})?")
 
 SCHEMA = Schema(
     "oidc",
@@ -481,7 +482,7 @@ def forward_host_of(uris: tuple[str, ...]) -> str:
     if len(uris) != 1:
         raise ServiceError("a forward service has exactly one redirect address")
     parts = urlsplit(uris[0])
-    host = parts.netloc.lower()
+    host = https_host(parts.netloc)
     if (
         parts.scheme != "https"
         or parts.path != FORWARD_CALLBACK
@@ -1254,11 +1255,18 @@ class OIDC:
     # -- forward sign-in (ADR 0005 decision 4) --------------------------------------
 
     def forward_service(self, host: str) -> Service | None:
-        """The forward service for a host (``name`` or ``name:port``, lower case)."""
+        """The forward service for a host (``name`` or ``name:port``); the default https port
+        may be there or not, also in a row stored with it. Where both forms are stored, the
+        one that is not disabled counts."""
+        host = https_host(host)
         if not HOST.fullmatch(host):
             return None
         with self._store.reading() as conn:
-            row = conn.execute(self._SELECT + " WHERE forward_host = ?", (host,)).fetchone()
+            row = conn.execute(
+                self._SELECT + " WHERE forward_host IN (?, ?)"
+                " ORDER BY disabled_at IS NOT NULL, length(forward_host)",
+                (host, f"{host}:443"),
+            ).fetchone()
         return self._service(row) if row is not None else None
 
     def forward_begin(

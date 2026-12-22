@@ -121,6 +121,16 @@ def test_bearer_tokens_reach_mcp_only(core: Core, outbox: Outbox) -> None:
     assert misrouted.get("/api/core/me", headers=auth).status_code == 403
 
 
+def test_the_default_https_port_does_not_get_around_the_public_rules(core: Core) -> None:
+    agent = core.identities.add("agent-a", Kind.AGENT)
+    _, token = core.identities.issue_token(agent.id, "test")
+    auth = {"Authorization": f"Bearer {token}", "Host": "Connect.mvd.example.test:443"}
+    misrouted = TestClient(create_app(core), base_url=CONNECT)
+    assert misrouted.get("/api/core/me", headers=auth).status_code == 403
+    other_port = {**auth, "Host": "connect.mvd.example.test:8443"}
+    assert misrouted.get("/api/core/me", headers=other_port).status_code == 200
+
+
 def test_a_caller_cannot_pick_a_private_host_on_the_public_listener(core: Core) -> None:
     agent = core.identities.add("agent-a", Kind.AGENT)
     _, token = core.identities.issue_token(agent.id, "test")

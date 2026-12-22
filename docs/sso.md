@@ -132,6 +132,8 @@ What MVD answers the proxy, from `X-Forwarded-Host`, `X-Forwarded-Proto` (must b
 | the callback `/_mvd/callback` | 303 back to the page first asked for, with the service's own cookie `__Host-mvd-fa` (Secure, HttpOnly, SameSite=Lax, one hour) |
 | an unknown host, not https, a repeated header | 403 |
 
+`svc.example.test:443` is the same host as `svc.example.test`; any other port is another host.
+
 - MVD's session cookie stays on MVD's host; the service's host gets only its own cookie,
   kept at MVD as a digest.
 - The cookie is checked against the MVD session and the grant at every request: signing

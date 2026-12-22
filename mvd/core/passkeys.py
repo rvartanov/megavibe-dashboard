@@ -170,6 +170,15 @@ def normalize_origin(value: str, schemes: tuple[str, ...] = ("https",)) -> str |
     return f"{parts.scheme}://{host}:{port}"
 
 
+def https_host(host: str) -> str:
+    """The host an https request was sent to, in lower case and without the default port:
+    ``name:443`` and ``name`` are one address (RFC 9110 section 4.2.3), and some proxies
+    write the port. Any other port stays, so it never equals the plain name."""
+    name = host.lower()
+    bare = name.removesuffix(":443")
+    return name if ":" in bare else bare
+
+
 class Origins:
     """The public https origins this server answers for. Empty means no passkeys."""
 
@@ -233,12 +242,20 @@ class Origins:
     def rp_ids(self) -> frozenset[str]:
         return frozenset(rp.rp_id for rp in self._rps.values())
 
+    def at(self, host: str | None) -> RelyingParty | None:
+        """The configured origin a request with this ``Host`` header was sent to, if any."""
+        wanted = https_host(host or "")
+        for rp in self._rps.values():
+            if urlsplit(rp.origin).netloc == wanted:
+                return rp
+        return None
+
     def public_host(self, host: str | None) -> bool:
         """Whether ``host`` (a ``Host`` header) names a public entrance. Only a hint on the
         private listener: what makes a request public is the listener it came in on
         (``mvd serve --public-listen``), never a header the caller chooses."""
-        wanted = (host or "").strip().lower()
-        return any(rp.public and urlsplit(rp.origin).netloc == wanted for rp in self._rps.values())
+        rp = self.at((host or "").strip())
+        return rp is not None and rp.public
 
 
 class PasskeyError(Exception):

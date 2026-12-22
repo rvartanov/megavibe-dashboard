@@ -87,7 +87,7 @@ Settings per type (`site` refuses a setting it does not know):
 | Type | Settings (default) |
 |---|---|
 | `http` | `url`, `expect_status` (200), `contains`, `slow_ms` (3000, slower is degraded), `timeout_seconds` (10). Redirects are not followed. |
-| `tls` | `host`, `port` (443), `warn_days` (30), `fail_days` (7), `timeout_seconds`. An untrusted or mismatched certificate is failed whatever its dates. |
+| `tls` | `host`, `port` (443), `warn_days` (30), `fail_days` (7), `timeout_seconds`. An untrusted or mismatched certificate is failed whatever its dates. A certificate that lives shorter than three times `warn_days` (12 hours from an internal CA, 6 or 45 days from some public ones) is normally renewed after the warning would start, so it is judged by its own lifetime: degraded in its last sixth, and failed in the same proportion as `fail_days` to `warn_days` (the last 28 minutes of 12 hours). |
 | `site` | `url` (the https address of a page that answers 200), `internal_names` (at most 20), `timeout_seconds` (30). See [Public websites](#public-websites-site). |
 | `domain` | `name`, `warn_days`, `fail_days`, `timeout_seconds` (20). Some registries publish no expiry date; then only the status counts. An answer that is not an RDAP domain object (empty, wrong shape, bad date) is `unknown`. |
 | `dns` | `host`, `expect` (a list of addresses; the answer must be exactly this set). |
@@ -335,6 +335,14 @@ ExecStart=/usr/local/bin/mvd monitoring run --data /var/lib/mvd
 [Timer]
 OnCalendar=minutely
 ```
+
+`GET /health` of MVD (no sign-in, always HTTP 200) answers `"status": "warning"` when the last
+scheduled run is more than 10 minutes ago, so an outside check that reads the status notices a
+stopped timer; the next run clears it. A check that looks only at the HTTP code notices
+nothing. It stays `ok` without a registry, with a registry without checks, and as long as the
+scheduled run never ran (not set up yet); the Monitoring page and Settings › Background work
+say so there. A machine that was off for longer, or a timer stopped on purpose while the
+registry stays, is a `warning` too: to stop monitoring for good, take the registry away as well.
 
 ## Actions and roles
 
