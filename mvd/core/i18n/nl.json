@@ -204,7 +204,7 @@
   "case.signal.token_renewed": "Er is een token gezien dat langer geldig is.",
   "case.signal.vault_reads_items": "In 24 uur {items} verschillende geheimen gelezen; tot een week geleden was het meeste {usual}.",
   "case.signal.vault_reads_limit": "De limiet van {limit} waarden per minuut is bereikt.",
-  "case.signal.vault_reads_made": "De kluistokens die het in de laatste 24 uur maakte, lazen samen {items} verschillende geheimen.",
+  "case.signal.vault_reads_made": "De kluistokens die het in de laatste 7 dagen maakte, lazen samen {items} verschillende geheimen in 24 uur.",
   "case.signal.vault_reads_reads": "In 24 uur {reads} keer een waarde gelezen; tot een week geleden was het meeste {usual}.",
   "case.signal.vault_reads_tokens": "In 24 uur {tokens} kluistokens gemaakt; elk daarvan kan zelf lezen.",
   "cases.close": "Sluiten met een notitie",

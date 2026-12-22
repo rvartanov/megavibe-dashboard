@@ -14,9 +14,9 @@ the compatibility API; a person in the browser has the stricter limit of the pag
   normal use the day after, and only up to :data:`CEILING` times the floor. Told
   again only when it has grown by half, so a caller that steadily reads a lot is told
   once, not every day.
-- **A signal** about an admin vault token when the tokens it made in the last 24 hours
-  together read many different items, or when it made many of them: each of those is a
-  principal with a count of its own.
+- **A signal** about an admin vault token when the tokens it made in the last week
+  together read many different items in 24 hours, or when it made many of them: each of
+  those is a principal with a count of its own.
 
 Items are counted by their keyed mark (:meth:`Vault.item_mark`), as in the audit log: the
 database never holds an item name.
@@ -170,8 +170,8 @@ class Reads:
     def _clock_set_back(self, who: Principal) -> None:
         """A last read in the future means the clock was set back. Fill up from now on: not
         at once, and not only when the clock gets there again."""
-        now = self._clock()
         with self._core.store.unit() as conn:
+            now = self._clock()
             conn.execute(
                 "UPDATE vault_read_rate SET at = ? WHERE principal = ? AND at > ?",
                 (now, who.id, now),
@@ -194,9 +194,14 @@ class Reads:
             with suppress(TooManyReads):
                 self._take(who)
             self._count(who, MISS)
-            self._quietly(lambda: self._compare(who))
+            self._look(who)
             raise
+        self._look(who)
+
+    def _look(self, who: Principal) -> None:
+        # Apart, so a fault in one never hides what the other has to say.
         self._quietly(lambda: self._compare(who))
+        self._quietly(lambda: self._compare_new_tokens(who))
 
     def _quietly(self, run: Callable[[], None]) -> None:
         try:
@@ -207,7 +212,6 @@ class Reads:
     def _compare(self, who: Principal) -> None:
         now = self._hour()
         items_floor = self._setting(ITEMS_PER_DAY, DEFAULT_ITEMS_PER_DAY)
-        self._compare_new_tokens(who, now, items_floor)
         with self._core.store.reading() as conn:
             items, reads = conn.execute(
                 "SELECT COUNT(DISTINCT NULLIF(item, '')), COALESCE(SUM(reads), 0)"
@@ -222,10 +226,13 @@ class Reads:
         if reads > _bar(READS_FLOOR, READS_FACTOR * usual_reads):
             self._tell(who, "reads", reads, {"reads": reads, "usual": usual_reads})
 
-    def _compare_new_tokens(self, who: Principal, now: int, floor: int) -> None:
-        """When an admin vault token made the token of ``who`` in the last 24 hours: what all
-        its new tokens read together. New tokens have no history, so the floor is the bar."""
-        since = int(self._clock()) - 24 * HOUR
+    def _compare_new_tokens(self, who: Principal) -> None:
+        """When an admin vault token made the token of ``who`` in the last
+        :data:`SETTLED_DAYS` days: what all its new tokens read together in 24 hours. New
+        tokens have nothing that counts as usual, so the floor is the bar."""
+        now = self._hour()
+        floor = self._setting(ITEMS_PER_DAY, DEFAULT_ITEMS_PER_DAY)
+        since = int(self._clock()) - SETTLED_DAYS * 24 * HOUR
         with self._core.store.reading() as conn:
             maker = conn.execute(
                 "SELECT m.principal, m.ss_id FROM vault_token t"

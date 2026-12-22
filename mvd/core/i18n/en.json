@@ -204,7 +204,7 @@
   "case.signal.token_renewed": "A token valid for longer is seen.",
   "case.signal.vault_reads_items": "It read {items} different secrets in 24 hours; up to a week ago the most was {usual}.",
   "case.signal.vault_reads_limit": "It reached the limit of {limit} values a minute.",
-  "case.signal.vault_reads_made": "The vault tokens it made in the last 24 hours read {items} different secrets together.",
+  "case.signal.vault_reads_made": "The vault tokens it made in the last 7 days together read {items} different secrets in 24 hours.",
   "case.signal.vault_reads_reads": "It read values {reads} times in 24 hours; up to a week ago the most was {usual}.",
   "case.signal.vault_reads_tokens": "It made {tokens} vault tokens in 24 hours; each can read on its own.",
   "cases.close": "Close with a note",

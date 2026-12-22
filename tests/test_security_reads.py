@@ -443,7 +443,7 @@ def test_new_tokens_of_one_admin_token_count_together(
     with core.store.transaction() as conn:
         conn.execute("UPDATE vault_token SET created_at = 1")
     made = []
-    for n in range(3):
+    for n, age in enumerate((0, 2, 8)):  # days ago
         who = core.identities.add(f"vault-made-{n}", Kind.AGENT)
         token = core.identities.issue_token(who.id, "synthetic")[0]
         made.append(who)
@@ -451,7 +451,13 @@ def test_new_tokens_of_one_admin_token_count_together(
             conn.execute(
                 "INSERT INTO vault_token (ss_id, principal, token, kind, issuer, created_at,"
                 " imported_at) VALUES (?, ?, ?, 'agent', ?, ?, '')",
-                (f"{n}" * 32, who.id, token, ss_id, int(clock.now) - (n == 2) * 2 * DAY),
+                (
+                    f"{n}" * 32,
+                    who.id,
+                    token,
+                    ss_id,
+                    int(clock.now) - age * DAY,
+                ),
             )
     reads = Reads(core, clock)
 
@@ -465,9 +471,31 @@ def test_new_tokens_of_one_admin_token_count_together(
     read(made[1], 0, 4)  # three of the same items, and one more
     assert events == []
     read(made[1], 4, 1)
-    assert [e.data for e in events][:1] == [
+    assert [e.data for e in events if e.data["why"] == "made"] == [
         {"principal": f"agent:{maker.name}", "why": "made", "items": 5}
     ]
+    read(made[0], 3, 3)
+    assert [e.data["items"] for e in events if e.data["why"] == "made"] == [5]
+    read(made[0], 6, 2)  # told again only when it grew by half
+    assert [e.data["items"] for e in events if e.data["why"] == "made"] == [5, 8]
+
+
+def test_a_fault_in_one_comparison_does_not_hide_the_other(
+    core: Core,
+    boss: Principal,
+    agent: Principal,
+    vault: Vault,
+    events: list[Event],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def broken(*_: Any) -> None:
+        raise RuntimeError("synthetic")
+
+    monkeypatch.setattr(Reads, "_compare_new_tokens", broken)
+    _many(vault, 5)
+    _limit(core, boss, ITEMS_PER_DAY, 4)
+    _read_items(core, agent, vault, Clock(), 5)
+    assert [e.data["why"] for e in events] == ["items"]
 
 
 def test_old_days_are_forgotten(core: Core, agent: Principal, vault: Vault) -> None:

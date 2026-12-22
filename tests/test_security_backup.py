@@ -98,6 +98,14 @@ def test_one_damaged_row_fails_the_copy(
     assert said.out == ""
 
 
+def test_an_extra_table_or_column_is_no_fault(copy: Path, key_file: Path) -> None:
+    conn = sqlite3.connect(copy)
+    conn.execute("CREATE TABLE extra (id INTEGER)")
+    conn.execute("ALTER TABLE tokens ADD COLUMN extra TEXT")
+    conn.close()
+    assert _verify(copy, key_file) == 0
+
+
 def test_a_missing_column_fails_the_copy(
     copy: Path, key_file: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

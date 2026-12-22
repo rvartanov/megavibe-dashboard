@@ -92,8 +92,9 @@ the same on `/api/security`, MCP and the compatibility API:
     and than three times its busiest 24 hours between 30 and 7 days ago;
   - reads values more than 500 times in 24 hours and more than five times its busiest
     24 hours between 30 and 7 days ago;
-  - is an admin vault token and makes more than 5 tokens in 24 hours, or its new tokens read
-    more than `security.vault.items_per_day` different items together. Each token it makes is
+  - is an admin vault token and makes more than 5 tokens in 24 hours, or the tokens it
+    made in the last 7 days together read more than `security.vault.items_per_day` different
+    items in 24 hours. Each token it makes is
     a principal of its own, with its own count and limit.
 
   What a caller reads counts as usual only after 7 days, so a leak does not pass for normal
