@@ -41,6 +41,7 @@ from argon2.exceptions import InvalidHashError, VerificationError
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from mvd.core.identity import Identities, Kind, Principal
+from mvd.core.last_method import WorkingMethods
 from mvd.core.mail import Sender
 from mvd.core.sessions import SessionError, Sessions, digest, iso
 from mvd.core.storage import Migration, Schema, Store, utc_now
@@ -158,6 +159,7 @@ class Status:
     totp_setup: bool
     email: str | None = None
     email_pending: str | None = None
+    password_last: bool = False  # no working passkey: the password may not be removed
 
 
 def _b32(raw: bytes) -> str:
@@ -192,6 +194,7 @@ class Credentials:
         identities: Identities,
         sessions: Sessions,
         derive: Callable[[bytes], bytes],
+        working: WorkingMethods,
         clock: Callable[[], float] = time.time,
         sender: Sender | None = None,
     ) -> None:
@@ -205,8 +208,7 @@ class Credentials:
         # How MVD sends mail (codes, recovery, notices); None when the server sends none.
         self.sender = sender
         self.mail = sender is not None
-        # Passkeys live in their own schema; a store without it has none.
-        self._passkeys = "passkeys" in {s.name for s in store.schemas}
+        self._working = working
         self._hasher = PasswordHasher()
         # Checked when the name is unknown, so both cases take as long.
         self._dummy = self._hasher.hash(secrets.token_urlsafe(16))
@@ -246,9 +248,17 @@ class Credentials:
                 " WHERE principal = ?",
                 (who.id,),
             ).fetchone()
+            password_last = password is not None and not self._working.passkeys(conn, who.id)
         confirmed = str(email[0]) if email and email[1] else None
         pending = str(email[2]) if email and email[2] and str(email[3]) > now else None
-        return Status(password is not None, totp is not None, setup is not None, confirmed, pending)
+        return Status(
+            password is not None,
+            totp is not None,
+            setup is not None,
+            confirmed,
+            pending,
+            password_last,
+        )
 
     # -- the authenticator ------------------------------------------------
 
@@ -354,13 +364,13 @@ class Credentials:
 
     def remove_password(self, who: Principal, keep_sid: str | None = None) -> None:
         """Remove the password; refused while it is the person's last way to sign in (no
-        passkey), so nobody locks themselves out (issue 5, interface rule 47)."""
+        working passkey), so nobody locks themselves out (issue 5, interface rule 47)."""
         _person(who)
         with self._store.transaction() as conn:
             has_password = conn.execute(
                 "SELECT 1 FROM person_password WHERE principal = ?", (who.id,)
             ).fetchone()
-            if has_password and not self._has_passkey(conn, who.id):
+            if has_password and not self._working.passkeys(conn, who.id):
                 raise CredentialError(
                     "this is your last way to sign in: add a passkey before removing the password"
                 )
@@ -632,14 +642,6 @@ class Credentials:
                 raise CredentialError("no mail address is set")
             self._end_password_sessions(conn, who.id, keep_sid)
         return address or ""
-
-    def _has_passkey(self, conn: sqlite3.Connection, principal_id: str) -> bool:
-        if not self._passkeys:
-            return False
-        row = conn.execute(
-            "SELECT 1 FROM passkey WHERE principal = ? LIMIT 1", (principal_id,)
-        ).fetchone()
-        return row is not None
 
     def notice_address(self, who: Principal) -> str | None:
         """Where security notices for this person go: the confirmed address, if mail works."""

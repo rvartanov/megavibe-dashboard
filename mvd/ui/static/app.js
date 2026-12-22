@@ -242,7 +242,8 @@ async function signOut() {
 }
 
 // Several passkeys per person, each added or removed on its own. The last way to sign in
-// (the only passkey without a password) cannot be removed: its button is greyed with the reason.
+// (the only working passkey, without a password that works) cannot be removed: its button is
+// greyed with the reason.
 async function showPasskeys() {
   let rows;
   let state;
@@ -256,11 +257,11 @@ async function showPasskeys() {
     main.querySelector("button").addEventListener("click", signOut);
     return;
   }
-  const last = rows.length === 1 && !state.password;
+  const last = rows.some((p) => p.last_method);
   const list = rows.length
     ? `<ul class="mvd-passkeys" aria-label="${esc(t("passkeys.list"))}">${rows.map((p) => `<li class="ds-card">
         <span><strong>${esc(p.name)}</strong><br><span class="ds-muted">${esc(p.last_used_at ? t("passkeys.last_used", { date: formatDay(p.last_used_at) }) : t("passkeys.never_used"))}</span></span>
-        <button class="ds-btn" type="button" data-id="${esc(p.id)}" aria-label="${esc(t("passkeys.remove_named", { name: p.name }))}"${last ? ` disabled aria-describedby="passkeys-last"` : ""}>${esc(t("passkeys.remove"))}</button></li>`).join("")}</ul>
+        <button class="ds-btn" type="button" data-id="${esc(p.id)}" aria-label="${esc(t("passkeys.remove_named", { name: p.name }))}"${p.last_method ? ` disabled aria-describedby="passkeys-last"` : ""}>${esc(t("passkeys.remove"))}</button></li>`).join("")}</ul>
       ${last ? `<p id="passkeys-last" class="ds-hint">${esc(t("passkeys.last_method"))}</p>` : ""}`
     : `<p>${esc(t("passkeys.empty"))}</p>`;
   main.innerHTML = `<h1>${esc(t("passkeys.title"))}</h1><p>${esc(t("passkeys.intro"))}</p>
@@ -272,7 +273,7 @@ async function showPasskeys() {
     <p class="ds-muted">${esc(t("passkeys.recovery"))}</p>
     <section class="mvd-password-methods" aria-labelledby="password-methods-title"></section>`;
   const status = (key) => { document.getElementById("passkeys-status").textContent = t(key); };
-  showPasswordMethods(main.querySelector(".mvd-password-methods"), state, rows.length);
+  showPasswordMethods(main.querySelector(".mvd-password-methods"), state);
   main.querySelector("form").addEventListener("submit", async (event) => {
     event.preventDefault();
     const name = new FormData(event.target).get("name").trim();
@@ -301,9 +302,9 @@ async function showPasskeys() {
 
 // Mail address, authenticator and password on the account page (ADR 0010). A password
 // needs a second step (authenticator or confirmed mail address), so those come first.
-// state: GET /api/core/account/sign-in; passkeys: how many passkeys the person has (the
-// password is the last way to sign in without one, so it stays until a passkey is added).
-function showPasswordMethods(box, state, passkeys) {
+// state: GET /api/core/account/sign-in (password_last: there is no working passkey, so the
+// password stays until one is added).
+function showPasswordMethods(box, state) {
   const say = (key) => { box.querySelector("[role=status]").textContent = key ? t(key) : ""; };
   const seconds = (state.totp ? 1 : 0) + (state.mail && state.email ? 1 : 0);
   // While a password is set, its last second step stays (the server refuses it too).
@@ -327,7 +328,7 @@ function showPasswordMethods(box, state, passkeys) {
        <input class="ds-input" name="password" type="password" autocomplete="new-password" minlength="10" maxlength="200" required>
        <span class="ds-hint">${esc(t("account.password.hint"))}</span></label>
        <button class="ds-btn ds-btn--primary" type="submit">${esc(t("account.password.save"))}</button></form>
-       ${!state.password ? "" : passkeys
+       ${!state.password ? "" : !state.password_last
     ? `<button class="ds-btn" type="button" data-act="password-remove">${esc(t("account.password.remove"))}</button>`
     : `<button class="ds-btn" type="button" disabled aria-describedby="password-last">${esc(t("account.password.remove"))}</button>
        <p id="password-last" class="ds-hint">${esc(t("account.password.last_method"))}</p>`}`

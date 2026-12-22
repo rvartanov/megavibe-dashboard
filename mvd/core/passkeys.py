@@ -18,8 +18,8 @@ Agents and MCP clients keep bearer tokens.
   cap is full the oldest sign-in challenge is dropped (anonymous callers cannot
   starve anyone), registration refuses instead.
 - The last way to sign in stays: a passkey is removed only while the person keeps another
-  passkey or a password (issue 5, interface rule 47). Recovery by mail or ``mvd link`` is a
-  way back in, not a sign-in method, so it does not count.
+  passkey or a password that works (:mod:`mvd.core.last_method`, issue 5). Recovery by mail
+  or ``mvd link`` is a way back in, not a sign-in method, so it does not count.
 - Sign-in answers must carry the user handle of the passkey (discoverable
   credentials) and it must equal the stored one. A credential id is unique per
   RP ID.
@@ -63,6 +63,7 @@ from webauthn.helpers.structs import (
 )
 
 from mvd.core.identity import Identities, Kind, Principal
+from mvd.core.last_method import WorkingMethods
 from mvd.core.sessions import SessionError, Sessions, digest, end_token_sessions, iso
 from mvd.core.storage import Migration, Schema, Store, utc_now
 
@@ -229,6 +230,9 @@ class Origins:
     def all(self) -> tuple[str, ...]:
         return tuple(self._rps)
 
+    def rp_ids(self) -> frozenset[str]:
+        return frozenset(rp.rp_id for rp in self._rps.values())
+
     def public_host(self, host: str | None) -> bool:
         """Whether ``host`` (a ``Host`` header) names a public entrance. Only a hint on the
         private listener: what makes a request public is the listener it came in on
@@ -285,14 +289,19 @@ def _person(who: Principal) -> None:
 class Passkeys:
     """Passkeys and their challenges in one store."""
 
-    def __init__(self, store: Store, identities: Identities, sessions: Sessions) -> None:
+    def __init__(
+        self,
+        store: Store,
+        identities: Identities,
+        sessions: Sessions,
+        working: WorkingMethods,
+    ) -> None:
         if SCHEMA.name not in {s.name for s in store.schemas}:
             raise ValueError("the store was opened without the passkeys schema")
         self._store = store
         self._identities = identities
         self._sessions = sessions
-        # Passwords live in the credentials schema (ADR 0010); a store without it has none.
-        self._passwords = "credentials" in {s.name for s in store.schemas}
+        self._working = working
 
     # -- challenges -------------------------------------------------------
 
@@ -521,6 +530,7 @@ class Passkeys:
     # -- own passkeys -----------------------------------------------------
 
     def list_own(self, who: Principal) -> list[dict[str, Any]]:
+        """The person's passkeys; ``last_method`` marks one that may not be removed now."""
         _person(who)
         with self._store.reading() as conn:
             rows = conn.execute(
@@ -528,14 +538,15 @@ class Passkeys:
                 " WHERE principal = ? ORDER BY created_at",
                 (who.id,),
             ).fetchall()
+            last = {str(r[0]) for r in rows if self._is_last(conn, who.id, str(r[0]))}
         keys = ("id", "name", "rp_id", "created_at", "last_used_at")
-        return [dict(zip(keys, r, strict=True)) for r in rows]
+        return [dict(zip(keys, r, strict=True)) | {"last_method": r[0] in last} for r in rows]
 
     def remove(self, who: Principal, pk_id: str) -> str:
         """Remove one of your own passkeys: its token is revoked, its sessions end.
 
-        Refused with :class:`PasskeyLast` when it is the person's last passkey and no
-        password is set. Returns the passkey's name.
+        Refused with :class:`PasskeyLast` when no other working passkey or password
+        remains (:mod:`mvd.core.last_method`). Returns the passkey's name.
         """
         _person(who)
         with self._store.transaction() as conn:
@@ -545,10 +556,7 @@ class Passkeys:
             ).fetchone()
             if row is None:
                 raise PasskeyNotFound("no such passkey")
-            (others,) = conn.execute(
-                "SELECT COUNT(*) FROM passkey WHERE principal = ? AND id != ?", (who.id, pk_id)
-            ).fetchone()
-            if not others and not self._has_password(conn, who.id):
+            if self._is_last(conn, who.id, pk_id):
                 raise PasskeyLast
             conn.execute(
                 "UPDATE token SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL",
@@ -560,13 +568,9 @@ class Passkeys:
 
     # -- helpers ----------------------------------------------------------
 
-    def _has_password(self, conn: sqlite3.Connection, principal_id: str) -> bool:
-        if not self._passwords:
-            return False
-        row = conn.execute(
-            "SELECT 1 FROM person_password WHERE principal = ?", (principal_id,)
-        ).fetchone()
-        return row is not None
+    def _is_last(self, conn: sqlite3.Connection, principal_id: str, pk_id: str) -> bool:
+        others = self._working.passkeys(conn, principal_id) - {pk_id}
+        return not others and not self._working.password(conn, principal_id)
 
     def _count(self, principal_id: str) -> int:
         with self._store.reading() as conn:

@@ -52,6 +52,7 @@ def routes(api: APIRouter, core: Core) -> None:
             raise _refused(exc) from None
         return {
             "password": found.password,
+            "password_last": found.password_last,
             "totp": found.totp,
             "totp_setup": found.totp_setup,
             "email": found.email,

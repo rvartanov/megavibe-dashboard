@@ -32,7 +32,9 @@ Passkeys and the password (with its second step) are the sign-in methods; a link
 from `mvd link` is a way back in, not a method. The last method stays: the only passkey
 cannot be removed while no password is set, and the password cannot be removed while there
 is no passkey (409, and the account page greys the button with the reason). Add the other
-method first.
+method first. Only a method that works counts: not a passkey made for an address this server
+no longer answers for or whose token was revoked, and not a password whose only second step is
+mail while the server sends none.
 
 ## Setting up survives a reload
 
