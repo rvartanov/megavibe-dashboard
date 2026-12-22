@@ -45,7 +45,9 @@ MAX_PAUSE = timedelta(days=366)
 MAX_LIST = 50
 MAX_VALUE = 2000
 MAX_ID = 63
-CONFLICTS = frozenset({"import_first", "has_checks", "has_systems", "open_incident"})
+CONFLICTS = frozenset(
+    {"import_first", "file_elsewhere", "has_checks", "has_systems", "open_incident"}
+)
 
 
 class EditError(ValueError):
@@ -175,8 +177,14 @@ class Editor:
         # empty registry would then end every one of its checks without anyone noticing.
         used = self.ledger.last_registry()
         ran = used != digest(empty) if used is not None else self.ledger.last_generated()
-        if self.has_file or ran:
+        if self.has_file:
             raise EditError("import_first", "move the registry file into the database first")
+        if ran:
+            raise EditError(
+                "file_elsewhere",
+                "the scheduled run has used a registry file that this process does not know;"
+                " see Changing what is watched in docs/domains/monitoring.md",
+            )
         return empty
 
     def _system(self, registry: Registry, system_id: str) -> System:
@@ -325,8 +333,10 @@ class Editor:
         """The last reading is about the old settings: note that, and the check is due."""
         if check.settings == old.settings or check.type in PUSH:
             return
-        if self.ledger.latest(check.id) is not None:
-            self.ledger.add_observation(check.id, changed_note(check, at))
+        self.ledger.note_change(check.id, changed_note(check, at))
+        state = self.ledger.state(check.id)
+        if not state.incident_open:  # a failure of the old settings counts no longer
+            self.ledger.save_state(check.id, replace(state, bad_streak=0, good_streak=0))
 
     def pause(self, check_id: str, until: datetime | None, now: datetime) -> Check:
         """No measuring and no alarms until then; None ends a pause."""
