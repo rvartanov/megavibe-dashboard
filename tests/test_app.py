@@ -238,12 +238,9 @@ def test_the_concierge_answers_without_ai(core: Core, client: TestClient) -> Non
 def test_reception_lists_the_estate_domains(core: Core, client: TestClient) -> None:
     viewer = _token(core, "viewer", {"role": "viewer"})
     rows = client.get("/api/ui/reception", headers=_auth(viewer)).json()
-    assert {r["domain"] for r in rows} == {
-        d.name for d in DOMAINS if d.name not in ("core", "ui", "concierge")
-    }
-    assert all(r["status"] == "ok" for r in rows if r["moved"])
-    # Only the domains that have moved into MVD report their own health.
-    assert {r["domain"] for r in rows if r["moved"]} == {"docs", "monitoring", "security", "system"}
+    # A domain that is not built yet (no health of its own) has no row (ADR 0011).
+    assert {r["domain"] for r in rows} == {"docs", "monitoring", "security", "system"}
+    assert all(r["status"] == "ok" for r in rows)
 
 
 def test_every_label_and_action_text_exists_in_both_languages(client: TestClient) -> None:
