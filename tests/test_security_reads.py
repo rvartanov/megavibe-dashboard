@@ -525,7 +525,7 @@ def test_the_audit_names_the_item_by_its_mark_only(
     api = TestClient(create_app(core), base_url=ORIGIN)
     api.post(READ, json=ITEM, headers=_bearer(core, agent))
     mark = vault.item_mark("demo", "example-service")
-    assert core.audit.entries()[-1].target == f"vault:demo read item={mark}"
+    assert core.audit.entries()[-1].target == f"vault:demo/%2F{mark} read"
     assert mark != vault.item_mark("demo/child", "nested")
     assert len(mark) == 16
     # Another vault key gives another mark: without the key a name cannot be tried.

@@ -161,6 +161,15 @@ SCHEMA = Schema(
                 "ALTER TABLE principal ADD COLUMN last_seen_at TEXT",
             ),
         ),
+        Migration(
+            6,
+            "objects that moved out of a token's scope",
+            (
+                # A JSON list of scopes the token keeps next to its own, one per object that
+                # was moved elsewhere while the token reached it (ADR 0012), or NULL.
+                "ALTER TABLE token ADD COLUMN also TEXT",
+            ),
+        ),
     ),
 )
 
@@ -176,10 +185,14 @@ class Kind(StrEnum):
 @dataclass(frozen=True)
 class Restriction:
     """What one token may do, within its principal's rights: action patterns
-    and an optional scope. A token without a restriction acts as its principal."""
+    and an optional scope. A token without a restriction acts as its principal.
+
+    ``also`` are single objects that moved out of ``scope`` while the token reached them
+    (:mod:`mvd.core.moves`): it keeps those, and nothing else at their new place."""
 
     patterns: tuple[str, ...]
     scope: str | None = None
+    also: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -543,7 +556,7 @@ class Identities:
         with self._store.transaction() as conn:
             row = conn.execute(
                 "SELECT p.id, p.name, p.kind, p.active, t.hash, t.expires_at, t.revoked_at, t.id,"
-                " t.patterns, t.scope, t.assignment, t.label, t.via, t.created_at"
+                " t.patterns, t.scope, t.assignment, t.also, t.label, t.via, t.created_at"
                 " FROM token t JOIN principal p ON p.id = t.principal WHERE t.id = ?",
                 (token_id,),
             ).fetchone()
@@ -557,7 +570,7 @@ class Identities:
             old_expires = datetime.fromisoformat(str(row[5])) if row[5] is not None else None
             if days is None:
                 lifetime = (
-                    old_expires - datetime.fromisoformat(str(row[13]))
+                    old_expires - datetime.fromisoformat(str(row[14]))
                     if old_expires is not None
                     else timedelta(days=DEFAULT_TOKEN_DAYS)
                 )
@@ -581,19 +594,20 @@ class Identities:
             expires = now + timedelta(days=days)
             conn.execute(
                 "INSERT INTO token (id, principal, hash, label, created_at, expires_at,"
-                " revoked_at, patterns, scope, assignment, via)"
-                " VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)",
+                " revoked_at, patterns, scope, assignment, also, via)"
+                " VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)",
                 (
                     new_id,
                     str(row[0]),
                     token_hash(token),
-                    str(row[11]),
+                    str(row[12]),
                     utc_now(),
                     expires.isoformat(timespec="seconds"),
                     row[8],
                     row[9],
                     row[10],
-                    str(row[12]),
+                    row[11],
+                    str(row[13]),
                 ),
             )
         return new_id, token, expires
@@ -618,7 +632,7 @@ class Identities:
         with self._store.reading() as conn:
             rows = conn.execute(
                 "SELECT p.id, p.name, p.kind, p.active, t.hash, t.expires_at, t.revoked_at, t.id,"
-                " t.patterns, t.scope, t.assignment"
+                " t.patterns, t.scope, t.assignment, t.also"
                 " FROM token t JOIN principal p ON p.id = t.principal"
                 " WHERE t.assignment = ? AND t.replaced_by IS NULL AND t.revoked_at IS NULL"
                 " ORDER BY t.created_at DESC, t.rowid DESC",
@@ -699,7 +713,7 @@ class Identities:
         with self._store.reading() as conn:
             row = conn.execute(
                 "SELECT p.id, p.name, p.kind, p.active, t.hash, t.expires_at, t.revoked_at, t.id,"
-                " t.patterns, t.scope, t.assignment"
+                " t.patterns, t.scope, t.assignment, t.also"
                 " FROM token t JOIN principal p ON p.id = t.principal"
                 " WHERE t.hash = ? AND t.via = ?",
                 (digest, via),
@@ -716,7 +730,7 @@ class Identities:
         with self._store.reading() as conn:
             row = conn.execute(
                 "SELECT p.id, p.name, p.kind, p.active, t.hash, t.expires_at, t.revoked_at, t.id,"
-                " t.patterns, t.scope, t.assignment"
+                " t.patterns, t.scope, t.assignment, t.also"
                 " FROM token t JOIN principal p ON p.id = t.principal WHERE t.id = ?",
                 (token_id,),
             ).fetchone()
@@ -746,7 +760,8 @@ def _live(
     if row[8] is not None:
         patterns = tuple(str(p) for p in json.loads(str(row[8])))
         scope = str(row[9]) if row[9] is not None else None
-        principal = replace(principal, restriction=Restriction(patterns, scope))
+        also = tuple(str(x) for x in json.loads(str(row[11]))) if row[11] is not None else ()
+        principal = replace(principal, restriction=Restriction(patterns, scope, also))
     if row[10] is not None:
         role = live_assignment(conn, str(row[10]), principal.id)
         if role is None:

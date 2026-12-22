@@ -386,17 +386,62 @@ class Vault:
             raise VaultNotFound("item")
         return self._open(b"entry-value", scope + index, row[0]).decode("utf-8")
 
+    def move(self, source: tuple[str, str], target: tuple[str, str]) -> bool:
+        """Put one item under another folder or name, encrypted for its new place, in one
+        transaction: it is always in exactly one of the two. False when it was moved
+        already, so this can be done again after a crash. A :class:`DuplicateEntry` when
+        both are there: then nothing is touched."""
+        old, new = self._folder_index(source[0]), self._folder_index(target[0])
+        was, now = self._entry_index(old, source[1]), self._entry_index(new, target[1])
+        find = "SELECT value FROM entries WHERE folder_idx = ? AND idx = ?"
+        with self._connection(write=True) as conn:
+            row = conn.execute(find, (old, was)).fetchone()
+            there = conn.execute(find, (new, now)).fetchone() is not None
+            if row is None:
+                if there:
+                    return False
+                raise VaultNotFound("item")
+            if there:
+                raise DuplicateEntry("the item exists")
+            if conn.execute("SELECT 1 FROM folders WHERE idx = ?", (new,)).fetchone() is None:
+                raise VaultError("the new folder is gone")
+            raw = self._open(b"entry-value", old + was, row[0])
+            conn.execute(
+                "INSERT INTO entries (folder_idx, idx, name, value) VALUES (?, ?, ?, ?)",
+                (
+                    new,
+                    now,
+                    self._blob(b"entry-name", new + now, target[1].encode("utf-8")),
+                    self._blob(b"entry-value", new + now, raw),
+                ),
+            )
+            conn.execute("DELETE FROM entries WHERE folder_idx = ? AND idx = ?", (old, was))
+        return True
+
+    def seal_place(self, mark: str, folder: str, name: str) -> bytes:
+        """The address of an item, encrypted for MVD's own database, bound to ``mark``. So
+        the list of old addresses holds no names in the clear, and nobody who can write to the
+        database can point an old address somewhere else."""
+        raw = json.dumps([folder, name], ensure_ascii=False).encode("utf-8")
+        return self._blob(b"mvd-place", mark.encode("ascii"), raw)
+
+    def open_place(self, mark: str, blob: bytes) -> tuple[str, str]:
+        folder, name = json.loads(self._open(b"mvd-place", mark.encode("ascii"), blob))
+        return str(folder), str(name)
+
     def search(
         self,
         query: str,
         *,
         readable: Callable[[str], bool] | None = None,
+        item_readable: Callable[[str, str], bool] | None = None,
         items: bool = True,
         limit: int = SEARCH_LIMIT,
     ) -> tuple[list[str], list[tuple[str, str]], bool]:
         """Case-insensitive substring search over folder and item names, never values.
 
-        ``readable`` limits the folders that count (``None``: all). Without ``items``
+        ``readable`` limits the folders that count (``None``: all) and ``item_readable``
+        the items in them. Without ``items``
         only folder names match. An item matches on its name, or on ``folder/name``
         when the query holds a slash. Returns ``(folders, items, truncated)``."""
         needle = search_query(query)
@@ -415,7 +460,9 @@ class Vault:
                     for r in rows:
                         item = self._open(b"entry-name", idx + r[0], r[1]).decode("utf-8")
                         path = f"{folder}/{item}" if "/" in needle else item
-                        if needle in fold(path):
+                        if needle in fold(path) and (
+                            item_readable is None or item_readable(folder, item)
+                        ):
                             found_items.append((folder, item))
         folders = sorted(name for _, name in visible if needle in fold(name))
         found_items.sort(key=lambda pair: (pair[0].casefold(), pair[1].casefold(), pair))

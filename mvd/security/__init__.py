@@ -17,7 +17,7 @@ from mvd.core.domain import Domain, Health, NavItem, Status
 from mvd.core.settings import Kind, SecretStore, Setting, TopicStatus
 from mvd.core.tools import Tool
 from mvd.security import github, web
-from mvd.security.actions import ACTIONS, OVERVIEW_READ, ROLES
+from mvd.security.actions import ACTIONS, OVERVIEW_READ, ROLES, SCOPE_TYPE, scope_ok
 from mvd.security.importer import SCHEMA
 from mvd.security.reads import (
     DEFAULT_ITEMS_PER_DAY,
@@ -124,7 +124,7 @@ def domain(settings: Settings | None = None) -> Domain:
         settings=SETTINGS,
         setup=setup,
         secret_store=secret_store,
-        scope_checks={github.SCOPE_TYPE: github.scope_ok},
+        scope_checks={github.SCOPE_TYPE: github.scope_ok, SCOPE_TYPE: scope_ok},
         order=40,
     )
 

@@ -29,7 +29,7 @@ from mvd.core.context import Core
 from mvd.core.identity import Kind, Principal
 from mvd.core.permissions import MAX_EXCLUDED
 from mvd.core.storage import Migration, Schema
-from mvd.security import actions, reads
+from mvd.security import actions, places, reads
 from mvd.security.actions import folder_scope
 from mvd.security.vault import TokenRow, Vault
 
@@ -58,6 +58,7 @@ SCHEMA = Schema(
             ),
         ),
         reads.MIGRATION,
+        places.MIGRATION,
     ),
 )
 

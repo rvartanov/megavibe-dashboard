@@ -148,6 +148,18 @@ class Reads:
                 (who.id, hour - HISTORY_DAYS * 24),
             )
 
+    def renamed(self, old: str, new: str) -> None:
+        """A moved item has another mark. Its reads go along: it is still one item, and
+        moving many must not look like somebody reading many new ones."""
+        with self._core.store.unit() as conn:
+            conn.execute(
+                "INSERT INTO vault_read_hour (principal, hour, item, reads)"
+                " SELECT principal, hour, ?, reads FROM vault_read_hour WHERE item = ?"
+                " ON CONFLICT (principal, hour, item) DO UPDATE SET reads = reads + excluded.reads",
+                (new, old),
+            )
+            conn.execute("DELETE FROM vault_read_hour WHERE item = ?", (old,))
+
     def _take(self, who: Principal) -> None:
         limit = self._setting(PER_MINUTE, DEFAULT_PER_MINUTE)
         with self._core.store.unit() as conn:

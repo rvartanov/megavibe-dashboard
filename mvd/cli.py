@@ -18,10 +18,12 @@ import contextlib
 import json
 import logging
 import os
+import signal
 import sqlite3
 import sys
+import threading
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -618,8 +620,10 @@ def _system_status(args: argparse.Namespace, lang: str) -> int:
 def _system_recheck(args: argparse.Namespace, lang: str) -> int:
     def work(service: Any) -> int:
         done = service.recheck_as_operator()
-        key = "cli.system.recheck.paused" if done["paused"] else "cli.system.recheck.ok"
-        print(i18n.translate(key, lang, reason=done["paused"]))
+        if done["paused"]:
+            print(i18n.translate("cli.system.recheck.paused", lang, reason=done["paused"]))
+        else:
+            print(i18n.translate("cli.system.recheck.ok", lang))
         return EXIT_OK
 
     return _system_with(args, lang, work)
@@ -631,8 +635,13 @@ def _system_abandon(args: argparse.Namespace, lang: str) -> int:
             print(i18n.translate("cli.system.abandon.confirm", lang), file=sys.stderr)
             return EXIT_UNREADABLE
         done = service.abandon_as_operator(args.intent)
-        key = "cli.system.abandon.paused" if done["paused"] else "cli.system.abandon.ok"
-        print(i18n.translate(key, lang, id=done["id"], reason=done["paused"]))
+        if done["paused"]:
+            text = i18n.translate(
+                "cli.system.abandon.paused", lang, id=done["id"], reason=done["paused"]
+            )
+        else:
+            text = i18n.translate("cli.system.abandon.ok", lang, id=done["id"])
+        print(text)
         return EXIT_OK
 
     return _system_with(args, lang, work)
@@ -991,7 +1000,34 @@ def _init(args: argparse.Namespace, lang: str) -> int:
     return EXIT_OK
 
 
+@contextlib.contextmanager
+def _clean_up_on_sigterm() -> Iterator[None]:
+    """Let SIGTERM unwind the stack, so that ``finally`` blocks run.
+
+    Uvicorn stops on SIGTERM and then raises it again with the handler from before; by default
+    that ends the process at once and leaves the managed Caddy behind.
+    """
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+
+    def leave(signum: int, frame: object) -> None:
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)  # a second one does not cut the clean-up
+        raise SystemExit(EXIT_OK)
+
+    before = signal.signal(signal.SIGTERM, leave)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, before)
+
+
 def _serve(args: argparse.Namespace, lang: str) -> int:
+    with _clean_up_on_sigterm():
+        return _serve_until_stopped(args, lang)
+
+
+def _serve_until_stopped(args: argparse.Namespace, lang: str) -> int:
     import uvicorn
 
     from mvd.app import (

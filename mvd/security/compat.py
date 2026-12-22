@@ -44,6 +44,7 @@ from mvd.security import actions
 from mvd.security.actions import folder_scope
 from mvd.security.importer import PREFIX as TOKEN_PREFIX
 from mvd.security.importer import SERVICE_PRINCIPAL, plan_for
+from mvd.security.places import Place, Places
 from mvd.security.reads import Reads, TooManyReads
 from mvd.security.secrets import reserved
 from mvd.security.service import NotConfigured, Service, Settings
@@ -194,19 +195,17 @@ def compat_app(
     def act(
         who: Principal,
         action: str,
-        folder: str,
+        scope: str,
         run: Callable[[], Any],
         detail: str,
-        item: Callable[[], str] | None = None,
     ) -> Any:
         try:
             return core.perform(
                 who,
                 action,
                 run,
-                scope=folder_scope(folder),
+                scope=scope,
                 detail=detail,
-                outcome_detail=None if item is None else lambda _: f"item={item()}",
             )
         except (Forbidden, ApprovalRequired, ProposalFiled):
             # The old API has no approvals or proposals: what is not allowed now is denied.
@@ -298,16 +297,23 @@ def compat_app(
             manager = allowed(who, actions.TOKEN_MANAGE, None)
             vault = service().vault()
 
+            at = Places(core, vault)
+
             def names(f: str) -> bool:
                 return allowed(who, actions.FOLDER_READ, f)
 
-            def reads(f: str) -> bool:
-                return allowed(who, actions.SECRET_READ, f) and names(f)
+            def reads(f: str, n: str) -> bool:
+                return at.sees(who, f, n, actions.SECRET_READ) and at.sees(who, f, n)
+
+            def reads_in(f: str) -> bool:
+                if allowed(who, actions.SECRET_READ, f) and names(f):
+                    return True
+                return any(reads(f, n) for n in vault.names(f))
 
             if manager:
                 found = vault.search(form["query"], readable=names, items=False)
             else:
-                found = vault.search(form["query"], readable=reads)
+                found = vault.search(form["query"], readable=reads_in, item_readable=reads)
             folders, items, more = found
             return _answer(
                 200,
@@ -344,38 +350,53 @@ def compat_app(
             # The folder MVD keeps its own secrets in: changed on the Settings page only.
             raise _Denied
         vault = service().vault()
-        action = actions.SECRET_READ if op == "read" else actions.SECRET_WRITE
-        if folder not in vault.folders():
-            raise _Denied
-        if not allowed(who, action, folder):
-            act(who, action, folder, lambda: None, op)  # core records the refusal and denies
-            raise _Denied
-        check_name(name)  # after the rights, as there: a bad name is an invalid request
-
-        def mark() -> str:
-            return vault.item_mark(folder, name)
-
+        at = Places(core, vault)
+        try:
+            check_name(name, segments=True)
+        except ValueError:
+            # After the rights, as there: a bad name is an invalid request.
+            action = actions.SECRET_READ if op == "read" else actions.SECRET_WRITE
+            if folder not in vault.folders():
+                raise _Denied from None
+            if not allowed(who, action, folder):
+                act(who, action, folder_scope(folder), lambda: None, op)  # records the refusal
+            raise
         if op == "read":
             counted = Reads(core)
             with counted.watched(who):
-                value = act(
-                    who,
-                    actions.SECRET_READ,
+                value = at.at(
                     folder,
-                    lambda: counted.get(who, vault, folder, name),
-                    "read",
-                    mark,
+                    name,
+                    lambda p: value_step(
+                        who, at, p, "read", lambda: counted.get(who, vault, p.folder, p.name)
+                    ),
+                    _Denied,
                 )
             return _answer(200, {"value": value})
-        act(
-            who,
-            actions.SECRET_WRITE,
+        at.at(
             folder,
-            lambda: vault.put(folder, name, form["value"]),
-            "write",
-            mark,
+            name,
+            lambda p: value_step(
+                who, at, p, "write", lambda: vault.put(p.folder, p.name, form["value"])
+            ),
+            _Denied,
         )
         return _answer(200, {"saved": True})
+
+    def value_step(
+        who: Principal, at: Places, place: Place, op: str, step: Callable[[], Any]
+    ) -> Any:
+        """Read or write one value where it is now; an old address keeps working."""
+        if place.folder not in at.vault.folders():
+            raise _Denied
+
+        def run() -> Any:
+            at.arrive(who, place)
+            return step()
+
+        old = "" if place.alias is None else f" old address={place.alias}"
+        action = actions.SECRET_READ if op == "read" else actions.SECRET_WRITE
+        return act(who, action, place.scope, run, op + old)
 
     def admin_id(who: Principal) -> str | None:
         """The Secrets Service id of the admin token this principal was imported from."""

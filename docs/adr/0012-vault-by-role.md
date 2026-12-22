@@ -63,6 +63,17 @@ its subfolders), not per item.
    card); (d) a rehearsal on a copy of the vault; (e) the move, then grants onto roles, then
    alias clean-up on the maintainer's word.
 
+## As built (22-12-2026)
+
+- The item scope is `vault:<folder>/%2F<mark>`, with the keyed mark of the item instead of its name, so
+  grants and the audit log hold no item names.
+- "Readable by that person only" for `people/<name>/` is the start: the person may give a role access.
+- `security.secret.move` is needed at both places. Only a person in their own name accepts that others get
+  access, and only what they could give with a grant; an agent can only keep them out. Removing an old address is an action of its own
+  (`security.alias.remove`) that a person decides.
+- Not built yet: the Vault page does not suggest a role's folder for a new secret, and binding an
+  imported credential to a role (decision 2) is part of the move itself (step e).
+
 ## Consequences
 
 - The build touches secrets and access: every step gets an independent review before merge.
