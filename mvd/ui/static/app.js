@@ -15,6 +15,7 @@ import { showConcierge } from "/static/concierge.js";
 import { showWiki } from "/static/wiki.js";
 import { showConversations } from "/static/conversations.js";
 import { approvalsBlock, showApprovals } from "/static/approvals.js";
+import { bindRequests, requestsBlock } from "/static/requests.js";
 
 // Signed-in browsers hold an HttpOnly session cookie; script never sees a secret.
 const OLD_TOKEN_KEY = "mvd.token";
@@ -427,15 +428,21 @@ async function renderNav(menu) {
 }
 
 async function showReception() {
-  const [rows, cases, waiting] = await Promise.all([json("/api/ui/reception"), loadCases(json), approvalsBlock({ t, json })]);
+  const ctx = { t, json, icons, loadIcon, signin: () => showSignin() };
+  const [rows, cases, waiting, asked] = await Promise.all([json("/api/ui/reception"), loadCases(json), approvalsBlock({ t, json }), requestsBlock(ctx)]);
   await Promise.all(CASE_ICONS.map(loadIcon));
   const state = { ok: "success", warning: "warning", down: "danger" };
   // What needs attention comes first (ADR 0009 decision 6); closing is on the Concierge page.
   const open = casesSection({ t, i18n, icons }, cases, { id: "reception-cases" });
-  main.innerHTML = `<h1>${esc(t("reception.title"))}</h1><p>${esc(t("reception.intro"))}</p>${waiting}${open}
+  main.innerHTML = `<h1>${esc(t("reception.title"))}</h1><p>${esc(t("reception.intro"))}</p><p id="reception-said" role="status"></p>${asked}${waiting}${open}
     <ul class="mvd-health">${rows.map((r) => `<li class="ds-card">${icons.get(r.icon) || ""}
       <span>${esc(t(r.label))}</span>
       <span class="ds-status ds-status--${r.moved && Object.hasOwn(state, r.status) ? state[r.status] : "info"}">${esc(t(r.moved ? `status.${r.status}` : "status.not_moved"))}</span></li>`).join("")}</ul>`;
+  bindRequests(ctx, main, async (said) => {
+    if (!["dashboard", "reception"].includes(pageFromHash(location.hash))) return;
+    await showReception();
+    main.querySelector("#reception-said").textContent = said;
+  });
 }
 
 function showDomain(name) {
