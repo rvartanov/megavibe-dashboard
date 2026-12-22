@@ -1,4 +1,4 @@
-// The Vault page (security domain): folders and item names, a value shown only after a tap
+// The Vault page (#/vault, security domain): folders and item names, a value shown only after a tap
 // and hidden again, changing or adding a value with an explicit Save, new folders, search.
 // Seeing or changing a value needs a passkey sign-in from the last few minutes; the page
 // offers that confirmation in place and then repeats the step. A shown value is set with
@@ -99,8 +99,8 @@ export async function showSecurity(ctx) {
   } catch (error) {
     if (error.signin) throw error;
     ctx.main.innerHTML = `<h1>${esc(ctx.t("vault.title"))}</h1>
-      <p class="ds-callout ds-callout--${error.status === 409 ? "info" : "danger"}" role="alert">${esc(ctx.t(error.status === 409 ? "vault.not_configured" : "vault.error.unavailable"))}
-      <a href="#/settings">${esc(ctx.t("settings.set_up_link"))}</a></p>`;
+      <p class="ds-callout ds-callout--${error.status === 409 ? "info" : "danger"}" role="alert"><span>${esc(ctx.t(error.status === 409 ? "vault.not_configured" : "vault.error.unavailable"))}
+      <a href="#/settings?topic=vault">${esc(ctx.t("vault.to_settings"))}</a></span></p>`;
     return;
   }
   // Everything lives in one page-local root: a new render or another page replaces it, and its

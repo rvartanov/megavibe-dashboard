@@ -90,8 +90,10 @@ from mvd.monitoring import catalog as monitoring_catalog
 from mvd.monitoring import importer as monitoring_importer
 from mvd.monitoring import model as monitoring_model
 from mvd.monitoring import registry as monitoring_registry_file
+from mvd.security import backup as security_backup
 from mvd.security import compat as security_compat
 from mvd.security import importer as security_importer
+from mvd.security import reads as security_reads
 from mvd.security import service as security_service
 from mvd.security import vault as security_vault
 from mvd.system import export as system_export_module
@@ -296,6 +298,25 @@ def verify_database_copy(path: Path) -> backup.DatabaseReport:
     """Check a copy of MVD's database (``mvd backup verify --database``); read only.
     Raises ``backup.CopyError`` when it cannot be used."""
     return backup.verify_database(path, database_schemas())
+
+
+def verify_vault_copy(path: Path, key_file: Path) -> security_backup.VaultReport:
+    """Check a copy of the vault with a key (``mvd backup verify --vault``); read only.
+    Raises ``backup.CopyError`` when it cannot be used."""
+    credentials_directory = os.environ.get(security_service.ENV_CREDENTIALS)
+    return security_backup.verify_vault(path, key_file, credentials_directory)
+
+
+def vault_reads(core: Core, name: str) -> list[tuple[str, str, str, int]] | None:
+    """Which items a principal read lately (``mvd security reads``), for the operator on the
+    server; None when there is no such principal. Audited."""
+    vault = security_service.Service().vault()
+    who = core.identities.by_name(name)
+    if who is None:
+        return None
+    found = security_reads.history(core, vault, who)
+    core.audit.append("operator:cli", "security.folder.read", f"reads of principal:{who.id}", "ok")
+    return found
 
 
 def security_import(core: Core, *, apply: bool) -> security_importer.Report:

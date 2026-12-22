@@ -522,6 +522,9 @@ function showUnknown() {
 }
 
 async function route() {
+  // Pages that got another address keep their old one working (docs/design/product.md 2.6).
+  // Replace, so Back does not return to the old address; the hashchange draws the page.
+  if (pageFromHash(location.hash) === "security") return location.replace("#/vault");
   const page = pageFromHash(location.hash) === "dashboard" ? "reception" : pageFromHash(location.hash);
   markCurrent(document.querySelector(".ds-domains"), page);
   try {
@@ -539,8 +542,8 @@ async function route() {
     else if (page === "conversations") await showConversations({ main, t, json, icons, loadIcon, signin: () => showSignin() });
     else if (page === "tasks") await showTasks({ main, t, json, icons, loadIcon, signin: () => showSignin() });
     else if (page === "concierge") await showConcierge({ main, t, i18n, json, icons, loadIcon, signin: () => showSignin() });
-    else if (page === "settings") await showSettings({ main, t, json, signin: () => showSignin() });
-    else if (page === "security") await showSecurity({ main, t, i18n, json, icons, loadIcon, passkey: passkeysSupported() ? signInWithPasskey : null });
+    else if (page === "settings") await showSettings({ main, t, json, topic: new URLSearchParams(location.hash.split("?")[1] || "").get("topic"), signin: () => showSignin() });
+    else if (page === "vault") await showSecurity({ main, t, i18n, json, icons, loadIcon, passkey: passkeysSupported() ? signInWithPasskey : null });
     else showUnknown();
   } catch (error) {
     if (error.signin) return showSignin();

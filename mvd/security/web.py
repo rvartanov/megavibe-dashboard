@@ -32,6 +32,7 @@ from mvd.core.tools import Tool, ToolError
 from mvd.core.web import CallerDep, bad_request, perform
 from mvd.security import actions, github
 from mvd.security.actions import folder_scope
+from mvd.security.reads import Reads, TooManyReads
 from mvd.security.secrets import RESERVED_MESSAGE, reserved
 from mvd.security.service import NotConfigured, Service, Settings
 from mvd.security.vault import MAX_VALUE, DuplicateEntry, VaultError, VaultNotFound, check_folder
@@ -140,6 +141,10 @@ def _errors() -> Iterator[None]:
         yield
     except NotConfigured:
         raise HTTPException(status.HTTP_409_CONFLICT, "no vault is configured") from None
+    except TooManyReads as exc:
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS, str(exc), headers={"Retry-After": str(exc.wait)}
+        ) from None
     except VaultNotFound:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "not found") from None
     except DuplicateEntry:
@@ -201,6 +206,41 @@ def _person_check(core: Core, request: Request, who: Principal, reveals: _Reveal
         )
 
 
+def read_with_credential(
+    core: Core, who: Principal, service: Service, folder: str, name: str, scope: str
+) -> str:
+    """One value for a caller with its own credential (a bearer token or MCP): through
+    ``perform``, counted and limited (:mod:`mvd.security.reads`)."""
+    reads, vault = Reads(core), service.vault()
+    with reads.watched(who):
+        return perform(
+            core,
+            who,
+            actions.SECRET_READ,
+            lambda: reads.get(who, vault, folder, name),
+            scope,
+            detail="read",
+            outcome_detail=lambda _: f"item={vault.item_mark(folder, name)}",
+        )
+
+
+def _write(
+    core: Core, who: Principal, service: Service, ref: tuple[str, str], value: str, create: bool
+) -> None:
+    """Store one value through ``perform``."""
+    vault = service.vault()
+    folder, name = ref
+    perform(
+        core,
+        who,
+        actions.SECRET_WRITE,
+        lambda: vault.put(folder, name, value, create_only=create),
+        folder_scope(folder),
+        detail="create" if create else "write",
+        outcome_detail=lambda _: f"item={vault.item_mark(folder, name)}",
+    )
+
+
 def router(core: Core, settings: Settings | None = None) -> APIRouter:
     api = APIRouter()
     reveals = _Reveals()
@@ -252,34 +292,31 @@ def router(core: Core, settings: Settings | None = None) -> APIRouter:
         _refuse_reserved(core, who, actions.SECRET_READ, body.folder)
         _person_check(core, request, who, reveals)
         with _errors():
+            if request.headers.get("authorization") is not None:
+                return {
+                    "value": read_with_credential(
+                        core, who, service(), body.folder, body.name, scope
+                    )
+                }
+            vault = service().vault()
             value = perform(
                 core,
                 who,
                 actions.SECRET_READ,
-                lambda: service().vault().get(body.folder, body.name),
+                lambda: vault.get(body.folder, body.name),
                 scope,
                 detail="read",
+                outcome_detail=lambda _: f"item={vault.item_mark(body.folder, body.name)}",
             )
             return {"value": value}
 
     @api.put("/secrets")
     def write_value(body: NewValue, who: CallerDep, request: Request) -> dict[str, bool]:
-        scope = _scope(body.folder)
+        _scope(body.folder)
         _refuse_reserved(core, who, actions.SECRET_WRITE, body.folder)
         _person_check(core, request, who, None)
         with _errors():
-            perform(
-                core,
-                who,
-                actions.SECRET_WRITE,
-                lambda: (
-                    service()
-                    .vault()
-                    .put(body.folder, body.name, body.secret, create_only=body.create_only)
-                ),
-                scope,
-                detail="create" if body.create_only else "write",
-            )
+            _write(core, who, service(), (body.folder, body.name), body.secret, body.create_only)
             return {"saved": True}
 
     @api.post("/github/token")
@@ -376,14 +413,7 @@ def tools(core: Core, settings: Settings | None = None) -> list[Tool]:
         scope = _tool_scope(folder)
         _tool_refuse_reserved(core, who, actions.SECRET_READ, folder)
         with _errors():
-            value = perform(
-                core,
-                who,
-                actions.SECRET_READ,
-                lambda: service().vault().get(folder, name),
-                scope,
-                detail="read",
-            )
+            value = read_with_credential(core, who, service(), folder, name, scope)
         return {"folder": folder, "name": name, "value": value}
 
     def write(who: Principal, args: Mapping[str, Any]) -> dict[str, bool]:
@@ -394,17 +424,10 @@ def tools(core: Core, settings: Settings | None = None) -> list[Tool]:
         create_only = args.get("create_only", False)
         if not isinstance(create_only, bool):
             raise ToolError("create_only is true or false")
-        scope = _tool_scope(folder)
+        _tool_scope(folder)
         _tool_refuse_reserved(core, who, actions.SECRET_WRITE, folder)
         with _errors():
-            perform(
-                core,
-                who,
-                actions.SECRET_WRITE,
-                lambda: service().vault().put(folder, name, secret, create_only=create_only),
-                scope,
-                detail="create" if create_only else "write",
-            )
+            _write(core, who, service(), (folder, name), secret, create_only)
         return {"saved": True}
 
     def search(who: Principal, args: Mapping[str, Any]) -> dict[str, Any]:

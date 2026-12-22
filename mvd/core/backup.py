@@ -103,24 +103,31 @@ def open_copy(path: Path) -> Iterator[sqlite3.Connection]:
         raise CopyError("changed")
 
 
-def _names(conn: sqlite3.Connection) -> set[tuple[str, str]]:
-    return {
+def _objects(conn: sqlite3.Connection) -> set[tuple[str, str]]:
+    """The tables, their columns with type and constraints, the indexes and the triggers."""
+    found = {
         (str(kind), str(name))
         for kind, name in conn.execute(
             "SELECT type, name FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'"
         )
     }
+    columns = conn.execute(
+        'SELECT t.name, c.name, c.type, c."notnull", c.pk'
+        " FROM sqlite_schema t, pragma_table_xinfo(t.name) c"
+        " WHERE t.type = 'table' AND t.name NOT LIKE 'sqlite_%'"
+    )
+    return found | {("column", ".".join(map(str, column))) for column in columns}
 
 
 def _expected(schemas: Sequence[Schema], versions: dict[str, int]) -> set[tuple[str, str]]:
-    """The tables, indexes and triggers the recorded migrations make, from an empty
+    """The tables, columns, indexes and triggers the recorded migrations make, from an empty
     database in memory."""
     with closing(sqlite3.connect(":memory:")) as conn:
         for schema in schemas:
             for migration in schema.migrations[: versions.get(schema.name, 0)]:
                 for statement in migration.statements:
                     conn.execute(statement)
-        return _names(conn)
+        return _objects(conn)
 
 
 def _check_schemas(conn: sqlite3.Connection, schemas: Sequence[Schema]) -> dict[str, int]:
@@ -142,7 +149,7 @@ def _check_schemas(conn: sqlite3.Connection, schemas: Sequence[Schema]) -> dict[
         raise CopyError("newer") from None
     except SchemaMismatchError:
         raise CopyError("schema") from None
-    if _expected(schemas, versions) - _names(conn):
+    if _expected(schemas, versions) - _objects(conn):
         raise CopyError("schema")
     return versions
 
@@ -152,12 +159,17 @@ def verify_database(path: Path, schemas: Sequence[Schema]) -> DatabaseReport:
     a broken audit chain is in the report (``audit.ok``)."""
     with open_copy(path) as conn:
         versions = _check_schemas(conn, schemas)
-        tables = sorted(name for kind, name in _names(conn) if kind == "table")
+        tables = sorted(name for kind, name in _objects(conn) if kind == "table")
         rows = 0
         for name in tables:
             quoted = name.replace('"', '""')
             rows += int(conn.execute(f'SELECT COUNT(*) FROM "{quoted}"').fetchone()[0])  # noqa: S608 (a quoted table name)
         chain = audit.verify_entries(audit.read_entries(conn))
+        people = "principal" in tables and conn.execute("SELECT 1 FROM principal").fetchone()
+        if not chain.count or not people:
+            # ``mvd init`` makes the first administrator and audit entry: a copy without
+            # them missed the writes that were still next to the file.
+            raise CopyError("empty")
     return DatabaseReport(
         schemas=len(versions),
         behind=sum(versions.get(s.name, 0) < s.version for s in schemas),

@@ -12,6 +12,7 @@ from mvd.app import DOMAINS, build_core, create_app
 from mvd.core.audit import Entry
 from mvd.core.context import Core
 from mvd.core.domain import NavItem
+from mvd.core.i18n import catalogue
 from mvd.core.identity import Kind, Restriction
 
 
@@ -326,6 +327,26 @@ def test_the_consent_page_is_served(client: TestClient) -> None:
     assert "export async function showOAuth" in page.text
     # It only ever follows the address the server built, never one from the page address.
     assert "location.assign(answer.redirect)" in page.text
+
+
+def test_the_vault_has_its_own_address_and_the_old_one_goes_there(
+    client: TestClient, core: Core
+) -> None:
+    items = [item for domain in core.domains for item in domain.nav if item.path == "/vault"]
+    assert [item.label for item in items] == ["domain.security"]
+    script = client.get("/static/app.js").text
+    assert '=== "security") return location.replace("#/vault")' in script
+    assert 'page === "vault") await showSecurity' in script
+    # Without a vault the page points at the card that says what is missing.
+    assert 'href="#/settings?topic=vault"' in client.get("/static/security.js").text
+
+
+@pytest.mark.parametrize("language", ["en", "nl"])
+def test_the_vault_buttons_are_named_by_the_word_on_them(language: str) -> None:
+    """Voice control needs the visible word in the accessible name (WCAG 2.5.3)."""
+    texts = catalogue(language)
+    for key in ("vault.show", "vault.change"):
+        assert texts[f"{key}_named"].startswith(texts[key])
 
 
 def test_the_vault_page_is_served_with_its_texts(client: TestClient) -> None:

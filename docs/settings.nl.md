@@ -121,6 +121,11 @@ blijft sturen zoals voorheen; de kaart Waarschuwingen van bewaking zegt dat dan.
 Mail en de lijst te gebruiken. `MVD_MONITORING_MAIL_RECIPIENT` werkt nog als ontvanger en
 vergrendelt de lijst.
 
+Op de kaart Kluis staan ook `security.vault.reads_per_minute` (standaard 60: hoeveel waarden
+een agent per minuut mag lezen) en `security.vault.items_per_day` (standaard 40: vanaf hoeveel
+verschillende geheimen per dag je een waarschuwing kunt krijgen). Zie
+[security](domains/security.md).
+
 ## Achtergrondwerk
 
 Elke taak schrijft een hartslag (taak, wanneer) als hij klaar is; een domein declareert zijn

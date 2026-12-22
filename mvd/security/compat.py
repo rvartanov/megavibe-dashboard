@@ -44,6 +44,7 @@ from mvd.security import actions
 from mvd.security.actions import folder_scope
 from mvd.security.importer import PREFIX as TOKEN_PREFIX
 from mvd.security.importer import SERVICE_PRINCIPAL, plan_for
+from mvd.security.reads import Reads, TooManyReads
 from mvd.security.secrets import reserved
 from mvd.security.service import NotConfigured, Service, Settings
 from mvd.security.vault import (
@@ -190,9 +191,23 @@ def compat_app(
         scope = folder_scope(folder) if folder is not None else None
         return core.permissions.allowed(who, action, scope)
 
-    def act(who: Principal, action: str, folder: str, run: Callable[[], Any], detail: str) -> Any:
+    def act(
+        who: Principal,
+        action: str,
+        folder: str,
+        run: Callable[[], Any],
+        detail: str,
+        item: Callable[[], str] | None = None,
+    ) -> Any:
         try:
-            return core.perform(who, action, run, scope=folder_scope(folder), detail=detail)
+            return core.perform(
+                who,
+                action,
+                run,
+                scope=folder_scope(folder),
+                detail=detail,
+                outcome_detail=None if item is None else lambda _: f"item={item()}",
+            )
         except (Forbidden, ApprovalRequired, ProposalFiled):
             # The old API has no approvals or proposals: what is not allowed now is denied.
             raise _Denied from None
@@ -256,6 +271,10 @@ def compat_app(
             return answer
         except TokenLifetimeError:
             return _error(400, "ttl_hours_must_be_integer_1_to_720")
+        except TooManyReads as exc:
+            limited = _error(429, "too_many_requests")
+            limited.headers["Retry-After"] = str(exc.wait)
+            return limited
         except (_Denied, PermissionError):
             return _error(403, "denied")
         except (KeyError, VaultNotFound):
@@ -332,8 +351,21 @@ def compat_app(
             act(who, action, folder, lambda: None, op)  # core records the refusal and denies
             raise _Denied
         check_name(name)  # after the rights, as there: a bad name is an invalid request
+
+        def mark() -> str:
+            return vault.item_mark(folder, name)
+
         if op == "read":
-            value = act(who, actions.SECRET_READ, folder, lambda: vault.get(folder, name), "read")
+            counted = Reads(core)
+            with counted.watched(who):
+                value = act(
+                    who,
+                    actions.SECRET_READ,
+                    folder,
+                    lambda: counted.get(who, vault, folder, name),
+                    "read",
+                    mark,
+                )
             return _answer(200, {"value": value})
         act(
             who,
@@ -341,6 +373,7 @@ def compat_app(
             folder,
             lambda: vault.put(folder, name, form["value"]),
             "write",
+            mark,
         )
         return _answer(200, {"saved": True})
 
@@ -408,6 +441,7 @@ def compat_app(
         else:
             raise ValueError("form")
         made = _issue(who, vault, scope, form, issuer, policy=policy)
+        Reads(core).token_issued(who, issuer)
         return _answer(201, {"id": made[0], "token": made[1]})
 
     def _issue(

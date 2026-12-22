@@ -28,6 +28,9 @@ exposed. It replaces the Secrets Service; the move follows
   alternative.
 - **Encryption.** Values and names are AES-256-GCM envelopes bound to their place; names are
   found through HMAC-SHA256 indexes. Everything is symmetric, so quantum-ready (rule 3f).
+- **Backups.** How to take a consistent copy, keep the key apart and test a restore every month:
+  [backups](../backup.md). `mvd backup verify --vault COPY --key-file FILE` shows that the key
+  fits and that everything in a copy decrypts.
 - **Folders.** A folder name is 1 to 128 characters without control characters; `/` makes
   subfolders. Access to a folder covers its subfolders.
 
@@ -69,8 +72,49 @@ Under `/api/security`, JSON:
 A program uses a bearer token. A person in the browser must have signed in with a passkey in
 the last five minutes to read or change a value (otherwise 403: confirm again); a session
 from a token or a sign-in link does not count. They see at
-most 12 values a minute. Reads and writes of values are audited with the folder, never the
-value.
+most 12 values a minute. Reads and writes of values are audited with the folder and the item's
+mark (below), never the value or the item's name.
+
+### Limit and alert on reading values
+
+For every caller with its own credential (an agent, a program, or a person with a bearer token),
+the same on `/api/security`, MCP and the compatibility API:
+
+- **Limit.** `security.vault.reads_per_minute` (Settings > Vault, 60 by default): that many
+  values at once, and after that the room fills up evenly, one a second at 60. Above it the API
+  answers 429 with `Retry-After`, the MCP tool says how long to wait and the compatibility API
+  answers 429 `too_many_requests`. A miss (no such item) counts too, as a read. It counts per principal,
+  not per token, so a renewed or second token gives no fresh count, and it survives a restart.
+- **Alert.** A Concierge case `security.vault_reads` and an urgent push to every person who may
+  revoke tokens, when a caller
+  - reaches the limit;
+  - reads more different items in 24 hours than `security.vault.items_per_day` (40 by default)
+    and than three times its busiest earlier 24 hours of the last 30 days;
+  - reads values more than 500 times in 24 hours and more than five times its busiest earlier
+    24 hours;
+  - is an admin vault token and makes more than 5 tokens in 24 hours. Each token it makes is a
+    principal of its own, with its own count.
+
+  Its history raises the bar to at most five times the floor (200 different items, 2500
+  reads), so reading a little more every day does not stay unseen. The limit and the tokens are
+  told again after 24 hours; the other two only when the number has grown by half, or after 30
+  days, so a caller that steadily reads a lot is told once and not every day. The case closes by hand: someone has to
+  say whether it was right.
+- **Which item.** The audit log names an item by its mark (`item=3f2a…`): a hash with a key
+  made from the vault key. The same item always has the same mark, and without the vault key
+  nobody can find the name by trying. After a leak, `mvd security reads --data DIR --name AGENT`
+  on the server shows by name what that agent read in the last 30 days: those are the secrets
+  to replace. It needs the vault and its key, and is audited. What a person read on the Vault
+  page is not counted there; the audit log has it.
+
+The counts came with security migration 2. An older MVD refuses a database that has it: to go
+back, restore the copy made before the upgrade.
+
+**When a token leaked:** revoke it, run `mvd security reads`, and replace the secrets it lists.
+
+A credential is not tied to a device. Agents run on machines and in clouds whose address
+changes, and an address proves little; short-lived tokens, the limit and the alert do more.
+The compatibility listener keeps its device list.
 
 ### The folder `mvd/`, used by MVD itself
 
@@ -157,7 +201,7 @@ one already handed out works until its hour is over.
 
 ## The Vault page
 
-`#/security` in the dashboard shows the folders a person may see and, when a folder opens, its
+`#/vault` in the dashboard (menu Vault; the old `#/security` goes there) shows the folders a person may see and, when a folder opens, its
 item names. A value appears only after a tap on Show, in a read-only field with Copy (the exact stored value) and Hide,
 and hides itself after a minute; it is never kept when the page changes. Change and Add an
 item use an explicit Save; values keep their line breaks (a key file, for example). When the passkey sign-in is older than five minutes, the page asks

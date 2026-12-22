@@ -12,7 +12,7 @@ import logging
 import re
 from collections import defaultdict
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 log = logging.getLogger(__name__)
@@ -24,6 +24,8 @@ class Event:
     name: str
     actor: str
     data: Mapping[str, Any]
+    # How many handlers failed, in the event that ``publish`` returns.
+    failed: int = 0
 
 
 Handler = Callable[[Event], None]
@@ -41,9 +43,11 @@ class EventBus:
         if not EVENT_NAME.fullmatch(name):
             raise ValueError(f"event name must be domain.object.verb: {name!r}")
         event = Event(name, actor, dict(data or {}))
+        failed = 0
         for handler in [*self._handlers.get(name, ()), *self._handlers.get("*", ())]:
             try:
                 handler(event)
             except Exception:
                 log.exception("event handler failed for %s", name)
-        return event
+                failed += 1
+        return replace(event, failed=failed)

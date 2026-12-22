@@ -119,6 +119,7 @@ the mail test:
 | `system.dns.transip_key` (secret) | DNS | `MVD_DNS_TRANSIP_KEY_FILE`, credential `dns-transip-key` | none |
 | `security.github.app_id` | GitHub | `MVD_GITHUB_APP_ID` | none |
 | `security.github.app_key` (secret) | GitHub | `MVD_GITHUB_APP_KEY_FILE`, credential `github-app-key` | none |
+| `security.vault.reads_per_minute`, `security.vault.items_per_day` | Vault | none | 60 and 40; how fast an agent may read values, and from when many different ones give an alert ([security](domains/security.md)) |
 | `security.vault.directory`, `security.vault.key` | Vault | `MVD_VAULT_DIR`, `MVD_VAULT_KEY_FILE` | status only |
 | `system.server.*`, `monitoring.server.registry` | This server | `MVD_SYSTEM_*`, `MVD_MONITORING_REGISTRY` | status only |
 

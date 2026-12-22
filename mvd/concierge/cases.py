@@ -383,6 +383,7 @@ SILENT = "system.silent"
 CERTIFICATE = "system.certificate"
 TOKEN = "core.token"  # noqa: S105 (a case kind, not a secret)
 DATE = "docs.date"
+VAULT_READS = "security.vault_reads"
 
 
 def _date_subject(data: object) -> str | None:
@@ -518,6 +519,23 @@ def listen(cases: Cases, subscribe: Any) -> None:
 
     subscribe("docs.date.due", date_due)
     subscribe("docs.dates.checked", dates_checked)
+
+    # No clear: whether the reads were right is for a person or the Concierge to say.
+    def vault_reads(event: Event) -> None:
+        principal, why = event.data.get("principal"), event.data.get("why")
+        if isinstance(principal, str) and why in ("limit", "items", "reads", "tokens"):
+            cases.signal(
+                VAULT_READS,
+                principal,
+                key=f"case.signal.vault_reads_{why}",
+                data={
+                    k: event.data[k]
+                    for k in ("limit", "items", "reads", "tokens", "usual")
+                    if k in event.data
+                },
+            )
+
+    subscribe("security.vault.reads_unusual", vault_reads)
     subscribe("core.token.ending", token_ending)
     subscribe("core.token.renewed", token_renewed)
     subscribe("system.machine.silent", machine_silent)

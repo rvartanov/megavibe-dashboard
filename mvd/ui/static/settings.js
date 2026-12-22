@@ -289,7 +289,8 @@ function saidFor(root, el) {
 }
 
 export async function showSettings(ctx) {
-  const { main, t, json } = ctx;
+  const { main, t, json, topic } = ctx;
+  ctx.topic = null; // only when the page opens (#/settings?topic=vault), not on a redraw
   const [answer, status, me] = await Promise.all([json(API), json(`${API}/status`), json("/api/core/me")]);
   const may = (me.actions || []).includes(MANAGE);
   const mayDns = (me.actions || []).includes(DNS_READ);
@@ -313,6 +314,12 @@ export async function showSettings(ctx) {
     ${may ? `<p class="ds-muted">${esc(t("settings.strong_note"))}</p>` : ""}
     <p id="settings-status" role="status" aria-live="polite"></p>${cards}</div>`;
   const root = main.querySelector(".mvd-settings");
+  const asked = topics.includes(topic) && root.querySelector(`#settings-${topic}`);
+  if (asked) {
+    asked.tabIndex = -1;
+    asked.focus({ preventScroll: true });
+    asked.closest(".mvd-settings__card").scrollIntoView({ block: "start" });
+  }
   // Every message goes next to what it is about: the field, or the card for a test.
   const say = (near, key, vars) => { saidFor(root, near).textContent = t(key, vars); };
   const hush = (near) => { saidFor(root, near).textContent = ""; };
