@@ -17,7 +17,7 @@ from pathlib import Path
 from mvd_agent.client import AgentError, call, check_url, read_token
 
 KEEP_SECONDS = 3600.0
-REFUSED_SECONDS = 300.0  # a sign-in that stays refused is read again this often at most
+REFUSED_SECONDS = 300.0  # what stays refused is asked again this often at most
 MAX_PART = 128
 
 
@@ -40,6 +40,7 @@ class VaultReader:
         self._token_file = token_file
         self._clock = clock
         self._kept: dict[str, tuple[float, str]] = {}
+        self._denied: dict[str, tuple[float, AgentError]] = {}
 
     def read(self, reference: str) -> str:
         """The value; :class:`ValueError` for a bad reference, :class:`AgentError` when MVD
@@ -49,13 +50,22 @@ class VaultReader:
         self._kept = {r: k for r, k in self._kept.items() if now - k[0] < KEEP_SECONDS}
         if reference in self._kept:
             return self._kept[reference][1]
-        answer = call(
-            self._base,
-            "POST",
-            "/api/security/secrets/read",
-            {"folder": folder, "name": name},
-            token=read_token(self._token_file),
-        )
+        denied = self._denied.pop(reference, None)
+        if denied is not None and now - denied[0] < REFUSED_SECONDS:
+            self._denied[reference] = denied
+            raise denied[1]  # each refusal is an audit entry in MVD: do not pile them up
+        try:
+            answer = call(
+                self._base,
+                "POST",
+                "/api/security/secrets/read",
+                {"folder": folder, "name": name},
+                token=read_token(self._token_file),
+            )
+        except AgentError as exc:
+            if exc.params.get("status") in (401, 403, 404):
+                self._denied[reference] = (now, exc)
+            raise
         value = answer.get("value") if isinstance(answer, dict) else None
         if not isinstance(value, str):
             raise AgentError("error.vault_answer")

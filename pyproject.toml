@@ -77,7 +77,7 @@ warn_unused_configs = true
 module = ["mvd", "mvd.*", "mvd_agent", "mvd_agent.*"]
 strict = true
 
-# pysnmp ships no type information.
+# pysnmp and pyasn1 ship no type information.
 [[tool.mypy.overrides]]
-module = ["pysnmp.*"]
+module = ["pysnmp.*", "pyasn1.*"]
 ignore_missing_imports = true

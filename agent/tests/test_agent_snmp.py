@@ -246,6 +246,7 @@ def test_without_the_extra_the_check_says_so(monkeypatch: pytest.MonkeyPatch) ->
         (UPTIME, rfc1902.Integer32(-100)),
         (UPTIME, rfc1902.OctetString("soon")),
         (f"{IN_ERRORS}.2", rfc1902.Integer32(-5)),
+        (f"{IN_OCTETS}.2", rfc1902.OctetString("9" * 400)),
     ],
 )
 def test_odd_values_are_not_understood(oid: str, value: Any) -> None:
@@ -474,7 +475,7 @@ def test_a_token_file_that_is_not_text_never_shows_the_token(tmp_path: Path) -> 
     with pytest.raises(AgentError) as error:
         read_token(path)
     assert "synthetic" not in repr(error.value)
-    assert error.value.__suppress_context__
+    assert error.value.__context__ is None  # the decoding error holds the whole file
 
 
 # -- the vault ----------------------------------------------------------------------------
@@ -531,6 +532,37 @@ def test_a_bad_vault_reference_never_leaves_the_machine(
     with pytest.raises(ValueError, match="folder/name"):
         reader.read(reference)
     assert asked == []
+
+
+def test_a_refused_vault_read_is_not_asked_again_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    now, status, calls = [0.0], [403], [0]
+
+    def refuse(*_: Any, **__: Any) -> Any:
+        calls[0] += 1
+        raise AgentError("error.http", status=status[0], code="")
+
+    monkeypatch.setattr(vault, "call", refuse)
+    monkeypatch.setattr(vault, "read_token", lambda path: "synthetic-token")
+    reader = vault.VaultReader("https://mvd.example.test", Path("vault-token"), lambda: now[0])
+
+    def attempt() -> int:
+        with pytest.raises(AgentError):
+            reader.read("shared/network/router")
+        return calls[0]
+
+    assert [attempt(), attempt()] == [1, 1]
+    now[0] = vault.REFUSED_SECONDS
+    status[0] = 503  # MVD is away for a moment: try again at the next measurement
+    assert [attempt(), attempt()] == [2, 3]
+
+
+def test_a_name_with_both_kinds_of_address_uses_ipv4(monkeypatch: pytest.MonkeyPatch) -> None:
+    both = [
+        (snmp.socket.AF_INET6, 2, 17, "", ("2001:db8::1", 161, 0, 0)),
+        (snmp.socket.AF_INET, 2, 17, "", ("192.0.2.1", 161)),
+    ]
+    monkeypatch.setattr(snmp.socket, "getaddrinfo", lambda *_, **__: list(both))
+    assert snmp.resolve("router.example.test", 161, 1) == "192.0.2.1"
 
 
 def test_an_answer_without_a_value_is_an_error(monkeypatch: pytest.MonkeyPatch) -> None:

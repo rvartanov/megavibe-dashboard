@@ -33,7 +33,6 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
-from mvd_agent.client import AgentError
 from mvd_agent.vault import split_reference
 
 SYS_UPTIME = "1.3.6.1.2.1.1.3.0"
@@ -230,13 +229,15 @@ def read_device(settings: Settings, credentials: Credentials) -> Reading:
 
 
 def resolve(host: str, port: int, seconds: float) -> str:
-    """The first address of a name. The system's lookup cannot be cut off, so it runs in a
-    thread that is left behind when it takes too long."""
+    """The address of a name, IPv4 first (many devices answer SNMP only there). The system's
+    lookup cannot be cut off, so it runs in a thread that is left behind when it takes too
+    long."""
     answer: queue.Queue[str | None] = queue.Queue()
 
     def look_up() -> None:
         try:
             found = socket.getaddrinfo(host, port, type=socket.SOCK_DGRAM)
+            found.sort(key=lambda entry: entry[0] != socket.AF_INET)
             answer.put(str(found[0][4][0]))
         except (OSError, ValueError, IndexError):  # ValueError: not a name at all
             answer.put(None)
@@ -346,8 +347,11 @@ def _order(oid: str) -> tuple[int, ...]:
 def _number(value: Any) -> int | None:
     if value is None:
         return None
-    number = int(value)
-    if number < 0:
+    from pyasn1.type.univ import Integer
+
+    # A text of digits would convert too, to a number of any size.
+    number = int(value) if isinstance(value, Integer) else -1
+    if not 0 <= number < 2**64:
         raise SnmpError("bad_answer")
     return number
 
@@ -534,10 +538,11 @@ class SnmpCheck:
         settings = Settings.parse(raw)
         try:
             try:
-                credentials = Credentials.parse(self.secret(settings.credential))
-            except AgentError:
+                item = self.secret(settings.credential)
+            except Exception:  # noqa: BLE001 - whatever went wrong there, it was not the device
                 raise SnmpError("credential_missing") from None
-            reading = self.read(settings, credentials)
+            credentials = Credentials.parse(item)
+            return judge(settings, self.read(settings, credentials), now, previous)
         except SnmpError as exc:
             if exc.code in ("refused", "credential_invalid"):
                 # Perhaps changed in the vault: read it again next time. A silent device is not
@@ -546,4 +551,3 @@ class SnmpCheck:
             return failure(exc.code)
         except Exception:  # noqa: BLE001 - one check never stops the agent; nothing is repeated
             return failure("bad_answer")
-        return judge(settings, reading, now, previous)
