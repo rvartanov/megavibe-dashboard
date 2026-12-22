@@ -180,6 +180,7 @@ def build_core(
     perms = Permissions(store, actions)
     for domain in domains:
         perms.add_roles(domain.roles)
+        perms.add_scope_checks(domain.scope_checks)
     server_settings = core_settings.Settings(store, (), environ)
     for domain in domains:
         server_settings.register(domain.settings, domain=domain.name)
