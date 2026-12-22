@@ -423,6 +423,12 @@ def test_bad_input_is_refused_before_the_action(core: Core, client: TestClient) 
         "required",
         "purpose",
     )
+    spaces = client.put(
+        f"{API}/registers/components/entries/store",
+        json={"data": {"purpose": "   "}, "base_version": 0},
+        headers=_auth(keeper),
+    )
+    assert spaces.json()["detail"]["code"] == "required"
     assert (
         client.put(
             f"{API}/values", json={"key": "token", "value": "x"}, headers=_auth(keeper)

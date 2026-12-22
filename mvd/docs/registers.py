@@ -339,13 +339,19 @@ class Registers:
         out: dict[str, Any] = {}
         for field_name, field in known.items():
             raw = data.get(field_name)
-            if raw is None or raw == "" or raw == []:
+            # Normalise first, so a value of only spaces counts as empty.
+            value = (
+                None
+                if raw is None or raw == "" or raw == []
+                else self._value(field, raw, field["type"])
+            )
+            if value is None or value == "" or value == []:
                 if field["required"]:
                     raise RegisterError(
                         f"{field_name} is required", code="required", field=field_name
                     )
                 continue
-            out[field_name] = self._value(field, raw, field["type"])
+            out[field_name] = value
         reason = clean(reason, MAX_NOTE, "reason").strip()
         _refuse_private(json.dumps(out, ensure_ascii=False), "entry")
         _refuse_private(reason, "reason")
