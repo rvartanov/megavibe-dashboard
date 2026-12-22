@@ -1471,6 +1471,8 @@
   "tasks.owner.me": "Me",
   "tasks.owner.role": "role {name}",
   "tasks.priority.high": "High priority",
+  "tasks.push.assigned": "a task for you",
+  "tasks.push.due": "this task is due today",
   "tasks.reopen": "Reopen",
   "tasks.reopened": "The task is open again.",
   "tasks.save": "Save",

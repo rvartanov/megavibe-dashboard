@@ -31,6 +31,7 @@ from mvd.core.permissions import Holder, Mode, RoleTemplate, strictest
 from mvd.core.tools import Tool
 from mvd.core.web import CallerDep
 from mvd.core.web import perform as web_perform
+from mvd.tasks import pings
 from mvd.tasks.store import (
     CONTENT,
     ESTATE,
@@ -414,7 +415,9 @@ class Service:
             self.store.board(board)
             kind, ref = self._owner(who, given.get("owner"))
             self._check_owner(kind, ref, board)
-            return self.store.add(who, board, {**fields, "owner_kind": kind, "owner": ref})
+            made = self.store.add(who, board, {**fields, "owner_kind": kind, "owner": ref})
+            pings.assigned(self._core, who, None, made)
+            return made
 
         task = self._do(
             who,
@@ -578,7 +581,10 @@ class Service:
                 )
             if board != task.board:
                 self.store.board(board)
-            return self.store.change(who, task, put, change, version=version)
+            before = self.store.get(task.number)
+            after = self.store.change(who, task, put, change, version=version)
+            pings.assigned(self._core, who, before, after)
+            return after
 
         named = ",".join(sorted({*fields, *(() if owner is _KEEP else ("owner",))}))
         done = self._do(

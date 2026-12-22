@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Iterator
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -22,7 +23,7 @@ from mvd.core.mcp import run_tool, tools_of, visible
 from mvd.core.proposals import ProposalError
 from mvd.core.tools import ToolError
 from mvd.docs.pages import Pages
-from mvd.tasks import BOARD_MANAGE, CLOSE, COMMENT, CREATE, MOVE, READ, UPDATE
+from mvd.tasks import BOARD_MANAGE, CLOSE, COMMENT, CREATE, MOVE, READ, UPDATE, pings
 from mvd.tasks import store as task_store
 
 MVD = "https://mvd.example.test"
@@ -737,3 +738,96 @@ def test_a_link_to_a_watched_thing_needs_the_right_to_see_monitoring(
     seen, gone = a("GET", "/tasks/T-1")["links"]
     assert (seen["title"], seen["href"]) == ("Server A", "#/monitoring/thing/server-a")
     assert not gone["available"]
+
+
+def _pushes(core: Core) -> list[tuple[str, str, str]]:
+    with core.store.reading() as conn:
+        rows = conn.execute(
+            "SELECT p.name, m.title || ' ' || m.body, m.link FROM push_message m"
+            " JOIN principal p ON p.id = m.principal ORDER BY m.created_at, p.name"
+        ).fetchall()
+    return [(str(r[0]), str(r[1]), str(r[2])) for r in rows]
+
+
+def _woken(core: Core) -> dict[str, int]:
+    with core.store.reading() as conn:
+        rows = conn.execute(
+            "SELECT p.name, w.pending_seq FROM wake_option w JOIN principal p ON p.id = w.principal"
+        )
+        return {str(r[0]): int(r[1]) for r in rows}
+
+
+def test_a_new_owner_is_told_once_and_never_of_an_own_change(
+    core: Core, client: TestClient, admin: Principal, a: User
+) -> None:
+    b = _user(core, client, admin, "agent-b")
+    core.wakes.set_webhook(a.who.id, "https://a.example.test/wake", admin)
+    core.wakes.set_webhook(b.who.id, "https://b.example.test/wake", admin)
+    core.permissions.grant(admin, by=admin, bootstrap=True, pattern="tasks.*")
+    a.add("Secret words", owner="me")
+    assert (_pushes(core), _woken(core)) == ([], {"agent-a": 0, "agent-b": 0})
+    a("PATCH", "/tasks/T-1", version=1, owner="agent-b")
+    assert _woken(core) == {"agent-a": 0, "agent-b": 1}
+    a("PATCH", "/tasks/T-1", version=2, owner="admin")
+    [(name, text, link)] = _pushes(core)
+    assert (name, link) == ("admin", "#/tasks?id=T-1")
+    assert text.startswith("T-1 ")
+    assert "Secret" not in text
+    # The same owner again, another field, a move, a comment and closing say nothing.
+    a("PATCH", "/tasks/T-1", version=3, owner="admin", title="Other")
+    a("POST", "/tasks/T-1/move", status="doing")
+    a("POST", "/tasks/T-1/comments", 201, text="hello")
+    a("POST", "/tasks/T-1/close", outcome="done")
+    assert len(_pushes(core)) == 1
+    # An undo that brings the owner back is a change of owner too.
+    a("POST", "/tasks/T-1/reopen")
+    a("PATCH", "/tasks/T-1", version=a("GET", "/tasks/T-1")["task"]["version"], owner=None)
+    a("POST", "/tasks/T-1/undo", to_version=3)
+    assert len(_pushes(core)) == 2
+
+
+def test_a_role_reaches_who_fills_it_and_a_group_nobody(
+    core: Core, admin: Principal, a: User
+) -> None:
+    keeper = core.roles.create_role("keeper", by=admin)
+    group = core.roles.create_group("crew", by=admin)
+    for holder in (keeper.holder, group.holder):
+        core.permissions.grant_holder(holder, by=admin, pattern=READ)
+    filler = core.identities.add("filler", Kind.PERSON)
+    core.roles.assign(keeper.id, by=admin, principal=filler)
+    core.roles.add_member(group.id, core.identities.add("member", Kind.PERSON), by=admin)
+    a.add(owner="role:keeper")
+    a.add(owner="group:crew")
+    assert [name for name, _, _ in _pushes(core)] == ["filler"]
+
+
+def test_a_due_task_tells_its_owner_once_from_eight(
+    core: Core, client: TestClient, admin: Principal, a: User
+) -> None:
+    core.permissions.grant(admin, by=admin, bootstrap=True, pattern="tasks.*")
+    zone = pings.local_now(core).tzinfo
+    day = datetime(2031, 3, 4, tzinfo=zone)
+    boss = User(client, admin, core.identities.issue_token(admin.id, "t")[1])
+    boss.add(owner="me", due="2031-03-04")
+    boss.add("Closed", owner="me", due="2031-03-04")
+    boss("POST", "/tasks/T-2/close", outcome="done")
+    boss.add("Nobody's", due="2031-03-04")
+
+    def at(days: int = 0, hours: int = 0, minutes: int = 0) -> int:
+        return pings.ping_due(core, day + timedelta(days=days, hours=hours, minutes=minutes))
+
+    assert (at(hours=7, minutes=59), _pushes(core)) == (0, [])
+    assert (at(hours=8), at(hours=8, minutes=1), at(days=1, hours=9)) == (1, 0, 0)
+    assert [link for _, _, link in _pushes(core)] == ["#/tasks?id=T-1"]
+    # Another due date is told on its own day.
+    boss("PATCH", "/tasks/T-1", version=1, due="2031-03-06")
+    assert at(days=2, hours=12) == 1
+
+
+def test_a_task_made_due_today_after_eight_sends_no_second_ping(
+    core: Core, a: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = datetime(2031, 3, 4, 10, tzinfo=pings.local_now(core).tzinfo)
+    monkeypatch.setattr(pings, "local_now", lambda _core, _now=None: now)
+    a.add(owner="me", due="2031-03-04")
+    assert pings.ping_due(core) == 0

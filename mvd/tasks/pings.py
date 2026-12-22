@@ -1,0 +1,87 @@
+"""Telling an owner about a task (ADR 0015 decision 17): once when it becomes theirs and once
+at 08:00 on the day it is due.
+
+A person gets a push message (mail without a device) within the limits and quiet hours of
+:mod:`mvd.core.push`; an agent is woken (:mod:`mvd.core.wake`); a role reaches everyone who
+fills it; a group gets nothing, its members see the task under Mine. The message holds the
+task's number and a link only: what the task says shows after sign-in.
+"""
+
+from __future__ import annotations
+
+import logging
+from datetime import UTC, datetime, time
+from zoneinfo import ZoneInfo
+
+from mvd.core.context import Core
+from mvd.core.identity import Kind, Principal
+from mvd.core.push import PushError, both
+from mvd.core.settings import TIMEZONE
+from mvd.tasks.store import Task, Tasks
+
+log = logging.getLogger(__name__)
+
+DUE_AT = time(8)
+
+
+def local_now(core: Core, now: datetime | None = None) -> datetime:
+    """Now in the server's time zone (Settings, General)."""
+    return (now or datetime.now(UTC)).astimezone(ZoneInfo(core.settings.text(TIMEZONE) or "UTC"))
+
+
+def _owners(core: Core, task: Task) -> list[Principal]:
+    if task.owner is None:
+        return []
+    if task.owner_kind == "principal":
+        found = core.identities.get(task.owner)
+        return [found] if found is not None and found.active else []
+    if task.owner_kind == "role":
+        return [
+            p
+            for p in core.identities.all()
+            if p.active and any(r.id == task.owner for _, r in core.roles.live_roles(p))
+        ]
+    return []
+
+
+def ping(core: Core, task: Task, key: str, *, but: str | None = None) -> None:
+    """Tell the owner, except principal ``but`` (nobody is told of their own change)."""
+    owners = [p for p in _owners(core, task) if p.id != but]
+    core.wakes.wake(p.id for p in owners if p.kind is Kind.AGENT)
+    for person in owners:
+        if person.kind is not Kind.PERSON:
+            continue
+        try:
+            core.push.from_system(person, task.id, both(key), f"#/tasks?id={task.id}")
+        except PushError as exc:  # a message must never stop the change it is about
+            log.warning("task ping not queued: %s", type(exc).__name__)
+
+
+def assigned(core: Core, who: Principal, before: Task | None, task: Task) -> None:
+    """After a change, in its transaction: tells a new owner, and settles the due ping of a
+    task that is made due today when the moment for it has passed."""
+    owner = (task.owner_kind, task.owner)
+    if task.status != "done" and owner != ((before.owner_kind, before.owner) if before else None):
+        ping(core, task, "tasks.push.assigned", but=who.id)
+    if task.due is not None and task.due != (before.due if before else None):
+        now = local_now(core)
+        if task.due == now.date().isoformat() and now.time() >= DUE_AT:
+            Tasks(core.store).due_told(task.number, task.due)
+
+
+def ping_due(core: Core, now: datetime | None = None) -> int:
+    """Tell the owners of the open tasks that are due today, from 08:00 on, once per task
+    and due date. The server's loop and ``mvd wake send`` both run it; a day on which
+    neither ran is not made up for later."""
+    local = local_now(core, now)
+    if local.time() < DUE_AT:
+        return 0
+    store = Tasks(core.store)
+    day = local.date().isoformat()
+    told = 0
+    for number in store.due_untold(day):
+        with core.store.unit():
+            if store.due_told(number, day):
+                ping(core, store.get(number), "tasks.push.due")
+                told += 1
+    return told
