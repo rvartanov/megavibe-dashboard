@@ -377,8 +377,8 @@ After PR 13 the product is one whole for daily use; 14–21 bring every setting 
   block there, not as cards ([ADR 0015](../adr/0015-tasks.md)).
 - **Machine SSH/sudo per role (#102):** an "Access" tab on the machine detail and the ladder
   actions in the role detail's grant picker; needs its own design and Codex review.
-- **GitHub as a connection (#103):** a "Connections" card in Settings (ADR 0002) and a link
-  column on Services; the Concierge uses it through registered actions.
+- **GitHub as a connection (#103):** no longer parked: a "GitHub" card in Settings and tokens
+  per role (ADR 0002, first connection). A link column on Services stays parked.
 - **Also parked:** visitor statistics (#63, ADR 0008), voice (RelaySynergy), spaces (#12),
   groups and delegation rules in the UI (ADR 0003 d.1/16/17; Roles detail gets tabs later),
   several estates.

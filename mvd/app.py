@@ -25,7 +25,18 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.routing import Route
 
-from mvd import __version__, ai, communication, concierge, docs, monitoring, security, system, ui
+from mvd import (
+    __version__,
+    ai,
+    communication,
+    concierge,
+    docs,
+    monitoring,
+    security,
+    system,
+    tasks,
+    ui,
+)
 from mvd.communication import hub_compat as communication_hub_compat
 from mvd.communication import hub_import as communication_hub
 from mvd.core import (
@@ -87,6 +98,7 @@ DOMAINS: tuple[Domain, ...] = tuple(
             ui.DOMAIN,
             communication.DOMAIN,
             docs.DOMAIN,
+            tasks.DOMAIN,
             security.DOMAIN,
             monitoring.DOMAIN,
             system.DOMAIN,
@@ -168,6 +180,7 @@ def build_core(
     perms = Permissions(store, actions)
     for domain in domains:
         perms.add_roles(domain.roles)
+        perms.add_scope_checks(domain.scope_checks)
     server_settings = core_settings.Settings(store, (), environ)
     for domain in domains:
         server_settings.register(domain.settings, domain=domain.name)
