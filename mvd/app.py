@@ -39,6 +39,7 @@ from mvd import (
 )
 from mvd.communication import hub_compat as communication_hub_compat
 from mvd.communication import hub_import as communication_hub
+from mvd.communication.conversations import Conversations
 from mvd.core import (
     audit,
     backup,
@@ -81,6 +82,7 @@ from mvd.core.roles import Roles
 from mvd.core.sessions import Sessions
 from mvd.core.standing import StandingOrders
 from mvd.core.storage import Schema, Store
+from mvd.core.taskport import WAITING
 from mvd.docs import dates as docs_dates
 from mvd.docs import export as docs_export_module
 from mvd.docs import hub_import as docs_hub
@@ -97,6 +99,7 @@ from mvd.security import vault as security_vault
 from mvd.system import export as system_export_module
 from mvd.system import model as system_model
 from mvd.system import watch as system_watch_module
+from mvd.tasks import importer as tasks_importer
 
 DOMAINS: tuple[Domain, ...] = tuple(
     sorted(
@@ -256,6 +259,11 @@ def build_core(
     for domain in domains:
         if domain.links is not None:
             core.links.register(domain.links(core))
+    for domain in domains:
+        if domain.task_port is not None:
+            core.tasks.port = domain.task_port(core)
+        if domain.task_mirrors is not None:
+            core.tasks.register(domain.task_mirrors(core))
     for domain in domains:
         if domain.listen is not None:
             domain.listen(core)
@@ -507,6 +515,23 @@ def hub_import(core: Core, source: Path, *, apply: bool) -> HubImportReport:
             "ok",
         )
     return report
+
+
+TASKS_IMPORT_ERRORS = (tasks_importer.TasksImportError,)
+
+
+def tasks_import(core: Core, waiting_owner: str, *, apply: bool) -> tasks_importer.Report:
+    """Make tasks of the conversations' tasks and the open entries of the register
+    ``waiting`` (``mvd tasks import``, ADR 0015 decision 20), in one transaction. Raises one
+    of ``TASKS_IMPORT_ERRORS`` before writing anything when it cannot run."""
+    conversations, registers = Conversations(core.store), Registers(core.store)
+    return tasks_importer.run_import(
+        core,
+        lambda: [tasks_importer.Given(*row) for row in conversations.tasks_given()],
+        lambda: [tasks_importer.Waiting(*row) for row in registers.open_entries(WAITING)],
+        waiting_owner,
+        apply=apply,
+    )
 
 
 def hub_compat_app(core: Core) -> FastAPI:

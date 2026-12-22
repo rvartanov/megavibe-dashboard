@@ -455,6 +455,53 @@ class Registers:
             )
         return self.history(name, key)[0]
 
+    def open_entries(self, name: str) -> list[tuple[str, str, str, str, str | None]]:
+        """The entries in use with status ``open``, for ``mvd tasks import``: key, ``what``,
+        who raised it (else who wrote it), since when, and its page. None without the
+        register; an entry without a ``what`` is no open point."""
+        try:
+            entries = self.entries(name)
+        except RegisterNotFound:
+            return []
+        with self._store.reading() as conn:
+            known = {str(r[0]) for r in conn.execute("SELECT id FROM principal")}
+        out = []
+        for e in entries:
+            what, since, raised = (e.data.get(k) for k in ("what", "since", "raised_by"))
+            if e.data.get("status") != "open" or not isinstance(what, str):
+                continue
+            made = f"{since}T00:00:00.000000+00:00" if since else e.created_at
+            maker = raised if raised in known else e.author
+            out.append((e.key, what, str(maker), made, e.data.get("page")))
+        return out
+
+    def set_status(self, who: Principal, name: str, key: str, status: str, reason: str) -> None:
+        """A new version of an entry in use or retired, with only its ``status`` other: the
+        task made from it changed (ADR 0015 decision 13). An open entry is in use again."""
+        entry = self.history(name, key)[0]
+        retired = entry.retired and status != "open"
+        if (entry.data.get("status"), entry.retired) == (status, retired):
+            return
+        if entry.retired and retired:
+            return  # out of use already: closing its task says nothing new
+        data = {**entry.data, "status": status}
+        with self._store.unit() as conn:
+            conn.execute(
+                "INSERT INTO docs_entry (register, key, version, data, retired, reason, author,"
+                " actor, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    name,
+                    key,
+                    entry.version + 1,
+                    json.dumps(data, sort_keys=True, ensure_ascii=False),
+                    int(retired),
+                    reason,
+                    who.id,
+                    who.actor[:900],
+                    utc_now(),
+                ),
+            )
+
     # -- what needs attention ------------------------------------------------
 
     def order(self) -> list[str]:
