@@ -227,8 +227,14 @@ def test_deciding_needs_the_grant(core: Core, estate: Estate) -> None:
         ({"summary": "two\nlines"}, "one line"),
         ({"summary": "two\u2028lines"}, "one line"),
         ({"summary": "two\x85lines"}, "one line"),
-        ({"summary": "live \u202eton od"}, "reading direction"),
-        ({"action": "live \u2067ton od"}, "reading direction"),
+        ({"summary": "live \u202eton od"}, "invisible"),
+        ({"action": "live \u2067ton od"}, "invisible"),
+        ({"summary": "live\u200b"}, "invisible"),
+        ({"summary": "live\u200e"}, "invisible"),
+        ({"action": "live\U000e0041\U000e0042"}, "invisible"),
+        ({"action": "live\U000e0101"}, "invisible"),
+        ({"action": "live\x9b"}, "invisible"),
+        ({"action": "li\u00adve"}, "invisible"),
         ({"action": "x" * 4001}, "longer"),
     ],
 )
@@ -475,3 +481,10 @@ def test_a_link_session_and_a_standing_order_header_do_not_decide(
     client = TestClient(create_app(core), base_url=MVD)
     assert client.post(url, json={"approve": True}, headers=agent).status_code == 403
     assert estate.state(rid) == "pending"
+
+
+def test_ordinary_text_with_accents_and_emoji_can_be_asked(estate: Estate) -> None:
+    asked = estate.ask(
+        summary="Zet één café-pagina live \u2764\ufe0f", action="Eén\n\t\U0001f469\u200d\U0001f4bb"
+    )
+    assert asked["status"] == "pending"

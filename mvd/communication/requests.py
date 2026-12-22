@@ -52,8 +52,6 @@ LIST_LIMIT = 100
 
 # What a request is about. Everything but ``work`` is marked on the card.
 KINDS = ("work", "delete", "access", "money", "publish", "on_name")
-# Controls that make a text read differently from what it says.
-BIDI = frozenset(("LRE", "RLE", "LRO", "RLO", "PDF", "LRI", "RLI", "FSI", "PDI"))
 STATES = ("pending", "approved", "refused", "expired")
 
 SCHEMA = Schema(
@@ -132,6 +130,20 @@ _SELECT = """SELECT r.id, r.message, r.conversation, r.asker, a.name, r.asker_ro
         r.status, r.decided_at, r.note
     FROM comm_request r JOIN principal a ON a.id = r.asker
         JOIN principal w ON w.id = r.worker JOIN principal p ON p.id = r.person"""
+
+
+def _hidden(char: str) -> bool:
+    """Whether ``char`` does not show, or makes the text read differently from what is
+    stored: the person must see all that the one who does the work will read. The joiner and
+    the variation selector of emoji are allowed."""
+    if char in "\n\t\u200d\ufe0f":
+        return False
+    return (
+        unicodedata.category(char) in ("Cc", "Cf", "Cn", "Co", "Cs", "Zl", "Zp")
+        or "\ufe00" <= char <= "\ufe0e"
+        or "\U000e0100" <= char <= "\U000e01ef"
+        or char in "\u034f\u115f\u1160\u17b4\u17b5\u3164\uffa0"
+    )
 
 
 def _iso(moment: datetime) -> str:
@@ -221,9 +233,8 @@ class Requests:
         if any(unicodedata.category(c) in ("Cc", "Zl", "Zp") for c in line):
             raise ConversationError("summary is one line")
         what = clean_text(action, "action", MAX_ACTION)
-        if any(unicodedata.bidirectional(c) in BIDI for c in line + what):
-            # The person must read what is stored.
-            raise ConversationError("no characters that change the reading direction")
+        if any(_hidden(c) for c in line + what):
+            raise ConversationError("no invisible characters or characters that change the order")
         by = {m.principal: m.principal for m in conversation.members}
         by |= {m.name: m.principal for m in conversation.members if m.name not in by}
 
