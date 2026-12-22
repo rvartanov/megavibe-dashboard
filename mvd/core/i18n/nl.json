@@ -828,7 +828,7 @@
   "passkeys.remove": "Verwijderen",
   "passkeys.remove_named": "Passkey {name} verwijderen",
   "passkeys.removed": "Passkey verwijderd. Sessies die ermee begonnen zijn, zijn beëindigd.",
-  "passkeys.sign_in_again": "Log opnieuw in om passkeys te beheren. Dat kan alleen met een volledige login van de afgelopen 15 minuten, niet met een beperkt token.",
+  "passkeys.sign_in_again": "Log opnieuw in om passkeys te beheren. Dat kan alleen met een login van de afgelopen 15 minuten met een passkey, je wachtwoord of een eenmalige link. Een token is alleen genoeg om je eerste passkey of wachtwoord in te stellen.",
   "passkeys.sign_in_again_button": "Opnieuw inloggen",
   "passkeys.title": "Passkeys",
   "passkeys.unavailable": "Passkeys zijn op dit adres niet ingesteld.",
