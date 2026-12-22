@@ -15,7 +15,6 @@ from zoneinfo import ZoneInfo
 
 from mvd.core.context import Core
 from mvd.core.identity import Kind, Principal
-from mvd.core.push import PushError
 from mvd.core.settings import TIMEZONE
 from mvd.tasks.store import Task, Tasks
 
@@ -67,7 +66,7 @@ def ping(core: Core, task: Task, key: str, ref: str, *, but: str | None = None) 
         try:
             link = _page(core, person, task)
             core.push.event(person, "task", key, link, task.id, ref=f"task:{task.id}:{ref}")
-        except PushError as exc:  # a message must never stop the change it is about
+        except Exception as exc:  # noqa: BLE001 (a message never stops the change it is about)
             log.warning("task ping not queued: %s", type(exc).__name__)
 
 
