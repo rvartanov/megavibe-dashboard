@@ -6,7 +6,8 @@ MVD, uses no network, runs a fixed list of programs that only read, and writes o
 that the agent may read. What goes in is picked field by field: no serial numbers, no models
 and no raw output.
 
-    {"version": 1, "taken_at": 1767268800, "disks": {"sda": {"state": "ok", ...}}}
+    {"version": 1, "taken_at": 1767268800, "disks": {"sda": {"state": "ok", ...}},
+     "security": {"updates": {...}, "firewall": {...}, "ssh": {...}, "fail2ban": {...}}}
 
 ``disks`` is null when ``smartctl`` is not installed.
 """
@@ -25,12 +26,15 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
+from mvd_agent import facts_security
+from mvd_agent.facts_security import whole as _whole
 from mvd_agent.messages import text
 
 VERSION = 1
-DEFAULT_OUT = Path("/run/mvd-agent-facts/facts.json")
+# Kept over a restart: since when an update waits and the bans of a week are in it too.
+DEFAULT_OUT = Path("/var/lib/mvd-agent-facts/facts.json")
 MAX_DISKS = 16
-TIMEOUT = 20
+TIMEOUT = 30
 # A disk that sleeps is left alone for at most this long; then it is asked anyway.
 ASLEEP_MAX = 7 * 86400
 # Fixed, so nothing in the environment chooses which program root starts.
@@ -94,11 +98,6 @@ def _flag(path: Path) -> bool:
         return path.read_text(encoding="ascii").strip() == "1"
     except (OSError, ValueError):
         return False
-
-
-def _whole(value: Any) -> int | None:
-    good = isinstance(value, int) and not isinstance(value, bool) and 0 <= value < 2**63
-    return value if good else None
 
 
 def _part(data: Any, *keys: str) -> Any:
@@ -207,6 +206,7 @@ def collect(
     before: dict[str, Any],
     names: Sequence[str] | None = None,
     runner: Run = run,
+    root: Path = Path("/"),
 ) -> dict[str, Any]:
     """The facts now. ``before`` is the previous file, for the disks that sleep."""
     known = before.get("disks")
@@ -219,6 +219,7 @@ def collect(
             known if isinstance(known, dict) else {},
             runner,
         ),
+        "security": facts_security.collect(now, before.get("security"), runner, root),
     }
 
 

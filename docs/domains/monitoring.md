@@ -269,6 +269,10 @@ the registry yet. Each is a fixed measurement with limits; there is never a free
 | `temperature` | `sensors` (the processor), `warn_celsius` (80), `fail_celsius` (95) | The hottest of these sensors reaches a limit. `sensors` holds kernel driver names, for example `["nvme"]`. |
 | `backup` | `marker`, `max_age_hours` (26), `restore_marker`, `restore_max_age_days` (35) | `failed`: no good backup, or too old. `degraded`: the restore test is too old or was never done. |
 | `disk_health` | `disks` (none), `max_bad_sectors` (0), `warn_wear_percent` (90) | What the disks say themselves (SMART). `failed`: a disk says it is failing, or a disk named in `disks` is gone. `degraded`: more bad sectors than allowed, or nearly worn out. A sleeping disk keeps its last verdict; it is woken once a week to ask again. A disk with SMART switched off is `unknown`. |
+| `security_updates` | `warn_days` (2), `fail_days` (7), `max_list_age_days` (3) | A security update waits that long, counted from when it was first seen; or nobody looked for updates for days. Debian and Ubuntu. |
+| `firewall` | none | `failed`: what no rule allows still comes in, over IPv4 or over IPv6 when the machine has it. Read from the rules in the kernel (nftables), whichever program made them. |
+| `ssh` | `allow_password_for_some` (false), `allow_root_key` (false) | `failed`: the SSH server accepts a password. `degraded`: it does so in a `Match` block, or lets root sign in. The two settings allow a declared exception. |
+| `fail2ban` | `jails` (required), `jump_least` (20), `jump_factor` (3), `max_log_quiet_hours` (48) | `failed`: fail2ban does not run or an expected jail is missing. `degraded`: a log it reads stopped growing, or a day has at least `jump_least` bans and `jump_factor` times the average day of the week before. |
 
 - **Not there is not a problem.** A machine without such a sensor is `healthy`, with "not
   available" as its summary and the fact `available` false. Something that is there but cannot be
@@ -282,17 +286,18 @@ the registry yet. Each is a fixed measurement with limits; there is never a free
 
 The agent is not root and cannot ask root for anything: there is no sudo rule. A timer starts
 `mvd-agent-facts` as root every hour. That program takes no input from the agent or
-MVD, has no network, runs a fixed list of reading programs (now only `smartctl`) and writes one
-file, `/run/mvd-agent-facts/facts.json`, that the agent's group may read. It holds picked fields
-only: no serial numbers, no models, no raw output. A file older than three hours, or none, makes the
+MVD, has no internet access, runs a fixed list of reading programs (`smartctl`, `apt-get --simulate`,
+`nft list`, `sshd -T` and `fail2ban-client status`) and writes one file,
+`/var/lib/mvd-agent-facts/facts.json`, that the agent's group may read. It holds picked fields
+only: counts, dates and yes or no, and the names of disks, jails and waiting packages. No serial
+numbers, no addresses of blocked clients, no users, no firewall rules, no raw output. A file older than three hours, or none, makes the
 checks that need it `unknown`.
 
 Units with a tight sandbox are in [`examples/systemd/`](../../examples/systemd). Because root runs
 the program, its files and every folder above them must belong to root: install the agent in a
 folder like `/opt/mvd-agent`, never one the agent's own user can write. The program checks this
 itself and refuses to run as root otherwise. Make its virtual environment with the Python of the system
-(`uv venv --python /usr/bin/python3 /opt/mvd-agent`): the unit cannot see one in a home folder. A machine without disks
-of its own (a virtual server) does not need it.
+(`uv venv --python /usr/bin/python3 /opt/mvd-agent`): the unit cannot see one in a home folder.
 
 ## Notices
 

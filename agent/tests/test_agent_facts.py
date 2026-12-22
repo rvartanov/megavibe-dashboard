@@ -106,7 +106,9 @@ def test_odd_values_are_left_out() -> None:
 def test_collect_starts_only_the_fixed_program() -> None:
     asked: list[list[str]] = []
 
-    def runner(argv: list[str]) -> tuple[int, str]:
+    def runner(argv: list[str]) -> tuple[int, str] | None:
+        if argv[0] != "smartctl":
+            return None
         asked.append(argv)
         return 0, json.dumps(SATA)
 
@@ -122,7 +124,9 @@ def test_a_sleeping_disk_keeps_its_last_verdict_for_a_week() -> None:
     asked: list[list[str]] = []
     answers = [SATA, message("Device is in STANDBY mode, exit(0)"), SATA]
 
-    def runner(argv: list[str]) -> tuple[int, str]:
+    def runner(argv: list[str]) -> tuple[int, str] | None:
+        if argv[0] != "smartctl":
+            return None
         asked.append(argv)
         return 0, json.dumps(answers[len(asked) - 1])
 
@@ -164,6 +168,7 @@ def test_a_program_in_the_environment_is_not_started(
 
 def test_the_file_is_replaced_and_private(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(facts, "disk_names", list)
+    monkeypatch.setattr(facts.facts_security, "collect", lambda *given: {})
     monkeypatch.setattr(facts, "untrusted", lambda paths: None)
     out = tmp_path / "facts.json"
     victim = tmp_path / "victim"
