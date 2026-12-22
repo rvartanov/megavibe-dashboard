@@ -145,8 +145,9 @@ folders, entries, tokens per kind, live and revoked, with and without expiry, po
 
 1. Write freeze: stop the SS service. Agents get "unavailable" for a short moment.
 2. Consistent copy with SQLite's backup API into MVD's state directory; record its SHA-256.
-3. Hand the same `vault-master` credential to the MVD unit (systemd credential, root-owned,
-   0600, outside every state directory and backup).
+3. Hand the same `vault-master` credential to the MVD unit (`LoadCredentialEncrypted=`, kept
+   outside every state directory and backup); MVD reads systemd's root-owned 0400 or 0440
+   credential file directly.
 4. `mvd security import --apply`: verify every row seal, import tokens and grants (point 1).
 5. Open MVD's listener on the old loopback address in probe mode: it answers only the
    synthetic probe token made for this check, so ordinary clients stay frozen.

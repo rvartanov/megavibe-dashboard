@@ -11,6 +11,21 @@ exposed. It replaces the Secrets Service; the move follows
   32-byte master key comes from the file `MVD_VAULT_KEY_FILE` or, under systemd, the credential
   `vault-master`; it is never stored next to the vault or in MVD's own database. Without
   `MVD_VAULT_DIR` the vault is not configured and the API answers 409.
+- **The key file.** `MVD_VAULT_KEY_FILE` must be a regular file of the service user with mode
+  0400 or 0600. The systemd credential works directly: a file right inside
+  `$CREDENTIALS_DIRECTORY` may also be root's 0400 or 0440 file that systemd makes and the
+  service reads through an ACL, as long as the directory is owned by root (or the service
+  user) and nobody else can write to it. A symlink out of that directory, a file in a
+  subdirectory, or a looser mode is refused. Nothing else is needed in the unit:
+
+  ```ini
+  [Service]
+  LoadCredentialEncrypted=vault-master:/etc/example/vault-master.cred
+  ```
+
+  A oneshot unit that decrypts the credential to a 0400 file of the service user under
+  `/run` and points `MVD_VAULT_KEY_FILE` at it is no longer needed; it still works as an
+  alternative.
 - **Encryption.** Values and names are AES-256-GCM envelopes bound to their place; names are
   found through HMAC-SHA256 indexes. Everything is symmetric, so quantum-ready (rule 3f).
 - **Folders.** A folder name is 1 to 128 characters without control characters; `/` makes
