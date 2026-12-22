@@ -2,6 +2,8 @@
 
 ## Unreleased / Niet uitgebracht
 
+- `mvd hub import` makes a public hub conversation a circle of the active participants who could read it in the hub (at least "view" in its domain, or `trusted`), with their read markers; before, it had no members and nobody could read it. The output counts these conversations.
+- `mvd hub import` maakt van een openbaar hubgesprek een kring van de actieve deelnemers die het in de hub konden lezen (minstens "kijken" in het domein, of `trusted`), met hun leesmarkeringen; eerst had het geen leden en kon niemand het lezen. De uitvoer telt deze gesprekken.
 - `mvd hub import` accepts the registers the hub made itself, which name nobody who changed them (every real hub database has them): the first administrator from `mvd init` stands in, and the output counts them.
 - `mvd hub import` accepteert de registers die de hub zelf maakte en die niemand noemen die ze wijzigde (elke echte hub-database heeft ze): de eerste beheerder van `mvd init` staat ervoor in de plaats, en de uitvoer telt ze.
 - `mvd init` with a name MVD cannot use (capitals, spaces) says which names are allowed and changes nothing, instead of ending in a traceback.

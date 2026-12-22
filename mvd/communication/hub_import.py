@@ -10,7 +10,9 @@ the hub database (schema version :data:`HUB_SCHEMA`), read-only, and carries ove
   password or passkey, so it cannot sign in until the operator gives it a way in;
 - **conversations** with their space (the hub's domain), title, creator and time; a hub id
   ``c_<hex>`` becomes ``cv_<hex>``, so the same conversation keeps the same hex part;
-  ``private`` stays private only with exactly two members, as MVD requires;
+  ``private`` stays private only with exactly two members, as MVD requires. MVD has no
+  ``public``: such a conversation, which has no members in the hub, becomes a circle of
+  exactly the participants who could read it there (:func:`public_readers`);
 - **members** with who added them and when, and their **read marker**: the higher of the
   hub's marker for that conversation and the member's "seen up to" of the inbox;
 - **messages** with their ``seq`` (so the order and the read markers stay), id, author,
@@ -204,6 +206,10 @@ class Report:
     read_markers: int = 0
     # Read, but not part of MVD's conversations: counted so the operator knows.
     private_to_circle: int = 0
+    # Public conversations that became circles, and how many of them nobody could read in
+    # the hub: the first administrator is their only member.
+    public_to_circle: int = 0
+    public_unread: int = 0
     archived: int = 0
     moves: int = 0
     markers_of_non_members: int = 0
@@ -233,6 +239,23 @@ def conversation_id(hub_id: object) -> str:
     return new
 
 
+def public_readers(conn: sqlite3.Connection) -> tuple[set[str], dict[str, set[str]]]:
+    """Who could read a public conversation in the hub, by its own rule (``policy.can_read``):
+    the active participants with the platform role ``trusted``, in every domain, and per
+    domain the active ones with at least the layer "view" (1)."""
+    trusted = {
+        str(r[0])
+        for r in conn.execute("SELECT id FROM participant WHERE active = 1 AND role = 'trusted'")
+    }
+    by_space: dict[str, set[str]] = {}
+    for space, participant in conn.execute(
+        "SELECT a.domain, a.participant FROM domain_access a"
+        " JOIN participant p ON p.id = a.participant WHERE p.active = 1 AND a.layer >= 1"
+    ):
+        by_space.setdefault(str(space), set()).add(str(participant))
+    return trusted, by_space
+
+
 def read(conn: sqlite3.Connection, people: People) -> tuple[Rows, Report]:
     """The conversations, members and messages to write, and their counts."""
     rows, report = Rows(), Report()
@@ -240,6 +263,8 @@ def read(conn: sqlite3.Connection, people: People) -> tuple[Rows, Report]:
     member_count: Counter[str] = Counter(
         str(r[0]) for r in conn.execute("SELECT conversation FROM conversation_member")
     )
+    trusted, readers = public_readers(conn)
+    public: list[tuple[str, str, set[str], str]] = []
     spaces: set[str] = set()
     for cid, space, visibility, title, created_by, created_at, archived_at in conn.execute(
         "SELECT id, domain, visibility, title, created_by, created_at, archived_at"
@@ -252,6 +277,11 @@ def read(conn: sqlite3.Connection, people: People) -> tuple[Rows, Report]:
             report.private_to_circle += 1
         report.private += int(private)
         report.archived += int(archived_at is not None)
+        if visibility == "public":
+            who = trusted | readers.get(str(space), set())
+            report.public_to_circle += 1
+            report.public_unread += int(not who)
+            public.append((str(cid), str(created_by), who, utc_time(created_at)))
         spaces.add(str(space))
         rows.conversations.append(
             (
@@ -278,17 +308,26 @@ def read(conn: sqlite3.Connection, people: People) -> tuple[Rows, Report]:
         for p, c, s in conn.execute("SELECT participant, conversation, seq FROM conv_read")
     }
     members: set[tuple[str, str]] = set()
+
+    def join(cid: str, participant: str, adder: str, added_at: str) -> None:
+        members.add((participant, cid))
+        upto = max(marks.get((participant, cid), 0), inbox.get(participant, 0))
+        upto = min(upto, last_seq.get(cid, 0))
+        rows.members.append([by_hub[cid], participant, adder, added_at, upto])
+
     for cid, participant, added_by, added_at in conn.execute(
         "SELECT conversation, participant, added_by, added_at FROM conversation_member"
         " ORDER BY added_at, conversation, participant"
     ):
-        cid, participant = str(cid), str(participant)
-        members.add((participant, cid))
-        new_cid = by_hub[cid]
-        adder = str(added_by) if str(added_by) in known else creators[new_cid]
-        upto = max(marks.get((participant, cid), 0), inbox.get(participant, 0))
-        upto = min(upto, last_seq.get(cid, 0))
-        rows.members.append([new_cid, participant, adder, utc_time(added_at), upto])
+        adder = str(added_by) if str(added_by) in known else creators[by_hub[str(cid)]]
+        join(str(cid), str(participant), adder, utc_time(added_at))
+    for cid, creator, who, created in public:
+        for participant in sorted(who):
+            if (participant, cid) not in members:
+                join(cid, participant, creator, created)
+        if not who:
+            # Nobody: the first administrator, named by None until the write.
+            rows.members.append([by_hub[cid], None, creator, created, 0])
     report.members = len(rows.members)
     report.read_markers = sum(1 for m in rows.members if m[4])
     report.markers_of_non_members = sum(1 for key in marks if key not in members)
@@ -384,8 +423,11 @@ def read_tokens(conn: sqlite3.Connection, rows: Rows, report: Report, people: Pe
         )
 
 
-def write(db: sqlite3.Connection, rows: Rows, ids: Mapping[str, str]) -> None:
-    """Write the rows inside the caller's transaction, hub ids turned into MVD ids."""
+def write(
+    db: sqlite3.Connection, rows: Rows, ids: Mapping[str, str], stand_in: str | None = None
+) -> None:
+    """Write the rows inside the caller's transaction, hub ids turned into MVD ids.
+    ``stand_in`` is the MVD principal who joins a public conversation nobody could read."""
 
     def pid(hub_id: str) -> str:
         try:
@@ -401,7 +443,7 @@ def write(db: sqlite3.Connection, rows: Rows, ids: Mapping[str, str]) -> None:
     db.executemany(
         "INSERT INTO comm_member (conversation, principal, added_by, added_at, read_upto)"
         " VALUES (?, ?, ?, ?, ?)",
-        [(m[0], pid(m[1]), pid(m[2]), m[3], 0) for m in rows.members],
+        [(m[0], stand_in if m[1] is None else pid(m[1]), pid(m[2]), m[3], 0) for m in rows.members],
     )
     db.executemany(
         "INSERT INTO comm_message (seq, id, conversation, author, role, kind, body, reply_to,"
