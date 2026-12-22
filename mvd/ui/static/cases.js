@@ -9,9 +9,9 @@ const API = "/api/concierge/cases";
 export const CASE_ICONS = ["bell", "circle-check"];
 
 // The open cases, or null when the caller may not see cases.
-export async function loadCases(json) {
+export async function loadCases(json, { closed = false } = {}) {
   try {
-    return (await json(API)).cases;
+    return (await json(closed ? `${API}?closed=true` : API)).cases;
   } catch (error) {
     if (error.signin || error.status !== 403) throw error;
     return null;

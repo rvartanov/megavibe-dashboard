@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Request, status
@@ -196,6 +197,35 @@ def router(core: Core) -> APIRouter:
         except CaseError as exc:
             raise HTTPException(status.HTTP_409_CONFLICT, f"case {exc}") from None
         return {"case": done.to_json()}
+
+    @api.get("/holders")
+    def holders(who: CallerDep) -> dict[str, Any]:
+        """Who fills the Concierge role now: names of principals and groups, no ids.
+        Empty means nobody: people handle cases and threads themselves."""
+
+        def read() -> dict[str, Any]:
+            role = core.roles.role_by_name(CONCIERGE)
+            if role is None or not role.active:
+                return {"holders": []}
+            now = datetime.now(UTC)
+            found: list[dict[str, str]] = []
+            for a in core.roles.assignments(role.id):
+                if a.ended_at is not None:
+                    continue
+                if a.ends_at is not None and datetime.fromisoformat(a.ends_at) <= now:
+                    continue
+                if a.principal is not None:
+                    p = core.identities.get(a.principal)
+                    if p is not None and p.active:
+                        found.append({"name": p.name, "kind": p.kind.value})
+                elif a.group is not None:
+                    g = core.roles.group(a.group)
+                    if g is not None:
+                        found.append({"name": g.name, "kind": "group"})
+            return {"holders": found}
+
+        result: dict[str, Any] = perform(core, who, ASK, read)
+        return result
 
     @api.get("/threads")
     def list_threads(

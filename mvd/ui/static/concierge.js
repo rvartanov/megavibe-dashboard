@@ -55,42 +55,78 @@ function proposalRow(ctx, p) {
     </div></li>`;
 }
 
-async function showList(ctx) {
-  const { main, t, json } = ctx;
-  // Someone who may manage cases but not talk to the Concierge still gets the cases.
-  let mine = null;
+function viewFromHash() {
+  const query = new URLSearchParams(location.hash.split("?")[1] || "");
+  const view = query.get("view") || "";
+  return { view: ["conversations", "proposals"].includes(view) ? view : "", closed: query.get("closed") === "1" };
+}
+
+// A read that the caller may not do gives null; anything else that fails is thrown.
+async function maybe(json, url, pick) {
   try {
-    mine = (await json(API)).threads;
+    return pick(await json(url));
   } catch (error) {
     if (error.signin || error.status !== 403) throw error;
+    return null;
   }
-  let queue = null;
-  try {
-    queue = (await json(`${API}?queue=true`)).threads;
-  } catch (error) {
-    if (error.signin) throw error;
-    if (error.status !== 403) throw error;
+}
+
+// Who fills the Concierge role now, in one line, with a link to the roles.
+function holderLine(ctx, holders) {
+  if (holders === null) return "";
+  const { t } = ctx;
+  const text = holders.length
+    ? t("concierge.page.held_by", { names: holders.map((h) => h.name).join(", ") })
+    : t("concierge.page.held_by_nobody");
+  return `<p class="mvd-concierge-holder">${esc(text)} <a href="#/roles">${esc(t("concierge.page.held_by_link"))}</a></p>`;
+}
+
+function tabsHtml(ctx, current, { unread, proposals, showProposals }) {
+  const { t } = ctx;
+  const count = (n) => (n ? ` <span class="ds-badge ds-badge--neutral">${esc(String(n))}</span>` : "");
+  const tab = (view, key, n) =>
+    `<a href="#/concierge${view ? `?view=${view}` : ""}"${current === view ? ' aria-current="page"' : ""}>${esc(t(key))}${count(n)}</a>`;
+  return `<nav class="ds-tabs" aria-label="${esc(t("concierge.page.title"))}">${tab("", "concierge.page.tab.cases", 0)}${tab("conversations", "concierge.page.tab.conversations", unread)}${showProposals ? tab("proposals", "concierge.page.tab.proposals", proposals) : ""}</nav>`;
+}
+
+async function showList(ctx) {
+  const { main, t, json } = ctx;
+  const { view, closed } = viewFromHash();
+  // Every block is optional: a caller sees the tabs and blocks its rights allow.
+  const [holders, mine, queue, proposals, cases] = await Promise.all([
+    maybe(json, "/api/concierge/holders", (r) => r.holders),
+    maybe(json, API, (r) => r.threads),
+    maybe(json, `${API}?queue=true`, (r) => r.threads),
+    maybe(json, "/api/core/proposals", (r) => r.to_decide),
+    view === "" ? loadCases(json, { closed }) : Promise.resolve(null),
+  ]);
+  if (!onView("") || viewFromHash().view !== view) return false;
+  const unread = (queue || []).filter((th) => th.unread_by_concierge > 0).length;
+  const head = `<h1>${esc(t("concierge.page.title"))}</h1>${holderLine(ctx, holders)}
+    ${tabsHtml(ctx, view, { unread, proposals: proposals?.length || 0, showProposals: proposals !== null })}
+    <p id="concierge-status" role="status"></p>`;
+  let body = "";
+  if (view === "proposals") {
+    body = proposals === null ? `<p>${esc(t("concierge.page.error.forbidden"))}</p>` : proposals.length
+      ? `<ul class="mvd-proposals" aria-label="${esc(t("concierge.page.proposals"))}">${proposals.map((p) => proposalRow(ctx, p)).join("")}</ul>`
+      : `<p class="ds-muted">${esc(t("concierge.page.proposals_none"))}</p>`;
+  } else if (view === "conversations") {
+    // The Concierge's queue (unread first) above the caller's own threads and a new one.
+    const sorted = (queue || []).slice().sort((a, b) => (b.unread_by_concierge > 0) - (a.unread_by_concierge > 0));
+    const queueBlock = queue === null ? "" : `<section aria-labelledby="concierge-queue"><h2 id="concierge-queue">${esc(t("concierge.page.queue"))}</h2>
+      ${sorted.length ? `<ul class="mvd-routes">${sorted.map((th) => threadRow(ctx, th, { showWho: true })).join("")}</ul>` : `<p class="ds-muted">${esc(t("concierge.page.queue_empty"))}</p>`}</section>`;
+    body = `<p>${esc(t("concierge.page.intro"))}</p>${queueBlock}
+      ${mine === null ? "" : `<section aria-labelledby="concierge-mine"><h2 id="concierge-mine">${esc(t("concierge.page.mine"))}</h2>
+      ${mine.length ? `<ul class="mvd-routes">${mine.map((th) => threadRow(ctx, th, { showWho: false })).join("")}</ul>` : `<p class="ds-muted">${esc(t("concierge.page.mine_empty"))}</p>`}
+      <details class="mvd-concierge-new-wrap"${sessionStorage.getItem(DRAFT) ? " open" : ""}><summary class="ds-btn">${esc(t("concierge.page.new_button"))}</summary>
+      <form class="mvd-concierge-new"><label class="ds-field"><span class="ds-label">${esc(t("concierge.page.new"))}</span>
+      <textarea class="ds-textarea" name="text" rows="3" maxlength="16000" required></textarea></label>
+      <button class="ds-btn ds-btn--primary" type="submit">${esc(t("concierge.send"))}</button></form></details></section>`}`;
+  } else {
+    const toggle = cases === null ? "" : `<p><a href="#/concierge${closed ? "" : "?closed=1"}">${esc(t(closed ? "concierge.page.cases_open_only" : "concierge.page.cases_with_closed"))}</a></p>`;
+    body = cases === null ? `<p>${esc(t("concierge.page.cases_forbidden"))}</p>` : `${casesSection(ctx, cases, { closable: true, id: "concierge-cases" })}${toggle}`;
   }
-  const cases = await loadCases(json);
-  let proposals = [];
-  try {
-    proposals = (await json("/api/core/proposals")).to_decide;
-  } catch (error) {
-    if (error.signin) throw error;
-  }
-  if (!onView("")) return false;
-  const queueBlock = queue === null ? "" : `<section aria-labelledby="concierge-queue"><h2 id="concierge-queue">${esc(t("concierge.page.queue"))}</h2>
-    ${queue.length ? `<ul class="mvd-routes">${queue.map((th) => threadRow(ctx, th, { showWho: true })).join("")}</ul>` : `<p class="ds-muted">${esc(t("concierge.page.queue_empty"))}</p>`}</section>`;
-  const proposalBlock = proposals.length ? `<section aria-labelledby="concierge-proposals"><h2 id="concierge-proposals">${esc(t("concierge.page.proposals"))}</h2>
-    <ul class="mvd-proposals">${proposals.map((p) => proposalRow(ctx, p)).join("")}</ul></section>` : "";
-  main.innerHTML = `<h1>${esc(t("concierge.page.title"))}</h1><p>${esc(t("concierge.page.intro"))}</p>
-    <p id="concierge-status" role="status"></p>
-    ${casesSection(ctx, cases, { closable: true, id: "concierge-cases" })}${queueBlock}${proposalBlock}
-    ${mine === null ? "" : `<section aria-labelledby="concierge-mine"><h2 id="concierge-mine">${esc(t("concierge.page.mine"))}</h2>
-    ${mine.length ? `<ul class="mvd-routes">${mine.map((th) => threadRow(ctx, th, { showWho: false })).join("")}</ul>` : `<p class="ds-muted">${esc(t("concierge.page.mine_empty"))}</p>`}
-    <form class="mvd-concierge-new"><label class="ds-field"><span class="ds-label">${esc(t("concierge.page.new"))}</span>
-    <textarea class="ds-textarea" name="text" rows="3" maxlength="16000" required></textarea></label>
-    <button class="ds-btn ds-btn--primary" type="submit">${esc(t("concierge.send"))}</button></form></section>`}`;
+  main.innerHTML = head + body;
   keptDraft(main, ".mvd-concierge-new");
   const status = (text) => { if (onView("")) main.querySelector("#concierge-status").textContent = text; };
   main.querySelector(".mvd-concierge-new")?.addEventListener("submit", async (event) => {
@@ -178,7 +214,7 @@ async function showThread(ctx, id) {
       <textarea class="ds-textarea" name="text" rows="3" maxlength="16000" required></textarea></label>
       <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("concierge.send"))}</button>
       <button class="ds-btn mvd-concierge-close-thread" type="button">${esc(t("concierge.page.close"))}</button></div></form>`;
-  main.innerHTML = `<p><a href="#/concierge">${esc(t("concierge.page.back"))}</a></p>
+  main.innerHTML = `<p><a href="#/concierge?view=conversations">${esc(t("concierge.page.back"))}</a></p>
     <h1>${esc(t("concierge.page.thread_title", { name: thread.principal_name }))}</h1>
     <ol class="mvd-concierge__log mvd-thread" aria-label="${esc(t("concierge.page.messages_label"))}">${messages.map((m) => messageRow(ctx, thread, m)).join("")}</ol>
     ${waiting}<p id="concierge-status" role="status"></p>${form}`;

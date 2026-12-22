@@ -322,3 +322,23 @@ def test_a_reply_keeps_an_unseen_message_unread(core: Core) -> None:
     threads.write(asker, thread.id, "two, not yet seen")
     threads.reply(concierge, thread.id, "answer to one")
     assert threads.get(thread.id).unread == 1
+
+
+def test_holders_names_who_fills_the_role_now(core: Core, client: TestClient) -> None:
+    admin = _admin(core)
+    _, asker = _asker(core, admin, "asker-a")
+    assert client.get("/api/concierge/holders", headers=_auth(asker)).json() == {"holders": []}
+    _concierge(core, admin)
+    found = client.get("/api/concierge/holders", headers=_auth(asker)).json()["holders"]
+    assert found == [{"name": "concierge-ai", "kind": "agent"}]
+    role = core.roles.role_by_name("concierge")
+    assert role is not None
+    for a in core.roles.assignments(role.id):
+        core.roles.end_assignment(a.id, by=admin)
+    assert client.get("/api/concierge/holders", headers=_auth(asker)).json() == {"holders": []}
+
+
+def test_holders_need_the_right_to_ask(core: Core, client: TestClient) -> None:
+    nobody = core.identities.add("nobody", Kind.AGENT)
+    token = core.identities.issue_token(nobody.id, "t")[1]
+    assert client.get("/api/concierge/holders", headers=_auth(token)).status_code == 403
