@@ -4,7 +4,8 @@ A pull type measures by itself: ``run(check, now)`` returns an observation and
 ``validate(check)`` checks its settings when the registry loads. A push type receives
 observations from a service app or a script (``mvd monitoring record`` or the
 ``monitoring.observation.record`` action); the domain itself only notices when they stop
-coming.
+coming. An agent type is measured by ``mvd-agent`` on the machine the check names with
+``via`` (see :mod:`mvd.monitoring.monitors.agent`).
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ from datetime import datetime
 
 from mvd.monitoring.model import Observation
 from mvd.monitoring.monitors import dns, domain, http, site, tcp, tls
+from mvd.monitoring.monitors.agent import AGENT
 from mvd.monitoring.registry import Check, Registry, RegistryError
 
 
@@ -36,16 +38,25 @@ PUSH: frozenset[str] = frozenset({"push"})
 
 
 def known_types() -> frozenset[str]:
-    return frozenset(PULL) | PUSH
+    return frozenset(PULL) | PUSH | frozenset(AGENT)
 
 
 def validate(registry: Registry) -> None:
-    """Check the settings of every pull check; raise RegistryError on the first problem."""
+    """Check the settings of every pull and agent check; raise RegistryError on the
+    first problem."""
     for check in registry.checks.values():
+        agent = AGENT.get(check.type)
+        if agent is not None and check.via is None:
+            raise RegistryError(
+                f"check {check.id}: a {check.type} check needs via, the machine that measures it"
+            )
+        if agent is None and check.via is not None:
+            raise RegistryError(f"check {check.id}: a {check.type} check takes no via")
         pull = PULL.get(check.type)
-        if pull is None:
-            continue
         try:
-            pull.validate(check)
+            if agent is not None:
+                agent(check)
+            elif pull is not None:
+                pull.validate(check)
         except ValueError as exc:
             raise RegistryError(str(exc)) from exc

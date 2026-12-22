@@ -17,6 +17,7 @@ from mvd.core.settings import Kind, Setting, TopicStatus
 from mvd.core.tools import Tool
 from mvd.monitoring import web
 from mvd.monitoring.actions import ACTIONS, ROLES, STATUS_READ
+from mvd.monitoring.agents import AgentChecks
 from mvd.monitoring.model import ObservationError
 from mvd.monitoring.registry import Registry, RegistryError
 from mvd.monitoring.service import (
@@ -100,6 +101,9 @@ def domain(settings: Settings | None = None) -> Domain:
     def setup(core: Core) -> list[TopicStatus]:
         return Service(core, settings).setup()
 
+    def machine_checks(core: Core) -> AgentChecks:
+        return AgentChecks(Service(core, settings))
+
     # The scheduled round every minute; it keeps its own heartbeat row. Not used while
     # nothing is watched (no registry).
     jobs = (
@@ -126,6 +130,7 @@ def domain(settings: Settings | None = None) -> Domain:
         tools=tools,
         settings=SETTINGS,
         setup=setup,
+        machine_checks=machine_checks,
         jobs=jobs,
         order=50,
     )

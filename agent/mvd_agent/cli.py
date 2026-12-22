@@ -9,7 +9,8 @@
 file. ``report`` reads what the local Caddy serves (read only) and reports it to MVD, once or
 every ``--interval`` seconds. With ``--managed-file`` it also applies the routes MVD wants
 on this machine to that one file and reloads the local Caddy (:mod:`mvd_agent.apply`);
-without it the agent changes nothing on the machine.
+without it the agent changes nothing on the machine. It also measures the checks that MVD's
+monitoring asks of this machine (:mod:`mvd_agent.checks`) and reports their results.
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ from typing import Any
 
 from mvd_agent import __version__, collect
 from mvd_agent.apply import Applier
+from mvd_agent.checks import Rounds
 from mvd_agent.client import AgentError, call, check_url, read_token, write_token
 from mvd_agent.messages import text
 
@@ -109,6 +111,7 @@ def applier(args: argparse.Namespace) -> Applier | None:
 def report(args: argparse.Namespace) -> int:
     base = check_url(args.url)
     applying = applier(args)
+    rounds = Rounds()
     while True:
         try:
             token = read_token(args.token_file)
@@ -131,6 +134,12 @@ def report(args: argparse.Namespace) -> int:
                 )
             body = build_report(args.caddy_admin, args.caddy, args.tailscale)
             answer = call(base, "POST", "/api/system/agent/report", body, token=token)
+            # Last, so a slow check never holds up the routes or the report.
+            results = rounds.run(desired.get("checks") if isinstance(desired, dict) else None)
+            if results:
+                measured = {"results": results}
+                stored = call(base, "POST", "/api/system/agent/checks", measured, token=token)
+                rounds.delivered(stored.get("answers") if isinstance(stored, dict) else None)
             if args.once:
                 print(text("cli.report.changed" if answer.get("changed") else "cli.report.done"))
                 return 0

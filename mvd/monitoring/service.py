@@ -739,11 +739,11 @@ class Service:
             raise ObservationError(f"the source {obs.source!r} is reserved for the domain itself")
         if obs.resource_id != check.system:
             raise ObservationError(f"resource_id must be {check.system!r} for check {check_id}")
-        self._space(check)
+        self.space(check)
         applied = engine.apply(self.ledger, check, obs, self.now(), self.policy())
         return registry, Outcome(check, obs, applied.events, applied.notify, applied.incident)
 
-    def _space(self, check: Check) -> None:
+    def space(self, check: Check) -> None:
         """Pushed observations of one check keep a minimum distance between the moments the
         domain received them, so a source cannot flood the store or speed up the incident
         rules by choosing its own dates."""
@@ -793,6 +793,11 @@ class Service:
 
     def deliver(self, registry: Registry, outcomes: list[Outcome], actor: str) -> Delivery:
         """Publish the incident events and send the mail. Never raises for a mail problem."""
+        self.publish(outcomes, actor)
+        return self._mail(registry)
+
+    def publish(self, outcomes: list[Outcome], actor: str) -> None:
+        """Publish the incident events; the mail waits in the outbox for the next run."""
         for outcome in outcomes:
             for event in outcome.events:
                 if event is Event.OPENED and outcome.incident is not None:
@@ -809,7 +814,6 @@ class Service:
                     )
                 elif event is Event.RECOVERED and outcome.incident is not None:
                     self.incident_closed(outcome.incident, actor, "recovered")
-        return self._mail(registry)
 
     def incident_closed(self, incident: Incident, actor: str, how: str) -> None:
         self.core.events.publish(
@@ -904,6 +908,9 @@ class Service:
 def target_of(check: Check) -> str | None:
     """What a check looks at, as a person names it: the host of a web address, a host or a
     domain name. Never the whole address (it may carry a path or a key)."""
+    if check.via is not None:
+        path = check.settings.get("path", "/") if check.type == "disk" else None
+        return f"{check.via} {path}" if path else check.via
     url = check.settings.get("url")
     if isinstance(url, str) and url:
         try:

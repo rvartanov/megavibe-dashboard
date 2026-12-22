@@ -182,7 +182,7 @@ def test_the_example_registry_loads_and_validates() -> None:
     registry = load(EXAMPLE, known_types())
     validate(registry)
     assert registry.ancestors("web-app") == ["server-a", "home-net"]
-    assert len(registry.checks) == 6
+    assert len(registry.checks) == 10
 
 
 def test_settings_and_defaults() -> None:
