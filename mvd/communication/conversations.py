@@ -169,6 +169,10 @@ class ConversationError(ValueError):
     """A request about a conversation that cannot be done as asked."""
 
 
+class NotAssignee(ConversationError):
+    """Only the member a task is given to moves it; the hub's ``/v0`` answers this 403."""
+
+
 class NotFound(LookupError):
     """No such conversation or message, or not one the caller is a member of (one answer)."""
 
@@ -922,7 +926,7 @@ class Conversations:
         if task.kind != "task" or task.assignee is None:
             raise ConversationError("this message is not a task")
         if task.assignee != who.id:
-            raise ConversationError("only the assignee sets the status")
+            raise NotAssignee("only the assignee sets the status")
         if status not in ("accepted", "done", "refused"):
             raise ConversationError("status is accepted, done or refused")
         if status not in NEXT_STATUS.get(str(task.status), ()):
