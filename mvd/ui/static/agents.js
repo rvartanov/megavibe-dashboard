@@ -49,7 +49,7 @@ function agentRow(ctx, agent, wakes) {
       : (agent.connects || []).length
         ? ["circle-check", "agents.state.connected", "healthy"]
         : ["circle-help", "agents.state.no_connection", "unknown"];
-  const facts = [connectsText(ctx, agent), seenText(ctx, agent), wakes ? wakeText(ctx, wake) : ""].filter(Boolean);
+  const facts = [connectsText(ctx, agent), seenText(ctx, agent), wake ? wakeText(ctx, wake) : ""].filter(Boolean);
   return `<li><a class="mvd-mon-row" href="${PAGE}/${esc(agent.id)}">${quietIcon(ctx, icon, ctx.t(word), tone)}
     <span class="mvd-mon-row__body"><strong>${esc(agent.name)}</strong>
     ${agent.roles ? `<span>${esc(rolesText(ctx, agent))}</span>` : ""}
@@ -90,9 +90,9 @@ async function showConnect(ctx) {
   const noConcierge = !roles.some((r) => r.name === CONCIERGE) && may("core.grant.manage");
   main.innerHTML = `<p><a href="${PAGE}">${esc(t("agents.back"))}</a></p><h1>${esc(t("agents.connect"))}</h1>
     <p id="agents-status" role="status"></p>
-    ${noConcierge ? `<section class="ds-card"><h2>${esc(t("agents.concierge.title"))}</h2><p>${esc(t("agents.concierge.text"))}</p>
+    ${noConcierge ? `<section class="ds-card mvd-step"><h2>${esc(t("agents.concierge.title"))}</h2><p>${esc(t("agents.concierge.text"))}</p>
       <button class="ds-btn" type="button" data-concierge>${esc(t("agents.concierge.make"))}</button></section>` : ""}
-    <section class="ds-card"><h2>${esc(t("agents.oauth.title"))}</h2>
+    <section class="ds-card mvd-step"><h2>${esc(t("agents.oauth.title"))}</h2>
       <ol><li>${esc(t("agents.oauth.step_add"))}</li><li>${esc(t("agents.oauth.step_sign_in"))}</li><li>${esc(t("agents.oauth.step_choose"))}</li></ol>
       <label class="ds-field"><span class="ds-label">${esc(t("agents.credential.address"))}</span><input class="ds-input" readonly value="${esc(address)}"></label>
       <button class="ds-btn" type="button" data-copy>${esc(t("access.copy"))}</button></section>
@@ -103,7 +103,7 @@ async function showConnect(ctx) {
       <label class="ds-field"><span class="ds-label">${esc(t("agents.key.role"))}</span>
       <select class="ds-select" name="role">${roles.map((r) => `<option value="${esc(r.id)}"${r.id === wanted ? " selected" : ""}>${esc(r.name)}</option>`).join("")}</select>
       <span class="ds-hint">${esc(t("agents.key.role_hint"))}</span></label>
-      <fieldset class="ds-field"><legend class="ds-label">${esc(t("agents.key.via"))}</legend>
+      <fieldset class="ds-field mvd-choice"><legend class="ds-label">${esc(t("agents.key.via"))}</legend>
       <label class="ds-check"><input type="radio" name="via" value="bearer" checked> ${esc(t("agents.key.via_bearer"))}</label>
       <label class="ds-check"><input type="radio" name="via" value="url"> ${esc(t("agents.key.via_url"))}</label></fieldset>
       <label class="ds-field"><span class="ds-label">${esc(t("agents.key.days"))}</span>
@@ -169,7 +169,9 @@ function connectionsPart(ctx, agent, clients, tokens, may) {
   const { t } = ctx;
   const now = Date.now();
   const roleOf = (assignment) => agent.roles?.find((r) => r.assignment === assignment)?.name;
-  const live = tokens.filter((k) => !k.revoked_at && (!k.expires_at || Date.parse(k.expires_at) > now));
+  // A key made for a role that ended stops with it, so it is not a way in any more.
+  const ended = (k) => Boolean(k.assignment && agent.roles && !roleOf(k.assignment));
+  const live = tokens.filter((k) => !k.revoked_at && !ended(k) && (!k.expires_at || Date.parse(k.expires_at) > now));
   const line = (title, facts, buttons) => `<li class="mvd-route"><span class="mvd-route__body"><strong>${esc(title)}</strong>
     <span class="ds-muted">${esc(facts.filter(Boolean).join(" · "))}</span></span><span class="mvd-route__actions">${buttons}</span></li>`;
   const made = (d) => t("agents.connection.made", { date: formatDay(d) });

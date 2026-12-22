@@ -17,16 +17,26 @@ the connection gets:
   that role later under Roles. You can only give rights you hold yourself.
 
 The service then gets an access key for 15 minutes at a time and renews it itself for the
-number of days you chose. Ending the assignment under Roles ends the connection at once.
+number of days you chose. The agent's page (Agents) ends it at once.
 `GET /api/core/oauth/connections` lists the open connections (service, agent, role, end; never
 a token) and `DELETE /api/core/oauth/connections/{id}` ends one, with `core.token.revoke`: its
 keys stop at once and its role ends, as when the service disconnects itself.
+
+## With a key
+
+For a service that cannot sign in that way: Agents › Connect an AI service › "Use a key". Give
+the service a name and a role, and choose what it accepts: the address and a key (sent as
+`Authorization: Bearer`), or one secret address. MVD shows the key or the address once; it
+stays on the page until you say you saved it. The agent's own page renews it (the old one
+keeps working for 24 hours, or stops at once), revokes it, ends or adds roles, and pauses the
+agent. Renewing is `POST /api/core/estate/assignments/{id}/token` with `days` and
+`grace_hours`, for whoever may connect an agent as that role.
 
 ## Several roles on one connection
 
 A connection can fill several roles at once, for example *web editor* and *personal
 assistant* side by side. Pick them on the consent page, or give the connection another role
-later under Roles: you may do that for a connection you made yourself (the same exception as
+later on its page under Agents: you may do that for a connection you made yourself (the same exception as
 connecting it), and anyone may who could give that role to any agent. The rights add up; each
 role ends with its own assignment. Ending the role the connection was made with ends the
 connection. A connection's roles never let it hand rights on, and roles through a group do

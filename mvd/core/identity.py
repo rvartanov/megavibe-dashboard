@@ -635,13 +635,17 @@ class Identities:
         return str(row[0]) if row else VIAS[0]
 
     def token_kinds(self) -> dict[str, set[str]]:
-        """``{principal id: ways}``: how each principal's tokens that did not end are
-        presented (``bearer``, ``url``)."""
+        """``{principal id: ways}``: how each principal's working tokens are presented
+        (``bearer``, ``url``). A token bound to an ended assignment does not work."""
+        now = utc_now()
         with self._store.reading() as conn:
             rows = conn.execute(
-                "SELECT DISTINCT principal, via FROM token WHERE revoked_at IS NULL"
-                " AND (expires_at IS NULL OR expires_at > ?)",
-                (utc_now(),),
+                "SELECT DISTINCT t.principal, t.via FROM token t"
+                " LEFT JOIN assignment a ON a.id = t.assignment"
+                " WHERE t.revoked_at IS NULL AND (t.expires_at IS NULL OR t.expires_at > ?)"
+                " AND (t.assignment IS NULL OR (a.ended_at IS NULL"
+                " AND (a.ends_at IS NULL OR a.ends_at > ?)))",
+                (now, now),
             ).fetchall()
         found: dict[str, set[str]] = {}
         for principal, via in rows:

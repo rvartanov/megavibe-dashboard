@@ -516,3 +516,13 @@ def test_renewing_asks_what_connecting_asks(core: Core, client: TestClient) -> N
     assert client.post(missing, json={}, headers=ORIGIN).status_code == 404
     core.roles.end_assignment(assignment.id, by=admin)
     assert client.post(url, json={}, headers=ORIGIN).status_code == 400
+
+
+def test_a_key_of_an_ended_role_is_no_way_in(core: Core, client: TestClient) -> None:
+    admin = _admin(core)
+    role = core.roles.create_role("watcher", by=admin)
+    core.permissions.grant_holder(role.holder, by=admin, pattern="core.role.read")
+    agent, assignment, _ = core.roles.connect(role.id, "agent-a", by=admin, days=30)
+    assert core.identities.token_kinds()[agent.id] == {"bearer"}
+    core.roles.end_assignment(assignment.id, by=admin)
+    assert agent.id not in core.identities.token_kinds()
