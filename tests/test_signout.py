@@ -241,6 +241,17 @@ def test_disabling_a_service_signs_its_people_out(
     assert "reason=service" in _audit(core)[0].target
 
 
+def test_an_end_without_an_address_is_not_announced_to_a_later_one(
+    core: Core, client: TestClient, service: Service
+) -> None:
+    _ready(core, client)
+    core.oidc.update("svc", {"redirect_uris": [], "logout_uri": None})
+    core.signouts.run()
+    core.oidc.update("svc", {"logout_uri": "https://new.example.test/logout"})
+    core.signouts.run()
+    assert service.got == []
+
+
 def test_a_session_that_only_goes_idle_or_runs_out_sends_nothing(
     core: Core, client: TestClient, service: Service
 ) -> None:

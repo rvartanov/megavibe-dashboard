@@ -152,6 +152,8 @@ for a sign-in from before MVD gave a `sid`, and for a forward service (it gets n
   ends the other password sessions, removing a passkey ends its sessions, and so does revoking
   the token a session was started with;
 - the person is disabled, or no longer holds `core.service.use` on the service;
+- another person makes a first sign-in link for them, which ends their open sessions;
+- the service loses its last redirect address, or a forward service moves to another host;
 - the service is disabled, or MVD ends the sign-in because a code or refresh token was used
   twice. That ends every sign-in of the same MVD session at that service, because they share
   one `sid`.

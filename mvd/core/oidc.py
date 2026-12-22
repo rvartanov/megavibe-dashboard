@@ -813,6 +813,13 @@ class OIDC:
                             + (" AND used_at IS NULL" if table == "oidc_code" else ""),
                             (old.client_id, gone),
                         )
+            if logout is None and old.logout_uri is not None:
+                # What ended before a new address is set is not announced there later.
+                conn.execute(
+                    "UPDATE oidc_grant SET logout_at = ?"
+                    " WHERE client_id = ? AND revoked_at IS NOT NULL AND logout_at IS NULL",
+                    (utc_now(), old.client_id),
+                )
         found = self.service(name)
         if found is None:
             raise UnknownService(name)
