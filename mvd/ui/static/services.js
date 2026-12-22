@@ -17,6 +17,8 @@ const unseen = new Map();
 function errorText(ctx, error) {
   if (error?.detail?.code === "approval_required") return ctx.t("services.error.approval_required");
   if (error?.status === 403) return ctx.t("services.error.forbidden");
+  if (error?.status === 404) return ctx.t("services.error.gone");
+  if (error?.status === 422) return ctx.t("services.error.fields");
   if (error?.status === 400 && typeof error.detail === "string") return ctx.t("services.error.refused", { reason: error.detail });
   return ctx.t("services.error.generic");
 }
@@ -46,7 +48,7 @@ function commonFields(ctx, s) {
     <div data-for="oidc"><label class="ds-field"><span class="ds-label">${esc(t("services.redirects"))}</span>
     <textarea class="ds-textarea" name="redirect_uris" rows="2" spellcheck="false" autocapitalize="none">${esc(now === "oidc" ? s.redirect_uris.join("\n") : "")}</textarea>
     <span class="ds-hint">${esc(t("services.redirects_hint"))}</span></label>
-    ${s ? "" : `<label class="ds-check"><input type="checkbox" name="public"> <span>${esc(t("services.public"))}</span></label>`}
+    ${now !== "none" ? "" : `<label class="ds-check"><input type="checkbox" name="public"> <span>${esc(t("services.public"))}</span></label>`}
     ${field(ctx, "services.logout", "logout_uri", s?.logout_uri, 'type="url" maxlength="2000" placeholder="https://" spellcheck="false"', "services.logout_hint")}</div>
     <div data-for="forward">${field(ctx, "services.host", "host", s?.forward_host, 'maxlength="260" spellcheck="false" autocapitalize="none"', "services.host_hint")}</div>`;
 }
@@ -67,6 +69,8 @@ function bodyOf(form) {
     redirect_uris: uris,
     logout_uri: signIn === "oidc" ? text("logout_uri") || null : null,
     forward: signIn === "forward",
+    // Only asked while the service has no sign-in yet: does it get a secret?
+    ...(signIn === "oidc" && form.elements.public ? { confidential: !data.get("public") } : {}),
   };
 }
 
@@ -79,7 +83,7 @@ function bindChoice(form) {
     form.elements.host.required = chosen === "forward";
     // Turning sign-in off ends every sign-in at once: say so before it is saved.
     const warning = form.querySelector("[data-off]");
-    if (warning) warning.hidden = chosen !== "none";
+    if (warning) warning.textContent = chosen === "none" ? warning.dataset.off : "";
   };
   for (const radio of form.querySelectorAll("[name=sign_in]")) radio.addEventListener("change", show);
   show();
@@ -102,12 +106,12 @@ function serviceRow(ctx, s, canManage, open) {
     ]),
   ];
   const manage = !canManage ? "" : `<details class="mvd-services__change"><summary>${esc(t("services.change"))}</summary><form class="mvd-route-form" data-change="${esc(s.name)}">${commonFields(ctx, s)}
-      ${s.sign_in === "none" ? "" : `<p class="ds-callout ds-callout--warning" data-off hidden>${esc(t("services.off_warning"))}</p>`}
+      ${s.sign_in === "none" ? "" : `<p class="mvd-services__off" role="alert" data-off="${esc(t("services.off_warning"))}"></p>`}
       <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("services.save"))}</button></div></form></details>
     <div class="mvd-form-actions">
-      ${s.sign_in === "oidc" && !s.disabled ? `<button class="ds-btn" type="button" data-secret="${esc(s.name)}">${esc(t("services.new_secret"))}</button>` : ""}
+      ${s.sign_in === "oidc" ? `<button class="ds-btn" type="button" data-secret="${esc(s.name)}">${esc(t("services.new_secret"))}</button>` : ""}
       <button class="ds-btn" type="button" data-toggle="${s.disabled ? "enable" : "disable"}" data-name="${esc(s.name)}">${esc(t(s.disabled ? "services.enable" : "services.disable"))}</button></div>
-    ${s.sign_in === "oidc" && !s.disabled ? `<p class="ds-hint">${esc(t("services.new_secret_hint"))}</p>` : ""}
+    ${s.sign_in === "oidc" ? `<p class="ds-hint">${esc(t("services.new_secret_hint"))}</p>` : ""}
     <p class="ds-hint">${esc(t(s.disabled ? "services.enable_hint" : "services.disable_hint"))}</p>`;
   return `<li class="ds-card mvd-route" data-service="${esc(s.name)}">${quietIcon(ctx, s.disabled ? "clock" : "circle-check", state)}
     <div class="mvd-route__body"><strong>${esc(shownName(s))}</strong>${link}
@@ -139,7 +143,7 @@ export async function showServices(ctx, open = "") {
     <form class="mvd-route-form" data-add>
     ${field(ctx, "services.name", "name", "", `required maxlength="48" pattern="${NAME_PATTERN}" autocapitalize="none" spellcheck="false"`, "services.name_hint")}
     ${commonFields(ctx, null)}
-    <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("services.save"))}</button></div></form></details>`;
+    <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("services.save"))}</button></div><p class="mvd-settings__said" role="status" data-said></p></form></details>`;
   const shown = [...services].sort((a, b) => a.disabled - b.disabled || shownName(a).localeCompare(shownName(b)));
   main.innerHTML = `<h1>${esc(t("services.title"))}</h1><p>${esc(t("services.intro"))}</p>
     <p id="services-status" class="mvd-settings__said" role="status"></p>
@@ -171,31 +175,32 @@ export async function showServices(ctx, open = "") {
     } catch (error) {
       delete control.dataset.busy;
       if (error.signin) return ctx.signin();
-      say(errorText(ctx, error), rowOf(name) ? name : "");
+      const own = control.querySelector?.("[data-said]");
+      if (own) own.textContent = errorText(ctx, error);
+      else say(errorText(ctx, error), name);
     }
   };
   const keep = (service, secret) =>
     unseen.set(service.name, { name: service.name, shown: shownName(service), client: service.client_id, secret, by: me.id });
 
+  // A new or changed service may come with a secret, shown once.
+  const kept = (service) => {
+    if (!service.client_secret) return "";
+    keep(service, service.client_secret);
+    return "services.secret_made";
+  };
+
   for (const form of main.querySelectorAll("form")) bindChoice(form);
   main.querySelector("form[data-add]")?.addEventListener("submit", (event) => {
     event.preventDefault();
     const form = event.target;
-    const data = new FormData(form);
-    const name = data.get("name").trim();
-    const body = { ...bodyOf(form), name };
-    if (data.get("sign_in") === "oidc") body.confidential = !data.get("public");
-    act(form, name, async () => {
-      const made = await send("", "POST", body);
-      if (!made.client_secret) return "services.added";
-      keep(made, made.client_secret);
-      return "services.secret_made";
-    });
+    const name = new FormData(form).get("name").trim();
+    act(form, name, async () => kept(await send("", "POST", { ...bodyOf(form), name })), "services.added");
   });
   for (const form of main.querySelectorAll("form[data-change]")) {
     form.addEventListener("submit", (event) => {
       event.preventDefault();
-      act(form, form.dataset.change, () => send(path(form.dataset.change), "PUT", bodyOf(form)).then(() => ""), "services.saved");
+      act(form, form.dataset.change, async () => kept(await send(path(form.dataset.change), "PUT", bodyOf(form))), "services.saved");
     });
   }
   for (const button of main.querySelectorAll("[data-secret]")) {
@@ -214,6 +219,8 @@ export async function showServices(ctx, open = "") {
     button.addEventListener("click", () => {
       unseen.delete(button.dataset.copied);
       button.closest(".ds-callout").remove();
+      // The button is gone: give focus to the service the secret was for.
+      rowOf(button.dataset.copied)?.querySelector("summary")?.focus();
     });
   }
 }

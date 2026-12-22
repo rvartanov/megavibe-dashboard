@@ -144,7 +144,7 @@ def test_only_the_fields_given_change(core: Core, client: TestClient) -> None:
     changed = client.put(f"{SERVICES}/svc", json={"label": None})
     assert changed.status_code == 200, changed.text
     del made["client_secret"]
-    assert changed.json() == {**made, "label": None}
+    assert changed.json() == {**made, "label": None, "client_secret": None}
     assert _live(core) == {grant}
     assert client.put(f"{SERVICES}/svc", json={"name": "other"}).status_code == 422
     assert client.put(f"{SERVICES}/nope", json={"label": "x"}).status_code == 404
@@ -172,11 +172,48 @@ def test_turning_sign_in_off_ends_everything(core: Core, client: TestClient) -> 
     assert _column(core, "SELECT hash FROM oidc_access") == set()
     with pytest.raises(Exception, match="client authentication"):
         core.oidc.authenticate_client(made["client_id"], made["client_secret"])
-    # The old secret does not come back with a new address; a new one is made by name.
-    client.put(f"{SERVICES}/svc", json={"redirect_uris": [CALLBACK]})
+    # With a new address comes a new secret, never the old one, and never a public client.
+    on = client.put(f"{SERVICES}/svc", json={"redirect_uris": [CALLBACK]}).json()
+    assert on["confidential"] is True
+    assert on["client_secret"] != made["client_secret"]
+    assert core.oidc.authenticate_client(made["client_id"], on["client_secret"]).name == "svc"
+    with pytest.raises(Exception, match="client authentication"):
+        core.oidc.authenticate_client(made["client_id"], None)
     with pytest.raises(Exception, match="client authentication"):
         core.oidc.authenticate_client(made["client_id"], made["client_secret"])
-    assert client.post(f"{SERVICES}/svc/secret").status_code == 200
+
+
+def test_a_link_becomes_a_public_client_only_when_asked(core: Core, client: TestClient) -> None:
+    _add(client)
+    body = {"redirect_uris": [CALLBACK], "confidential": False}
+    changed = client.put(f"{SERVICES}/svc", json=body).json()
+    assert (changed["confidential"], changed["client_secret"]) == (False, None)
+    # Later it is no field to flip: a public client gets a secret with "new secret" only.
+    assert client.put(f"{SERVICES}/svc", json={"confidential": True}).status_code == 400
+
+
+def test_an_address_removed_meanwhile_gets_no_code(core: Core, client: TestClient) -> None:
+    """An authorize request may land just after its address was taken away."""
+    made = _add(client, redirect_uris=[CALLBACK, OTHER])
+    client.put(f"{SERVICES}/svc", json={"redirect_uris": [OTHER]})
+    _sign_in(core, made["client_id"], CALLBACK, "a" * 24)
+    _sign_in(core, made["client_id"], OTHER, "b" * 24)
+    assert core.oidc.pending("oidr_" + "a" * 24) is None
+    assert core.oidc.pending("oidr_" + "b" * 24) is not None
+    with core.store.reading() as conn:
+        assert core.oidc._registered(conn, made["client_id"]) == (OTHER,)
+
+
+def test_a_leaked_secret_is_replaced_while_the_service_is_off(
+    core: Core, client: TestClient
+) -> None:
+    made = _add(client, redirect_uris=[CALLBACK])
+    client.post(f"{SERVICES}/svc/disable")
+    new = client.post(f"{SERVICES}/svc/secret").json()["client_secret"]
+    client.post(f"{SERVICES}/svc/enable")
+    with pytest.raises(Exception, match="client authentication"):
+        core.oidc.authenticate_client(made["client_id"], made["client_secret"])
+    assert core.oidc.authenticate_client(made["client_id"], new).name == "svc"
 
 
 def test_how_people_sign_in_changes_only_through_off(core: Core, client: TestClient) -> None:

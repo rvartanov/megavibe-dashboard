@@ -470,6 +470,8 @@ class ServiceChange(BaseModel):
     redirect_uris: list[str] = Field(default_factory=list, max_length=10)
     logout_uri: str | None = Field(default=None, max_length=2000)
     forward: bool = False
+    # Only when the service gets its first redirect addresses: false for no secret.
+    confidential: bool = True
 
 
 def api_routes(api: APIRouter, core: Core) -> None:
@@ -525,20 +527,24 @@ def api_routes(api: APIRouter, core: Core) -> None:
         # address.
         detail = "update " + ",".join(sorted(changes))
         try:
-            service = perform(
+            service, secret = perform(
                 core,
                 who,
                 manage,
                 lambda: core.oidc.update(name, changes),
                 scope=_scope(name),
                 detail=detail,
-                outcome_detail=lambda s: f"uris={len(s.redirect_uris)} sign-in={s.sign_in}",
+                outcome_detail=lambda r: (
+                    f"uris={len(r[0].redirect_uris)} sign-in={r[0].sign_in}"
+                    f" new-secret={r[1] is not None}"
+                ),
             )
         except UnknownService as exc:
             raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from None
         except ServiceError as exc:
             raise bad_request(exc) from None
-        return service.to_json()
+        # A new secret (first redirect addresses only) is shown here once.
+        return {**service.to_json(), "client_secret": secret}
 
     @api.post("/services/{name}/enable")
     def enable_service(name: str, who: CallerDep) -> dict[str, bool]:
