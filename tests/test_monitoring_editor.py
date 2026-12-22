@@ -704,3 +704,16 @@ def test_a_paused_machine_check_is_no_news_and_leaves_the_uptime_alone(
     with world.service.core.store.reading() as conn:
         counted = conn.execute("SELECT 1 FROM monitoring_daily WHERE check_id = 'a.disk'")
         assert counted.fetchone() is None
+
+
+def test_the_health_answer_of_an_own_app_can_be_switched_on_and_off(
+    world: World, client: TestClient
+) -> None:
+    before = check(world, "web-app.http").settings
+    for on in (True, False):
+        body = {"settings": {**before, "health": on}}
+        done = client.put(f"{BASE}/checks/web-app.http", json=body)
+        assert done.status_code == 200, done.text
+        assert check(world, "web-app.http").settings.get("health", False) is on
+    wrong = client.put(f"{BASE}/checks/web-app.http", json={"settings": {**before, "health": "x"}})
+    assert code(wrong) == "wrong_kind"

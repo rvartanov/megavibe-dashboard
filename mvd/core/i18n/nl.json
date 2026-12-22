@@ -808,6 +808,7 @@
   "monitoring.field.expect": "Moet wijzen naar",
   "monitoring.field.expect_status": "Verwachte HTTP-status",
   "monitoring.field.fail_days": "Probleem vanaf zoveel dagen vooraf",
+  "monitoring.field.health": "Eigen app: lees het gezondheidsantwoord",
   "monitoring.field.host": "Hostnaam of adres",
   "monitoring.field.internal_names": "Interne namen die van buiten niet mogen antwoorden",
   "monitoring.field.interval_seconds": "Hoe vaak",

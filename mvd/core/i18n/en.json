@@ -808,6 +808,7 @@
   "monitoring.field.expect": "Must point to",
   "monitoring.field.expect_status": "Expected HTTP status",
   "monitoring.field.fail_days": "Problem from this many days ahead",
+  "monitoring.field.health": "One of our own apps: read its health answer",
   "monitoring.field.host": "Host name or address",
   "monitoring.field.internal_names": "Internal names that must not answer from outside",
   "monitoring.field.interval_seconds": "How often",
