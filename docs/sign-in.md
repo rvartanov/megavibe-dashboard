@@ -22,14 +22,15 @@ People sign in to MVD in one of these ways (ADR 0001, ADR 0010):
   prints a link that works once within 15 minutes. It is the way back in when nothing else
   works; afterwards add a passkey or set up a password.
 - **A first link from a maintainer.** `POST /api/core/principals/{id}/link` makes the same
-  kind of one-time link for another person who cannot sign in yet (never had a passkey or password),
-  and returns its path once, to put behind MVD's address. It needs `core.principal.link`
-  (risky, never proposed; `mvd init --top-up` gives it to the first administrator) in a fresh
-  browser session of a strong sign-in, never a bearer token. The other person must be active
-  and hold no right the maker lacks. Earlier links and open sessions of that person end. It is
-  audited (never with the link) and the person gets a security notice. For a person who
-  already has an account it is refused (409): whoever opens a link can act as that person, so
-  they get back in with a link by mail or with `mvd link` on the server.
+  kind of one-time link for another person who cannot sign in yet (no passkey, password,
+  authenticator or confirmed mail address of their own), and returns its path once, to put
+  behind MVD's address. It needs `core.principal.link` (risky, never proposed; `mvd init
+  --top-up` gives it to the first administrator) in a fresh browser session of a strong
+  sign-in, never a bearer token. The other person must be active and hold no right the maker
+  lacks. Earlier links and open sessions of that person end. It is audited (never with the
+  link) and the person gets a security notice. For a person who already has an account it is
+  refused (409): whoever opens a link can act as that person, so they get back in with a
+  link by mail or with `mvd link` on the server.
 
 A passkey, and a password with its second step, count as a **strong** sign-in: only those show
 vault values, mark Concierge messages as instructions and sign in to other services through

@@ -300,13 +300,17 @@ class Credentials:
             }
 
     def has_own(self, principal_id: str) -> bool:
-        """Whether a person set up a passkey or a password of their own, also a passkey that
-        does not work now (its token revoked by someone else, or made for an old address)."""
+        """Whether a person set up a way in of their own: a passkey (also one that does not
+        work now: its token revoked by someone else, or made for an old address), a password,
+        an authenticator or a confirmed mail address (which gets sign-in links)."""
         with self._store.reading() as conn:
             row = conn.execute(
                 "SELECT EXISTS (SELECT 1 FROM passkey WHERE principal = ?)"
-                " OR EXISTS (SELECT 1 FROM person_password WHERE principal = ?)",
-                (principal_id, principal_id),
+                " OR EXISTS (SELECT 1 FROM person_password WHERE principal = ?)"
+                " OR EXISTS (SELECT 1 FROM person_totp WHERE principal = ?)"
+                " OR EXISTS (SELECT 1 FROM person_email WHERE principal = ?"
+                "  AND confirmed_at IS NOT NULL)",
+                (principal_id,) * 4,
             ).fetchone()
         return bool(row[0])
 

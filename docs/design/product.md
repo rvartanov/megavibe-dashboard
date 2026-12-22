@@ -173,8 +173,8 @@ Superseded in wording and layout by [monitoring.md](monitoring.md); the routes b
   (while the person cannot sign in yet), deactivate. Never shows or sets another person's password.
 - Exists: principals/grants/tokens routes above. Missing: sign-in method summary per person
   (`methods: {passkeys: n, password, totp, email_confirmed}`) in `GET /core/principals/{id}`;
-  `POST /core/principals/{id}/link` (a first sign-in link, only for a person without a passkey
-  or password, so a maintainer never acts as someone with an account; recovery stays mail or
+  `POST /core/principals/{id}/link` (a first sign-in link, only for a person without an
+  own passkey, password, authenticator or mail address, so a maintainer never acts as someone with an account; recovery stays mail or
   the CLI `mvd link`): risky, fresh session, not proposable.
 
 ### 2.10 Roles (`#/roles`, detail `#/roles/{id}`)

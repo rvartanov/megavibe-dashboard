@@ -3,13 +3,13 @@ is with their roles and when they were last seen, one of them in detail, the OAu
 connections of the agents, and a first sign-in link for another person.
 
 A sign-in link signs its reader in as that person, and what the reader sets up then stays.
-So making one for someone else is only for a person who cannot sign in yet: they have no
-passkey and no password. For a person with an account it would let a maintainer act as them
-(decide their own requests, read what is theirs); recovery is then the person's own link by
-mail, or ``mvd link`` on the server. The maker is a person in a fresh browser session of a
-strong sign-in, holding ``core.principal.link`` and every right the other person has. The
-link works once, for a short time, and ends earlier links and sessions of the person; it is
-audited and the person is told.
+So making one for someone else is only for a person who cannot sign in yet: they set up no
+passkey, password, authenticator or mail address of their own. For a person with an account
+it would let a maintainer act as them (decide their own requests, read what is theirs);
+recovery is then the person's own link by mail, or ``mvd link`` on the server. The maker is
+a person in a fresh browser session of a strong sign-in, holding ``core.principal.link`` and
+every right the other person has. The link works once, for a short time, and ends earlier
+links and sessions of the person; it is audited and the person is told.
 """
 
 from __future__ import annotations

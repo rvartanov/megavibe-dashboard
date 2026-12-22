@@ -357,6 +357,19 @@ def test_a_link_is_only_for_a_person_who_cannot_sign_in_yet(core: Core, client: 
     assert refused.json()["detail"]["code"] == "has_sign_in"
 
 
+def test_a_confirmed_mail_address_counts_as_an_account(core: Core, client: TestClient) -> None:
+    admin = _admin(core)
+    person = core.identities.add("person-a", Kind.PERSON)
+    with core.store.transaction() as conn:
+        conn.execute(
+            "INSERT INTO person_email (principal, address, confirmed_at)"
+            " VALUES (?, 'person-a@example.test', '2026-01-01T00:00:00+00:00')",
+            (person.id,),
+        )
+    _strong(core, client, admin)
+    assert _link(client, person).status_code == 409
+
+
 def test_a_busy_database_does_not_fail_the_call(
     core: Core, monkeypatch: pytest.MonkeyPatch
 ) -> None:
