@@ -95,16 +95,19 @@ def domain(settings: Settings | None = None) -> Domain:
             return Health(Status.WARNING, f"vault unavailable: {exc}")
         return Health(Status.OK)
 
+    def own_items(core: Core) -> set[str]:
+        return secret_names(core.settings.declared()) | core.wakes.key_names()
+
     def setup(core: Core) -> list[TopicStatus]:
         return [
-            vault_status(settings, secret_names(core.settings.declared())),
+            vault_status(settings, own_items(core)),
             github.status(core.settings),
         ]
 
     def secret_store(core: Core) -> SecretStore:
         # Wired once at start-up: say so in the log when the reserved folder ``mvd/``
         # already holds items from before (an upgrade), instead of hiding them silently.
-        warn_foreign_items(settings, secret_names(core.settings.declared()))
+        warn_foreign_items(settings, own_items(core))
         return VaultSecrets(settings)
 
     return Domain(

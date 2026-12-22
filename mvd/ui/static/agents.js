@@ -6,12 +6,12 @@ import { figurePage } from "/static/brand.js";
 import { formatDay } from "/static/ds/js/i18n.js";
 import {
   ACCESS_ICONS, API, NAME_PATTERN, bindOnce, changer, confirmPart, credentialEntry, errorText, idFromHash, keepOnce, onceBoxes, onEach,
-  optional, quietIcon, recentPart, rights, rolesText, seenText, send,
+  optional, quietIcon, recentPart, rights, rolesText, seenText, send, wakeErrorText,
 } from "/static/access.js";
 
 const PAGE = "#/agents";
 const MANAGE = "core.role.manage";
-const WAKE_KINDS = ["none", "webhook", "schedule"];
+const WAKE_KINDS = ["none", "claude", "webhook", "schedule"];
 const CONCIERGE = "concierge";
 
 const loadWakes = async (ctx, may) => {
@@ -24,7 +24,7 @@ const loadWakes = async (ctx, may) => {
 function wakeText(ctx, option) {
   if (!option) return ctx.t("agents.wake.state.none");
   if (option.kind === "schedule") return ctx.t("agents.wake.state.schedule", { minutes: option.every_minutes });
-  return ctx.t("agents.wake.state.webhook");
+  return ctx.t(option.kind === "claude" ? "agents.wake.state.claude" : "agents.wake.state.webhook");
 }
 
 function connectsText(ctx, agent) {
@@ -209,11 +209,12 @@ function connectionsPart(ctx, agent, clients, tokens, may, me) {
 }
 
 // How an agent is woken (ADR 0009 decision 5): a quiet line, and for whoever may set it a
-// small form. A webhook's secret is shown once, after saving.
+// small form. A webhook's secret is shown once, after saving; the key of a Claude task goes
+// the other way: into the vault, and never back to this page.
 function wakePart(ctx, option, may) {
   const { t } = ctx;
   const failing = option?.failures
-    ? `<p>${quietIcon(ctx, "triangle-alert", t("agents.state.wake_failing"), "degraded")} ${esc(t("agents.wake.failing", { error: option.last_error || "" }))}</p>`
+    ? `<p>${quietIcon(ctx, "triangle-alert", t("agents.state.wake_failing"), "degraded")} ${esc(t("agents.wake.failing", { error: wakeErrorText(ctx, option) }))}</p>`
     : "";
   const current = option?.kind || "none";
   const form = may("core.wake.manage")
@@ -221,13 +222,18 @@ function wakePart(ctx, option, may) {
       <label class="ds-field"><span class="ds-label">${esc(t("agents.wake.title"))}</span><select class="ds-select" name="kind">
       ${WAKE_KINDS.map((k) => `<option value="${k}"${k === current ? " selected" : ""}>${esc(t(`agents.wake.${k}`))}</option>`).join("")}</select></label>
       <label class="ds-field" data-for="webhook"><span class="ds-label">${esc(t("agents.wake.url"))}</span>
-      <input class="ds-input" name="url" type="url" maxlength="500" placeholder="https://" value="${esc(option?.url || "")}" autocomplete="off" spellcheck="false"><span class="ds-hint">${esc(t("agents.wake.url_hint"))}</span></label>
+      <input class="ds-input" name="url" type="url" maxlength="500" placeholder="https://" value="${esc(current === "webhook" ? option.url : "")}" autocomplete="off" spellcheck="false"><span class="ds-hint">${esc(t("agents.wake.url_hint"))}</span></label>
+      <div data-for="claude"><p>${esc(t("agents.wake.claude.about"))} <a href="https://claude.ai/code/routines" target="_blank" rel="noopener noreferrer">${esc(t("agents.wake.claude.open"))}</a></p>
+      <label class="ds-field"><span class="ds-label">${esc(t("agents.wake.claude.url"))}</span>
+      <input class="ds-input" name="claude_url" type="url" maxlength="500" placeholder="https://api.anthropic.com/…/fire" value="${esc(current === "claude" ? option.url : "")}" autocomplete="off" spellcheck="false"></label>
+      <label class="ds-field"><span class="ds-label">${esc(t("agents.wake.claude.key"))}</span>
+      <input class="ds-input" name="claude_key" type="password" maxlength="600" autocomplete="new-password" spellcheck="false"><span class="ds-hint">${esc(t("agents.wake.claude.key_hint"))}</span></label></div>
       <label class="ds-field" data-for="schedule"><span class="ds-label">${esc(t("agents.wake.minutes"))}</span>
       <input class="ds-input" name="minutes" type="number" min="5" max="1440" value="${esc(String(option?.every_minutes || 30))}"></label>
       <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("access.save"))}</button></div></form></details>`
     : "";
-  const test = option?.kind === "webhook" && may("core.wake.manage")
-    ? `<div class="mvd-form-actions"><button class="ds-btn" type="button" data-wake-test>${esc(t("agents.wake.test"))}</button><span role="status" id="agents-wake-said"></span></div>`
+  const test = ["claude", "webhook"].includes(option?.kind) && may("core.wake.manage")
+    ? `${option.kind === "claude" ? `<p class="ds-hint">${esc(t("agents.wake.claude.test_hint"))}</p>` : ""}<div class="mvd-form-actions"><button class="ds-btn" type="button" data-wake-test>${esc(t("agents.wake.test"))}</button><span role="status" id="agents-wake-said"></span></div>`
     : "";
   return `<section class="mvd-mon-section"><h2>${esc(t("agents.wake.title"))}</h2><p>${esc(wakeText(ctx, option))}</p>${failing}${test}${form}</section>`;
 }
@@ -297,7 +303,14 @@ async function showAgent(ctx, id) {
   const wakeForm = main.querySelector("form[data-wake]");
   if (wakeForm) {
     const fit = () => {
-      for (const part of wakeForm.querySelectorAll("[data-for]")) part.hidden = part.dataset.for !== wakeForm.elements.kind.value;
+      for (const part of wakeForm.querySelectorAll("[data-for]")) {
+        part.hidden = part.dataset.for !== wakeForm.elements.kind.value;
+        // What is not shown is not checked and not sent; what is shown is needed.
+        for (const input of part.querySelectorAll("input")) {
+          input.disabled = part.hidden;
+          input.required = !part.hidden;
+        }
+      }
     };
     wakeForm.elements.kind.addEventListener("change", fit);
     fit();
@@ -309,10 +322,10 @@ async function showAgent(ctx, id) {
     say(t("agents.wake.test.busy"));
     try {
       const answer = await send(ctx, `${API}/wake/${at}/test`, "POST");
-      say(answer.sent ? t("agents.wake.test.sent") : t("agents.wake.test.failed", { error: answer.error }));
+      say(answer.sent ? t("agents.wake.test.sent") : t("agents.wake.test.failed", { error: wakeErrorText(ctx, wakes?.get(id), answer.error) }));
     } catch (error) {
       if (error.signin) return ctx.signin();
-      say(error.status === 429 ? t("agents.wake.test.soon") : errorText(ctx, error));
+      say(error.status === 429 ? t(wakes?.get(id)?.kind === "claude" ? "agents.wake.claude.soon" : "agents.wake.test.soon") : errorText(ctx, error));
     } finally {
       el.disabled = false;
     }
@@ -322,7 +335,8 @@ async function showAgent(ctx, id) {
       const url = `${API}/wake/${at}`;
       const kind = data.get("kind");
       if (kind === "none") return void (await send(ctx, url, "DELETE"));
-      const answer = await send(ctx, url, "PUT", kind === "webhook" ? { kind, url: data.get("url").trim() } : { kind, every_minutes: Number(data.get("minutes")) });
+      const answer = await send(ctx, url, "PUT", kind === "webhook" ? { kind, url: data.get("url").trim() }
+        : kind === "claude" ? { kind, url: data.get("claude_url").trim(), key: data.get("claude_key").trim() } : { kind, every_minutes: Number(data.get("minutes")) });
       if (answer.secret) {
         keepOnce(`wake:${id}`, { by: me.id, title: t("agents.wake.secret_for", { name: agent.name }), text: t("agents.wake.secret_once"), fields: [{ label: t("agents.wake.secret"), value: answer.secret }] });
       }

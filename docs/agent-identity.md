@@ -145,6 +145,8 @@ mvd operator connect --data DIR --admin NAME --role agent-role --agent agent-a \
   the role. Only for the person who connected the agent, holding every right of all its roles. Its current token is renewed with the same reach and keeps working for
   `--grace-hours` (default 24, 0 stops it now); when it has no valid token left, a fresh one
   is made on the same assignment.
+- `wake --agent NAME --url URL --key-file PATH`: wake an agent through a scheduled task at Claude
+  ([waking](wake.md)). The key is read from a private file and kept in the vault.
 
 Move the files into the vault or a systemd credential and delete them.
 
