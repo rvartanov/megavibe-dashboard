@@ -56,6 +56,7 @@ for a timer when the server does not run.
 - A message in a thread with the Concierge wakes whoever fills `concierge`; the Concierge's
   reply wakes the thread's own agent, when it has a webhook.
 - A filed proposal wakes whoever fills `concierge`.
+- Something left in a drop box wakes the agents among its receivers that may read it.
 
 The page of an agent (Agents) shows how it is woken and whether that fails; whoever holds
 `core.wake.manage` changes it there and sees a webhook's secret once and can send a test.

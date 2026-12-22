@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from test_settings import HEADERS, ORIGIN, admin, by_key, make, person
+from test_settings import HEADERS, ORIGIN, admin, bearer, by_key, make, person, strong
 
 from mvd.app import create_app
 from mvd.core import heartbeat, mail
@@ -454,3 +454,95 @@ def test_deploy_time_and_server_people_show_no_value(tmp_path: Path) -> None:
     # Readers in code still get the server value.
     assert core.settings.value("core.server.port") == 8123
     core.store.close()
+
+
+# -- one Save per card (#215) --------------------------------------------------------------
+
+
+def _patch(client: TestClient, changes: dict[str, Any], **more: Any) -> Any:
+    more.setdefault("headers", HEADERS)
+    return client.patch("/api/core/settings", json={"changes": changes}, **more)
+
+
+def test_a_card_is_saved_in_one_go(core: Core) -> None:
+    core.settings.secrets = FakeVault()
+    client = TestClient(create_app(core), base_url=ORIGIN)
+    who = admin(core, client)
+    core.settings.save(mail.PASSWORD, "not-a-real-password", who.id)
+    core.settings.save(mail.USER, "someone", who.id)
+    core.settings.save(mail.PASSWORD, "not-a-real-password", who.id)
+    answer = _patch(
+        client,
+        {mail.HOST: "smtp.example.test", mail.PORT: 2525, mail.USER: None},
+    )
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["cleared"] == [mail.PASSWORD]
+    assert [s["key"] for s in answer.json()["settings"]] == [mail.HOST, mail.PORT, mail.USER]
+    assert core.settings.value(mail.PORT) == 2525
+    assert core.settings.resolved(mail.USER).source == "default"
+    last = [e for e in core.audit.entries() if e.action == "core.settings.manage"][-1]
+    # The keys, never a value.
+    assert last.target.endswith(f"keys={','.join(sorted([mail.HOST, mail.PORT, mail.USER]))}")
+
+
+def test_nothing_is_saved_when_one_value_does_not_fit(core: Core) -> None:
+    vault = FakeVault()
+    core.settings.secrets = vault
+    client = TestClient(create_app(core), base_url=ORIGIN)
+    who = admin(core, client)
+    core.settings.save(mail.PASSWORD, "not-a-real-password", who.id)
+    answer = _patch(
+        client,
+        {
+            mail.HOST: "smtp.example.test",
+            mail.PORT: "many",
+            mail.PASSWORD: "another-made-up",
+            "monitoring.notices.recipients": ["p_0000000000000000"],
+        },
+    )
+    assert answer.status_code == 400
+    assert answer.json()["detail"]["refused"] == {
+        mail.PORT: "invalid",
+        mail.PASSWORD: "secret",
+        "monitoring.notices.recipients": "invalid",
+    }
+    assert "many" not in answer.text
+    assert core.settings.resolved(mail.HOST).source == "default"
+    # The new server would have cleared the password; it is still there.
+    assert core.settings.secret(mail.PASSWORD) == "not-a-real-password"
+    assert _patch(client, {}).status_code in (400, 422)
+    assert _patch(client, {"core.mail.unknown": 1}).status_code == 404
+
+
+def test_a_card_on_the_server_or_without_the_vault_is_refused(tmp_path: Path) -> None:
+    core = make(tmp_path, environ={"MVD_MAIL_SENDER": "mvd@example.test"})
+    vault = DownVault()
+    core.settings.secrets = vault
+    client = TestClient(create_app(core), base_url=ORIGIN)
+    who = admin(core, client)
+    core.settings.save(mail.PASSWORD, "not-a-real-password", who.id)
+    vault.up = False
+    answer = _patch(client, {mail.SENDER: "a@example.test", mail.HOST: "smtp.example.test"})
+    assert answer.json()["detail"]["refused"] == {
+        mail.SENDER: "locked_environment",
+        mail.HOST: "needs_vault",
+    }
+    core.store.close()
+
+
+def test_saving_a_card_needs_the_same_right_and_sign_in(core: Core) -> None:
+    client = TestClient(create_app(core), base_url=ORIGIN)
+    reader = person(core, "reader-a", "core.settings.read")
+    strong(core, client, reader)
+    change = {mail.HOST: "smtp.example.test"}
+    assert _patch(client, change).status_code == 403
+    client.cookies.clear()
+    manager = person(core, "admin-a", "core.settings.read", "core.settings.manage")
+    # A token never changes a setting, and another origin is refused.
+    refused = _patch(client, change, headers=bearer(core, manager))
+    assert refused.json()["detail"]["code"] == "strong_sign_in"
+    strong(core, client, manager)
+    elsewhere = _patch(client, change, headers={"Origin": "https://other.example.test"})
+    assert elsewhere.status_code == 403
+    assert core.settings.resolved(mail.HOST).source == "default"
+    assert _patch(client, change).status_code == 200

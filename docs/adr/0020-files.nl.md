@@ -1,6 +1,6 @@
-# ADR 0020: Bestanden bij een bericht of taak, en een brievenbus
+# ADR 0020: Bestanden bij een bericht of taak, en een afgeefbak
 
-- Status: voorgesteld, 22-12-2026. Bouwen begint na de overstap van de hub (issue #52)
+- Status: aanvaard om te bouwen, 22-12-2026; alle stappen zijn gebouwd
 - Issue: #156, overgenomen van de hub
 - Bouwt op: [ADR 0003](0003-roles-and-entities.nl.md) (rechten),
   [ADR 0013](0013-entrances-hub-and-wiki.nl.md) (gesprekken, openbare ingangen),
@@ -22,7 +22,7 @@ plek die elke nacht wordt gekopieerd.
 
 ### A. Wat een bestand is
 
-1. **Een bestand hoort bij één ding**: een bericht, een taak of een brievenbus. Het heeft een
+1. **Een bestand hoort bij één ding**: een bericht, een taak of een afgeefbak. Het heeft een
    naam, een grootte, een herkend type, wie het toevoegde en wanneer. Het verandert nooit: een
    nieuwe versie is een nieuw bestand.
 2. **Eén klein onderdeel in core** (`mvd/core/files.py`) bewaart en levert bestanden. Core kent
@@ -68,7 +68,7 @@ plek die elke nacht wordt gekopieerd.
     MVD toch niets wordt geopend.
 13. **Bewaard tot iemand het weghaalt.** De uploader, of wie het gesprek of bord mag beheren, haalt
     een bestand weg: de inhoud verdwijnt en er blijft een regel met wie dat deed en wanneer. Een
-    brievenbus leegt zichzelf (19). Verder verdwijnt er niets vanzelf; een vol quotum vraagt een
+    afgeefbak leegt zichzelf (19). Verder verdwijnt er niets vanzelf; een vol quotum vraagt een
     persoon.
 
 ### E. Op schijf en in de back-up
@@ -87,33 +87,35 @@ plek die elke nacht wordt gekopieerd.
     zijn bestand. `mvd files check` vergelijkt die twee en kan een steekproef ontsleutelen, ook op
     een teruggezette kopie. De hoofdsleutel staat elders in de back-up, zoals de kluissleutel.
 
-### F. De brievenbus
+### F. De afgeefbak
 
-17. Een **brievenbus** heeft een naam, een regel over waar hij voor is, en ontvangers (een persoon,
+17. Een **afgeefbak** heeft een naam, een regel over waar hij voor is, en ontvangers (een persoon,
     een rol of een groep). Twee acties met de scope `dropbox:<naam>`: `files.drop.send` en
-    `files.drop.read`; een derde, `files.drop.manage`, maakt en wijzigt brievenbussen.
+    `files.drop.read`; een derde, `files.drop.manage`, maakt en wijzigt afgeefbakken. Lezen telt
+    als een wijziging, zodat een rol die alleen kijkt het niet heeft. De ontvangers van een bak
+    zijn wie een melding krijgt; dat geeft geen recht, en ieder moet kunnen lezen.
 18. **Eén richting.** Een afzender ziet een ontvangstbewijs van de eigen afgiftes (wanneer, grootte,
     of het is opgehaald), niet opnieuw de inhoud, en niet dat anderen iets achterlieten. De
     ontvangers zien alles. Geen lijst, telling of foutmelding vertelt een afzender iets over de
     afgifte van een ander.
 19. Ontvangers horen van een afgifte zoals van een taak (wekken of push, zonder naam of tekst), elke
-    download staat in de audit, en een afgifte verdwijnt 30 dagen nadat die voor het eerst is
-    opgehaald. Wat niemand ophaalt, blijft, met een zaak bij de Concierge na 14 dagen.
-20. **Alleen mensen en agents met een MVD-account sturen.** Een bus voor buitenstaanders vraagt een
+    download staat in de audit, en een afgifte verdwijnt 30 dagen nadat alle bestanden
+    ervan zijn opgehaald. Wat niemand ophaalt, blijft, met een zaak bij de Concierge na 14 dagen.
+20. **Alleen mensen en agents met een MVD-account sturen.** Een bak voor buitenstaanders vraagt een
     openbaar uploadadres en is een eigen besluit, geen instelling. Voor een wachtwoord of sleutel
-    verwijst de bus naar de kluis.
+    verwijst de bak naar de kluis.
 
 ### G. API en tools
 
-21. `POST /api/files` leest de ruwe inhoud als stroom (naam en grootte in headers, geen
-    formulierlezer), daarna `GET /api/files/{id}` en `DELETE /api/files/{id}`. Berichten en taken
+21. `POST /api/core/files` leest de ruwe inhoud als stroom (naam in een header, geen
+    formulierlezer), daarna `GET` en `DELETE /api/core/files/{id}`. Berichten en taken
     krijgen een lijst `files`.
 22. MCP: `file_add` (inhoud in base64, tot 1 MB), `file_read` (tekst tot 100 kB in delen, een
     afbeelding als afbeelding, anders naam, grootte en het adres om het met het eigen token van de
     agent op te halen), `file_remove`, `dropbox_send` en `dropbox_list`. Dezelfde controles als de
     API.
-23. Bestanden staan niet op een openbare ingang, behalve wat MCP geeft, en niet op de
-    `/v0`-listener van de hub: de hub heeft ze nooit gehad.
+23. Bestanden staan niet op een openbare ingang, behalve wat MCP geeft, en de
+    `/v0`-listener van de hub noemt ze alleen: de hub heeft ze nooit gehad.
 
 ## Alternatieven
 
@@ -124,7 +126,7 @@ plek die elke nacht wordt gekopieerd.
 - **Een tweede adres voor onvertrouwde inhoud.** Wat grote sites doen om elk bestand veilig te
   tonen. Dat vraagt een tweede naam en certificaat en inloggen over beide; met alleen downloads is
   het niet nodig. Het is wel de weg als documenten ooit binnen MVD open moeten.
-- **Een brievenbus die de server niet kan lezen** (verzegeld voor de eigen sleutel van de
+- **Een afgeefbak die de server niet kan lezen** (verzegeld voor de eigen sleutel van de
   ontvanger). Sterker, maar een verloren sleutel kost de bestanden, en een agent of rol heeft geen
   privésleutel om te bewaren. Nu niet.
 - **Bestanden na een vaste tijd weghalen.** Houdt de schijf klein, maar kost de schermafbeelding
@@ -147,4 +149,4 @@ Elke stap is een eigen pull request; stap 1, 2 en 4 vragen een onafhankelijke re
 2. Bestanden bij berichten, API, tools en pagina; daarna hetzelfde voor taken.
 3. Instellingen (grenzen, status van de sleutel) en de stappen voor back-up en terugzetten in de
    documentatie, met één geoefende terugzetting.
-4. De brievenbus.
+4. De afgeefbak.

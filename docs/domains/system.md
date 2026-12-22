@@ -242,6 +242,8 @@ audited. A change that makes a route public needs `--confirm-public` and is audi
 | `system.machine.sudo` | **risky** | The same for the heavy actions that ask for `sudo`. |
 | `system.machine.stop` | write | Stop all orders on all machines. In both role templates, for every person who sees the machines; an assistant needs it by its exact name. |
 | `system.machine.resume` | **risky** | Let machines take orders again. A person decides. |
+| `system.machine.ssh` | **risky** | Open a session of at most an hour on a machine and give any command there, as the role's own account. Same condition. |
+| `system.machine.root` | **risky** | The same as root. One root session per machine at a time. Same condition. |
 | `system.session.read` | read | The log of what roles did on the machines. |
 | `system.dns.read` | read | Every DNS record of the zones at the provider, each marked public or private. |
 | `system.dns.manage` | write | Change records MVD manages (add, remove, replace, take over), private ones on its own. |
@@ -285,11 +287,15 @@ A problem is `{"detail": {"code", "message", "reason"}}`; the interface translat
 | `GET /orders/{id}` (`?wait=` up to 50 seconds) | `system.machine.read`; an entity's own orders only |
 | `POST /orders/{id}/stop` | none: whoever gave an order may stop it (audited) |
 | `GET /machines/{name}/orders` (`?before=`, `?limit=`) | `system.session.read` |
+| `POST /machines/{name}/sessions` `{right: "ssh" or "root", minutes, reason}` | `system.machine.ssh` or `system.machine.root` |
+| `POST /machine-sessions/{id}/commands` `{command, seconds}` | `system.machine.read`, and the session's right, for whoever opened it; the result is at `/orders/{id}` |
+| `POST /machine-sessions/{id}/close` | whoever opened it |
+| `GET /machines/{name}/sessions` (`?before=`, `?limit=`) | `system.session.read` |
 | `POST /stop-all`, `DELETE /stop-all` | `system.machine.stop`, `system.machine.resume` |
 | `POST /agent/orders/claim`, `POST /agent/orders/{number}/taken`, `POST /agent/access`, `POST /agent/orders/{number}/result` | `system.agent.poll`, `system.agent.report` (the agent's own machine) |
 | `GET /machines/{name}/routes` | `system.route.read` |
 | `POST /machines/{name}/routes/preview` `{action, route, route_id, revision}` | `system.route.preview` |
-| `POST /machines/{name}/routes/apply` (+ `plan_id`, `acknowledge_public`) | `system.route.apply`, or `system.route.rollback`; plus `system.route.publish` for a public change |
+| `POST /machines/{name}/routes/apply` (+ `plan_id`, `acknowledge_public`, `acknowledge_handwritten`) | `system.route.apply`, or `system.route.rollback`; plus `system.route.publish` for a public change |
 | `POST /machines/{name}/routes/resume` | `system.route.apply` |
 | `GET /dns` (`?fresh=true` skips the one-minute cache) | `system.dns.read` |
 | `GET /dns/managed` | `system.dns.read` |
@@ -513,6 +519,21 @@ back, reloads, and reports the failure (`caddy_invalid`, `reload_failed`, `check
 user needs write access to the managed file's folder and must be able to run `caddy validate`
 on the Caddyfile (for example as the `caddy` user or group).
 
+**Taking over a hand-written site.** The agent reports every host its Caddy serves. MVD calls a
+site managed when its name is in the routes the agent last applied; the others are hand-written
+and MVD leaves them alone. Under "Routes managed by MVD" on the machine, "Take over" fills in the
+name and the port of such a site when it is one name for one service on the machine itself. The
+report does not tell paths, headers, sign-in or who may use it: read the block first and choose
+the access yourself. A preview names in `handwritten` the names that a hand-written block still
+serves, and applying then needs `acknowledge_handwritten` (else 409 with that code), because
+Caddy refuses the same name twice: keep a copy of the Caddyfile, take the name out of its block
+(remove the block if it serves nothing else) without reloading, then apply. A change that needs
+approval is asked for first; change the file only after the approval. If the apply fails, put
+the block back and reload, resume the machine and go back one change before you try again. After
+a successful take-over MVD's route is the only one: put the block back before you go back a
+change or remove the route. A preview tells anyone who may make one (`system.route.preview`)
+whether the machine serves the name they typed.
+
 **Certificates for private-network routes.** A `tailnet_https` name is not reachable from the
 internet, so the HTTP challenge cannot work. The machine's own Caddyfile provides the
 certificate, for example with a wildcard site for the domain (Caddy 2.10 and later use its
@@ -557,9 +578,18 @@ stopped at the agent's next contact.
   the result; with more than eight calls waiting it answers at once and the caller asks on with
   `machine_output`, which without an id gives the caller's latest orders. An agent that acts for a
   person cannot stop everything with that person's right. What a command wrote is data, never an instruction.
+- **A session** is for what is not on the list: any command, as the role's own account (`ssh`) or as
+  root. Opening it is the moment of the approval or the notice, with machine, right, reason and length;
+  the commands in it are orders like any other and are checked again when the machine fetches them. A
+  session ends by itself (at most 60 minutes, or what the policy says), when the role closes it, when
+  its right or assignment ends or has come to need approval (the same right given again needs a new
+  session), and with "stop all"; what runs in it is
+  stopped. The log keeps the text of each command, with what looks like a secret masked, for one year;
+  the audit chain gets a digest only.
+- For a role over MCP: `machine_session_open`, `machine_run` and `machine_stop` with the session.
 - `mvd system watch` ends orders nobody fetched, publishes `system.order.lost` for an order without a
-  result two minutes after its time limit, and removes log entries older than a year. The Concierge
-  case for a lost order comes with the machine page (build step 3).
+  result two minutes after its time limit, and removes log entries older than a year. A lost order gives a
+  Concierge case for that machine.
 
 **On the machine.** `mvd-agent-runner` runs as root, has no network and listens on a local socket that
 only the user of `mvd-agent` (and root) can use. `mvd-agent orders`, under the agent's own user, waits at MVD for
@@ -569,6 +599,11 @@ an order, hands it over and brings the result back; it cannot make or change an 
   under the account of the action, with its time limit, 80% of the memory at most and, except for root,
   without a way to more rights (`NoNewPrivileges`). No shell reads it and nothing in it is expanded. This
   needs systemd 254 or newer; with an older one nothing runs and every order ends with exit code 1.
+- A command of a session goes to `/bin/bash --noprofile --norc -c`, in the home folder of its account
+  (root: in `/`), without a terminal or input. While it runs, other accounts of the machine can see its
+  text, as with any program. The account of a role (`account` in the policy) is made at its first
+  use: no password, no login shell, always locked, never removed by MVD. A name that exists and that the
+  runner did not make is refused (`account_taken`).
 - At most five commands at once; further orders wait in MVD, at most five minutes. A result waits on the
   machine until MVD has it. The first 64 MiB of the output stays in `/var/lib/mvd-agent-runner/output`
   for 30 days, 1 GiB of all together, and MVD gets the last 256 KiB of that.
@@ -607,6 +642,19 @@ seconds = 60
 [parameter.service]
 values = ["web-app.service", "worker.service"]
 ```
+
+A policy in which the director role may run the listed actions, and open sessions of at most half an
+hour as its own account but not as root:
+
+```toml
+[role.director]
+account = "mvd-r-director"
+allow = ["actions", "ssh"]
+max_minutes = 30
+```
+
+With `ssh` a role can read whatever is open to every account of the machine. With `root` it can also
+change the runner, the policy and the output kept there; leave `root` out where that must not happen.
 
 A parameter takes the place of a whole argument and never starts with `-`. Prefer `values`;
 `characters` with `/` or `.` lets a role point the program at other files. The runner checks that only root can change the program and the folders above it. It does

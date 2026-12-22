@@ -21,6 +21,7 @@ import { showSettings } from "/static/settings.js";
 import { showConcierge } from "/static/concierge.js";
 import { showWiki } from "/static/wiki.js";
 import { showConversations } from "/static/conversations.js";
+import { showDropboxes } from "/static/dropboxes.js";
 import { showLog } from "/static/log.js";
 import { showTasks } from "/static/tasks.js";
 import { showApprovals } from "/static/approvals.js";
@@ -552,6 +553,7 @@ async function route() {
     else if (page === "search") await showSearch({ main, t, json });
     else if (page === "conversations") await showConversations({ main, t, i18n, json, icons, loadIcon, signin: () => showSignin() });
     else if (page === "tasks") await showTasks({ main, t, i18n, json, icons, loadIcon, signin: () => showSignin() });
+    else if (page === "dropboxes") await showDropboxes({ main, t, json, signin: () => showSignin() });
     else if (page === "concierge") await showConcierge({ main, t, i18n, json, icons, loadIcon, signin: () => showSignin() });
     else if (page === "log") await showLog({ main, t, i18n, json, icons, loadIcon });
     else if (page === "settings") await showSettings({ main, t, json, signin: () => showSignin() });
@@ -559,6 +561,7 @@ async function route() {
     else showUnknown();
   } catch (error) {
     if (error.signin) return showSignin();
+    console.error(error);
     main.innerHTML = figurePage(`<p class="ds-callout ds-callout--danger" role="alert">${esc(t("error.load"))}</p>`);
   }
   document.getElementById("route-status").textContent = main.querySelector("h1")?.textContent || "";

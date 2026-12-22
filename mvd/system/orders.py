@@ -59,24 +59,49 @@ MAX_OUTPUTS = 32 * 1024 * 1024
 WAITING, RUNNING, LOST = "waiting", "running", "lost"
 SECRET_VALUE = re.compile(r"(?i)(mvd_|gh[a-z]_|github_pat_|sk-|xox[a-z]-|eyJ|AKIA|BEGIN )")
 
+# What a command may hold is up to 16 KB of anybody's making: every pattern here takes a time
+# that grows with the length only (a test holds it to that).
+_VALUE = r"""(?:"[^"]*"?|'[^']*'?|[^\s"';|&)]+)"""
+_WORD = re.compile(r"[\w-]+")
+_TELLING = re.compile(r"(?i)pass|secret|token|key|credential|pwd")
+_ASSIGNED = re.compile(rf"([\"']?\s*[=:]\s*){_VALUE}")
+_NEXT = re.compile(rf"(\s+){_VALUE}")
+_PEM = re.compile(r"-----BEGIN [^\n]*(?:\n(?![ \t]*-----END )[^\n]*)*(?:\n[ \t]*-----END [^\n]*)?")
+_PARTS = (
+    re.compile(r"((?i:bearer|basic)\s+)[^\s\"']+"),
+    re.compile(r"(://[^\s/:@]*:)[^\s/@]+(?=@)"),
+    re.compile(rf"(\bsshpass\s+-p\s*){_VALUE}"),
+    re.compile(r"(\b(?:mysql|mariadb)[\w-]{0,20}\s(?:[^\n;|&]{0,200}?\s)?-p)[^\s;|&]+"),
+    re.compile(r"((?<!\S)-u\s*[\"']?[^\s:\"']{1,100}:)[^\s\"']+"),
+)
+
 COLUMNS = (
     "id", "machine", "number", "status", "code", "principal", "assignment", "token",
     "roles",
     "restriction", "actor", "role", "right", "mode", "reason", "action", "action_digest",
     "policy_digest", "parameters", "seconds", "created_at", "claimed_at", "offered_at",
     "taken_at", "finished_at", "stop_asked_at", "stop_sent_at", "exit_code", "output_size",
-    "output_digest",
+    "output_digest", "session",
 )  # fmt: skip
 SELECT = f"SELECT {', '.join(COLUMNS)} FROM system_order"  # noqa: S608 (fixed column names)
 # What the log and the entity see: not the ids behind the actor, nor the inner bookkeeping.
 SHOWN = (
     "id", "machine", "number", "status", "code", "actor", "role", "right", "mode", "reason",
     "action", "seconds", "created_at", "claimed_at", "finished_at", "stop_asked_at", "exit_code",
-    "output_size", "output_digest",
+    "output_size", "output_digest", "session",
 )  # fmt: skip
+SESSION_COLUMNS = (
+    "id", "machine", "principal", "assignment", "token", "roles", "restriction", "actor", "role",
+    "right", "mode", "reason", "opened_at", "ends_at", "closed_at", "close_code",
+    "grant_id",
+)  # fmt: skip
+SESSION_SELECT = (
+    f"SELECT {', '.join(SESSION_COLUMNS)}"  # noqa: S608 (fixed column names)
+    " FROM system_machine_session"
+)
 
 
-def _iso(when: datetime) -> str:
+def iso(when: datetime) -> str:
     return when.isoformat(timespec="microseconds")
 
 
@@ -88,18 +113,47 @@ def _b64u(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
 
 
-def _masked(parameters: dict[str, str]) -> dict[str, str]:
+def _masked(order: dict[str, Any]) -> dict[str, str]:
+    """The parameters of an order as the log keeps them."""
+    parameters: dict[str, str] = json.loads(order["parameters"])
+    if order["session"] is not None:
+        return {"command": masked_command(parameters["command"])}
     return {
         name: MASK if SECRET_KEY.search(name) or SECRET_VALUE.search(value) else value
         for name, value in parameters.items()
     }
 
 
-def _masked_text(text: str) -> str:
+def masked_command(text: str) -> str:
+    """A command without what looks like a secret: ``NAME=value`` and ``--name value`` with a
+    telling name, a sign-in header, a password in an address, and values of a known form. A
+    help and no promise: secrets do not belong in commands (ADR 0016 decision 14)."""
+    text = _named(_PEM.sub(MASK, text))
+    for pattern in _PARTS:
+        text = pattern.sub(lambda m: m[1] + MASK, text)
+    return re.sub(r"\S+", lambda m: MASK if SECRET_VALUE.search(m[0]) else m[0], text)
+
+
+def _named(text: str) -> str:
+    """The value after each telling name covered."""
+    parts, done = [], 0
+    for word in _WORD.finditer(text):
+        if word.start() < done or not _TELLING.search(word[0]):
+            continue
+        value = _ASSIGNED.match(text, word.end())
+        if value is None and word[0].startswith("-"):
+            value = _NEXT.match(text, word.end())
+        if value is not None:
+            parts += [text[done : value.end(1)], MASK]
+            done = value.end()
+    return "".join([*parts, text[done:]])
+
+
+def masked_text(text: str) -> str:
     return " ".join(MASK if SECRET_VALUE.search(word) else word for word in text.split(" "))
 
 
-def _limits(who: Principal) -> str | None:
+def limits(who: Principal) -> str | None:
     limit = who.restriction
     return None if limit is None else json.dumps([limit.patterns, limit.scope])
 
@@ -179,7 +233,7 @@ class Orders:
     ) -> None:
         self._core = core
         self._store = core.store
-        self._now = now
+        self.now = now
         self.key = OrderKey(core.store.path.parent / KEY_FILE)
         self.outputs = outputs or Outputs()
 
@@ -211,7 +265,7 @@ class Orders:
                 "INSERT INTO system_machine_access (machine, body, reported_at) VALUES (?, ?, ?)"
                 " ON CONFLICT (machine) DO UPDATE SET body = excluded.body,"
                 " reported_at = excluded.reported_at",
-                (machine, _canonical(body), _iso(self._now())),
+                (machine, _canonical(body), iso(self.now())),
             )
 
     # -- asking ---------------------------------------------------------------------------
@@ -220,7 +274,8 @@ class Orders:
         """The MVD action that guards one of the machine's actions."""
         return RIGHTS[self._listed(machine, action)[1]["right"]]
 
-    def _listed(self, machine: str, action: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    def runner_access(self, machine: str) -> dict[str, Any]:
+        """What the machine allows, or why it takes no orders."""
         with self._store.reading() as conn:
             known = conn.execute(
                 "SELECT 1 FROM system_machine WHERE name = ?", (machine_name(machine),)
@@ -230,6 +285,10 @@ class Orders:
         access = self.access(machine)
         if access is None:
             raise StateError("machine_no_runner")
+        return access
+
+    def _listed(self, machine: str, action: str) -> tuple[dict[str, Any], dict[str, Any]]:
+        access = self.runner_access(machine)
         for listed in access["actions"]:
             if listed["name"] == action:
                 return access, listed
@@ -242,7 +301,7 @@ class Orders:
         access, listed = self._listed(machine, action)
         if RIGHTS[listed["right"]] != right:
             raise StateError("stale")  # the machine's file changed since the right was looked up
-        role = self._role_for(who, right, machine)
+        role = self.role_for(who, right, machine)
         if role is None or who.assignment is None:
             raise StateError("order_role_only")
         allowed = access["roles"].get(role)
@@ -260,7 +319,7 @@ class Orders:
         found = []
         for listed in [] if access is None else access["actions"]:
             right = RIGHTS[listed["right"]]
-            role = self._role_for(who, right, machine)
+            role = self.role_for(who, right, machine)
             there = access["roles"].get(role) if access is not None and role is not None else None
             why = None
             if role is None:
@@ -295,16 +354,9 @@ class Orders:
         mode = self._core.permissions.mode(who, right, scope(machine)) or Mode.APPROVE
         order = "mo_" + secrets.token_hex(8)
         with self._store.unit() as conn:
-            if self._stopped(conn):
+            if self.is_stopped(conn):
                 raise StateError("machines_stopped")
-            open_orders, own = conn.execute(
-                "SELECT COUNT(*), COALESCE(SUM(principal = ?), 0) FROM system_order"
-                " WHERE machine = ? AND status = 'waiting'"
-                " AND created_at > ?",
-                (who.id, machine, _iso(self._now() - WAIT_FOR_AGENT)),
-            ).fetchone()
-            if open_orders >= MAX_OPEN or own >= MAX_OWN:
-                raise StateError("order_queue_full")
+            self._room(conn, who, machine)
             conn.execute(
                 "INSERT INTO system_order (id, machine, status, principal, assignment, token,"
                 " roles, restriction, actor, role, right, mode, reason, action, action_digest,"
@@ -317,24 +369,98 @@ class Orders:
                     who.id,
                     who.assignment,
                     who.token,
-                    json.dumps(who.roles),
-                    _limits(who),
+                    self.roles_of(who),
+                    limits(who),
                     who.actor,
                     role,
                     right,
                     mode.value,
-                    _masked_text(reason),
+                    masked_text(reason),
                     action,
                     listed["digest"],
                     access["policy"],
                     _canonical(parameters),
                     listed["seconds"],
-                    _iso(self._now()),
+                    iso(self.now()),
                 ),
             )
         return self._get(order)
 
-    def _role_for(self, who: Principal, right: str, machine: str) -> str | None:
+    def _room(self, conn: sqlite3.Connection, who: Principal, machine: str) -> None:
+        open_orders, own = conn.execute(
+            "SELECT COUNT(*), COALESCE(SUM(principal = ?), 0) FROM system_order"
+            " WHERE machine = ? AND status = 'waiting' AND created_at > ?",
+            (who.id, machine, iso(self.now() - WAIT_FOR_AGENT)),
+        ).fetchone()
+        if open_orders >= MAX_OPEN or own >= MAX_OWN:
+            raise StateError("order_queue_full")
+
+    @staticmethod
+    def roles_of(who: Principal) -> str:
+        return json.dumps(who.roles)
+
+    def add_command(
+        self,
+        conn: sqlite3.Connection,
+        who: Principal,
+        session: dict[str, Any],
+        command: str,
+        seconds: int,
+        policy: str,
+    ) -> str:
+        """Put a command of an open session in line, with the session's role, right and mode."""
+        self._room(conn, who, session["machine"])
+        order = "mo_" + secrets.token_hex(8)
+        conn.execute(
+            "INSERT INTO system_order (id, machine, status, principal, assignment, token, roles,"
+            " restriction, actor, role, right, mode, reason, action, action_digest,"
+            " policy_digest, parameters, seconds, created_at, session)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                order,
+                session["machine"],
+                WAITING,
+                who.id,
+                who.assignment,
+                who.token,
+                self.roles_of(who),
+                limits(who),
+                who.actor,
+                session["role"],
+                session["right"],
+                session["mode"],
+                session["reason"],
+                "command",
+                "",
+                policy,
+                _canonical({"command": command}),
+                seconds,
+                iso(self.now()),
+                session["id"],
+            ),
+        )
+        return order
+
+    def session_ended(
+        self, conn: sqlite3.Connection, session: dict[str, Any], now: datetime
+    ) -> str | None:
+        """Why this session is over; None while it and everything behind it still stand. What
+        is over is closed for good, at the latest by the regular round (``tidy``): a right or an
+        entity that comes back later does not bring it back."""
+        if session["closed_at"] is not None:
+            return str(session["close_code"])
+        if datetime.fromisoformat(session["ends_at"]) <= now:
+            return "session_over"
+        why = self._ended(conn, {**session, "status": RUNNING, "session": None}, now)
+        if why is not None:
+            conn.execute(
+                "UPDATE system_machine_session SET closed_at = ?, close_code = ?"
+                " WHERE id = ? AND closed_at IS NULL",
+                (iso(now), why, session["id"]),
+            )
+        return why
+
+    def role_for(self, who: Principal, right: str, machine: str) -> str | None:
         """The role through which ``who`` holds ``right`` on this machine by name: its own role
         first, then the others it fills. A grant for every machine at once does not count, nor
         does acting for a person."""
@@ -344,15 +470,18 @@ class Orders:
         return next((name for name in names if self._holds(name, right, machine)), None)
 
     def _holds(self, name: str, right: str, machine: str) -> bool:
+        return bool(self.grants_of(name, right, machine))
+
+    def grants_of(self, name: str, right: str, machine: str) -> list[str]:
+        """The grants that give a role ``right`` on this machine by name."""
         role = self._core.roles.role_by_name(name)
-        return (
-            role is not None
-            and role.active
-            and any(
-                g.pattern == right and g.scope == scope(machine)
-                for g in self._core.permissions.holder_grants(role.holder)
-            )
-        )
+        if role is None or not role.active:
+            return []
+        return [
+            g.id
+            for g in self._core.permissions.holder_grants(role.holder)
+            if g.pattern == right and g.scope == scope(machine)
+        ]
 
     # -- following ------------------------------------------------------------------------
 
@@ -368,7 +497,7 @@ class Orders:
         reach; others, a narrower token included, learn nothing of it."""
         found = self._get(order)
         asked = (found["principal"], found["assignment"], found["restriction"])
-        if asked != (who.id, who.assignment, _limits(who)):
+        if asked != (who.id, who.assignment, limits(who)):
             raise StateError("order_unknown")
         return found
 
@@ -378,13 +507,15 @@ class Orders:
             rows = conn.execute(
                 SELECT + " WHERE principal = ? AND assignment IS ? AND restriction IS ?"
                 " ORDER BY created_at DESC LIMIT ?",
-                (who.id, who.assignment, _limits(who), limit),
+                (who.id, who.assignment, limits(who), limit),
             ).fetchall()
         return [dict(zip(COLUMNS, row, strict=True)) for row in rows]
 
     def shown(self, row: dict[str, Any], *, output: bool = False) -> dict[str, Any]:
         found = {name: row[name] for name in SHOWN}
-        found["parameters"] = _masked(json.loads(row["parameters"]))
+        # Covered in the table itself once the order went to the machine or ended.
+        raw = row["taken_at"] is None and row["finished_at"] is None
+        found["parameters"] = _masked(row) if raw else json.loads(row["parameters"])
         if output:
             found["output"] = self.outputs.get(row["id"])
         return found
@@ -401,7 +532,7 @@ class Orders:
 
     def pending(self, machine: str, *, full: bool = False) -> bool:
         """Whether a claim would bring something; changes nothing, for the long poll."""
-        again = _iso(self._now() - OFFER_AGAIN)
+        again = iso(self.now() - OFFER_AGAIN)
         with self._store.reading() as conn:
             waiting, open_now, offered = conn.execute(
                 "SELECT COALESCE(SUM(status = 'waiting'), 0), COUNT(*),"
@@ -425,7 +556,7 @@ class Orders:
         row = conn.execute(
             SELECT + " WHERE machine = ? AND status = 'running' AND taken_at IS NULL"
             " AND stop_asked_at IS NULL AND created_at > ? ORDER BY number LIMIT 1",
-            (machine, _iso(self._now() - WAIT_FOR_AGENT)),
+            (machine, iso(self.now() - WAIT_FOR_AGENT)),
         ).fetchone()
         return None if row is None else dict(zip(COLUMNS, row, strict=True))
 
@@ -438,12 +569,12 @@ class Orders:
         runner takes a number once, so it never runs twice. A machine that is ``full`` only
         hears what to stop; its orders wait."""
         with self._store.unit() as conn:
-            now = self._now()
+            now = self.now()
             stop = self._to_stop(conn, machine)
             conn.executemany(
                 "UPDATE system_order SET stop_sent_at = ?,"
                 " stop_asked_at = COALESCE(stop_asked_at, ?) WHERE machine = ? AND number = ?",
-                [(_iso(now), _iso(now), machine, number) for number in stop],
+                [(iso(now), iso(now), machine, number) for number in stop],
             )
             if full:
                 return None, stop
@@ -475,15 +606,11 @@ class Orders:
         self, conn: sqlite3.Connection, order: dict[str, Any], number: int, now: datetime
     ) -> dict[str, Any]:
         machine = order["machine"]
-        call = {
-            "name": order["action"],
-            "digest": order["action_digest"],
-            "parameters": json.loads(order["parameters"]),
-        }
+        kind, call = self._call(conn, order)
         conn.execute(
             "UPDATE system_order SET status = 'running', number = ?, offered_at = ?,"
             " claimed_at = COALESCE(claimed_at, ?) WHERE id = ?",
-            (number, _iso(now), _iso(now), order["id"]),
+            (number, iso(now), iso(now), order["id"]),
         )
         digest = hashlib.sha256(_canonical(call).encode("utf-8")).hexdigest()
         again = "" if order["number"] is None else " again"
@@ -501,7 +628,29 @@ class Orders:
             "role": order["role"],
             "right": order["right"].rsplit(".", 1)[1],
             "policy": order["policy_digest"],
-            "action": call,
+            kind: call,
+        }
+
+    @staticmethod
+    def _call(conn: sqlite3.Connection, order: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        """What the machine is asked: an action from its list, or a command in a session."""
+        parameters = json.loads(order["parameters"])
+        if order["session"] is None:
+            return "action", {
+                "name": order["action"],
+                "digest": order["action_digest"],
+                "parameters": parameters,
+            }
+        opened, ends = conn.execute(
+            "SELECT opened_at, ends_at FROM system_machine_session WHERE id = ?",
+            (order["session"],),
+        ).fetchone()
+        return "session", {
+            "id": order["session"],
+            "opened_at": int(datetime.fromisoformat(opened).timestamp()),
+            "ends_at": int(datetime.fromisoformat(ends).timestamp()),
+            "command": parameters["command"],
+            "seconds": order["seconds"],
         }
 
     def taken(self, machine: str, number: int) -> bool:
@@ -516,8 +665,8 @@ class Orders:
                 "UPDATE system_order SET taken_at = ?, parameters = ?"
                 " WHERE id = ? AND taken_at IS NULL",
                 (
-                    _iso(self._now()),
-                    _canonical(_masked(json.loads(order["parameters"]))),
+                    iso(self.now()),
+                    _canonical(_masked(order)),
                     order["id"],
                 ),
             ).rowcount
@@ -526,13 +675,23 @@ class Orders:
 
     def _ended(self, conn: sqlite3.Connection, order: dict[str, Any], now: datetime) -> str | None:
         """Why this order may not start (or go on); None while everything still stands."""
-        if self._stopped(conn):
+        if self.is_stopped(conn):
             return "machines_stopped"
         if (
             order["status"] == WAITING
             and datetime.fromisoformat(order["created_at"]) + WAIT_FOR_AGENT <= now
         ):
             return "expired"
+        # A session stands on the very grant it was opened with: given again is not the same one.
+        grant = order.get("grant_id")
+        if order["session"] is not None:
+            row = conn.execute(SESSION_SELECT + " WHERE id = ?", (order["session"],)).fetchone()
+            session = dict(zip(SESSION_COLUMNS, row, strict=True))
+            if session["closed_at"] is not None:
+                return "session_closed"
+            if datetime.fromisoformat(session["ends_at"]) <= now:
+                return "session_over"
+            grant = session["grant_id"]
         if order["token"] is not None and self._core.identities.token_revoked(order["token"]):
             return "right_ended"
         who = self._core.identities.get(order["principal"])
@@ -553,7 +712,10 @@ class Orders:
         mode = self._core.permissions.mode(who, right, scope(machine))
         # The role the machine's policy will be asked about still gives this right itself.
         role = order["role"]
-        if mode is None or role not in still or not self._holds(role, right, machine):
+        grants = self.grants_of(role, right, machine)
+        if mode is None or role not in still or not grants:
+            return "right_ended"
+        if grant is not None and grant not in grants:
             return "right_ended"
         if mode is Mode.APPROVE and order["mode"] != Mode.APPROVE.value:
             return "needs_approval"  # the grant became stricter since
@@ -562,7 +724,7 @@ class Orders:
     def _to_stop(self, conn: sqlite3.Connection, machine: str) -> list[int]:
         """The numbers of running orders that were stopped or lost their right, unless the
         machine was told so a moment ago."""
-        now = self._now()
+        now = self.now()
         rows = conn.execute(
             SELECT + " WHERE machine = ? AND status = 'running'", (machine,)
         ).fetchall()
@@ -586,8 +748,8 @@ class Orders:
             (
                 status,
                 code,
-                _iso(self._now()),
-                _canonical(_masked(json.loads(order["parameters"]))),
+                iso(self.now()),
+                _canonical(_masked(order)),
                 order["id"],
             ),
         )
@@ -624,7 +786,7 @@ class Orders:
                     result.exit_code,
                     result.output_size,
                     result.output_digest,
-                    _iso(self._now()),
+                    iso(self.now()),
                     order["id"],
                 ),
             ).rowcount
@@ -643,7 +805,7 @@ class Orders:
             conn.execute(
                 "UPDATE system_order SET stop_asked_at = ? WHERE id = ? AND status = 'running'"
                 " AND stop_asked_at IS NULL",
-                (_iso(self._now()), order["id"]),
+                (iso(self.now()), order["id"]),
             )
 
     def stopped(self) -> dict[str, Any] | None:
@@ -652,7 +814,7 @@ class Orders:
         return None if row is None else {"at": row[0], "by": row[1]}
 
     @staticmethod
-    def _stopped(conn: sqlite3.Connection) -> bool:
+    def is_stopped(conn: sqlite3.Connection) -> bool:
         return conn.execute("SELECT 1 FROM system_stop").fetchone() is not None
 
     def stop_all(self, by: Principal) -> dict[str, int]:
@@ -660,16 +822,21 @@ class Orders:
         with self._store.unit() as conn:
             conn.execute(
                 "INSERT OR IGNORE INTO system_stop (id, stopped_at, stopped_by) VALUES (1, ?, ?)",
-                (_iso(self._now()), by.actor),
+                (iso(self.now()), by.actor),
             )
             waiting = conn.execute(SELECT + " WHERE status = 'waiting'").fetchall()
             for row in waiting:
                 order = dict(zip(COLUMNS, row, strict=True))
                 self._close(conn, order, "stopped", "machines_stopped")
+            conn.execute(
+                "UPDATE system_machine_session SET closed_at = ?, close_code = 'machines_stopped'"
+                " WHERE closed_at IS NULL AND ends_at > ?",
+                (iso(self.now()), iso(self.now())),
+            )
             running = conn.execute(
                 "UPDATE system_order SET stop_asked_at = COALESCE(stop_asked_at, ?)"
                 " WHERE status = 'running'",
-                (_iso(self._now()),),
+                (iso(self.now()),),
             ).rowcount
         return {"waiting": len(waiting), "running": running}
 
@@ -684,7 +851,7 @@ class Orders:
         old. Returns the orders that were found lost just now."""
         lost = []
         with self._store.unit() as conn:
-            now = self._now()
+            now = self.now()
             for row in conn.execute(
                 SELECT + " WHERE status IN ('waiting', 'running') ORDER BY created_at"
             ).fetchall():
@@ -706,7 +873,16 @@ class Orders:
             conn.execute(
                 "DELETE FROM system_order WHERE created_at < ?"
                 " AND status NOT IN ('waiting', 'running')",
-                (_iso(now - KEEP),),
+                (iso(now - KEEP),),
+            )
+            for row in conn.execute(
+                SESSION_SELECT + " WHERE closed_at IS NULL AND ends_at > ?", (iso(now),)
+            ).fetchall():
+                self.session_ended(conn, dict(zip(SESSION_COLUMNS, row, strict=True)), now)
+            conn.execute(
+                "DELETE FROM system_machine_session WHERE opened_at < ? AND NOT EXISTS"
+                " (SELECT 1 FROM system_order o WHERE o.session = system_machine_session.id)",
+                (iso(now - KEEP),),
             )
         return lost
 

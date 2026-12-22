@@ -66,6 +66,36 @@ jobs:
           uv run --frozen pip-audit --disable-pip --require-hashes \
             -r "$RUNNER_TEMP/requirements.txt"
 
+  # Every page once in a browser, at phone and desktop width, on made-up data. Tests can all
+  # pass while a page stays empty. Nothing is recorded or uploaded.
+  pages:
+    name: every page in a browser
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      UV_PYTHON: "3.13"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.13"
+          python-version: "3.13"
+
+      - name: Install from the lock
+        run: uv sync --locked
+
+      # The version of playwright in the lock file names the exact browser build.
+      - name: Install the browser
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund --prefix tools/pages
+          tools/pages/node_modules/.bin/playwright install --with-deps --only-shell chromium
+
+      - name: Open every page
+        run: tools/pages/run.sh
+
   # The system domain, the agent and the forward sign-in recipe against a real Caddy.
   real-caddy:
     name: real Caddy

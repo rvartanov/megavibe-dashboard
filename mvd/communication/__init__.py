@@ -17,8 +17,9 @@ from __future__ import annotations
 import functools
 import logging
 import time
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
+from dataclasses import replace
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, status
@@ -32,6 +33,7 @@ from mvd.communication.conversations import (
     MAX_MENTIONS,
     MAX_TEXT,
     MAX_TITLE,
+    OVERSEE,
     READ,
     READ_LIMIT,
     SCHEMA,
@@ -84,6 +86,7 @@ from mvd.communication.search import conversations_source
 from mvd.core.actions import Action, Risk
 from mvd.core.context import Core
 from mvd.core.domain import Domain, NavItem
+from mvd.core.files import FileHost, check_ids, in_audit
 from mvd.core.identity import Kind, Principal
 from mvd.core.links import LinkResolver, Target
 from mvd.core.mcp import credential_still_valid
@@ -95,6 +98,7 @@ from mvd.core.taskport import MESSAGE
 from mvd.core.tools import Tool, ToolError
 from mvd.core.web import CallerDep
 from mvd.core.web import perform as web_perform
+from mvd.core.web_files import attaching, files_schema, tool_errors
 
 # Adding a member is ``write``, not ``risky``: it stays inside MVD between principals that
 # exist, it is audited, only a member may do it, and a member could pass the history on
@@ -104,6 +108,8 @@ ACTIONS = (
     Action(CREATE, Risk.WRITE, "action.communication.conversation.create"),
     Action(WRITE, Risk.WRITE, "action.communication.message.write"),
     Action(MANAGE, Risk.WRITE, "action.communication.member.manage"),
+    # Risky, so only a grant that names it gives it: it shows the holder what others write.
+    Action(OVERSEE, Risk.RISKY, "action.communication.conversation.oversee", proposable=False),
     Action(TASK_ASSIGN, Risk.WRITE, "action.communication.task.assign"),
     Action(TASK_STATUS, Risk.WRITE, "action.communication.task.status"),
     Action(ASK, Risk.WRITE, "action.communication.request.create"),
@@ -125,7 +131,20 @@ ROLES = (
 )
 
 Perform = Callable[..., Any]
+FILE_KIND = "message"
 log = logging.getLogger(__name__)
+
+
+def may_oversee(core: Core) -> Callable[[Principal, str], bool]:
+    """Whether a caller oversees a scope now: an agent, with a right that waits for nobody."""
+
+    def may(who: Principal, scope: str) -> bool:
+        return who.kind is Kind.AGENT and core.permissions.mode(who, OVERSEE, scope) in (
+            Mode.FREE,
+            Mode.REPORT,
+        )
+
+    return may
 
 
 class Service:
@@ -135,7 +154,9 @@ class Service:
     def __init__(self, core: Core, perform: Perform) -> None:
         self._core = core
         self._perform = perform
-        self.store = Conversations(core.store, core.wakes, self._tell, core.tasks)
+        self.store = Conversations(
+            core.store, core.wakes, self._tell, core.tasks, may_oversee(core), self._overseers
+        )
         self.requests = Requests(core.store, self.store)
 
     def _tell(self, principal_id: str, message: Message, private: bool) -> None:
@@ -161,8 +182,42 @@ class Service:
         if action not in self._core.permissions.allowed_actions(who):
             self._perform(who, action, lambda: None)
 
+    def _oversee(self, who: Principal) -> None:
+        """Let an agent that oversees a space into its conversations that it is not in yet,
+        each in the audit log (ADR 0021)."""
+        if who.kind is not Kind.AGENT or OVERSEE not in self._core.permissions.allowed_actions(who):
+            return
+        for conversation_id, scope in self.store.to_oversee(who):
+            self._perform(
+                who,
+                OVERSEE,
+                functools.partial(self.store.oversee, who, conversation_id),
+                scope=scope,
+                detail=f"conversation={conversation_id}",
+            )
+
+    def _overseers(self, scope: str) -> list[str]:
+        """The active agents that oversee ``scope``, by a right of their own or of a role
+        they fill now."""
+        may = may_oversee(self._core)
+
+        def oversees(agent: Principal) -> bool:
+            if may(agent, scope):
+                return True
+            live = self._core.roles.live_roles(agent)
+            # As a token of a role carries them: that role, and every other filled directly.
+            direct = [r.name for a, r in live if a.principal == agent.id]
+            return any(
+                may(replace(agent, assignment=a.id, role=r.name, roles=(r.name, *direct)), scope)
+                for a, r in live
+            )
+
+        agents = (p for p in self._core.identities.all() if p.active and p.kind is Kind.AGENT)
+        return [p.id for p in agents if oversees(p)]
+
     def readable(self, who: Principal) -> list[Conversation]:
         """The caller's conversations that a grant lets it read."""
+        self._oversee(who)
         allowed = self._core.permissions.allowed
         return [c for c in self.store.mine(who) if allowed(who, READ, c.scope)]
 
@@ -195,7 +250,12 @@ class Service:
             lambda: self.store.start(who, title, space=clean, members=members, private=private),
             scope=scope_of(clean),
             detail=f"members={len(members)}{' private' if private else ''}",
-            outcome_detail=lambda c: f"conversation={c.id}",
+            outcome_detail=lambda c: " ".join(
+                [
+                    f"conversation={c.id}",
+                    *(f"overseer={m.principal}" for m in c.members if m.oversees),
+                ]
+            ),
         )
         return result
 
@@ -209,13 +269,14 @@ class Service:
         mark: bool = False,
         before: int = 0,
     ) -> dict[str, Any]:
+        self._oversee(who)
         conversation = self.store.visible(who, conversation_id)
 
         def run() -> dict[str, Any]:
             messages = self.store.messages(conversation.id, after=after, limit=limit, before=before)
             out: dict[str, Any] = {
                 "conversation": conversation.to_json(),
-                "messages": [m.to_json() for m in messages],
+                "messages": self.show(who, messages),
                 "requests": [
                     r.to_json() for r in self.requests.of_messages(m.id for m in messages)
                 ],
@@ -237,14 +298,18 @@ class Service:
         reply_to: object = None,
         assignee: object = None,
         mentions: Sequence[object] = (),
+        files: object = (),
     ) -> Message:
         conversation = self.store.visible(who, conversation_id)
         scope = conversation.scope
         size = len(text) if isinstance(text, str) else 0
+        attached = check_ids(files)
         detail = f"conversation={conversation.id} kind={kind} len={size}"
+        if attached:
+            detail += f" files={len(attached)}"
 
         def run() -> Message:
-            return self.store.post(
+            message = self.store.post(
                 who,
                 conversation,
                 text,
@@ -252,9 +317,14 @@ class Service:
                 reply_to=reply_to,
                 assignee=assignee,
                 mentions=mentions,
+                with_files=bool(attached),
             )
+            self._core.files.attach(who, attached, FILE_KIND, message.id)
+            return message
 
-        outcome = lambda m: f"message={m.id}"  # noqa: E731
+        def outcome(message: Message) -> str:
+            return f"message={message.id}{in_audit(attached)}"
+
         if kind != "task":
             done: Message = self._perform(
                 who, WRITE, run, scope=scope, detail=detail, outcome_detail=outcome
@@ -276,6 +346,20 @@ class Service:
             at_least=floor,
         )
         return task
+
+    def show(self, who: Principal, messages: Iterable[Message]) -> list[dict[str, Any]]:
+        """Messages that the caller may read, each with its files when it has any."""
+        found = list(messages)
+        files = self._core.files.of(who, FILE_KIND, (m.id for m in found))
+        return [{**m.to_json(), **({"files": files[m.id]} if m.id in files else {})} for m in found]
+
+    def file_scope(self, who: Principal, message_id: str) -> str | None:
+        """The scope of the conversation a message is in, for its members only."""
+        try:
+            message = self.store.message(message_id)
+            return self.store.visible(who, message.conversation).scope
+        except NotFound:
+            return None
 
     def add_member(self, who: Principal, conversation_id: str, member: object) -> dict[str, Any]:
         conversation = self.store.visible(who, conversation_id)
@@ -529,7 +613,7 @@ class Service:
             return {"ok": True, "read_upto": self.mark_read(who, ref, None)}
         if kind == "task" and action in ("accept", "done", "refuse"):
             status = {"accept": "accepted", "done": "done", "refuse": "refused"}[action]
-            return {"ok": True, "message": self.task_status(who, ref, status).to_json()}
+            return {"ok": True, "message": self.show(who, [self.task_status(who, ref, status)])[0]}
         raise ConversationError(f"no action {action} for {kind}")
 
     def me(self, who: Principal) -> dict[str, Any]:
@@ -594,7 +678,7 @@ class Service:
                 found, cursor = self.store.messages_for(caller, self.readable(caller), start, scope)
                 left = deadline - time.monotonic()
                 if found or left <= 0:
-                    return {"messages": [m.to_json() for m in found], "up_to": cursor}
+                    return {"messages": self.show(who, found), "up_to": cursor}
                 start = cursor
                 if cursor < self.store.last_seq():
                     # Rows are left past this batch: look at them now, not after a sleep.
@@ -620,6 +704,7 @@ class Post(BaseModel):
     reply_to: str | None = Field(default=None, max_length=40)
     assignee: str | None = Field(default=None, max_length=60)
     mentions: list[str] = Field(default_factory=list, max_length=MAX_MENTIONS)
+    files: list[str] = Field(default_factory=list, max_length=50)
 
 
 class AddMember(BaseModel):
@@ -729,7 +814,7 @@ def router(core: Core) -> APIRouter:
 
     @api.post("/conversations/{conversation_id}/messages", status_code=201)
     def post(conversation_id: str, body: Post, who: CallerDep) -> dict[str, Any]:
-        with _errors():
+        with _errors(), attaching():
             message = service.post(
                 who,
                 conversation_id,
@@ -738,8 +823,9 @@ def router(core: Core) -> APIRouter:
                 reply_to=body.reply_to,
                 assignee=body.assignee,
                 mentions=body.mentions,
+                files=body.files,
             )
-        return {"message": message.to_json()}
+        return {"message": service.show(who, [message])[0]}
 
     @api.post("/conversations/{conversation_id}/members", status_code=201)
     def add_member(conversation_id: str, body: AddMember, who: CallerDep) -> dict[str, Any]:
@@ -754,7 +840,8 @@ def router(core: Core) -> APIRouter:
     @api.post("/messages/{message_id}/status")
     def task_status(message_id: str, body: Status, who: CallerDep) -> dict[str, Any]:
         with _errors():
-            return {"message": service.task_status(who, message_id, body.status).to_json()}
+            message = service.task_status(who, message_id, body.status)
+        return {"message": service.show(who, [message])[0]}
 
     @api.post("/conversations/{conversation_id}/requests", status_code=201)
     def ask(conversation_id: str, body: Ask, who: CallerDep) -> dict[str, Any]:
@@ -875,7 +962,8 @@ def tools(core: Core) -> list[Tool]:
 
     def call(run: Callable[[], Any]) -> Any:
         try:
-            return run()
+            with tool_errors():
+                return run()
         except NotFound:
             raise ToolError("no such conversation or message") from None
         except TooMany as exc:
@@ -904,6 +992,7 @@ def tools(core: Core) -> list[Tool]:
         conversation = _string(args, "conversation") or ""
         text = _string(args, "text") or ""
         kind = _string(args, "kind", required=False) or "normal"
+        files = _strings(args, "files", 50)
         message = call(
             lambda: service.post(
                 who,
@@ -913,9 +1002,10 @@ def tools(core: Core) -> list[Tool]:
                 reply_to=_string(args, "reply_to", required=False),
                 assignee=_string(args, "assignee", required=False),
                 mentions=_strings(args, "mentions", MAX_MENTIONS),
+                files=files,
             )
         )
-        return {"message": message.to_json()}
+        return {"message": service.show(who, [message])[0]}
 
     def start(who: Principal, args: Mapping[str, Any]) -> dict[str, Any]:
         visibility = _string(args, "visibility", required=False) or "circle"
@@ -943,7 +1033,7 @@ def tools(core: Core) -> list[Tool]:
         message = _string(args, "message") or ""
         value = _string(args, "status") or ""
         done = call(lambda: service.task_status(who, message, value))
-        return {"ok": True, "message": done.to_json()}
+        return {"ok": True, "message": service.show(who, [done])[0]}
 
     def inbox(who: Principal, args: Mapping[str, Any]) -> dict[str, Any]:
         return service.inbox(who)
@@ -1041,7 +1131,7 @@ def tools(core: Core) -> list[Tool]:
             "hub_post",
             "Write in a conversation you are a member of. kind=task needs the right to give"
             " tasks and an assignee who is a member. Mention a member with @name (no spaces)"
-            " or in mentions; it wakes them.",
+            " or in mentions; it wakes them. files are ids from file_add.",
             post,
             action=WRITE,
             read_only=False,
@@ -1053,6 +1143,7 @@ def tools(core: Core) -> list[Tool]:
                     "assignee": text,
                     "reply_to": text,
                     "mentions": names,
+                    "files": files_schema(core),
                 },
                 ["conversation", "text"],
             ),
@@ -1235,7 +1326,7 @@ def tools(core: Core) -> list[Tool]:
 def links(core: Core) -> dict[str, LinkResolver]:
     """What a reference to a conversation or a message shows: only to a member who may read
     it. The first words of a message are its title."""
-    store = Conversations(core.store)
+    store = Conversations(core.store, oversees=may_oversee(core))
 
     def conversation(who: Principal, ref: str) -> Target | None:
         try:
@@ -1261,6 +1352,12 @@ def sources(core: Core) -> list[Source]:
     return [conversations_source(core, Service(core, core.perform).readable)]
 
 
+def file_hosts(core: Core) -> list[FileHost]:
+    """Files go with a message: its conversation decides who reads and removes them."""
+    scope = Service(core, core.perform).file_scope
+    return [FileHost(FILE_KIND, (WRITE,), READ, WRITE, MANAGE, scope)]
+
+
 DOMAIN = Domain(
     name="communication",
     label="domain.communication",
@@ -1272,6 +1369,7 @@ DOMAIN = Domain(
     router=router,
     tools=tools,
     links=links,
+    file_hosts=file_hosts,
     search=sources,
     task_mirrors=lambda core: {MESSAGE: Conversations(core.store).mirror_status},
     order=20,

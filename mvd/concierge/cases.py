@@ -395,6 +395,7 @@ ERRORS = "system.errors"
 ORDER_LOST = "system.order_lost"
 TOKEN = "core.token"  # noqa: S105 (a case kind, not a secret)
 DATE = "docs.date"
+DROPBOX = "files.dropbox"
 VAULT_READS = "security.vault_reads"
 
 
@@ -544,6 +545,26 @@ def listen(cases: Cases, subscribe: Any) -> None:
             if subject not in still:
                 cases.clear(DATE, subject, key="case.signal.date_settled")
 
+    def dropbox_waiting(event: Event) -> None:
+        box = event.data.get("box")
+        if isinstance(box, str):
+            cases.signal(
+                DROPBOX,
+                f"dropbox:{box}",
+                key="case.signal.dropbox_waiting",
+                data=event.data,
+                reopen=False,  # told every round, like a date
+            )
+
+    def dropboxes_checked(event: Event) -> None:
+        still = event.data.get("waiting")
+        if isinstance(still, list):
+            for subject in cases.open_subjects(DROPBOX):
+                if subject.removeprefix("dropbox:") not in still:
+                    cases.clear(DROPBOX, subject, key="case.signal.dropbox_fetched")
+
+    subscribe("files.dropbox.waiting", dropbox_waiting)
+    subscribe("files.dropboxes.checked", dropboxes_checked)
     subscribe("docs.date.due", date_due)
     subscribe("docs.dates.checked", dates_checked)
 

@@ -53,11 +53,38 @@ bij de kopie als je dat ook wilt zien.
 Vergelijk de auditketen met een eerder controlepunt met
 `mvd audit verify KOPIE/mvd.db --checkpoint BESTAND`.
 
+## Bestanden
+
+Bestanden bij berichten en taken ([files.nl.md](files.nl.md)) staan niet in de database maar in
+`files/` in de datamap. Kopieer **eerst de database, dan `files/`**: de inhoud wordt geschreven
+vóór de regel die ernaar verwijst en blijft na verwijderen nog een week staan, dus elke regel in
+de kopie heeft zijn bestand.
+
+```bash
+mvd files check --data DATA --decrypt 20
+```
+
+Dit vergelijkt de bestanden op schijf met de database en leest er 20 helemaal, willekeurig
+gekozen; het wijzigt niets en toont alleen aantallen. Zonder `--decrypt` is geen sleutel nodig.
+Het werkt ook op een teruggezette kopie: een map met `mvd.db` en `files/` naast elkaar. Bestanden
+op schijf die de database niet kent, zijn daar normaal (ze kwamen na de kopie van de database) en
+worden alleen geteld. De afsluitcode is 1 als een bestand ontbreekt of niet opengaat.
+
+De sleutel `files-master` hoort bij de kluissleutel, niet in deze back-up.
+
+## Terugzetten
+
+1. Stop MVD. Zet `mvd.db` en `files/` uit dezelfde back-up in een lege privémap (0700, bestanden
+   0600, van de gebruiker waaronder MVD draait).
+2. Controleer allebei: `mvd backup verify --database NIEUW/mvd.db` en
+   `mvd files check --data NIEUW --decrypt 20`, met de sleutel zoals MVD die krijgt.
+3. Zet de map op zijn plaats, start MVD en kijk bij Instellingen > Bestanden.
+
 ## Elke maand een hersteltest
 
 1. Haal de kopie van vannacht uit de back-up, op een andere machine of in een nieuwe privémap.
-2. Draai `mvd backup verify` met de MVD-versie die in productie draait.
-   Haal de kluissleutel van de plek waar die apart ligt.
+2. Draai `mvd backup verify`, en `mvd files check --decrypt 20` als bestanden aanstaan, met de MVD-versie die in productie draait.
+   Haal de kluissleutel, en die van de bestanden, van de plek waar ze apart liggen.
 3. Vergelijk de aantallen met die van vorige maand: een kopie die ineens veel kleiner is, klopt
    niet, ook als die opengaat.
 4. Verwijder de teruggezette kopie en de sleutel.

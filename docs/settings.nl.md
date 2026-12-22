@@ -12,8 +12,11 @@ mailadres en meldingen staan op je eigen pagina's (Passkeys, Meldingen), nooit h
   GitHub, Kluis, Deze server,
   Achtergrondwerk, Over. Elke kaart begint met een statusregel: een icoon en een woord (Werkt,
   Niet ingesteld, Probleem, Niet in gebruik), en wat er ontbreekt.
-- Elk invulveld heeft een eigen **Opslaan**; **Terug naar standaard** haalt een opgeslagen
-  waarde weg. De uitkomst staat naast het veld, en een leeg veld noemt zijn standaard. Tijden
+- Een kaart heeft één **Opslaan**. Die stuurt alleen wat je wijzigde, in één keer: past één
+  waarde niet, dan wordt er niets opgeslagen en staat de reden bij dat veld. Een wachtwoord
+  heeft een eigen knop. **Terug naar standaard**, of een veld leegmaken, haalt een opgeslagen
+  waarde weg. Een leeg veld noemt zijn standaard. Wat je typte en nog niet opsloeg, blijft
+  staan als iets anders wordt opgeslagen. Tijden
   zijn in 24 uur, `UU:MM`.
 - Een waarde die op de server staat, is alleen te lezen: "Ingesteld op de server" ("oudere
   instelling" voor een variabele die van vroeger nog werkt). Haal hem op de server weg om hem
@@ -144,7 +147,8 @@ Onder `/api/core`: `GET /settings` (elke instelling met `source`: `default`, `sa
 `environment`; een geheim, een pad, een instelling van de installatie of een oudere lijst
 mensen op de server alleen met `present`, nooit de waarde; `editable` en `locked`; `invalid` voor
 een waarde op de server die niet past), `PUT /settings/{key}` met
-`{"value": ...}`, `DELETE /settings/{key}`, `POST /settings/mail/test`, `GET /settings/status`
+`{"value": ...}`, `PATCH /settings` met `{"changes": {sleutel: waarde}}` (meer tegelijk, alles of
+niets; `null` is terug naar de standaard; nooit een geheim), `DELETE /settings/{key}`, `POST /settings/mail/test`, `GET /settings/status`
 (één statusregel per kaart; Achtergrondwerk met één regel per taak). Een instelling van de
 soort `people` noemt ook de actieve mensen die te kiezen zijn (naam en of er een bevestigd
 mailadres is, nooit het adres) en de standaard. Een domein declareert zijn instellingen in zijn domeincontract

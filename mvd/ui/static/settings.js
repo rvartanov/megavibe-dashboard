@@ -3,8 +3,9 @@
 // notifications are on their account pages, never here. Plain ES module, no build step, no
 // eval; every text goes through ctx.t, every interpolation through esc().
 //
-// Each typed field has its own explicit Save; a value set on the server is read only; a
-// secret is write only (Set / Replace / Remove) and is never shown back.
+// A card has one explicit Save, which sends only what was changed, all or nothing; a value set
+// on the server is read only; a secret has its own form, is write only (Set / Replace / Remove)
+// and is never shown back.
 import { esc } from "/static/ds/js/nav.js";
 import { figure, partOf } from "/static/brand.js";
 import { formatDateTime } from "/static/ds/js/i18n.js";
@@ -113,7 +114,7 @@ function inputHtml(ctx, s, id, describedBy = "") {
   const described = describedBy ? ` aria-describedby="${describedBy}"` : "";
   if (s.kind === "choice") {
     const current = s.value ?? s.default ?? "";
-    return `<select class="ds-select" id="${id}" name="value"${described}>${s.choices
+    return `<select class="ds-select" id="${id}" name="value" data-was="${esc(current)}"${described}>${s.choices
       .map((c) => `<option value="${esc(c)}"${c === current ? " selected" : ""}>${esc(t(`settings.choice.${c}`))}</option>`)
       .join("")}</select>`;
   }
@@ -124,7 +125,7 @@ function inputHtml(ctx, s, id, describedBy = "") {
   } else if (s.kind === "time") {
     limits = ` maxlength="5" pattern="${TIME_PATTERN}" title="${esc(t("settings.time.format"))}"`;
   }
-  return `<input class="ds-input" id="${id}" name="value" type="${type}"${limits} autocomplete="off" spellcheck="false"${described} value="${esc(value ?? "")}" placeholder="${esc(placeholder)}">`;
+  return `<input class="ds-input" id="${id}" name="value" type="${type}"${limits} autocomplete="off" spellcheck="false"${described} value="${esc(value ?? "")}" data-was="${esc(value ?? "")}" placeholder="${esc(placeholder)}">`;
 }
 
 // A list of people: a checkbox per active person; one without a confirmed mail address is
@@ -143,7 +144,7 @@ function peopleHtml(ctx, s, id) {
     return `<li><label class="mvd-settings__person" for="${box}"><input type="checkbox" id="${box}" name="person" value="${esc(p.id)}"${chosen.has(p.id) ? " checked" : ""}${off ? " disabled" : ""}>
       <span>${esc(p.name)}</span></label>${reason}</li>`;
   }).join("");
-  return `<fieldset class="mvd-settings__people"><legend class="ds-label">${esc(t(s.label))}</legend>
+  return `<fieldset class="mvd-settings__people"><legend class="ds-label" id="${id}-name">${esc(t(s.label))}</legend>
     ${rows ? `<ul>${rows}</ul>` : `<p class="ds-muted">${esc(t("settings.people.none"))}</p>`}</fieldset>`;
 }
 
@@ -182,22 +183,59 @@ function fieldHtml(ctx, s, may, secrets, clears) {
       <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t(s.present ? "settings.secret.replace" : "settings.secret.set"))}</button>
       ${s.present ? `<button class="ds-btn" type="button" data-clear>${esc(t("settings.secret.remove"))}</button>` : ""}</div>${said}</form>`;
   }
+  // Back to the default is its own button: it takes effect at once, like removing a secret.
+  const reset = s.source === "saved"
+    ? `<div class="mvd-form-actions"><button class="ds-btn" type="button" data-clear aria-describedby="${id}-name">${esc(t("settings.reset"))}</button></div>`
+    : "";
   if (s.kind === "people") {
-    return `<form class="mvd-settings__field" data-key="${esc(s.key)}" data-kind="people">
+    return `<div class="mvd-settings__field" data-key="${esc(s.key)}" data-kind="people">
       ${peopleHtml(ctx, s, id)}${hint}
-      <p><span class="ds-muted">${esc(shownValue(ctx, s))}</span>${s.source === "default" ? "" : ` ${source}`}</p>
-      <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("settings.save"))}</button>
-      ${s.source === "saved" ? `<button class="ds-btn" type="button" data-clear>${esc(t("settings.reset"))}</button>` : ""}</div>${said}</form>`;
+      <p><span class="ds-muted">${esc(shownValue(ctx, s))}</span>${s.source === "default" ? "" : ` ${source}`}</p>${reset}${said}</div>`;
   }
   // Preview of the consequence before the change: a saved password goes with this value.
   const preview = clears
     ? `<p class="ds-hint mvd-settings__clears" id="${id}-clears">${iconSvg("triangle-alert", { size: 16 })}<span>${esc(t("settings.secret.clears"))}</span></p>`
     : "";
-  return `<form class="mvd-settings__field" data-key="${esc(s.key)}" data-kind="${esc(s.kind)}">
-    <label class="ds-field" for="${id}"><span class="ds-label">${esc(t(s.label))}</span>${inputHtml(ctx, s, id, clears ? `${id}-clears` : "")}${hint}</label>
-    ${preview}<p>${source}</p>
-    <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("settings.save"))}</button>
-    ${s.source === "saved" ? `<button class="ds-btn" type="button" data-clear>${esc(t("settings.reset"))}</button>` : ""}</div>${said}</form>`;
+  return `<div class="mvd-settings__field" data-key="${esc(s.key)}" data-kind="${esc(s.kind)}">
+    <label class="ds-field" for="${id}"><span class="ds-label" id="${id}-name">${esc(t(s.label))}</span>${inputHtml(ctx, s, id, clears ? `${id}-clears` : "")}${hint}</label>
+    ${preview}<p>${source}</p>${reset}${said}</div>`;
+}
+
+// What a field holds now and whether a person changed it: { value } (null is back to the
+// default), or null when it is as it was drawn.
+function changeOf(field) {
+  if (field.dataset.kind === "people") {
+    const boxes = [...field.querySelectorAll('input[name="person"]')];
+    if (boxes.every((box) => box.checked === box.defaultChecked)) return null;
+    return { value: boxes.filter((box) => box.checked).map((box) => box.value) };
+  }
+  const input = field.querySelector('[name="value"]');
+  const text = input.value.trim();
+  if (text === input.dataset.was) return null;
+  if (text === "") return { value: null };
+  return { value: field.dataset.kind === "number" ? Number(text) : text };
+}
+
+// What is typed but not saved, to put back after a redraw. Stays in this page's memory.
+function keepTyped(root, saved) {
+  const kept = [];
+  for (const field of root.querySelectorAll("[data-kind]")) {
+    if (saved.has(field.dataset.key)) continue;
+    if (field.dataset.kind === "people") {
+      if (changeOf(field)) kept.push([field.dataset.key, [...field.querySelectorAll("input:checked")].map((box) => box.value)]);
+    } else {
+      const input = field.querySelector('[name="value"]');
+      if (input.value !== (input.dataset.was || "")) kept.push([field.dataset.key, input.value]);
+    }
+  }
+  return (fresh) => {
+    for (const [key, value] of kept) {
+      const field = fresh.querySelector(`[data-kind][data-key="${CSS.escape(key)}"]`);
+      if (!field) continue;
+      if (Array.isArray(value)) for (const box of field.querySelectorAll('input[name="person"]')) box.checked = value.includes(box.value);
+      else field.querySelector('[name="value"]').value = value;
+    }
+  };
 }
 
 function aboutHtml(ctx, line) {
@@ -240,7 +278,14 @@ function cardHtml(ctx, topic, rows, line, byKey, may, secrets, mayDns, clearing,
   const head = `<h2 id="settings-${topic}">${esc(t(`settings.topic.${topic}`))}</h2>`;
   const status = line ? statusLine(ctx, line, byKey) : "";
   const intro = `<p class="ds-muted">${esc(t(`settings.topic.${topic}.about`))}</p>`;
-  const fields = rows.map((s) => fieldHtml(ctx, s, may, secrets, clearing.has(s.key))).join("");
+  const html = (list) => list.map((s) => fieldHtml(ctx, s, may, secrets, clearing.has(s.key))).join("");
+  const together = rows.filter((s) => s.kind !== "secret");
+  // One Save for what can be changed here; a secret comes after it, on its own.
+  const save = may && together.some((s) => s.editable)
+    ? `<div class="mvd-settings__save"><button class="ds-btn ds-btn--primary" type="submit" aria-describedby="settings-${topic}">${esc(t("settings.save"))}</button>
+      <p class="mvd-settings__said" role="status" aria-live="polite"></p></div>`
+    : "";
+  const fields = `${save ? `<form class="mvd-settings__form" data-save>${html(together)}${save}</form>` : html(together)}${html(rows.filter((s) => s.kind === "secret"))}`;
   let extra = "";
   if (topic === "mail" && may) {
     extra = `<div class="mvd-form-actions"><button class="ds-btn" type="button" data-mail-test>${esc(t("settings.mail.test"))}</button></div>`;
@@ -282,11 +327,16 @@ function problemKey(error) {
   return "error.load";
 }
 
+// Why one field of a card is refused (PATCH /api/core/settings); any other code is a lock.
+const REFUSED = { invalid: "settings.error.invalid", needs_vault: "settings.secret.needs_vault" };
+
 // The status line that belongs to an element: its field's, else its card's.
 function saidFor(root, el) {
   const field = el && el.closest("[data-key]");
   const own = field && field.querySelector(":scope > .mvd-settings__said");
   if (own) return own;
+  const save = el && el.closest("form[data-save]");
+  if (save) return save.querySelector(".mvd-settings__save > .mvd-settings__said");
   const card = el && el.closest(".mvd-settings__card");
   return (card && card.querySelector(":scope > .mvd-settings__said")) || root.querySelector("#settings-status");
 }
@@ -333,67 +383,106 @@ export async function showSettings(ctx) {
   const say = (near, key, vars) => { saidFor(root, near).textContent = t(key, vars); };
   const hush = (near) => { saidFor(root, near).textContent = ""; };
 
-  // Redraw after a change; the page reads everything afresh. The message stays next to the
-  // field, the scroll position stays, and focus goes back to the button (or the field when
-  // that button is gone). When the change removed a saved password, say plainly that it
-  // must be entered again.
-  const after = async (near, key, label, changed) => {
-    const fieldKey = near.closest("[data-key]").dataset.key;
-    const which = near.hasAttribute("data-clear") ? "[data-clear]" : near.type === "submit" ? '[type="submit"]' : "";
+  // Redraw after a change; the page reads everything afresh. What was typed elsewhere and the
+  // scroll position stay, the message comes next to what it is about, and focus goes back to
+  // the button (or the field when that button is gone). ``find`` looks that place up in the
+  // new page. When the change removed a saved password, say plainly to enter it again.
+  const redraw = async (saved, find, text, cleared) => {
+    const putBack = keepTyped(root, new Set(saved));
     const top = window.scrollY;
     await showSettings(ctx);
-    const field = main.querySelector(`[data-key="${CSS.escape(fieldKey)}"]`);
-    const cleared = changed && Array.isArray(changed.cleared) && changed.cleared.length;
-    const text = t(key, { name: label });
-    if (field) {
-      const back = (which && field.querySelector(which)) || field.querySelector("input, select, button");
-      if (back) back.focus({ preventScroll: true });
-      saidFor(main, field).textContent = cleared ? `${text} ${t("settings.secret.cleared_again")}` : text;
-    }
+    putBack(main);
+    const { near, focus } = find();
     window.scrollTo(0, top);
+    if (!near) return;
+    focus?.focus({ preventScroll: true });
+    const said = saidFor(main, near);
+    said.textContent = cleared && cleared.length ? `${text} ${t("settings.secret.cleared_again")}` : text;
     // The message below the buttons can sit just under the fold: bring it in, no further.
-    if (field) saidFor(main, field).scrollIntoView({ block: "nearest" });
+    said.scrollIntoView({ block: "nearest" });
   };
+  const afterOne = (key, button, text, changed) => redraw([key], () => {
+    const near = main.querySelector(`[data-key="${CSS.escape(key)}"]`);
+    return { near, focus: near?.querySelector(button) || near?.querySelector("input, select, button") };
+  }, text, changed.cleared);
   const fail = (near, error, key) => {
     if (error.signin) return ctx.signin();
     say(near, key || problemKey(error));
   };
 
   // A new edit, or a value the browser refuses, makes an earlier result stale.
-  root.addEventListener("input", (event) => hush(event.target));
+  root.addEventListener("input", (event) => {
+    hush(event.target);
+    const form = event.target.closest("form[data-save]");
+    if (form) hush(form);
+  });
   root.addEventListener("invalid", (event) => hush(event.target), true);
 
-  root.addEventListener("submit", async (event) => {
-    const form = event.target.closest("form[data-key]");
-    if (!form) return;
-    event.preventDefault();
-    const key = form.dataset.key;
-    const field = form.elements.value;
-    const button = event.submitter || form.querySelector('[type="submit"]');
-    let value;
-    if (form.dataset.kind === "people") {
-      value = [...form.querySelectorAll('input[name="person"]:checked')].map((box) => box.value);
-      if (!value.length) {
-        say(form, "settings.people.pick");
-        return;
-      }
-    } else {
-      value = field.value;
-      if (form.dataset.kind === "number") value = value.trim() === "" ? "" : Number(value);
-      if (value === "") {
-        say(form, "settings.error.empty");
-        return;
-      }
+  const saveCard = async (form) => {
+    const topic = form.closest("[data-topic]").dataset.topic;
+    const fields = [...form.querySelectorAll("[data-kind]")];
+    const changes = {};
+    for (const field of fields) {
+      hush(field);
+      for (const input of field.querySelectorAll("[aria-invalid]")) input.removeAttribute("aria-invalid");
+      const change = changeOf(field);
+      if (change) changes[field.dataset.key] = change.value;
     }
+    const keys = Object.keys(changes);
+    if (!keys.length) return say(form, "settings.nothing_changed");
+    // Next to each field why it is refused, next to the button that nothing is saved.
+    const refuse = (why) => {
+      say(form, "settings.none_saved");
+      let first = null;
+      for (const field of fields) {
+        const code = why[field.dataset.key];
+        if (!code) continue;
+        const people = field.dataset.kind === "people";
+        const empty = people && !changes[field.dataset.key].length;
+        say(field, empty ? "settings.people.pick" : people && code === "invalid" ? "settings.people.refused" : REFUSED[code] || "settings.error.locked");
+        const input = field.querySelector("input, select");
+        input?.setAttribute("aria-invalid", "true");
+        first ||= input;
+      }
+      first?.focus();
+    };
+    const nobody = keys.filter((key) => Array.isArray(changes[key]) && !changes[key].length);
+    if (nobody.length) return refuse(Object.fromEntries(nobody.map((key) => [key, "invalid"])));
+    const button = form.querySelector('[type="submit"]');
+    button.disabled = true;
     try {
-      const changed = await json(`${API}/${encodeURIComponent(key)}`, { method: "PUT", body: JSON.stringify({ value }) });
-      if (field) field.value = "";
-      await after(button, form.dataset.kind === "secret" ? "settings.secret.saved" : "settings.saved", t(labels[key]), changed);
+      const changed = await json(API, { method: "PATCH", body: JSON.stringify({ changes }) });
+      const names = keys.map((key) => t(labels[key])).join(", ");
+      await redraw(keys, () => {
+        const near = main.querySelector(`[data-topic="${CSS.escape(topic)}"] form[data-save]`);
+        return { near, focus: near?.querySelector('[type="submit"]') };
+      }, t("settings.saved", { name: names }), changed.cleared);
     } catch (error) {
-      // The server refuses a list with someone it cannot reach: say that, not "does not fit".
-      const people = form.dataset.kind === "people" && error.status === 400 ? "settings.people.refused" : "";
-      fail(form, error, people);
+      button.disabled = false;
+      if (error.detail?.code === "refused") return refuse(error.detail.refused);
+      fail(form, error);
     }
+    return null;
+  };
+
+  const saveSecret = async (form) => {
+    const { key } = form.dataset;
+    const field = form.elements.value;
+    if (field.value === "") return say(form, "settings.error.empty");
+    try {
+      const changed = await json(`${API}/${encodeURIComponent(key)}`, { method: "PUT", body: JSON.stringify({ value: field.value }) });
+      field.value = "";
+      await afterOne(key, '[type="submit"]', t("settings.secret.saved", { name: t(labels[key]) }), changed);
+    } catch (error) {
+      fail(form, error);
+    }
+    return null;
+  };
+
+  root.addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (event.target.matches("form[data-save]")) saveCard(event.target);
+    else if (event.target.matches("form[data-key]")) saveSecret(event.target);
   });
 
   root.addEventListener("click", async (event) => {
@@ -402,7 +491,7 @@ export async function showSettings(ctx) {
       const key = clear.closest("[data-key]").dataset.key;
       try {
         const changed = await json(`${API}/${encodeURIComponent(key)}`, { method: "DELETE" });
-        await after(clear, "settings.cleared", t(labels[key]), changed);
+        await afterOne(key, "[data-clear]", t("settings.cleared", { name: t(labels[key]) }), changed);
       } catch (error) {
         fail(clear, error);
       }

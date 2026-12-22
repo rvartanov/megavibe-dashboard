@@ -3,6 +3,8 @@ without storing it, pausing, and the server-only settings. Synthetic data only."
 
 from __future__ import annotations
 
+import inspect
+import re
 from collections.abc import Callable, Iterator
 from dataclasses import replace
 from datetime import timedelta
@@ -22,10 +24,11 @@ from mvd.monitoring.agents import AgentChecks
 from mvd.monitoring.catalog import Catalog
 from mvd.monitoring.editor import EditError, Merge
 from mvd.monitoring.model import Observation, Status
-from mvd.monitoring.monitors import PULL, PullType
+from mvd.monitoring.monitors import AGENT_EDITABLE, PULL, PullType, validate_check
+from mvd.monitoring.monitors.agent import AGENT
 from mvd.monitoring.monitors.common import Field
 from mvd.monitoring.notify import build
-from mvd.monitoring.registry import Registry
+from mvd.monitoring.registry import Check, Registry
 from mvd.monitoring.rules import Policy
 from mvd.monitoring.service import Service
 from mvd.monitoring.store import CHANGED, Notice
@@ -672,7 +675,7 @@ def test_an_install_whose_file_is_gone_can_go_on_with_an_empty_one(tmp_path: Pat
     old.core.store.close()
 
 
-def test_a_check_of_a_machine_agent_is_added_on_the_server_and_kept_whole(
+def test_a_check_of_a_machine_agent_keeps_its_machine(
     world: World, client: TestClient, tmp_path: Path
 ) -> None:
     file = tmp_path / "disk.toml"
@@ -688,14 +691,93 @@ def test_a_check_of_a_machine_agent_is_added_on_the_server_and_kept_whole(
     assert done.status_code == 200, done.text
     found = check(world, "a.disk")
     assert (found.via, found.severity, found.settings) == ("server-a", 1, {"warn_percent": 70})
-    # The machine and the settings stay the server's; so does adding one.
-    for change in ({"via": "server-b"}, {"settings": {"warn_percent": 60}}):
-        assert client.put(f"{BASE}/checks/a.disk", json=change).status_code == 422
-    new = {"system": "web-app", "type": "disk", "settings": {}}
-    assert code(client.post(f"{BASE}/checks", json=new)) == "server_only"
+    assert client.put(f"{BASE}/checks/a.disk", json={"via": "server-b"}).status_code == 422
+    done = client.put(f"{BASE}/checks/a.disk", json={"settings": {"warn_percent": 60}})
+    assert done.json()["settings"] == {"warn_percent": 60}
+    assert done.json()["via"] == "server-a"
     until = (world.now + timedelta(hours=1)).isoformat()
     assert client.put(f"{BASE}/checks/a.disk/pause", json={"until": until}).status_code == 200
     assert check(world, "a.disk").via == "server-a"
+
+
+def test_a_check_of_a_machine_that_reports_is_added_on_the_page(
+    world: World, client: TestClient
+) -> None:
+    new: dict[str, Any] = {"system": "web-app", "type": "disk", "settings": {"path": "/srv"}}
+    listed = client.get(f"{BASE}/checks").json()
+    assert listed["machines"] == []
+    assert not any(t.get("agent") for t in listed["types"])
+    assert code(client.post(f"{BASE}/checks", json=new)) == "required"
+    named = {**new, "via": "server-a"}
+    assert code(client.post(f"{BASE}/checks", json=named)) == "unknown_machine"
+
+    # The agent of a machine is there; one whose machine was removed does not count.
+    world.core.identities.add("machine.server-a", Kind.AGENT)
+    gone = world.core.identities.add("machine.server-b", Kind.AGENT)
+    world.core.identities.set_active(gone.id, False)
+    listed = client.get(f"{BASE}/checks").json()
+    assert listed["machines"] == ["server-a"]
+    offered = {t["type"] for t in listed["types"] if t.get("agent")}
+    assert offered == set(AGENT) - {"snmp"}
+    made = client.post(f"{BASE}/checks", json=named)
+    assert made.status_code == 201, made.text
+    found = check(world, made.json()["id"])
+    assert (found.type, found.via, found.settings) == ("disk", "server-a", {"path": "/srv"})
+
+    refused = {
+        "required": {**new, "type": "timers", "via": "server-a", "settings": {}},
+        "wrong_kind": {
+            **new,
+            "type": "timers",
+            "via": "server-a",
+            "settings": {"timers": {"nightly.timer": "often"}},
+        },
+        "out_of_range": {**named, "settings": {"warn_percent": 200}},
+        "invalid": {**named, "settings": {"path": "../etc"}},
+        "unknown_setting": {"system": "web-app", "type": "push", "via": "server-a"},
+        # Which device and which sign-in stay the choice of who runs the server (#19).
+        "server_only": {
+            "system": "web-app",
+            "type": "snmp",
+            "via": "server-a",
+            "settings": {"host": "router.example.test", "credential": "network/router"},
+        },
+    }
+    for why, body in refused.items():
+        assert code(client.post(f"{BASE}/checks", json=body)) == why
+    timers = {"timers": {"nightly.timer": 26, "weekly.timer": 170.5}}
+    done = client.post(
+        f"{BASE}/checks", json={**new, "type": "timers", "via": "server-a", "settings": timers}
+    )
+    assert check(world, done.json()["id"]).settings == timers
+    tried = client.post(f"{BASE}/checks/test", json={"type": "disk", "settings": {}})
+    assert code(tried) == "not_measured"
+
+
+def test_every_offered_setting_of_an_agent_type_is_one_its_rules_know() -> None:
+    """The defaults on the form are those of the rules, and each field is accepted."""
+    some: dict[str, Any] = {
+        "path": "/srv",
+        "require": ["a.service"],
+        "ignore": ["b.service"],
+        "timers": {"a.timer": 26},
+        "sensors": ["cpu"],
+        "marker": "nightly",
+        "restore_marker": "restore",
+        "disks": ["sda"],
+        "trusted_interfaces": ["wg0"],
+        "jails": ["sshd"],
+    }
+    for name, kind in AGENT_EDITABLE.items():
+        settings = {f.name: some.get(f.name, f.default) for f in kind.fields}
+        assert None not in settings.values(), name
+        validate_check(Check("a", "a", name, 300, 2, settings, "server-a"))
+        needed = {f.name: some[f.name] for f in kind.fields if f.required}
+        validate_check(Check("a", "a", name, 300, 2, needed, "server-a"))
+        rules = inspect.getdoc(AGENT[name]) or ""
+        for field in kind.fields:
+            if field.kind in ("int", "number"):
+                assert re.search(rf"``{field.name}``\s+\({field.default}\)", rules), field.name
 
 
 def test_saving_the_defaults_that_the_form_shows_changes_nothing(

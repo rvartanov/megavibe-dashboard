@@ -25,6 +25,7 @@ EXPECTED_PACKAGES = {
     "communication",
     "docs",
     "tasks",
+    "files",
     "security",
     "monitoring",
     "system",

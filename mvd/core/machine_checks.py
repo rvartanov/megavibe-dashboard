@@ -10,9 +10,23 @@ belongs to a check of that machine.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
+
+from mvd.core.identity import Kind, Principal
+
+# The agent of machine ``server-a`` is the principal ``machine.server-a``.
+PRINCIPAL_PREFIX = "machine."
+
+
+def with_agent(principals: Iterable[Principal]) -> list[str]:
+    """The names of the machines whose agent may report, out of all principals."""
+    return sorted(
+        p.name.removeprefix(PRINCIPAL_PREFIX)
+        for p in principals
+        if p.kind is Kind.AGENT and p.active and p.name.startswith(PRINCIPAL_PREFIX)
+    )
 
 
 def _nothing(actor: str) -> None:

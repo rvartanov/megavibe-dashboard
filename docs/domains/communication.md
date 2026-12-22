@@ -75,6 +75,7 @@ same answer as for a conversation that does not exist. Every grant may be limite
 | `communication.conversation.read` | read | List, read, inbox, attention, read markers, waiting for new messages, the participants of your conversations |
 | `communication.conversation.create` | write | Start a conversation in a space, with its first members |
 | `communication.message.write` | write | Write in a conversation |
+| `communication.conversation.oversee` | **risky** | Be a member of every conversation in the scope that is not private (agents only) |
 | `communication.member.manage` | write | Add a member to a circle (they then read its whole history) |
 | `communication.task.assign` | write | Give a task (also needs `message.write`; recorded once, with the stricter mode) |
 | `communication.task.status` | write | Move a task given to you |
@@ -83,6 +84,21 @@ same answer as for a conversation that does not exist. Every grant may be limite
 
 Adding a member is `write`, not `risky`: it stays inside MVD between existing principals, it
 is audited, only a member may do it, and a member could pass the history on anyway.
+
+**Overseeing (ADR 0021).** `communication.conversation.oversee` makes an agent a member of every
+conversation in the scope of the grant that is not private: from the start, or at its next look
+when the conversation is older. Everyone sees it among the members with "(reads along)"
+(`"oversees": true` in the API and tools), and each one it joins later is in the audit log. It
+still needs `communication.conversation.read` to read, and the right to write to answer. The
+membership stops counting when the right ends: the agent then reads nothing, and a mention or task
+for it is refused. The overview of conversations can still name it. An agent that only oversees
+adds no members; a member who adds that agent by hand makes it an ordinary member. A token with a
+restriction oversees only when the restriction names the right. The list of ids at
+`/v0/conversations/{id}/members` names the agent without the mark. It works for agents only, by a
+right of their own or of a role; a person who holds it can hand it on but is not put in any
+conversation. A private conversation is never included, and a grant can leave out spaces. Give the
+right to the role that the agent signs in with: a role's token does not use the agent's own
+rights.
 
 Role templates: `conversation-member` (read, create, write, task status, requests) and
 `conversation-lead` (also add members and give tasks).

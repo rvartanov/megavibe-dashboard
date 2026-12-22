@@ -21,6 +21,7 @@ from typing import Any
 from mvd_agent.runner import Refused, trusted
 
 RIGHTS = ("actions", "ssh", "sudo", "root")
+SESSION_RIGHTS = ("ssh", "root")  # any command, but only within a session
 MAX_MINUTES = 60
 ROLE = re.compile(r"[a-z0-9][a-z0-9-]{0,62}", re.ASCII)
 # Accounts the runner makes; the start of the name keeps them apart from every other account.

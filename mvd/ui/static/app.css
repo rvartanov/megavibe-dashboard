@@ -222,6 +222,8 @@ a.mvd-mon-row:hover .mvd-mon-row__body strong{text-decoration:underline}
 .mvd-settings__status{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2);margin:0}
 .mvd-settings__field{position:relative;display:grid;gap:var(--space-2);padding-top:var(--space-3);border-top:1px solid var(--line)}
 .mvd-settings__field p{margin:0}
+.mvd-settings__form{display:grid;gap:var(--space-3)}
+.mvd-settings__save{position:relative;display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2) var(--space-3)}
 .mvd-settings__clears{display:flex;align-items:center;gap:var(--space-1)}
 .mvd-settings__about{display:grid;grid-template-columns:max-content 1fr;gap:var(--space-1) var(--space-3);margin:0}
 .mvd-settings__about dd{margin:0}
@@ -332,6 +334,9 @@ a.mvd-mon-row:hover .mvd-mon-row__body strong{text-decoration:underline}
 }
 .mvd-chain{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2)}
 .mvd-log td{vertical-align:top}
+.mvd-log__exact>summary{min-height:var(--target-min);align-content:center;cursor:pointer}
+.mvd-log__exact dl{margin:0}
+.mvd-log__exact dd{margin:0 0 var(--space-2);overflow-wrap:anywhere}
 .mvd-nowrap{white-space:nowrap}
 .mvd-break{overflow-wrap:anywhere}
 @media (max-width:40rem){.mvd-log thead{display:none}.mvd-log tr{display:grid;grid-template-columns:auto 1fr;column-gap:var(--space-3);padding:var(--space-3) var(--space-4);border-bottom:1px solid var(--subtle)}.mvd-log td{display:block;padding:0;border:0}.mvd-log td:first-child{grid-row:span 4}.mvd-log td:not(:first-child){grid-column:2}}
@@ -376,3 +381,16 @@ a.mvd-mon-row:hover .mvd-mon-row__body strong{text-decoration:underline}
 /* A long text field that takes focus stays above the phone bar (the design system does this for
    the other fields; a browser scrolls a text field to its cursor). */
 @media (max-width:600px){html{scroll-padding-bottom:calc(var(--destination-height) + env(safe-area-inset-bottom,0px) + var(--space-4))}}
+
+/* Files with a message or a task. Tokens only. */
+.mvd-files{list-style:none;margin:var(--space-2) 0;padding:0;display:grid;grid-template-columns:minmax(0,1fr);gap:var(--space-2)}
+.mvd-files:empty{display:none}
+.mvd-concierge__log .mvd-files li{padding:0;background:none;border:0;max-width:none;margin:0}
+.mvd-picker{display:grid;gap:var(--space-2);margin-bottom:var(--space-3)}
+.mvd-picker .ds-field{margin:0}
+.mvd-picker input[type=file]{height:auto;padding:var(--space-2)}
+.mvd-picker input::file-selector-button{font:inherit;margin-inline-end:var(--space-2)}
+.mvd-file{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2) var(--space-3)}
+.mvd-file__name{flex:1 1 12rem;min-width:0;overflow-wrap:anywhere}
+.mvd-file__picture{display:block;max-width:100%;max-height:20rem;object-fit:contain;border:1px solid var(--subtle)}
+.mvd-files__note{margin:0 0 var(--space-2)}
