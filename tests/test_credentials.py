@@ -219,6 +219,22 @@ def test_the_web_sign_in_needs_both_steps(core: Core) -> None:
     assert all(PASSWORD not in str(e) for e in core.audit.entries())
 
 
+def test_the_account_api_counts_only_passkeys_that_work(core: Core) -> None:
+    who = core.identities.add("person-a", Kind.PERSON)
+    client = browser(core)
+    secret = core.sessions.new_link(who.id)
+    client.post("/api/core/session/link", json={"secret": secret}, headers=ORIGIN)
+    give_passkey(core, who, "a")
+    give_passkey(core, who, "b")
+    assert client.get("/api/core/account/sign-in").json()["passkeys"] == 2
+    with core.store.transaction() as conn:
+        conn.execute(
+            "UPDATE token SET revoked_at = created_at"
+            " WHERE id = (SELECT token FROM passkey WHERE id = 'pk_a')"
+        )
+    assert client.get("/api/core/account/sign-in").json()["passkeys"] == 1
+
+
 def test_the_account_api_manages_password_and_authenticator(core: Core) -> None:
     who = core.identities.add("person-a", Kind.PERSON)
     client = browser(core)

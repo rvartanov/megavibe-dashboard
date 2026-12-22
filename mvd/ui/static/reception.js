@@ -132,11 +132,12 @@ function setupSection(ctx, steps) {
 
 const checkCount = (tree) => tree.reduce((sum, node) => sum + node.checks.length + checkCount(node.children), 0);
 
-// Draws the page. ``me`` is GET /api/core/me; ``changed(count)`` hears how much waits, first
+// Draws the page. ``changed(count)`` hears how much waits, first
 // and after every decision.
-export async function showReception(ctx, me, changed) {
+export async function showReception(ctx, changed) {
   const { main, t, json } = ctx;
   const shown = location.hash;
+  const me = await json("/api/core/me");
   const may = (action) => me.actions.includes(action);
   // One list: undefined without its right, null when it cannot be loaded.
   const read = async (action, load) => {

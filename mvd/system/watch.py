@@ -58,7 +58,7 @@ def watch(core: Core, now: datetime | None = None) -> dict[str, int]:
                 core.events.publish(
                     "system.certificate.expiring",
                     ACTOR,
-                    {**data, "not_after": cert["not_after"], "days": days},
+                    {**data, "not_after": after.isoformat(), "days": days},
                 )
             elif after is not None:
                 core.events.publish("system.certificate.renewed", ACTOR, data)

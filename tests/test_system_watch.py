@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterator
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -70,7 +70,10 @@ def test_a_certificate_close_to_expiry_opens_a_case_until_a_newer_one_is_seen(
     core, _ = world
     soon: dict[str, object] = {
         "host": "app.example.test",
-        "not_after": (NOW + timedelta(days=10)).isoformat(),
+        # An agent writes its own offset; the case gets UTC.
+        "not_after": (NOW + timedelta(days=10))
+        .astimezone(timezone(timedelta(hours=2)))
+        .isoformat(),
     }
     later: dict[str, object] = {
         "host": "app.example.test",
@@ -84,7 +87,7 @@ def test_a_certificate_close_to_expiry_opens_a_case_until_a_newer_one_is_seen(
     assert case.last is not None
     assert case.last.body["data"] == {
         "machine": "server-a",
-        "not_after": soon["not_after"],
+        "not_after": (NOW + timedelta(days=10)).isoformat(),
         "days": 10,
     }
     watch(core, NOW + timedelta(days=1))  # a day later: one more signal, nine days left

@@ -485,7 +485,11 @@ async function renderNav(menu) {
 }
 
 // How much waits for you, on the Reception entry of the menu (waiting.js says what counts).
+// A count that was still being read when a newer one came is dropped.
+let counted = 0;
+
 function showCount(count) {
+  counted += 1;
   for (const link of document.querySelectorAll('.ds-domains a[data-page="reception"]')) {
     link.querySelector(".mvd-count")?.remove();
     if (count) link.insertAdjacentHTML("beforeend", `<span class="mvd-count"><span aria-hidden="true">${count > 99 ? "99+" : count}</span><span class="ds-visually-hidden">${esc(t("nav.waiting", { count }))}</span></span>`);
@@ -493,8 +497,11 @@ function showCount(count) {
 }
 
 async function countWaiting() {
+  counted += 1;
+  const mine = counted;
   const me = await json("/api/core/me");
-  showCount(waitingCount(await loadWaiting(json, me)));
+  const lists = await loadWaiting(json, me);
+  if (mine === counted) showCount(waitingCount(lists));
 }
 
 function showUnknown() {
@@ -507,7 +514,7 @@ async function route() {
   const page = pageFromHash(location.hash) === "dashboard" ? "reception" : pageFromHash(location.hash);
   markCurrent(document.querySelector(".ds-domains"), page);
   try {
-    if (page === "reception") await showReception({ main, t, i18n, json, icons, loadIcon, signin: () => showSignin() }, await json("/api/core/me"), showCount);
+    if (page === "reception") await showReception({ main, t, i18n, json, icons, loadIcon, signin: () => showSignin() }, showCount);
     else if (page === "account" || page === "passkeys") await showPasskeys();
     else if (page === "approvals") await showApprovals({ main, t, i18n, json, signin: () => showSignin() });
     else if (page === "push") await showPush({ main, t, json });
