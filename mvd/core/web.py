@@ -1260,6 +1260,14 @@ def router(core: Core) -> APIRouter:
         # Revoking your own token needs no grant: anyone may switch their own key off.
         action_scope = f"principal:{owner}"
         if owner == who.id:
+            if core.passkeys.owns_token(token_id):
+                core.audit.append(
+                    who.actor, "core.token.revoke", f"{action_scope} token={token_id}", "denied"
+                )
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT,
+                    "this token belongs to a passkey: remove the passkey instead",
+                )
             revoked = core.identities.revoke_token(token_id)
             core.audit.append(
                 who.actor, "core.token.revoke", f"{action_scope} token={token_id}", "ok"

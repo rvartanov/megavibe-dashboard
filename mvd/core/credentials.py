@@ -142,6 +142,10 @@ class CredentialError(Exception):
     """A request about one's own sign-in methods that cannot be done; the text says why."""
 
 
+class LastMethodError(CredentialError):
+    """Removing this would leave the person without a way to sign in."""
+
+
 class SignInFailed(Exception):
     """A password or second step that did not work. ``principal`` is for the audit only."""
 
@@ -371,7 +375,7 @@ class Credentials:
                 "SELECT 1 FROM person_password WHERE principal = ?", (who.id,)
             ).fetchone()
             if has_password and not self._working.passkeys(conn, who.id):
-                raise CredentialError(
+                raise LastMethodError(
                     "this is your last way to sign in: add a passkey before removing the password"
                 )
             removed = conn.execute(

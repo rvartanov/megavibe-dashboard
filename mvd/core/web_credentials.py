@@ -16,7 +16,7 @@ from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, status
 from pydantic import BaseModel, Field
 
 from mvd.core.context import Core
-from mvd.core.credentials import PASSWORD_MAX, CredentialError
+from mvd.core.credentials import PASSWORD_MAX, CredentialError, LastMethodError
 from mvd.core.sessions import COOKIE
 from mvd.core.web import BrowserDep, CallerDep, method_notice, send_mail
 
@@ -77,6 +77,11 @@ def routes(api: APIRouter, core: Core) -> None:
     ) -> dict[str, bool]:
         try:
             core.credentials.remove_password(who, request.cookies.get(COOKIE))
+        except LastMethodError as exc:
+            core.audit.append(
+                who.actor, "core.password.remove", f"principal:{who.id} last-method", "denied"
+            )
+            raise _refused(exc) from None
         except CredentialError as exc:
             raise _refused(exc) from None
         done(who, "core.password.remove", background)

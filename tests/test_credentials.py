@@ -280,4 +280,5 @@ def test_the_web_refuses_to_remove_the_last_way_to_sign_in(core: Core) -> None:
     refused = client.delete("/api/core/account/password", headers=ORIGIN)
     assert refused.status_code == 409
     assert client.get("/api/core/account/sign-in").json()["password"] is True
-    assert all(e.action != "core.password.remove" for e in core.audit.entries())
+    tried = [e.outcome for e in core.audit.entries() if e.action == "core.password.remove"]
+    assert tried == ["denied"]

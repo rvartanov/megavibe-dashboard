@@ -90,3 +90,30 @@ def test_the_account_page_learns_what_may_go(core: Core) -> None:
     give_passkey(core, who)
     assert client.get("/api/core/account/sign-in").json()["password_last"] is False
     assert client.get("/api/core/passkeys").json()[0]["last_method"] is False
+
+
+@pytest.mark.parametrize("dead", [revoke, move])
+def test_a_lone_dead_passkey_may_go(core: Core, dead) -> None:  # type: ignore[no-untyped-def]
+    who = core.identities.add("person-a", Kind.PERSON)
+    give_passkey(core, who)
+    dead(core, "pk_a")
+    assert [p["last_method"] for p in core.passkeys.list_own(who)] == [False]
+    core.passkeys.remove(who, "pk_a")
+    assert core.passkeys.list_own(who) == []
+
+
+def test_the_token_of_your_own_passkey_goes_only_with_the_passkey(core: Core) -> None:
+    who = core.identities.add("person-a", Kind.PERSON)
+    give_passkey(core, who)
+    own_id, _ = core.identities.issue_token(who.id, "script", 1)
+    passkey_token = next(
+        str(t["id"]) for t in core.identities.tokens(who.id) if t["label"] == "passkey: test"
+    )
+    client = browser(core)
+    link = core.sessions.new_link(who.id)
+    assert client.post("/api/core/session/link", json={"secret": link}, headers=ORIGIN).is_success
+    refused = client.delete(f"/api/core/tokens/{passkey_token}", headers=ORIGIN)
+    assert refused.status_code == 409
+    assert [p["last_method"] for p in core.passkeys.list_own(who)] == [True]
+    # Any other token of your own still goes without a grant.
+    assert client.delete(f"/api/core/tokens/{own_id}", headers=ORIGIN).json() == {"revoked": True}

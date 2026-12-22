@@ -566,11 +566,20 @@ class Passkeys:
             conn.execute("DELETE FROM passkey WHERE id = ?", (pk_id,))
         return str(row[1])
 
+    def owns_token(self, token_id: str) -> bool:
+        """Whether a passkey signs in on this token. Such a token goes with its passkey
+        (:meth:`remove`), which keeps the last method and sends the notice."""
+        with self._store.reading() as conn:
+            row = conn.execute("SELECT 1 FROM passkey WHERE token = ?", (token_id,)).fetchone()
+        return row is not None
+
     # -- helpers ----------------------------------------------------------
 
     def _is_last(self, conn: sqlite3.Connection, principal_id: str, pk_id: str) -> bool:
-        others = self._working.passkeys(conn, principal_id) - {pk_id}
-        return not others and not self._working.password(conn, principal_id)
+        # A passkey that does not work takes no way in with it, so it may always go.
+        return self._working.passkeys(conn, principal_id) == {pk_id} and not self._working.password(
+            conn, principal_id
+        )
 
     def _count(self, principal_id: str) -> int:
         with self._store.reading() as conn:

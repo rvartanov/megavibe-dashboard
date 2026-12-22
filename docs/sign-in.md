@@ -34,7 +34,8 @@ cannot be removed while no password is set, and the password cannot be removed w
 is no passkey (409, and the account page greys the button with the reason). Add the other
 method first. Only a method that works counts: not a passkey made for an address this server
 no longer answers for or whose token was revoked, and not a password whose only second step is
-mail while the server sends none.
+mail while the server sends none. A passkey that no longer works may always be removed. The
+token behind your own passkey cannot be revoked by itself (409): remove the passkey.
 
 ## Setting up survives a reload
 
