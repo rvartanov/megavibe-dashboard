@@ -534,7 +534,7 @@ def test_the_forward_sign_in_recipe_works(
         {"pattern": "core.service.use", "scope": "service:svc"},
     ):
         core.permissions.grant(who, by=who, bootstrap=True, **grant)
-    token_id, token = core.identities.issue_token(who.id, "t")
+    token_id, _ = core.identities.issue_token(who.id, "t")
     port = free_port()
     server = uvicorn.Server(
         uvicorn.Config(
