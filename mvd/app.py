@@ -429,6 +429,11 @@ def hub_import(core: Core, source: Path, *, apply: bool) -> HubImportReport:
             f"{handbook.unnamed} registers name nobody who changed them and MVD has no active"
             " first administrator (made by mvd init) to stand in"
         )
+    if handbook.operator and stand_in is None:
+        raise communication_hub.HubImportError(
+            f"{handbook.operator} handbook rows were written with the hub's command line and MVD"
+            " has no active first administrator (made by mvd init) to stand in"
+        )
     if conversations.public_unread and stand_in is None:
         raise communication_hub.HubImportError(
             f"{conversations.public_unread} public conversations have no reader left and MVD"
@@ -448,6 +453,7 @@ def hub_import(core: Core, source: Path, *, apply: bool) -> HubImportReport:
             f" pages={handbook.pages} versions={handbook.versions}"
             f" registers={handbook.registers} entry_versions={handbook.entry_versions}"
             f" values={handbook.values} log={handbook.log} flagged={handbook.flagged}"
+            f" unnamed={handbook.unnamed} operator={handbook.operator}"
             f" conversations={conversations.conversations} members={conversations.members}"
             f" messages={conversations.messages} tasks={conversations.tasks}"
             f" hub_tokens={conversations.tokens}",
