@@ -2,6 +2,8 @@
 
 ## Unreleased / Niet uitgebracht
 
+- `mvd init` with a name MVD cannot use (capitals, spaces) says which names are allowed and changes nothing, instead of ending in a traceback.
+- `mvd init` met een naam die MVD niet kan gebruiken (hoofdletters, spaties) zegt welke namen mogen en wijzigt niets, in plaats van te eindigen in een traceback.
 - The attention list (`GET /v0/attention`, `hub_attention`, `/api/communication/attention`) has the hub's fields: `actions` and `links` per item, `counts.decide`, `counts.waiting` and `later` (always empty in MVD); a mention's `up_to` is the newest unread message of others, and a task for you no longer also counts as an unread message.
 - De aandachtslijst (`GET /v0/attention`, `hub_attention`, `/api/communication/attention`) heeft de velden van de hub: `actions` en `links` per item, `counts.decide`, `counts.waiting` en `later` (in MVD altijd leeg); de `up_to` van een vermelding is het nieuwste ongelezen bericht van anderen, en een taak voor jou telt niet meer ook als ongelezen bericht.
 - Hub `/v0` compatibility listener: setting the status of a task given to someone else answers `403 forbidden`, as the hub did, instead of `400 invalid`.
