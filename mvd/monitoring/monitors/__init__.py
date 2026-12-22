@@ -28,6 +28,9 @@ class PullType:
     validate: Callable[[Check], None]
     # The settings the editor offers. Empty: such a check is added on the server only.
     fields: tuple[Field, ...] = ()
+    # Asks several questions in one look, so it takes seconds: such checks come after the
+    # quick ones in a pass and get a small part of it (``runner.SLOW_SECONDS``).
+    slow: bool = False
 
 
 @dataclass(frozen=True)
@@ -50,14 +53,18 @@ class AgentType:
 PULL: dict[str, PullType] = {
     "http": PullType(http.run, http.validate, http.FIELDS),
     "tls": PullType(tls.run, tls.validate, tls.FIELDS),
-    "site": PullType(site.run, site.validate, site.FIELDS),
+    "site": PullType(site.run, site.validate, site.FIELDS, slow=True),
     "domain": PullType(domain.run, domain.validate, domain.FIELDS),
     "dns": PullType(dns.run, dns.validate, dns.FIELDS),
     "tcp": PullType(tcp.run, tcp.validate, tcp.FIELDS),
     # On its own it can reach nothing; the service puts the app's connection in (``Settings``).
-    repository.TYPE: PullType(repository.monitor(None), repository.validate, repository.FIELDS),
+    repository.TYPE: PullType(
+        repository.monitor(None), repository.validate, repository.FIELDS, slow=True
+    ),
     # Without keys; the service gives those of Settings.
-    usage.TYPE: PullType(usage.monitor(lambda provider: None), usage.validate, usage.FIELDS),
+    usage.TYPE: PullType(
+        usage.monitor(lambda provider: None), usage.validate, usage.FIELDS, slow=True
+    ),
 }
 PUSH: Mapping[str, PushType] = {
     "push": PushType(),
