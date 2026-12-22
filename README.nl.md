@@ -30,6 +30,7 @@ migratiepoort uit ADR 0001 overneemt.
 - Besluit: [ADR 0001](docs/adr/0001-mvd-monorepo.nl.md)
 - Werkregels: [AGENTS.md](AGENTS.md)
 - Domeinen: [docs/domains](docs/domains/)
+- Back-ups: [docs/backup.nl.md](docs/backup.nl.md)
 - Eerder LED-ontwerp (geschiedenis): [docs/history/led](docs/history/led/README.md)
 
 ## Licentie

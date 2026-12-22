@@ -1,0 +1,44 @@
+# What only root can read on this machine, written to a file for mvd-agent (made-up paths).
+# It takes no input, has no network and changes nothing but its own file.
+# Install the agent where only root can write; the program refuses to run as root otherwise.
+# Use the Python of the system (a Python in a home folder is hidden from this unit).
+[Unit]
+Description=Facts for mvd-agent
+
+[Service]
+Type=oneshot
+ExecStart=/opt/mvd-agent/bin/python -I -m mvd_agent.facts
+# Runs as root; the agent's group may read the result.
+Group=mvd-agent
+RuntimeDirectory=mvd-agent-facts
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=yes
+UMask=0027
+TimeoutStartSec=7min
+
+PrivateNetwork=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX
+MemoryDenyWriteExecute=yes
+IPAddressDeny=any
+LockPersonality=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+# Asking a disk about its health needs these two.
+CapabilityBoundingSet=CAP_SYS_RAWIO CAP_SYS_ADMIN
+# Only disks, and only for reading.
+DevicePolicy=closed
+DeviceAllow=block-sd r
+DeviceAllow=block-blkext r
