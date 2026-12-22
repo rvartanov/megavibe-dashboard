@@ -78,6 +78,7 @@ def tools(service: Service, actions: Mapping[str, str], files: Mapping[str, Any]
             label=args.get("label"),
             due_before=args.get("due_before"),
             query=args.get("query"),
+            link=args.get("link"),
             old=args.get("old") is True,
             limit=limit + 1,
         )
@@ -167,6 +168,10 @@ def tools(service: Service, actions: Mapping[str, str], files: Mapping[str, Any]
                     "label": text,
                     "due_before": date,
                     "query": text,
+                    "link": {
+                        "type": "string",
+                        "description": "a link kind such as case, or kind:ref for one thing",
+                    },
                     "old": {"type": "boolean"},
                     "limit": {"type": "integer", "minimum": 1, "maximum": LIST_LIMIT},
                 }

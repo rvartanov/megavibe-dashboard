@@ -106,6 +106,8 @@ class Case:
     closed_by: str | None
     entries: int
     last: Entry | None
+    # The monitoring problem it is about, by its newest signal; None for another kind.
+    incident: int | None = None
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -119,6 +121,7 @@ class Case:
             "closed_by": self.closed_by,
             "entries": self.entries,
             "last": self.last.to_json() if self.last else None,
+            "incident": self.incident,
         }
 
 
@@ -344,6 +347,12 @@ class Cases:
                 " WHERE case_id = ? ORDER BY seq DESC LIMIT 1",
                 (case_id,),
             ).fetchone()
+            signal = conn.execute(
+                "SELECT body FROM concierge_case_entry WHERE case_id = ? AND source = 'signal'"
+                " ORDER BY seq DESC LIMIT 1",
+                (case_id,),
+            ).fetchone()
+        incident = json.loads(signal[0]).get("data", {}).get("incident") if signal else None
         return Case(
             id=str(row[0]),
             kind=str(row[1]),
@@ -354,6 +363,7 @@ class Cases:
             closed_by=row[6],
             entries=int(count),
             last=_entry(last) if last else None,
+            incident=incident if row[1] == INCIDENT and type(incident) is int else None,
         )
 
     def entries(self, case_id: str) -> list[Entry]:

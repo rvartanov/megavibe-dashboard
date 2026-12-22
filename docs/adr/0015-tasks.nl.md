@@ -42,7 +42,7 @@ takenlijst in MVD. Het risico is een vijfde plek die de andere vier naspeelt.
    (een gesprekstaak is de uitzondering, besluit 12). Een eigenaar die dat recht later verliest,
    blijft op de taak staan met de melding "kan dit bord niet lezen".
 4. **Koppelingen zijn getypte verwijzingen, nooit kopieën**: `conversation`, `message`,
-   `case`, `page` (wiki), `resource` (een knoop in de resourceboom: machine, dienst, domein),
+   `case`, `incident` (een storing uit de bewaking, toegevoegd 22-12-2026), `page` (wiki), `resource` (een knoop in de resourceboom: machine, dienst, domein),
    `approval` en `url` (bijvoorbeeld een pull request). Een koppeling bewaart alleen soort en
    id. De titel en de stand (een zaak: open of gesloten) komen van het domein waar hij bij
    hoort, gevraagd met de rechten van de kijker via een kleine koppelingzoeker in de kern, zodat

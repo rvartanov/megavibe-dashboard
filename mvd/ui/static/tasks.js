@@ -40,7 +40,7 @@ function parseRoute() {
 // Whether the page still shows this address; a late answer must not draw over another page.
 const still = (shown) => location.hash === shown;
 
-function errorText(ctx, error) {
+export function errorText(ctx, error) {
   const aboutFile = fileErrorText(ctx, error);
   if (aboutFile) return aboutFile;
   const key = { 202: "waits", 400: "refused", 403: "forbidden", 404: "not_found", 409: "changed", 422: "refused" }[error?.status];
@@ -65,7 +65,7 @@ function dueText(ctx, task) {
   return ctx.t("tasks.due_on", { date: dayText(task.due) });
 }
 
-function ownerText(ctx, owner) {
+export function ownerText(ctx, owner) {
   if (!owner) return ctx.t("tasks.unowned");
   const name = owner.kind === "principal" ? owner.name : ctx.t(`tasks.owner.${owner.kind}`, { name: owner.name });
   return owner.can_read ? name : `${name} (${ctx.t("tasks.owner.cannot_read")})`;
@@ -201,8 +201,8 @@ const options = (list, chosen) =>
 const field = (label, input, hint = "") =>
   `<label class="ds-field"><span class="ds-label">${esc(label)}</span>${input}${hint ? `<span class="ds-hint">${esc(hint)}</span>` : ""}</label>`;
 
-const ownerOptions = (ctx, owners, chosen) =>
-  options([["", ctx.t("tasks.unowned")], ...owners.map((o) => [o.owner, o.kind === "role" || o.kind === "group" ? ctx.t(`tasks.owner.${o.kind}`, { name: o.name }) : o.name])], chosen);
+export const ownerOptions = (ctx, owners, chosen, nobody = ctx.t("tasks.unowned")) =>
+  options([["", nobody], ...owners.map((o) => [o.owner, o.kind === "role" || o.kind === "group" ? ctx.t(`tasks.owner.${o.kind}`, { name: o.name }) : o.name])], chosen);
 
 const ownerRef = (owner) => (!owner ? "" : owner.kind === "principal" ? owner.id : `${owner.kind}:${owner.name}`);
 
@@ -226,7 +226,7 @@ function addForm(ctx, boards, board, mine) {
     </form>`;
 }
 
-const loadOwners = async (ctx, board) => (await ctx.json(`${API}/boards/${encodeURIComponent(board)}/owners`)).owners;
+export const loadOwners = async (ctx, board) => (await ctx.json(`${API}/boards/${encodeURIComponent(board)}/owners`)).owners;
 
 function bindAdd(ctx) {
   const { main, t } = ctx;

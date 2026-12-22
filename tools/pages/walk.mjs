@@ -12,7 +12,7 @@ import axe from "axe-core";
 import { TRUST, launch, name } from "./browser.mjs";
 
 const [base, state] = process.argv.slice(2);
-const MOST = 200; // A page that links to itself in ever new ways must not keep this running.
+const MOST = 300; // A page that links to itself in ever new ways must not keep this running.
 const ALL_VIEWS = [
   { name: "phone", viewport: { width: 390, height: 844 }, locale: "nl-NL", colorScheme: "light" },
   { name: "desktop", viewport: { width: 1280, height: 900 }, locale: "en-GB", colorScheme: "dark" },

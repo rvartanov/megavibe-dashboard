@@ -39,8 +39,8 @@ list in MVD. The risk is a fifth place that copies the other four.
    entity on that role finds the task without a hand-over. The owner must be able to read the
    board; MVD refuses an owner who cannot (a conversation task is the exception, decision 12).
    An owner who loses that right later stays on the task, marked "cannot read this board".
-4. **Links are typed references, never copies**: `conversation`, `message`, `case`, `page`
-   (wiki), `resource` (a node in the resource tree: machine, service, domain), `approval` and
+4. **Links are typed references, never copies**: `conversation`, `message`, `case`,
+   `incident` (a problem of monitoring, added 22-12-2026), `page` (wiki), `resource` (a node in the resource tree: machine, service, domain), `approval` and
    `url` (for example a pull request). A link stores kind and id only. Its title and
    state (a case: open or closed) come from the domain that owns it, asked with the
    viewer's own rights through a small link resolver in core, so REST and MCP answer the same;

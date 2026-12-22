@@ -21,6 +21,7 @@ INCIDENT_READ = "monitoring.incident.read"
 CHECK_RUN = "monitoring.check.run"
 OBSERVATION_RECORD = "monitoring.observation.record"
 INCIDENT_CLOSE = "monitoring.incident.close"
+ALERT_READ = "monitoring.alert.read"
 REGISTRY_READ = "monitoring.registry.read"
 REGISTRY_MANAGE = "monitoring.registry.manage"
 VISITORS_VIEW = "monitoring.visitors.view"
@@ -32,6 +33,10 @@ ACTIONS = (
     Action(CHECK_RUN, Risk.WRITE, "action.monitoring.check.run", proposable=False),
     Action(OBSERVATION_RECORD, Risk.WRITE, "action.monitoring.observation.record"),
     Action(INCIDENT_CLOSE, Risk.WRITE, "action.monitoring.incident.close"),
+    # Which alerts GitHub has open, on ``check:<check-id>``. It changes nothing, but a flaw that
+    # is not fixed yet is not for everyone who sees the status: as a write it is in the log and
+    # in no read-only template.
+    Action(ALERT_READ, Risk.WRITE, "action.monitoring.alert.read", proposable=False),
     # What is watched and how, never a sign-in or a key in an address (``registry.dump``).
     Action(REGISTRY_READ, Risk.READ, "action.monitoring.registry.read"),
     Action(REGISTRY_MANAGE, Risk.RISKY, "action.monitoring.registry.manage"),
