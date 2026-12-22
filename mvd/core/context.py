@@ -29,6 +29,7 @@ from mvd.core.domain import Domain
 from mvd.core.events import EventBus
 from mvd.core.identity import Identities, Kind, Principal, Restriction
 from mvd.core.links import Links
+from mvd.core.machine_checks import MachineChecks
 from mvd.core.oauth import OAuth
 from mvd.core.oidc import OIDC
 from mvd.core.passkeys import Origins, Passkeys
@@ -77,6 +78,8 @@ class Core:
     links: Links
     domains: Sequence[Domain] = field(default_factory=tuple)
     origins: Origins = field(default_factory=Origins)
+    # Checks that machine agents measure; None without a monitoring domain.
+    machine_checks: MachineChecks | None = None
 
     def on_behalf(self, person_id: str, via: str) -> Principal | None:
         """The principal through which ``via`` carries out an instruction of a person (ADR

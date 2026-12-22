@@ -81,6 +81,83 @@ operator wrote down is used as written.
 
 Mail settings are not part of the registry; a `[notify]` table is refused with a hint.
 
+## Network devices over SNMPv3
+
+A router or switch can tell more than "a port answers": whether its internet connection is up,
+how much traffic passes and whether a cable gives errors. `mvd-agent` reads that on a machine in
+the same network (`agent/mvd_agent/checks/snmp.py`). The reader and its judgement are in; the
+registry type `snmp` follows with the agent's own checks
+([#54](https://github.com/rvartanov/megavibe-dashboard/issues/54)), so it cannot be used from the
+registry yet.
+
+- **SNMPv3 with `authPriv` only**: every message is signed (SHA-1, or SHA-256 or SHA-512 with
+  `auth_protocol`) and encrypted (AES-128). There is no v1 or v2c and there are no community
+  strings.
+- **Read only.** GET and GETBULK of a fixed set: `sysUpTime`, `ifName`, `ifOperStatus`,
+  `ifHCInOctets`, `ifHCOutOctets`, `ifInErrors` and `ifOutErrors`. Never SET.
+- **Status.** `failed` when the device does not answer or a watched port is not up (a port that
+  left the device's list counts as down: a dialled connection does that); `degraded` when a port
+  counts more errors a minute than `max_errors_per_minute`; `unknown` when it could not be
+  measured. Traffic and errors come from the difference with the previous measurement; the first
+  one, and the first after a restart of the device, have none.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `host`, `port` | -, 161 | The device, by name or address. |
+| `interfaces` | - | 1 to 6 port names as the device gives them (`ifName`), for example `["wan"]`. |
+| `credential` | - | The vault item with the sign-in, as `folder/name`. Never the secret itself. |
+| `auth_protocol` | `sha` | `sha`, `sha256` or `sha512`; take the strongest the device has. |
+| `max_errors_per_minute` | 10 | In and out together, per port. |
+| `timeout_seconds` | 10 | For the whole reading, at most 60. |
+
+### Setting up the device safely
+
+1. Make one SNMPv3 user on the device, **read only**, security level `authPriv`, with SHA and
+   AES-128. Give it two different long random passwords, used nowhere else.
+2. Switch SNMP v1 and v2c **off** and remove the default communities (`public`, `private`). A
+   device that cannot do this, or that has no `authPriv`, does not get SNMP: use the `tcp` type.
+3. Allow only the address of the machine that measures as SNMP manager, on the device itself and
+   in its firewall, and let the device answer on the inside of the network only. Check from
+   outside that UDP port 161 of the internet address does not answer.
+4. If the device can limit what a user sees (a view), allow only `1.3.6.1.2.1.1.3`,
+   `1.3.6.1.2.1.2.2` and `1.3.6.1.2.1.31.1.1`.
+5. Put the sign-in in the vault as one item, for example `shared/network/router`, with the value
+   `{"user": "...", "auth_password": "...", "priv_password": "..."}` (plain ASCII, passwords of
+   at least 8 characters).
+6. Make a role that may read that folder only (`security.secret.read` on
+   `vault:shared/network`, in the mode free or report: with approve every reading would wait for
+   a person), let an agent of its own fill it, and store that agent's token in a
+   private file (mode 0600) of the agent user on the measuring machine. The machine's own token
+   never reads the vault ([ADR 0006](../adr/0006-central-routes-dns-certificates.md)).
+7. Install the agent there with its extra: `mvd-agent[snmp]` (Python 3.11.5 or newer).
+
+The agent uses the sign-in for at most an hour after it read it, also when the role has ended by
+then. When the device refuses it, the agent reads the vault again, at most every five minutes. It
+never writes the sign-in to disk, a log or an observation. To change the passwords: change the
+vault item first, then the device; the check is `unknown` until both match.
+
+## Health of a machine
+
+`mvd-agent` measures these on its own machine, read only (`agent/mvd_agent/checks/`). The
+measuring is in; the registry types follow with the agent's own checks
+([#54](https://github.com/rvartanov/megavibe-dashboard/issues/54)), so they cannot be used from
+the registry yet. Each is a fixed measurement with limits; there is never a free-form command.
+
+| Type | Settings (default) | Wrong when |
+|---|---|---|
+| `timers` | `timers`: per systemd timer the most hours between two runs, for example `{ "nightly.timer" = 26 }`; at most 20 | `failed`: ran longer ago, is not active, does not exist. After a restart a timer whose last run systemd no longer knows gets its full time first. |
+| `load` | `warn_per_cpu` (1.5), `fail_per_cpu` (4) | The 15-minute load average per processor reaches a limit; a short peak does not count. |
+| `temperature` | `sensors` (the processor), `warn_celsius` (80), `fail_celsius` (95) | The hottest of these sensors reaches a limit. `sensors` holds kernel driver names, for example `["nvme"]`. |
+| `backup` | `marker`, `max_age_hours` (26), `restore_marker`, `restore_max_age_days` (35) | `failed`: no good backup, or too old. `degraded`: the restore test is too old or was never done. |
+
+- **Not there is not a problem.** A machine without such a sensor is `healthy`, with "not
+  available" as its summary and the fact `available` false. Something that is there but cannot be
+  read is `unknown`.
+- **Backup markers.** The backup script touches a file after a success, the restore test another
+  one. The time of the file counts; the agent never reads its content. The registry holds only the
+  name of a marker; the path that belongs to it is in the agent's configuration on the machine, so
+  MVD cannot point the agent at another file.
+
 ## Notices
 
 Notices go through MVD's own mail (Settings › Mail, see [settings.md](../settings.md)) to the

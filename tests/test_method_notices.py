@@ -95,7 +95,7 @@ def test_a_person_with_a_device_also_gets_a_push(core: Core, outbox: Outbox) -> 
     assert client.delete(f"/api/core/passkeys/{added['id']}", headers=ORIGIN).is_success
     found = pushes(core)
     assert len(found) == 3
-    assert {link for _, _, link in found} == {"#/passkeys"}
+    assert {link for _, _, link in found} == {"#/account"}
     assert found[0][0] == "Wijziging in je inlog / Change to your sign-in"
     assert "Add a passkey" in found[0][1]
     assert "Remove a passkey" in found[2][1]

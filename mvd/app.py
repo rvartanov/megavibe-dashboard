@@ -44,6 +44,7 @@ from mvd.core import (
     credentials,
     heartbeat,
     identity,
+    language,
     mail,
     oauth,
     oidc,
@@ -169,6 +170,7 @@ def build_core(
         oidc.SCHEMA,
         wake.SCHEMA,
         push.SCHEMA,
+        language.SCHEMA,
         core_settings.SCHEMA,
         heartbeat.SCHEMA,
     ]
@@ -181,6 +183,7 @@ def build_core(
     perms = Permissions(store, actions)
     for domain in domains:
         perms.add_roles(domain.roles)
+        perms.add_scope_checks(domain.scope_checks)
     server_settings = core_settings.Settings(store, (), environ)
     for domain in domains:
         server_settings.register(domain.settings, domain=domain.name)
@@ -193,8 +196,12 @@ def build_core(
     web_sessions = Sessions(store, identities)
     provider = OIDC(store, identities, web_sessions, perms)
     roles = Roles(store, identities, perms)
-    working = WorkingMethods(allowed.rp_ids(), mail_sender is not None)
     approvals = Approvals(store, perms)
+    fixed_sender = mail_sender
+    working = WorkingMethods(
+        allowed.rp_ids(),
+        lambda: (mail_source() if mail_source else fixed_sender) is not None,
+    )
     core = Core(
         store=store,
         actions=actions,
@@ -235,6 +242,8 @@ def build_core(
         if domain.secret_store is not None:
             # The vault keeps the secrets set on the Settings page (ADR 0011 decision 8).
             server_settings.secrets = domain.secret_store(core)
+        if domain.machine_checks is not None:
+            core.machine_checks = domain.machine_checks(core)
     for domain in domains:
         if domain.links is not None:
             core.links.register(domain.links(core))
