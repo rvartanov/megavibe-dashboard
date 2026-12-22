@@ -311,7 +311,12 @@ def system_watch(core: Core) -> dict[str, int]:
 
 
 def wake_send(core: Core) -> int:
-    """Send the wakes that are due once (``mvd wake send``, and the server's loop)."""
+    """Send the wakes that are due once (``mvd wake send``, and the server's loop), after
+    telling who owns a task that is due today."""
+    try:
+        tasks.pings.ping_due(core)
+    except Exception:  # a fault with one task must not keep every wake waiting
+        log.exception("telling owners of due tasks failed")
     sent = core.wakes.deliver_due()
     heartbeat.beat(core.store, heartbeat.WAKE.name)
     return sent

@@ -2,8 +2,8 @@
 
 One list of open work for people, services and agents
 ([ADR 0015](../adr/0015-tasks.md)). Everything works without AI. Built so far: boards, tasks,
-the API, the MCP tools and the page. Pings and the move of conversation tasks and the
-`waiting` register follow in the ADR's build order.
+the API, the MCP tools, the page and pings. The move of conversation tasks and the
+`waiting` register follows in the ADR's build order.
 
 ## What there is
 
@@ -79,6 +79,14 @@ Under `/api/tasks`:
 page per task (`#/tasks?id=T-42`). Mine puts overdue tasks and those due today first. Dragging
 a card moves it to a column or above another card; the buttons on the task do the same, so
 nothing needs dragging. Reception lists your tasks that are to do, due today or overdue.
+
+## Pings
+
+A new owner is told once, by someone else's change only: a person by push (mail without a
+device), an agent by its wake, a role through everyone who fills it, a group not at all. At
+08:00 in the server's time zone the owner of an open task that is due that day is told once
+per due date; the server's loop does it, or `mvd wake send` from a timer. The message says
+"T-42" with a link, never what the task says. Moving, commenting and closing send nothing.
 
 ## MCP tools
 
