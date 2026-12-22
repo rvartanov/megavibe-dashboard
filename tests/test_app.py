@@ -65,7 +65,8 @@ def test_the_menu_shows_only_what_the_caller_may_see(core: Core, client: TestCli
     assert names[0] == "ui"
     assert {"monitoring", "security", "docs"} <= set(names)
     # Domains that have not moved in yet have no menu entry (ADR 0011).
-    assert not {"communication", "ai"} & set(names)
+    assert not {"ai"} & set(names)
+    assert "communication" in names
     groups = {
         i["path"]: i["group"]
         for d in client.get("/api/core/nav", headers=_auth(viewer)).json()

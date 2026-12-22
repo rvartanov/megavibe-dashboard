@@ -12,6 +12,7 @@ import { showOidc } from "/static/oidc.js";
 import { showSecurity } from "/static/security.js";
 import { showConcierge } from "/static/concierge.js";
 import { showWiki } from "/static/wiki.js";
+import { showConversations } from "/static/conversations.js";
 import { approvalsBlock, showApprovals } from "/static/approvals.js";
 
 // Signed-in browsers hold an HttpOnly session cookie; script never sees a secret.
@@ -438,6 +439,7 @@ async function route() {
     else if (page === "oauth") await showOAuth({ main, t, i18n, json, icons, loadIcon });
     else if (page === "oidc") await showOidc({ main, t, json, passkey: passkeysSupported() ? signInWithPasskey : null });
     else if (page === "docs") await showWiki({ main, t, json, signin: () => showSignin() });
+    else if (page === "conversations") await showConversations({ main, t, json, icons, loadIcon, signin: () => showSignin() });
     else if (page === "concierge") await showConcierge({ main, t, i18n, json, icons, loadIcon, signin: () => showSignin() });
     else if (page === "security") await showSecurity({ main, t, i18n, json, icons, loadIcon, passkey: passkeysSupported() ? signInWithPasskey : null });
     else showDomain(page);
