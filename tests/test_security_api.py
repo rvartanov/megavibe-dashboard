@@ -15,10 +15,10 @@ from fastapi.testclient import TestClient
 
 from mvd import security
 from mvd.app import DOMAINS, build_core, create_app
+from mvd.core import secret_file
 from mvd.core.context import Core
 from mvd.core.identity import Kind
 from mvd.core.sessions import COOKIE, digest
-from mvd.security import service as service_module
 from mvd.security.actions import folder_scope
 from mvd.security.service import Service, Settings, read_key
 from mvd.security.vault import Vault, VaultError
@@ -362,7 +362,7 @@ def _credential(tmp_path: Path, mode: int = 0o440, dir_mode: int = 0o550) -> tup
 def as_service_user(monkeypatch: pytest.MonkeyPatch) -> None:
     """Run as another user: the files this test makes stand for root's credential files."""
     real = os.geteuid()
-    monkeypatch.setattr(service_module, "ROOT_UID", real)
+    monkeypatch.setattr(secret_file, "ROOT_UID", real)
     monkeypatch.setattr(os, "geteuid", lambda: real + 12345)
 
 
@@ -404,7 +404,7 @@ def test_a_credential_of_another_user_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     real = os.geteuid()
-    monkeypatch.setattr(service_module, "ROOT_UID", real + 2)
+    monkeypatch.setattr(secret_file, "ROOT_UID", real + 2)
     monkeypatch.setattr(os, "geteuid", lambda: real + 1)
     creds, key = _credential(tmp_path, dir_mode=0o700)
     with pytest.raises(VaultError, match="private"):
@@ -470,7 +470,7 @@ def test_the_credential_is_opened_through_the_checked_directory(
     other.mkdir()
     (other / "vault-master").write_bytes(b"\x01" * 32)
     os.chmod(other / "vault-master", 0o440)
-    real_ok = service_module._credentials_dir_ok
+    real_ok = secret_file._credentials_dir_ok
 
     def swap_after_check(st: os.stat_result) -> bool:
         ok = real_ok(st)
@@ -478,7 +478,7 @@ def test_the_credential_is_opened_through_the_checked_directory(
         other.rename(creds)
         return ok
 
-    monkeypatch.setattr(service_module, "_credentials_dir_ok", swap_after_check)
+    monkeypatch.setattr(secret_file, "_credentials_dir_ok", swap_after_check)
     assert read_key(key, str(creds)) == KEY
 
 
@@ -487,7 +487,7 @@ def test_a_directory_swapped_for_a_symlink_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     creds, key = _credential(tmp_path)
-    real_name = service_module._credential_name
+    real_name = secret_file._credential_name
 
     def swap_after_resolve(path: Path, credentials: str | None) -> tuple[str, str] | None:
         found = real_name(path, credentials)
@@ -495,6 +495,6 @@ def test_a_directory_swapped_for_a_symlink_is_refused(
         creds.symlink_to(tmp_path / "moved")
         return found
 
-    monkeypatch.setattr(service_module, "_credential_name", swap_after_resolve)
+    monkeypatch.setattr(secret_file, "_credential_name", swap_after_resolve)
     with pytest.raises(VaultError, match="cannot be opened"):
         read_key(key, str(creds))
