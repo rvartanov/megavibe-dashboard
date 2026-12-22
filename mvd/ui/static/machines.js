@@ -7,6 +7,7 @@ import { formatDateTime } from "/static/ds/js/i18n.js";
 import { MACHINE_ROUTE_ICONS, READ_ROUTES, renderMachineRoutes } from "/static/machine_routes.js";
 
 const MANAGE = "system.machine.manage";
+const WATCH = "monitoring.registry.manage";
 const STALE_MS = 5 * 60 * 1000;
 const STATE_ICON = { online: "circle-check", stale: "triangle-alert", waiting: "clock" };
 const STATE_TONE = { online: "mvd-cert--valid", stale: "mvd-cert--expiring", waiting: "" };
@@ -57,15 +58,19 @@ function machineRow(ctx, machine, canManage, canRoutes) {
     ${details}${routes}<span class="mvd-machine__notice" role="status"></span></span>${actions}</li>`;
 }
 
-function reportHtml(ctx, report) {
+// A link to the form for a new check, filled in; for who may change what is watched.
+const watchLink = (ctx, type, setting, value, host) =>
+  ` · <a href="#/monitoring/new?${esc(new URLSearchParams({ type, [setting]: value }).toString())}" aria-label="${esc(ctx.t("system.machine.watch_named", { name: host }))}">${esc(ctx.t("system.machine.watch"))}</a>`;
+
+function reportHtml(ctx, report, canWatch) {
   const t = ctx.t;
   const sites = report.caddy?.sites || [];
   const certs = report.certificates || [];
   const serve = report.tailscale || [];
   const list = (items, render) => (items.length ? `<ul class="mvd-machine__list">${items.map(render).join("")}</ul>` : `<p class="ds-muted">${esc(t("system.machine.none"))}</p>`);
   const site = (s) => `<li><strong>${esc(s.host)}</strong> ${s.upstreams.length ? `→ ${esc(s.upstreams.join(", "))}` : ""}
-    <span class="ds-muted">· ${esc(t(s.managed ? "system.machine.managed" : "system.machine.unmanaged"))}</span></li>`;
-  const cert = (c) => `<li><strong>${esc(c.host)}</strong> <span class="ds-muted">· ${esc(c.issuer || t("system.machine.unknown"))}${c.not_after ? ` · ${esc(t("system.certificate.expires", { date: formatDateTime(c.not_after) }))}` : ""}</span></li>`;
+    <span class="ds-muted">· ${esc(t(s.managed ? "system.machine.managed" : "system.machine.unmanaged"))}</span>${canWatch && !s.host.includes("*") ? watchLink(ctx, "http", "url", `https://${s.host}`, s.host) : ""}</li>`;
+  const cert = (c) => `<li><strong>${esc(c.host)}</strong> <span class="ds-muted">· ${esc(c.issuer || t("system.machine.unknown"))}${c.not_after ? ` · ${esc(t("system.certificate.expires", { date: formatDateTime(c.not_after) }))}` : ""}</span>${canWatch && !c.host.includes("*") ? watchLink(ctx, "tls", "host", c.host, c.host) : ""}</li>`;
   const entry = (e) => `<li>${esc(String(e.port))} · ${esc(e.target)}${e.funnel ? ` <span class="ds-muted">· ${esc(t("system.access.funnel"))}</span>` : ""}</li>`;
   return `<h4>${esc(t("system.machine.sites"))}</h4>${list(sites, site)}
     <h4>${esc(t("system.machine.certificates"))}</h4>${list(certs, cert)}
@@ -106,7 +111,7 @@ export async function renderMachines(ctx, box, has, shown = null) {
       if (!details.open || target.dataset.loaded) return;
       try {
         const machine = await ctx.json(`/api/system/machines/${encodeURIComponent(details.dataset.machine)}`);
-        target.innerHTML = machine.report ? reportHtml(ctx, machine.report) : `<p>${esc(t("system.machine.no_report"))}</p>`;
+        target.innerHTML = machine.report ? reportHtml(ctx, machine.report, has(WATCH)) : `<p>${esc(t("system.machine.no_report"))}</p>`;
         target.dataset.loaded = "1";
       } catch (error) {
         if (error.signin) return location.reload();

@@ -298,6 +298,11 @@ registry hold no control characters or line breaks. A push observation must
 belong to a push check and carry the check's system as `resource_id`; a pull check cannot be
 reported for.
 
+The tab All checks lists everything that is watched. Who holds `monitoring.registry.manage` adds,
+changes, tries, pauses and removes there; a link such as
+`#/monitoring/new?type=tls&host=example.test` opens the form filled in, and nothing happens
+until Save. A person signs in again when the last sign-in is longer than 15 minutes ago.
+
 The page `#/monitoring` shows the same: a status tree (problems start open), the open
 incidents and, only for people who may run checks, a "Run checks now" button.
 
