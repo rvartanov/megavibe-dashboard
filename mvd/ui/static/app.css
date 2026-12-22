@@ -52,6 +52,9 @@
 .mvd-passkeys{display:grid;gap:var(--space-3);list-style:none;margin:0 0 var(--space-4);padding:0}
 .mvd-passkeys .ds-card{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--space-3)}
 .mvd-passkey-add{display:grid;gap:var(--space-3);max-width:var(--entry-width);margin-bottom:var(--space-4)}
+.mvd-password-methods h3{margin-top:var(--space-5)}
+.mvd-totp{display:grid;justify-items:start;gap:var(--space-3)}
+.mvd-totp :is(p,ol){margin:0}
 .mvd-signin form{display:grid;gap:var(--space-3);margin-top:var(--space-4)}
 .mvd-account[hidden],.mvd-account__menu[hidden]{display:none}
 /* Monitoring: the status tree, phone first. Tokens only. */

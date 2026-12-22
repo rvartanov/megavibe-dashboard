@@ -21,7 +21,7 @@ from mvd.core.context import Core
 from mvd.core.identity import Principal
 from mvd.core.machine_checks import Recorded
 from mvd.core.permissions import Mode, strictest
-from mvd.core.web import CallerDep, perform
+from mvd.core.web import CallerDep, perform, person_strong
 from mvd.system import actions, model
 from mvd.system.errors import StateError, SystemProblem
 from mvd.system.machine_routes import MachineRoutes
@@ -66,7 +66,9 @@ class Listener(Strict):
 class Certificate(Strict):
     host: str = Text
     issuer: str | None = Field(default=None, max_length=200)
+    not_before: str | None = Field(default=None, max_length=40)
     not_after: str | None = Field(default=None, max_length=40)
+    verified: StrictBool | None = None  # against the machine's trust store
 
 
 class Serve(Strict):
@@ -156,7 +158,8 @@ def routes(api: APIRouter, core: Core, errors: Any) -> None:
             return perform(core, who, actions.MACHINE_READ, lambda: machines.get(name))
 
     @api.post("/machines", status_code=status.HTTP_201_CREATED)
-    def create_machine(body: NewMachine, who: CallerDep) -> dict[str, str]:
+    def create_machine(body: NewMachine, who: CallerDep, request: Request) -> dict[str, str]:
+        person_strong(request, who, actions.MACHINE_MANAGE, "create")
         with errors():
             return perform(
                 core,
@@ -168,7 +171,8 @@ def routes(api: APIRouter, core: Core, errors: Any) -> None:
             )
 
     @api.post("/machines/{name}/code")
-    def new_code(name: str, who: CallerDep) -> dict[str, str]:
+    def new_code(name: str, who: CallerDep, request: Request) -> dict[str, str]:
+        person_strong(request, who, actions.MACHINE_MANAGE, f"code {name}")
         with errors():
             return perform(
                 core,

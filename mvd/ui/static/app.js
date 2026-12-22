@@ -370,6 +370,7 @@ function showAccountMore() {
 // After a change the page was drawn again: with its password section, or asking to sign in.
 function sayMethods(key) {
   const line = main.querySelector(".mvd-password-methods [role=status]") || document.getElementById("passkeys-status");
+  line.scrollIntoView({ block: "center" });
   line.textContent = t(key);
 }
 
@@ -393,8 +394,12 @@ function showPasswordMethods(box, state) {
        <input class="ds-input" name="address" type="email" autocomplete="email" maxlength="254" required></label>
        <button class="ds-btn" type="submit">${esc(t("account.email.send"))}</button></form>
        ${state.email && canRemoveSecond ? `<button class="ds-btn" type="button" data-act="email-remove">${esc(t("account.email.remove"))}</button>` : ""}`;
+  // A new authenticator can always be set up, also when it is the password's only second step:
+  // the current one works until the first code of the new one is confirmed.
   const totp = state.totp
-    ? `<p>${esc(t("account.totp.on"))}</p>${!canRemoveSecond ? "" : `<button class="ds-btn" type="button" data-act="totp-remove">${esc(t("account.totp.remove"))}</button>`}`
+    ? `<p>${esc(t("account.totp.on"))}</p>${state.totp_setup ? `<p>${esc(t("account.totp.replace_pending"))}</p>` : ""}
+       <button class="ds-btn${state.totp_setup ? " ds-btn--primary" : ""}" type="button" data-act="totp-begin">${esc(t(state.totp_setup ? "account.totp.replace_resume" : "account.totp.replace"))}</button>
+       ${!canRemoveSecond ? "" : `<button class="ds-btn" type="button" data-act="totp-remove">${esc(t("account.totp.remove"))}</button>`}`
     : `<p>${esc(t("account.totp.off"))}</p><button class="ds-btn ds-btn--primary" type="button" data-act="totp-begin">${esc(t(state.totp_setup ? "account.totp.resume" : "account.totp.begin"))}</button>`;
   const password = seconds
     ? `<form data-act="password"><label class="ds-field"><span class="ds-label">${esc(t(state.password ? "account.password.change" : "account.password.new"))}</span>
@@ -429,7 +434,7 @@ function showPasswordMethods(box, state) {
   box.querySelector("[data-act=totp-begin]")?.addEventListener("click", async () => {
     try {
       const setup = await json("/api/core/account/totp", { method: "POST" });
-      showTotpSetup(box, setup);
+      showTotpSetup(box, setup, state.totp);
     } catch (error) {
       if (error.signin) return showSignin();
       say(error.status === 403 ? "passkeys.sign_in_again" : "error.load");
@@ -449,15 +454,17 @@ function showPasswordMethods(box, state) {
     run(() => json("/api/core/account/email/confirm", { method: "POST", body: JSON.stringify({ code: data.get("code").trim() }) }), "account.email.confirmed"));
 }
 
-function showTotpSetup(box, setup) {
+// replacing: there is an authenticator now, which keeps working until this one is confirmed.
+function showTotpSetup(box, setup, replacing) {
   const spaced = setup.secret.replace(/(.{4})/g, "$1 ").trim();
-  box.querySelector(".mvd-totp").innerHTML = `<ol>
+  box.querySelector(".mvd-totp").innerHTML = `${replacing ? `<p>${esc(t("account.totp.replace_pending"))}</p>` : ""}<ol>
       <li>${esc(t("account.totp.step_app"))}</li>
       <li>${esc(t("account.totp.step_key"))}<br><code class="mvd-secret">${esc(spaced)}</code><br>
         <a href="${esc(setup.uri)}">${esc(t("account.totp.open_app"))}</a></li>
       <li>${esc(t("account.totp.step_code"))}</li></ol>
     <form><label class="ds-field"><span class="ds-label">${esc(t("signin.code"))}</span>
     <input class="ds-input" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,8}" maxlength="8" required></label>
+    <p class="mvd-totp-problem" role="alert"></p>
     <button class="ds-btn ds-btn--primary" type="submit">${esc(t("account.totp.confirm"))}</button></form>`;
   box.querySelector(".mvd-totp form").addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -465,10 +472,11 @@ function showTotpSetup(box, setup) {
     try {
       await json("/api/core/account/totp/confirm", { method: "POST", body: JSON.stringify({ code }) });
       await showPasskeys();
-      sayMethods("account.totp.added");
+      sayMethods(replacing ? "account.totp.replaced" : "account.totp.added");
     } catch (error) {
       if (error.signin) return showSignin();
-      box.querySelector("[role=status]").textContent = t(error.status === 403 ? "passkeys.sign_in_again" : "account.totp.wrong_code");
+      // Next to the code: the status line at the top of the section can be out of view.
+      box.querySelector(".mvd-totp-problem").textContent = t(error.status === 403 ? "passkeys.sign_in_again" : "account.totp.wrong_code");
     }
   });
 }

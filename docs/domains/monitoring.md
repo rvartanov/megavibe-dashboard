@@ -120,7 +120,7 @@ Settings per type (`site` refuses a setting it does not know):
 | Type | Settings (default) |
 |---|---|
 | `http` | `url`, `expect_status` (200), `contains`, `health` (false; true for [our own apps](#the-health-answer-of-our-own-apps)), `slow_ms` (3000, slower is degraded), `timeout_seconds` (10). Redirects are not followed. |
-| `tls` | `host`, `port` (443), `warn_days` (30), `fail_days` (7), `timeout_seconds`. An untrusted or mismatched certificate is failed whatever its dates. |
+| `tls` | `host`, `port` (443), `warn_days` (30), `fail_days` (7), `timeout_seconds`. An untrusted or mismatched certificate is failed whatever its dates. A certificate that lives shorter than three times `warn_days` (12 hours from an internal CA, 6 or 45 days from some public ones) is normally renewed after the warning would start, so it is judged by its own lifetime: degraded in its last sixth, and failed in the same proportion as `fail_days` to `warn_days` (the last 28 minutes of 12 hours). |
 | `site` | `url` (the https address of a page that answers 200), `internal_names` (at most 20), `timeout_seconds` (30). See [Public websites](#public-websites-site). |
 | `domain` | `name`, `warn_days`, `fail_days`, `timeout_seconds` (20). Some registries publish no expiry date; then only the status counts. An answer that is not an RDAP domain object (empty, wrong shape, bad date) is `unknown`. |
 | `dns` | `host`, `expect` (a list of addresses; the answer must be exactly this set). |
@@ -329,6 +329,9 @@ of its own (a virtual server) does not need it.
 
 ## Notices
 
+A person gets notices by push, mail, both (the default) or not at all, as chosen on Notifications
+([push.md](../push.md)); severity 1 always goes out. The rest of this section is about the mail.
+
 Notices go through MVD's own mail (Settings › Mail, see [settings.md](../settings.md)) to the
 people on Settings › Notices, **Who gets notices**: people with a confirmed mail address, each
 a mail of their own; nobody picked means the maintainer (the first administrator). The mail is
@@ -403,6 +406,14 @@ ExecStart=/usr/local/bin/mvd monitoring run --data /var/lib/mvd
 [Timer]
 OnCalendar=minutely
 ```
+
+`GET /health` of MVD (no sign-in, always HTTP 200) answers `"status": "warning"` when the last
+scheduled run is more than 10 minutes ago, so an outside check that reads the status notices a
+stopped timer; the next run clears it. A check that looks only at the HTTP code notices
+nothing. It stays `ok` without a registry, with a registry without checks, and as long as the
+scheduled run never ran (not set up yet); the Monitoring page and Settings › Background work
+say so there. A machine that was off for longer, or a timer stopped on purpose while the
+registry stays, is a `warning` too: to stop monitoring for good, take the registry away as well.
 
 ## Actions and roles
 
@@ -513,39 +524,5 @@ a reason, incident events, domain health in the Reception, severity stored on ea
 
 ## Migrating a running Argos
 
-Per the migration gate of [ADR 0001](../adr/0001-mvd-monorepo.md). The plan below must be
-rehearsed once on the test machine with synthetic data before Argos is switched off.
-
-1. **Authority.** Argos has no sign-in and no tokens; it serves a read-only page on a private
-   network. People who read it become `monitoring-watcher` (or `-operator`). Scripts that call
-   `argos record` keep working as `mvd monitoring record` on the machine, or become agents with
-   the scoped grant and restricted token described above. Nothing is gained in other domains.
-2. **Passkeys, passwords, sessions, OAuth.** Not applicable: Argos has none.
-3. **Legacy interfaces.** The Argos page (`argos serve`) and its snapshot JSON
-   (`argos.snapshot/1`) are not served by MVD. The page becomes the MVD Monitoring page (same
-   layout: summary, tiles, incidents, 7-day timeline, history per system). A script that reads
-   the snapshot moves to `GET /api/monitoring/status` with a bearer token of its own: connect it
-   as an AI service or agent with the `monitoring-watcher` role, which reads and changes
-   nothing else. It switches before Argos stops, or Argos keeps running until it has.
-4. **Deliveries (mail).** Move the `[notify]` table of the register into the environment or a
-   mail file outside Git, and the SMTP password credential to the MVD unit. One side owns the
-   mail at any moment: stop the Argos timer before the MVD timer starts, or every problem is
-   mailed twice.
-5. **Timer.** Replace the Argos timer (`argos run --notify`, every minute) with
-   `mvd monitoring run` as shown above, with the same registry file (minus `[notify]`).
-6. **Data.** Take a consistent copy of the Argos database after stopping the Argos timer (the
-   write freeze), then run `mvd monitoring import --data DIR --registry FILE --argos-db COPY`:
-   a dry run that reads everything and prints the counts; add `--apply` to write. It carries
-   over `observation` into `monitoring_observation` (same JSON body, checked against the
-   contract), `daily` into `monitoring_daily` (the uptime bars continue), `check_state` into
-   `monitoring_check_state` (the streaks and the last notice time, so nothing is announced
-   twice) and `incident` into `monitoring_incident` with the same ids (`system_id` and
-   `severity` come from the registry; a closed incident counts as recovered, the only way
-   Argos closes one). Checks that are not in the registry are listed and left out. The import
-   runs once, into empty monitoring tables, in one transaction, and is audited. Reconcile
-   afterwards: the same number of open incidents and the same state per check in
-   `argos status` and `mvd monitoring status`.
-7. **Rollback.** Switch the timers back. Incidents opened or closed in MVD after the cutover are
-   not known to Argos; its streaks catch up within two runs, and the incident history of the
-   window is exported from `monitoring_incident`. Keep Argos installed and its database intact
-   until the rollback window the plan names has passed.
+The plan, with the migration gate, the parallel run, the cutover and the rollback window, is in
+[docs/migration/argos.md](../migration/argos.md) ([Nederlands](../migration/argos.nl.md)).

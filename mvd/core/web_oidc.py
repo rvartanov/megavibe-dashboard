@@ -44,6 +44,7 @@ from mvd.core.oidc import (
     UnknownService,
     service_scope,
 )
+from mvd.core.passkeys import https_host
 from mvd.core.proposals import ProposalFiled
 from mvd.core.sessions import COOKIE
 from mvd.core.sessions import digest as session_digest
@@ -54,6 +55,7 @@ from mvd.core.web import (
     client_key,
     guards_of,
     perform,
+    person_strong,
     refuse_if_throttled,
 )
 from mvd.core.web_oauth import CORS, NO_STORE, _form, issuer_of
@@ -351,7 +353,7 @@ def public_router(core: Core) -> APIRouter:
         proxy hands the browser: a redirect to sign in, the callback's cookie, or 401/403."""
         issuer = _need_issuer(core, request)
         refused = Response(status_code=403, headers=NO_STORE)
-        host = (_one(request, "x-forwarded-host") or "").lower()
+        host = https_host(_one(request, "x-forwarded-host") or "")
         uri = _one(request, "x-forwarded-uri", list_value=False) or ""
         method = (_one(request, "x-forwarded-method") or "").upper()
         if (
@@ -485,7 +487,8 @@ def api_routes(api: APIRouter, core: Core) -> None:
         )
 
     @api.post("/services", status_code=201)
-    def add_service(body: NewService, who: CallerDep) -> dict[str, object]:
+    def add_service(body: NewService, who: CallerDep, request: Request) -> dict[str, object]:
+        person_strong(request, who, manage, f"register {body.name}")
         confidential = body.confidential
         if confidential is None:
             confidential = bool(body.redirect_uris) and not body.forward
@@ -521,7 +524,10 @@ def api_routes(api: APIRouter, core: Core) -> None:
         return {**service.to_json(), "client_secret": secret}
 
     @api.put("/services/{name}")
-    def change_service(name: str, body: ServiceChange, who: CallerDep) -> dict[str, object]:
+    def change_service(
+        name: str, body: ServiceChange, who: CallerDep, request: Request
+    ) -> dict[str, object]:
+        person_strong(request, who, manage, f"update {name}")
         changes = body.model_dump(include=body.model_fields_set)
         # The audit names the fields and how many redirect addresses there are now, never an
         # address.
@@ -547,7 +553,8 @@ def api_routes(api: APIRouter, core: Core) -> None:
         return {**service.to_json(), "client_secret": secret}
 
     @api.post("/services/{name}/enable")
-    def enable_service(name: str, who: CallerDep) -> dict[str, bool]:
+    def enable_service(name: str, who: CallerDep, request: Request) -> dict[str, bool]:
+        person_strong(request, who, manage, f"enable {name}")
         try:
             changed = perform(
                 core,
@@ -577,7 +584,8 @@ def api_routes(api: APIRouter, core: Core) -> None:
         return {"disabled": True, "changed": changed}
 
     @api.post("/services/{name}/secret")
-    def rotate_secret(name: str, who: CallerDep) -> dict[str, str]:
+    def rotate_secret(name: str, who: CallerDep, request: Request) -> dict[str, str]:
+        person_strong(request, who, manage, f"rotate-secret {name}")
         try:
             secret = perform(
                 core,

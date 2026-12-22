@@ -30,6 +30,7 @@ from mvd.core.web import (
     bad_request,
     browser_session,
     perform,
+    person_strong,
     require_strong,
 )
 
@@ -130,7 +131,11 @@ def routes(api: APIRouter, core: Core) -> None:
         return _role_json(core, role)
 
     @api.put("/estate/roles/{role_id}/active")
-    def set_role_active(role_id: str, body: RoleActive, who: CallerDep) -> dict[str, Any]:
+    def set_role_active(
+        role_id: str, body: RoleActive, who: CallerDep, request: Request
+    ) -> dict[str, Any]:
+        if body.active:
+            person_strong(request, who, MANAGE, f"role:{role_id}")
         perform(
             core,
             who,
@@ -142,7 +147,10 @@ def routes(api: APIRouter, core: Core) -> None:
         return _role_json(core, role_of(role_id))
 
     @api.post("/estate/roles/{role_id}/grants", status_code=201)
-    def grant_to_role(role_id: str, body: NewRoleGrant, who: CallerDep) -> dict[str, Any]:
+    def grant_to_role(
+        role_id: str, body: NewRoleGrant, who: CallerDep, request: Request
+    ) -> dict[str, Any]:
+        person_strong(request, who, "core.grant.manage", f"role:{role_id}")
         grant = perform(
             core,
             who,
@@ -167,13 +175,11 @@ def routes(api: APIRouter, core: Core) -> None:
     def assign(
         role_id: str, body: NewAssignment, who: CallerDep, request: Request
     ) -> dict[str, Any]:
+        person_strong(request, who, MANAGE, f"role:{role_id} assign={body.principal}")
         if who.standing is None and core.identities.created_by(body.principal) == who.id:
-            # Giving another role to a connection you made yourself (plan step 0c) widens a
-            # live credential, so it asks what connecting asks: a fresh, strong sign-in.
-            fresh = browser_session(request)
-            if fresh.id != who.id:
-                raise HTTPException(status.HTTP_403_FORBIDDEN, "sign in again")
-            require_strong(request, who, MANAGE, f"role:{role_id} assign={body.principal}")
+            # Another role for a connection you made yourself (plan step 0c) is a person's
+            # choice in the browser, never an agent's.
+            browser_session(request)
 
         def run() -> Any:
             target = core.identities.get(body.principal)

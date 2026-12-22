@@ -3,10 +3,20 @@ the token file and the address check."""
 
 from __future__ import annotations
 
+import contextlib
 import os
+import socket
+import ssl
+import threading
+from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import NameOID
 from mvd_agent import collect, messages
 from mvd_agent.client import AgentError, call, check_url, read_token, write_token
 
@@ -104,6 +114,89 @@ def test_certificates_skip_wildcards_and_addresses(monkeypatch: pytest.MonkeyPat
     monkeypatch.setattr(collect, "certificate", lambda host: seen.append(host) or {"host": host})
     collect.certificates(["app.example.test", "*.example.test", "10.0.0.1", "localhost"])
     assert seen == ["app.example.test"]
+
+
+HOST = "app.example.test"
+UNKNOWN = {
+    "host": HOST,
+    "issuer": None,
+    "not_before": None,
+    "not_after": None,
+    "verified": None,
+}
+
+
+@contextlib.contextmanager
+def tls_server(pem: Path, start: datetime, end: datetime, names: list[str]) -> Iterator[int]:
+    """A TLS server on loopback with a certificate of its own for ``names``."""
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Example CA")])
+    made = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(1)
+        .not_valid_before(start)
+        .not_valid_after(end)
+        .add_extension(x509.SubjectAlternativeName([x509.DNSName(n) for n in names]), False)
+        .sign(key, hashes.SHA256())
+    )
+    pem.write_bytes(
+        made.public_bytes(serialization.Encoding.PEM)
+        + key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+    )
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(pem)
+    with socket.create_server(("127.0.0.1", 0)) as listening:
+
+        def serve() -> None:
+            with contextlib.suppress(OSError):  # until the listener closes
+                while True:
+                    raw, _peer = listening.accept()
+                    with raw, contextlib.suppress(OSError):
+                        context.wrap_socket(raw, server_side=True).close()
+
+        threading.Thread(target=serve, daemon=True).start()
+        yield listening.getsockname()[1]
+
+
+@pytest.mark.parametrize("age", [timedelta(hours=1), timedelta(days=2)], ids=["valid", "expired"])
+def test_a_certificate_is_reported_with_its_dates_and_whether_it_verified(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, age: timedelta
+) -> None:
+    start = datetime.now(UTC).replace(microsecond=0) - age
+    end = start + timedelta(hours=12)
+    pem = tmp_path / "server.pem"
+    found = {
+        "host": HOST,
+        "issuer": "Example CA",
+        "not_before": start.isoformat(),
+        "not_after": end.isoformat(),
+    }
+    with tls_server(pem, start, end, [HOST]) as port:
+        # Not trusted here: the dates are still read, so an expiry cannot go unnoticed.
+        assert collect.certificate(HOST, port) == {**found, "verified": False}
+        monkeypatch.setenv("SSL_CERT_FILE", str(pem))
+        trusted = end > datetime.now(UTC)
+        assert collect.certificate(HOST, port) == {**found, "verified": trusted}
+
+
+def test_a_certificate_for_another_name_says_nothing_about_this_one(tmp_path: Path) -> None:
+    start = datetime.now(UTC) - timedelta(hours=1)
+    pem = tmp_path / "server.pem"
+    with tls_server(pem, start, start + timedelta(hours=12), ["other.example.test"]) as port:
+        assert collect.certificate(HOST, port) == UNKNOWN
+
+
+def test_a_host_that_does_not_answer_has_an_unknown_certificate() -> None:
+    with socket.create_server(("127.0.0.1", 0)) as taken:
+        port = taken.getsockname()[1]
+    assert collect.certificate(HOST, port) == UNKNOWN
 
 
 def test_the_token_file_is_private(tmp_path: Path) -> None:

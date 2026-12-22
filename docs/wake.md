@@ -11,7 +11,8 @@ that agent (ADR 0004 decision 7, ADR 0009 decision 5).
 | None | Nothing; the agent looks when it is opened. |
 
 Setting an option needs `core.wake.manage` (risky, decided by a person, asked for by name).
-An agent cannot set its own. `GET /api/core/wake` lists the options, `PUT
+An agent cannot set its own, and a person does it in a fresh browser session after a strong
+sign-in (see [sign-in](sign-in.md)), not with a bearer token. `GET /api/core/wake` lists the options, `PUT
 /api/core/wake/<principal>` sets one (`{"kind": "webhook", "url": "https://..."}` or
 `{"kind": "schedule", "every_minutes": 30}`), `DELETE` removes it.
 

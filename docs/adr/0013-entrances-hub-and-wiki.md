@@ -58,7 +58,9 @@ agents (MoMo, ONE, Codex) every day.
    status** move into the `communication` domain, rewritten on `mvd.core`: participants become
    principals (people and agents), hub tokens become MVD tokens bound to their principal, hub
    domains become scopes, every action is registered with a risk level. The hub's wake routes
-   and beacons map onto core wake (ADR 0009 step 4); push stays off until there is a reason.
+   and beacons map onto core wake (ADR 0009 step 4). A person gets a push for a mention or a
+   private message (changed 22-12-2026; first it stayed off): the kind and the sender's name,
+   never message text, held during quiet hours, and each person can turn it off (#153).
 8. **Nav:** "Conversations" in the AI group; unread mentions and tasks join "Waits on you".
 9. **MCP tools keep their names** (`hub_*`), so agents do not change prompts; their actions
    and grants are MVD's.

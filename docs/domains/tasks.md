@@ -2,8 +2,8 @@
 
 One list of open work for people, services and agents
 ([ADR 0015](../adr/0015-tasks.md)). Everything works without AI. Built so far: boards, tasks,
-the API, the MCP tools and the page. Pings and the move of conversation tasks and the
-`waiting` register follow in the ADR's build order.
+the API, the MCP tools, the page, pings, and the tasks from conversations and from the
+`waiting` register.
 
 ## What there is
 
@@ -79,6 +79,43 @@ Under `/api/tasks`:
 page per task (`#/tasks?id=T-42`). Mine puts overdue tasks and those due today first. Dragging
 a card moves it to a column or above another card; the buttons on the task do the same, so
 nothing needs dragging. Reception lists your tasks that are to do, due today or overdue.
+
+Under Mine a folded block "From elsewhere" lists the open cases and the approvals and proposals
+you may decide, from their own lists; they are not tasks. A case has "Make a task of this", there
+and on the Concierge page: it opens the add form with the case's name as the title, and the
+task links to the case. Closing the case does not close the task; the link then says "closed".
+
+## Pings
+
+A new owner is told once, by someone else's change only: a person as they chose for
+tasks on Notifications (push, mail, both or none), an agent by its wake, a role through everyone who fills it, a group not at all. At
+08:00 in the server's time zone the owner of an open task that is due that day is told once
+per due date; the server's loop does it, or `mvd wake send` from a timer. The message says
+"A task for you" or "A task for today" and "T-42", with a link, never what the task says. Moving, commenting and closing send nothing.
+
+A person who may not read the board of a task given to them in a conversation gets a link to
+that conversation instead.
+
+## Tasks from conversations and from `waiting`
+
+- **A message of kind `task`** makes a task, owned by its assignee, on the board named like the
+  conversation's space (else `estate`), in the same transaction. It copies no word: a member of
+  the conversation sees its first 200 characters as its title, anyone else "Task from a conversation"
+  (`title_label` in the API). Give it a title of its own by changing the title.
+- **One status.** `open` is `todo`; `accepted` is `doing` or `waiting`; `done` is `done`;
+  `refused` is closed as `refused` or `dropped`. The assignee moves it with `hub_task_status`
+  and needs no right on the board; a change on the board is written on the message.
+- **An entry of the register `waiting`** is a task on `estate` for the person named at the
+  import. Its first 200 characters are the title. Closing or reopening the task writes a new version of
+  the entry with the task's number as the reason; retiring an entry closes its task as `dropped`,
+  and that task opens again only by putting the entry back in use.
+  A new text in the entry replaces title and text of the task; a changed title on the board
+  does not go back to the entry.
+- **`mvd tasks import --data DIR --waiting-owner NAME [--apply]`** gives the conversation tasks
+  and open `waiting` entries that `mvd hub import` brought in their task, with their old dates
+  and makers. Without `--apply` it only counts. It tells nobody, changes no message or entry,
+  and running it again adds only what has no task yet. Until it has run, an older message keeps
+  its own status and `waiting` is an ordinary register.
 
 ## MCP tools
 

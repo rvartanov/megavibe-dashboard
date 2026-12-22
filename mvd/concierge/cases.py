@@ -147,8 +147,15 @@ class Cases:
     """Cases on the core store. Opening and clearing follow from events and are recorded as
     the case's own entries; closing by hand runs inside ``perform`` and is audited there."""
 
-    def __init__(self, store: Store, on_signal: Callable[[], None] | None = None) -> None:
+    def __init__(
+        self,
+        store: Store,
+        on_signal: Callable[[], None] | None = None,
+        on_open: Callable[[str], None] | None = None,
+    ) -> None:
         self._store = store
+        # Called with the kind of a new case, not on news: pushes to people (ADR 0014).
+        self._on_open = on_open
         # Called after a new signal (a new case, or news on an open one): wakes the
         # Concierge (ADR 0009 decision 5). The same state told again calls nothing.
         self._on_signal = on_signal
@@ -207,6 +214,8 @@ class Cases:
             self._add(conn, case_id, "signal", ACTOR, body)
         if self._on_signal is not None:
             self._on_signal()
+        if row is None and self._on_open is not None:
+            self._on_open(kind)
         return case_id
 
     @staticmethod

@@ -15,11 +15,19 @@ short ping from an agent or a person that arrives there.
 - **Mail is the fallback**: with no device, or when every device failed
   :data:`MAX_TRIES` times, the message goes by mail when the person has a confirmed address.
   A mail that fails is tried again, up to :data:`MAIL_TRIES` times.
+- An **event** (:meth:`Push.event`) is a message MVD sends itself when something happens for
+  a person: a mention, a task, a case, a monitoring problem. It has a fixed title, a name and
+  a link, never the text someone wrote. Events within :data:`BUNDLE`, or in the same quiet
+  hours, become one message; past :data:`PER_HOUR` messages they wait together, so none is
+  lost. An urgent event goes at once, on its own.
+- A **choice** per person and kind of event (:data:`EVENTS`): push, mail, both or none.
+  Security notices (:meth:`Push.from_system`) follow no choice.
 """
 
 from __future__ import annotations
 
 import json
+import logging
 import re
 import secrets
 import sqlite3
@@ -36,6 +44,8 @@ from mvd.core import i18n, webpush
 from mvd.core.identity import Identities, Kind, Principal
 from mvd.core.storage import Migration, Schema, Store
 
+log = logging.getLogger(__name__)
+
 SEND = "core.push.send"
 URGENT = "core.push.urgent"
 
@@ -44,10 +54,11 @@ MAX_DEVICES = 10
 MAX_TRIES = 3
 MAIL_TRIES = 5
 MAX_PAUSE = timedelta(hours=1)
-LEASE = timedelta(minutes=2)
+LEASE = timedelta(minutes=5)  # longer than ten slow devices and a mail take
 TIMEOUT = 10.0
 TTL_SECONDS = 24 * 3600
 MAX_TITLE, MAX_TEXT, MAX_LINK, MAX_NAME = 100, 500, 300, 60
+MAX_SUBJECT = 200
 DEFAULT_QUIET = ("23:00", "08:00")
 DEFAULT_ZONE = "UTC"
 # The push services of the platforms (Apple, Google, Mozilla, Microsoft): a device address
@@ -58,6 +69,21 @@ PUSH_HOSTS = (
     "push.services.mozilla.com",
     "notify.windows.com",
 )
+# How long an event waits for others to share its message.
+BUNDLE = timedelta(seconds=30)
+# How long MVD remembers that a person was told about an event (``ref``).
+KEEP_TOLD = timedelta(days=180)
+# The kinds of event a person chooses a way for, with the way while nothing is chosen:
+# ``both`` where MVD already sent a mail of its own before there was push.
+WAYS = ("push", "mail", "both", "none")
+EVENTS = {
+    "approval": "both",
+    "mention": "push",
+    "task": "push",
+    "case": "push",
+    "monitoring": "both",
+    "message": "push",  # from an agent or a person through ``core.push.send``
+}
 _CLOCK = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
 _LINK = re.compile(r"(#/|/)[A-Za-z0-9._~!$&'()*+,;=:@/?#%-]*")
 
@@ -107,6 +133,31 @@ SCHEMA = Schema(
                 "CREATE INDEX push_message_sender ON push_message (principal, sender, created_at)",
             ),
         ),
+        Migration(
+            2,
+            "a choice per kind of event, and events in one message",
+            (
+                """CREATE TABLE push_choice (
+                    principal   TEXT NOT NULL REFERENCES principal(id),
+                    event       TEXT NOT NULL,
+                    way         TEXT NOT NULL CHECK (way IN ('push', 'mail', 'both', 'none')),
+                    PRIMARY KEY (principal, event)
+                ) STRICT""",
+                # The events a person was already told about, so a retry never tells twice.
+                """CREATE TABLE push_told (
+                    principal   TEXT NOT NULL REFERENCES principal(id),
+                    ref         TEXT NOT NULL,
+                    at          TEXT NOT NULL,
+                    PRIMARY KEY (principal, ref)
+                ) STRICT""",
+                # push: to the devices, by mail when none takes it; push_only: a mail goes
+                # anyway, so no fallback; mail: by mail only.
+                "ALTER TABLE push_message ADD COLUMN way TEXT NOT NULL DEFAULT 'push'"
+                " CHECK (way IN ('push', 'push_only', 'mail'))",
+                # The events in this message as JSON; NULL for a message with its own text.
+                "ALTER TABLE push_message ADD COLUMN bundle TEXT",
+            ),
+        ),
     ),
 )
 
@@ -127,6 +178,8 @@ def http_post(url: str, headers: Mapping[str, str], body: bytes) -> int:
 
 # MVD itself as the sender of its own messages (approvals, problems).
 SYSTEM_SENDER = Principal(id="system:mvd", name="MVD", kind=Kind.AGENT, active=True)
+# Events have a sender of their own, so they never use up the limit of the security notices.
+EVENT_SENDER = "system:mvd/event"
 
 
 class PushError(ValueError):
@@ -141,10 +194,29 @@ def _parse(text: str) -> datetime:
     return datetime.fromisoformat(text)
 
 
-def both(key: str) -> str:
+def both(key: str, **values: object) -> str:
     """A text MVD writes itself, Dutch then English: a push message has no language of its
     own, like MVD's mails."""
-    return f"{i18n.translate(key, 'nl')} / {i18n.translate(key, 'en')}"
+    return f"{i18n.translate(key, 'nl', **values)} / {i18n.translate(key, 'en', **values)}"
+
+
+def _bundle_texts(bundle: Mapping[str, Any]) -> tuple[str, str]:
+    """Title and text of a message for one or more events: the one event's own words, or
+    how many there are of each kind."""
+    counts: dict[str, int] = bundle["counts"]
+    total = sum(counts.values())
+    if bundle["key"]:
+        subject = str(bundle["subject"]) or both("push.event.open")
+        return both(str(bundle["key"])), subject if total == 1 else f"{subject} ({total}x)"
+
+    def kinds(language: str) -> str:
+        return ", ".join(
+            f"{i18n.translate('push.kind.' + e, language)}: {counts[e]}"
+            for e in EVENTS
+            if e in counts
+        )
+
+    return both("push.event.several", count=total), f"{kinds('nl')} / {kinds('en')}"
 
 
 def check_endpoint(endpoint: str) -> str:
@@ -383,6 +455,42 @@ class Push:
             )
         return self.quiet(who)
 
+    # Choices --------------------------------------------------------------------------
+
+    def _choice(self, conn: sqlite3.Connection, principal_id: str, event: str) -> str:
+        row = conn.execute(
+            "SELECT way FROM push_choice WHERE principal = ? AND event = ?", (principal_id, event)
+        ).fetchone()
+        return str(row[0]) if row else EVENTS[event]
+
+    def choices(self, who: Principal) -> list[dict[str, str]]:
+        """Per kind of event how ``who`` is told, in a fixed order."""
+        with self._store.reading() as conn:
+            return [{"event": e, "way": self._choice(conn, who.id, e)} for e in EVENTS]
+
+    def set_choice(self, who: Principal, event: str, way: str) -> None:
+        if event not in EVENTS:
+            raise PushError("unknown kind of event")
+        if way not in WAYS:
+            raise PushError("a way is push, mail, both or none")
+        with self._store.transaction() as conn:
+            conn.execute(
+                "INSERT INTO push_choice (principal, event, way) VALUES (?, ?, ?)"
+                " ON CONFLICT (principal, event) DO UPDATE SET way = excluded.way",
+                (who.id, event, way),
+            )
+
+    def ways(self, principal_id: str, event: str, *, always: bool = False) -> tuple[bool, bool]:
+        """Whether an event of this kind goes to the person by push and by mail. Without a
+        device what would be pushed is mailed. ``always``: too urgent for one way only or
+        for none, so a mail goes along with the push."""
+        with self._store.reading() as conn:
+            way = self._choice(conn, principal_id, event)
+        if always and way != "mail":
+            way = "both"
+        push = way in ("push", "both") and self.has_devices(principal_id)
+        return push, way in ("mail", "both") or (way == "push" and not push)
+
     # Sending --------------------------------------------------------------------------
 
     def recipient(self, name_or_id: str) -> Principal:
@@ -400,11 +508,182 @@ class Push:
         return row is not None
 
     def from_system(
-        self, to: Principal, title: str, text: str, link: str = "", urgent: bool = False
+        self,
+        to: Principal,
+        title: str,
+        text: str,
+        link: str = "",
+        urgent: bool = False,
+        *,
+        mailed: bool = False,
     ) -> dict[str, str]:
-        """A message MVD itself sends (an approval that waits, a problem): no grant, the
-        same limits, as sender ``system:mvd``."""
-        return self.send(SYSTEM_SENDER, to, title, text, link, urgent)
+        """A message MVD itself sends (an approval that waits, a security notice): no grant,
+        the same limits, as sender ``system:mvd``, and no choice of the person. ``mailed``:
+        the caller sends a mail of its own, so this one never falls back to mail."""
+        return self.send(SYSTEM_SENDER, to, title, text, link, urgent, mailed=mailed)
+
+    def event(
+        self,
+        to: Principal,
+        event: str,
+        key: str,
+        link: str,
+        subject: str = "",
+        *,
+        ref: str = "",
+        urgent: bool = False,
+        always: bool = False,
+        mailed: bool = False,
+        now: datetime | None = None,
+    ) -> str:
+        """Tell a person that something happened for them, the way they chose for this kind
+        (:data:`EVENTS`). ``key`` is the catalogue text of the title; ``subject`` a name (who
+        or what), never text someone wrote. With ``ref`` the person hears about it once.
+        ``always``: too urgent to leave out (:meth:`ways`). ``mailed``: the caller sends its
+        own mail when :meth:`ways` says so. Joins the transaction around it. Returns
+        ``queued``, ``off`` (nothing to send), ``told`` (this ``ref`` before) or
+        ``skipped`` (not an active person)."""
+        if event not in EVENTS:
+            raise PushError("unknown kind of event")
+        clean_link = check_link(link)
+        name = " ".join(subject.split())[:MAX_SUBJECT]
+        both(key)  # a missing text fails here, not in the queue
+        if to.kind is not Kind.PERSON or not to.active:
+            return "skipped"
+        moment = now or datetime.now(UTC)
+        with self._store.unit() as conn:
+            push, mail = self.ways(to.id, event, always=always)
+            rows = [w for w, on in (("push_only" if mail else "push", push), ("mail", mail)) if on]
+            if mailed and mail:
+                rows.remove("mail")
+            if not rows:
+                return "off"
+            if ref:
+                new = conn.execute(
+                    "INSERT INTO push_told (principal, ref, at) VALUES (?, ?, ?)"
+                    " ON CONFLICT DO NOTHING",
+                    (to.id, ref, _iso(moment)),
+                ).rowcount
+                if not new:
+                    return "told"
+                conn.execute("DELETE FROM push_told WHERE at < ?", (_iso(moment - KEEP_TOLD),))
+            for way in rows:
+                self._bundle(conn, to.id, way, event, key, name, clean_link, urgent, moment)
+        return "queued"
+
+    def _bundle(
+        self,
+        conn: sqlite3.Connection,
+        principal_id: str,
+        way: str,
+        event: str,
+        key: str,
+        subject: str,
+        link: str,
+        urgent: bool,
+        moment: datetime,
+    ) -> None:
+        """Add an event to the message that still waits for this person, or start one."""
+        waiting = None
+        if not urgent:
+            waiting = conn.execute(
+                "SELECT id, bundle, link FROM push_message WHERE principal = ? AND sender = ?"
+                " AND (way = 'mail') = ? AND state = 'waiting' AND urgent = 0 AND tries = 0"
+                " AND claimed_until IS NULL AND bundle IS NOT NULL ORDER BY created_at LIMIT 1",
+                (principal_id, EVENT_SENDER, way == "mail"),
+            ).fetchone()
+        if waiting is not None:
+            bundle = json.loads(waiting[1])
+            bundle["counts"][event] = bundle["counts"].get(event, 0) + 1
+            if (bundle["key"], bundle["subject"]) != (key, subject) or waiting[2] != link:
+                bundle["key"] = bundle["subject"] = ""
+            title, text = _bundle_texts(bundle)
+            conn.execute(
+                "UPDATE push_message SET bundle = ?, title = ?, body = ?, link = ?,"
+                # One event without a mail of its own: the whole message may fall back to mail.
+                " way = CASE WHEN way = 'push_only' THEN ? ELSE way END WHERE id = ?",
+                (
+                    json.dumps(bundle),
+                    title,
+                    text,
+                    link if waiting[2] == link else "#/",
+                    way,
+                    waiting[0],
+                ),
+            )
+            return
+        bundle = {"key": key, "subject": subject, "counts": {event: 1}}
+        title, text = _bundle_texts(bundle)
+        due = moment
+        if not urgent:
+            due += BUNDLE
+            # At the limit the next message waits until the oldest of this hour is an hour old.
+            recent = conn.execute(
+                "SELECT created_at FROM push_message WHERE principal = ? AND sender = ?"
+                " AND (way = 'mail') = ? AND urgent = 0 AND created_at > ? ORDER BY created_at DESC"
+                " LIMIT 1 OFFSET ?",
+                (
+                    principal_id,
+                    EVENT_SENDER,
+                    way == "mail",
+                    _iso(moment - timedelta(hours=1)),
+                    PER_HOUR - 1,
+                ),
+            ).fetchone()
+            if recent is not None:
+                due = max(due, _parse(recent[0]) + timedelta(hours=1))
+            due = _quiet_until(conn, principal_id, due) or due
+        self._insert(
+            conn,
+            principal_id,
+            EVENT_SENDER,
+            "message",
+            title,
+            text,
+            link,
+            urgent,
+            moment,
+            due,
+            way,
+            json.dumps(bundle),
+        )
+
+    @staticmethod
+    def _insert(
+        conn: sqlite3.Connection,
+        principal_id: str,
+        sender: str,
+        kind: str,
+        title: str,
+        text: str,
+        link: str,
+        urgent: bool,
+        moment: datetime,
+        due: datetime,
+        way: str,
+        bundle: str | None = None,
+    ) -> str:
+        message_id = "pm_" + secrets.token_hex(10)
+        conn.execute(
+            "INSERT INTO push_message (id, principal, sender, kind, title, body, link, urgent,"
+            " created_at, due_at, state, way, bundle)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'waiting', ?, ?)",
+            (
+                message_id,
+                principal_id,
+                sender,
+                kind,
+                title,
+                text,
+                link,
+                int(urgent),
+                _iso(moment),
+                _iso(due),
+                way,
+                bundle,
+            ),
+        )
+        return message_id
 
     def sent_by_system(self, principal_id: str, link: str) -> bool:
         """Whether MVD itself already queued a message with this link for this person."""
@@ -425,10 +704,13 @@ class Push:
         link: str = "",
         urgent: bool = False,
         now: datetime | None = None,
+        *,
+        mailed: bool = False,
     ) -> dict[str, str]:
         """Put a message in the queue (the caller checked ``core.push.send``, and
         ``core.push.urgent`` when urgent). Returns its id and ``queued``, ``limited`` (the
-        one "more waiting" message of this hour went instead) or ``dropped``."""
+        one "more waiting" message of this hour went instead), ``dropped``, or ``off`` when
+        the person chose to get no messages from agents and people."""
         if to.kind is not Kind.PERSON or not to.active:
             raise PushError("messages go to an active person only")
         clean_title = _clean(title, MAX_TITLE, "title")
@@ -436,10 +718,20 @@ class Push:
         clean_link = check_link(link)
         moment = now or datetime.now(UTC)
         hour_ago = _iso(moment - timedelta(hours=1))
-        with self._store.transaction() as conn:
+        with self._store.unit() as conn:
+            ways = ["push_only" if mailed else "push"]
+            if sender.id != SYSTEM_SENDER.id:
+                push, mail = self.ways(to.id, "message")
+                ways = [
+                    w for w, on in (("push_only" if mail else "push", push), ("mail", mail)) if on
+                ]
+                if not ways:
+                    return {"id": "", "outcome": "off"}
+            # A message by push and by mail is two rows, and counts once.
             (count,) = conn.execute(
-                "SELECT COUNT(*) FROM push_message WHERE principal = ? AND sender = ?"
-                " AND kind = 'message' AND created_at > ?",
+                "SELECT MAX(COUNT(*) FILTER (WHERE way = 'mail'),"
+                " COUNT(*) FILTER (WHERE way <> 'mail')) FROM push_message"
+                " WHERE principal = ? AND sender = ? AND kind = 'message' AND created_at > ?",
                 (to.id, sender.id, hour_ago),
             ).fetchone()
             kind, outcome = "message", "queued"
@@ -456,25 +748,23 @@ class Push:
                 clean_text = both("push.message.more")
                 clean_link = "#/"
             due = moment if urgent else (_quiet_until(conn, to.id, moment) or moment)
-            message_id = "pm_" + secrets.token_hex(10)
-            conn.execute(
-                "INSERT INTO push_message (id, principal, sender, kind, title, body, link,"
-                " urgent, created_at, due_at, state) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?,"
-                " 'waiting')",
-                (
-                    message_id,
+            ids = [
+                self._insert(
+                    conn,
                     to.id,
                     sender.id,
                     kind,
                     clean_title,
                     clean_text,
                     clean_link,
-                    int(urgent),
-                    _iso(moment),
-                    _iso(due),
-                ),
-            )
-        return {"id": message_id, "outcome": outcome}
+                    urgent,
+                    moment,
+                    due,
+                    way,
+                )
+                for way in ways
+            ]
+        return {"id": ids[0], "outcome": outcome}
 
     def _url(self, link: str) -> str:
         """The absolute address of a link inside MVD."""
@@ -537,7 +827,7 @@ class Push:
         stamp = _iso(moment)
         with self._store.transaction() as conn:
             row = conn.execute(
-                "SELECT id, principal, title, body, link, urgent, tries FROM push_message"
+                "SELECT id, principal, title, body, link, urgent, tries, way FROM push_message"
                 " WHERE state = 'waiting' AND due_at <= ?"
                 " AND (claimed_until IS NULL OR claimed_until < ?) ORDER BY due_at LIMIT 1",
                 (stamp, stamp),
@@ -572,7 +862,7 @@ class Push:
             claim = self._claim(moment)
             if claim is None:
                 break
-            message_id, principal, title, text, link, urgent, tries = claim
+            message_id, principal, title, text, link, urgent, tries, way = claim
             if not urgent:
                 # Quiet hours may have started since the message was queued (a retry, or a
                 # server that was down): wait for them to end.
@@ -590,6 +880,8 @@ class Push:
                     "SELECT id, endpoint, p256dh, auth FROM push_device WHERE principal = ?",
                     (principal,),
                 ).fetchall()
+            if way == "mail":
+                devices = []
             reached = [
                 self._post(d, title, text, link, urgent=bool(urgent), poster=poster)
                 for d in devices
@@ -602,7 +894,7 @@ class Push:
                 self._again(message_id, moment, tries)
                 continue
             mailed: bool | None = None
-            if mailer is not None:
+            if mailer is not None and way != "push_only":
                 try:
                     mailed = mailer(principal, title, text, self._url(link))
                 except Exception:  # noqa: BLE001 (a mail failure must not stop the queue)
@@ -610,6 +902,8 @@ class Push:
             if mailed is False and tries + 1 < MAX_TRIES + MAIL_TRIES:
                 self._again(message_id, moment, tries)
                 continue
+            if not mailed and way != "push_only":
+                log.warning("push message %s reached no device and no mail address", message_id)
             self._finish(message_id, "mailed" if mailed else "dropped")
             done += int(bool(mailed))
         return done

@@ -305,6 +305,10 @@ def test_the_request_own_origin_counts_without_a_configured_list(tmp_path: Path)
         client, _ = signed_in(core)
         own = {"Origin": MVD}
         assert client.post("/api/core/principals", json={}, headers=own).status_code != 403
+        for port, refused in ((":443", False), (":8443", True)):
+            named = {**own, "Host": "mvd.example.test" + port}
+            answer = client.post("/api/core/principals", json={}, headers=named)
+            assert (answer.status_code == 403) is refused, port
         assert (
             client.post("/api/core/principals", json={}, headers={"Origin": EVIL}).status_code
             == 403

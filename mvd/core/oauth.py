@@ -36,6 +36,7 @@ from datetime import UTC, datetime, timedelta
 from urllib.parse import urlencode, urlsplit
 
 from mvd.core.identity import Identities, Kind, Principal, acting_roles, live_assignment
+from mvd.core.passkeys import https_host
 from mvd.core.storage import Migration, Schema, Store, utc_now
 
 ACCESS_PREFIX = "mvda_"
@@ -294,7 +295,8 @@ def canonical_resource(issuer: str) -> str:
 
 
 def resource_matches(issuer: str, resource: str) -> bool:
-    """The MCP server's canonical address; scheme and host compare without case and a
+    """The MCP server's canonical address; scheme and host compare without case, the
+    default port may be written out, and a
     trailing slash is accepted, as the MCP specification asks."""
     try:
         want, got = urlsplit(canonical_resource(issuer)), urlsplit(resource)
@@ -304,7 +306,7 @@ def resource_matches(issuer: str, resource: str) -> bool:
         not got.query
         and not got.fragment
         and got.scheme.lower() == want.scheme
-        and got.netloc.lower() == want.netloc
+        and https_host(got.netloc) == want.netloc
         and got.path.rstrip("/") == want.path
     )
 

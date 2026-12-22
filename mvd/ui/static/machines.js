@@ -5,6 +5,7 @@
 import { esc } from "/static/ds/js/nav.js";
 import { formatDateTime } from "/static/ds/js/i18n.js";
 import { MACHINE_ROUTE_ICONS, READ_ROUTES, renderMachineRoutes } from "/static/machine_routes.js";
+import { needsSignIn } from "/static/oauth.js";
 
 const MANAGE = "system.machine.manage";
 const WATCH = "monitoring.registry.manage";
@@ -26,6 +27,7 @@ function errorText(ctx, error) {
   const code = error?.detail?.code;
   const key = `system.error.${code}`;
   if (code && ctx.t(key) !== key) return ctx.t(key);
+  if (needsSignIn(error)) return ctx.t("error.strong_sign_in");
   return ctx.t(error?.status === 403 ? "system.error.forbidden" : "system.error.generic");
 }
 
@@ -72,7 +74,7 @@ function reportHtml(ctx, report, canWatch) {
   const list = (items, render) => (items.length ? `<ul class="mvd-machine__list">${items.map(render).join("")}</ul>` : `<p class="ds-muted">${esc(t("system.machine.none"))}</p>`);
   const site = (s) => `<li><strong>${esc(s.host)}</strong> ${s.upstreams.length ? `→ ${esc(s.upstreams.join(", "))}` : ""}
     <span class="ds-muted">· ${esc(t(s.managed ? "system.machine.managed" : "system.machine.unmanaged"))}</span>${canWatch && watchable(s.host) ? watchLink(ctx, "http", "url", `https://${s.host}`, s.host) : ""}</li>`;
-  const cert = (c) => `<li><strong>${esc(c.host)}</strong> <span class="ds-muted">· ${esc(c.issuer || t("system.machine.unknown"))}${c.not_after ? ` · ${esc(t("system.certificate.expires", { date: formatDateTime(c.not_after) }))}` : ""}</span>${canWatch && watchable(c.host) ? watchLink(ctx, "tls", "host", c.host, c.host) : ""}</li>`;
+  const cert = (c) => `<li><strong>${esc(c.host)}</strong> <span class="ds-muted">· ${esc(c.issuer || t("system.machine.unknown"))}${c.not_after ? ` · ${esc(t("system.certificate.expires", { date: formatDateTime(c.not_after) }))}` : ""}${c.verified === false ? ` · ${esc(t("system.machine.unverified"))}` : ""}</span>${canWatch && watchable(c.host) ? watchLink(ctx, "tls", "host", c.host, c.host) : ""}</li>`;
   const entry = (e) => `<li>${esc(String(e.port))} · ${esc(e.target)}${e.funnel ? ` <span class="ds-muted">· ${esc(t("system.access.funnel"))}</span>` : ""}</li>`;
   return `<h4>${esc(t("system.machine.sites"))}</h4>${list(sites, site)}
     <h4>${esc(t("system.machine.certificates"))}</h4>${list(certs, cert)}

@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 from mvd_verify import Introspector, InvalidToken, KeySet, Verifier
+from strong import strong_headers
 
 from mvd.app import build_core, create_app
 from mvd.core.agent_tokens import ACCESS_TOKEN_TYPE, GRANT
@@ -50,7 +51,7 @@ def _service(core: Core, client: TestClient, name: str = "svc") -> dict[str, Any
     made = client.post(
         "/api/core/services",
         json={"name": name, "redirect_uris": [f"https://{name}.example.test/callback"]},
-        headers={"Authorization": f"Bearer {token}"},
+        headers=strong_headers(core, token),
     )
     assert made.status_code == 201, made.text
     return dict(made.json())

@@ -352,6 +352,7 @@ async function thingView(ctx, report, id, canManage) {
 function mailText(ctx, incident) {
   const t = ctx.t;
   if (incident.notified_at) return t("monitoring.mail.sent", { at: formatDateTime(incident.notified_at) });
+  if (incident.unwanted) return t("monitoring.mail.unwanted");
   if (incident.mail === "missing") return t("monitoring.mail.missing");
   if (incident.mail === "broken") return t("monitoring.mail.broken");
   if (incident.held_until) return t("monitoring.mail.held", { at: formatDateTime(incident.held_until) });
