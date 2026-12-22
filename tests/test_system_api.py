@@ -658,7 +658,7 @@ def test_health_warns_for_an_expiring_certificate_and_is_down_without_an_answer(
     w.runtime.certs = [Certificate("app.example.test", "acme", "expiring", NOW + timedelta(days=9))]
     status, reason = health(w)
     assert status is Status.WARNING
-    assert "14 days" in reason
+    assert "expire soon" in reason
     assert w.client.get("/health").json()["status"] == "warning"
     w.runtime.certs = [Certificate("app.example.test", "acme", "valid", NOW + timedelta(days=30))]
     assert health(w)[0] is Status.OK
@@ -674,6 +674,19 @@ def test_health_warns_for_an_expiring_certificate_and_is_down_without_an_answer(
     w.runtime.up = False
     assert health(w)[0] is Status.DOWN
     assert w.client.get("/api/system/status", headers=ops).json()["runtime"] == "down"
+
+
+def test_health_stays_ok_for_short_certificates_that_still_get_renewed(world: World) -> None:
+    # The runtime judges each certificate by its own lifetime; health follows that verdict.
+    w = world
+    soon = NOW + timedelta(hours=11)
+    w.runtime.certs = [Certificate("app.example.test", "local_ca", "valid", soon)]
+    assert health(w)[0] is Status.OK
+    late = NOW + timedelta(hours=1)
+    w.runtime.certs = [Certificate("app.example.test", "local_ca", "expiring", late)]
+    assert health(w)[0] is Status.WARNING
+    w.runtime.certs = [Certificate("app.example.test", "local_ca", "expired", NOW)]
+    assert health(w)[0] is Status.WARNING
 
 
 # -- without a runtime ----------------------------------------------------------------------

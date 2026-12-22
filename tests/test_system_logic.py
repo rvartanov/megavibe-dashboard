@@ -4,12 +4,17 @@ discovery and the managed Caddy (against a stand-in program). Synthetic data onl
 from __future__ import annotations
 
 import os
+import shutil
 import sys
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import NameOID
 from fake_tailscale import TailscaleStub, entry
 
 from mvd.system import discovery, edge, model
@@ -382,6 +387,56 @@ def test_certificates_say_how_https_is_managed(tmp_path: Path) -> None:
     assert set(found) == {"app.example.test", "node-a.tail-example.ts.net"}  # plain http has none
     assert found["node-a.tail-example.ts.net"].state == "managed"
     assert found["app.example.test"].state in ("not_in_storage", "no_openssl")
+
+
+def store_certificate(
+    directory: Path, issuer: str, domain: str, start: datetime, end: datetime
+) -> None:
+    """A certificate for ``domain`` where Caddy keeps the ones of ``issuer``."""
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, domain)])
+    made = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(1)
+        .not_valid_before(start)
+        .not_valid_after(end)
+        .sign(key, hashes.SHA256())
+    )
+    folder = directory / "caddy-data/caddy/certificates" / issuer / domain
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"{domain}.crt").write_bytes(made.public_bytes(serialization.Encoding.PEM))
+
+
+@pytest.mark.skipif(shutil.which("openssl") is None, reason="needs openssl")
+@pytest.mark.parametrize(
+    ("access", "lifetime", "left", "state"),
+    [
+        # Caddy's local authority gives certificates of 12 hours and renews at a third.
+        ("local_https", timedelta(hours=12), timedelta(hours=11), "valid"),
+        ("local_https", timedelta(hours=12), timedelta(hours=4), "valid"),
+        ("local_https", timedelta(hours=12), timedelta(hours=1), "expiring"),
+        ("local_https", timedelta(hours=12), timedelta(minutes=-1), "expired"),
+        ("public", timedelta(days=6), timedelta(days=2), "valid"),
+        ("public", timedelta(days=6), timedelta(hours=12), "expiring"),
+        ("public", timedelta(days=90), timedelta(days=29), "valid"),
+        ("public", timedelta(days=90), timedelta(days=13), "expiring"),
+    ],
+)
+def test_a_stored_certificate_is_judged_by_its_own_lifetime(
+    tmp_path: Path, access: str, lifetime: timedelta, left: timedelta, state: str
+) -> None:
+    now = datetime(2026, 12, 11, 12, 0, tzinfo=UTC)
+    domain = "app.example.test" if access == "local_https" else "app.example.nl"
+    runtime = CaddyRuntime(tmp_path / "system", FAKE_CADDY, 18421)
+    issuer = "local" if access == "local_https" else "acme-v02.example.test-directory"
+    store_certificate(runtime.directory, issuer, domain, now + left - lifetime, now + left)
+    routes = save(State(), domain=domain, access=access).routes
+    (found,) = runtime.certificates(routes, now)
+    assert found.expires == now + left
+    assert found.state == state
 
 
 # -- the managed Caddy, against the stand-in program --------------------------------------------

@@ -65,6 +65,7 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[Cor
         lambda host: {
             "host": host,
             "issuer": "Example CA",
+            "not_before": "2026-12-01T00:00:00+00:00",
             "not_after": "2027-03-01T00:00:00+00:00",
         },
     )

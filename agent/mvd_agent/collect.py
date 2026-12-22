@@ -3,7 +3,7 @@
 - The sites of the local Caddy, from its admin interface (``GET /config/``), with the
   upstreams they proxy to. Nothing is changed.
 - The listening TCP ports (``ss -Hltnp``).
-- Per site host, the certificate the local Caddy presents (issuer, expiry), over a TLS
+- Per site host, the certificate the local Caddy presents (issuer, validity), over a TLS
   handshake with that name to the machine itself.
 - The Tailscale Serve and Funnel entries (``tailscale serve status --json``).
 
@@ -151,9 +151,9 @@ def _name(rdns: Any) -> str | None:
 
 
 def certificate(host: str, port: int = 443) -> dict[str, Any]:
-    """The certificate this machine presents for ``host``: issuer and expiry, when it can be
-    verified with the system's trust store; otherwise both unknown."""
-    found: dict[str, Any] = {"host": host, "issuer": None, "not_after": None}
+    """The certificate this machine presents for ``host``: issuer and validity, when it can be
+    verified with the system's trust store; otherwise all unknown."""
+    found: dict[str, Any] = {"host": host, "issuer": None, "not_before": None, "not_after": None}
     context = ssl.create_default_context()
     try:
         with (
@@ -165,10 +165,11 @@ def certificate(host: str, port: int = 443) -> dict[str, Any]:
         return found
     if peer:
         found["issuer"] = _name(peer.get("issuer"))
-        after = peer.get("notAfter")
-        if isinstance(after, str):
-            stamp = ssl.cert_time_to_seconds(after)
-            found["not_after"] = datetime.fromtimestamp(stamp, UTC).isoformat(timespec="seconds")
+        for key, field in (("not_before", "notBefore"), ("not_after", "notAfter")):
+            value = peer.get(field)
+            if isinstance(value, str):
+                stamp = ssl.cert_time_to_seconds(value)
+                found[key] = datetime.fromtimestamp(stamp, UTC).isoformat(timespec="seconds")
     return found
 
 

@@ -94,6 +94,31 @@ def test_a_certificate_close_to_expiry_opens_a_case_until_a_newer_one_is_seen(
     assert open_cases(core) == {}  # renewed, and the machine reports again
 
 
+@pytest.mark.parametrize(
+    ("lifetime", "left", "expiring"),
+    [
+        (timedelta(hours=12), timedelta(hours=11), 0),
+        (timedelta(hours=12), timedelta(hours=4), 0),
+        (timedelta(hours=12), timedelta(hours=1), 1),
+        (timedelta(hours=12), timedelta(hours=-1), 1),
+        (timedelta(days=90), timedelta(days=13), 1),
+        (None, timedelta(hours=11), 1),  # an older agent does not send the start
+    ],
+)
+def test_a_reported_certificate_is_judged_by_its_own_lifetime(
+    world: tuple[Core, TestClient], lifetime: timedelta | None, left: timedelta, expiring: int
+) -> None:
+    core, _ = world
+    cert: dict[str, object] = {
+        "host": "app.example.test",
+        "not_after": (NOW + left).isoformat(),
+        "not_before": None if lifetime is None else (NOW + left - lifetime).isoformat(),
+    }
+    seen(core, timedelta(minutes=1), [cert])
+    assert watch(core, NOW)["expiring"] == expiring
+    assert len(open_cases(core)) == expiring
+
+
 def test_the_command_line_watches(world: tuple[Core, TestClient], tmp_path: Path) -> None:
     core, _ = world
     core.store.close()

@@ -108,8 +108,11 @@ DNS it shows read only; records change only through the Concierge on request.
   not proof that a public route is reachable or that a certificate will be issued.
 - **Health.** `ok` when the managed Caddy answers and the last apply succeeded, and also when
   no runtime is configured (the reason says the routes are read only); `warning` when a
-  certificate expires within 14 days or the last apply failed; `down` when the configured
-  Caddy does not answer or changes are paused. The certificate expiry is read at most every
+  certificate expires soon (or has expired) or the last apply failed; `down` when the configured
+  Caddy does not answer or changes are paused. "Soon" is the last 14 days, or the last sixth of
+  the certificate's own lifetime when that is shorter: Caddy renews with a third left, so a
+  12-hour certificate of the local authority only counts in its last two hours, when renewal
+  fails. `mvd system watch` uses the same rule for what the agents report. The certificate expiry is read at most every
   ten minutes, or again after a route change; one service per server keeps that answer, so the
   health check reads the certificates once per period and asks Caddy only for a small part of
   its configuration.
@@ -364,7 +367,7 @@ reports, the desired routes per machine and the agent's apply step are in.
   401. Enrolling with a new code revokes the agent's earlier tokens.
 - **Polling and reporting.** `GET /agent/desired` is the agent's sign of life and answers the
   machine's desired revision, its routes and the exact import file to write. `POST /agent/report` keeps what the
-  machine serves: the sites of its Caddy, listening ports, certificates with issuer and expiry,
+  machine serves: the sites of its Caddy, listening ports, certificates with issuer and validity,
   and Tailscale entries, at most 256 KiB and 500 items per list. A report that differs from the
   last one is audited with counts only; the same report again is not audited.
 - **Removing** a machine switches off its principal and revokes its tokens. Its name stays
@@ -388,7 +391,7 @@ mvd-agent report --url https://mvd.example.test --token-file /var/lib/mvd-agent/
 
 It reads the running Caddy configuration from the local admin interface (loopback addresses
 only), the listening ports (`ss -Hltnp`), the certificate each site host presents on port 443 of
-the machine itself (issuer and expiry when the system trust store verifies it, otherwise
+the machine itself (issuer and validity when the system trust store verifies it, otherwise
 unknown) and `tailscale serve status --json`. A reader that fails gives an empty list; the
 report still goes out. The token file must be mode 0600 and owned by the agent user; the
 address must be https.

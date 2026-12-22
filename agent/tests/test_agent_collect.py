@@ -3,10 +3,19 @@ the token file and the address check."""
 
 from __future__ import annotations
 
+import contextlib
 import os
+import socket
+import ssl
+import threading
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import NameOID
 from mvd_agent import collect, messages
 from mvd_agent.client import AgentError, call, check_url, read_token, write_token
 
@@ -104,6 +113,57 @@ def test_certificates_skip_wildcards_and_addresses(monkeypatch: pytest.MonkeyPat
     monkeypatch.setattr(collect, "certificate", lambda host: seen.append(host) or {"host": host})
     collect.certificates(["app.example.test", "*.example.test", "10.0.0.1", "localhost"])
     assert seen == ["app.example.test"]
+
+
+def test_a_certificate_is_reported_with_its_start_and_end(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host = "app.example.test"
+    start = datetime.now(UTC).replace(microsecond=0) - timedelta(hours=1)
+    end = start + timedelta(hours=12)
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, host)])
+    made = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(1)
+        .not_valid_before(start)
+        .not_valid_after(end)
+        .add_extension(x509.SubjectAlternativeName([x509.DNSName(host)]), critical=False)
+        .sign(key, hashes.SHA256())
+    )
+    pem = tmp_path / "server.pem"
+    pem.write_bytes(
+        made.public_bytes(serialization.Encoding.PEM)
+        + key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+    )
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(pem)
+    with socket.create_server(("127.0.0.1", 0)) as listening:
+
+        def serve() -> None:
+            for _ in range(2):
+                raw, _peer = listening.accept()
+                with raw, contextlib.suppress(OSError):
+                    context.wrap_socket(raw, server_side=True).close()
+
+        threading.Thread(target=serve, daemon=True).start()
+        port = listening.getsockname()[1]
+        unknown = {"host": host, "issuer": None, "not_before": None, "not_after": None}
+        assert collect.certificate(host, port) == unknown  # not trusted: nothing is claimed
+        monkeypatch.setenv("SSL_CERT_FILE", str(pem))
+        assert collect.certificate(host, port) == {
+            "host": host,
+            "issuer": host,
+            "not_before": start.isoformat(),
+            "not_after": end.isoformat(),
+        }
 
 
 def test_the_token_file_is_private(tmp_path: Path) -> None:
