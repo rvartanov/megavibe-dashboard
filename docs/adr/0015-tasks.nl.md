@@ -131,9 +131,10 @@ takenlijst in MVD. Het risico is een vijfde plek die de andere vier naspeelt.
     afsluit.
 15. **Gevraagde wijzigingen door AI gelden meteen en zichtbaar**: in de geschiedenis van de
     taak, met ongedaan maken, en in de audit met rol en entiteit. Geen goedkeuringsrij voor
-    taken. Rolsjablonen: het sjabloon `concierge` krijgt elke taakactie behalve
-    `tasks.board.manage` in modus `free` op `estate`; een nieuwe agentrol krijgt niets tot hij
-    rechten krijgt.
+    taken. Rolsjablonen: `task-reader` en `task-editor` (elke taakactie behalve
+    `tasks.board.manage`). De rol `concierge` krijgt `task-editor` in modus `free` op
+    `board:estate` met een eigen recht, niet via zijn bestaande sjabloon, want dat zou al gegeven
+    rechten verruimen; een nieuwe agentrol krijgt niets tot hij rechten krijgt.
 
 ### E. Agents en diensten
 
@@ -209,7 +210,7 @@ takenlijst in MVD. Het risico is een vijfde plek die de andere vier naspeelt.
 1. Deze ADR (aanvaard 22-12-2026).
 2. Takendomein: opslag, borden, taken, versies, opmerkingen, de acties, REST, audit, het bord
    `estate`; tests voor elke actie zonder het recht en voor een oude `version`.
-3. Koppelingzoeker in de kern, MCP-tools en het sjabloon `concierge`.
+3. Koppelingzoeker in de kern, MCP-tools en het recht voor `concierge`.
 4. Pagina: Van mij, Bord, Alles, het taakpaneel; "Wacht op jou" op de Receptie. Controle op
    telefoonbreedte.
 5. Pings bij toewijzen en einddatum (wekken en push in de kern).
