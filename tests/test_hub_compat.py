@@ -8,6 +8,7 @@ old hub tokens. The tokens below are made up for these tests and exist nowhere e
 from __future__ import annotations
 
 import hashlib
+import json
 import sqlite3
 from collections.abc import Iterator
 from pathlib import Path
@@ -25,6 +26,7 @@ from mvd.core.identity import Kind, Principal
 from mvd.docs.log import LOG_READ, LOG_WRITE
 from mvd.docs.pages import PAGE_READ, PAGE_WRITE
 from mvd.docs.registers import REGISTER_DEFINE, REGISTER_READ, REGISTER_WRITE, Registers
+from mvd.docs.values import VALUE_READ, VALUE_WRITE
 
 SCHEMA = (Path(__file__).parent / "fixtures" / "hub_schema_v18.sql").read_text()
 T0 = "2026-11-01T08:00:00.000000Z"
@@ -44,7 +46,16 @@ def token(letter: str) -> str:
 BOT_TOKEN, EVE_TOKEN, OLD_TOKEN = token("b"), token("e"), token("o")
 REVOKED, EXPIRED, OAUTH = token("r"), token("x"), token("a")
 MEMBER = (READ, CREATE, WRITE, TASK_STATUS)
-WIKI = (PAGE_READ, PAGE_WRITE, LOG_READ, LOG_WRITE, REGISTER_READ, REGISTER_WRITE)
+WIKI = (
+    PAGE_READ,
+    PAGE_WRITE,
+    LOG_READ,
+    LOG_WRITE,
+    REGISTER_READ,
+    REGISTER_WRITE,
+    VALUE_READ,
+    VALUE_WRITE,
+)
 
 
 def digest(value: str) -> str:
@@ -472,6 +483,14 @@ def test_the_handbook_log_and_registers(core: Core, client: TestClient, admin: P
     assert by_key["plain"]["note"] == alex_id
     assert by_key["odd"]["owner"] == ALEX
     odd_kind = "cv_00000000000000c1"
+    stored = call(
+        client, "PUT", "/handbook/values", BOT_TOKEN, json={"key": odd_kind, "value": "x"}
+    )
+    assert stored.status_code == 200, stored.text
+    listed_values = call(client, "GET", "/handbook/values", BOT_TOKEN).json()
+    for answer in (stored.json(), listed_values):
+        assert odd_kind in json.dumps(answer)
+        assert '"c_00000000000000c1"' not in json.dumps(answer)
     kinds = [{"name": "kind", "type": "enum", "options": [odd_kind, "plain"]}]
     made = call(client, "PUT", "/registers/kinds", BOT_TOKEN, json={"title": "K", "fields": kinds})
     assert made.status_code == 200

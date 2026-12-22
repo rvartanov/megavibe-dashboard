@@ -62,29 +62,31 @@ FAILED_WINDOW = 600.0  # ... in this many seconds, as in the hub
 HUB_TOKEN = re.compile(r"hub_[A-Za-z0-9_-]{36,76}")
 HUB_CONVERSATION = re.compile(r"c_([0-9a-f]{16})")
 LOOPBACK = frozenset({"127.0.0.1", "::1"})
-# Keys whose values are free text written by someone: never rewritten as ids.
-FREE_TEXT = frozenset(
+# Keys that hold someone's literal content, never looked into: register entry data
+# (translated by its field types, Ids.entry_out), register definitions, stored values.
+LITERAL = frozenset({"data", "fields", "value", "text", "body"})
+# Keys whose values name a conversation or a participant: the only ones rewritten on
+# the way out. Everything else is a literal (text, keys, options, register data).
+ID_KEYS = frozenset(
     {
-        "text",
-        "title",
-        "detail",
-        "body",
-        "reason",
-        "source",
-        "about",
-        "label",
-        "name",
-        "author_name",
-        "from_name",
-        "owner_name",
-        "diff",
-        "snippet",
-        "value",
-        # Register entry data: translated by its declared field types (Ids.entry_out).
-        "data",
-        # Register definitions: names, types and enum options are literals, never ids.
-        "fields",
-        "options",
+        "id",
+        "ref",
+        "item",
+        "conversation",
+        "conversation_id",
+        "author",
+        "from",
+        "to",
+        "sender",
+        "owner",
+        "assignee",
+        "created_by",
+        "decided_by",
+        "by",
+        "mentions",
+        "participant",
+        "participants",
+        "members",
     }
 )
 
@@ -247,13 +249,17 @@ class Ids:
             for k, v in data.items()
         }
 
-    def outward(self, value: Any) -> Any:
-        """An MVD answer with the hub's ids: ``c_<hex>`` and participant ids."""
+    def outward(self, value: Any, key: str | None = None) -> Any:
+        """An MVD answer with the hub's ids: ``c_<hex>`` and participant ids.
+
+        Only values under keys that name a conversation or a participant are rewritten
+        (``ID_KEYS``); every other string (text, keys, enum options, entry data) is a
+        literal and comes back exactly as stored."""
         if isinstance(value, dict):
-            return {k: v if k in FREE_TEXT else self.outward(v) for k, v in value.items()}
+            return {k: v if k in LITERAL else self.outward(v, k) for k, v in value.items()}
         if isinstance(value, list):
-            return [self.outward(v) for v in value]
-        if isinstance(value, str):
+            return [self.outward(v, key) for v in value]
+        if isinstance(value, str) and (key is None or key in ID_KEYS):
             if CONVERSATION_ID.fullmatch(value):
                 return "c_" + value[3:]
             if value.startswith("conv:") and CONVERSATION_ID.fullmatch(value[5:]):
