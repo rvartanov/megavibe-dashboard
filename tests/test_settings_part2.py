@@ -47,6 +47,7 @@ from mvd.security.service import Settings as VaultSettings
 from mvd.system import dns
 from mvd.system import web as system_web
 from mvd.system.errors import StateError
+from mvd.system.orders import SharedOrders
 
 PEM = DNS_KEY.private_bytes(
     serialization.Encoding.PEM,
@@ -556,7 +557,7 @@ def test_an_invalid_zone_list_on_the_server_reads_no_dns(
             [dns.ZONES],
         )
         assert client.get("/api/system/dns?fresh=true").status_code != 200
-        tools = {t.name: t for t in system_web.tools(core, dns.SharedDns())}
+        tools = {t.name: t for t in system_web.tools(core, dns.SharedDns(), SharedOrders())}
         with pytest.raises((ToolError, HTTPException)) as refused:
             tools["dns_records"].handler(who, {"fresh": True})
         assert "dns_settings_invalid" in str(getattr(refused.value, "detail", refused.value))

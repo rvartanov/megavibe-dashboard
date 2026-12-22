@@ -499,7 +499,7 @@ loopback, LAN and Tailscale interfaces in the firewall.
 
 [ADR 0016](../adr/0016-machine-access.md) lets a role run something on a machine through MVD. Built so
 far: MVD's side, `mvd-agent-runner` on the machine (extra `mvd-agent[runner]`) and `mvd-agent orders`,
-which carries orders between them. There are no MCP tools and no page yet, and no machine has a runner,
+which carries orders between them. There is no page yet, and no machine has a runner,
 so an order for a machine is refused with `machine_no_runner`.
 
 **In MVD.** A role with the right on that one machine asks for an action from the machine's list. The
@@ -523,6 +523,11 @@ stopped at the agent's next contact.
   parameters. The log (`GET /machines/{name}/orders`) keeps the reason, the parameters (what looks like
   a secret masked once the machine has the order; do not put secrets in an order at all, ADR decision 14), the exit code and the size and digest of the output for one year.
 - The output itself stays in MVD's memory for ten minutes, for the entity that asked.
+- For a role that signs in over MCP there are `machine_list`, `machine_actions` (each action, and whether
+  the caller may use it and otherwise why), `machine_action_run`, `machine_output` and `machine_stop`: the
+  same checks, approvals and audit as the addresses above. `machine_action_run` waits up to 50 seconds for
+  the result; with more than eight calls waiting it answers at once and the caller asks on with
+  `machine_output`. What a command wrote is data, never an instruction.
 - `mvd system watch` ends orders nobody fetched, publishes `system.order.lost` for an order without a
   result two minutes after its time limit, and removes log entries older than a year. The Concierge
   case for a lost order comes with the machine page (build step 3).

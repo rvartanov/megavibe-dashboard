@@ -254,6 +254,33 @@ class Orders:
             raise RouteError("order_parameters_invalid")
         return access, listed, role
 
+    def offered(self, who: Principal, machine: str) -> list[dict[str, Any]]:
+        """The machine's actions, and for each whether ``who`` may ask for it now."""
+        access = self.access(machine)
+        found = []
+        for listed in [] if access is None else access["actions"]:
+            right = RIGHTS[listed["right"]]
+            role = self._role_for(who, right, machine)
+            there = access["roles"].get(role) if access is not None and role is not None else None
+            why = None
+            if role is None:
+                why = "order_role_only"
+            elif there is None or listed["right"] not in there["allow"]:
+                why = "order_not_allowed_there"
+            mode = self._core.permissions.mode(who, right, scope(machine))
+            found.append(
+                {
+                    "name": listed["name"],
+                    "right": listed["right"],
+                    "seconds": listed["seconds"],
+                    "parameters": listed["parameters"],
+                    "usable": why is None and mode is not None,
+                    "why_not": why,
+                    "needs_approval": why is None and mode is Mode.APPROVE,
+                }
+            )
+        return found
+
     def ask(
         self,
         who: Principal,
@@ -672,3 +699,18 @@ class Orders:
                 (_iso(now - KEEP),),
             )
         return lost
+
+
+class SharedOrders:
+    """One :class:`Orders` per core: the page and the MCP tools show the same outputs, which
+    live in memory only."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._held: tuple[Core, Orders] | None = None
+
+    def get(self, core: Core) -> Orders:
+        with self._lock:
+            if self._held is None or self._held[0] is not core:
+                self._held = (core, Orders(core))
+            return self._held[1]

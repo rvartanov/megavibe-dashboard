@@ -15,10 +15,11 @@ from mvd.core.paths import InsecurePathError
 from mvd.core.permissions import Mode, strictest
 from mvd.core.tools import Tool
 from mvd.core.web import CallerDep, perform, require
-from mvd.system import actions, web_dns, web_machines, web_orders
+from mvd.system import actions, machine_tools, web_dns, web_machines, web_orders
 from mvd.system.dns import SharedDns
 from mvd.system.errors import RouteError, RuntimeFailure, StateError, SystemProblem
 from mvd.system.model import Change
+from mvd.system.orders import SharedOrders
 from mvd.system.service import Applied, Hooks, Plan, Service, Settings, SharedService, route_effects
 
 # How a problem code is told over HTTP. Input problems are 400, the rest of the known ones 409.
@@ -126,6 +127,7 @@ def router(
     settings: Settings | None = None,
     shared: SharedService | None = None,
     dns: SharedDns | None = None,
+    orders: SharedOrders | None = None,
 ) -> APIRouter:
     api = APIRouter()
     held = shared or SharedService(settings)
@@ -321,10 +323,14 @@ def router(
 
     web_dns.routes(api, core, _errors, dns or SharedDns())
     web_machines.routes(api, core, _errors)
-    web_orders.routes(api, core, _errors)
+    web_orders.routes(api, core, _errors, (orders or SharedOrders()).get(core))
     return api
 
 
-def tools(core: Core, dns: SharedDns) -> list[Tool]:
-    """The domain's MCP tools: DNS changes for the Concierge (ADR 0006 decision 6)."""
-    return web_dns.tools(core, _errors, dns)
+def tools(core: Core, dns: SharedDns, orders: SharedOrders) -> list[Tool]:
+    """The domain's MCP tools: DNS changes for the Concierge (ADR 0006 decision 6) and orders
+    for machines (ADR 0016 decision 9)."""
+    return [
+        *web_dns.tools(core, _errors, dns),
+        *machine_tools.tools(core, _errors, orders.get(core)),
+    ]

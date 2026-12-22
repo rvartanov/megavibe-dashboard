@@ -113,6 +113,68 @@ async def _body(request: Request) -> bytes:
     return bytes(raw)
 
 
+def give(core: Core, held: Orders, who: Principal, name: str, body: NewOrder) -> dict[str, Any]:
+    """Put an order in line, for the page and the MCP tool alike."""
+    on = scope(machine_name(name))
+    # Which right it takes is the machine's to say; only who sees the machine learns it.
+    right = perform(
+        core, who, actions.MACHINE_READ, lambda: held.right_of(name, body.action), scope=on
+    )
+    if core.permissions.mode(who, right, on) is Mode.APPROVE:
+        # Nobody is asked to approve what could not be ordered anyway.
+        held.check(who, name, body.action, body.parameters, right)
+        if any(SECRET_KEY.search(p) for p in body.parameters):
+            raise RouteError("order_hidden_parameter")  # masked for the approver
+    made = perform(
+        core,
+        who,
+        right,
+        lambda: held.ask(who, name, body.action, body.parameters, body.reason, right),
+        scope=on,
+        detail=f"asked action={body.action}",
+        outcome_detail=lambda row: f"order={row['id']}",
+    )
+    return held.shown(made)
+
+
+def stop_own(core: Core, held: Orders, who: Principal, order: str) -> dict[str, Any]:
+    """Whoever gave an order may always stop it, also when the right has ended since."""
+    row = held.own(who, order)
+    with core.store.atomic():
+        held.stop(row)
+        core.audit.append(
+            who.actor,
+            actions.MACHINE_STOP,
+            f"{scope(row['machine'])} order={row['id']}",
+            "ok",
+        )
+    return held.shown(held.own(who, order))
+
+
+def stop_every(core: Core, held: Orders, who: Principal) -> dict[str, int]:
+    """Stop all orders on all machines; nothing new until a person starts again."""
+
+    def run() -> dict[str, int]:
+        # The role templates give this to every person who sees the machines. An assistant
+        # needs it by name: only a person can start everything again (ADR 0016 decision 11).
+        if who.kind is not Kind.PERSON and not any(
+            g.pattern == actions.MACHINE_STOP for g in core.permissions.effective_grants(who)
+        ):
+            raise StateError("stop_by_person")
+        return held.stop_all(who)
+
+    done = perform(
+        core,
+        who,
+        actions.MACHINE_STOP,
+        run,
+        detail="all",
+        outcome_detail=lambda n: f"waiting={n['waiting']} running={n['running']}",
+    )
+    core.events.publish("system.machines.stopped", who.actor, dict(done))
+    return done
+
+
 def routes(api: APIRouter, core: Core, errors: Any, orders: Orders | None = None) -> None:
     """Add the order routes to the system router."""
     held = orders or Orders(core)
@@ -141,26 +203,7 @@ def routes(api: APIRouter, core: Core, errors: Any, orders: Orders | None = None
     @api.post("/machines/{name}/orders", status_code=status.HTTP_201_CREATED)
     def order(name: str, body: NewOrder, who: CallerDep) -> dict[str, Any]:
         with errors():
-            on = scope(machine_name(name))
-            # Which right it takes is the machine's to say; only who sees the machine learns it.
-            right = perform(
-                core, who, actions.MACHINE_READ, lambda: held.right_of(name, body.action), scope=on
-            )
-            if core.permissions.mode(who, right, on) is Mode.APPROVE:
-                # Nobody is asked to approve what could not be ordered anyway.
-                held.check(who, name, body.action, body.parameters, right)
-                if any(SECRET_KEY.search(p) for p in body.parameters):
-                    raise RouteError("order_hidden_parameter")  # masked for the approver
-            made = perform(
-                core,
-                who,
-                right,
-                lambda: held.ask(who, name, body.action, body.parameters, body.reason, right),
-                scope=on,
-                detail=f"asked action={body.action}",
-                outcome_detail=lambda row: f"order={row['id']}",
-            )
-        return held.shown(made)
+            return give(core, held, who, name, body)
 
     @api.get("/orders/{order_id}")
     async def follow(
@@ -197,18 +240,8 @@ def routes(api: APIRouter, core: Core, errors: Any, orders: Orders | None = None
 
     @api.post("/orders/{order_id}/stop")
     def stop_one(order_id: str, who: CallerDep) -> dict[str, Any]:
-        """Whoever gave an order may always stop it, also when the right has ended since."""
         with errors():
-            row = held.own(who, order_id)
-            with core.store.atomic():
-                held.stop(row)
-                core.audit.append(
-                    who.actor,
-                    actions.MACHINE_STOP,
-                    f"{scope(row['machine'])} order={row['id']}",
-                    "ok",
-                )
-            return held.shown(held.own(who, order_id))
+            return stop_own(core, held, who, order_id)
 
     @api.get("/machines/{name}/orders")
     def log(
@@ -234,26 +267,8 @@ def routes(api: APIRouter, core: Core, errors: Any, orders: Orders | None = None
 
     @api.post("/stop-all")
     def stop_all(who: CallerDep) -> dict[str, int]:
-        def run() -> dict[str, int]:
-            # The role templates give this to every person who sees the machines. An assistant
-            # needs it by name: only a person can start everything again (ADR 0016 decision 11).
-            if who.kind is not Kind.PERSON and not any(
-                g.pattern == actions.MACHINE_STOP for g in core.permissions.effective_grants(who)
-            ):
-                raise StateError("stop_by_person")
-            return held.stop_all(who)
-
         with errors():
-            done: dict[str, int] = perform(
-                core,
-                who,
-                actions.MACHINE_STOP,
-                run,
-                detail="all",
-                outcome_detail=lambda n: f"waiting={n['waiting']} running={n['running']}",
-            )
-        core.events.publish("system.machines.stopped", who.actor, dict(done))
-        return done
+            return stop_every(core, held, who)
 
     @api.delete("/stop-all")
     def start_again(who: CallerDep) -> dict[str, bool]:

@@ -26,6 +26,7 @@ from mvd.system.dns import ZONES as DNS_ZONES
 from mvd.system.dns import SharedDns
 from mvd.system.dns import check_key as check_dns_key
 from mvd.system.errors import RouteError, RuntimeFailure, StateError, SystemProblem
+from mvd.system.orders import SharedOrders
 from mvd.system.runtime import CaddyRuntime
 from mvd.system.service import (
     ENV_CADDY,
@@ -168,12 +169,14 @@ def domain(settings: Settings | None = None) -> Domain:
     shared = SharedService(settings)
     # One DNS reader per core, shared by the page and the Concierge's tools.
     dns = SharedDns()
+    # One set of orders per core: what commands wrote is kept in memory only.
+    orders = SharedOrders()
 
     def router(core: Core) -> APIRouter:
-        return web.router(core, settings, shared, dns)
+        return web.router(core, settings, shared, dns, orders)
 
     def tools(core: Core) -> list[Tool]:
-        return web.tools(core, dns)
+        return web.tools(core, dns, orders)
 
     def health(core: Core) -> Health:
         try:
