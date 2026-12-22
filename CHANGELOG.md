@@ -1,6 +1,8 @@
 # Changelog / Wijzigingen
 
 ## Unreleased / Niet uitgebracht
+- Every page has Refresh and "Updated hh:mm" at the top. Refresh keeps open what was open and warns before typed text is lost. In the vault, Settings, Services and a machine's inventory one section is open at a time; the Compact button lets more be open, remembered per page on the device (#236).
+- Elke pagina heeft bovenaan Vernieuwen en "Bijgewerkt uu:mm". Vernieuwen laat open wat open was en waarschuwt voordat getypte tekst verdwijnt. In de kluis, Instellingen, Diensten en de inventaris van een machine staat één onderdeel tegelijk open; met de knop Compact kunnen er meer open, onthouden per pagina op het apparaat (#236).
 - Neutral names in comments, docs and tests, and the status of three decision records brought up to date (#241). The working rules now ask for both in every pull request. Design system 1.13.1 (comments only).
 - Neutrale namen in commentaar, docs en tests, en de status van drie besluiten bijgewerkt (#241). De werkregels vragen nu beide in elke pull request. Design system 1.13.1 (alleen commentaar).
 - MVD's own orders on a machine no longer count as a new service there, so they open no case and wake nobody. A service that only has such a name is still reported.

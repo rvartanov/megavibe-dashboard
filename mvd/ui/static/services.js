@@ -1,6 +1,7 @@
 // The Services page (product design 2.5): every service of the estate with a link to it, and
 // whether people sign in there through MVD (ADR 0005). Forms stay behind a tap.
 // Plain ES module, no build step. Every text goes through ctx.t, every interpolation through esc().
+import { groupAttr } from "/static/ds/js/sections.js";
 import { esc } from "/static/ds/js/nav.js";
 
 const API = "/api/core/services";
@@ -117,7 +118,7 @@ function serviceRow(ctx, s, canManage, open) {
   return `<li class="ds-card mvd-route" data-service="${esc(s.name)}">${quietIcon(ctx, s.disabled ? "clock" : "circle-check", state)}
     <div class="mvd-route__body"><strong>${esc(shownName(s))}</strong>${link}
     <span class="ds-muted">${s.sign_in === "none" ? "" : `${ctx.icons.get("key-round") || ""} `}${esc(signIn)}${s.disabled ? ` · ${esc(state)}` : ""}</span>
-    <details class="mvd-services__details"${open ? " open" : ""}><summary aria-label="${esc(t("services.details_named", { name: shownName(s) }))}">${esc(t("services.details"))}</summary>
+    <details class="mvd-services__details" ${groupAttr("services", "services")}${open ? " open" : ""}><summary aria-label="${esc(t("services.details_named", { name: shownName(s) }))}">${esc(t("services.details"))}</summary>
     <dl class="mvd-mon-facts">${facts.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join("")}</dl>${manage}</details>
     <p class="mvd-settings__said" role="status"></p></div></li>`;
 }

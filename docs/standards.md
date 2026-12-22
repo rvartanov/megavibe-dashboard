@@ -42,6 +42,7 @@ and update the row (`sha256sum`) and the date in the same pull request.
 | One notification model (1p): MVD is the reference | [push.md](push.md), [mail.md](mail.md), [wake.md](wake.md) | `tests/test_push.py`, `tests/test_push_events.py`, `tests/test_wake.py` |
 | House style through tokens only, texts in NL and EN | `mvd/ui/static/ds/`, `mvd/core/i18n/` | `tests/test_raw_colours.py`, `tests/test_i18n.py` |
 | WCAG 2.2 AA, checked by a machine before merge (rule 29) | axe on every page, phone and desktop | `tools/pages/walk.mjs` |
+| One "Updated" control per page, and Compact or all open (rules 3 and 48) | `mvd/ui/static/page_tools.js` | `tools/pages/tools.mjs` |
 | Own artwork, MegaVibe as umbrella (rule 46) | [brand/](../brand/README.md) | `tests/test_brand.py` |
 
 ## Where MVD differs, and why

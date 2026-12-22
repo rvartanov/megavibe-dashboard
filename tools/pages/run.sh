@@ -34,3 +34,4 @@ if ! timeout 600 node tools/pages/walk.mjs "http://localhost:$port" "$work/mvd/s
   exit 1
 fi
 timeout 120 node tools/pages/voice.mjs "http://localhost:$port" "$work/mvd/state.json"
+timeout 120 node tools/pages/tools.mjs "http://localhost:$port" "$work/mvd/state.json"

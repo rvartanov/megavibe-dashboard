@@ -589,6 +589,6 @@ export async function showMonitoring(ctx) {
     if (form && !form.hidden) return;
     // Nor over what an import just said.
     if (ctx.main.querySelector("#monitoring-import-said:not([hidden])")) return;
-    draw(ctx, page, false).catch(() => {});
+    draw(ctx, page, false).then(() => { if (location.hash === page.shown) ctx.fresh(); }).catch(() => {});
   }, REFRESH_MS);
 }
