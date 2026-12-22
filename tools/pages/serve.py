@@ -3,7 +3,11 @@
     uv run --frozen python tools/pages/serve.py DIR PORT
 
 Writes ``DIR/state.json``, the browser state of a person signed in as with a passkey, and then
-serves until it is stopped. DIR must be new or empty. Never run it on real data.
+serves at https://localhost:PORT until it is stopped. Https with a made-up certificate
+(``DIR/cert.pem``), because Safari's engine keeps no secure cookie for a plain address.
+``POST /__release/first`` and ``/__release/second`` choose between two releases for
+``release.mjs``; until then it is MVD as it stands here. DIR must be new or empty. Never run it
+on real data.
 """
 
 from __future__ import annotations
@@ -204,6 +208,85 @@ class Seed:
         self.tool(writer, "request_create", ask)
 
 
+def _certificate(folder: Path) -> tuple[Path, Path]:
+    """A certificate for localhost, signed by itself, and its key."""
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "localhost")])
+    now = datetime.now(UTC)
+    made = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - timedelta(hours=1))
+        .not_valid_after(now + timedelta(days=1))
+        .add_extension(x509.SubjectAlternativeName([x509.DNSName("localhost")]), critical=False)
+        .sign(key, hashes.SHA256())
+    )
+    cert, secret = folder / "cert.pem", folder / "cert.key"
+    cert.write_bytes(made.public_bytes(serialization.Encoding.PEM))
+    secret.touch(mode=0o600)
+    secret.write_bytes(
+        key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+    )
+    return cert, secret
+
+
+class Releases:
+    """MVD, and on request one of two other releases of it in the same place. Those differ in
+    the name of one export, so a script of the one does not load next to those of the other."""
+
+    def __init__(self, core: Any, folder: Path) -> None:
+        self.core, self.folder = core, folder
+        self.apps = {"": self._app(None)}
+        self.now = ""
+
+    def _app(self, name: str | None) -> Any:
+        from mvd import ui
+        from mvd.app import create_app
+
+        if name is None:
+            return create_app(self.core)
+        real, copy = ui.STATIC, self.folder / name
+        shutil.copytree(real, copy)
+        for script, line in (
+            ("push.js", f"export const {name}Release = 1;"),
+            ("app.js", f'import {{ {name}Release }} from "/static/push.js";'),
+        ):
+            with (copy / script).open("a", encoding="utf-8") as out:
+                out.write(f"\n{line}\n")
+        ui.STATIC = copy
+        try:
+            return create_app(self.core)
+        finally:
+            ui.STATIC = real
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        path = scope.get("path", "")
+        if scope["type"] == "http" and path.startswith("/__release/"):
+            name = path.removeprefix("/__release/")
+            known = scope["method"] == "POST" and name in ("first", "second")
+            if known:
+                if name not in self.apps:
+                    self.apps[name] = self._app(name)
+                self.now = name
+            status = 204 if known else 404
+            await send({"type": "http.response.start", "status": status, "headers": []})
+            await send({"type": "http.response.body", "body": b""})
+            return
+        app = self.apps["" if scope["type"] == "lifespan" else self.now]
+        await app(scope, receive, send)
+
+
 def main(folder: Path, port: int) -> None:
     _prepare(folder)
     import uvicorn
@@ -228,7 +311,15 @@ def main(folder: Path, port: int) -> None:
     cookie |= {"httpOnly": True, "secure": True, "sameSite": "Lax"}
     state = folder / "state.json"
     state.write_text(json.dumps({"cookies": [cookie], "origins": []}), encoding="utf-8")
-    uvicorn.run(create_app(core), host="127.0.0.1", port=port, log_level="warning")
+    cert, secret = _certificate(folder)
+    uvicorn.run(
+        Releases(core, folder),
+        host="127.0.0.1",
+        port=port,
+        log_level="warning",
+        ssl_certfile=str(cert),
+        ssl_keyfile=str(secret),
+    )
 
 
 if __name__ == "__main__":

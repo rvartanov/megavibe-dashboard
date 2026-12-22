@@ -1,7 +1,7 @@
 // Opens every page of a running MVD once at phone and at desktop width and fails when a page is
 // broken. Start tools/pages/serve.py first; it fills MVD with made-up data.
 //
-//   node tools/pages/walk.mjs http://localhost:PORT STATE.json
+//   node tools/pages/walk.mjs https://localhost:PORT STATE.json
 //
 // A page fails on: a script error, a message on the console's error channel, an answer of 400 or
 // higher, a text key or a placeholder instead of text, "undefined" and the like, an empty page,
@@ -9,14 +9,17 @@
 // wider than the screen, and on what axe finds against WCAG 2.2 AA (interface rule 29).
 // Nothing is recorded: no screenshots, no video.
 import axe from "axe-core";
-import { chromium } from "playwright";
+import { TRUST, launch, name } from "./browser.mjs";
 
 const [base, state] = process.argv.slice(2);
 const MOST = 200; // A page that links to itself in ever new ways must not keep this running.
-const VIEWS = [
+const ALL_VIEWS = [
   { name: "phone", viewport: { width: 390, height: 844 }, locale: "nl-NL", colorScheme: "light" },
   { name: "desktop", viewport: { width: 1280, height: 900 }, locale: "en-GB", colorScheme: "dark" },
 ];
+// WebKit is there for what only goes wrong in that engine, so once is enough: as a phone. What
+// axe finds is in the page itself and the same in both.
+const VIEWS = name === "webkit" ? ALL_VIEWS.slice(0, 1) : ALL_VIEWS;
 
 /** What is wrong with the page as it stands, and where it links to. Runs in the browser. */
 function look({ keys, failed }) {
@@ -61,6 +64,9 @@ function quiet(page) {
   const done = (request) => { if (open.delete(request)) last = Date.now(); };
   page.on("request", (request) => {
     if (request.resourceType() === "eventsource") return;
+    // A new page ends what the one before it still asked. WebKit asks twice for the page itself
+    // and never says what became of the first.
+    if (request.isNavigationRequest() && !request.frame().parentFrame()) open.clear();
     open.add(request);
     last = Date.now();
   });
@@ -78,11 +84,11 @@ function quiet(page) {
 }
 
 async function walk(browser, view, texts) {
-  const context = await browser.newContext({ ...view, storageState: state });
+  const context = await browser.newContext({ ...TRUST, ...view, storageState: state });
   const page = await context.newPage();
   let where = "";
   const problems = [];
-  const say = (what) => problems.push(`${view.name} ${where || "start"}: ${what}`);
+  const say = (what) => problems.push(`${name} ${view.name} ${where || "start"}: ${what}`);
   page.on("pageerror", (error) => say(`script error: ${error.message}`));
   page.on("console", (message) => {
     // A refused request is reported below, with its address.
@@ -109,20 +115,22 @@ async function walk(browser, view, texts) {
     if (!(await settled())) say("still loading after 10 seconds");
     const found = await page.evaluate(look, texts);
     found.wrong.forEach(say);
-    await page.evaluate(axe.source);
-    (await page.evaluate(accessible)).forEach(say);
+    if (name === "chromium") {
+      await page.evaluate(axe.source);
+      (await page.evaluate(accessible)).forEach(say);
+    }
     todo.push(...found.links);
   }
   if (todo.some((link) => !seen.has(link))) say(`more than ${MOST} pages`);
   await context.close();
-  console.log(`${view.name}: ${seen.size} pages, ${problems.length} problems`);
+  console.log(`${name} ${view.name}: ${seen.size} pages, ${problems.length} problems`);
   return problems;
 }
 
 const read = async (language) => (await fetch(`${base}/api/ui/i18n/${language}`)).json();
 const [english, dutch] = [await read("en"), await read("nl")];
 const texts = { keys: Object.keys(english), failed: [english["error.load"], dutch["error.load"]] };
-const browser = await chromium.launch();
+const browser = await launch();
 const problems = [];
 try {
   // Side by side: the pages are only read.

@@ -103,6 +103,40 @@ jobs:
       - name: Open every page
         run: tools/pages/run.sh
 
+  # The same as a phone in WebKit, the engine of Safari and of every browser on an iPhone: some
+  # things go wrong there only. In Playwright's own image, because WebKit needs system libraries
+  # that the runner lacks and installing those takes minutes. The version is the one of playwright
+  # in tools/pages; change the tag and the digest together with it.
+  pages-webkit:
+    name: every page in Safari's engine
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    container:
+      image: mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199
+      volumes:
+        - /usr/share/zoneinfo:/usr/share/zoneinfo:ro # the image has no time zones
+    env:
+      UV_PYTHON: "3.13"
+      PAGES_BROWSER: webkit
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.13"
+          python-version: "3.13"
+
+      - name: Install from the lock
+        run: uv sync --locked
+
+      - name: Install the script tools
+        run: npm ci --ignore-scripts --no-audit --no-fund --prefix tools/pages
+
+      - name: Open every page
+        run: tools/pages/run.sh
+
   # The system domain, the agent and the forward sign-in recipe against a real Caddy.
   real-caddy:
     name: real Caddy

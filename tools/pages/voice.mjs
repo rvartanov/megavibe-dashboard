@@ -1,9 +1,9 @@
 // Speaks to the Concierge and in a conversation in a real browser, with a made-up microphone, on the MVD of
 // tools/pages/serve.py. The provider is answered here, so nothing leaves this machine.
 //
-//   node tools/pages/voice.mjs http://localhost:PORT STATE.json
+//   node tools/pages/voice.mjs https://localhost:PORT STATE.json
 import assert from "node:assert/strict";
-import { chromium } from "playwright";
+import { ANSWERED, giveMicrophone, launch, name } from "./browser.mjs";
 
 const [base, state] = process.argv.slice(2);
 
@@ -21,12 +21,10 @@ function tone(seconds) {
   return wav;
 }
 
-const browser = await chromium.launch({
-  // A microphone that beeps once a second, and a browser that allows it without asking.
-  args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"],
-});
+const browser = await launch();
 try {
-  const context = await browser.newContext({ storageState: state, locale: "en-GB", viewport: { width: 390, height: 844 } });
+  const context = await browser.newContext({ ...ANSWERED, storageState: state, locale: "en-GB", viewport: { width: 390, height: 844 } });
+  await giveMicrophone(context);
   const page = await context.newPage();
   const problems = [];
   page.on("pageerror", (error) => problems.push(error.message));
@@ -165,11 +163,11 @@ try {
   await page.setViewportSize({ width: 1400, height: 900 });
   await page.addInitScript(() => {
     window.tracks = [];
-    if (!navigator.mediaDevices) return; // the empty page in between
-    const real = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
-    navigator.mediaDevices.getUserMedia = async (what) => {
+    if (!window.MediaDevices) return; // the empty page in between
+    const real = MediaDevices.prototype.getUserMedia;
+    MediaDevices.prototype.getUserMedia = async function slowly(what) {
       await new Promise((resolve) => setTimeout(resolve, 600));
-      const stream = await real(what);
+      const stream = await real.call(this, what);
       window.tracks.push(...stream.getTracks());
       return stream;
     };
@@ -209,7 +207,7 @@ try {
   await panel.locator(".mvd-voice__said").filter({ hasText: "did not work" }).waitFor();
   assert.equal(await live(), 0);
   assert.deepEqual(problems, []);
-  console.log("voice: 0 problems");
+  console.log(`${name} voice: 0 problems`);
 } finally {
   await browser.close();
 }

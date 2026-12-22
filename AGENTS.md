@@ -68,6 +68,7 @@ uv run ruff check && uv run ruff format --check
 uv run mypy
 npm ci --ignore-scripts --prefix tools/lint-js && npm run lint --prefix tools/lint-js
 npm ci --ignore-scripts --prefix tools/pages && tools/pages/run.sh  # every page in a browser, with axe
+PAGES_BROWSER=webkit tools/pages/run.sh  # the same in Safari's engine; CI does it too
 uv run pytest
 ```
 
