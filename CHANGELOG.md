@@ -1,6 +1,10 @@
 # Changelog / Wijzigingen
 
 ## Unreleased / Niet uitgebracht
+
+## 0.0.1-alpha.1 - 23-12-2026
+- MVD has version numbers from now on, and release steps: `docs/releases.md` (#236). The first is 0.0.1-alpha.1, shown in Settings > About.
+- MVD heeft voortaan versienummers, met releasestappen: `docs/releases.nl.md` (#236). De eerste is 0.0.1-alpha.1, te zien bij Instellingen > Over.
 - Every page has Refresh and "Updated hh:mm" at the top. Refresh keeps open what was open and warns before typed text is lost. In the vault, Settings, Services and a machine's inventory one section is open at a time; the Compact button lets more be open, remembered per page on the device (#236).
 - Elke pagina heeft bovenaan Vernieuwen en "Bijgewerkt uu:mm". Vernieuwen laat open wat open was en waarschuwt voordat getypte tekst verdwijnt. In de kluis, Instellingen, Diensten en de inventaris van een machine staat één onderdeel tegelijk open; met de knop Compact kunnen er meer open, onthouden per pagina op het apparaat (#236).
 - Neutral names in comments, docs and tests, and the status of three decision records brought up to date (#241). The working rules now ask for both in every pull request. Design system 1.13.1 (comments only).

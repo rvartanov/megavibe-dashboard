@@ -990,7 +990,7 @@ wheels = [
 
 [[package]]
 name = "megavibe-dashboard"
-version = "0.0.1.dev0"
+version = "0.0.1a1"
 source = { editable = "." }
 dependencies = [
     { name = "argon2-cffi" },
@@ -1125,7 +1125,7 @@ wheels = [
 
 [[package]]
 name = "mvd-agent"
-version = "0.0.1.dev0"
+version = "0.0.1a1"
 source = { editable = "agent" }
 
 [package.optional-dependencies]
@@ -1149,7 +1149,7 @@ provides-extras = ["snmp", "runner"]
 
 [[package]]
 name = "mvd-verify"
-version = "0.0.1.dev0"
+version = "0.0.1a1"
 source = { editable = "verify" }
 dependencies = [
     { name = "cryptography" },
