@@ -710,6 +710,7 @@ const account = bindAccountMenu({
   onLanguage: chooseLanguage,
   onSignOut: signOut,
 });
+document.documentElement.dataset.started = "1"; // boot.js: from here the app reports by itself
 const begin = () => start().catch((error) => {
   if (error.signin) return showSignin();
   // Never an empty page: say that it failed, and leave the reason in the console.

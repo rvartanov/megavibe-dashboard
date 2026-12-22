@@ -391,6 +391,8 @@
   "audit.problem.hash_mismatch": "Entry {seq} was changed after it was written.",
   "audit.problem.missing_entry": "Entry {seq} is missing.",
   "audit.problem.truncated": "A checkpoint saw {seq} entries; the chain is shorter now. Its tail was cut off.",
+  "boot.again": "Try again",
+  "boot.failed": "MVD did not start.",
   "case.kind.concierge.overflow": "Too many signals",
   "case.kind.core.token": "Agent token runs out soon",
   "case.kind.docs.date": "Date in a register comes up",

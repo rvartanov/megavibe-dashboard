@@ -49,7 +49,7 @@ from mvd.communication.conversations import (
 )
 from mvd.core.approvals import ApprovalRequired
 from mvd.core.context import Core, Forbidden
-from mvd.core.identity import Principal
+from mvd.core.identity import Kind, Principal
 from mvd.core.proposals import ProposalFiled
 from mvd.core.storage import utc_now
 from mvd.core.tools import Tool, ToolError
@@ -129,9 +129,10 @@ def _now() -> str:
     return datetime.now(UTC).isoformat(timespec="microseconds")
 
 
-def authenticate(core: Core, values: list[str]) -> Principal | None:
+def authenticate(core: Core, values: list[str], again: bool = False) -> Principal | None:
     """The principal behind exactly one ``Authorization: Bearer hub_…``, or None: an unknown,
-    expired or revoked hub token, an inactive principal, or any other credential."""
+    expired or revoked hub token, an inactive principal, or any other credential.
+    ``again`` is a new look within one call, which is no new call."""
     if len(values) != 1 or len(values[0]) > AUTH_LIMIT or not values[0].startswith("Bearer "):
         return None
     token = values[0][len("Bearer ") :].strip()
@@ -148,6 +149,9 @@ def authenticate(core: Core, values: list[str]) -> Principal | None:
     if who is None or not who.active:
         return None
     core.identities.seen(who.id)
+    if who.kind is Kind.AGENT and not again:
+        # As on MVD's own API: an agent that calls in needs no reminder of its wake.
+        core.wakes.seen(who.id)
     return who
 
 
@@ -434,7 +438,7 @@ def compat_app(
                 raise Failure(400, "invalid", "scope is direct or all")
 
             def still() -> Principal | None:
-                return authenticate(core, headers)
+                return authenticate(core, headers, again=True)
 
             return service.wait(who, after=after, scope=scope, timeout=timeout, current=still)
 

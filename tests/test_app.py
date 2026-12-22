@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import shutil
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -17,6 +18,8 @@ from mvd.core.context import Core
 from mvd.core.domain import NavItem
 from mvd.core.i18n import catalogue
 from mvd.core.identity import Kind, Restriction
+from mvd.ui import STATIC
+from mvd.ui.pages import Release
 
 
 @pytest.fixture
@@ -377,16 +380,84 @@ def test_the_consent_page_is_served(client: TestClient) -> None:
     assert "location.assign(answer.redirect)" in page.text
 
 
-@pytest.mark.parametrize("path", ["/", "/static/app.js", "/static/ds/js/nav.js"])
-def test_the_browser_asks_for_every_page_file_again(client: TestClient, path: str) -> None:
-    """After an update no browser may put an old module next to new ones: the page stays empty."""
-    first = client.get(path)
-    assert first.status_code == 200
+def test_a_plain_file_is_asked_for_again(client: TestClient) -> None:
+    first = client.get("/static/app.js")
     assert first.headers["cache-control"] == "no-cache"
-    again = client.get(path, headers={"If-None-Match": first.headers["etag"]})
+    again = client.get("/static/app.js", headers={"If-None-Match": first.headers["etag"]})
+    assert again.status_code == 304
     assert again.headers["cache-control"] == "no-cache"
-    if path != "/":  # an unchanged file costs no download
-        assert again.status_code == 304
+    old = client.get("/static/app.js", headers={"If-None-Match": '"of-another-release"'})
+    assert (old.status_code, old.text) == (200, first.text)
+
+
+def test_a_page_from_before_an_update_gets_only_scripts_of_this_release(
+    client: TestClient,
+) -> None:
+    """A browser can still show an old page, which names plain addresses."""
+    base = Release(STATIC).base
+    for name in ("app.js", "app.css", "ds/js/nav.js"):
+        plain = client.get(f"/static/{name}")
+        assert plain.text == client.get(f"{base}{name}").text
+        assert client.head(f"{base}{name}").status_code == 200
+    app = client.get("/static/app.js").text
+    assert f'from "{base}machines.js"' in app
+    assert 'from "/static/machines.js"' not in app
+    assert client.get("/static/icons/icon-192.png").headers["content-type"] == "image/png"
+    assert client.get("/static/../app.py").status_code == 404
+
+
+def _scripts(client: TestClient) -> dict[str, str]:
+    """Every script and style the page loads, followed through the imports."""
+    page = client.get("/")
+    assert page.headers["cache-control"] == "no-store"
+    found: dict[str, str] = {}
+    todo = re.findall(r'(?:src|href)="(/static/[^"]+\.(?:js|css))"', page.text)
+    while todo:
+        path = todo.pop()
+        if path not in found:
+            answer = client.get(path)
+            assert answer.status_code == 200, path
+            assert "immutable" in answer.headers["cache-control"], path
+            found[path] = answer.text
+            todo += re.findall(r'from "(/static/[^"]+)"', answer.text)
+    return found
+
+
+def test_every_script_of_the_page_has_the_address_of_the_release(client: TestClient) -> None:
+    """A browser that keeps a script cannot put it next to those of another release: an empty
+    page (Safari did so, also with "no-cache")."""
+    found = _scripts(client)
+    assert len({path.split("/")[2] for path in found}) == 1
+    names = {path.split("/", 3)[3] for path in found}
+    assert {"app.js", "app.css", "boot.js", "approvals.js", "ds/js/nav.js"} <= names
+    for path, text in found.items():
+        # Also a worklet or a style named in a script.
+        assert not re.search(r"""["'`]/static/(?!v-)[^"'`]+\.(?:js|css)["'`]""", text), path
+
+
+def test_another_release_has_other_addresses_and_never_answers_for_this_one(
+    client: TestClient, tmp_path: Path
+) -> None:
+    shutil.copytree(STATIC, tmp_path / "static")
+    (tmp_path / "static/roles.js").write_text("export const other = 1;\n", encoding="utf-8")
+    other = Release(tmp_path / "static")
+    ours = Release(STATIC)
+    assert other.version != ours.version
+    refused = client.get(f"/static/v-{other.version}/roles.js")
+    assert refused.status_code == 404
+    assert refused.headers["cache-control"] == "no-store"
+    assert client.get(f"/static/v-{ours.version}/nothing.js").status_code == 404
+    # New files on the disk while the old MVD still runs do not go out under its address.
+    before = bytes(other.file(other.version, "roles.js").body)
+    (tmp_path / "static/roles.js").write_text("export const newer = 1;\n", encoding="utf-8")
+    assert bytes(other.file(other.version, "roles.js").body) == before
+
+
+def test_the_page_says_in_both_languages_that_the_app_did_not_start(client: TestClient) -> None:
+    page = client.get("/").text
+    assert "{{" not in page
+    assert "MVD is niet gestart." in page
+    assert "MVD did not start." in page
 
 
 def test_the_vault_has_its_own_address_and_the_old_one_goes_there(
