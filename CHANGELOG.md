@@ -2,6 +2,8 @@
 
 ## Unreleased / Niet uitgebracht
 
+- `mvd hub import` accepts the registers the hub made itself, which name nobody who changed them (every real hub database has them): the first administrator from `mvd init` stands in, and the output counts them.
+- `mvd hub import` accepteert de registers die de hub zelf maakte en die niemand noemen die ze wijzigde (elke echte hub-database heeft ze): de eerste beheerder van `mvd init` staat ervoor in de plaats, en de uitvoer telt ze.
 - `mvd init` with a name MVD cannot use (capitals, spaces) says which names are allowed and changes nothing, instead of ending in a traceback.
 - `mvd init` met een naam die MVD niet kan gebruiken (hoofdletters, spaties) zegt welke namen mogen en wijzigt niets, in plaats van te eindigen in een traceback.
 - The attention list (`GET /v0/attention`, `hub_attention`, `/api/communication/attention`) has the hub's fields: `actions` and `links` per item, `counts.decide`, `counts.waiting` and `later` (always empty in MVD); a mention's `up_to` is the newest unread message of others, and a task for you no longer also counts as an unread message.

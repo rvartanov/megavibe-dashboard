@@ -9,7 +9,9 @@ and the conversations in one transaction. Carried over, with their times:
   empty; the hub's page class and domain are gone (rights come from grants);
 - **registers** with their title, text and fields, and every version of every entry, retired
   ones included. A ``participant`` field (or a list of them) holds the MVD principal id. The
-  hub kept no creation time of a register: the time of its first entry stands in;
+  hub kept no creation time of a register: the time of its first entry stands in. The
+  hub's default registers, which it made itself, name nobody who changed them: MVD's first
+  administrator stands in (counted);
 - **values**: the hub kept only the current value, so each becomes version 1;
 - the **decision log** with its ``seq``, so the order stays; the day is the UTC day of the
   line's time, as MVD's default.
@@ -63,6 +65,8 @@ class Report:
     retired: int = 0
     values: int = 0
     log: int = 0
+    # Registers the hub made itself, naming nobody: the first administrator stands in.
+    unnamed: int = 0
     # Kept versions that the privacy check would refuse as new text.
     flagged: int = 0
     proposals: int = 0
@@ -162,8 +166,7 @@ def read(conn: sqlite3.Connection, known: Mapping[str, str]) -> tuple[Rows, Repo
             (str(c) for c in (updated_by, owner, first and first[0]) if c and str(c) in known),
             None,
         )
-        if by is None:
-            raise HubImportError("a register names no participant that changed it")
+        report.unnamed += int(by is None)
         rows.registers.append(
             (
                 str(name),
@@ -254,9 +257,14 @@ def _people(data: dict[str, Any], fields: Mapping[str, bool], ids: Mapping[str, 
 
 
 def write(
-    db: sqlite3.Connection, rows: Rows, ids: Mapping[str, str], actors: Mapping[str, str]
+    db: sqlite3.Connection,
+    rows: Rows,
+    ids: Mapping[str, str],
+    actors: Mapping[str, str],
+    stand_in: str | None = None,
 ) -> None:
-    """Write the rows inside the caller's transaction, hub ids turned into MVD ids."""
+    """Write the rows inside the caller's transaction, hub ids turned into MVD ids.
+    ``stand_in`` is the MVD principal for a register that names nobody."""
     db.executemany(
         "INSERT INTO docs_page (path, version, owner, created_at, updated_at)"
         " VALUES (?, ?, ?, ?, ?)",
@@ -270,7 +278,7 @@ def write(
     db.executemany(
         "INSERT INTO docs_register (name, title, about, fields, updated_by, created_at,"
         " updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-        [(*r[:4], ids[r[4]], r[5], r[6]) for r in rows.registers],
+        [(*r[:4], stand_in if r[4] is None else ids[r[4]], r[5], r[6]) for r in rows.registers],
     )
     db.executemany(
         "INSERT INTO docs_entry (register, key, version, data, retired, reason, author, actor,"
