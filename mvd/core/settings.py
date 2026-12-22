@@ -38,7 +38,18 @@ READ = "core.settings.read"
 MANAGE = "core.settings.manage"
 
 # The cards of the Settings page, in order (docs/design/product.md section 3.3).
-TOPICS = ("general", "mail", "notices", "dns", "github", "vault", "server", "background", "about")
+TOPICS = (
+    "general",
+    "mail",
+    "notices",
+    "dns",
+    "github",
+    "ai",
+    "vault",
+    "server",
+    "background",
+    "about",
+)
 
 # The vault folder reserved for MVD's own secrets (section 3.2).
 SECRET_FOLDER = "mvd"  # noqa: S105 - a folder name

@@ -42,7 +42,7 @@ from mvd.core.settings import (
 from mvd.monitoring import engine, notify, runner
 from mvd.monitoring.catalog import AlreadyInDatabase, Catalog, ImportReport, OtherList
 from mvd.monitoring.model import Observation, ObservationError, Status, worst
-from mvd.monitoring.monitors import PULL, PUSH, PullType, known_types, repository, validate
+from mvd.monitoring.monitors import PULL, PUSH, PullType, known_types, repository, usage, validate
 from mvd.monitoring.monitors.common import setting_int
 from mvd.monitoring.registry import Check, Registry, RegistryError, digest, load
 from mvd.monitoring.rules import Event, Policy, in_quiet_hours
@@ -56,6 +56,8 @@ ENV_TIMEZONE = "MVD_MONITORING_TIMEZONE"
 ENV_RECIPIENT = "MVD_MONITORING_MAIL_RECIPIENT"
 # Settings > Notices: the people who get the notices (default: the maintainer).
 RECIPIENTS = "monitoring.notices.recipients"
+# Settings > AI services: a key per provider, only for reading the usage (type `usage`).
+USAGE_KEYS = {name: f"monitoring.ai.{name}_key" for name in usage.PROVIDERS}
 MAX_REASON = 500
 ORDER = [Status.FAILED, Status.UNKNOWN, Status.DEGRADED, Status.HEALTHY]
 
@@ -312,7 +314,14 @@ class Service:
             notices = TopicStatus("notices", "problem", "settings.status.notices.broken")
         else:
             notices = TopicStatus("notices", "not_set_up", "settings.status.notices.none")
-        return [notices]
+        held = sum(self.core.settings.resolved(key).present for key in USAGE_KEYS.values())
+        if held:
+            services = TopicStatus(
+                "ai", "works", "settings.status.ai.keys", values={"count": str(held)}
+            )
+        else:
+            services = TopicStatus("ai", "not_used", "settings.status.ai.none")
+        return [notices, services]
 
     # -- notices: who and how --------------------------------------------------------
 
@@ -783,11 +792,18 @@ class Service:
         return Batch(registry, now, measured)
 
     def _pull(self) -> Mapping[str, PullType]:
+        """The pull types, with what only this installation has: the GitHub App and the keys."""
+        pull = dict(self.settings.pull)
         github = self.settings.github
-        if github is None:
-            return self.settings.pull
-        run = repository.monitor(lambda name, seconds: github(self.core, name, seconds))
-        return {**self.settings.pull, repository.TYPE: PullType(run, repository.validate)}
+        if github is not None:
+            run = repository.monitor(lambda name, seconds: github(self.core, name, seconds))
+            pull[repository.TYPE] = PullType(run, repository.validate)
+        if pull.get(usage.TYPE) is PULL[usage.TYPE]:
+            pull[usage.TYPE] = PullType(usage.monitor(self._usage_key), usage.validate)
+        return pull
+
+    def _usage_key(self, provider: str) -> str | None:
+        return self.core.settings.secret(USAGE_KEYS[provider])
 
     def apply(self, batch: Batch) -> list[Outcome]:
         """Store the measurements and update incidents. Run inside one transaction."""
@@ -806,6 +822,7 @@ class Service:
             raise ObservationError(f"the source {obs.source!r} is reserved for the domain itself")
         if obs.resource_id != check.system:
             raise ObservationError(f"resource_id must be {check.system!r} for check {check_id}")
+        obs = PUSH[check.type].receive(check, obs)
         self.space(check)
         applied = engine.apply(self.ledger, check, obs, self.now(), self.policy())
         return registry, Outcome(check, obs, applied.events, applied.notify, applied.incident)
@@ -984,6 +1001,9 @@ def target_of(check: Check) -> str | None:
             return urlsplit(url).hostname
         except ValueError:
             return None
+    provider = check.settings.get("provider")
+    if isinstance(provider, str) and provider in usage.PROVIDERS:
+        return usage.PROVIDERS[provider].name
     for key in ("host", "name", "domain", "repository"):
         value = check.settings.get(key)
         if isinstance(value, str) and value:

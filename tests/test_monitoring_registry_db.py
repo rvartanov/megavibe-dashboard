@@ -435,9 +435,9 @@ def test_the_command_line_imports_and_exports(
     assert "No registry file" in capsys.readouterr().err
     move += ["--registry", str(EXAMPLE)]
     assert cli.main(move, NL) == cli.EXIT_OK
-    assert "Proefdraai: 3 systemen en 10 controles" in capsys.readouterr().out
+    assert "Proefdraai: 4 systemen en 11 controles" in capsys.readouterr().out
     assert cli.main([*move, "--apply"], EN) == cli.EXIT_OK
-    assert "3 systems and 10 checks" in capsys.readouterr().out
+    assert "4 systems and 11 checks" in capsys.readouterr().out
     assert cli.main([*move, "--apply"], EN) == cli.EXIT_PROBLEMS
     capsys.readouterr()
     # Without the file: the database decides now.

@@ -385,6 +385,7 @@ def test_the_status_says_what_is_missing(core: Core) -> None:
         "notices",
         "dns",
         "github",
+        "ai",
         "vault",
         "server",
         "background",

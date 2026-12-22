@@ -82,6 +82,8 @@ function checkName(ctx, check, withEvery = true) {
   return parts.join(" · ");
 }
 
+const PUSH = ["push", "usage_push"];
+
 // -- the tree as things ------------------------------------------------------------------------
 
 // Every node with checks of its own is a thing; where it runs is its nearest machine above it.
@@ -98,7 +100,7 @@ function thingsOf(tree) {
         machine: node.kind === "machine" ? null : machine,
         checks: own.sort((a, b) => rank(a.state) - rank(b.state) || a.id.localeCompare(b.id)),
         state: worstOf(own.map((c) => c.state)),
-        pushOnly: own.every((c) => c.type === "push"),
+        pushOnly: own.every((c) => PUSH.includes(c.type)),
       });
     }
     const here = node.kind === "machine" ? node : machine;
@@ -347,11 +349,17 @@ function findThing(report, id) {
   return thingsOf(report.tree).find((x) => x.id === id) || null;
 }
 
+// When a usage limit starts again, if the service says so.
+function resetText(ctx, check) {
+  const at = check.facts && check.facts.resets_at;
+  return typeof at === "string" && Date.parse(at) > Date.now() ? ctx.t("monitoring.check.resets", { at: formatDateTime(at) }) : "";
+}
+
 function checkLine(ctx, check) {
   const t = ctx.t;
   const reading = !check.measured
     ? t("monitoring.check.never")
-    : [textOf(ctx, check.summary), check.observed_at ? formatDateTime(check.observed_at) : ""].filter(Boolean).join(" · ");
+    : [textOf(ctx, check.summary), resetText(ctx, check), check.observed_at ? formatDateTime(check.observed_at) : ""].filter(Boolean).join(" · ");
   return `<li class="mvd-mon-check">${stateIcon(ctx, check.state)}<span class="mvd-mon-row__body"><strong>${esc(checkName(ctx, check))}</strong>
     <span class="ds-muted">${esc(reading)}</span>${check.link ? `
     <a href="${esc(check.link)}" rel="noopener noreferrer" target="_blank">${esc(t("monitoring.check.open", { thing: check.target }))}</a>` : ""}</span></li>`;

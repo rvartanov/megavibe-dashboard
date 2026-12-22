@@ -10,12 +10,12 @@ coming. An agent type is measured by ``mvd-agent`` on the machine the check name
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 
 from mvd.monitoring.model import Observation
-from mvd.monitoring.monitors import dns, domain, http, repository, site, tcp, tls
+from mvd.monitoring.monitors import dns, domain, http, repository, site, tcp, tls, usage
 from mvd.monitoring.monitors.agent import AGENT
 from mvd.monitoring.registry import Check, Registry, RegistryError
 
@@ -24,6 +24,14 @@ from mvd.monitoring.registry import Check, Registry, RegistryError
 class PullType:
     run: Callable[[Check, datetime], Observation]
     validate: Callable[[Check], None]
+
+
+@dataclass(frozen=True)
+class PushType:
+    """``validate`` checks the settings; ``receive`` may judge a report before it counts."""
+
+    validate: Callable[[Check], None] = lambda check: None
+    receive: Callable[[Check, Observation], Observation] = lambda check, report: report
 
 
 PULL: dict[str, PullType] = {
@@ -35,17 +43,21 @@ PULL: dict[str, PullType] = {
     "tcp": PullType(tcp.run, tcp.validate),
     # On its own it can reach nothing; the service puts the app's connection in (``Settings``).
     repository.TYPE: PullType(repository.monitor(None), repository.validate),
+    # Without keys; the service gives those of Settings.
+    usage.TYPE: PullType(usage.monitor(lambda provider: None), usage.validate),
 }
-PUSH: frozenset[str] = frozenset({"push"})
+PUSH: Mapping[str, PushType] = {
+    "push": PushType(),
+    usage.PUSH_TYPE: PushType(usage.validate_push, usage.judge_push),
+}
 
 
 def known_types() -> frozenset[str]:
-    return frozenset(PULL) | PUSH | frozenset(AGENT)
+    return frozenset(PULL) | frozenset(PUSH) | frozenset(AGENT)
 
 
 def validate(registry: Registry) -> None:
-    """Check the settings of every pull and agent check; raise RegistryError on the
-    first problem."""
+    """Check the settings of every check; raise RegistryError on the first problem."""
     for check in registry.checks.values():
         agent = AGENT.get(check.type)
         if agent is not None and check.via is None:
@@ -54,11 +66,11 @@ def validate(registry: Registry) -> None:
             )
         if agent is None and check.via is not None:
             raise RegistryError(f"check {check.id}: a {check.type} check takes no via")
-        pull = PULL.get(check.type)
+        kind = PULL.get(check.type) or PUSH.get(check.type)
         try:
             if agent is not None:
                 agent(check)
-            elif pull is not None:
-                pull.validate(check)
+            elif kind is not None:
+                kind.validate(check)
         except ValueError as exc:
             raise RegistryError(str(exc)) from exc

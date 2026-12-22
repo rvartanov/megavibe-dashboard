@@ -39,6 +39,9 @@ notifications are on their own pages (Passkeys, Notifications), never here.
   accounts the App is installed. Who gets a token is decided by the rights of a role
   ([security.md](domains/security.md#github-tokens-per-role)). Without an App the card shows
   "Not used".
+- AI services has a key per provider that monitoring reads usage or credit with (write only,
+  [monitoring.md](domains/monitoring.md#ai-services)). MVD never hands these keys out and uses
+  them for nothing else. Without keys the card shows "Not used".
 - Background work lists each job (monitoring round, watching machines, waking agents, the
   daily exports) with its state, last run, and, when it is late or never ran, the command
   the timer on the server should run, in the order of the table under Background work. An
@@ -119,6 +122,7 @@ the mail test:
 | `system.dns.transip_key` (secret) | DNS | `MVD_DNS_TRANSIP_KEY_FILE`, credential `dns-transip-key` | none |
 | `security.github.app_id` | GitHub | `MVD_GITHUB_APP_ID` | none |
 | `security.github.app_key` (secret) | GitHub | `MVD_GITHUB_APP_KEY_FILE`, credential `github-app-key` | none |
+| `monitoring.ai.openrouter_key`, `.elevenlabs_key`, `.deepseek_key` (secret) | AI services | `MVD_AI_OPENROUTER_KEY_FILE`, `MVD_AI_ELEVENLABS_KEY_FILE`, `MVD_AI_DEEPSEEK_KEY_FILE` | none |
 | `security.vault.directory`, `security.vault.key` | Vault | `MVD_VAULT_DIR`, `MVD_VAULT_KEY_FILE` | status only |
 | `system.server.*`, `monitoring.server.registry` | This server | `MVD_SYSTEM_*`, `MVD_MONITORING_REGISTRY` | status only |
 

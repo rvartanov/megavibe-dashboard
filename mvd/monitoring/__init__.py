@@ -28,6 +28,7 @@ from mvd.monitoring.service import (
     ENV_RECIPIENT,
     RECIPIENTS,
     RUNNER_STOPPED,
+    USAGE_KEYS,
     BadTimezone,
     Busy,
     NotConfigured,
@@ -76,6 +77,17 @@ SETTINGS = (
         env=("MVD_MONITORING_REGISTRY",),
         hint="settings.monitoring.registry.hint",
         editable=False,
+    ),
+    *(
+        Setting(
+            key,
+            Kind.SECRET,
+            f"settings.ai.{provider}_key",
+            "ai",
+            env=(f"MVD_AI_{provider.upper()}_KEY_FILE",),
+            hint=f"settings.ai.{provider}_key.hint",
+        )
+        for provider, key in USAGE_KEYS.items()
     ),
 )
 

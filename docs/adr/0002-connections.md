@@ -146,6 +146,15 @@ decisions 1, 2 and 7 are not needed for it.
 Not part of it: acting on GitHub inside MVD (issues or pull requests as actions of their own),
 tokens for more than one repository, and per-person GitHub sign-in.
 
+## Reading the usage of AI services
+
+Added 22-12-2026 (issue #167). Monitoring reads the usage or credit of OpenRouter, ElevenLabs
+and DeepSeek with a key per provider. These are plain settings with a write-only secret, like
+the first connection: MVD makes the one request itself (decision 4: the caller never gets a
+long-lived key), sends the key to that provider's own address only, and offers no action to
+use or read it. There is still no connection table. A provider that needs a key for the whole
+organization to report costs is not asked; an agent or script can report instead.
+
 ## What this ADR does not decide yet
 
 - The exact manifest schema and the API paths. They follow in a design page and the first

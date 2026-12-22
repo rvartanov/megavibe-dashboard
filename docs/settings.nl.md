@@ -41,6 +41,10 @@ mailadres en meldingen staan op je eigen pagina's (Passkeys, Meldingen), nooit h
   welke accounts de App geïnstalleerd is. Wie een token krijgt, bepalen de rechten van een rol
   ([security.md](domains/security.md#github-tokens-per-role)). Zonder App toont de kaart "Niet in
   gebruik".
+- AI-diensten heeft per aanbieder een sleutel waarmee bewaking het verbruik of tegoed leest
+  (alleen te schrijven, [monitoring.md](domains/monitoring.md#ai-services)). MVD geeft deze
+  sleutels nooit uit en gebruikt ze nergens anders voor. Zonder sleutels toont de kaart "Niet
+  in gebruik".
 - Achtergrondwerk toont elke taak (bewakingsronde, machines, certificaten en registerdatums in de gaten houden, agents wekken,
   de dagelijkse exports) met de status, de laatste keer, en, als hij te laat is of nooit
   draaide, het commando dat de timer op de server moet draaien, in de volgorde van de tabel

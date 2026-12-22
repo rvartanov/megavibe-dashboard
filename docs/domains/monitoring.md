@@ -9,9 +9,9 @@ without AI. It replaces Argos (see [How Argos maps to MVD](#how-argos-maps-to-mv
 
 - **Monitor types, not custom jobs.** A *pull* type is measured by MVD itself: `http`, `tls`,
   `site` (is a public website set up safely), `domain` (registration, over RDAP), `dns`,
-  `tcp` (a port answers) and `github` (a repository). A *push* type (`push`) is reported by a service or a script. An
-  *agent* type (`disk`, `memory`, `units`, `reboot`) is measured by `mvd-agent` on the machine
-  itself. A new kind of watching is a new monitor type in code, with tests; the registry
+  `tcp` (a port answers), `github` (a repository) and `usage` (an AI service). A *push* type
+  (`push`, `usage_push`) is reported by a service or a script. An *agent* type (`disk`,
+  `memory`, `units`, `reboot`) is measured by `mvd-agent` on the machine itself. A new kind of watching is a new monitor type in code, with tests; the registry
   never holds a free-form command.
 - **The observation contract (LED, schema version 2).** Statuses are `healthy`, `degraded`,
   `failed` and `unknown`. Every observation has a freshness window; a stale observation counts
@@ -76,7 +76,8 @@ parent = "home-net"      # optional; the tree must not loop
 [[check]]
 id = "web-app.http"
 system = "web-app"
-type = "http"            # http, tls, site, domain, dns, tcp, github, push, disk, memory, units or reboot
+type = "http"            # http, tls, site, domain, dns, tcp, github, usage, push, usage_push,
+                         # disk, memory, units or reboot
 interval_seconds = 60    # at least 30; default 300
 severity = 1             # 1 is the most urgent; default 2
 url = "https://app.example.test/health"
@@ -93,6 +94,8 @@ Settings per type (`site` refuses a setting it does not know):
 | `dns` | `host`, `expect` (a list of addresses; the answer must be exactly this set). |
 | `tcp` | `host`, `port` (required), `slow_ms` (1000), `timeout_seconds`. Opens and closes a connection, sends nothing: for a NAS, router, printer, file share or SSH. |
 | `github` | `repository` (`owner/name`), `stale_days` (14), `timeout_seconds` (30). At most every 300 seconds. See [Repositories](#repositories). |
+| `usage` | `provider` (`openrouter`, `elevenlabs` or `deepseek`), `warn_percent` (80), or for `deepseek` `minimum` (5, in its currency), `timeout_seconds` (15). At most every 300 seconds. See [AI services](#ai-services). |
+| `usage_push` | `warn_percent` (80). Reported like `push`, with the metrics `used` and `limit`. |
 | `push` | none. Reported with `mvd monitoring record` or `monitoring.observation.record`. |
 | `disk` | `path` (`/`), `warn_percent` (80), `fail_percent` (90), `mount` (false; true: failed when nothing is mounted there). Counts space and inodes. |
 | `memory` | `warn_percent` (90), `fail_percent` (97) of the memory in use. |
@@ -205,6 +208,38 @@ installed on the repository, with read on Actions, Checks, Pull requests, Depend
 and Secret scanning alerts. MVD asks a token for that one repository with only those rights
 and ends it after the look. `mvd monitoring run` therefore needs the same vault settings (or
 the same App key file) as `mvd serve`.
+
+### AI services
+
+The `usage` type shows how much of an AI service is used up, so a warning comes before the
+work stops. It asks only what a provider officially reports, with a key set in Settings › AI
+services; nothing is read from a web page.
+
+| Provider | What it reports | Checked against its documentation |
+|---|---|---|
+| OpenRouter | the budget that blocks the key first: limit, what is left, when it starts again. Not the credit of the account: that needs a management key. A key without a limit is healthy and says so | 22-12-2026 |
+| ElevenLabs | characters used, the limit, when it starts again. Past the limit it is degraded, not failed, when the plan goes on at a price | 22-12-2026 |
+| DeepSeek | the balance left; there is no limit, so `minimum` is the threshold | 22-12-2026 |
+
+For Anthropic and OpenAI no official request for the remaining credit was found (22-12-2026),
+only reports of the costs, which need a key that manages the whole organization. MVD does not
+ask for such a key. Use a `usage_push` check for these, and for subscriptions: an agent or
+script that knows the numbers reports them.
+
+```toml
+[[check]]
+id = "assistant.usage"
+system = "assistant"
+type = "usage_push"
+interval_seconds = 3600
+warn_percent = 80
+```
+
+The report is the usual observation with `metrics` `used` and `limit`, and if known the fact
+`resets_at` (ISO time). MVD holds the threshold: at `warn_percent` the check is degraded, at
+the limit failed; a `limit` of 0 means there is none. The reporter can say it is worse, never better. When the reports stop the
+check turns unknown, like any push check. A key that is refused, or a provider that gives no
+usable answer, is unknown too.
 
 Mail settings are not part of the registry; a `[notify]` table is refused with a hint.
 

@@ -153,6 +153,16 @@ hieronder; besluiten 1, 2 en 7 zijn er niet voor nodig.
 Hoort er niet bij: handelen op GitHub binnen MVD (issues of pull requests als eigen acties),
 tokens voor meer dan één repository, en een GitHub-inlog per persoon.
 
+## Het verbruik van AI-diensten lezen
+
+Toegevoegd 22-12-2026 (issue #167). Bewaking leest het verbruik of tegoed van OpenRouter,
+ElevenLabs en DeepSeek met een sleutel per aanbieder. Dat zijn gewone instellingen met een
+geheim dat alleen te schrijven is, zoals bij de eerste koppeling: MVD doet het ene verzoek zelf
+(besluit 4: de aanroeper krijgt nooit een langlevende sleutel), stuurt de sleutel alleen naar
+het eigen adres van die aanbieder en biedt geen actie om hem te gebruiken of te lezen. Er is
+nog steeds geen tabel met koppelingen. Een aanbieder die voor kosten een sleutel van de hele
+organisatie vraagt, wordt niet bevraagd; een agent of script kan het dan zelf melden.
+
 ## Wat deze ADR nog niet beslist
 
 - Het precieze manifestschema en de API-paden. Die volgen in een ontwerppagina en de eerste
