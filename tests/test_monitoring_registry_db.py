@@ -294,7 +294,7 @@ def test_the_daily_export_holds_the_checks_without_keys_in_addresses(
     text = (out / "monitoring.toml").read_text(encoding="utf-8")
     assert "made-up" not in text
     found = parse(tomllib.loads(text), known_types())
-    assert found.checks["web-app.http"].settings["url"] == "https://app.example.test/h?removed"
+    assert found.checks["web-app.http"].settings["url"] == "https://app.example.test/removed"
     assert len(found.checks) == 3
 
 

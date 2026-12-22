@@ -202,7 +202,7 @@ def _value(value: object) -> str:
 
 
 def without_keys(url: object) -> str:
-    """A web address without a sign-in and without the values after ``?``."""
+    """A web address without its sign-in, path and query: each may hold a key."""
     try:
         parts = urlsplit(url if isinstance(url, str) else "")
     except ValueError:
@@ -210,7 +210,8 @@ def without_keys(url: object) -> str:
     if not parts.netloc:
         return "removed"
     host = parts.netloc.rpartition("@")[2]
-    return urlunsplit((parts.scheme, host, parts.path, "removed" if parts.query else "", ""))
+    rest = "/removed" if parts.path not in ("", "/") or parts.query else parts.path
+    return urlunsplit((parts.scheme, host, rest, "", ""))
 
 
 def to_tables(registry: Registry) -> dict[str, Any]:
@@ -234,7 +235,8 @@ def to_tables(registry: Registry) -> dict[str, Any]:
 
 def dump(registry: Registry, *, hide_keys: bool = False) -> str:
     """The registry in the file format; :func:`parse` gives the same registry back.
-    ``hide_keys`` leaves a sign-in and the query out of web addresses, for a copy kept elsewhere."""
+    ``hide_keys`` leaves the sign-in, path and query out of web addresses, for a
+    copy kept elsewhere."""
     lines = ["# Monitoring registry, written by MVD."]
     for system in registry.systems.values():
         lines += ["", "[[system]]", f"id = {_text(system.id)}", f"kind = {_text(system.kind)}"]

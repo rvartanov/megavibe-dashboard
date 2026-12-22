@@ -10,17 +10,18 @@ from datetime import datetime
 from typing import Annotated, Any, Literal, TypeVar
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationError
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StrictInt, ValidationError
 
 from mvd.core.context import Core
 from mvd.core.identity import Kind, Principal
+from mvd.core.permissions import Mode
 from mvd.core.tools import Tool, ToolError
 from mvd.core.web import CallerDep, bad_request, browser_session, core_of, perform
 from mvd.monitoring import actions
 from mvd.monitoring.catalog import AlreadyInDatabase, OtherList
 from mvd.monitoring.editor import EditError
 from mvd.monitoring.model import MAX_BODY_BYTES, ObservationError
-from mvd.monitoring.registry import ID_RE, RegistryError, dump
+from mvd.monitoring.registry import ID_RE, Check, RegistryError, dump
 from mvd.monitoring.runner import Outcome
 from mvd.monitoring.service import (
     AlreadyClosed,
@@ -37,6 +38,7 @@ from mvd.monitoring.service import (
     UnknownIncident,
     UnknownSystem,
     system_json,
+    target_of,
 )
 
 _CHECK_ID = re.compile(ID_RE.pattern)
@@ -70,8 +72,8 @@ class SystemChange(BaseModel):
 
 class CheckChange(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    interval_seconds: int | None = None
-    severity: int | None = None
+    interval_seconds: StrictInt | None = None
+    severity: StrictInt | None = None
     settings: dict[str, Any] | None = Field(default=None, max_length=50)
 
 
@@ -172,24 +174,48 @@ def _errors() -> Iterator[None]:
         raise bad_request(exc) from None
 
 
+def _fresh(request: Request, who: Principal) -> bool:
+    """Whether :func:`_own_session` would let this caller through; refuses nothing."""
+    if not _needs_session(who):
+        return True
+    try:
+        return browser_session(request).id == who.id
+    except HTTPException:
+        return False
+
+
+def _needs_session(who: Principal) -> bool:
+    return who.kind is Kind.PERSON and who.via is None and who.standing is None
+
+
 def _own_session(request: Request, who: CallerDep) -> Principal:
     """Who changes what is watched: a person only in a fresh browser session, never with a
     bearer token; a refusal is audited. Someone acting for a person, and a role, follow the
     mode of their grant."""
-    if who.kind is not Kind.PERSON or who.via is not None or who.standing is not None:
+    if not _needs_session(who):
         return who
     try:
         if browser_session(request).id != who.id:
             raise HTTPException(status.HTTP_403_FORBIDDEN, "sign in again")
-    except HTTPException:
+    except HTTPException as exc:
         core_of(request).audit.append(
             who.actor, actions.REGISTRY_MANAGE, "monitoring session", "denied"
         )
-        raise
+        if exc.status_code != status.HTTP_403_FORBIDDEN:
+            raise
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            {"code": "sign_in_again", "message": "sign in again to change what is watched"},
+        ) from None
     return who
 
 
 EditorDep = Annotated[Principal, Depends(_own_session)]
+
+
+def _about(check: Check) -> str:
+    """For the audit: which check, and what it looks at (a host, never a whole address)."""
+    return f"check:{check.id} type={check.type} target={target_of(check) or 'none'}"
 
 
 class Edits:
@@ -200,21 +226,44 @@ class Edits:
         self.core = core
         self.service = Service(core, settings)
 
-    def _do(self, who: Principal, detail: str, run: Callable[[], Any]) -> Any:
+    def _do(
+        self,
+        who: Principal,
+        detail: str,
+        run: Callable[[], Any],
+        outcome: Callable[[Any], str] | None = None,
+    ) -> Any:
         with _errors():
-            return perform(self.core, who, actions.REGISTRY_MANAGE, run, detail=detail)
-
-    def _whole(self, who: Principal) -> bool:
-        return self.core.permissions.allowed(who, actions.REGISTRY_MANAGE)
-
-    def listing(self, who: Principal) -> dict[str, Any]:
-        with _errors():
-            found: dict[str, Any] = perform(
+            return perform(
                 self.core,
                 who,
-                actions.REGISTRY_READ,
-                lambda: self.service.listing(whole=self._whole(who)),
+                actions.REGISTRY_MANAGE,
+                run,
+                detail=detail,
+                outcome_detail=outcome,
             )
+
+    def _whole(self, who: Principal) -> bool:
+        """Whether this caller could make a change now without anyone's approval. Only then
+        whole addresses are shown: they may hold a sign-in or a key."""
+        mode = self.core.permissions.mode(who, actions.REGISTRY_MANAGE)
+        return who.via is None and who.standing is None and mode in (Mode.FREE, Mode.REPORT)
+
+    def _json(self, who: Principal, check: Check) -> dict[str, Any]:
+        return self.service.check_json(check, whole=self._whole(who))
+
+    def listing(self, who: Principal, *, fresh: bool) -> dict[str, Any]:
+        """``fresh``: whether the sign-in of the caller is recent enough for a change."""
+
+        def run() -> dict[str, Any]:
+            return {
+                **self.service.listing(whole=fresh and self._whole(who)),
+                "can_manage": self.core.permissions.allowed(who, actions.REGISTRY_MANAGE),
+                "sign_in_again": not fresh,
+            }
+
+        with _errors():
+            found: dict[str, Any] = perform(self.core, who, actions.REGISTRY_READ, run)
             return found
 
     def add_system(self, who: Principal, body: NewSystem) -> dict[str, Any]:
@@ -225,7 +274,7 @@ class Edits:
                 svc.editor().add_system(**body.model_dump(), by=who.actor, at=svc.now())
             )
 
-        done: dict[str, Any] = self._do(who, "add system", run)
+        done: dict[str, Any] = self._do(who, "add system", run, lambda s: f"system:{s['id']}")
         return done
 
     def change_system(self, who: Principal, system_id: str, body: SystemChange) -> dict[str, Any]:
@@ -246,32 +295,31 @@ class Edits:
         return {"removed": system_id}
 
     def add_check(self, who: Principal, body: NewCheck) -> dict[str, Any]:
-        def run() -> dict[str, Any]:
-            check = self.service.editor().add_check(
+        def run() -> Check:
+            return self.service.editor().add_check(
                 system=body.system,
                 type_=body.type,
                 interval_seconds=body.interval_seconds,
                 severity=body.severity,
                 settings=body.settings,
             )
-            return self.service.check_json(check, whole=True)
 
-        done: dict[str, Any] = self._do(who, "add check", run)
-        return done
+        added: Check = self._do(who, "add check", run, _about)
+        return self._json(who, added)
 
     def change_check(self, who: Principal, check_id: str, body: CheckChange) -> dict[str, Any]:
-        def run() -> dict[str, Any]:
-            check = self.service.editor().change_check(
+        def run() -> Check:
+            return self.service.editor().change_check(
                 check_id,
                 interval_seconds=body.interval_seconds,
                 severity=body.severity,
                 settings=body.settings,
+                at=self.service.now(),
             )
-            return self.service.check_json(check, whole=True)
 
         fields = ",".join(sorted(body.model_dump(exclude_none=True)))
-        done: dict[str, Any] = self._do(who, f"change check:{check_id} fields={fields}", run)
-        return done
+        changed: Check = self._do(who, f"change check:{check_id} fields={fields}", run, _about)
+        return self._json(who, changed)
 
     def remove_check(self, who: Principal, check_id: str) -> dict[str, str]:
         self._do(
@@ -280,20 +328,21 @@ class Edits:
         return {"removed": check_id}
 
     def pause(self, who: Principal, check_id: str, until: datetime | None) -> dict[str, Any]:
-        done: dict[str, Any] = self._do(
+        paused: Check = self._do(
             who,
             f"pause check:{check_id} until={until.isoformat() if until else 'now'}",
-            lambda: self.service.check_json(self.service.pause(check_id, until), whole=True),
+            lambda: self.service.pause(check_id, until),
         )
-        return done
+        return self._json(who, paused)
 
     def attempt(self, who: Principal, body: TryBody) -> dict[str, Any]:
         """Two steps, like a run: the audited permission check, then the network outside
         any transaction. Nothing is stored."""
         check = self._do(
             who,
-            "try check",
+            f"try check:{body.id}" if body.id and ID_RE.fullmatch(body.id) else "try check",
             lambda: self.service.editor().draft(body.type, body.settings, body.id),
+            _about,
         )
         with _errors():
             obs = self.service.try_check(check)
@@ -434,8 +483,8 @@ def router(core: Core, settings: Settings | None = None) -> APIRouter:
     edits = Edits(core, settings)
 
     @api.get("/checks")
-    def list_checks(who: CallerDep) -> dict[str, Any]:
-        return edits.listing(who)
+    def list_checks(who: CallerDep, request: Request) -> dict[str, Any]:
+        return edits.listing(who, fresh=_fresh(request, who))
 
     @api.post("/systems", status_code=201)
     def add_system(body: NewSystem, who: EditorDep) -> dict[str, Any]:
@@ -609,7 +658,7 @@ def tools(core: Core, settings: Settings | None = None) -> list[Tool]:
             "monitoring_checks",
             "What is watched: systems, checks with their settings, and per type of check the"
             " settings it takes.",
-            lambda who, _: edits.listing(who),
+            lambda who, _: edits.listing(who, fresh=not _needs_session(who)),
             action=actions.REGISTRY_READ,
         ),
         Tool(

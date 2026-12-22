@@ -62,18 +62,22 @@ whole list, with the rules of the file format and of the type.
 
 - An id, and the type and system of a check, never change: the history hangs on them. MVD makes
   the id of something new.
-- **Try first.** `POST /checks/test` measures a check once and stores nothing.
+- **Try first.** `POST /checks/test` measures a check once and stores nothing. It waits at most 30
+  seconds, and at most three run at a time (429 above that).
 - **Pause.** Until a moment at most a year ahead a check is not measured, not counted in the
   status, and opens, closes and mails nothing. Reports for a push check are kept. It goes on by
   itself. An open incident stays open.
 - **Remove.** A check with an open incident cannot be removed, nor a system with checks or other
   systems on it. The measurements and incidents of a removed check stay as long as others do.
+- After a change of its settings a check is due at once; until then it shows no reading.
+- **Before the import** nothing can be added: as long as the scheduled run has used a file, also one
+  that this server does not know of, a change answers `import_first`.
 - A check that is changed, paused or removed while it is being measured: that measurement is dropped.
 - **Only on the server.** Some settings are the server operator's (now `rdap_base`), and so is
   a type without fields for the editor. They are shown, kept when the rest changes, and set with
   `mvd monitoring merge FILE --data DIR` (a dry run unless `--apply`): the systems and checks
-  of a small file in the same format are added, or replace those with the same id. It never
-  removes anything.
+  of a small file in the same format are added, or replace those with the same id (how often and
+  how urgent stay unless the file says so). It never removes anything.
 
 A new monitor type lists its settings as `FIELDS` (`mvd/monitoring/monitors/common.py`); the
 editor and the server's checks follow from that.
@@ -239,7 +243,7 @@ OnCalendar=minutely
 | `monitoring.check.run` | write | Run the due checks, or one check now (scope `check:<id>`). |
 | `monitoring.observation.record` | write | Report for a push check (scope `check:<id>`). |
 | `monitoring.incident.close` | write | Close an incident by hand, with a reason. |
-| `monitoring.registry.read` | read | Every system and check with its settings, without sign-ins and query values in addresses. |
+| `monitoring.registry.read` | read | Every system and check with its settings, with only the host of a web address. |
 | `monitoring.registry.manage` | risky | Change what is watched. |
 
 `monitoring.registry.manage` is risky because a check makes the server call the address it
@@ -264,7 +268,7 @@ All routes are under `/api/monitoring` and go through `perform`, so each is chec
 | `GET /incidents?state=open\|closed\|all&limit=50` | `monitoring.incident.read` |
 | `POST /checks/run` with `{"check": "<id>"}` or no check | `monitoring.check.run` |
 | `POST /checks/{check}/observations` with an observation (schema version 2) | `monitoring.observation.record` |
-| `GET /checks` (systems, checks with settings, the fields per type; whole addresses only for who holds `monitoring.registry.manage`) | `monitoring.registry.read` |
+| `GET /checks` (systems, checks with settings, the fields per type; whole addresses only for who may change them now, without an approval; for a person in a fresh session) | `monitoring.registry.read` |
 | `POST /systems` with `name`, `kind`, `parent`; `PUT`, `DELETE /systems/{system}` | `monitoring.registry.manage` |
 | `POST /checks` with `system`, `type`, `interval_seconds`, `severity`, `settings`; `PUT` (without the first two), `DELETE /checks/{check}` | `monitoring.registry.manage` |
 | `POST /checks/test` with `type`, `settings` and, for a change, `id` | `monitoring.registry.manage` |

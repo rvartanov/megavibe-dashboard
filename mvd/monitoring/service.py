@@ -13,6 +13,7 @@ import fcntl
 import logging
 import math
 import os
+import threading
 import time
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
@@ -88,6 +89,9 @@ MIN_PUSH_SPACING = 10
 CLAIM_STALE = timedelta(minutes=10)
 # The scheduled run comes every minute; past this the page says monitoring has stopped.
 RUNNER_STOPPED = timedelta(minutes=10)
+# Trying a check: how many at a time in this process, and how long one may wait.
+TRY_SECONDS = 30.0
+_TRIES = threading.BoundedSemaphore(3)
 
 
 class NotConfigured(LookupError):
@@ -124,6 +128,10 @@ class TooSoon(RuntimeError):
     def __init__(self, message: str, retry_after: int) -> None:
         super().__init__(message)
         self.retry_after = retry_after
+
+
+class TooManyTries(TooSoon):
+    """Enough checks are being tried already."""
 
 
 class BadTimezone(ValueError):
@@ -289,11 +297,22 @@ class Service:
 
     def try_check(self, check: Check) -> Observation:
         """Measure a check that is not stored; touches the network, stores nothing."""
+        kind = self.settings.pull[check.type]
+        default = next((f.default for f in kind.fields if f.name == "timeout_seconds"), None)
+        if default is not None:
+            wanted = float(check.settings.get("timeout_seconds", default))
+            short = {**check.settings, "timeout_seconds": min(wanted, TRY_SECONDS)}
+            check = replace(check, settings=short)
+        # A silent address holds a worker until the timeout: never let tries take them all.
+        if not _TRIES.acquire(blocking=False):
+            raise TooManyTries("other checks are being tried, wait a moment", 5)
         try:
-            return self.settings.pull[check.type].run(check, self.now())
+            return kind.run(check, self.now())
         except Exception as exc:  # noqa: BLE001 - as in a round: the fault is the result
             log.warning("a tried check failed to run: %s", type(exc).__name__)
             raise EditError("invalid", "the check could not run") from None
+        finally:
+            _TRIES.release()
 
     def merge_file(self, path: Path, by: str, *, apply: bool) -> Merge:
         """Add or replace the systems and checks of a file (``mvd monitoring merge``)."""
@@ -947,6 +966,28 @@ class Service:
             "monitoring.incident.closed", actor, {**_event_data(incident), "how": how}
         )
 
+    def _outcome(self, registry: Registry, notice: Notice) -> Outcome | None:
+        """A queued notice as the mail builder takes it; a check that was removed
+        since still has its incident, so its notice goes out."""
+        check = registry.checks.get(notice.check_id)
+        if check is None:
+            incident = self.ledger.incident(notice.incident_id) if notice.incident_id else None
+            if incident is None:
+                return None
+            check = Check(notice.check_id, incident.system_id, "removed", 1, notice.severity, {})
+        obs = Observation(
+            resource_id=check.system,
+            source="monitoring.notice",
+            observed_at=notice.created_at,
+            fresh_for_seconds=1,
+            status=notice.status,
+            summary_en=notice.summary_en,
+            summary_nl=notice.summary_nl,
+            generated=True,
+        )
+        events = [] if notice.kind == "reminder" else [Event(notice.kind)]
+        return Outcome(check, obs, events, True)
+
     def _mail(self, registry: Registry) -> Delivery:
         """Send the queued notices that may go out now, in one mail. Notices wait in the
         outbox through quiet hours and mail failures; only their own rows change here, never
@@ -975,7 +1016,9 @@ class Service:
             if configs is None:  # no mail is set up: nothing to send, nothing to keep
                 self.ledger.finish_notices(claimed_ids, now, sent=True, dropped=True)
                 return Delivery()
-            outcomes = [o for n in claimed if (o := _outcome(registry, n)) is not None]
+            # The list of now, not of when the run began: a check may be new or gone since.
+            registry = self.registry() or registry
+            outcomes = [o for n in claimed if (o := self._outcome(registry, n)) is not None]
             first = configs[0]
             mail = notify.build(outcomes, registry, now, policy, first.status_page, first.language)
             if mail is not None:
@@ -1060,25 +1103,6 @@ def quiet_end_after(now: datetime, policy: Policy) -> datetime:
     if end <= local:
         end = datetime.combine(local.date() + timedelta(days=1), policy.quiet_end, tzinfo=zone)
     return end
-
-
-def _outcome(registry: Registry, notice: Notice) -> Outcome | None:
-    """A queued notice as the mail builder takes it; None when its check left the registry."""
-    check = registry.checks.get(notice.check_id)
-    if check is None:
-        return None
-    obs = Observation(
-        resource_id=check.system,
-        source="monitoring.notice",
-        observed_at=notice.created_at,
-        fresh_for_seconds=1,
-        status=notice.status,
-        summary_en=notice.summary_en,
-        summary_nl=notice.summary_nl,
-        generated=True,
-    )
-    events = [] if notice.kind == "reminder" else [Event(notice.kind)]
-    return Outcome(check, obs, events, True)
 
 
 def _event_data(incident: Incident) -> dict[str, Any]:

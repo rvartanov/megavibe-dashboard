@@ -3,7 +3,8 @@ without storing it, pausing, and the server-only settings. Synthetic data only."
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -15,11 +16,18 @@ from test_monitoring_registry_db import World, bearer, person, signed_in
 from mvd import cli
 from mvd.app import create_app
 from mvd.core.identity import Kind
+from mvd.core.permissions import Mode
 from mvd.monitoring import web
 from mvd.monitoring.catalog import Catalog
+from mvd.monitoring.editor import EditError
 from mvd.monitoring.model import Observation, Status
 from mvd.monitoring.monitors import PULL, PullType
 from mvd.monitoring.monitors.common import Field
+from mvd.monitoring.notify import build
+from mvd.monitoring.registry import Registry
+from mvd.monitoring.rules import Policy
+from mvd.monitoring.service import Service
+from mvd.monitoring.store import Notice
 
 BASE = "/api/monitoring"
 MANAGE = "monitoring.registry.manage"
@@ -62,7 +70,7 @@ def test_add_a_check_with_an_id_of_its_own(world: World, client: TestClient) -> 
     assert found.settings == {"host": "app.example.test"}
     entry = world.core.audit.entries()[-1]
     assert (entry.action, entry.outcome) == (MANAGE, "ok")
-    assert "app.example.test" not in entry.target
+    assert "check:web-app.tls-2 type=tls target=app.example.test" in entry.target
 
 
 @pytest.mark.parametrize(
@@ -413,3 +421,183 @@ def test_the_operator_merges_a_file_into_the_list(
         encoding="utf-8",
     )
     assert cli.main([*merge, "--apply"], EN) == cli.EXIT_PROBLEMS  # a type never changes
+
+
+# -- from the review -----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("how", ["page", "merge"])
+def test_a_server_that_does_not_know_the_file_cannot_end_its_checks(
+    tmp_path: Path, how: str
+) -> None:
+    timer = World(tmp_path)
+    timer.run()
+    # The web server or a shell without the registry file of the scheduled run.
+    other = replace(timer.settings, registry=None)
+    service = Service(timer.core, other)
+    small = tmp_path / "small.toml"
+    small.write_text('[[system]]\nid = "x"\nkind = "service"\nname = "X"\n', encoding="utf-8")
+    calls: dict[str, Callable[[], object]] = {
+        "merge": lambda: service.merge_file(small, "operator:cli", apply=True),
+        "page": lambda: service.editor().add_system(
+            name="X", kind="service", parent=None, by="x", at=timer.now
+        ),
+    }
+    with pytest.raises(EditError) as refused:
+        calls[how]()
+    assert refused.value.code == "import_first"
+    assert len(timer.service.require_registry().checks) == 3
+    timer.core.store.close()
+
+
+SECRET = "https://user:pw@app.example.test/hook/TOKEN123?key=abc"
+
+
+def url_in(listing: Any) -> str:
+    return str(next(c for c in listing["checks"] if c["id"] == "web-app.http")["settings"]["url"])
+
+
+def test_whole_addresses_only_for_who_may_change_them_now(world: World, client: TestClient) -> None:
+    core = world.core
+    done = client.put(f"{BASE}/checks/web-app.http", json={"settings": {"url": SECRET}})
+    assert done.status_code == 200
+    assert url_in(client.get(f"{BASE}/checks").json()) == SECRET
+    tools = {t.name: t for t in web.tools(core, world.settings)}
+    agent = core.identities.add("helper", Kind.AGENT)
+    core.permissions.grant(agent, by=agent, bootstrap=True, pattern=READ)
+    hidden = "https://app.example.test/removed"
+    assert url_in(tools["monitoring_checks"].handler(agent, {})) == hidden
+    core.permissions.grant(agent, by=agent, bootstrap=True, pattern=MANAGE, mode=Mode.APPROVE)
+    assert url_in(tools["monitoring_checks"].handler(agent, {})) == hidden
+    # A person with a bearer token, and one whose sign-in is too long ago.
+    token = bearer(core, person(core, MANAGE, READ))
+    by_token = TestClient(create_app(core)).get(f"{BASE}/checks", headers=token).json()
+    assert url_in(by_token) == hidden
+    with core.store.transaction() as conn:
+        conn.execute("UPDATE web_session SET created_at = '2026-01-01T00:00:00+00:00'")
+    old = client.get(f"{BASE}/checks").json()
+    assert (url_in(old), old["can_manage"], old["sign_in_again"]) == (hidden, True, True)
+    refused = client.put(f"{BASE}/checks/web-app.http", json={"severity": 3})
+    assert (refused.status_code, code(refused)) == (403, "sign_in_again")
+
+
+def test_an_address_sent_back_as_shown_stays_as_it_is(world: World, client: TestClient) -> None:
+    url = f"{BASE}/checks/web-app.http"
+    client.put(url, json={"settings": {"url": SECRET}})
+    client.put(url, json={"settings": {"url": "https://app.example.test/removed", "slow_ms": 9}})
+    assert check(world, "web-app.http").settings == {"url": SECRET, "slow_ms": 9}
+
+
+def test_the_audit_says_which_check_and_which_host(world: World, client: TestClient) -> None:
+    body = {"type": "http", "settings": {"url": SECRET}}
+    client.post(f"{BASE}/checks/test", json=body)
+    client.post(f"{BASE}/checks", json={"system": "web-app", **body})
+    client.post(f"{BASE}/systems", json={"name": "Zed", "kind": "service"})
+    tried, added, system = [e.target for e in world.core.audit.entries()[-3:]]
+    assert "try check" in tried
+    assert "target=app.example.test" in tried
+    assert "check:web-app.http-2 type=http target=app.example.test" in added
+    assert "system:zed" in system
+    assert "TOKEN123" not in tried + added
+
+
+def test_only_a_few_checks_are_tried_at_a_time(world: World, client: TestClient) -> None:
+    waits: list[Any] = []
+    answers: list[int] = []
+    body = {
+        "type": "http",
+        "settings": {"url": "https://a.example.test", "timeout_seconds": 60},
+    }
+
+    def nested(found: Any, now: Any) -> Observation:
+        # Each try starts the next while it runs itself.
+        waits.append(found.settings["timeout_seconds"])
+        answers.append(client.post(f"{BASE}/checks/test", json=body).status_code)
+        return Observation("test", "monitoring.test", now, 60, Status.HEALTHY, "x", "x")
+
+    world.settings.pull["http"] = replace(PULL["http"], run=nested)  # type: ignore[index]
+    assert client.post(f"{BASE}/checks/test", json=body).status_code == 200
+    assert answers == [429, 200, 200]
+    assert waits == [30, 30, 30]
+    world.settings.pull["http"] = replace(  # type: ignore[index]
+        PULL["http"], run=lambda c, now: world.measure(c, now)
+    )
+    assert client.post(f"{BASE}/checks/test", json=body).status_code == 200
+
+
+def test_a_new_check_never_gets_the_readings_of_a_removed_one(
+    world: World, client: TestClient
+) -> None:
+    world.status = Status.HEALTHY
+    world.run()
+    assert client.delete(f"{BASE}/checks/web-app.http").status_code == 200
+    body = {"system": "web-app", "type": "http", "settings": {"url": "https://b.example.test"}}
+    assert client.post(f"{BASE}/checks", json=body).json()["id"] == "web-app.http-2"
+
+
+def test_a_changed_check_is_measured_at_the_next_pass(world: World, client: TestClient) -> None:
+    world.status = Status.HEALTHY
+    world.run()
+    url = f"{BASE}/checks/web-app.http"
+    client.put(url, json={"interval_seconds": 86400, "severity": 1})
+    latest = world.service.ledger.latest("web-app.http")
+    assert latest is not None
+    assert latest.status is Status.HEALTHY
+    client.put(url, json={"settings": {"url": "https://b.example.test"}})
+    latest = world.service.ledger.latest("web-app.http")
+    assert latest is not None
+    assert latest.status is Status.UNKNOWN
+    world.measured.clear()
+    world.now += timedelta(seconds=60)
+    world.run()
+    assert "web-app.http" in world.measured
+    latest = world.service.ledger.latest("web-app.http")
+    assert latest is not None
+    assert latest.status is Status.HEALTHY
+
+
+def test_a_notice_of_a_removed_check_still_goes_out(world: World, client: TestClient) -> None:
+    world.run(3)
+    ledger = world.service.ledger
+    incident = ledger.open_incidents()[0]
+    notice = Notice(
+        1, "gone", incident.id, "recovered", 2, Status.HEALTHY, "Fine", "Goed", world.now
+    )
+    registry = Registry({}, {})
+    outcome = world.service._outcome(registry, notice)
+    assert outcome is not None
+    assert outcome.check.system == incident.system_id
+    mail = build([outcome], registry, world.now, Policy(), None, "en")
+    assert mail is not None
+    assert "Fine" in str(mail.items)
+
+
+def test_a_merge_fails_in_the_dry_run_as_it_would_for_real(world: World, tmp_path: Path) -> None:
+    head = '[[check]]\nid = "web-app.http"\nsystem = "web-app"\ntype = "http"\n'
+    file = tmp_path / "merge.toml"
+    file.write_text(head + 'url = "https://a.example.test"\nwhen = 2026-01-01\n', "utf-8")
+    with pytest.raises(ValueError, match="setting"):
+        world.service.merge_file(file, "op", apply=False)
+    system = '[[system]]\nid = "a"\nkind = "service"\nname = "A"\n'
+    file.write_text(system + system, "utf-8")
+    with pytest.raises(EditError, match="twice"):
+        world.service.merge_file(file, "op", apply=False)
+    before = check(world, "web-app.http")
+    file.write_text(head + 'url = "https://a.example.test"\n', "utf-8")
+    world.service.merge_file(file, "op", apply=True)
+    after = check(world, "web-app.http")
+    assert (after.interval_seconds, after.severity) == (before.interval_seconds, before.severity)
+    assert after.settings == {"url": "https://a.example.test"}
+
+
+def test_names_and_numbers_as_meant(world: World, client: TestClient) -> None:
+    url = f"{BASE}/systems/web-app"
+    assert client.put(url, json={"name": "  Shop  "}).json()["name"] == "Shop"
+    assert client.put(url, json={"name": "  "}).status_code == 422
+    assert client.put(f"{BASE}/checks/web-app.http", json={"severity": True}).status_code == 422
+    odd = client.put(
+        f"{BASE}/checks/web-app.http",
+        content='{"settings": {"url": "https://a.example.test", "contains": "\\ud800"}}',
+        headers={"Content-Type": "application/json"},
+    )
+    assert (odd.status_code, code(odd)) == (422, "wrong_kind")
