@@ -2,6 +2,8 @@
 
 ## Unreleased / Niet uitgebracht
 
+- One search (#155): the Search page, `GET /api/core/search` and the MCP tool `mvd_search` look through conversations, wiki pages, registers, the decision log and tasks at once, with filters for kind, person and days. Each domain answers for its own data (`Domain.search`), only with what the caller may read; hidden results are not counted. The vault is left out. See `docs/search.md`.
+- Eén zoekveld (#155): de pagina Zoeken, `GET /api/core/search` en de MCP-tool `mvd_search` zoeken tegelijk in gesprekken, wikipagina's, registers, het besluitenlog en taken, met filters op soort, persoon en dagen. Elk domein antwoordt voor zijn eigen gegevens (`Domain.search`), alleen met wat de vrager mag lezen; verborgen resultaten tellen niet mee. De kluis doet niet mee. Zie `docs/search.nl.md`.
 - Core: the port for one search over the estate (#155): a domain offers what it can search in `Domain.search`, core asks only what the caller may read, on `GET /api/core/search` and in the MCP tool `mvd_search`. The domains and the Search page follow in their own change; until then it finds nothing.
 - Core: de poort voor één zoekveld over de hele estate (#155): een domein biedt in `Domain.search` aan wat het kan doorzoeken, core vraagt alleen wat de vrager mag lezen, op `GET /api/core/search` en in de MCP-tool `mvd_search`. De domeinen en de pagina Zoeken volgen in een eigen wijziging; tot dan vindt het niets.
 - DNS key (#139): the systemd credential `dns-transip-key` works directly, by the same rule as the vault key; elsewhere the key file must be the service user's own, mode 0400 or 0600, and not a symlink.

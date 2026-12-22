@@ -171,3 +171,9 @@ a.mvd-mon-row:hover .mvd-mon-row__body strong{text-decoration:underline}
 .mvd-settings__said:empty{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 .mvd-settings__jobs li{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2);padding:var(--space-2) 0;border-top:1px solid var(--subtle)}
 .mvd-settings__jobs .ds-hint{flex-basis:100%}
+.mvd-search{display:grid;gap:var(--space-3);margin-bottom:var(--space-4)}
+.mvd-search__row{display:flex;gap:var(--space-2);align-items:flex-end}
+.mvd-search .ds-field{margin:0;min-width:0}
+.mvd-search__row .ds-field{flex:1}
+.mvd-search__row .ds-btn{margin:0}
+.mvd-search__filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr));gap:var(--space-3);margin-top:var(--space-2);align-items:start}

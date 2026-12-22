@@ -28,9 +28,11 @@ from mvd.core.context import Core
 from mvd.core.domain import Domain
 from mvd.core.identity import Principal
 from mvd.core.permissions import Holder, Mode, RoleTemplate, strictest
+from mvd.core.search import Source
 from mvd.core.tools import Tool
 from mvd.core.web import CallerDep
 from mvd.core.web import perform as web_perform
+from mvd.tasks.search import tasks_source
 from mvd.tasks.store import (
     CONTENT,
     ESTATE,
@@ -769,6 +771,10 @@ def tools(core: Core) -> list[Tool]:
     )
 
 
+def sources(core: Core) -> list[Source]:
+    return [tasks_source(core, READ)]
+
+
 DOMAIN = Domain(
     name="tasks",
     label="domain.tasks",
@@ -778,5 +784,6 @@ DOMAIN = Domain(
     schemas=(SCHEMA,),
     router=router,
     tools=tools,
+    search=sources,
     order=25,
 )

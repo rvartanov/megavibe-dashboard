@@ -44,6 +44,7 @@ from mvd.docs.log import LOG_DECIDE, LOG_READ, LOG_WRITE
 from mvd.docs.pages import PAGE_META, PAGE_READ, PAGE_WRITE, Pages
 from mvd.docs.registers import REGISTER_DEFINE, REGISTER_READ, REGISTER_WRITE
 from mvd.docs.schema import SCHEMA
+from mvd.docs.search import sources
 from mvd.docs.values import VALUE_READ, VALUE_WRITE
 
 ACTIONS = (
@@ -107,5 +108,6 @@ DOMAIN = Domain(
     health=health,
     tools=tools,
     jobs=JOBS,
+    search=sources,
     order=30,
 )
