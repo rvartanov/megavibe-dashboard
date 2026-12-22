@@ -139,9 +139,12 @@ jobs:
         run: |
           sudo ss -ltnp '( sport = :80 or sport = :443 )'
           echo "127.0.0.1 mvd.example.test" | sudo tee -a /etc/hosts
-          sudo --preserve-env unshare --net -- sh -euc '
+          # Without the path every test skips and the job is green for nothing: hence test -x.
+          sudo unshare --net -- sh -euc '
             ip link set lo up
             sysctl -w net.ipv4.ip_unprivileged_port_start=80
-            exec setpriv --reuid="$1" --regid="$2" --init-groups env HOME="$3" \
+            test -x "$4"
+            exec setpriv --reuid="$1" --regid="$2" --init-groups \
+              env HOME="$3" MVD_TEST_CADDY="$4" \
               .venv/bin/python -m pytest tests/test_real_caddy.py
-          ' sh "$(id -u)" "$(id -g)" "$HOME"
+          ' sh "$(id -u)" "$(id -g)" "$HOME" "$MVD_TEST_CADDY"
