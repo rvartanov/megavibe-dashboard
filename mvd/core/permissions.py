@@ -848,6 +848,18 @@ class Permissions:
             found.extend(self.holder_grants(Holder("group", group)))
         return found
 
+    def first_administrator(self) -> str | None:
+        """The id of the maintainer: the active person whose ``admin`` grant it gave itself
+        (only ``mvd init`` makes such a grant); None on a server without one."""
+        with self._store.reading() as conn:
+            row = conn.execute(
+                "SELECT p.id FROM grant_entry g JOIN principal p ON p.id = g.principal"
+                " WHERE g.role = 'admin' AND g.scope IS NULL AND p.kind = 'person'"
+                " AND p.active = 1 AND g.granted_by = 'person:' || p.name"
+                " ORDER BY g.granted_at LIMIT 1"
+            ).fetchone()
+        return str(row[0]) if row else None
+
     def grants(self, principal: Principal) -> list[Grant]:
         with self._store.reading() as conn:
             rows = conn.execute(
