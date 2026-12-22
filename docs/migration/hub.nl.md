@@ -18,7 +18,7 @@ Voorbeelden gebruiken alleen verzonnen namen. De Engelse versie is leidend bij v
   kleine app in een thread naast de hoofdserver. Hij beantwoordt de routes die hieronder
   "behouden" heten, met de verzoekvormen van de hub, en alleen voor een
   `Authorization: Bearer <hubtoken>`.
-- `mvd hub token revoke --id ID` trekt één geïmporteerd hubtoken in MVD in.
+- `mvd hub token revoke --data MAP --id ID` trekt één geïmporteerd hubtoken in MVD in.
 
 ## Tokenplan
 
@@ -141,7 +141,22 @@ MVD; zijn OAuth-toestemming in de hub gaat niet mee.
 - **Intrekken.** Een token dat na de import in de oude hub wordt ingetrokken, is in MVD niet
   ingetrokken: trek het in beide in (`mvd hub token revoke` en de hub), omdat
   `/v0/aria/check` nog de eigen tabel van de hub leest.
-- De antwoorden van de wikiroutes zijn die van de `hb_*`- en `reg_*`-tools van MVD.
+- **Wiki-antwoorden hebben een andere vorm: dit breekt een agent die de velden van de hub
+  leest.** De antwoorden zijn die van de `hb_*`- en `reg_*`-tools van MVD. Lijsten zitten in
+  een object (de paginalijst als `{"pages": [...]}`, de geschiedenis van een registerregel als
+  `{"register", "key", "versions"}`, de paginageschiedenis als `{"path", "versions": [...]}`,
+  het logboek als `{"lines": [...]}`, de waarden als `{"values": [...]}`) waar de hub een kale
+  lijst gaf, en een pagina heeft geen `class`, `domain` of `may_edit`. Een agent die ze
+  ontleedt, wordt vóór de omschakeling aangepast; een die alleen de tekst van het antwoord
+  leest, blijft werken.
+- **Vertrouwde deelnemers** lezen in de hub elk gesprek. In MVD leest iedereen, ook een
+  beheerder, alleen de gesprekken waar hij lid van is.
+- **Kleinere verschillen.** `/me` noemt alleen ruimtes met een gesprek. Tijden eindigen op
+  `+00:00` in plaats van `Z`. Gesprekken hebben geen `archived_at`. In de `members` van een
+  gesprek is de `kind` van een mens `person`, elders `human`. Lijsten kunnen in een andere
+  volgorde komen. Een gesprek waar je niet in zit, geeft `404` waar de hub `403` gaf; een
+  domein dat niet bestaat geeft `403` waar de hub `404` gaf. Paden buiten `/v0` geven een
+  andere foutvorm.
 
 ## Nu niet verhuisd, en wie het bedient
 
@@ -152,27 +167,169 @@ De oude hub blijft hiervoor draaien tot een latere stap, op zijn eigen routes ac
   tokentabel houdt, zodat dezelfde tokens blijven werken. De proxy moet dit pad naar de oude
   hub blijven sturen. Een oefening controleert het voor en na de omschakeling.
 - OAuth-clients en `/mcp` van de hub, websessies en passkeys, beacons en wekroutes.
+- Agents die `/v0` van de hub aanroepen met een MVD-bewijs in plaats van een hubtoken (alleen
+  waar de hub inloggen via MVD heeft ingesteld): de listener neemt alleen hubtokens aan, dus
+  zij gaan over naar `/mcp` van MVD.
 
 Omdat de oude hub zijn eigen kopie van gesprekken en handboek houdt, **mag hij die na de
 omschakeling niet meer bedienen** (geen splitsing tussen twee kopieën). Dus vóór de
-omschakeling: MCP-clients stappen over naar `/mcp` van MVD, mensen gebruiken de pagina's van
-MVD, en wekken is ingesteld in core wake. Tot dan wacht de omschakeling.
+omschakeling staat alles klaar om MCP-clients naar `/mcp` van MVD en mensen naar de pagina's
+van MVD te laten overstappen, en is wekken ingesteld in core wake; zij stappen over bij de
+omschakeling zelf (stap 4 hieronder), omdat de import weigert zodra iemand gesprekken of
+pagina's in MVD heeft geschreven. Tot dan wacht de omschakeling.
+
+## Rechten geven na de import
+
+De import geeft niemand rechten: tot een principal rechten heeft, weigeren de behouden routes
+hem (`403`; alleen `/v0/me` en `/v0/health` antwoorden). Deze stap kan niet worden
+overgeslagen, en een controle met een token zegt pas daarna iets.
+
+Er is geen commando of pagina voor. Een beheerder roept `POST /api/core/principals/{id}/grants`
+aan (id's uit `GET /api/core/principals`) met `{"role": ...}` of `{"pattern": ...}` en
+eventueel `scope` en `mode`. Deze tabel volgt wat een deelnemer in de hub had; waar MVD dat
+niet precies kan, staat onder de tabel:
+
+| In de hub | Rechten in MVD |
+| --- | --- |
+| laag "kijken" in domein `ops` | patronen `communication.conversation.read` en `communication.task.status`, scope `conversation:ops` |
+| laag "adviseren" in `ops` | rol `conversation-member`, scope `conversation:ops` |
+| laag "beheren" in `ops` | rol `conversation-lead`, scope `conversation:ops` |
+| lid van een kring of privégesprek in `ops`, zonder laag daar of met alleen "kijken" | patronen `communication.conversation.read`, `communication.message.write` en `communication.task.status`, scope `conversation:ops/<cv-id>`, voor elk zo'n gesprek |
+| maker van een kring in `ops` zonder "beheren" daar, zolang hij lid is | ook patroon `communication.member.manage`, scope `conversation:ops/<cv-id>` |
+| elke actieve deelnemer (handboek) | patronen `docs.page.read`, `docs.register.read`, `docs.log.read`, `docs.log.write` |
+| eigenaar van een "own"-pagina, of "beheren" in het domein van een "domain"-pagina | patroon `docs.page.write`, scope `page:<pad>` (een register: `docs.register.write`, `register:<naam>`) |
+| rol `admin` | rol `docs-keeper` met alle rijen huisregels; gesprekken zoals hierboven |
+| rol `trusted` | rol `docs-keeper` met alle rijen huisregels, en rol `conversation-lead` zonder scope |
+| huisregels, pagina's: `rules`, `standards`, `roles`, en elke andere pagina van klasse "rules" | voor elk: patroon `docs.page.write`, scope `page:<pad>`, modus `approve` |
+| huisregels, registers: elk register van klasse "rules", zoals `roles` | voor elk: patronen `docs.register.write` en `docs.register.define`, scope `register:<naam>`, modus `approve` |
+
+- **Gebruik `docs-reader` niet voor leden**: daar zit `docs.value.read` in, en de hub toonde
+  de waarden alleen aan `admin` en `trusted`.
+- **Geef eerst de rijen huisregels, dan pas `docs-keeper`**, en de rol nooit zonder: stopt de
+  stap halverwege, dan houdt niemand vrije hand op de huisregels over. MVD kent geen
+  paginaklasse, en `docs-keeper` schrijft elke pagina en elk register. De strengste modus wint,
+  dus deze rijen laten een wijziging van een huisregel op de goedkeuring van een mens wachten,
+  zoals in de hub. De listener kan geen goedkeuring dragen en weigert zo'n wijziging (`403
+  approval_required`); ze gaat via `/mcp` van MVD. De korte weg van de hub (de
+  platformbeheerder schrijft een huisregel met een bron) vervalt. Modus `report` in plaats van
+  `approve` zou haar meteen toestaan, voor elke zo'n principal, en de maintainer achteraf
+  inlichten: ruimer dan de hub, dus alleen op het woord van de maintainer.
+- **Regelregisters.** In de hub wijzigde een vertrouwd mens die direct, en een `admin` of een
+  vertrouwde agent helemaal niet. In MVD kunnen alle drie het alleen vragen, en keurt een
+  mens het goed.
+- **Wie goedkeurt.** De beheerder van MVD, niet elk vertrouwd mens van de hub.
+- **Een paginarecht geldt ook voor elke pagina eronder**: `page:team` dekt `page:team/x`, ook
+  een pagina die nog niet bestaat. In de hub was dat niet zo. Staat er al een andere pagina
+  onder het pad, beslis dan per geval voordat je het recht geeft; staat er een huisregel
+  onder, geef het dan niet.
+- Pagina's van een andere klasse onder `rules`, `standards` of `roles` wachten ook op
+  goedkeuring.
+- Een vertrouwde deelnemer zet niet meer de status van andermans taak.
+- Een deelnemer die in de hub is uitgeschakeld, krijgt geen rechten.
 
 ## Omschakelen en terugdraaien
 
-1. **Oefenen op een kopie.** Kopieer de hub-database met de backup-API van SQLite, draai
-   `mvd hub import --hub-db KOPIE` (proefdraai, alleen aantallen), dan `--apply` in een
-   test-MVD, en start `mvd serve --hub-compat 127.0.0.1:POORT`. Controleer met een verzonnen
-   token dat `/v0/me`, lezen, een bericht en een handboekwijziging antwoorden, en dat
-   `/v0/aria/check` op de oude hub blijft antwoorden.
-2. **Korte stop.** Stop de hub, maak een verse consistente kopie, `mvd hub import --apply`.
-3. **Omschakelen.** Start MVD met `--hub-compat` op het adres waar de proxy de `/v0`-paden van
-   de hub heen stuurt; de proxy stuurt `/v0/aria/check` (en de routes die nog op de hub zijn)
-   naar de oude hub, die alleen daarvoor weer start.
-4. **Terugdraaivenster: 14 dagen.** De database van de oude hub blijft onaangeroerd naast de
-   kopie. Terugdraaien: stop de listener van MVD, wijs de proxy voor elk pad weer naar de oude
-   hub. Wat na de omschakeling in MVD is geschreven, gaat niet terug naar de hub (een open vraag).
-5. Na 14 dagen zonder terugdraaien, en zodra elke agent is overgestapt, gaat de listener uit
+`MAP` is de datamap van MVD. MVD en de hub luisteren allebei standaard op poort 8470, en de
+oude hub blijft draaien voor `/v0/aria/check`. Op één machine heeft een van beide dus een
+andere poort nodig (`--port`), net als de `/v0`-listener.
+
+1. **Oefenen op een kopie**, met een test-MVD.
+   1. Kopieer de hub-database met de backup-API van SQLite, en geef op de kopie twee
+      controletokens uit (`hub --db KOPIE token NAAM --label check --days 1`): een voor een
+      deelnemer die rechten krijgt, een voor een deelnemer die er geen krijgt.
+   2. Maak eerst de beheerder: `mvd init --data MAP --admin NAAM`, met een naam in de spelling
+      van MVD (`admin-a`, niet `Admin A`) **die geen hubdeelnemer heeft**. De import koppelt op
+      naam: een deelnemer met die naam wordt de beheerder, dus zijn oude hubtokens krijgen de
+      rechten van de beheerder, en niemand kan hem de rechten hierboven geven (niemand geeft
+      zichzelf rechten).
+   3. `mvd hub import --data MAP --hub-db KOPIE` (proefdraai, alleen aantallen). Lees "op naam
+      gekoppeld aan een bestaande principal": dat moet 0 zijn, of elke koppeling moet dezelfde
+      mens of agent zijn, en geen ervan mag de
+      beheerder zijn (voor een MVD die al draait, zie stap 2). Daarna opnieuw met `--apply`.
+   4. Start `mvd serve --data MAP --hub-compat 127.0.0.1:POORT`.
+   5. Geef de rechten (de paragraaf hierboven).
+   6. Controleer met het eerste token dat `/v0/me`, lezen, een bericht en een handboekwijziging
+      antwoorden, en met het tweede dat lezen `403` geeft. De oude hub kent deze tokens niet:
+      controleer `/v0/aria/check` daar met een bestaand token dat tunneltoegang heeft.
+2. **Vóór de stop.** Zet de productie-MVD klaar (`mvd init`, met dezelfde zorg voor de naam;
+   voor een MVD die al draait, zie hieronder) en schrijf de rechten per deelnemer op, zodat het
+   geven minuten kost. Beslis over de open handboekvoorstellen in de hub of trek ze in: de
+   import laat ze weg. Zet elke wachter (beacon, webhook, push) op core wake: na de
+   omschakeling krijgt de oude hub geen nieuwe berichten, dus wekt hij niemand meer, zonder
+   foutmelding. Maak een lijst van de agents met een MVD-bewijs (gemaakt met `hub mvd-link`; de
+   hub heeft geen commando dat ze toont: lees tabel `mvd_link` in een kopie, met `token` voor
+   de deelnemer en of het is ingetrokken). Zoek elke client die op de machine zelf de poort van
+   de hub aanroept in plaats van de proxy, en zet die over op het adres van de proxy: niets
+   anders houdt hem van de oude kopie af. Maak een lijst van elke timer of elk script dat de
+   opdrachtregel van de hub gebruikt (`handbook-import`, `handbook-export`, `conv-*`): die
+   werkt direct op de database, langs de proxy heen. Verhuis de oude hub naar een nieuwe poort
+   en pas de proxy meteen aan; controleer `/v0/aria/check` via de proxy. De oude poort van de
+   hub is voor de `/v0`-listener van MVD.
+   **Een MVD die al draait** houdt zijn beheerder (`mvd init` weigert er), dus oefen ook met
+   een kopie van zijn datamap. De import weigert, ook in de proefdraai, als de tabellen van
+   docs of gesprekken al gegevens hebben. Heeft een hubdeelnemer de naam van de beheerder, dan
+   wordt hij de beheerder: dat mag alleen als het dezelfde mens is, nooit een agent, en trek
+   dan de hubtokens van die deelnemer in MVD in (`mvd hub token revoke`), na de import en
+   voordat de listener start.
+3. **Korte stop.** Laat de proxy de paden van de hub weigeren behalve `/v0/aria/check`, zet de
+   timers en scripts uit stap 2 uit en stop de hub, zodat ook open verbindingen eindigen. Geef
+   per soort deelnemer één controletoken uit (`hub --db BESTAND token NAAM --label check --days
+   1`, met het eigen databasebestand van de hub), want MVD bewaart alleen hashes. Maak een
+   verse consistente kopie en start de hub weer op zijn nieuwe poort, voor `/v0/aria/check`;
+   die controle ligt die seconden plat, dus doe het als niemand een tunnel opent. Dan de
+   proefdraai, met de koppelingen op naam, `mvd hub import --data MAP --hub-db KOPIE --apply`,
+   start MVD met `--hub-compat` en geef de rechten. Controleer met de controletokens, trek die
+   daarna in beide in (`hub --db BESTAND revoke ID` en `mvd hub token revoke --data MAP --id
+   ID`), en controleer dat het nieuwste bericht (`max(seq)`) en het aantal paginaversies van de
+   oude hub nog die van de kopie zijn, vóór de omschakeling.
+4. **Omschakelen.** De proxy stuurt de `/v0`-paden van de hub naar de listener van MVD, en naar
+   de oude hub precies `/v0/aria/check`, plus de beaconpaden zolang iets die nog bevraagt (ze
+   antwoorden, maar geven nooit meer een signaal). Nooit zijn `/mcp`, `/oauth/*`,
+   `/v0/session*` of webpagina's: die schrijven gesprekken en het handboek. MCP-clients, agents
+   met een MVD-bewijs en mensen stappen nu over naar MVD. De hub heeft geen instelling om maar
+   enkele routes te bedienen: **alleen de proxy** houdt zijn clients van de oude kopie af, en
+   zijn opdrachtregel dient vanaf nu alleen nog om in te trekken, te blokkeren en rechten te
+   verlagen. Laat de oude hub dus alleen op de eigen machine luisteren, en laat de proxy hem
+   een lijst van benoemde paden sturen, nooit "al het andere". Controleer dat een bericht aan
+   het adres van de hub via de proxy in MVD aankomt. Vergelijk dan, en na een dag opnieuw, de
+   oude hub weer met de kopie zoals in stap 3.
+5. **Terugdraaivenster: 14 dagen.** De database van de oude hub blijft naast de kopie staan;
+   alleen tokens, uitgeschakelde deelnemers en het auditlogboek mogen nog veranderen.
+   - **Trek altijd in beide in.** De hub weet niet wat in MVD is ingetrokken. Een token dat
+     alleen met `mvd hub token revoke` is ingetrokken, werkt na terugdraaien weer, en komt tot
+     die tijd nog door `/v0/aria/check`. Trek het op hetzelfde moment ook in de hub in, en houd
+     een lijst bij. Hetzelfde geldt voor een principal die in MVD is uitgeschakeld: schakel de
+     deelnemer ook in de hub uit, en andersom. Lees eerst de waarschuwing over blokkeren
+     hieronder.
+   - **Terugdraaien:** vergelijk eerst de ingetrokken tokens en uitgeschakelde principals in
+     MVD met de hub, en trek daar in wat ontbreekt. Doe hetzelfde voor wie in MVD minder
+     rechten kreeg, want de eigen rechten van de hub tellen weer: een laag met `hub grant
+     DOMEIN NAAM LAAG`; pagina-eigenaarschap met `PUT /v0/handbook/meta` op de eigen poort van
+     de hub en het token van een vertrouwd mens. Voor de rol `admin` of `trusted` heeft de hub
+     geen commando: blokkeer de deelnemer (`hub block NAAM`) tot de maintainer de rol in de
+     database heeft laten wijzigen. Een geblokkeerde deelnemer kan geen nieuwe shelltunnel
+     openen (een open tunnel sluit de hub niet). De opdrachtregel kan niet deblokkeren: een
+     `admin` of `trusted` deblokkeren kan alleen een andere vertrouwde deelnemer (`POST
+     /v0/participants/{id}/unblock` op de eigen poort van de hub). Blokkeer dus nooit de
+     laatste vertrouwde deelnemer, en ook niet degene via wiens tunnel je werkt. **Stop dan het
+     schrijven in MVD**: herstart `mvd serve` zonder `--hub-compat` (heel MVD is dan even weg)
+     en neem elk recht dat `docs.*` of `communication.*` dekt weg van elke principal behalve de
+     beheerder, ook wat later, via een rol of groep, of met de rol `admin` of het patroon `*`
+     is gegeven. Bewaar de lijst. Eigen rechten: `GET /api/core/principals/{id}/grants`; die
+     van een rol: `GET /api/core/estate/roles` (de pagina Rollen toont ze zonder id); verwijder
+     beide met `DELETE /api/core/grants/{id}`. **De `approve`-rijen van de huisregels gaan als
+     laatste weg**, na elke rol en elk ander recht: andersom heeft een principal tussendoor
+     vrije hand op de huisregels. Dit is nodig, want MCP-clients en mensen schrijven via `/mcp`
+     en de pagina's van MVD, niet via de listener. Wijs daarna de proxy voor elk pad weer naar
+     de oude hub, en zet MCP-clients, agents met een MVD-bewijs en mensen terug. Zet de timers
+     uit stap 2 weer aan.
+   - **Wat verloren gaat:** alles wat na de omschakeling in MVD is geschreven (berichten,
+     taakstatus, pagina's, registers, logregels) gaat niet terug naar de hub.
+   - **Een tweede omschakeling** na terugdraaien begint weer bij stap 2, met een verse datamap
+     voor MVD (ook `mvd init`): de import werkt alleen in lege tabellen. Wat MVD verder in de
+     oude map bewaarde, gaat niet mee. Op een MVD die al voor andere domeinen wordt gebruikt,
+     vraagt een tweede omschakeling dus eerst een eigen plan.
+6. Na 14 dagen zonder terugdraaien, en zodra elke agent is overgestapt, gaat de listener uit
    op het woord van de maintainer en wordt de repository van de hub gearchiveerd met een
    verwijzing.
 
