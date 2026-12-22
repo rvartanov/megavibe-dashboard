@@ -178,11 +178,11 @@ def _bad_sectors(table: Any) -> int | None:
 def disks(
     names: Sequence[str], now: float, before: dict[str, Any], runner: Run = run
 ) -> dict[str, Any] | None:
-    """Every disk with its last verdict and when that was (``checked_at``)."""
+    """Every disk with its last answer and when that was (``asked_at``)."""
     found: dict[str, Any] = {}
     for name in names:
         last = before.get(name)
-        checked = _whole(_part(last, "checked_at"))
+        checked = _whole(_part(last, "asked_at"))
         may_sleep = checked is not None and 0 <= now - checked < ASLEEP_MAX
         argv = ["smartctl", "--json=c", "--info", "--health", "--attributes", f"/dev/{name}"]
         if may_sleep:
@@ -193,8 +193,8 @@ def disks(
         facts = disk(*answer)
         if facts["state"] == "asleep" and isinstance(last, dict):
             facts = last
-        elif facts["state"] == "ok":
-            facts["checked_at"] = int(now)
+        else:
+            facts["asked_at"] = int(now)
         found[name] = facts
     return found
 

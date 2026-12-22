@@ -10,7 +10,7 @@ from typing import Any
 from mvd_agent.checks.result import Result
 from mvd_agent.facts import VERSION
 
-MAX_AGE = 3600  # the timer runs every quarter of an hour
+MAX_AGE = 3 * 3600  # the timer runs every hour
 MAX_BYTES = 256 * 1024
 CLOCK_SLACK = 300
 

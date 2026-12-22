@@ -1,6 +1,7 @@
 # What only root can read on this machine, written to a file for mvd-agent (made-up paths).
 # It takes no input, has no network and changes nothing but its own file.
 # Install the agent where only root can write; the program refuses to run as root otherwise.
+# Use the Python of the system (a Python in a home folder is hidden from this unit).
 [Unit]
 Description=Facts for mvd-agent
 

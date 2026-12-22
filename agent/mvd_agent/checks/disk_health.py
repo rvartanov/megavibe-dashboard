@@ -84,6 +84,8 @@ class DiskHealthCheck:
                 unclear.append(name)
             if state != "ok":
                 continue
+            if found.get("partial") is True:
+                facts[f"{name}.partial"] = True  # not everything could be read
             numbers = {key: _number(found.get(key)) for key in NUMBERS}
             for key in ("bad_sectors", "wear_percent"):
                 if key in found:

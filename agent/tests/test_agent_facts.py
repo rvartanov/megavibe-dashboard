@@ -129,9 +129,9 @@ def test_a_sleeping_disk_keeps_its_last_verdict_for_a_week() -> None:
     first = facts.collect(1000, {}, ["sda"], runner)
     second = facts.collect(2000, first, ["sda"], runner)
     assert second["disks"] == first["disks"]
-    assert second["disks"]["sda"]["checked_at"] == 1000
+    assert second["disks"]["sda"]["asked_at"] == 1000
     third = facts.collect(1000 + facts.ASLEEP_MAX, second, ["sda"], runner)
-    assert third["disks"]["sda"]["checked_at"] == 1000 + facts.ASLEEP_MAX
+    assert third["disks"]["sda"]["asked_at"] == 1000 + facts.ASLEEP_MAX
     assert ["--nocheck=standby,0" in argv for argv in asked] == [False, True, False]
 
 
@@ -196,6 +196,7 @@ GOOD = {"state": "ok", "passed": True, "bad_sectors": 0, "wear_percent": 10}
     [
         (GOOD, "healthy"),
         ({"state": "asleep"}, "unknown"),
+        ({**GOOD, "partial": True}, "healthy"),
         ({"state": "disabled"}, "unknown"),
         ({**GOOD, "bad_sectors": "3"}, "healthy"),
         ({**GOOD, "passed": False, "critical_warning": 2}, "degraded"),
@@ -235,7 +236,7 @@ def test_a_machine_whose_disks_say_nothing_is_not_a_problem(tmp_path: Path, disk
 def test_not_measured_is_unknown(tmp_path: Path) -> None:
     missing = DiskHealthCheck(tmp_path / "none").measure({}, NOW, None)
     assert (missing.status, missing.facts["error"]) == ("unknown", "facts_missing")
-    assert check(tmp_path, {}, age=7200).facts["error"] == "facts_old"
+    assert check(tmp_path, {}, age=4 * 3600).facts["error"] == "facts_old"
     assert check(tmp_path, {}, age=-7200).facts["error"] == "facts_old"
     assert check(tmp_path, None).facts["error"] == "smartctl_missing"
     for odd in ("", "[]", '{"version": 2}', '{"version": 1}'):

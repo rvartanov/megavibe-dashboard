@@ -107,16 +107,17 @@ the registry yet. Each is a fixed measurement with limits; there is never a free
 ### What only root can read
 
 The agent is not root and cannot ask root for anything: there is no sudo rule. A timer starts
-`mvd-agent-facts` as root every quarter of an hour. That program takes no input from the agent or
+`mvd-agent-facts` as root every hour. That program takes no input from the agent or
 MVD, has no network, runs a fixed list of reading programs (now only `smartctl`) and writes one
 file, `/run/mvd-agent-facts/facts.json`, that the agent's group may read. It holds picked fields
-only: no serial numbers, no models, no raw output. A file older than an hour, or none, makes the
+only: no serial numbers, no models, no raw output. A file older than three hours, or none, makes the
 checks that need it `unknown`.
 
 Units with a tight sandbox are in [`examples/systemd/`](../../examples/systemd). Because root runs
 the program, its files and every folder above them must belong to root: install the agent in a
 folder like `/opt/mvd-agent`, never one the agent's own user can write. The program checks this
-itself and refuses to run as root otherwise. A machine without disks
+itself and refuses to run as root otherwise. Make its virtual environment with the Python of the system
+(`uv venv --python /usr/bin/python3 /opt/mvd-agent`): the unit cannot see one in a home folder. A machine without disks
 of its own (a virtual server) does not need it.
 
 ## Notices
