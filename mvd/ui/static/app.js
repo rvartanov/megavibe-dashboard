@@ -7,6 +7,7 @@ import { applyStoredTheme, bindAccountMenu, remembered } from "/static/account_m
 import { createI18n, formatDateTime, formatDay, resolveLocale } from "/static/ds/js/i18n.js";
 import { CASE_ICONS, casesSection, loadCases } from "/static/cases.js";
 import { showMonitoring } from "/static/monitoring.js";
+import { showSearch } from "/static/search.js";
 import { showSystem } from "/static/system.js";
 import { showServices } from "/static/services.js";
 import { showRoles } from "/static/roles.js";
@@ -544,6 +545,7 @@ async function route() {
     else if (page === "oauth") await showOAuth({ main, t, i18n, json, icons, loadIcon });
     else if (page === "oidc") await showOidc({ main, t, json, passkey: passkeysSupported() ? signInWithPasskey : null });
     else if (page === "docs") await showWiki({ main, t, i18n, json, signin: () => showSignin() });
+    else if (page === "search") await showSearch({ main, t, json });
     else if (page === "conversations") await showConversations({ main, t, json, icons, loadIcon, signin: () => showSignin() });
     else if (page === "tasks") await showTasks({ main, t, json, icons, loadIcon, signin: () => showSignin() });
     else if (page === "concierge") await showConcierge({ main, t, i18n, json, icons, loadIcon, signin: () => showSignin() });

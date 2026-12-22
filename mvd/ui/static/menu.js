@@ -7,7 +7,7 @@ const GROUPS = ["estate", "ai", "access"];
 
 // The order inside the groups. A page that is not listed comes after the listed ones.
 const ORDER = [
-  "monitoring", "machines", "system", "domains", "services", "security", "vault", "docs",
+  "search", "monitoring", "machines", "system", "domains", "services", "security", "vault", "docs",
   "concierge", "agents", "conversations", "tasks",
   "people", "roles", "log",
 ];

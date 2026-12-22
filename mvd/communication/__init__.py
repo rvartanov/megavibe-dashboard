@@ -71,6 +71,7 @@ from mvd.communication.requests import (
 )
 from mvd.communication.requests import KINDS as REQUEST_KINDS
 from mvd.communication.requests import SCHEMA as REQUEST_SCHEMA
+from mvd.communication.search import conversations_source
 from mvd.core.actions import Action, Risk
 from mvd.core.context import Core
 from mvd.core.domain import Domain, NavItem
@@ -79,6 +80,7 @@ from mvd.core.links import LinkResolver, Target
 from mvd.core.mcp import credential_still_valid
 from mvd.core.permissions import Mode, RoleTemplate
 from mvd.core.push import PushError, both
+from mvd.core.search import Source
 from mvd.core.sessions import COOKIE
 from mvd.core.tools import Tool, ToolError
 from mvd.core.web import CallerDep
@@ -1077,6 +1079,10 @@ def links(core: Core) -> dict[str, LinkResolver]:
     return {"conversation": conversation, "message": message}
 
 
+def sources(core: Core) -> list[Source]:
+    return [conversations_source(core, Service(core, core.perform).readable)]
+
+
 DOMAIN = Domain(
     name="communication",
     label="domain.communication",
@@ -1088,5 +1094,6 @@ DOMAIN = Domain(
     router=router,
     tools=tools,
     links=links,
+    search=sources,
     order=20,
 )

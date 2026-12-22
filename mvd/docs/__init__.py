@@ -51,6 +51,7 @@ from mvd.docs.pages import PAGE_META, PAGE_READ, PAGE_WRITE, PageError, PageNotF
 from mvd.docs.proposals import PAGE_PROPOSE
 from mvd.docs.registers import REGISTER_DEFINE, REGISTER_READ, REGISTER_WRITE
 from mvd.docs.schema import SCHEMA
+from mvd.docs.search import sources
 from mvd.docs.values import VALUE_READ, VALUE_WRITE
 
 ACTIONS = (
@@ -135,5 +136,6 @@ DOMAIN = Domain(
     tools=tools,
     jobs=JOBS,
     links=links,
+    search=sources,
     order=30,
 )
