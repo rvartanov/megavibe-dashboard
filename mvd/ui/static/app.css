@@ -135,6 +135,14 @@
 .mvd-run .mvd-concierge__log{padding:0 var(--space-3) var(--space-3)}
 .mvd-conv-text{white-space:pre-wrap;overflow-wrap:anywhere}
 .mvd-concierge-new,.mvd-concierge-reply{display:grid;gap:var(--space-2);max-width:var(--entry-width)}
+/* Voice at the Concierge (ADR 0022): speak into the text field, hear an answer. */
+.mvd-voice{display:grid;gap:var(--space-2)}
+.mvd-voice__time{align-self:center;font-variant-numeric:tabular-nums}
+.mvd-voice__speak[aria-disabled=true]{opacity:.6;cursor:default}
+.mvd-voice__said{margin:0}
+.mvd-voice__ask[hidden],.mvd-voice__speak[hidden]{display:none}
+.mvd-voice__ask p{margin:0 0 var(--space-2)}
+.mvd-aloud{display:block;margin-top:var(--space-2)}
 /* Monitoring: one sentence first, then rows a person reads top to bottom. Tokens only. */
 .mvd-mon-head{display:flex;align-items:center;gap:var(--space-2);font-size:var(--type-h3);font-weight:600;margin:0 0 var(--space-2)}
 .mvd-mon-head .mvd-state .ds-i{width:28px;height:28px}

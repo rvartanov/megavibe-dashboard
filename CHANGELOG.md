@@ -1,6 +1,8 @@
 # Changelog / Wijzigingen
 
 ## Unreleased / Niet uitgebracht
+- Voice at the Concierge (ADR 0022, #53): with voice on in Settings, "Speak" under the text field puts your words in it; you read them and press Send yourself. The page first asks whether the sound may go to the provider. "Read aloud" reads an answer with a voice on your device. See `docs/domains/ai.md`.
+- Praten met de Concierge (ADR 0022, #53): staat spraak aan in Instellingen, dan zet "Inspreken" onder het tekstveld je woorden erin; je leest ze na en drukt zelf op Versturen. De pagina vraagt eerst of het geluid naar de aanbieder mag. "Lees voor" leest een antwoord voor met een stem op je apparaat. Zie `docs/domains/ai.md`.
 - Voice, second step (ADR 0022, #53): MVD can turn a spoken turn into text with OpenAI (Settings > Voice, off by default). Only a person in their own browser with the new right `ai.voice.use` can use it, within limits per hour and per day; MVD keeps no sound and no text. There is no microphone button yet. AI migration 1. See `docs/domains/ai.md`.
 - Spraak, tweede stap (ADR 0022, #53): MVD kan een gesproken beurt omzetten in tekst met OpenAI (Instellingen > Spraak, standaard uit). Alleen een persoon in de eigen browser met het nieuwe recht `ai.voice.use` kan het gebruiken, binnen grenzen per uur en per dag; MVD bewaart geen geluid en geen tekst. Er is nog geen microfoonknop. AI-migratie 1. Zie `docs/domains/ai.md`.
 - Voice, first step (ADR 0022, #53): a public entrance refuses the voice addresses, and a domain can say that the page may use the microphone. Nothing uses it yet, so the microphone stays off.
