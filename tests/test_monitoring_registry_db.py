@@ -419,6 +419,17 @@ def test_without_a_file_there_is_nothing_to_import(tmp_path: Path) -> None:
 # -- the command line --------------------------------------------------------------------
 
 
+def test_the_export_keeps_the_machine_that_measures() -> None:
+    """Without ``via`` an exported agent check could not be read back."""
+    registry = monitoring.load_registry(EXAMPLE)
+    assert any(c.via for c in registry.checks.values())
+    for hide in (False, True):
+        back = parse(tomllib.loads(dump(registry, hide_keys=hide)), known_types())
+        assert {c.id: c.via for c in back.checks.values()} == {
+            c.id: c.via for c in registry.checks.values()
+        }
+
+
 def test_the_command_line_imports_and_exports(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -429,9 +440,9 @@ def test_the_command_line_imports_and_exports(
     assert "No registry file" in capsys.readouterr().err
     move += ["--registry", str(EXAMPLE)]
     assert cli.main(move, NL) == cli.EXIT_OK
-    assert "Proefdraai: 3 systemen en 6 controles" in capsys.readouterr().out
+    assert "Proefdraai: 3 systemen en 10 controles" in capsys.readouterr().out
     assert cli.main([*move, "--apply"], EN) == cli.EXIT_OK
-    assert "3 systems and 6 checks" in capsys.readouterr().out
+    assert "3 systems and 10 checks" in capsys.readouterr().out
     assert cli.main([*move, "--apply"], EN) == cli.EXIT_PROBLEMS
     capsys.readouterr()
     # Without the file: the database decides now.

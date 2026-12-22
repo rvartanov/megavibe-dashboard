@@ -2,7 +2,7 @@
 
 One list of open work for people, services and agents
 ([ADR 0015](../adr/0015-tasks.md)). Everything works without AI. Built so far: boards, tasks,
-the API and the MCP tools. The page, pings and the move of conversation tasks and the
+the API, the MCP tools and the page. Pings and the move of conversation tasks and the
 `waiting` register follow in the ADR's build order.
 
 ## What there is
@@ -19,7 +19,10 @@ the API and the MCP tools. The page, pings and the move of conversation tasks an
   nobody. MVD refuses an owner who cannot read the board: by its own or its groups' rights, or
   through a role it fills. An owner who loses that right stays, shown with `can_read: false`.
 - A **link** is a kind (`conversation`, `message`, `case`, `page`, `resource`, `approval`,
-  `url`) and a reference, never a copy of what it points at.
+  `url`) and a reference, never a copy of what it points at. `GET /tasks/{id}` and `task_get`
+  answer in `links` the title, state and page of each, asked from the domain that owns it with
+  the viewer's own rights; one you may not read answers `available: false`, like one that does
+  not exist.
 - **Every change is a version**, with who made it, as which role and when. Undo puts an
   earlier version back as a new one. When an agent acts for a person (an instruction or a
   standing order), `via` names the agent. What a task said, in versions or comments, while it
@@ -61,11 +64,21 @@ Under `/api/tasks`:
 - `GET /tasks?board=&owner=&status=&label=&due_before=&query=&old=&limit=` (`owner=me`
   includes your groups and roles, `owner=nobody` finds unowned tasks), `POST /tasks`
   `{"title", "board"?, "text"?, "owner"?, "due"?, "priority"?, "labels"?, "links"?}`
-- `GET /tasks/{id}`: the task, its comments and its last 20 versions
+- `GET /boards/{name}/owners`: who can own a task there, for who may set an owner; whose
+  changes there all wait for approval gets only themselves
+- `GET /tasks/{id}`: the task, its links, its comments and its last 20 versions, and `may`: the
+  changes you may make (`create`, `update`, `move`, `close`, `comment`)
 - `PATCH /tasks/{id}` `{"version", ...}`: 409 when `version` is not the current one
 - `POST /tasks/{id}/move` `{"status", "waiting_on"?, "before"?, "version"?}`,
   `/close` `{"outcome", "note"?, "version"?}`, `/reopen`, `/undo` `{"to_version"}`,
   `/comments` `{"text"}`
+
+## The page
+
+`#/tasks` (menu entry Tasks, for who may read a board): **Mine**, **Board** and **All**, and one
+page per task (`#/tasks?id=T-42`). Mine puts overdue tasks and those due today first. Dragging
+a card moves it to a column or above another card; the buttons on the task do the same, so
+nothing needs dragging. Reception lists your tasks that are to do, due today or overdue.
 
 ## MCP tools
 

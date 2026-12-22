@@ -13,10 +13,13 @@ from fastapi import APIRouter
 from mvd.core.context import Core
 from mvd.core.domain import Domain, Health, NavItem
 from mvd.core.heartbeat import Job
+from mvd.core.identity import Principal
+from mvd.core.links import LinkResolver, Target
 from mvd.core.settings import Kind, Setting, TopicStatus
 from mvd.core.tools import Tool
 from mvd.monitoring import web
 from mvd.monitoring.actions import ACTIONS, ROLES, STATUS_READ
+from mvd.monitoring.agents import AgentChecks
 from mvd.monitoring.catalog import AlreadyInDatabase, OtherList
 from mvd.monitoring.editor import EditError
 from mvd.monitoring.model import ObservationError
@@ -107,6 +110,9 @@ def domain(settings: Settings | None = None) -> Domain:
     def setup(core: Core) -> list[TopicStatus]:
         return Service(core, settings).setup()
 
+    def machine_checks(core: Core) -> AgentChecks:
+        return AgentChecks(Service(core, settings))
+
     # The scheduled round every minute; it keeps its own heartbeat row. Not used while
     # nothing is watched (no registry).
     jobs = (
@@ -119,6 +125,23 @@ def domain(settings: Settings | None = None) -> Domain:
             last_run=lambda core: Ledger(core.store).last_beat(),
         ),
     )
+
+    def links(core: Core) -> dict[str, LinkResolver]:
+        """What a reference to a watched thing (machine, service, domain) shows."""
+
+        def resource(who: Principal, ref: str) -> Target | None:
+            if not core.permissions.allowed(who, STATUS_READ):
+                return None
+            try:
+                registry = Service(core, settings).registry()
+            except RegistryError:
+                return None
+            found = registry.systems.get(ref) if registry else None
+            if found is None:
+                return None
+            return Target(found.name, f"#/monitoring/thing/{found.id}", "link.resource")
+
+        return {"resource": resource}
 
     return Domain(
         name="monitoring",
@@ -133,7 +156,9 @@ def domain(settings: Settings | None = None) -> Domain:
         tools=tools,
         settings=SETTINGS,
         setup=setup,
+        machine_checks=machine_checks,
         jobs=jobs,
+        links=links,
         order=50,
     )
 

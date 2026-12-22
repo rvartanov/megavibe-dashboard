@@ -189,6 +189,7 @@ def test_the_agent_polls_and_reports_only_for_its_own_machine(
         "revision": 0,
         "routes": [],
         "file": "# Managed by MVD: changes here are overwritten. Revision 0.\n",
+        "checks": [],
     }
     sent = client.post(f"{BASE}/agent/report", json=report(), headers=agent)
     assert sent.json() == {"stored": True, "changed": True}

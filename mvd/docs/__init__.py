@@ -30,6 +30,7 @@ Actions:
 from __future__ import annotations
 
 from datetime import timedelta
+from urllib.parse import quote
 
 from fastapi import APIRouter
 
@@ -37,11 +38,13 @@ from mvd.core.actions import Action, Risk
 from mvd.core.context import Core
 from mvd.core.domain import Domain, Health, NavItem, Status
 from mvd.core.heartbeat import Job
+from mvd.core.identity import Principal
+from mvd.core.links import LinkResolver, Target
 from mvd.core.permissions import RoleTemplate
 from mvd.core.tools import Tool
 from mvd.docs import records, web
 from mvd.docs.log import LOG_DECIDE, LOG_READ, LOG_WRITE
-from mvd.docs.pages import PAGE_META, PAGE_READ, PAGE_WRITE, Pages
+from mvd.docs.pages import PAGE_META, PAGE_READ, PAGE_WRITE, PageError, PageNotFound, Pages
 from mvd.docs.registers import REGISTER_DEFINE, REGISTER_READ, REGISTER_WRITE
 from mvd.docs.schema import SCHEMA
 from mvd.docs.values import VALUE_READ, VALUE_WRITE
@@ -95,6 +98,22 @@ def health(core: Core) -> Health:
 JOB_EXPORT = "docs.export"
 JOBS = (Job(JOB_EXPORT, "settings.job.docs_export", "mvd docs export", timedelta(hours=26), False),)
 
+
+def links(core: Core) -> dict[str, LinkResolver]:
+    """What a reference to a wiki page shows, to who may read the wiki."""
+
+    def page(who: Principal, ref: str) -> Target | None:
+        if not core.permissions.allowed(who, PAGE_READ):
+            return None
+        try:
+            found = Pages(core.store).page(ref)
+        except (PageError, PageNotFound):
+            return None
+        return Target(found.title, f"#/docs?page={quote(found.path)}", "link.page")
+
+    return {"page": page}
+
+
 DOMAIN = Domain(
     name="docs",
     label="domain.docs",
@@ -107,5 +126,6 @@ DOMAIN = Domain(
     health=health,
     tools=tools,
     jobs=JOBS,
+    links=links,
     order=30,
 )

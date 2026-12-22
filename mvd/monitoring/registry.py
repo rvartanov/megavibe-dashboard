@@ -29,7 +29,9 @@ SYSTEM_KINDS = frozenset({"network", "machine", "service", "domain", "external"}
 MIN_INTERVAL = 30
 MAX_NAME = 120
 TOP_LEVEL = frozenset({"system", "check"})
-CHECK_KEYS = frozenset({"id", "system", "type", "interval_seconds", "severity"})
+CHECK_KEYS = frozenset({"id", "system", "type", "interval_seconds", "severity", "via"})
+# A machine as MVD names it on the Machines page (`mvd.system.machines`).
+MACHINE_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,30}")
 
 
 class RegistryError(ValueError):
@@ -52,6 +54,8 @@ class Check:
     interval_seconds: int
     severity: int
     settings: dict[str, Any] = field(default_factory=dict)
+    # The machine whose agent measures this check; None: MVD measures it, or it is pushed.
+    via: str | None = None
     # Not measured and no alarms until then. Set in the database only, never in a file.
     paused_until: datetime | None = None
 
@@ -146,6 +150,9 @@ def parse(data: dict[str, Any], known_types: frozenset[str]) -> Registry:
         severity = raw.get("severity", 2)
         if isinstance(severity, bool) or severity not in (1, 2, 3):
             raise RegistryError(f"{where}: severity must be 1, 2 or 3")
+        via = raw.get("via")
+        if via is not None and (not isinstance(via, str) or not MACHINE_RE.fullmatch(via)):
+            raise RegistryError(f"{where}: via must be the name of a machine")
         checks[cid] = Check(
             id=cid,
             system=system_id,
@@ -153,6 +160,7 @@ def parse(data: dict[str, Any], known_types: frozenset[str]) -> Registry:
             interval_seconds=interval,
             severity=severity,
             settings={k: v for k, v in raw.items() if k not in CHECK_KEYS},
+            via=via,
         )
     return Registry(systems=systems, checks=checks)
 
@@ -227,6 +235,7 @@ def to_tables(registry: Registry) -> dict[str, Any]:
             "type": c.type,
             "interval_seconds": c.interval_seconds,
             "severity": c.severity,
+            **({} if c.via is None else {"via": c.via}),
         }
         for c in registry.checks.values()
     ]
@@ -248,6 +257,8 @@ def dump(registry: Registry, *, hide_keys: bool = False) -> str:
         lines.append(f"type = {_text(check.type)}")
         lines.append(f"interval_seconds = {check.interval_seconds}")
         lines.append(f"severity = {check.severity}")
+        if check.via is not None:
+            lines.append(f"via = {_text(check.via)}")
         for name, value in check.settings.items():
             shown = without_keys(value) if hide_keys and name in ADDRESSES else value
             lines.append(f"{_key(name)} = {_value(shown)}")

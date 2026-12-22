@@ -16,7 +16,7 @@ from mvd.core.context import Core
 from mvd.core.domain import Domain, Health, NavItem, Status
 from mvd.core.settings import Kind, SecretStore, Setting, TopicStatus
 from mvd.core.tools import Tool
-from mvd.security import web
+from mvd.security import github, web
 from mvd.security.actions import ACTIONS, OVERVIEW_READ, ROLES
 from mvd.security.importer import SCHEMA
 from mvd.security.secrets import VaultSecrets, secret_names, vault_status, warn_foreign_items
@@ -25,7 +25,7 @@ from mvd.security.vault import VaultError
 
 __all__ = ["DOMAIN", "Settings", "domain"]
 
-# Deploy-time, status only (design section 3.3): never a value, never a path to the key.
+# The vault: deploy-time, status only (design section 3.3): never a value, never a path to the key.
 SETTINGS = (
     Setting(
         "security.vault.directory",
@@ -44,6 +44,8 @@ SETTINGS = (
         credential=CREDENTIAL,
         editable=False,
     ),
+    # GitHub as a connection (ADR 0002): the App ID, and its key write only in the vault.
+    *github.SETTINGS,
 )
 
 
@@ -66,7 +68,10 @@ def domain(settings: Settings | None = None) -> Domain:
         return Health(Status.OK)
 
     def setup(core: Core) -> list[TopicStatus]:
-        return [vault_status(settings, secret_names(core.settings.declared()))]
+        return [
+            vault_status(settings, secret_names(core.settings.declared())),
+            github.status(core.settings),
+        ]
 
     def secret_store(core: Core) -> SecretStore:
         # Wired once at start-up: say so in the log when the reserved folder ``mvd/``
@@ -88,6 +93,7 @@ def domain(settings: Settings | None = None) -> Domain:
         settings=SETTINGS,
         setup=setup,
         secret_store=secret_store,
+        scope_checks={github.SCOPE_TYPE: github.scope_ok},
         order=40,
     )
 

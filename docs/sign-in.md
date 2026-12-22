@@ -22,6 +22,16 @@ People sign in to MVD in one of these ways (ADR 0001, ADR 0010):
 - **A one-time link.** `mvd link --data DIR --origin https://<address> <name>` on the server
   prints a link that works once within 15 minutes. It is the way back in when nothing else
   works; afterwards add a passkey or set up a password.
+- **A first link from a maintainer.** `POST /api/core/principals/{id}/link` makes the same
+  kind of one-time link for another person who cannot sign in yet (no passkey, password,
+  authenticator or confirmed mail address of their own), and returns its path once, to put
+  behind MVD's address. It needs `core.principal.link` (risky, never proposed; `mvd init
+  --top-up` gives it to the first administrator) in a fresh browser session of a strong
+  sign-in, never a bearer token. The other person must be active and hold no right the maker
+  lacks. Earlier links and open sessions of that person end. It is audited (never with the
+  link) and the person gets a security notice. For a person who already has an account it is
+  refused (409): whoever opens a link can act as that person, so they get back in with a
+  link by mail or with `mvd link` on the server.
 
 A passkey, and a password with its second step, count as a **strong** sign-in: only those show
 vault values, mark Concierge messages as instructions and sign in to other services through
@@ -53,6 +63,13 @@ written to the audit log (never with a secret, code, address or passkey name) an
 security notice: a mail to the confirmed address (and to the old address when it changes),
 and a push message to the person's devices when they turned push on (see `docs/push.md`;
 quiet hours apply, the mail goes at once). A refused change sends nothing.
+
+## Who signs in how
+
+`GET /api/core/principals/{id}` (with `core.principal.read`) tells for a person how many
+passkeys work and whether there is a password, an authenticator and a confirmed mail address;
+never an address, a passkey name or a secret. `last_seen_at` is the last authenticated call or
+visit, written at most once a minute; empty means not since MVD began recording it.
 
 ## Limits
 

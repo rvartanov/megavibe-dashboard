@@ -376,6 +376,7 @@ def test_the_status_says_what_is_missing(core: Core) -> None:
     assert set(found["mail"]["missing"]) == {mail.HOST, mail.USER, mail.SENDER, mail.PASSWORD}
     assert found["vault"]["state"] == "not_set_up"
     assert found["dns"]["state"] == "not_set_up"
+    assert found["github"]["state"] == "not_used"
     assert found["server"]["state"] == "not_used"
     assert found["about"]["values"]["version"]
     assert [t["topic"] for t in topics] == [
@@ -383,6 +384,7 @@ def test_the_status_says_what_is_missing(core: Core) -> None:
         "mail",
         "notices",
         "dns",
+        "github",
         "vault",
         "server",
         "background",
