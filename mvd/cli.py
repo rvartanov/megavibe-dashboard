@@ -360,11 +360,11 @@ def _docs_export(args: argparse.Namespace, lang: str) -> int:
 
 
 def _wake_send(args: argparse.Namespace, lang: str) -> int:
-    from mvd.app import build_core
+    from mvd.app import build_core, wake_send
 
     core = build_core(args.data)
     try:
-        sent = core.wakes.deliver_due()
+        sent = wake_send(core)
     finally:
         core.store.close()
     print(i18n.translate("cli.wake.sent", lang, count=sent))

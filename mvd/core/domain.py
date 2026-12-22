@@ -18,7 +18,9 @@ from typing import TYPE_CHECKING
 from fastapi import APIRouter
 
 from mvd.core.actions import Action
+from mvd.core.heartbeat import Job
 from mvd.core.permissions import RoleTemplate
+from mvd.core.settings import SecretStore, Setting, TopicStatus
 from mvd.core.storage import Schema
 from mvd.core.tools import InstructionCheck, Tool
 
@@ -90,5 +92,17 @@ class Domain:
     # Checks a person's instruction that a tool call names (``mvd_instruction``): only the
     # domain that keeps the instruction knows whether it is real. Core builds the principal.
     instructions: Callable[[Core], InstructionCheck] | None = None
+    # The server settings this domain keeps (ADR 0011 decision 7); core serves them all
+    # under ``/api/core/settings`` and the Settings page shows one card per topic.
+    settings: Sequence[Setting] = ()
+    # The status lines this domain gives for Settings cards (vault, DNS, this server, ...);
+    # each says whether its part works and, if not, what is missing. Never a secret or path.
+    setup: Callable[[Core], Sequence[TopicStatus]] | None = None
+    # The port where MVD keeps the secrets set on the Settings page (only the security
+    # domain gives one: the vault folder ``mvd/``).
+    secret_store: Callable[[Core], SecretStore] | None = None
+    # The background work this domain runs from a timer (Settings > Background work shows
+    # the last run of each and says when one is late).
+    jobs: Sequence[Job] = ()
     # Lower numbers come first in the menu.
     order: int = 100

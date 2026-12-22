@@ -1,0 +1,22 @@
+# Renews the MVD agent token of one agent in its last 30 days (issue #101).
+# Install as /etc/systemd/system/mvd-token-renew@.service, the script as
+# /usr/local/bin/renew-mvd-token, then: systemctl enable --now mvd-token-renew@agent-a.timer
+# The instance name (%i) is the agent; its token is /var/lib/example-agent/agent-a.token,
+# owned by the user below with mode 0600. Change the address and user to your own.
+[Unit]
+Description=Renew the MVD token of %i
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=example-agent
+ExecStart=/usr/local/bin/renew-mvd-token https://mvd.example.test /var/lib/example-agent/%i.token
+# The script writes only the token file (a new file next to it, then a rename), so only this
+# private directory is writable.
+StateDirectory=example-agent
+StateDirectoryMode=0700
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
