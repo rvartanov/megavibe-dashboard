@@ -41,9 +41,8 @@ wegvalt; besluit 2 hieronder geeft daar antwoord op.
      de stroom of MVD zelf weg is. Alleen `/health` is niet genoeg: de melding gaat pas uit als
      ook de timer van de bewaking actief is en de laatste ronde goed ging. Elke machine heeft een
      eigen wacht en een eigen meldadres.
-   - Controles van openbare sites falen samen als alleen de thuislijn weg is. Tot de bewaking
-     dat zelf herkent, leest de beheerder "thuis is weg" plus veel fouten als één probleem. Of
-     MVD daarvoor moet veranderen, blijkt uit de oefening (zie Open).
+   - Controles van openbare sites falen samen als alleen de thuislijn weg is. Een
+     [`line`-controle](../domains/monitoring.md#the-line-of-mvd-itself) maakt daar één probleem van.
 3. **De openbare agent-ingang: een keuze voor de beheerder.** Diensten buiten het privénetwerk
    bereiken `/mcp` en het aanmelden daarvoor via een openbare naam op `prod-host`. Keuzes:
    - **Houden op `prod-host`** (voorstel). De proxy daar geeft dezelfde korte lijst paden over
@@ -212,9 +211,6 @@ machtigste geheimen in de kluis dan vervangen worden, kiest de beheerder.
 ## Open
 
 - **Besluit 3** (de openbare agent-ingang houden of sluiten) is aan de beheerder.
-- **Thuislijn weg:** moet de bewaking controles van openbare sites inhouden zolang de eigen lijn
-  weg is (een controle die dat laat zien, en "onbekend" in plaats van "mislukt")? Dat blijkt uit
-  de oefening.
 - **Volgorde met de hub:** zet niet in dezelfde week de hub over naar MVD en MVD naar
   `home-host`. Het adres van de hub is openbaar, dus gaat de hub eerst, dan geldt besluit 3 ook
   daarvoor.

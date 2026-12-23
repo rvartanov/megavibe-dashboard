@@ -11,16 +11,16 @@ export const EDIT_VIEWS = new Set(["new", "check", "edit"]);
 const API = "/api/monitoring";
 const CHECKS = `${PAGE}?tab=checks`;
 // The kinds of check in the order a person thinks of them; others follow as the server has them.
-const TYPES = ["http", "tls", "domain", "dns", "push", "tcp", "site", "github", "usage", "usage_push"];
+const TYPES = ["http", "tls", "domain", "dns", "push", "tcp", "site", "line", "github", "usage", "usage_push"];
 // The same for what the agent of a machine measures.
 const AGENT_TYPES = ["disk", "units", "timers", "backup", "security_updates", "reboot", "disk_health", "memory", "load", "temperature", "firewall", "ssh", "fail2ban"];
 const KINDS = ["service", "external", "machine", "network", "domain"];
 const EVERY = [60, 300, 3600, 86400];
 // Asking GitHub or an AI service more often than this is refused.
 const EVERY_LEAST = { github: 300, usage: 300 };
-const EVERY_DEFAULT = { http: 60, tcp: 60, dns: 3600, tls: 86400, domain: 86400, push: 86400, site: 86400, usage_push: 86400, units: 300, load: 300, memory: 300, temperature: 300 };
+const EVERY_DEFAULT = { http: 60, tcp: 60, line: 60, dns: 3600, tls: 86400, domain: 86400, push: 86400, site: 86400, usage_push: 86400, units: 300, load: 300, memory: 300, temperature: 300 };
 // What the thing is when a new one is added together with its first check.
-const KIND_DEFAULT = { domain: "domain", tcp: "machine" };
+const KIND_DEFAULT = { domain: "domain", tcp: "machine", line: "network" };
 const HOUR = 3600000;
 
 const sorted = (list) => [...list].sort((a, b) => a.name.localeCompare(b.name));

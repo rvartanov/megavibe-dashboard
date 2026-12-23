@@ -38,9 +38,8 @@ the line drops; decision 2 below answers that.
      itself is down. `/health` alone is not enough: the ping also needs the monitoring timer to
      be active and its last round to have gone well. Each machine has a watch and a ping
      address of its own.
-   - Checks of public sites fail together when only the home line is down. Until monitoring
-     recognises that itself, the maintainer reads "home is gone" plus many failures as one
-     problem. Whether that needs a change in MVD is decided from the rehearsal (see Open).
+   - Checks of public sites fail together when only the home line is down. A
+     [`line` check](../domains/monitoring.md#the-line-of-mvd-itself) makes that one problem.
 3. **The public agent entrance: a decision for the maintainer.** Services outside the private
    network reach `/mcp` and the sign-in for it through a public name on `prod-host`. Options:
    - **Keep it on `prod-host`** (proposed). Its proxy passes the same short list of paths over
@@ -198,7 +197,5 @@ vault then is the maintainer's choice.
 ## Open
 
 - **Decision 3** (keep or close the public agent entrance) is the maintainer's.
-- **Home line down:** should monitoring hold back checks of public sites while its own line is
-  down (a check that shows it, and "unknown" instead of "failed")? To be judged from the rehearsal.
 - **Order with the hub:** do not move the hub into MVD and MVD to `home-host` in the same week.
   The hub's address is public, so if the hub goes first, decision 3 covers it too.
