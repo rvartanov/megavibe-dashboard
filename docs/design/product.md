@@ -314,9 +314,10 @@ only what sections 2.8 and 2.11 already list. No domain tiles; the nav is the wa
 
 ## 5. First run: setup checklist on Reception
 
-Shown as the first block while a required step is open; "Hide" appears when the required
-ones are done; always reachable from Settings › About. One line per step: status icon, what,
-why in six words, a link. Computed from `GET /core/settings/status` plus the lists.
+Shown while a required step is open: as the first block, or right after what waits on you
+when something does. "Hide" appears when the required ones are done; always reachable from
+Settings › About. One line per step still to do: status icon, what, why in six words, a link;
+the finished steps fold away behind "Done: N". Computed from `GET /core/settings/status` plus the lists.
 
 | # | Step | Done when | Goes to |
 |---|---|---|---|

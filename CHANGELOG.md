@@ -1,6 +1,8 @@
 # Changelog / Wijzigingen
 
 ## Unreleased / Niet uitgebracht
+- When something waits on you, the Reception starts with that; the set-up list comes after it and shows only the steps still to do, with the finished ones behind "Done". A case names what it is about without the code in front ("repo-app.github", not "check:repo-app.github"). The log says in plain words that it has not been checked for tampering yet.
+- Wacht er iets op jou, dan begint de Receptie daarmee; de inrichtlijst staat daarna en toont alleen de stappen die nog moeten, met de afgeronde achter "Klaar". Een zaak noemt waar hij over gaat zonder de code ervoor ("repo-app.github", niet "check:repo-app.github"). Het logboek zegt in gewone woorden dat het nog niet is nagekeken op knoeien.
 - Settings reads as a list: a closed card is one line with its name and how it stands, and the line itself opens it. A password is saved with the card's one Save instead of a button of its own. The bare word "Default" under a field and the note about a fresh sign-in above the page are gone; the page still asks for that sign-in when you save.
 - Instellingen leest als een lijst: een dichte kaart is één regel met de naam en hoe het ervoor staat, en de regel zelf opent de kaart. Een wachtwoord gaat mee met de ene Opslaan van de kaart in plaats van een eigen knop. Het losse woord "Standaard" onder een veld en de zin over een verse inlog boven de pagina zijn weg; de pagina vraagt nog steeds om die inlog als je opslaat.
 - Visitors: programs that borrow the name of a recent Safari or Firefox, and one that always poses as the same old iPhone, now count as bots. Titles with a date or short numbers in them, as blogs and podcasts have, show in full; codes and telephone numbers still do not.
