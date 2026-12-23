@@ -64,8 +64,9 @@ wegvalt; besluit 2 hieronder geeft daar antwoord op.
    **Kijk eerst de backup na:** een credential die met de sleutel van de machine is
    versleuteld, gaat open met `/var/lib/systemd/credential.secret`. Een backup met `/etc` en
    heel `/var/lib` bevat dan de kluis, de versleutelde sleutel én de sleutel daarop. Verzegel de
-   credential met de TPM (`systemd-creds encrypt --with-key=host+tpm2`), of laat
-   `credential.secret` buiten de backup. Na een herinstallatie komt de sleutel uit de
+   credential met de TPM (`systemd-creds encrypt --with-key=host+tpm2`; `systemd-analyze has-tpm2`
+   moet eerst `yes` zeggen, `partial` betekent dat er iets ontbreekt, zoals een bibliotheek), of
+   laat `credential.secret` buiten de backup. Na een herinstallatie komt de sleutel uit de
    wachtwoordbeheerder.
 5. **Veertien dagen om terug te gaan**, zoals in het productieplan. De oude kopie op
    `prod-host` gaat alleen eerder weg als de beheerder dat zegt.
@@ -201,7 +202,7 @@ machtigste geheimen in de kluis dan vervangen worden, kiest de beheerder.
 - Diensten op `prod-host` met één keer aanmelden vragen het aan MVD: aanmelden daar wacht dus
   ook op thuis.
 - Bij stroomuitval thuis stopt MVD. Het moet na een herstart vanzelf starten, zonder mens. De
-  kluis vergrendeld laten starten (issue #171) verandert dat, en wordt na de verhuizing besloten.
+  kluis op slot laten starten verandert dat: [ADR 0024](../adr/0024-vault-after-restart.nl.md).
 
 ## Open
 

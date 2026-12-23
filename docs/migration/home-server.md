@@ -60,8 +60,9 @@ the line drops; decision 2 below answers that.
    **Check the backup first:** a credential encrypted with the host key opens with
    `/var/lib/systemd/credential.secret`. A backup that holds `/etc` and all of `/var/lib` then
    holds the vault, the encrypted key and the key to that. Seal the credential with the TPM
-   (`systemd-creds encrypt --with-key=host+tpm2`), or leave `credential.secret` out of the
-   backup. After a rebuild the key comes from the password manager.
+   (`systemd-creds encrypt --with-key=host+tpm2`; `systemd-analyze has-tpm2` first has to say
+   `yes`, `partial` means that something such as a library is missing), or leave
+   `credential.secret` out of the backup. After a rebuild the key comes from the password manager.
 5. **Fourteen days to go back**, as in the production plan. The old copy on `prod-host` goes
    away earlier only on the maintainer's word.
 
@@ -187,7 +188,7 @@ vault then is the maintainer's choice.
   copy of their own as a systemd credential, so a restart of `prod-host` never waits for home.
 - Services with single sign-on on `prod-host` ask MVD: signing in there waits for home too.
 - A power cut at home stops MVD. It must start by itself after a boot, without a person.
-  Starting the vault locked (issue #171) would change that and is decided after the move.
+  Starting the vault locked would change that: [ADR 0024](../adr/0024-vault-after-restart.md).
 
 ## Open
 
