@@ -9,6 +9,7 @@ import logging
 import sqlite3
 import threading
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -1703,7 +1704,7 @@ def test_work_from_before_step_3_is_kept(tmp_path: Path) -> None:
     conn.execute("CREATE TABLE concierge_thread (id TEXT PRIMARY KEY)")
     conn.execute("CREATE TABLE concierge_case (id TEXT PRIMARY KEY)")
     conn.execute("CREATE TABLE concierge_message (instruction INTEGER)")
-    *before, last = MIGRATIONS
+    before, last = MIGRATIONS[:3], MIGRATIONS[3:]
     for migration in before:
         for statement in migration.statements:
             conn.execute(statement)
@@ -1717,11 +1718,11 @@ def test_work_from_before_step_3_is_kept(tmp_path: Path) -> None:
     )
     conn.commit()
     conn.execute("BEGIN")
-    for statement in last.statements:
+    for statement in (statement for migration in last for statement in migration.statements):
         conn.execute(statement)
     conn.commit()
-    assert conn.execute("SELECT id, thread, case_id FROM concierge_ai_job").fetchall() == [
-        (7, "t", None)
+    assert conn.execute("SELECT id, thread, case_id, task FROM concierge_ai_job").fetchall() == [
+        (7, "t", None, None)
     ]
     for table in ("cost", "change", "waiting"):
         assert conn.execute(f"SELECT job FROM concierge_ai_{table}").fetchone() == (7,)
@@ -1795,3 +1796,250 @@ def test_a_note_lists_what_fits_and_the_next_one_the_rest(
     assert all(line.endswith("x" * 420) for line in told)
     assert all(len(note) < 4000 for note in notes[:-1])
     assert "cut off" in notes[-1] or "too long" in notes[-1]
+
+
+# -- tasks of its own, by itself (step 3) ----------------------------------------------------
+
+
+def _own_task(core: Core, who: Principal, owner: str = "concierge", **more: Any) -> str:
+    made = tools_of(core)["task_create"].handler(
+        who, {"title": "Find out why web-a is slow", "owner": owner, **more}
+    )
+    return str(made["task"]["id"])
+
+
+def _task(core: Core, who: Principal, task: str) -> dict[str, Any]:
+    found: dict[str, Any] = tools_of(core)["task_get"].handler(who, {"id": task})
+    return found
+
+
+def _comments(core: Core, who: Principal, task: str) -> list[str]:
+    return [c["text"] for c in _task(core, who, task)["comments"]]
+
+
+@pytest.mark.parametrize("owner", ["concierge", "role:concierge"])
+def test_it_does_a_task_of_its_own_and_closes_it(
+    core: Core, maintainer: Principal, fake: Any, owner: str
+) -> None:
+    provider = fake(_answer("", VALUE), _answer("It was the backup.\n\nSTATUS: done"))
+    _alone(core, maintainer, "undoable", "tasks.*", "docs.*")
+    person = _person(core, maintainer, "person-a", "tasks.*", "docs.*")
+    task = _own_task(core, person, owner)
+    assert runner.run_once(core) is False  # whoever wrote it may still add something
+    assert runner.run_once(core, _later(core)) is True
+    [first] = provider.sent[0]["messages"]
+    assert "why web-a is slow" in first["content"]
+    assert _comments(core, person, task) == [
+        "It was the backup.\n\nChanged by the Concierge:\n- hb_value: backup.hour"
+    ]
+    assert _task(core, person, task)["task"]["outcome"] == "done"
+    assert runner.run_once(core, _later(core)) is False
+    # Opened again: its turn once more.
+    provider.answers.append(_answer("Still well."))
+    tools_of(core)["task_reopen"].handler(person, {"id": task})
+    assert runner.run_once(core, _later(core)) is True
+    after = _task(core, person, task)["task"]
+    assert (after["status"], after["waiting_on"]) == ("waiting", "An answer; see the last comment")
+
+
+def test_it_waits_for_an_answer_and_goes_on_after_it(
+    core: Core, maintainer: Principal, fake: Any
+) -> None:
+    provider = fake(_answer("Which web-a?\nSTATUS: waiting"), _answer("Done.\nstatus: done."))
+    _alone(core, maintainer, "asks", "tasks.*")
+    person = _person(core, maintainer, "person-a", "tasks.*")
+    task = _own_task(core, person)
+    runner.run_once(core, _later(core))
+    assert _comments(core, person, task) == ["Which web-a?"]
+    assert _task(core, person, task)["task"]["status"] == "waiting"
+    assert runner.run_once(core, _later(core)) is False
+    tools_of(core)["task_comment"].handler(person, {"id": task, "text": "the public one"})
+    assert runner.run_once(core, _later(core)) is True
+    assert "the public one" in provider.sent[1]["messages"][0]["content"]
+    assert _task(core, person, task)["task"]["status"] == "done"
+
+
+def test_a_task_with_an_open_approval_is_not_closed(
+    core: Core, maintainer: Principal, fake: Any
+) -> None:
+    fake(_answer("", VALUE), _answer("Set.\nSTATUS: done"))
+    _alone(core, maintainer, "asks", "tasks.*", "docs.*")
+    core.permissions.grant(maintainer, by=maintainer, bootstrap=True, pattern="docs.*")
+    person = _person(core, maintainer, "person-a", "tasks.*", "docs.*")
+    task = _own_task(core, person)
+    runner.run_once(core, _later(core))
+    assert _task(core, person, task)["task"]["waiting_on"].startswith("An approval")
+    [waiting] = core.approvals.pending_for(maintainer)
+    core.approvals.decide(waiting.id, maintainer, approve=True)
+    assert runner.run_once(core) is True
+    assert _comments(core, person, task)[1].startswith("An update on this task:")
+    assert "hb_value: backup.hour" in _comments(core, person, task)[1]
+    assert _task(core, person, task)["task"]["waiting_on"].startswith("An answer")
+    assert runner.run_once(core, _later(core)) is False
+
+
+def test_which_tasks_are_not_its_turn(core: Core, maintainer: Principal, fake: Any) -> None:
+    provider = fake()
+    _alone(core, maintainer, "undoable", "tasks.*")
+    person = _person(core, maintainer, "person-a", "tasks.*")
+    _own_task(core, person, "person-a")
+    waits = _own_task(core, person)
+    move = tools_of(core)["task_move"].handler
+    move(person, {"id": waits, "status": "waiting", "waiting_on": "a delivery"})
+    closed = _own_task(core, person)
+    tools_of(core)["task_close"].handler(person, {"id": closed, "outcome": "dropped"})
+    who = Ai(core).agent()
+    assert who is not None
+    _own_task(core, who)  # what it gives itself starts nothing
+    ai = _later(core)
+    assert runner.run_once(core, ai) is False
+    move(person, {"id": waits, "status": "todo"})
+    core.settings.save(ALONE, "off", "person:maintainer")
+    assert runner.run_once(core, ai) is False
+    assert provider.sent == []
+
+
+def test_without_the_right_to_comment_it_starts_nothing(
+    core: Core, maintainer: Principal, fake: Any
+) -> None:
+    provider = fake()
+    _alone(core, maintainer, "undoable", "tasks.task.read")
+    _on_role(core, maintainer, "tasks.task.comment", mode=Mode.APPROVE)
+    _own_task(core, _person(core, maintainer, "person-a", "tasks.*"))
+    assert runner.run_once(core, _later(core)) is False
+    assert provider.sent == []
+
+
+def test_a_change_of_the_task_ends_the_work_and_it_reads_it_anew(
+    core: Core, maintainer: Principal, fake: Any
+) -> None:
+    _alone(core, maintainer, "undoable", "tasks.*")
+    person = _person(core, maintainer, "person-a", "tasks.*")
+    task = _own_task(core, person)
+
+    def meanwhile() -> model.Answer:
+        tools_of(core)["task_comment"].handler(person, {"id": task, "text": "never mind"})
+        return _answer("", ADD)
+
+    fake(meanwhile, _answer("Nothing to do.\nSTATUS: done"))
+    runner.run_once(core, _later(core))
+    assert _comments(core, person, task) == ["never mind"]
+    assert len(_tasks(core, person)) == 1
+    runner.run_once(core, _later(core))
+    assert _comments(core, person, task) == ["never mind", "Nothing to do."]
+
+
+def test_mvd_alone_changes_the_task_it_works_on(
+    core: Core, maintainer: Principal, fake: Any
+) -> None:
+    close = [("task_close", {"id": n, "outcome": "done"}) for n in ("T-1", "t-1", "1")]
+    provider = fake(_answer("", *close), _answer("STATUS: waiting"))
+    _alone(core, maintainer, "undoable", "tasks.*")
+    person = _person(core, maintainer, "person-a", "tasks.*")
+    task = _own_task(core, person)
+    assert task == "T-1"
+    runner.run_once(core, _later(core))
+    assert all("MVD changes it itself" in r["content"] for r in provider.results())
+    assert _task(core, person, task)["task"]["status"] == "waiting"
+
+
+def test_a_failed_task_says_so_and_a_loop_ends(
+    core: Core, maintainer: Principal, fake: Any
+) -> None:
+    provider = fake(*[RuntimeError("x")] * 20)
+    _alone(core, maintainer, "undoable", "tasks.*")
+    core.settings.save(PER_HOUR, 200, "person:maintainer")
+    person = _person(core, maintainer, "person-a", "tasks.*")
+    task = _own_task(core, person)
+    for n in range(ai_module.TURNS_PER_DAY + 3):
+        runner.run_once(core, _later(core))
+        tools_of(core)["task_comment"].handler(person, {"id": task, "text": f"again {n}"})
+    assert "could not finish" in _comments(core, person, task)[0]
+    assert len(provider.sent) == ai_module.TURNS_PER_DAY
+
+
+def test_a_task_that_takes_no_comment_is_not_tried_forever(
+    core: Core, maintainer: Principal, fake: Any
+) -> None:
+    fake()
+    _alone(core, maintainer, "undoable", "tasks.*")
+    person = _person(core, maintainer, "person-a", "tasks.*")
+    task = _own_task(core, person)
+    ai = _later(core)
+    who = ai.agent()
+    assert who is not None
+    assert core.tasks.port is not None
+    job = ai.take_task(core.tasks.port.turns(who), "m")
+    assert job is not None
+    ai.changed(ai.changing(job, "x"), "task_create: x")
+    ai.end(job, "failed")
+    role = core.roles.role_by_name("concierge")
+    assert role is not None
+    # Not allowed for now: it is told once it may.
+    [grant] = [g for g in core.permissions.holder_grants(role.holder) if g.pattern == "tasks.*"]
+    core.permissions.revoke_holder(grant.id)
+    assert runner.run_once(core, ai) is False
+    assert ai.left_to_tell() == [task]
+    _on_role(core, maintainer, "tasks.*")
+    for n in range(200):
+        tools_of(core)["task_comment"].handler(person, {"id": task, "text": str(n)})
+    tools_of(core)["task_close"].handler(person, {"id": task, "outcome": "done"})
+    runner.run_once(core, ai)
+    assert ai.left_to_tell() == []
+
+
+def test_a_task_gives_nobody_the_rights_of_the_concierge(
+    core: Core, maintainer: Principal, fake: Any
+) -> None:
+    provider = fake(
+        _answer("", VALUE, ("hb_read", {"path": "x"})),
+        _answer("I may not.\nSTATUS: waiting"),
+        _answer("", VALUE),
+        _answer("Still not.\nSTATUS: waiting"),
+    )
+    _alone(core, maintainer, "undoable", "tasks.*", "docs.*")
+    one = _person(core, maintainer, "person-a", "tasks.*")
+    task = _own_task(core, one)
+    runner.run_once(core, _later(core))
+    assert not provider.tools() & {"hb_value", "hb_read"}
+    assert all(r["is_error"] for r in provider.results())
+    # Someone who may does not lend it to what person-a wrote.
+    two = _person(core, maintainer, "person-b", "tasks.*", "docs.*")
+    tools_of(core)["task_comment"].handler(two, {"id": task, "text": "please"})
+    runner.run_once(core, _later(core))
+    assert provider.results()[0]["is_error"]
+    assert _comments(core, one, task) == ["I may not.", "please", "Still not."]
+
+
+def test_who_wrote_as_a_role_counts_as_that_role(
+    core: Core, maintainer: Principal, fake: Any
+) -> None:
+    provider = fake(_answer("", VALUE), _answer("Set.\nSTATUS: done"))
+    _alone(core, maintainer, "undoable", "tasks.*", "docs.*")
+    role = core.roles.create_role("editor", by=maintainer)
+    for pattern in ("tasks.*", "docs.*"):
+        core.permissions.grant_holder(role.holder, by=maintainer, pattern=pattern)
+    agent = core.identities.add("agent-a", Kind.AGENT)
+    held = core.roles.assign(role.id, by=maintainer, principal=agent)
+    who = replace(agent, assignment=held.id, role="editor", roles=("editor",))
+    first, second = _own_task(core, who), _own_task(core, who)
+    runner.run_once(core, _later(core))
+    assert "Changed by the Concierge" in _comments(core, who, first)[0]
+    person = _person(core, maintainer, "person-a", "tasks.*")
+    core.roles.end_assignment(held.id, by=maintainer)
+    runner.run_once(core, _later(core))
+    assert "has no access any more" in _comments(core, person, second)[0]
+    assert len(provider.sent) == 2
+
+
+def test_a_conversation_behind_a_link_stays_there(
+    core: Core, maintainer: Principal, fake: Any
+) -> None:
+    provider = fake(_answer("ok"))
+    _alone(core, maintainer, "undoable", "tasks.*")
+    person = _person(core, maintainer, "person-a", "tasks.*")
+    link = [{"kind": "conversation", "ref": "c_1"}]
+    _own_task(core, person, links=link)
+    runner.run_once(core, _later(core))
+    told = json.loads(provider.sent[0]["messages"][0]["content"])
+    assert told["links"] == []
