@@ -26,6 +26,7 @@ from typing import Any
 
 from mvd.concierge import model
 from mvd.concierge.cases import CASE_ID, CASE_NOTE, CASE_READ
+from mvd.concierge.own import agent_id
 from mvd.concierge.threads import THREAD_READ, THREAD_REPLY
 from mvd.core.actions import Action, Risk
 from mvd.core.context import Core
@@ -49,7 +50,6 @@ ACTIONS = (
 TOPIC = "concierge"
 PROVIDER = "concierge.ai.provider"
 KEY = "concierge.ai.anthropic_key"
-AGENT = "concierge.ai.agent"
 MODEL = "concierge.ai.model"
 MONTH = "concierge.ai.dollars_per_month"
 PER_HOUR = "concierge.ai.answers_per_hour"
@@ -76,14 +76,6 @@ SETTINGS = (
         TOPIC,
         env=("MVD_CONCIERGE_AI_ANTHROPIC_KEY_FILE",),
         hint="settings.concierge.anthropic_key.hint",
-    ),
-    Setting(
-        AGENT,
-        Kind.TEXT,
-        "settings.concierge.agent",
-        TOPIC,
-        default=CONCIERGE,
-        hint="settings.concierge.agent.hint",
     ),
     Setting(
         MODEL,
@@ -223,10 +215,11 @@ class Ai:
     # -- whether it may work ----------------------------------------------------------
 
     def agent(self) -> Principal | None:
-        """The agent of its own, acting as the ``concierge`` role, or None while it does not
-        fill the role or the role may not answer by itself. Read fresh, so ending its
-        assignment ends its work."""
-        found = self._core.identities.by_name(self._core.settings.text(AGENT))
+        """The agent of MVD itself (:mod:`mvd.concierge.own`), acting as the ``concierge``
+        role, or None while it does not fill the role or the role may not answer by itself. Read
+        fresh, so ending its assignment ends its work."""
+        own = agent_id(self._core)
+        found = self._core.identities.get(own) if own is not None else None
         if found is None or not found.active or found.kind is not Who.AGENT:
             return None
         role = self._core.roles.role_by_name(CONCIERGE)
@@ -262,12 +255,7 @@ class Ai:
 
     def missing(self) -> tuple[str, ...]:
         """The settings that still need something before it can work."""
-        found = []
-        if not self._core.settings.resolved(KEY).present:
-            found.append(KEY)
-        if self.agent() is None:
-            found.append(AGENT)
-        return tuple(found)
+        return () if self._core.settings.resolved(KEY).present else (KEY,)
 
     def ready(self) -> Ready | None:
         if not self.on() or self.stopped() is not None:
@@ -278,13 +266,16 @@ class Ai:
         return Ready(who, self._core.settings.text(MODEL), key)
 
     def state(self) -> str:
-        """``off``, ``stopped``, ``not_set_up``, ``limit`` or ``ready``."""
+        """``off``, ``stopped``, ``not_set_up`` (no key), ``starting`` (the server makes its agent
+        within seconds), ``no_role`` (somebody took the role away), ``limit`` or ``ready``."""
         if not self.on():
             return "off"
         if self.stopped() is not None:
             return "stopped"
         if self.missing():
             return "not_set_up"
+        if self.agent() is None:
+            return "starting" if agent_id(self._core) is None else "no_role"
         # Not even the smallest request fits any more.
         room = self.limit() - self.spent()
         return "limit" if room < model.most(self._core.settings.text(MODEL), 0) else "ready"
@@ -297,6 +288,9 @@ class Ai:
             return TopicStatus(
                 TOPIC, "not_set_up", "settings.status.concierge.missing", missing=self.missing()
             )
+        if state in ("starting", "no_role"):
+            how = "works" if state == "starting" else "problem"
+            return TopicStatus(TOPIC, how, f"settings.status.concierge.{state}")
         values = {"spent": dollars(self.spent()), "limit": dollars(self.limit())}
         if state == "ready" and self.spent() >= WARN * self.limit():
             return TopicStatus(TOPIC, "works", "settings.status.concierge.nearly", values=values)
@@ -670,7 +664,6 @@ class Ai:
             "missing": list(self.missing()) if self.on() else [],
             "stopped_at": self.stopped(),
             "model": self._core.settings.text(MODEL),
-            "agent": self._core.settings.text(AGENT),
             "spent": dollars(self.spent()),
             "limit": dollars(self.limit()),
             "nearly": self.spent() >= WARN * self.limit(),

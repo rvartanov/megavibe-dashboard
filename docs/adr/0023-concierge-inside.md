@@ -24,8 +24,10 @@ instructions to the model only make it useful; no safety rests on them.
    model, runs the tools it asks for through the same path as every caller (`run_tool`,
    `Core.perform`) and writes the answer in the thread. An agent outside, or a person, can still
    fill the role instead. Everything works without it.
-2. **An agent of its own.** It works as one agent (`concierge` by default) that fills the role
-   `concierge`. It is made without a key, as it needs none. Who may issue keys and holds every
+2. **An agent of its own, that comes with MVD.** It works as one agent (`concierge`) that fills the
+   role `concierge`. MVD makes both itself, with their rights, so choosing an AI and giving its key
+   is all there is to do; while someone else works in the role, MVD gives it no rights by itself.
+   The agent has no key, as it needs none. Who may issue keys and holds every
    right of the role could still make one, as for any agent; the audit log shows it. Ending the
    assignment ends its work at once. It works as that role only, whatever else the agent may do.
 3. **Whose rights.** For what a person asks it uses that person's current rights

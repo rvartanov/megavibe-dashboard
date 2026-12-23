@@ -171,4 +171,19 @@ MIGRATIONS = (
             "CREATE INDEX concierge_ai_job_task ON concierge_ai_job (task)",
         ),
     ),
+    Migration(
+        10,
+        "the role and the agent of the Concierge come with MVD",
+        (
+            # What the role was given once: a right somebody takes away stays away.
+            """CREATE TABLE concierge_ai_given (
+            name TEXT PRIMARY KEY
+        ) STRICT""",
+            # The agent MVD works as, once an AI was chosen.
+            """CREATE TABLE concierge_ai_self (
+            one   INTEGER PRIMARY KEY CHECK (one = 1),
+            agent TEXT NOT NULL REFERENCES principal(id)
+        ) STRICT""",
+        ),
+    ),
 )
