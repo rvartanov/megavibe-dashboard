@@ -15,6 +15,8 @@ marker row and takes an online copy with the SQLite backup API.
 from __future__ import annotations
 
 import hashlib
+import hmac
+import secrets
 import sqlite3
 import threading
 import time
@@ -183,6 +185,8 @@ class Store:
         ensure_private_file(self.path)
         self._lock = threading.RLock()
         self._joinable = 0
+        self._opened = secrets.token_bytes(16)
+        self._quiet = 0
         self._conn = _connect(self.path)
         try:
             self._migrate()
@@ -272,6 +276,27 @@ class Store:
                 yield self._conn
             finally:
                 self._conn.execute("COMMIT")
+
+    @contextmanager
+    def quiet(self) -> Iterator[sqlite3.Connection]:
+        """:meth:`transaction` for what every call or round writes down (that somebody was
+        seen, that a job ran): :meth:`change_mark` stays the same for it."""
+        with self._lock, self.transaction() as conn:
+            before = conn.total_changes
+            try:
+                yield conn
+            finally:
+                self._quiet += conn.total_changes - before
+
+    def change_mark(self) -> str:
+        """A mark that differs after any change in the database, by this process or another
+        one, except what :meth:`quiet` writes here. The same mark: nothing changed. It is a
+        digest, so it does not tell how much changed either."""
+        with self._lock:
+            (others,) = self._conn.execute("PRAGMA data_version").fetchone()
+            changes = self._conn.total_changes - self._quiet
+        state = f"{others}.{changes}".encode()
+        return hmac.new(self._opened, state, hashlib.sha256).hexdigest()[:16]
 
     # -- schema -----------------------------------------------------------
 

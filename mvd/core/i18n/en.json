@@ -350,7 +350,7 @@
   "agents.via.url": "Secret address",
   "agents.wake.change": "Change waking",
   "agents.wake.claude": "Claude: a scheduled task",
-  "agents.wake.claude.about": "Make a scheduled task at Claude without a schedule, add an API trigger and copy the address and the key here. Claude only hears that something waits, never what.",
+  "agents.wake.claude.about": "Make a scheduled task at Claude without a schedule, add an API trigger and copy the address and the key here. Claude only hears how much of each kind waits, never what it says.",
   "agents.wake.claude.gone": "Claude does not know this task any more. Check the address.",
   "agents.wake.claude.key": "Key",
   "agents.wake.claude.key_hint": "Goes into the vault and is not shown again. Changing the address needs the key again.",

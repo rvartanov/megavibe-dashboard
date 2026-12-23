@@ -1,6 +1,8 @@
 # Changelog / Wijzigingen
 
 ## Unreleased / Niet uitgebracht
+- MVD can look right before it calls an agent whether the reason still stands, and calls nobody when it does not. A call to a Claude task now says what waits, in fixed words ("MVD: answer 1, case 2"), and for a person's answer it may come two minutes after the last one instead of five. An open page can bring itself up to date without keeping you signed in. Wake migrations 2 and 3. See ADR 0025.
+- MVD kan vlak voor het een agent roept kijken of de reden nog geldt, en roept dan niemand als dat niet zo is. Een aanroep van een Claude-taak zegt nu wat er wacht, in vaste woorden ("MVD: answer 1, case 2"), en mag voor een antwoord van een mens twee minuten na de vorige komen in plaats van vijf. Een open pagina kan zichzelf bijwerken zonder je aangemeld te houden. Wek-migraties 2 en 3. Zie ADR 0025.
 - The tests take well under half the time, on GitHub and on an own machine: what is the same for every app is worked out once (`tests/cheap_apps.py`). Nothing changes in MVD itself.
 - De tests duren ruim de helft korter, op GitHub en op een eigen machine: wat voor elke app gelijk is, wordt één keer uitgerekend (`tests/cheap_apps.py`). Aan MVD zelf verandert niets.
 - Several agents can share one role on a machine without getting in each other's way: with `[role.<name>.agents]` in the machine's policy each has its own folder, `/tmp`, ports and number of commands at once, made at its first command. A machine now runs eight commands at once instead of five. Update MVD first, then the runner on the machine, then its policy. See `docs/domains/system.md`.
