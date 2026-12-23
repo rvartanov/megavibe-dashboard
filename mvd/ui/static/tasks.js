@@ -3,6 +3,7 @@
 // Dragging a card works on a wide screen; the buttons on the task do the same everywhere.
 // Task text is someone else's data: every interpolation goes through esc(), every text
 // through ctx.t. Plain ES module, no build step.
+import { conciergeText } from "/static/message_text.js";
 import { bindFiles, fileErrorText, fileList, filePicker, loadLimits, uploadFile } from "/static/files.js";
 import { esc } from "/static/ds/js/nav.js";
 import { actorName } from "/static/actor.js";
@@ -459,7 +460,7 @@ function versionRow(ctx, version, task, canUndo) {
 
 function commentRow(ctx, comment) {
   const who = comment.via ? ctx.t("tasks.history.via", { who: comment.author_name, agent: comment.via }) : comment.author_name;
-  const text = comment.text === null ? `<span class="ds-muted">${esc(ctx.t("tasks.comment.hidden"))}</span>` : `<span class="mvd-conv-text">${esc(comment.text)}</span>`;
+  const text = comment.text === null ? `<span class="ds-muted">${esc(ctx.t("tasks.comment.hidden"))}</span>` : `<span class="mvd-conv-text">${conciergeText(comment.text)}</span>`;
   return `<li><span class="ds-muted">${esc(who)} · ${esc(formatDateTime(comment.at))}</span><br>${text}</li>`;
 }
 

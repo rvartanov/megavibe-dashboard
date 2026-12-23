@@ -1,6 +1,6 @@
 # ADR 0023: De Concierge draait in MVD zelf
 
-- Status: voorgesteld, 22-12-2026. Stap 1, stap 2 zonder opdrachten op machines, en de zaken van stap 3 zijn gebouwd en staan standaard uit ([concierge](../domains/concierge.md))
+- Status: voorgesteld, 22-12-2026. Stap 1, stap 2 zonder opdrachten op machines, en stap 3 zijn gebouwd en staan standaard uit ([concierge](../domains/concierge.md))
 - Bouwt op: [ADR 0003](0003-roles-and-entities.nl.md) besluit 18, [ADR 0004](0004-concierge.nl.md),
   [ADR 0009](0009-concierge-watches.nl.md), [ADR 0011](0011-one-product.nl.md) besluiten 7 en 8
 - Wijzigt: ADR 0004 besluit 1 ("MVD draait zelf geen model") en besluit 8 (wat hij ziet); vanaf
@@ -81,7 +81,7 @@ code. De instructies aan het model maken het alleen nuttig; geen beveiliging rus
     een andere bij kan.
 12. **Niets dubbel.** Een bericht wordt één keer opgepakt. Na een crash krijgt de persoon een tekst
     en vraagt het opnieuw; MVD herhaalt het werk nooit uit zichzelf.
-    Naar een zaak kijkt hij wel opnieuw; wat hij al wijzigde staat vast.
+    Een zaak of taak pakt hij wel opnieuw op; wat hij al wijzigde staat vast.
 
 ## Stappen
 
@@ -96,7 +96,9 @@ Elke stap staat uit tot de beheerder hem aanzet.
    rollen volgen dan niet meer dezelfde zaken. Hij wordt niet gewekt voor een zaak die door zijn
    eigen werk is afgehandeld, en kijkt hooguit drie keer per dag naar hetzelfde onderwerp, dus hij
    kan zichzelf niet bezig houden. Wat hij vindt is een notitie bij de zaak voor iedereen die zaken
-   mag lezen, dus hij leest minder dan voor een persoon.
+   mag lezen, dus hij leest minder dan voor een persoon. Met zijn eigen taken gaat het net zo: een
+   reactie, en MVD sluit de taak of zet hem op wachten. Voor een
+   taak doet hij alleen wat iedereen die erop schreef zelf ook mag.
 4. **Een tool voor elke functie** die er nog geen heeft.
 
 ## Alternatieven

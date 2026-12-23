@@ -4,6 +4,54 @@ from __future__ import annotations
 
 from mvd.core.storage import Migration
 
+# The tables that point at the jobs are made anew with it, with what they hold. Never change this:
+# it is part of migrations that ran.
+_KEPT = (
+    """CREATE TABLE concierge_ai_cost_new (
+        id            INTEGER PRIMARY KEY,
+        job           INTEGER NOT NULL REFERENCES concierge_ai_job_new(id),
+        at            TEXT NOT NULL,
+        millionths    INTEGER NOT NULL CHECK (millionths >= 0),
+        settled       INTEGER NOT NULL DEFAULT 0 CHECK (settled IN (0, 1)),
+        input_tokens  INTEGER NOT NULL DEFAULT 0,
+        output_tokens INTEGER NOT NULL DEFAULT 0
+    ) STRICT""",
+    "INSERT INTO concierge_ai_cost_new SELECT id, job, at, millionths, settled,"
+    " input_tokens, output_tokens FROM concierge_ai_cost",
+    """CREATE TABLE concierge_ai_change_new (
+        id   INTEGER PRIMARY KEY,
+        job  INTEGER NOT NULL REFERENCES concierge_ai_job_new(id),
+        line TEXT NOT NULL,
+        done INTEGER NOT NULL DEFAULT 0 CHECK (done IN (0, 1))
+    ) STRICT""",
+    "INSERT INTO concierge_ai_change_new SELECT id, job, line, done FROM concierge_ai_change",
+    """CREATE TABLE concierge_ai_waiting_new (
+        id        INTEGER PRIMARY KEY,
+        job       INTEGER NOT NULL REFERENCES concierge_ai_job_new(id),
+        approval  TEXT NOT NULL UNIQUE,
+        person    TEXT NOT NULL REFERENCES principal(id),
+        tool      TEXT NOT NULL,
+        arguments TEXT NOT NULL,
+        line      TEXT NOT NULL,
+        state     TEXT NOT NULL DEFAULT 'waits'
+                  CHECK (state IN ('waits', 'rejected', 'expired', 'late', 'failed')),
+        told      INTEGER NOT NULL DEFAULT 0 CHECK (told IN (0, 1))
+    ) STRICT""",
+    "INSERT INTO concierge_ai_waiting_new SELECT id, job, approval, person, tool,"
+    " arguments, line, state, told FROM concierge_ai_waiting",
+    "DROP TABLE concierge_ai_waiting",
+    "DROP TABLE concierge_ai_change",
+    "DROP TABLE concierge_ai_cost",
+    "DROP TABLE concierge_ai_job",
+    "ALTER TABLE concierge_ai_job_new RENAME TO concierge_ai_job",
+    "ALTER TABLE concierge_ai_cost_new RENAME TO concierge_ai_cost",
+    "ALTER TABLE concierge_ai_change_new RENAME TO concierge_ai_change",
+    "ALTER TABLE concierge_ai_waiting_new RENAME TO concierge_ai_waiting",
+    "CREATE INDEX concierge_ai_job_started ON concierge_ai_job (started_at)",
+    "CREATE INDEX concierge_ai_job_case ON concierge_ai_job (case_id)",
+    "CREATE INDEX concierge_ai_cost_at ON concierge_ai_cost (at)",
+)
+
 MIGRATIONS = (
     Migration(
         5,
@@ -95,50 +143,32 @@ MIGRATIONS = (
             "INSERT INTO concierge_ai_job_new (id, thread, seq, model, started_at, busy_until,"
             " ended_at, outcome) SELECT id, thread, seq, model, started_at, busy_until, ended_at,"
             " outcome FROM concierge_ai_job",
-            """CREATE TABLE concierge_ai_cost_new (
-            id            INTEGER PRIMARY KEY,
-            job           INTEGER NOT NULL REFERENCES concierge_ai_job_new(id),
-            at            TEXT NOT NULL,
-            millionths    INTEGER NOT NULL CHECK (millionths >= 0),
-            settled       INTEGER NOT NULL DEFAULT 0 CHECK (settled IN (0, 1)),
-            input_tokens  INTEGER NOT NULL DEFAULT 0,
-            output_tokens INTEGER NOT NULL DEFAULT 0
+            *_KEPT,
+        ),
+    ),
+    Migration(
+        9,
+        "the AI of the Concierge also works on its own tasks",
+        (
+            """CREATE TABLE concierge_ai_job_new (
+            id         INTEGER PRIMARY KEY,
+            thread     TEXT REFERENCES concierge_thread(id),
+            case_id    TEXT REFERENCES concierge_case(id),
+            task       TEXT,
+            seq        INTEGER NOT NULL,
+            model      TEXT NOT NULL,
+            started_at TEXT NOT NULL,
+            busy_until TEXT NOT NULL,
+            ended_at   TEXT,
+            outcome    TEXT,
+            UNIQUE (thread, seq),
+            CHECK ((thread IS NOT NULL) + (case_id IS NOT NULL) + (task IS NOT NULL) = 1)
         ) STRICT""",
-            "INSERT INTO concierge_ai_cost_new SELECT id, job, at, millionths, settled,"
-            " input_tokens, output_tokens FROM concierge_ai_cost",
-            """CREATE TABLE concierge_ai_change_new (
-            id   INTEGER PRIMARY KEY,
-            job  INTEGER NOT NULL REFERENCES concierge_ai_job_new(id),
-            line TEXT NOT NULL,
-            done INTEGER NOT NULL DEFAULT 0 CHECK (done IN (0, 1))
-        ) STRICT""",
-            "INSERT INTO concierge_ai_change_new SELECT id, job, line, done"
-            " FROM concierge_ai_change",
-            """CREATE TABLE concierge_ai_waiting_new (
-            id        INTEGER PRIMARY KEY,
-            job       INTEGER NOT NULL REFERENCES concierge_ai_job_new(id),
-            approval  TEXT NOT NULL UNIQUE,
-            person    TEXT NOT NULL REFERENCES principal(id),
-            tool      TEXT NOT NULL,
-            arguments TEXT NOT NULL,
-            line      TEXT NOT NULL,
-            state     TEXT NOT NULL DEFAULT 'waits'
-                      CHECK (state IN ('waits', 'rejected', 'expired', 'late', 'failed')),
-            told      INTEGER NOT NULL DEFAULT 0 CHECK (told IN (0, 1))
-        ) STRICT""",
-            "INSERT INTO concierge_ai_waiting_new SELECT id, job, approval, person, tool,"
-            " arguments, line, state, told FROM concierge_ai_waiting",
-            "DROP TABLE concierge_ai_waiting",
-            "DROP TABLE concierge_ai_change",
-            "DROP TABLE concierge_ai_cost",
-            "DROP TABLE concierge_ai_job",
-            "ALTER TABLE concierge_ai_job_new RENAME TO concierge_ai_job",
-            "ALTER TABLE concierge_ai_cost_new RENAME TO concierge_ai_cost",
-            "ALTER TABLE concierge_ai_change_new RENAME TO concierge_ai_change",
-            "ALTER TABLE concierge_ai_waiting_new RENAME TO concierge_ai_waiting",
-            "CREATE INDEX concierge_ai_job_started ON concierge_ai_job (started_at)",
-            "CREATE INDEX concierge_ai_job_case ON concierge_ai_job (case_id)",
-            "CREATE INDEX concierge_ai_cost_at ON concierge_ai_cost (at)",
+            "INSERT INTO concierge_ai_job_new (id, thread, case_id, seq, model, started_at,"
+            " busy_until, ended_at, outcome) SELECT id, thread, case_id, seq, model, started_at,"
+            " busy_until, ended_at, outcome FROM concierge_ai_job",
+            *_KEPT,
+            "CREATE INDEX concierge_ai_job_task ON concierge_ai_job (task)",
         ),
     ),
 )
