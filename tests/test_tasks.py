@@ -690,7 +690,7 @@ def test_a_task_shows_its_links_with_the_rights_of_the_viewer(
     assert [link.get("title") for link in shown] == [
         "Backups",
         "The backup of server-a failed",
-        "check:wiki",
+        "wiki",
         "The wiki",
         None,
         "https://example.test/pull/1",

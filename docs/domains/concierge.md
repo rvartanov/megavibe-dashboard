@@ -75,7 +75,9 @@ machines and what the other pages do. It is off by default.
 
 1. Make a separate key at Anthropic, in a workspace of its own with a spending limit there too.
 2. Settings > Concierge: choose Anthropic, look at the model and the limit per month, save, and
-   enter the key. Within seconds the AI answers.
+   enter the key, or choose it from the vault. MVD asks Anthropic at once whether it takes the key for this model (that costs
+   nothing), and the card says so when it does not. Within seconds the AI answers. The other
+   settings are under "More choices"; none is needed to begin.
 
 That is all: the role `concierge` and the agent that fills it come with MVD, with their rights
 (next section), also on an install that was set up halfway before. Two things stay a choice of
@@ -163,6 +165,14 @@ Settings > Concierge > "Work on cases and tasks by itself" is off until the main
 - It looks at an open case about two minutes after its newest signal, so a case that clears by
   itself costs nothing. It looks once per signal, and at most three times a day at the same kind
   and subject.
+- With a case comes what is known: the check now with its settings, the last notes of earlier cases
+  on the same thing, and the tasks that name it, as far as the role may read them. For what
+  someone decided to accept it makes no task. So write such a decision down where it looks: as an
+  exception in the settings of the check, in the note that closes the case, or in the decision log.
+- When one case or turn at a task has cost $0.30, it has to round off with what it has. That can go
+  over by one request. One day (UTC) uses at most a tenth of what it may spend by itself in a
+  month; what is left over waits for the next day. What MVD itself tells about a problem does not
+  wait for that.
 - Messages of people go first, then its own tasks, then cases. Tasks and cases together get at most half of the answers per hour and half of the limit
   per month. Nothing starts with less than two dollars of that left. The emergency stop counts
   for both.
