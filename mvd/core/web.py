@@ -593,6 +593,9 @@ ACTIONS = (
         person_decides=True,
         proposable=False,
     ),
+    # What a role is told explains and grants nothing, so it is not a change to who may do
+    # what: an agent that holds this writes it without waiting for a person.
+    Action("core.role.brief", Risk.WRITE, "action.core.role.brief", proposable=False),
     Action("core.audit.read", Risk.READ, "action.core.audit.read"),
     # How an agent entity is woken (ADR 0009 decision 5). A webhook hands out a signing
     # secret and sends to an address outside MVD, so a person sets it, by name.
@@ -2047,7 +2050,7 @@ def _audit_time(value: str | None, name: str) -> str | None:
 
 
 def _page_tools(core: Core) -> list[Tool]:
-    """What the pages of the estate and Settings show, to read."""
+    """What the pages of the estate and Settings show, and what a role is told."""
     from mvd.core import web_oidc, web_principals, web_roles, web_settings  # import this module
     from mvd.core.route_tools import route_tool
 
@@ -2077,6 +2080,16 @@ def _page_tools(core: Core) -> list[Tool]:
             "core_roles",
             "The roles, what each may do (its grants) and who fills it.",
             action="core.role.read",
+        ),
+        route_tool(
+            api,
+            "tell_role",
+            "core_role_tell",
+            "Write what a role is told about how to work (its briefing), which whoever fills the"
+            " role reads in mvd_whoami. role_id: the id from core_roles. It explains and grants"
+            " nothing; never put a password or a key in it. An empty briefing clears it.",
+            action="core.role.brief",
+            read_only=False,
         ),
         route_tool(
             api,

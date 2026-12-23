@@ -16,9 +16,12 @@ from MVD itself:
 
 Write a role's briefing under Roles › the role › **What this role is told**
 (`PUT /api/core/estate/roles/{id}/briefing` `{"briefing"}`, at most 8000 characters, in a strong
-sign-in). Only a person writes it, never an agent and never whoever fills the role. A briefing
-explains; it never gives a right. Only who manages roles reads the briefings in the list of
-roles; the log records its length and a fingerprint, not the text. The `concierge` role has
+sign-in). An agent writes it with the tool `core_role_tell` when it holds the right
+`core.role.brief` ("Write what a role is told"), at once and also for a role it fills: it is
+part of setting MVD up. The right to manage roles does not bring that right along, and a
+standing order or a narrowed key never writes a briefing. A briefing
+explains; it never gives a right. Only who manages roles or writes briefings reads them in the
+list of roles; the log records its length and a fingerprint, not the text. The `concierge` role has
 none: the Concierge inside MVD is told how to work by MVD. Never put a password or a key in it. So there is nothing to send the service by hand afterwards.
 
 ## With your own sign-in (OAuth)

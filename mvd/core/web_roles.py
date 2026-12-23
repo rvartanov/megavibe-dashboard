@@ -44,6 +44,7 @@ from mvd.core.web import (
 
 READ = "core.role.read"
 MANAGE = "core.role.manage"
+BRIEF = "core.role.brief"
 
 
 # What a preset gives a new role, as ``(template, mode)``.
@@ -168,7 +169,7 @@ def routes(api: APIRouter, core: Core) -> None:
 
     @api.get("/estate/roles")
     def estate_roles(who: CallerDep) -> list[dict[str, Any]]:
-        told = MANAGE in core.permissions.allowed_actions(who)
+        told = bool({MANAGE, BRIEF} & set(core.permissions.allowed_actions(who)))
         return perform(
             core, who, READ, lambda: [_role_json(core, r, told=told) for r in core.roles.roles()]
         )
@@ -276,21 +277,38 @@ def routes(api: APIRouter, core: Core) -> None:
     def brief_role(
         role_id: str, body: RoleBriefing, who: CallerDep, request: Request
     ) -> dict[str, Any]:
-        """What the role is told about how to work; whoever fills it reads it in mvd_whoami."""
-        if who.kind is not Kind.PERSON or who.standing is not None:
-            # Refused here, before it can become a request for approval: it is read as
-            # instructions, and those come from a person.
+        """What the role is told about how to work; whoever fills it reads it in mvd_whoami.
+        The page of a person, in a strong sign-in; an agent uses :func:`tell_role`."""
+        if who.kind is not Kind.PERSON:
             audit_refusal(core, who, MANAGE, f"role:{role_id}")
-            raise HTTPException(
-                status.HTTP_403_FORBIDDEN, "only a person writes what a role is told"
-            )
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "an agent uses the tool core_role_tell")
         person_strong(request, who, MANAGE, f"role:{role_id}")
+        return _tell(role_id, body, who, MANAGE)
+
+    @api.post("/estate/roles/{role_id}/briefing")
+    def tell_role(role_id: str, body: RoleBriefing, who: CallerDep) -> dict[str, Any]:
+        """The same for an agent with the right to write briefings (the tool
+        ``core_role_tell``). A person writes it on the page, where the strong sign-in is asked."""
+        if who.kind is Kind.PERSON:
+            audit_refusal(core, who, BRIEF, f"role:{role_id}")
+            raise HTTPException(
+                status.HTTP_403_FORBIDDEN, "a person writes this on the page of the role"
+            )
+        return _tell(role_id, body, who, BRIEF)
+
+    def _tell(role_id: str, body: RoleBriefing, who: Principal, action: str) -> dict[str, Any]:
+        if who.standing is not None:
+            # Refused here, before it can become a request for approval.
+            audit_refusal(core, who, action, f"role:{role_id}")
+            raise HTTPException(
+                status.HTTP_403_FORBIDDEN, "a standing order does not write what a role is told"
+            )
         text = body.briefing.strip()
         mark = hashlib.sha256(text.encode()).hexdigest()[:16]
         role = perform(
             core,
             who,
-            MANAGE,
+            action,
             checked(lambda: core.roles.brief_role(role_of(role_id).id, by=who, briefing=text)),
             scope=f"role:{role_id}",
             # Which text, without the text: the log is read more widely than a briefing.
