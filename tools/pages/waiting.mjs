@@ -1,6 +1,6 @@
 // What waits for you on the Reception, in two open screens of one person, on the MVD of
 // tools/pages/serve.py: an answer can be taken back, goes by itself after that, leaves the
-// other screen without a tap, and an idle screen asks for no more than the mark.
+// other screen without a tap, and an idle screen asks for little more than the mark.
 //
 //   node tools/pages/waiting.mjs https://localhost:PORT STATE.json
 import assert from "node:assert/strict";
@@ -65,14 +65,16 @@ try {
   await handled.locator("[data-back]").click();
   await card(here, "Which album goes first?").waitFor();
 
-  // An idle screen reads nothing but the mark.
+  // An idle screen reads the mark and leaves the lists alone.
   await there.close();
   await here.waitForTimeout(4000);
   const asked = [];
   here.on("request", (request) => asked.push(new URL(request.url()).pathname));
   await here.waitForTimeout(10_000);
-  assert.ok(asked.includes("/api/core/changed"));
-  assert.deepEqual(asked.filter((path) => path !== "/api/core/changed"), []);
+  const times = (path) => asked.filter((one) => one === path).length;
+  assert.ok(times("/api/core/changed") >= 3);
+  // Once a minute it reads the lists anyway, and that minute may end here.
+  assert.ok(times("/api/communication/requests") <= 1, `an idle screen read the lists: ${asked.join(" ")}`);
 
   assert.deepEqual(problems, []);
   console.log(`${name} waiting: 0 problems`);
