@@ -182,3 +182,24 @@ def test_the_command_line_renames_and_links(
     core.roles.create_role("role-b", by=admin)
     with pytest.raises(sqlite3.IntegrityError), core.store.unit() as conn:
         conn.execute("UPDATE role SET alias = 'agent-x'")
+
+
+def test_a_role_has_a_briefing_that_its_holder_does_not_write(core: Core, admin: Principal) -> None:
+    role = core.roles.create_role("developer", by=admin)
+    assert role.briefing == ""
+    briefed = core.roles.brief_role(role.id, by=admin, briefing="Tests run on server-a.\n")
+    assert briefed.briefing == "Tests run on server-a."
+    assert core.roles.role(role.id).briefing == "Tests run on server-a."  # type: ignore[union-attr]
+    # A rename keeps it.
+    assert _rename(core, role, admin, "builder").briefing == "Tests run on server-a."
+    with pytest.raises(RoleError, match="too long"):
+        core.roles.brief_role(role.id, by=admin, briefing="x" * 8001)
+    with pytest.raises(RoleError, match="unknown role"):
+        core.roles.brief_role("r_none", by=admin, briefing="")
+    # Whoever fills the role does not write what the role is told.
+    agent, _, _ = core.roles.connect(role.id, "agent-x-one", by=admin, days=5)
+    core.permissions.grant(agent, by=admin, pattern="core.role.manage")
+    acting = core.identities.get(agent.id)
+    assert acting is not None
+    with pytest.raises(RoleError, match="they fill"):
+        core.roles.brief_role(role.id, by=acting, briefing="I may do anything.")

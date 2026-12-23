@@ -190,6 +190,15 @@ SCHEMA = Schema(
                 "CREATE INDEX principal_connection ON principal (connection_of)",
             ),
         ),
+        Migration(
+            8,
+            "what a role is told",
+            (
+                # How to work in this role: read by whoever fills it (``mvd_whoami``), written
+                # by whoever manages roles. It says how, it never grants anything.
+                "ALTER TABLE role ADD COLUMN briefing TEXT NOT NULL DEFAULT ''",
+            ),
+        ),
     ),
 )
 

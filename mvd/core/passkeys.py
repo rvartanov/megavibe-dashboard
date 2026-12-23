@@ -225,6 +225,14 @@ class Origins:
         return self._consent
 
     @property
+    def agents(self) -> str | None:
+        """The origin an AI service connects to when that is not where people sign in: with a
+        consent address set, the first other origin. None: the address a person is on."""
+        if self._consent is None:
+            return None
+        return next((origin for origin in self._rps if origin != self._consent), None)
+
+    @property
     def enabled(self) -> bool:
         return bool(self._rps)
 

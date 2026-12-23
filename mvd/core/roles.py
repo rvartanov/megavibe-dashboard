@@ -41,6 +41,7 @@ from mvd.core.permissions import Holder, Mode, Permissions
 from mvd.core.storage import Store, utc_now
 
 DESCRIPTION_LENGTH = 500
+BRIEFING_LENGTH = 8000
 
 
 class RoleError(ValueError):
@@ -55,6 +56,9 @@ class Role:
     active: bool
     # A second name the role answers to, such as that of the agent that fills it.
     alias: str | None = None
+    # How to work in this role, for whoever fills it: where things are, what to leave alone.
+    # It informs and never grants; the role's rights are its grants.
+    briefing: str = ""
 
     @property
     def holder(self) -> Holder:
@@ -84,7 +88,7 @@ class Assignment:
 
 def _role(row: sqlite3.Row | tuple[object, ...]) -> Role:
     alias = None if row[4] is None else str(row[4])
-    return Role(str(row[0]), str(row[1]), str(row[2]), bool(row[3]), alias)
+    return Role(str(row[0]), str(row[1]), str(row[2]), bool(row[3]), alias, str(row[5]))
 
 
 def _group(row: sqlite3.Row | tuple[object, ...]) -> Group:
@@ -100,7 +104,7 @@ def _assignment(row: sqlite3.Row | tuple[object, ...]) -> Assignment:
     )
 
 
-_ROLE_COLUMNS = "id, name, description, active, alias"
+_ROLE_COLUMNS = "id, name, description, active, alias, briefing"
 # MVD finds this role by its name (``mvd.core.proposals``), so that name stays put.
 FIXED = "concierge"
 _ASSIGNMENT_COLUMNS = "id, role, principal, grp, ends_at, ended_at"
@@ -217,7 +221,28 @@ class Roles:
                 "UPDATE role SET name = ?, alias = ?, description = ? WHERE id = ?",
                 (name, alias, description, role.id),
             )
-        return Role(role.id, name, description, role.active, alias)
+        return Role(role.id, name, description, role.active, alias, role.briefing)
+
+    def brief_role(self, role_id: str, *, by: Principal, briefing: str) -> Role:
+        """Write what the role is told about how to work. Whoever fills the role does not
+        write it: that would be an agent instructing itself."""
+        briefing = briefing.strip()
+        if len(briefing) > BRIEFING_LENGTH:
+            raise RoleError("the briefing is too long")
+        with self._store.unit() as conn:
+            row = conn.execute(
+                f"SELECT {_ROLE_COLUMNS} FROM role WHERE id = ?",  # noqa: S608 (fixed columns)
+                (role_id,),
+            ).fetchone()
+            if row is None:
+                raise RoleError("unknown role")
+            role = _role(row)
+            if self._permissions.part_of(by, role.holder) or self._permissions.touches_stand_in(
+                by, role.holder
+            ):
+                raise RoleError("nobody writes the briefing of a role they fill")
+            conn.execute("UPDATE role SET briefing = ? WHERE id = ?", (briefing, role.id))
+        return Role(role.id, role.name, role.description, role.active, role.alias, briefing)
 
     @staticmethod
     def _check_unscoped(conn: sqlite3.Connection, name: str) -> None:

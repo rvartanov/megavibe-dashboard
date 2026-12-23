@@ -781,6 +781,8 @@ def test_a_public_entrance_sends_the_person_to_the_consent_address(tmp_path: Pat
         "redirect_uris": [CALLBACK],
         "token_endpoint_auth_method": "none",
     }
+    # The pages show an AI service the address it can reach, not the one the person is on.
+    assert built.origins.agents == public
     try:
         with TestClient(create_app(built), base_url=public, follow_redirects=False) as outside:
             verifier, challenge = _pkce()

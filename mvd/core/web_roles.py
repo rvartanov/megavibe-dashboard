@@ -64,6 +64,10 @@ class RoleNames(BaseModel):
     description: str = Field(default="", max_length=500)
 
 
+class RoleBriefing(BaseModel):
+    briefing: str = Field(default="", max_length=8000)
+
+
 class RoleActive(BaseModel):
     active: bool
 
@@ -117,6 +121,7 @@ def _role_json(core: Core, role: Role) -> dict[str, Any]:
         "name": role.name,
         "alias": role.alias,
         "description": role.description,
+        "briefing": role.briefing,
         "active": role.active,
         "grants": [
             g.__dict__ | {"holder": None} for g in core.permissions.holder_grants(role.holder)
@@ -233,6 +238,24 @@ def routes(api: APIRouter, core: Core) -> None:
             scope=f"role:{role_id}",
             detail=f"name={body.name} alias={alias}",
             outcome_detail=lambda _: f"was={was[0]}",
+        )
+        return _role_json(core, role)
+
+    @api.put("/estate/roles/{role_id}/briefing")
+    def brief_role(
+        role_id: str, body: RoleBriefing, who: CallerDep, request: Request
+    ) -> dict[str, Any]:
+        """What the role is told about how to work; whoever fills it reads it in mvd_whoami."""
+        person_strong(request, who, MANAGE, f"role:{role_id}")
+        role = perform(
+            core,
+            who,
+            MANAGE,
+            checked(
+                lambda: core.roles.brief_role(role_of(role_id).id, by=who, briefing=body.briefing)
+            ),
+            scope=f"role:{role_id}",
+            detail=f"briefing length={len(body.briefing.strip())}",
         )
         return _role_json(core, role)
 
