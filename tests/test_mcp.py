@@ -144,6 +144,56 @@ def test_whoami_briefs_a_connection_on_its_roles(core: Core, client: TestClient)
     assert "mvd_whoami" in hello["result"]["instructions"]
 
 
+def test_a_connection_writes_what_a_role_is_told_when_its_role_may(
+    core: Core, client: TestClient
+) -> None:
+    admin = _admin(core)
+    agent, _ = _agent(core, admin)
+    core.permissions.grant(admin, by=admin, bootstrap=True, pattern="core.role.brief")
+    role = core.roles.create_role("watcher", by=admin)
+    other = core.roles.create_role("writer", by=admin)
+    assignment = core.roles.assign(role.id, by=admin, principal=agent)
+    token = core.identities.issue_token(agent.id, "r", assignment=assignment.id)[1]
+
+    def tell(role_id: str, text: str) -> dict[str, Any]:
+        call = {"name": "core_role_tell", "arguments": {"role_id": role_id, "briefing": text}}
+        found: dict[str, Any] = _rpc(client, token, "tools/call", call).json()["result"]
+        return found
+
+    # Not without the right, which the right to manage roles does not bring along.
+    core.permissions.grant_holder(role.holder, by=admin, pattern="core.role.manage")
+    assert tell(other.id, "x")["isError"] is True
+    # A wildcard does not bring it, and a grant that waits for an approval writes nothing
+    # and leaves no text in a request.
+    core.permissions.grant_holder(role.holder, by=admin, pattern="core.*")
+    assert tell(other.id, "x")["isError"] is True
+    waiting = core.permissions.grant_holder(
+        role.holder, by=admin, pattern="core.role.brief", mode=Mode.APPROVE
+    )
+    assert tell(other.id, "Kept out of requests.")["isError"] is True
+    assert "Kept out of requests" not in str(core.approvals.history(20))
+    core.permissions.revoke_holder(waiting.id)
+    core.permissions.grant_holder(role.holder, by=admin, pattern="core.role.brief")
+    # Without the text nothing is cleared by accident.
+    bare = {"name": "core_role_tell", "arguments": {"role_id": other.id}}
+    assert _rpc(client, token, "tools/call", bare).json()["result"]["isError"] is True
+    assert tell("r" * 1500, "x")["isError"] is True
+    # Then at once, for another role and for the one it fills: setting up, no approval.
+    assert tell(other.id, "Write in the general room.")["structuredContent"]["briefing"]
+    assert tell(role.id, "Report once a day.")["structuredContent"]["briefing"]
+    assert core.roles.role(role.id).briefing == "Report once a day."  # type: ignore[union-attr]
+    whoami = {"name": "mvd_whoami", "arguments": {}}
+    me = _rpc(client, token, "tools/call", whoami).json()["result"]["structuredContent"]
+    assert me["roles"][0]["briefing"] == "Report once a day."
+    entry = core.audit.recent(1)[0]
+    assert entry.action == "core.role.brief"
+    assert "Report once" not in str(entry)
+    # The built-in role is told by MVD itself, and too long a text is refused.
+    fixed = next(r for r in core.roles.roles() if r.name == "concierge")
+    assert tell(fixed.id, "x")["isError"] is True
+    assert tell(other.id, "x" * 8001)["isError"] is True
+
+
 def test_every_call_is_checked_not_only_the_list(core: Core, client: TestClient) -> None:
     admin = _admin(core)
     _, token = _agent(core, admin)

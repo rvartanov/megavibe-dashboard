@@ -258,12 +258,16 @@ class Roles:
         return replace(role, display_name=shown)
 
     def brief_role(self, role_id: str, *, by: Principal, briefing: str) -> Role:
-        """Write what the role is told about how to work. Whoever fills the role does not
-        write it: that would be an agent instructing itself."""
-        self._check_authority(by)
-        if by.kind is not Kind.PERSON or by.standing is not None:
-            # It is read as instructions: a person writes it, never an agent for another agent.
-            raise RoleError("only a person writes what a role is told")
+        """Write what the role is told about how to work. Whoever may writes it (the route
+        checks the right), a person or an agent, also for a role they fill: it is part of
+        setting MVD up, it grants nothing, and the log says who wrote which text."""
+        if not by.active:
+            raise RoleError("not active")
+        if by.restriction is not None:
+            raise RoleError("a narrowed key does not write what a role is told")
+        if by.standing is not None:
+            # A standing order covers that order only; it does not tell roles how to work.
+            raise RoleError("a standing order does not write what a role is told")
         briefing = briefing.strip()
         if len(briefing) > BRIEFING_LENGTH:
             raise RoleError("the briefing is too long")
@@ -278,10 +282,6 @@ class Roles:
             if role.name == FIXED:
                 # The Concierge inside MVD is told how to work by MVD itself.
                 raise RoleError(f"the role {FIXED} has no briefing")
-            if self._permissions.part_of(by, role.holder) or self._permissions.touches_stand_in(
-                by, role.holder
-            ):
-                raise RoleError("nobody writes the briefing of a role they fill")
             conn.execute("UPDATE role SET briefing = ? WHERE id = ?", (briefing, role.id))
         return replace(role, briefing=briefing)
 
