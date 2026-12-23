@@ -123,8 +123,8 @@ credential en wacht niet op de kluis.
 
 ## Niet gekozen
 
-- **De sleutel alleen in het geheugen van het MVD-proces**, zoals het issue vraagt: ongeveer zes
-  keer per dag openen, en de bewakingsronde zou geen sleutel hebben.
+- **De sleutel alleen in het geheugen van het MVD-proces**, zoals het issue vraagt: na elke
+  update openen, en de bewakingsronde zou geen sleutel hebben.
 - **Een wachtwoord voor de kluis**, waar de sleutel uit gemaakt wordt: zwakker dan de sleutel, en
   nog iets om te onthouden.
 - **Een andere machine die de sleutel geeft bij de start** (via het netwerk, zoals Tang): niemand
