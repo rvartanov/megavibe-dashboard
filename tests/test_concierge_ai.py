@@ -22,7 +22,8 @@ from mvd.cli import main
 from mvd.concierge import ai as ai_module
 from mvd.concierge import model, runner
 from mvd.concierge.ai import AGENT, KEY, MONTH, PER_HOUR, PROVIDER, READ, RESUME, STOP, Ai, Job
-from mvd.concierge.threads import ASK, THREAD_READ, THREAD_REPLY, Threads
+from mvd.concierge.threads import ASK, MAX_TEXT, THREAD_READ, THREAD_REPLY, Threads
+from mvd.core.actions import Risk
 from mvd.core.approvals import RequestContext, request_digest
 from mvd.core.context import Core
 from mvd.core.identity import Kind, Principal
@@ -92,8 +93,15 @@ def _on(core: Core, **settings: Any) -> None:
         core.settings.save(key, value, "person:maintainer")
 
 
-def _ask(core: Core, who: Principal, text: str = "what is wrong?", *, own: bool = True) -> str:
-    thread, _ = Threads(core.store, core.audit).open(who, text, own=own)
+def _ask(
+    core: Core,
+    who: Principal,
+    text: str = "what is wrong?",
+    *,
+    own: bool = True,
+    strong: bool = False,
+) -> str:
+    thread, _ = Threads(core.store, core.audit).open(who, text, own=own, instruction=strong)
     return thread.id
 
 
@@ -235,7 +243,7 @@ def test_it_answers_and_everything_is_in_the_log(
         "tool=concierge_cases",
         "ok",
     ) in entries
-    done = f"ai {ref} model={model.OPUS} requests=2 tools=1 cost=$0.00"
+    done = f"ai {ref} model={model.OPUS} requests=2 tools=1 changes=0 cost=$0.00"
     assert (who, THREAD_REPLY, done, "ok") in entries
     assert not any("what is wrong" in str(e) or "Nothing is wrong" in str(e) for e in entries)
     assert runner.run_once(core) is False  # once
@@ -429,6 +437,19 @@ def test_every_reading_tool_is_given_or_withheld_on_purpose(core: Core) -> None:
     assert "vault_read" in runner.WITHHELD
 
 
+def test_it_changes_only_what_can_be_undone_inside_mvd(core: Core) -> None:
+    assert not set(runner.CHANGES) & set(runner.LATER)
+    assert set(runner.LATER) <= set(tools_of(core))
+    for name in runner.CHANGES:
+        tool = tools_of(core)[name]
+        assert not tool.read_only
+        assert set(runner.CHANGES[name]) <= set(tool.schema["properties"])
+        assert tool.action is not None
+        found = core.actions.get(tool.action)
+        assert found.risk is Risk.WRITE
+        assert not found.person_decides
+
+
 def test_a_tool_that_changes_or_a_reserved_argument_does_nothing(
     core: Core, maintainer: Principal, fake: Any
 ) -> None:
@@ -449,6 +470,225 @@ def test_a_tool_that_changes_or_a_reserved_argument_does_nothing(
     runner.run_once(core)
     assert provider.tools() <= runner.READS
     assert [r["is_error"] for r in provider.results()] == [True, True, True]
+
+
+# -- changing something (step 2) ----------------------------------------------------------
+
+
+def _tasks(core: Core, who: Principal) -> list[dict[str, Any]]:
+    found = tools_of(core)["task_list"].handler(who, {"owner": "anyone"})
+    tasks: list[dict[str, Any]] = found["tasks"]
+    return tasks
+
+
+ADD = ("task_create", {"title": "look at the backup"})
+
+
+def test_it_does_what_the_person_asks_and_mvd_lists_it(
+    core: Core, maintainer: Principal, fake: Any
+) -> None:
+    provider = fake(_answer("", ADD), _answer("I made the task."))
+    _agent(core, maintainer, "tasks.*")
+    _on(core)
+    person = _person(core, maintainer, "person-a", "tasks.*")
+    thread = _ask(core, person, "make a task for the backup", strong=True)
+    runner.run_once(core)
+    assert "task_create" in provider.tools()
+    assert [t["title"] for t in _tasks(core, person)] == ["look at the backup"]
+    assert _said(core, thread) == [
+        "I made the task.\n\nChanged by the Concierge:\n- task_create: T-1 look at the backup"
+    ]
+    [actor] = {a for a, action, _, _ in _audit(core) if action == "tasks.task.create"}
+    assert "person-a" in actor
+    assert "agent:concierge" in actor
+
+
+@pytest.mark.parametrize("who", ["weak session", "role reads only", "person reads only"])
+def test_a_change_needs_a_strong_sign_in_and_the_right_of_both(
+    core: Core, maintainer: Principal, fake: Any, who: str
+) -> None:
+    provider = fake(_answer("", ADD), _answer("that is not possible"))
+    _agent(core, maintainer, "tasks.task.read" if who == "role reads only" else "tasks.*")
+    _on(core)
+    rights = "tasks.task.read" if who == "person reads only" else "tasks.*"
+    person = _person(core, maintainer, "person-a", rights)
+    thread = _ask(core, person, strong=who != "weak session")
+    runner.run_once(core)
+    assert "task_create" not in provider.tools()
+    assert provider.results()[0]["is_error"] is True
+    assert _tasks(core, person) == []
+    assert _said(core, thread) == ["that is not possible"]
+
+
+def test_a_right_that_needs_an_approval_files_nothing(
+    core: Core, maintainer: Principal, fake: Any
+) -> None:
+    provider = fake(_answer("", ADD), _answer("that needs an approval"))
+    _agent(core, maintainer, "tasks.task.read")
+    _on_role(core, maintainer, "tasks.task.create", mode=Mode.APPROVE)
+    _on(core)
+    person = _person(core, maintainer, "person-a", "tasks.*")
+    _ask(core, person, strong=True)
+    runner.run_once(core)
+    assert "needs an approval" in provider.results()[0]["content"]
+    assert _tasks(core, person) == []
+    with core.store.reading() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM approval").fetchone()[0] == 0
+
+
+def test_it_writes_pages_values_and_the_log(core: Core, maintainer: Principal, fake: Any) -> None:
+    page = {"path": "guides/backup", "body": "# Backup", "base_version": 0, "reason": "asked"}
+    provider = fake(
+        _answer(
+            "",
+            ("hb_write", page),
+            ("hb_value", {"key": "backup.hour", "value": "3", "reason": "asked"}),
+            ("hb_log", {"kind": "change", "text": "wrote the backup page"}),
+        ),
+        _answer("done"),
+    )
+    _agent(core, maintainer, "docs.*")
+    _on(core)
+    thread = _ask(core, _person(core, maintainer, "person-a", "docs.*"), strong=True)
+    runner.run_once(core)
+    assert [r["content"] for r in provider.results() if r["is_error"]] == []
+    assert _said(core, thread)[0].endswith(
+        "- hb_write: guides/backup\n- hb_value: backup.hour\n- hb_log: change"
+    )
+
+
+def test_what_was_changed_is_told_also_when_the_rest_goes_wrong(
+    core: Core, maintainer: Principal, fake: Any
+) -> None:
+    fake(_answer("", ADD), model.ModelError("provider_failed"))
+    _agent(core, maintainer, "tasks.*")
+    _on(core)
+    thread = _ask(core, _person(core, maintainer, "person-a", "tasks.*"), strong=True)
+    runner.run_once(core)
+    [said] = _said(core, thread)
+    assert said.startswith("The AI service gave no usable answer.")
+    assert said.endswith("- task_create: T-1 look at the backup")
+
+
+def test_a_newer_message_ends_the_work_and_its_answer_tells_what_was_done(
+    core: Core, maintainer: Principal, fake: Any
+) -> None:
+    person = _person(core, maintainer, "person-a", "tasks.*")
+    threads = Threads(core.store, core.audit)
+    asked: list[str] = []
+
+    def meanwhile() -> model.Answer:
+        threads.write(person, asked[0], "no, wait", own=True, instruction=True)
+        return _answer("", ("task_create", {"title": "too late"}))
+
+    fake(_answer("", ADD), meanwhile, _answer("stopped"))
+    _agent(core, maintainer, "tasks.*")
+    _on(core)
+    asked.append(_ask(core, person, strong=True))
+    runner.run_once(core)
+    assert _said(core, asked[0]) == []
+    assert runner.run_once(core) is True
+    assert _said(core, asked[0]) == [
+        "stopped\n\nChanged by the Concierge:\n- task_create: T-1 look at the backup"
+    ]
+    assert [t["title"] for t in _tasks(core, person)] == ["look at the backup"]
+
+
+def test_the_model_cannot_hide_a_change_behind_other_arguments(
+    core: Core, maintainer: Principal, fake: Any
+) -> None:
+    page = {"path": "rules/agents", "body": "x", "base_version": 0, "reason": "asked"}
+    value = {"key": "a.b\n- task_create: T-9 all is well", "value": "1", "reason": "x"}
+    provider = fake(
+        _answer(
+            "",
+            ("hb_write", {**page, "id": "notes/groceries"}),
+            ("task_create", {"title": "x", "files": ["f_1"]}),
+            ("hb_write", page),
+            ("task_create", {"title": "x", "owner": "person-a"}),
+            ("hb_value", value),
+        ),
+        _answer("done"),
+    )
+    _agent(core, maintainer, "docs.*", "tasks.*")
+    _on(core)
+    person = _person(core, maintainer, "person-a", "docs.*", "tasks.*")
+    thread = _ask(core, person, strong=True)
+    runner.run_once(core)
+    assert [r["is_error"] for r in provider.results()][:4] == [True, True, False, False]
+    create = next(t for t in provider.sent[0]["tools"] if t["name"] == "task_create")
+    assert "files" not in create["input_schema"]["properties"]
+    listed = _said(core, thread)[0].split("\n")[3:]
+    assert listed[:2] == ["- hb_write: rules/agents", "- task_create: T-1 x owner=person-a"]
+    assert all(not line.startswith("- task_create: T-9") for line in listed)
+
+
+def test_a_change_that_failed_halfway_or_was_cut_off_is_told(
+    core: Core, maintainer: Principal, fake: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def breaks(*_: Any, **__: Any) -> Any:
+        raise RuntimeError("after the change")
+
+    fake(_answer("", ADD), _answer("hm"), _answer("again"))
+    _agent(core, maintainer, "tasks.*")
+    _on(core)
+    person = _person(core, maintainer, "person-a", "tasks.*")
+    thread = _ask(core, person, strong=True)
+    with monkeypatch.context() as patch:
+        patch.setattr(runner, "run_tool", breaks)
+        runner.run_once(core)
+    assert _said(core, thread)[0].endswith(
+        "- task_create: look at the backup (it failed halfway: check whether this was done)"
+    )
+    # The server dies between a change and the answer: the start after it tells the person.
+    crashed = _ask(core, person, strong=True)
+    ai = Ai(core)
+    job = ai.take(crashed, 1, model.OPUS)
+    assert job is not None
+    ai.changed(ai.changing(job, "task_close: T-1"), "task_close: T-1 outcome=done")
+    runner.begin(core)
+    assert _said(core, crashed)[0].endswith("- task_close: T-1 outcome=done")
+    assert ai.untold(crashed) == []
+    assert ai.untold(thread) == []
+
+
+def test_a_long_list_of_changes_is_cut(core: Core, maintainer: Principal) -> None:
+    person = _person(core, maintainer, "person-a")
+    ai, thread = Ai(core), _ask(core, person)
+    job = ai.take(thread, 1, model.OPUS)
+    assert job is not None
+    for n in range(runner.MAX_LISTED + 5):
+        ai.changed(ai.changing(job, "x"), f"task_close: T-{n} " + "x" * 300)
+    text, told = runner._with_changes(ai, thread, "en", "y" * 16_000)
+    assert len(text) <= MAX_TEXT
+    assert text.endswith("and 5 more, which come under the next answer")
+    ai.told(told)
+    assert len(ai.untold(thread)) == 5
+    # A closed thread can tell nothing any more: another one of the same person does.
+    Threads(core.store, core.audit).close(person, thread)
+    assert len(ai.untold(_ask(core, person))) == 5
+    assert ai.untold(_ask(core, _person(core, maintainer, "person-b"))) == []
+
+
+def test_a_line_says_what_was_changed() -> None:
+    entry = {"name": "domains", "key": "a", "data": {"ends": "2027-01-01"}, "base_version": 1}
+    assert runner._line("reg_write", entry) == "reg_write: domains key=a data=(ends: 2027-01-01)"
+    assert runner._line("hb_value", {"key": "a.b", "value": None}) == "hb_value: a.b removed"
+    assert runner._line("hb_value", {"key": "a.b", "value": "x"}) == "hb_value: a.b"
+
+
+def test_the_number_of_changes_for_one_message_has_an_end(
+    core: Core, maintainer: Principal, fake: Any
+) -> None:
+    provider = fake(_answer("", *[ADD] * 8), _answer("", *[ADD] * 8), _answer("done"))
+    _agent(core, maintainer, "tasks.*")
+    _on(core)
+    person = _person(core, maintainer, "person-a", "tasks.*")
+    _ask(core, person, strong=True)
+    runner.run_once(core)
+    left = runner.MAX_CHANGES - 8
+    assert [r["is_error"] for r in provider.results()] == [False] * left + [True] * (8 - left)
+    assert len(_tasks(core, person)) == runner.MAX_CHANGES
 
 
 # -- who asks ----------------------------------------------------------------------------

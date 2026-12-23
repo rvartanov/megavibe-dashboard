@@ -15,7 +15,7 @@ stop, what it did and what it cost. The conversation with the model is in
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -120,6 +120,13 @@ class Job:
     id: int
     thread: str
     seq: int
+
+
+@dataclass(frozen=True)
+class Change:
+    id: int
+    line: str
+    done: bool  # else it began and nobody knows how it ended
 
 
 @dataclass(frozen=True)
@@ -315,6 +322,47 @@ class Ai:
                 (_iso(self.now()), outcome, job.id),
             )
         return done.rowcount == 1
+
+    # -- what it changed, until the person is told -----------------------------------------
+
+    def changing(self, job: Job, line: str) -> int:
+        """A change begins: ``line`` is what the person will read."""
+        with self._core.store.transaction() as conn:
+            made = conn.execute(
+                "INSERT INTO concierge_ai_change (job, line) VALUES (?, ?)", (job.id, line)
+            )
+        return int(made.lastrowid or 0)
+
+    def changed(self, change: int, line: str) -> None:
+        with self._core.store.transaction() as conn:
+            conn.execute(
+                "UPDATE concierge_ai_change SET done = 1, line = ? WHERE id = ?", (line, change)
+            )
+
+    def not_changed(self, change: int) -> None:
+        self.told([change])
+
+    def untold(self, thread: str) -> list[Change]:
+        """What a thread still has to tell, with that of closed threads of the same person."""
+        with self._core.store.reading() as conn:
+            rows = conn.execute(
+                "SELECT c.id, c.line, c.done FROM concierge_ai_change c"
+                " JOIN concierge_ai_job j ON j.id = c.job"
+                " JOIN concierge_thread t ON t.id = j.thread"
+                " JOIN concierge_thread here ON here.id = ?"
+                " WHERE t.id = here.id"
+                " OR (t.closed_at IS NOT NULL AND t.principal = here.principal)"
+                " ORDER BY c.id",
+                (thread,),
+            ).fetchall()
+        return [Change(int(r[0]), str(r[1]), bool(r[2])) for r in rows]
+
+    def told(self, changes: Sequence[int]) -> None:
+        """The person was told; from here on the audit log is what remembers them."""
+        with self._core.store.transaction() as conn:
+            conn.executemany(
+                "DELETE FROM concierge_ai_change WHERE id = ?", [(c,) for c in changes]
+            )
 
     def open(self, job: Job) -> bool:
         """Whether nobody ended this job yet."""

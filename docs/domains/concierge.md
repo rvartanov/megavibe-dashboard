@@ -64,8 +64,9 @@ MCP tools: `concierge_cases`, `concierge_case`, `concierge_case_note` and
 ## The AI inside MVD
 
 MVD can run the AI that answers as the Concierge itself
-([ADR 0023](../adr/0023-concierge-inside.md)). Built so far is step 1: it answers what people ask,
-looks things up for it, and changes nothing. It is off by default.
+([ADR 0023](../adr/0023-concierge-inside.md)). Built so far are step 1, it answers what
+people ask and looks things up for it, and the first part of step 2: it does what they ask inside
+MVD, as far as that can be undone. It is off by default.
 
 ### Turning it on
 
@@ -75,6 +76,8 @@ looks things up for it, and changes nothing. It is off by default.
    the vault's names and the log add `docs.page.read`, `docs.register.read`, `docs.log.read`,
    `docs.value.read`, `tasks.task.read`, `security.folder.read` and `core.audit.read`. A right
    limited to some objects, or with an exception, counts just so for the AI.
+   For what it may change, give the writing rights in mode `free` or `report`, such as
+   `tasks.*`, `docs.page.write` or `docs.register.write`. Without them it only looks things up.
 3. Settings > Concierge: enter the key, look at the model and the limit per month, and choose
    Anthropic.
 4. Concierge: "Make the agent" makes the agent it works as, in the role, without a key. Is
@@ -92,9 +95,19 @@ Turning it off is choosing Off for the provider.
   Which tools it gets is a list in `mvd/concierge/runner.py`; the same file names what stays away
   from it, with the reason: values of secrets, conversations between others, files and their names,
   approvals, the output of machine orders.
+- It changes something only for a person who signed in with a passkey, or a password and a second
+  step, and only what that person and the role may both change: tasks, notes on cases, wiki pages
+  and proposals, registers, values and the decision log. The list is `CHANGES` in the same file.
+  Every earlier version is kept, but a line in the log, a comment and a note stay. It has no
+  tool to close a case or an incident yet, deletes nothing and sends nothing by itself. What follows from a change
+  happens as when the person does it: a new owner of a task hears about it, a new end date in
+  a register closes its warning, and a page goes along in `mvd docs export`. A right in mode `approve` is not used yet: it says so and points to the
+  page.
+- Under an answer MVD itself lists what was changed, also when the rest went wrong or the server
+  restarted. At most 10 changes for one question.
 - What it finds goes to Anthropic with the question, which keeps it for 30 days.
 - An answer is plain text. The page and the panel show that it is working and then the answer.
-- For one question it gets at most 12 rounds, 8 lookups per round and 200,000 characters.
+- For one question it gets at most 12 rounds, 8 tools per round and 200,000 characters.
 - When something goes wrong, the person gets a fixed text and can ask again. MVD does not try again
   by itself.
 
@@ -113,7 +126,7 @@ Turning it off is choosing Off for the provider.
   dollars gives no answers. Settings and the page show what is spent.
 - **Per hour:** above the number of answers in Settings a message waits.
 
-The audit log has the start and end of every answer (model, requests, cost) and every tool with
+The audit log has the start and end of every answer (model, requests, changes, cost) and every tool with
 the message it was for, never a text.
 
 | Action | Risk | What |
