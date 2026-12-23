@@ -22,6 +22,8 @@ from mvd_agent.collect import _run
 
 MAX_ITEMS = 300
 UNIT = re.compile(r"[A-Za-z0-9][A-Za-z0-9:_.@\\-]{0,120}\.(service|timer)")
+# What ``systemd-run`` calls a unit that got no name, in old and new versions of systemd.
+ONE_OFF = re.compile(r"run-(?:r[0-9a-f]+|u\d+|p\d+-i\d+)\.(?:service|timer)")
 APP = re.compile(r"[a-z0-9][a-z0-9._-]{0,62}")
 VERSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._+:~/-]{0,63}")
 
@@ -34,7 +36,7 @@ def unit_name(unit: str) -> str | None:
     ``name@1000.service`` becomes ``name@.service``: the part after the @ is often a number
     that differs every time.
     """
-    if not UNIT.fullmatch(unit) or unit.startswith("run-"):
+    if not UNIT.fullmatch(unit) or ONE_OFF.fullmatch(unit):
         return None
     return re.sub(r"@[^.@]*\d[^@]*(\.[a-z]+)$", r"@\1", unit)
 
