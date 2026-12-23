@@ -505,6 +505,7 @@ link to GitHub and the open alerts. **Assign** there makes a [task](tasks.md) fo
 agent, with links to the problem, its case and the repository; you see and change the title and
 the text first, because everyone who reads the board reads them. The page and the list of problems then show
 the owner of that task as the one who is on it. It needs `tasks.task.create` and `tasks.task.read`.
+"Check again" measures that one check now, and "Close by hand" asks what you did before it closes.
 
 A person gets notices by push, mail, both (the default) or not at all, as chosen on Notifications
 ([push.md](../push.md)); severity 1 always goes out. The rest of this section is about the mail.
@@ -673,8 +674,14 @@ changes, tries, pauses and removes there; a link such as
 `#/monitoring/new?type=tls&host=example.test` opens the form filled in, and nothing happens
 until Save. A person signs in again when the last sign-in is longer than 15 minutes ago.
 
-The page `#/monitoring` shows the same: a status tree (problems start open), the open
-incidents and, only for people who may run checks, a "Run checks now" button.
+The page `#/monitoring` shows the same, in the order a person asks: one sentence that says how it
+stands, what does not work now (each row opens its problem), then when it was last checked with,
+only for people who may run checks, the "Check now" button, and then every thing by group. When
+the automatic run stopped, that is said in a red box right under the sentence, with the last check
+and the button in it. When mail is missing or broken, one small line says that problems only go
+out by push, with a link to Settings › Mail; the page of a problem says the same in its "Reported"
+line. A sentence of a check that names a place ("Settings, GitHub") shows that place as a link.
+Two checks of one thing that would read the same carry the last part of their id.
 
 ## How Argos maps to MVD
 

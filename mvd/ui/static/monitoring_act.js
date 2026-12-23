@@ -5,7 +5,7 @@
 import { esc } from "/static/ds/js/nav.js";
 import { errorText, loadOwners, ownerOptions, ownerText } from "/static/tasks.js";
 import { formatDay } from "/static/ds/js/i18n.js";
-import { textOf } from "/static/monitoring_parts.js";
+import { placed, textOf } from "/static/monitoring_parts.js";
 
 const TASKS = "/api/tasks";
 export const TASK_READ = "tasks.task.read";
@@ -146,7 +146,7 @@ export function alertsHtml(ctx, answer) {
   const { t } = ctx;
   if (answer.failed) return `<p>${esc(t("monitoring.alerts.failed"))}</p>`;
   if (!answer.allowed) return `<p>${esc(t("monitoring.alerts.forbidden"))}</p>`;
-  if (answer.error) return `<p>${esc(textOf(ctx, answer.error))}</p>`;
+  if (answer.error) return `<p>${placed(textOf(ctx, answer.error))}</p>`;
   const parts = [[answer.secrets, secretRow], [answer.dependencies, dependencyRow]].filter(([part]) => part.alerts.length);
   // A kind that is off, or that the App may not read, is not the same as none.
   const blind = ["secrets", "dependencies"].filter((kind) => ["off", "no_access"].includes(answer[kind].state))

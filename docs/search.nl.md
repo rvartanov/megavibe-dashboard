@@ -1,6 +1,6 @@
 # Eén zoekveld
 
-De pagina Zoeken zoekt tegelijk in gesprekken, wikipagina's, registers, het besluitenlog en
+De pagina Zoeken zoekt tegelijk in gesprekken, wikipagina's, registers, het logboek van de wiki en
 taken. Agents hebben hetzelfde in de MCP-tool `mvd_search`; de API is `GET /api/core/search`.
 
 - **Woorden.** Elk woord moet voorkomen, in elke volgorde; hoofdletters maken niet uit.
