@@ -3,6 +3,7 @@
 // Plain ES module, no build step. Every text goes through ctx.t, every interpolation through esc().
 import { groupAttr } from "/static/ds/js/sections.js";
 import { esc } from "/static/ds/js/nav.js";
+import { addPanel, bindAddPanels } from "/static/add_panel.js";
 
 const API = "/api/core/services";
 // The same rule as mvd.core.identity.NAME, so the browser says it before the server refuses.
@@ -44,7 +45,7 @@ function commonFields(ctx, s) {
   const now = s?.sign_in || "none";
   const choices = now === "none" ? SIGN_IN : ["none", now];
   return `${field(ctx, "services.label", "label", s?.label, 'maxlength="80"', "services.label_hint")}
-    ${field(ctx, "services.url", "url", s?.url, 'type="url" maxlength="2000" placeholder="https://" spellcheck="false"')}
+    ${field(ctx, "services.url", "url", s?.url, 'type="url" maxlength="2000" placeholder="https://" spellcheck="false"', "services.url_hint")}
     <fieldset class="ds-field mvd-choice"><legend class="ds-label">${esc(t("services.sign_in"))}</legend>
     ${choices.map((c) => `<label class="ds-check"><input type="radio" name="sign_in" value="${c}"${c === now ? " checked" : ""}> <span>${esc(t(`services.sign_in.${c}`))}</span></label>`).join("")}</fieldset>
     <div data-for="oidc"><label class="ds-field"><span class="ds-label">${esc(t("services.redirects"))}</span>
@@ -104,7 +105,7 @@ function serviceRow(ctx, s, canManage, open) {
       [t("services.client_id"), `<span class="mvd-code">${esc(s.client_id)}</span>`],
       [t("services.redirects"), s.redirect_uris.map((u) => `<span class="mvd-code">${esc(u)}</span>`).join("<br>")],
       ...(s.sign_in === "oidc" ? [[t("services.secret"), esc(t(s.confidential ? "services.secret.set" : "services.secret.none"))]] : []),
-      [t("services.who"), esc(t("services.who_text", { scope: `service:${s.name}` }))],
+      [t("services.who"), `${esc(t("services.who_text", { scope: `service:${s.name}` }))} <a href="#/roles">${esc(t("services.who_link"))}</a>`],
     ]),
   ];
   const manage = !canManage ? "" : `<details class="mvd-services__change"><summary>${esc(t("services.change"))}</summary><form class="mvd-route-form" data-change="${esc(s.name)}">${commonFields(ctx, s)}
@@ -141,11 +142,10 @@ export async function showServices(ctx, open = "") {
   const canManage = me.actions.includes("core.service.manage");
   // Only the person who made it sees a secret again; another sign-in in this tab never does.
   for (const [key, entry] of unseen) if (entry.by !== me.id) unseen.delete(key);
-  const add = !canManage ? "" : `<details class="mvd-services__add"><summary>${esc(t("services.add"))}</summary>
-    <form class="mvd-route-form" data-add>
+  const add = !canManage ? "" : addPanel({ id: "services-add", label: t("services.add"), body: `<form class="mvd-route-form ds-card" data-add>
     ${field(ctx, "services.name", "name", "", `required maxlength="48" pattern="${NAME_PATTERN}" autocapitalize="none" spellcheck="false"`, "services.name_hint")}
     ${commonFields(ctx, null)}
-    <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("services.save"))}</button></div><p class="mvd-settings__said" role="status" data-said></p></form></details>`;
+    <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("services.add_now"))}</button></div><p class="mvd-settings__said" role="status" data-said></p></form>` });
   const shown = [...services].sort((a, b) => a.disabled - b.disabled || shownName(a).localeCompare(shownName(b)));
   main.innerHTML = `<h1>${esc(t("services.title"))}</h1><p>${esc(t("services.intro"))}</p>
     <p id="services-status" class="mvd-settings__said" role="status"></p>
@@ -192,6 +192,7 @@ export async function showServices(ctx, open = "") {
     return "services.secret_made";
   };
 
+  bindAddPanels(main);
   for (const form of main.querySelectorAll("form")) bindChoice(form);
   main.querySelector("form[data-add]")?.addEventListener("submit", (event) => {
     event.preventDefault();

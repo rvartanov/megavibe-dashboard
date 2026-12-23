@@ -7,6 +7,7 @@ import { figurePage } from "/static/brand.js";
 import { CERT_ICONS, certificateList } from "/static/certificates.js";
 import { renderDns } from "/static/dns.js";
 import { WATCH } from "/static/watch_link.js";
+import { addPanel, bindAddPanels } from "/static/add_panel.js";
 
 const PAGE = "#/domains";
 const API = "/api/system/domains";
@@ -36,7 +37,8 @@ function domainForm(ctx) {
   const { t } = ctx;
   return `<form class="ds-card mvd-route-form" id="system-domain-form" novalidate>
     <label class="ds-field"><span class="ds-label">${esc(t("system.domain.field"))}</span>
-      <input class="ds-input" name="domain" required maxlength="253" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+      <input class="ds-input" name="domain" required maxlength="253" autocomplete="off" autocapitalize="none" spellcheck="false">
+      <span class="ds-hint">${esc(t("system.domain.field_hint"))}</span></label>
     <label class="ds-field"><span class="ds-label">${esc(t("system.domain.mode"))}</span>
       <select class="ds-select" name="mode"><option value="existing">${esc(t("system.domain.mode.existing"))}</option>
       <option value="new">${esc(t("system.domain.mode.new"))}</option></select></label>
@@ -48,9 +50,12 @@ async function domainsTab(ctx, box, has, said = "") {
   const { t, json } = ctx;
   const domains = await json(API);
   const canManage = has(MANAGE);
+  // What a person can do here comes first; what MVD does not do is said once, below the list.
   box.innerHTML = `<p>${esc(t("system.domains.intro"))}</p><p id="system-domains-said" role="status"></p>
-    ${domains.length ? `<ul class="mvd-routes">${domains.map((d) => domainRow(ctx, d, canManage)).join("")}</ul>` : figurePage(`<p>${esc(t("system.domains.none"))}</p>`)}
-    ${canManage ? `<details class="mvd-fold"><summary>${esc(t("system.domain.add"))}</summary>${domainForm(ctx)}</details>` : ""}`;
+    ${canManage ? addPanel({ id: "system-domain-add", label: t("system.domain.add"), body: domainForm(ctx) }) : ""}
+    ${domains.length ? `<ul class="mvd-routes">${domains.map((d) => domainRow(ctx, d, canManage)).join("")}</ul>` : figurePage(`<p>${esc(t(canManage ? "system.domains.none" : "system.domains.none_read"))}</p>`)}
+    <p class="ds-muted">${esc(t("system.domains.not_here"))}</p>`;
+  bindAddPanels(box);
   const status = box.querySelector("#system-domains-said");
   status.textContent = said;
   const attempt = async (problem, work, done) => {

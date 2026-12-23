@@ -45,7 +45,12 @@ keys stop at once and its role ends, as when the service disconnects itself.
 For a service that cannot sign in that way: Agents › Connect an AI service › "Use a key". Give
 the service a name and a role, and choose what it accepts: the address and a key (sent as
 `Authorization: Bearer`), or one secret address. MVD shows the key or the address once; it
-stays on the page until you say you saved it. The agent's own page renews it (the old one
+stays on the page until you say you saved it. For a service that asks for a host, a header
+and a value (a secret that its network adds to requests, so the agent itself never sees the
+key), the box has those three ready to copy: the host, `Authorization`, and `Bearer` with the
+key. When one address is plainly the agents' entrance (the only public entrance, or the only
+address besides the consent address, both below), the pages show that address; otherwise the
+one you are on. The agent's own page renews it (the old one
 keeps working for 24 hours, or stops at once), revokes it, ends or adds roles, and pauses the
 agent. Renewing is `POST /api/core/estate/assignments/{id}/token` with `days` and
 `grace_hours` in a fresh strong sign-in, for the person who connected the agent and may still hand out every role it has:
