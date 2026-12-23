@@ -97,6 +97,16 @@ function namesPart(ctx, role) {
     <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("access.save"))}</button></div></form></details>`;
 }
 
+// What the role is told: how to work in it. Whoever fills the role reads it when it connects.
+function briefingPart(ctx, role) {
+  const { t } = ctx;
+  return `<details class="mvd-mon-more"${role.briefing ? " open" : ""}><summary>${esc(t("roles.briefing"))}</summary><form class="mvd-route-form" data-briefing>
+    <label class="ds-field"><span class="ds-label">${esc(t("roles.briefing.label"))}</span>
+    <textarea class="ds-textarea" name="briefing" rows="8" maxlength="8000">${esc(role.briefing || "")}</textarea>
+    <span class="ds-hint">${esc(t("roles.briefing.hint"))}</span></label>
+    <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("access.save"))}</button></div></form></details>`;
+}
+
 async function showRole(ctx, id) {
   const { t, main } = ctx;
   const { me, may } = await rights(ctx);
@@ -124,7 +134,7 @@ async function showRole(ctx, id) {
   main.innerHTML = `${back}<h1>${esc(roleShown(role.name))}</h1>${role.display_name ? `<p>${technicalName(ctx, role)}</p>` : ""}<p id="roles-status" role="status"></p>
     <p class="mvd-mon-head">${quietIcon(ctx, role.active ? "circle-check" : "clock", state, role.active ? "healthy" : "unknown")} ${esc(state)}</p>
     ${role.alias ? `<p>${esc(t("roles.also", { name: role.alias }))}</p>` : ""}${role.description ? `<p>${esc(role.description)}</p>` : ""}
-    ${may(MANAGE) && !mine ? displayNamePart(ctx, role) + namesPart(ctx, role) : ""}
+    ${may(MANAGE) && !mine ? `${displayNamePart(ctx, role)}${namesPart(ctx, role)}${briefingPart(ctx, role)}` : ""}
     ${rightsPart(ctx, { title: t("roles.grants"), grants: outsideVault(role.grants, vault), rights: choice, can, empty: t("roles.grants.empty") })}
     ${roleVaultPart(ctx, role, vault, can)}
     ${mine && may("core.grant.manage") ? `<p class="ds-muted">${esc(t("roles.own"))}</p>` : ""}
@@ -143,6 +153,8 @@ async function showRole(ctx, id) {
       // The display names are kept by name.
       await loadDisplayNames(ctx.json);
     }, "access.saved"));
+  on("form[data-briefing]", "submit", (el, data) =>
+    change(() => send(ctx, `${API}/estate/roles/${at}/briefing`, "PUT", { briefing: data.get("briefing") }), "access.saved"));
   on("[data-end]", "click", (el) =>
     change(() => send(ctx, `${API}/estate/assignments/${encodeURIComponent(el.dataset.end)}`, "DELETE"), "roles.assignment.ended"));
   on("form[data-assign]", "submit", (el, data) =>

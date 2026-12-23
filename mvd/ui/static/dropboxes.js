@@ -5,6 +5,7 @@
 import { bindFiles, bindPicker, fileErrorText, fileList, filePicker, loadLimits, sizeText } from "/static/files.js";
 import { esc } from "/static/ds/js/nav.js";
 import { formatDateTime } from "/static/ds/js/i18n.js";
+import { addPanel, bindAddPanels } from "/static/add_panel.js";
 
 const API = "/api/files/boxes";
 const PAGE = "#/dropboxes";
@@ -23,12 +24,12 @@ function errorText(ctx, error, about) {
 }
 
 const field = (label, input, hint = "") => `<label class="ds-field"><span class="ds-label">${esc(label)}</span>${input}
-  ${hint ? `<span class="ds-muted">${esc(hint)}</span>` : ""}</label>`;
+  ${hint ? `<span class="ds-hint">${esc(hint)}</span>` : ""}</label>`;
 
 function settingsFields(ctx, box) {
   const { t } = ctx;
   return `${field(t("dropbox.field.title"), `<input class="ds-input" name="title" maxlength="100" required value="${esc(box?.title || "")}">`)}
-    ${field(t("dropbox.field.about"), `<input class="ds-input" name="about" maxlength="500" value="${esc(box?.about || "")}">`)}
+    ${field(t("dropbox.field.about"), `<input class="ds-input" name="about" maxlength="500" value="${esc(box?.about || "")}">`, t("dropbox.field.about_hint"))}
     ${field(t("dropbox.field.receivers"), `<input class="ds-input" name="receivers" required value="${esc((box?.receivers || []).join(", "))}">`, t("dropbox.field.receivers_hint"))}`;
 }
 
@@ -41,13 +42,13 @@ async function showList(ctx) {
     ${b.about ? `<span>${esc(b.about)}</span>` : ""}
     ${b.closed ? `<span class="ds-muted">${esc(t("dropbox.closed"))}</span>` : ""}</span></li>`;
   main.innerHTML = `<h1>${esc(t("domain.files"))}</h1><p>${esc(t("dropbox.intro"))}</p>
-    ${boxes.length ? `<ul class="mvd-routes">${boxes.map(row).join("")}</ul>` : `<p class="ds-muted">${esc(t("dropbox.none"))}</p>`}
-    ${mayAdd ? `<details class="mvd-mon-more"><summary>${esc(t("dropbox.new"))}</summary>
-      <form class="mvd-route-form" data-new>
-      ${field(t("dropbox.field.name"), `<input class="ds-input" name="name" maxlength="40" pattern="${PATTERN}" autocapitalize="none" required>`, t("dropbox.field.name_hint"))}
+    ${mayAdd ? addPanel({ id: "dropbox-new", label: t("dropbox.new"), body: `<form class="mvd-route-form ds-card" data-new>
+      ${field(t("dropbox.field.name"), `<input class="ds-input" name="name" maxlength="40" pattern="${PATTERN}" autocapitalize="none" autocomplete="off" spellcheck="false" required>`, t("dropbox.field.name_hint"))}
       ${settingsFields(ctx)}
       <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("dropbox.add"))}</button></div>
-      <p role="status"></p></form></details>` : ""}`;
+      <p role="status"></p></form>` }) : ""}
+    ${boxes.length ? `<ul class="mvd-routes">${boxes.map(row).join("")}</ul>` : `<p class="ds-muted">${esc(t(mayAdd ? "dropbox.none_add" : "dropbox.none"))}</p>`}`;
+  bindAddPanels(main);
   const form = main.querySelector("[data-new]");
   submit(ctx, form, async (given) => {
     const body = { name: given.name, title: given.title, about: given.about, receivers: names(given.receivers) };

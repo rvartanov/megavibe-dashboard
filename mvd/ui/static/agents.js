@@ -5,7 +5,7 @@ import { esc } from "/static/ds/js/nav.js";
 import { figurePage } from "/static/brand.js";
 import { formatDay } from "/static/ds/js/i18n.js";
 import {
-  ACCESS_ICONS, API, NAME_PATTERN, agentChoice, bindOnce, changer, confirmPart, credentialEntry, errorText, idFromHash, keepOnce, onceBoxes, onEach,
+  ACCESS_ICONS, API, NAME_PATTERN, agentChoice, agentsOrigin, bindOnce, changer, confirmPart, credentialEntry, errorText, idFromHash, keepOnce, onceBoxes, onEach,
   bindDisplayName, displayNamePart, optional, quietIcon, recentPart, rights, rolesText, seenText, send, technicalName, wakeErrorText,
 } from "/static/access.js";
 import { agentShown, roleShown } from "/static/actor.js";
@@ -96,7 +96,7 @@ async function showConnect(ctx) {
   ]);
   const roles = every.filter((r) => r.active);
   const wanted = new URLSearchParams(location.hash.split("?")[1] || "").get("role");
-  const address = `${location.origin}/mcp`;
+  const address = `${agentsOrigin(me)}/mcp`;
   main.innerHTML = `<p><a href="${PAGE}">${esc(t("agents.back"))}</a></p><h1>${esc(t("agents.connect"))}</h1>
     <p id="agents-status" role="status"></p>${onceBoxes(ctx, me)}
     <section class="ds-card mvd-step"><h2>${esc(t("agents.oauth.title"))}</h2>
@@ -130,7 +130,7 @@ async function showConnect(ctx) {
     try {
       const answer = await send(ctx, `${API}/estate/roles/${encodeURIComponent(data.get("role"))}/connections`, "POST", { name, via: data.get("via"), days: Number(data.get("days")), ...(data.get("agent") ? { agent: data.get("agent") } : {}) });
       const role = roles.find((r) => r.id === data.get("role"))?.name || "";
-      keepOnce(answer.assignment, credentialEntry(ctx, answer, name, role, me.id));
+      keepOnce(answer.assignment, credentialEntry(ctx, answer, name, role, me));
       // Without the right to see agents there is no page to go to: show the key here.
       if (may("core.principal.read")) location.hash = `${PAGE}/${answer.principal}`;
       else await showConnect(ctx);
@@ -312,7 +312,7 @@ async function showAgent(ctx, id) {
       const answer = await send(ctx, `${API}/estate/assignments/${encodeURIComponent(el.dataset.renew)}/token`, "POST", { days: Number(data.get("days")), grace_hours: Number(data.get("grace")) });
       // Who is signed in now, in case another tab changed that since this page was drawn.
       const now = await ctx.json(`${API}/me`).catch(() => me);
-      keepOnce(`renew:${el.dataset.renew}`, credentialEntry(ctx, answer, agent.name, agent.roles?.find((r) => r.assignment === el.dataset.renew)?.name || "", now.id));
+      keepOnce(`renew:${el.dataset.renew}`, credentialEntry(ctx, answer, agent.name, agent.roles?.find((r) => r.assignment === el.dataset.renew)?.name || "", now));
     }, "agents.connection.renewed"));
   on("[data-active]", "click", (el) => {
     const active = el.dataset.active === "1";

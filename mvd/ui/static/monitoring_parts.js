@@ -65,8 +65,8 @@ export const when = (ctx, at) => ctx.t("monitoring.when", { at: formatDateTime(a
 
 export function everyText(ctx, seconds) {
   if (!seconds) return "";
-  if (seconds < 3600) return ctx.t("monitoring.every.minutes", { n: Math.round(seconds / 60) });
-  if (seconds < 86400) return ctx.t("monitoring.every.hours", { n: Math.round(seconds / 3600) });
+  if (seconds < 3600) return ctx.t(Math.round(seconds / 60) === 1 ? "monitoring.every.minute" : "monitoring.every.minutes", { n: Math.round(seconds / 60) });
+  if (seconds < 86400) return ctx.t(Math.round(seconds / 3600) === 1 ? "monitoring.every.hour" : "monitoring.every.hours", { n: Math.round(seconds / 3600) });
   return ctx.t(Math.round(seconds / 86400) === 1 ? "monitoring.every.day" : "monitoring.every.days", { n: Math.round(seconds / 86400) });
 }
 
@@ -76,4 +76,31 @@ export function checkName(ctx, check, withEvery = true) {
   if (check.target) parts.push(check.target);
   if (withEvery && check.interval_seconds) parts.push(everyText(ctx, check.interval_seconds));
   return parts.join(" · ");
+}
+
+// Two checks of one thing that would read the same (two jobs that report by themselves) get the
+// last part of their id, which is what tells them apart: "Meldt zich · backup · elk uur".
+export function checkNames(ctx, checks, withEvery = true) {
+  const plain = new Map(checks.map((c) => [c.id, checkName(ctx, c, false)]));
+  const seen = new Map();
+  for (const name of plain.values()) seen.set(name, (seen.get(name) || 0) + 1);
+  return new Map(checks.map((c) => {
+    const own = seen.get(plain.get(c.id)) > 1 && !c.target ? c.id.split(".").pop() : "";
+    return [c.id, checkName(ctx, own ? { ...c, target: own } : c, withEvery)];
+  }));
+}
+
+// A sentence of the server that ends by naming a place in words ("...: Settings, GitHub.") gets
+// that place as a link. Any other sentence stays as it is. Returns HTML.
+const PLACES = [
+  [/(?:Settings|Instellingen), GitHub\.?$/, "#/settings?card=github"],
+  [/(?:Settings, AI services|Instellingen, AI-diensten)\.?$/, "#/settings?card=ai"],
+];
+
+export function placed(text) {
+  for (const [tail, href] of PLACES) {
+    const found = tail.exec(text);
+    if (found) return `${esc(text.slice(0, found.index))}<a href="${href}">${esc(found[0].replace(/\.$/, ""))}</a>${found[0].endsWith(".") ? "." : ""}`;
+  }
+  return esc(text);
 }

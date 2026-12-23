@@ -10,6 +10,7 @@ import { firstWaiting, foldRuns, groupConversations } from "/static/conversation
 import { bindFiles, bindPicker, fileErrorText, fileList, filePicker, loadLimits } from "/static/files.js";
 import { REQUEST_ICONS, bindRequests, loadRequest, requestCard, requestFromHash } from "/static/requests.js";
 import { bindVoice } from "/static/voice.js";
+import { addPanel, bindAddPanels } from "/static/add_panel.js";
 
 const API = "/api/communication";
 const CONVERSATION_ID = /^cv_[0-9a-f]{16}$/;
@@ -114,19 +115,21 @@ async function showList(ctx) {
   const { main, t, json } = ctx;
   const [{ conversations }, items] = await Promise.all([json(`${API}/conversations`), attentionItems(json)]);
   if (!onView("")) return;
+  // Starting a conversation is a button on top; the rule about what a message is stays one tap away.
   main.innerHTML = `<h1>${esc(t("communication.title"))}</h1><p>${esc(t("communication.intro"))}</p>
     <p id="conv-status" role="status"></p>
-    ${conversations.length ? listGroups(ctx, groupConversations(conversations, items)) : figurePage(`<p class="ds-muted">${esc(t("communication.empty"))}</p>`)}
-    <details class="mvd-mon-more"${conversations.length ? "" : " open"}><summary>${esc(t("communication.new"))}</summary>
-    <form class="mvd-route-form mvd-conv-new">
+    ${addPanel({ id: "conv-new", label: t("communication.new"), open: !conversations.length, body: `<form class="mvd-route-form ds-card mvd-conv-new">
       <label class="ds-field"><span class="ds-label">${esc(t("communication.new.title"))}</span>
-      <input class="ds-input" name="title" maxlength="200" required></label>
+      <input class="ds-input" name="title" maxlength="200" required><span class="ds-hint">${esc(t("communication.new.title_hint"))}</span></label>
       <label class="ds-field"><span class="ds-label">${esc(t("communication.new.members"))}</span>
-      <input class="ds-input" name="members" maxlength="2000" aria-describedby="conv-members-hint">
-      <span class="ds-muted" id="conv-members-hint">${esc(t("communication.new.members_hint"))}</span></label>
+      <input class="ds-input" name="members" maxlength="2000" autocapitalize="none" autocomplete="off" spellcheck="false" aria-describedby="conv-members-hint">
+      <span class="ds-hint" id="conv-members-hint">${esc(t("communication.new.members_hint"))}</span></label>
       <label class="ds-check"><input type="checkbox" name="private"> ${esc(t("communication.new.private"))}</label>
       <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("communication.new.start"))}</button></div>
-    </form></details>`;
+    </form>` })}
+    ${conversations.length ? listGroups(ctx, groupConversations(conversations, items)) : figurePage(`<p class="ds-muted">${esc(t("communication.empty"))}</p>`)}
+    <details class="mvd-mon-more"><summary>${esc(t("communication.rule_title"))}</summary><p>${esc(t("communication.rule_text"))}</p></details>`;
+  bindAddPanels(main);
   const status = (text) => { if (onView("")) main.querySelector("#conv-status").textContent = text; };
   main.querySelector(".mvd-conv-new").addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -176,9 +179,9 @@ async function showConversation(ctx, id, again = false) {
   const open = new Set(again ? [...main.querySelectorAll("[data-run][open]")].map((el) => el.dataset.run) : []);
   const rows = foldRuns(messages, conversation, me.id, [...requests.keys()]).map((part) =>
     part.folded ? runRow(ctx, part.messages, me.id, names) : messageRow(ctx, part.messages[0], me.id, names, requests.get(part.messages[0].id), focus)).join("");
-  const addForm = conversation.private ? "" : `<form class="mvd-route-form mvd-conv-member">
-      <label class="ds-field"><span class="ds-label">${esc(t("communication.member.add"))}</span>
-      <input class="ds-input" name="member" maxlength="60" required></label>
+  const addForm = conversation.private ? "" : `<form class="mvd-route-form ds-card mvd-conv-member">
+      <label class="ds-field"><span class="ds-label">${esc(t("communication.member.name"))}</span>
+      <input class="ds-input" name="member" maxlength="60" required autocapitalize="none" autocomplete="off" spellcheck="false"><span class="ds-hint">${esc(t("communication.member.hint"))}</span></label>
       <div class="mvd-form-actions"><button class="ds-btn" type="submit">${esc(t("communication.member.add_button"))}</button></div></form>`;
   // It also keeps an answer that was being written, with its files.
   const writing = again ? main.querySelector(".mvd-conv-reply") : null;
@@ -192,10 +195,11 @@ async function showConversation(ctx, id, again = false) {
     <form class="mvd-conv-reply">
       <label class="ds-field"><span class="ds-label">${esc(t("communication.reply"))}</span>
       <textarea class="ds-textarea" name="text" rows="3" maxlength="16000" aria-describedby="conv-reply-hint"></textarea>
-      <span class="ds-muted" id="conv-reply-hint">${esc(t("communication.reply_hint"))}</span></label>
+      <span class="ds-hint" id="conv-reply-hint">${esc(t("communication.reply_hint"))}</span></label>
       ${filePicker(ctx, limits)}
       <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("communication.send"))}</button></div>
-    </form>${addForm ? `<details class="mvd-mon-more"><summary>${esc(t("communication.member.add"))}</summary>${addForm}</details>` : ""}`;
+    </form>${addForm ? addPanel({ id: "conv-member", label: t("communication.member.add"), quiet: true, body: addForm }) : ""}`;
+  bindAddPanels(main);
   for (const run of main.querySelectorAll("[data-run]")) run.open = open.has(run.dataset.run);
   // Open on what waits on me, so it is in view without scrolling.
   const unread = items.find((i) => i.kind === "mention" && i.conversation === id)?.count || 0;
