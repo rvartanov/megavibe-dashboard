@@ -59,8 +59,10 @@ tied to an existing session (tried 22-12-2026). So let the task say everything, 
 
 - **The new session does the work**: say where MVD is, how it signs in, what to look at, and to
   end quietly when nothing waits.
+  MVD sends what waits along as `text`, in fixed words: `MVD: answer 1, case 2`. The kinds are
+  `answer`, `case`, `message` and `other`; never a text or an id.
 - **It passes the wake on**: the task of a Claude project can post one fixed line in that project
-  ("something waits in MVD") and stop. That wakes the project's coordinator, the conversation that
+  ("something waits in MVD", with the kinds and numbers of the `text`) and stop. That wakes the project's coordinator, the conversation that
   knows everything, within seconds. The line is visible to whoever reads the project. Such a
   session has fewer tools than a thread of the project: say exactly which one to use, and that it
   does nothing else. Starting a second task that is tied to the conversation is not reliable:
@@ -97,8 +99,11 @@ Over the API: `PUT /api/core/wake/<principal>` with `{"kind": "claude", "url": "
 
 ## What wakes whom
 
-- A new case, or a new signal on an open case, wakes whoever fills `concierge`. The same
-  state told again by a timer wakes nobody.
+- A new case, or a new signal on an open case, wakes whoever fills `concierge`, five minutes later
+  (severity 1 at once). The same state told again by a timer wakes nobody.
+- Right before a call, a reminder too, MVD looks whether the reason still stands: the case is open
+  and nobody wrote a note on it since the signal, the message is unread, the answer was not fetched.
+  When nothing is left, nobody is called. Other reasons (a task, a proposal, a drop box) always call.
 - A message in a thread with the Concierge wakes whoever fills `concierge`; the Concierge's
   reply wakes the thread's own agent, when it has a webhook.
 - A filed proposal wakes whoever fills `concierge`.
@@ -112,5 +117,5 @@ The page of an agent (Agents) shows how it is woken and whether that fails; whoe
 ## A service that cannot take a webhook
 
 For an AI service that only listens in a chat, run a small bridge next to it: it takes the
-webhook, checks the signature and puts a fixed line ("something waits in MVD") in that chat. The
+webhook, checks the signature and puts a fixed line ("something waits in MVD", with the kinds and numbers of the `text`) in that chat. The
 chat and the service's own secret stay with the bridge; MVD knows only its address.

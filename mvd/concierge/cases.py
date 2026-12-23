@@ -17,6 +17,7 @@ import re
 import secrets
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from typing import Any
 
 from mvd.core.events import Event
@@ -32,6 +33,8 @@ CASE_WATCH = "concierge.case.watch"
 ACTOR = "concierge:cases"
 
 MAX_OPEN = 200
+# How long a new signal waits before it wakes an agent: most pass, or are cleared, by then.
+SETTLE = timedelta(minutes=5)
 MAX_NOTE = 4000
 OVERFLOW = ("concierge.overflow", "estate:all")
 CASE_ID = re.compile(r"cs_[0-9a-f]{16}")
@@ -166,7 +169,7 @@ class Cases:
         self._on_open = on_open
         # Called after a new signal (a new case, or news on an open one): wakes the
         # Concierge (ADR 0009 decision 5). The same state told again calls nothing. It gets the
-        # actor whose own work cleared a case, or nothing.
+        # id of the case.
         self._on_signal = on_signal
 
     # -- signals from other domains -------------------------------------------------------
@@ -222,7 +225,7 @@ class Cases:
                     return case_id  # the same state told again (a timer): nothing new
             self._add(conn, case_id, "signal", ACTOR, body)
         if self._on_signal is not None:
-            self._on_signal("")
+            self._on_signal(case_id)
         if row is None and self._on_open is not None:
             self._on_open(kind)
         return case_id
@@ -252,12 +255,10 @@ class Cases:
         key: str,
         data: Mapping[str, Any] | None = None,
         revision: int | None = None,
-        by: str = "",
     ) -> str | None:
         """The signal cleared: close the open case, if there is one. With ``revision``, only
         when the case's newest signal is about that revision or an older one (a late success
-        for an older revision does not clear a newer failure). ``by``: the actor whose work
-        cleared it, who needs no news of that."""
+        for an older revision does not clear a newer failure). It wakes nobody."""
         with self._store.unit() as conn:
             row = conn.execute(
                 _OPEN_CASE,
@@ -280,9 +281,6 @@ class Cases:
                 "UPDATE concierge_case SET closed_at = updated_at, closed_by = ? WHERE id = ?",
                 (ACTOR, case_id),
             )
-        # A cleared signal is news too: whoever watches learns the case is over.
-        if self._on_signal is not None:
-            self._on_signal(by)
         return case_id
 
     # -- people and the Concierge ---------------------------------------------------------
@@ -413,6 +411,33 @@ class Cases:
             noted_by=str(noted[1]) if noted else None,
         )
 
+    def needs_somebody(self, case_id: str, now: datetime) -> bool | None:
+        """Whether an agent has to be woken for a case: not when it is closed or when somebody
+        wrote on it after the last signal. None in its first minutes, unless it is severity 1:
+        who caused it is often still at work and clears it."""
+        with self._store.reading() as conn:
+            case = conn.execute(
+                "SELECT closed_at FROM concierge_case WHERE id = ?", (case_id,)
+            ).fetchone()
+            signal = conn.execute(
+                "SELECT seq, at, body FROM concierge_case_entry WHERE case_id = ?"
+                " AND source = 'signal' ORDER BY seq DESC LIMIT 1",
+                (case_id,),
+            ).fetchone()
+            if case is None or case[0] is not None or signal is None:
+                return False
+            noted = conn.execute(
+                "SELECT 1 FROM concierge_case_entry WHERE case_id = ? AND source = 'note'"
+                " AND seq > ?",
+                (case_id, signal[0]),
+            ).fetchone()
+        if noted is not None:
+            return False
+        if json.loads(signal[2]).get("data", {}).get("severity") == 1:
+            return True
+        young = now - datetime.fromisoformat(str(signal[1])) < SETTLE
+        return None if young else True
+
     def entries(self, case_id: str) -> list[Entry]:
         self.get(case_id)
         with self._store.reading() as conn:
@@ -488,8 +513,6 @@ def listen(cases: Cases, subscribe: Any) -> None:
                 f"check:{check}",
                 key="case.signal.incident_closed",
                 data={"how": event.data.get("how")},
-                # Otherwise the actor is only who ran the checks, and it recovered by itself.
-                by=event.actor if event.data.get("how") == "manual" else "",
             )
 
     def apply_failed(event: Event) -> None:
@@ -508,7 +531,7 @@ def listen(cases: Cases, subscribe: Any) -> None:
             revision = event.data.get("revision")
             if event.name.endswith("resumed"):
                 # A person looked at the machine and lifted the pause.
-                cases.clear(APPLY, f"machine:{machine}", key="case.signal.resumed", by=event.actor)
+                cases.clear(APPLY, f"machine:{machine}", key="case.signal.resumed")
             elif isinstance(revision, int):
                 cases.clear(
                     APPLY,
@@ -516,7 +539,6 @@ def listen(cases: Cases, subscribe: Any) -> None:
                     key="case.signal.applied",
                     data={"revision": revision},
                     revision=revision,
-                    by=event.actor,
                 )
 
     def machine_silent(event: Event) -> None:
@@ -532,7 +554,7 @@ def listen(cases: Cases, subscribe: Any) -> None:
     def machine_back(event: Event) -> None:
         machine = event.data.get("machine")
         if isinstance(machine, str):
-            cases.clear(SILENT, f"machine:{machine}", key="case.signal.back", by=event.actor)
+            cases.clear(SILENT, f"machine:{machine}", key="case.signal.back")
 
     def inventory_new(event: Event) -> None:
         machine = event.data.get("machine")
@@ -547,9 +569,7 @@ def listen(cases: Cases, subscribe: Any) -> None:
     def inventory_settled(event: Event) -> None:
         machine = event.data.get("machine")
         if isinstance(machine, str):
-            cases.clear(
-                INVENTORY, f"machine:{machine}", key="case.signal.inventory_settled", by=event.actor
-            )
+            cases.clear(INVENTORY, f"machine:{machine}", key="case.signal.inventory_settled")
 
     # One case per host and machine: one machine's renewal does not hide another's expiry.
     def certificate_expiring(event: Event) -> None:
@@ -569,7 +589,6 @@ def listen(cases: Cases, subscribe: Any) -> None:
                 CERTIFICATE,
                 f"host:{host}@{machine}",
                 key="case.signal.certificate_renewed",
-                by=event.actor,
             )
 
     def token_ending(event: Event) -> None:
@@ -585,7 +604,7 @@ def listen(cases: Cases, subscribe: Any) -> None:
     def token_renewed(event: Event) -> None:
         agent = event.data.get("agent")
         if isinstance(agent, str):
-            cases.clear(TOKEN, f"agent:{agent}", key="case.signal.token_renewed", by=event.actor)
+            cases.clear(TOKEN, f"agent:{agent}", key="case.signal.token_renewed")
 
     def date_due(event: Event) -> None:
         subject, within = _date_subject(event.data), event.data.get("within")
@@ -610,7 +629,7 @@ def listen(cases: Cases, subscribe: Any) -> None:
         still = {_date_subject(names) for names in listed}
         for subject in cases.open_subjects(DATE):
             if subject not in still:
-                cases.clear(DATE, subject, key="case.signal.date_settled", by=event.actor)
+                cases.clear(DATE, subject, key="case.signal.date_settled")
 
     def dropbox_waiting(event: Event) -> None:
         box = event.data.get("box")
@@ -628,7 +647,7 @@ def listen(cases: Cases, subscribe: Any) -> None:
         if isinstance(still, list):
             for subject in cases.open_subjects(DROPBOX):
                 if subject.removeprefix("dropbox:") not in still:
-                    cases.clear(DROPBOX, subject, key="case.signal.dropbox_fetched", by=event.actor)
+                    cases.clear(DROPBOX, subject, key="case.signal.dropbox_fetched")
 
     subscribe("files.dropbox.waiting", dropbox_waiting)
     subscribe("files.dropboxes.checked", dropboxes_checked)
@@ -670,9 +689,7 @@ def listen(cases: Cases, subscribe: Any) -> None:
     def errors_settled(event: Event) -> None:
         machine = event.data.get("machine")
         if isinstance(machine, str):
-            cases.clear(
-                ERRORS, f"machine:{machine}", key="case.signal.errors_settled", by=event.actor
-            )
+            cases.clear(ERRORS, f"machine:{machine}", key="case.signal.errors_settled")
 
     # No clear: what an order did that never came back is for a person to look at.
     def order_lost(event: Event) -> None:
@@ -712,7 +729,6 @@ def listen(cases: Cases, subscribe: Any) -> None:
                 ORDERS_NOT_COMPARED,
                 f"machine:{machine}",
                 key="case.signal.orders_compared",
-                by=event.actor,
             )
 
     subscribe("system.order.lost", order_lost)

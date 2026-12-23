@@ -252,12 +252,12 @@ the role. An agent whose key ended counts as well, since a key can be renewed. W
 
 ## Other roles that follow the cases
 
-A new case, news on one and a cleared case (an incident that recovered, a machine that is
-back) wake whoever fills the `concierge` role. Another role can follow the cases too, for
+A new case and news on one wake whoever fills the `concierge` role, five minutes after the signal
+(severity 1 at once), and only when the case is still open and nobody wrote a note on it since: who
+caused it is often at work on it. A case that is over wakes nobody. Another role can follow the cases too, for
 example the role an operations agent fills: grant it `concierge.case.watch` by name (a
 wildcard such as `concierge.*` does not count) and its holders are woken the same way, through
-their own wake setting. Nobody is woken for a case that cleared through their own work: an agent
-that resumes a machine does not hear that the machine resumed, while the others do. To read and answer the cases it also needs `concierge.case.read` and
+their own wake setting. To read and answer the cases it also needs `concierge.case.read` and
 `concierge.case.note`; over MCP that is `concierge_cases`, `concierge_case` and
 `concierge_case_note`.
 

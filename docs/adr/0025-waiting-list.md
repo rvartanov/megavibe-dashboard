@@ -61,6 +61,10 @@ showed what waits when the page was opened, and did not change after that.
 14. **A Claude task is called two minutes after its last call when a person's answer waits**,
     instead of five. That is the 30 calls an hour a task can take; everything else keeps its five
     minutes, because every call costs a session.
+15. **Nobody is called for what is over.** A wake keeps its reasons, and right before the call MVD
+    looks whether one still stands (a case that is open and has no note since the signal, a message
+    that is unread, an answer that was not fetched). A case waits five minutes first, except
+    severity 1. This changes ADR 0009: a cleared case no longer wakes who watches.
 
 ## Not chosen
 
@@ -69,8 +73,8 @@ showed what waits when the page was opened, and did not change after that.
   connection.
 - **Copying answers out of chats.** MVD cannot see a chat outside it. The asker says that a
   question was answered there, and the person can undo that.
-- **The answer inside the wake call.** A wake holds no content (ADR 0009), so a leaked address or
-  key tells nothing.
+- **The answer inside the wake call.** A wake holds only kinds and numbers ("answer 1"), so a
+  leaked address or key tells next to nothing.
 
 ## Consequences
 

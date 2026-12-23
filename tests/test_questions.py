@@ -3,6 +3,7 @@ just handled, and that no answer to a question reads as a yes. Synthetic texts o
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -278,3 +279,22 @@ def test_the_mark_changes_with_what_changed(estate: Estate) -> None:
     assert mark() == before
     _question(estate)
     assert mark() != before
+
+
+def test_an_agent_is_called_only_for_what_it_did_not_read(estate: Estate) -> None:
+    wakes = estate.core.wakes
+    for who in (estate.asker, estate.worker):
+        wakes.set_webhook(who.id, "https://agent.example.test/wake", estate.person)
+    asked = _question(estate)
+    now = datetime.now(UTC) + timedelta(minutes=10)
+    called: list[str] = []
+
+    def send(_url: str, _headers: Any, body: bytes) -> None:
+        called.append(str(json.loads(body)["entity"]))
+
+    wakes.deliver_due(send, now=now)
+    called.clear()
+    _post(estate, f"{asked['id']}/decision", {"choice": 0})
+    estate.call(estate.asker, "request_answers")
+    wakes.deliver_due(send, now=now + timedelta(minutes=10))
+    assert called == [estate.worker.id]

@@ -7,14 +7,17 @@ import json
 from collections.abc import Iterator, Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from mvd.app import build_core
+from mvd.concierge.cases import Cases
 from mvd.concierge.threads import ASK, THREAD_READ, THREAD_REPLY, Threads
 from mvd.core.context import Core
 from mvd.core.identity import Kind, Principal
 
+SOON = timedelta(minutes=7)
 HOOK = "https://agent.example.test/wake"
 T0 = (datetime.now(UTC) - timedelta(minutes=1)).replace(microsecond=0)
 
@@ -58,10 +61,11 @@ def test_a_new_case_and_news_wake_the_concierge_once_each(core: Core) -> None:
     data = {"check": "c1", "incident": 1, "severity": "high", "status": "down", "system": "s"}
     core.events.publish("monitoring.incident.opened", "monitoring", data)
     inbox = Inbox()
-    assert core.wakes.deliver_due(inbox, now=T0) == 1
+    assert core.wakes.deliver_due(inbox, now=T0) == 0  # whoever caused it may clear it
+    assert core.wakes.deliver_due(inbox, now=T0 + SOON) == 1
     assert inbox.entities == [concierge.id]
     core.events.publish("monitoring.incident.opened", "monitoring", data)  # the same again
-    assert core.wakes.deliver_due(inbox, now=T0 + timedelta(minutes=2)) == 0
+    assert core.wakes.deliver_due(inbox, now=T0 + 2 * SOON) == 0
 
 
 def test_a_message_wakes_the_concierge_and_a_reply_the_asker(core: Core) -> None:
@@ -90,47 +94,55 @@ def _watcher(core: Core, person: Principal, *, watch: bool) -> Principal:
     return agent
 
 
-def test_a_watching_role_is_woken_on_opened_and_resolved_incidents(core: Core) -> None:
+def _incident(core: Core, what: str, number: int = 1, **more: Any) -> None:
+    data = {"check": f"c{number}", "incident": number, **more}
+    if what == "opened":
+        data |= {"status": "down", "system": "s"}
+    core.events.publish(f"monitoring.incident.{what}", "monitoring", data)
+
+
+def test_a_watching_role_is_woken_for_what_is_still_open(core: Core) -> None:
     person, concierge, _ = _setup(core)
     watcher = _watcher(core, person, watch=True)
-    bystander = _watcher(core, person, watch=False)
-    opened = {"check": "c1", "incident": 1, "severity": "high", "status": "down", "system": "s"}
-    core.events.publish("monitoring.incident.opened", "monitoring", opened)
+    _watcher(core, person, watch=False)
+    _incident(core, "opened", severity=2)
+    inbox = Inbox()
+    core.wakes.deliver_due(inbox, now=T0 + SOON)
+    assert sorted(inbox.entities) == sorted([concierge.id, watcher.id])
+    # It recovers: nobody is called for that, and nobody is reminded of it either.
+    _incident(core, "closed", how="recovered")
+    for minutes in (10, 70, 200):
+        assert core.wakes.deliver_due(inbox, now=T0 + timedelta(minutes=minutes)) == 0
+
+
+def test_the_worst_kind_does_not_wait(core: Core) -> None:
+    _, concierge, _ = _setup(core)
+    _incident(core, "opened", severity=1)
     inbox = Inbox()
     core.wakes.deliver_due(inbox, now=T0)
-    assert sorted(inbox.entities) == sorted([concierge.id, watcher.id])
-    assert bystander.id not in inbox.entities
-    inbox.entities.clear()
-    closed = {"check": "c1", "incident": 1, "how": "recovered"}
-    core.events.publish("monitoring.incident.closed", "monitoring", closed)
-    core.wakes.deliver_due(inbox, now=T0 + timedelta(minutes=2))
-    assert sorted(inbox.entities) == sorted([concierge.id, watcher.id])
-
-
-def test_nobody_is_woken_for_a_case_that_its_own_work_cleared(core: Core) -> None:
-    person, concierge, _ = _setup(core)
-    watcher = _watcher(core, person, watch=True)
-    opened = {"check": "c1", "incident": 1, "severity": "high", "status": "down", "system": "s"}
-    core.events.publish("monitoring.incident.opened", "monitoring", opened)
-    core.wakes.deliver_due(Inbox(), now=T0)
-    inbox = Inbox()
-    by = f"role:concierge via agent:{concierge.name}"
-    closed = {"check": "c1", "incident": 1, "how": "manual"}
-    core.events.publish("monitoring.incident.closed", by, closed)
-    core.wakes.deliver_due(inbox, now=T0 + timedelta(minutes=2))
-    assert inbox.entities == [watcher.id]
-
-
-def test_who_only_ran_the_checks_still_hears_that_it_recovered(core: Core) -> None:
-    _, concierge, _ = _setup(core)
-    opened = {"check": "c1", "incident": 1, "severity": "high", "status": "down", "system": "s"}
-    core.events.publish("monitoring.incident.opened", "monitoring", opened)
-    core.wakes.deliver_due(Inbox(), now=T0)
-    inbox = Inbox()
-    closed = {"check": "c1", "incident": 1, "how": "recovered"}
-    core.events.publish("monitoring.incident.closed", f"agent:{concierge.name}", closed)
-    core.wakes.deliver_due(inbox, now=T0 + timedelta(minutes=2))
     assert inbox.entities == [concierge.id]
+
+
+def test_nobody_is_woken_for_a_case_that_is_over_or_picked_up(core: Core) -> None:
+    _, concierge, _ = _setup(core)
+    cases = Cases(core.store)
+    _incident(core, "opened", 1, severity=2)
+    _incident(core, "opened", 2, severity=2)
+    _incident(core, "closed", 1, how="recovered")
+    [case] = cases.all(open_only=True)
+    cases.note(concierge, case.id, "I am on it")
+    inbox = Inbox()
+    assert core.wakes.deliver_due(inbox, now=T0 + SOON) == 0
+    option = core.wakes.get(concierge.id)
+    assert option is not None
+    assert option.pending_since is None
+    # News after the note wakes again.
+    core.events.publish(
+        "monitoring.incident.opened",
+        "monitoring",
+        {"check": "c2", "incident": 3, "severity": 3, "status": "down", "system": "s"},
+    )
+    assert core.wakes.deliver_due(inbox, now=T0 + 2 * SOON) == 1
 
 
 def test_a_wildcard_grant_does_not_make_a_role_watch(core: Core) -> None:

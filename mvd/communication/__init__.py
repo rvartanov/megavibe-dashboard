@@ -1548,6 +1548,14 @@ def file_hosts(core: Core) -> list[FileHost]:
     return [FileHost(FILE_KIND, (WRITE,), READ, WRITE, MANAGE, scope)]
 
 
+def _listen(core: Core) -> None:
+    """What woke an agent may be read by the time it would be called."""
+    conversations = Conversations(core.store)
+    core.wakes.check("message", lambda who, ref, _: conversations.still_unread(who, ref))
+    requests = Requests(core.store, conversations)
+    core.wakes.check("answer", lambda who, ref, _: requests.not_fetched(who, ref))
+
+
 DOMAIN = Domain(
     name="communication",
     label="domain.communication",
@@ -1561,6 +1569,7 @@ DOMAIN = Domain(
     links=links,
     file_hosts=file_hosts,
     search=sources,
+    listen=_listen,
     task_mirrors=lambda core: {MESSAGE: Conversations(core.store).mirror_status},
     order=20,
 )

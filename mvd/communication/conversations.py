@@ -676,6 +676,17 @@ class Conversations:
                 out.append((conversation, [m for m in found if m.author != who.id], upto))
         return out
 
+    def still_unread(self, principal: str, message_id: str) -> bool:
+        """Whether a message that woke ``principal`` is still there for them to read."""
+        with self._store.reading() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM comm_message m JOIN comm_member b"
+                " ON b.conversation = m.conversation AND b.principal = ?"
+                " WHERE m.id = ? AND m.seq > b.read_upto",
+                (principal, message_id),
+            ).fetchone()
+        return row is not None
+
     def inbox(self, who: Principal, conversations: Iterable[Conversation]) -> dict[str, Any]:
         """Unread counts per conversation, no message text (``hub_inbox``)."""
         listed: list[dict[str, Any]] = []
@@ -986,11 +997,13 @@ class Conversations:
         generated: bool = False,
         with_files: bool = False,
         told_elsewhere: Sequence[str] = (),
+        answers: tuple[str, Collection[str]] | None = None,
     ) -> Message:
         """A message by ``who``, a member (``conversation`` comes from :meth:`visible`).
         ``generated``: MVD writes it for what ``who`` just did (a decision on a request),
         so the limits on writing and the @names in the text do not count. ``with_files``:
-        files go along, so a person may send the same words again."""
+        files go along, so a person may send the same words again. ``answers``: the request
+        this is the answer to, and who waits for that."""
         body = clean_text(text, "text", MAX_TEXT)
         if kind not in KINDS:
             raise ConversationError("kind is normal, question or task")
@@ -1072,7 +1085,10 @@ class Conversations:
                 if conversation.private:
                     woken |= members
                 # Joins this transaction: the wake is marked only when the message is kept.
-                self._wakes.wake(woken - {who.id})
+                woken.discard(who.id)
+                asked, waiting = answers or ("", ())
+                self._wakes.wake(woken & set(waiting), "answer", asked)
+                self._wakes.wake(woken - set(waiting), "message", message_id)
             if self._tell is not None:
                 told = {*mentioned, *([task_for] if task_for else [])}
                 if conversation.private:

@@ -11,12 +11,17 @@ person set for that entity.
 - ``claude``: the call address of a Claude Code scheduled task (an API trigger) with the
   task's own key as bearer. The key is kept in the vault folder ``mvd/``, never in this table;
   the address is only ever Anthropic's, so the key goes nowhere else (stored as a webhook with
-  that address, which is what tells them apart). The call has no content and always starts a
+  that address, which is what tells them apart). The call says only of which kind and how many
+  things wait ("MVD: answer 1, case 2"), in fixed words, and always starts a
   new session. At most one call per five minutes per entity, retries and tests included; two
   minutes when a person's answer waits (:meth:`Wakes.hurry`): a task takes 30 calls an hour.
 - ``schedule``: the entity looks by itself every so many minutes; MVD sends nothing and only
   shows the round.
 - no option: the entity looks when it is opened.
+
+A domain can say what a wake is about (a kind and an id) and register a check for that kind
+(:meth:`Wakes.check`). Right before a delivery, a reminder too, MVD asks whether any of it still
+waits; when none does, nobody is called.
 
 One wake per change and at most one a minute per entity: :meth:`Wakes.wake` only marks that
 something waits; :meth:`Wakes.deliver_due` sends what is due. A delivery is claimed with a
@@ -33,6 +38,7 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import re
 import secrets
 import sqlite3
@@ -48,6 +54,8 @@ import httpx
 from mvd.core.identity import Kind, Principal
 from mvd.core.settings import SecretStore
 from mvd.core.storage import Migration, Schema, Store, utc_now
+
+log = logging.getLogger(__name__)
 
 MANAGE = "core.wake.manage"
 READ = "core.wake.read"
@@ -66,6 +74,10 @@ TIMEOUT = 5.0
 CLAUDE_SPACING = timedelta(minutes=5)
 CLAUDE_SOON = timedelta(minutes=2)  # what a task can take all day long
 CLAUDE_TIMEOUT = 15.0  # it answers after the session is found or made
+OTHER = "other"
+# Whether something (its id) waits for a principal at a moment: yes, no, or not yet (None: look
+# again soon).
+Check = Callable[[str, str, datetime], bool | None]
 CLAUDE_VERSION = "2023-06-01"
 _CLAUDE_URL = re.compile(
     r"https://api\.anthropic\.com/v1/claude_code/routines/[A-Za-z0-9_-]{1,100}/fire", re.ASCII
@@ -126,6 +138,20 @@ SCHEMA = Schema(
                 " CHECK (soon IN (0, 1))",
             ),
         ),
+        Migration(
+            3,
+            "what a wake is about",
+            (
+                """CREATE TABLE wake_reason (
+                    principal TEXT NOT NULL REFERENCES principal(id),
+                    kind      TEXT NOT NULL,
+                    ref       TEXT NOT NULL,
+                    -- 0: for the next wake; 1: went with the last one (for its reminder)
+                    sent      INTEGER NOT NULL DEFAULT 0 CHECK (sent IN (0, 1)),
+                    PRIMARY KEY (principal, kind, ref)
+                ) STRICT""",
+            ),
+        ),
     ),
 )
 
@@ -168,6 +194,8 @@ class Hook:
     principal: str
     url: str
     salt: str = field(repr=False)
+    # What waits, in fixed words ("answer 1, case 2"); empty when nobody said.
+    about: str = ""
 
     @property
     def claude(self) -> bool:
@@ -305,6 +333,7 @@ class Wakes:
         self._derive = derive
         self._lock = threading.Lock()
         self._tried: dict[str, float] = {}
+        self._checks: dict[str, Check] = {}
         # The vault, for the keys of Claude tasks; ``mvd.app`` wires it.
         self.secrets: SecretStore | None = None
 
@@ -432,6 +461,7 @@ class Wakes:
     def clear(self, principal_id: str) -> bool:
         with self._store.unit() as conn:
             self._drop_key(conn, principal_id)
+            conn.execute("DELETE FROM wake_reason WHERE principal = ?", (principal_id,))
             return (
                 conn.execute(
                     "DELETE FROM wake_option WHERE principal = ?", (principal_id,)
@@ -439,8 +469,13 @@ class Wakes:
                 > 0
             )
 
-    def wake(self, principal_ids: Iterable[str]) -> None:
-        """Mark that something waits for these entities; only webhooks are sent later."""
+    def check(self, kind: str, waits: Check) -> None:
+        """Register how to see whether something of ``kind`` still waits."""
+        self._checks[kind] = waits
+
+    def wake(self, principal_ids: Iterable[str], kind: str = OTHER, ref: str = "") -> None:
+        """Mark that something waits for these entities; only webhooks are sent later.
+        ``kind`` and ``ref`` say what, for the check right before the delivery."""
         ids = sorted(set(principal_ids))
         if not ids:
             return
@@ -451,6 +486,39 @@ class Wakes:
                 " pending_seq = pending_seq + 1 WHERE principal = ? AND kind = 'webhook'",
                 [(now, i) for i in ids],
             )
+            conn.executemany(
+                "INSERT INTO wake_reason (principal, kind, ref) SELECT principal, ?, ?"
+                " FROM wake_option WHERE principal = ? AND kind = 'webhook'"
+                " ON CONFLICT (principal, kind, ref) DO UPDATE SET sent = 0",
+                [(kind, ref, i) for i in ids],
+            )
+
+    def _waiting(
+        self, conn: sqlite3.Connection, principal: str, now: datetime, *, sent: bool
+    ) -> tuple[bool | None, str]:
+        """Whether anything of the next wake (``sent``: of the last one) still waits, None when
+        it only has to wait a little longer, and what, in fixed words. What a check cannot
+        tell counts as waiting: a wake too many is better than one too few."""
+        rows = conn.execute(
+            "SELECT kind, ref FROM wake_reason WHERE principal = ? AND sent = ? ORDER BY kind, ref",
+            (principal, int(sent)),
+        ).fetchall()
+        if not rows:
+            return True, ""
+        counts: dict[str, int] = {}
+        later = False
+        for kind, ref in rows:
+            waits: bool | None = True
+            if (check := self._checks.get(str(kind))) is not None:
+                try:
+                    waits = check(principal, str(ref), now)
+                except Exception:
+                    log.exception("checking what waits failed: %s", kind)
+            later = later or waits is None
+            if waits:
+                counts[str(kind)] = counts.get(str(kind), 0) + 1
+        about = ", ".join(f"{kind} {count}" for kind, count in counts.items())
+        return (True if counts else None if later else False), about
 
     def hurry(self, principal_ids: Iterable[str]) -> None:
         """What waits for these entities is a person's answer: a Claude task is called for it
@@ -559,6 +627,12 @@ class Wakes:
                     kind = "reminder"
                 if kind is None:
                     continue
+                waits, about = self._waiting(conn, str(principal), now, sent=kind == "reminder")
+                if waits is None:
+                    continue
+                if not waits:
+                    self._drop(conn, str(principal), kind)
+                    continue
                 taken = conn.execute(
                     "UPDATE wake_option SET claimed_at = ?, tried_at = ?, due_kind = ?,"
                     " claimed_seq = pending_seq"
@@ -566,8 +640,25 @@ class Wakes:
                     (stamp, stamp, kind, principal, claimed_at, salt),
                 ).rowcount
                 if taken:
-                    return Hook(str(principal), str(url), str(salt)), kind, stamp
+                    return Hook(str(principal), str(url), str(salt), about), kind, stamp
         return None
+
+    @staticmethod
+    def _drop(conn: sqlite3.Connection, principal: str, kind: str) -> None:
+        """Nothing of this wake or reminder waits any more: it is not sent."""
+        if kind == "reminder":
+            conn.execute(
+                "UPDATE wake_option SET reminded = 1, due_kind = NULL, failures = 0,"
+                " last_error = NULL WHERE principal = ?",
+                (principal,),
+            )
+            return
+        conn.execute(
+            "UPDATE wake_option SET pending_since = NULL, soon = 0, due_kind = NULL,"
+            " failures = 0, last_error = NULL WHERE principal = ?",
+            (principal,),
+        )
+        conn.execute("DELETE FROM wake_reason WHERE principal = ? AND sent = 0", (principal,))
 
     def _message(
         self, hook: Hook, moment: datetime, *, reminder: bool, test: bool = False
@@ -578,12 +669,13 @@ class Wakes:
             salt, _, key = kept.partition(":")
             if not key or salt != hook.salt:
                 raise WakeError("the key is not in the vault")
-            # What the task does stands in the task itself; nothing from MVD goes along.
+            # What the task does stands in the task itself; MVD adds fixed words and numbers.
+            text = f"MVD: {hook.about}" if hook.about else "MVD"
             return {
                 "content-type": "application/json",
                 "authorization": f"Bearer {key}",
                 "anthropic-version": CLAUDE_VERSION,
-            }, b"{}"
+            }, json.dumps({"text": text}).encode()
         principal = hook.principal
         message_id = "msg_" + secrets.token_hex(12)
         timestamp = int(moment.timestamp())
@@ -686,6 +778,20 @@ class Wakes:
                         (stamp, principal, stamp, salt),
                     )
                 else:
+                    # What came in while sending is kept for the next wake as well.
+                    same = conn.execute(
+                        "SELECT pending_seq = claimed_seq FROM wake_option WHERE principal = ?"
+                        " AND claimed_at = ? AND salt = ?",
+                        (principal, stamp, salt),
+                    ).fetchone()
+                    if same is not None and same[0]:
+                        conn.execute(
+                            "DELETE FROM wake_reason WHERE principal = ? AND sent = 1",
+                            (principal,),
+                        )
+                        conn.execute(
+                            "UPDATE wake_reason SET sent = 1 WHERE principal = ?", (principal,)
+                        )
                     conn.execute(
                         # A wake that came in while sending stays pending for the next one.
                         "UPDATE wake_option SET pending_since = CASE WHEN pending_seq ="

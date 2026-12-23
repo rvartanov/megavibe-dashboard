@@ -63,6 +63,10 @@ Receptie liet zien wat er wachtte toen de pagina openging, en veranderde daarna 
 14. **Een Claude-taak wordt twee minuten na de vorige aanroep gestart als er een antwoord van een
     persoon wacht**, in plaats van vijf. Dat zijn de 30 aanroepen per uur die een taak aankan; al
     het andere houdt zijn vijf minuten, want elke aanroep kost een sessie.
+15. **Niemand wordt gewekt voor wat voorbij is.** Een wek bewaart zijn redenen, en vlak voor de
+    aanroep kijkt MVD of er nog één geldt (een zaak die open is en sinds het signaal geen notitie
+    kreeg, een ongelezen bericht, een antwoord dat niet is opgehaald). Een zaak wacht eerst vijf
+    minuten, behalve bij ernst 1. Dit wijzigt ADR 0009: een opgeloste zaak wekt de kijkers niet meer.
 
 ## Niet gekozen
 
@@ -71,8 +75,8 @@ Receptie liet zien wat er wachtte toen de pagina openging, en veranderde daarna 
   na een weggevallen verbinding vanzelf terug.
 - **Antwoorden uit chats overnemen.** MVD ziet geen chat buiten zichzelf. De vrager zegt dat een
   vraag daar beantwoord is, en de persoon kan dat terugdraaien.
-- **Het antwoord in de wekaanroep.** Een wek heeft geen inhoud (ADR 0009), dus een uitgelekt adres
-  of sleutel vertelt niets.
+- **Het antwoord in de wekaanroep.** Een wek bevat alleen soorten en aantallen ("answer 1"), dus een
+  uitgelekt adres of sleutel vertelt bijna niets.
 
 ## Gevolgen
 

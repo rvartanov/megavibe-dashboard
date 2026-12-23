@@ -336,6 +336,15 @@ class Requests:
         found = [_request(row, now) for row in rows]
         return [r for r in found if r.conversation in conversations and not r.by_rule][:LIST_LIMIT]
 
+    def not_fetched(self, principal: str, request_id: str) -> bool:
+        """Whether the answer to a request is still there for ``principal`` to read."""
+        with self._store.reading() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM comm_request_fetched WHERE request = ? AND principal = ?",
+                (request_id, principal),
+            ).fetchone()
+        return row is None
+
     def messages_to(self, who: Principal) -> set[str]:
         """The messages that carry a request ``who`` decides (or decided)."""
         with self._store.reading() as conn:
@@ -629,6 +638,7 @@ class Requests:
                 reply_to=found.message,
                 mentions=list(dict.fromkeys((found.asker, found.worker))),
                 generated=True,
+                answers=(found.id, (found.asker, found.worker)),
             )
         return self.get(request_id), message
 
