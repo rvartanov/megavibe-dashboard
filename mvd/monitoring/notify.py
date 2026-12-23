@@ -49,11 +49,13 @@ PAGE = "#/monitoring"
 MARK_TEXT = {
     "bad": "\N{BLACK CIRCLE} ",
     "worse": "\N{BLACK UP-POINTING TRIANGLE} ",
+    "still": "\N{BLACK CIRCLE} ",
     "ok": "\N{CHECK MARK} ",
 }
 TONE = {
     "bad": ("bad", "#fff0f1", "#a32632", "#a32632"),
     "worse": ("bad", "#fff0f1", "#a32632", "#a32632"),
+    "still": ("bad", "#fff0f1", "#a32632", "#a32632"),
     "ok": ("ok", "#ecfbf1", "#169d43", "#117934"),
 }
 
@@ -167,7 +169,7 @@ def _mark(outcome: Outcome) -> str:
         return "ok"
     if Event.WORSENED in outcome.events:
         return "worse"
-    return "bad"
+    return "bad" if outcome.events else "still"
 
 
 def build(
@@ -207,7 +209,10 @@ def build(
         head = t("mail.head.mixed", bad=bad, good=good)
     elif bad:
         head = (
-            t("mail.head.one_bad", name=items[0].title)
+            t(
+                "mail.head.one_still" if items[0].mark == "still" else "mail.head.one_bad",
+                name=items[0].title,
+            )
             if bad == 1
             else t("mail.head.bad", count=bad)
         )
@@ -218,14 +223,17 @@ def build(
             else t("mail.head.ok", count=good)
         )
     local = now.astimezone(ZoneInfo(policy.timezone))
-    start, end = policy.quiet_start.strftime("%H:%M"), policy.quiet_end.strftime("%H:%M")
+    footer = t("mail.footer")
+    if policy.quiet_start != policy.quiet_end:  # the same time twice: there are no quiet hours
+        start, end = policy.quiet_start.strftime("%H:%M"), policy.quiet_end.strftime("%H:%M")
+        footer += " " + t("mail.footer.quiet", start=start, end=end)
     return Mail(
         subject=t("mail.subject", head=head),
         head=head,
         when=local.strftime("%d-%m-%Y %H:%M"),
         items=items,
         link=link,
-        footer=t("mail.footer", start=start, end=end),
+        footer=footer,
         language=language,
     )
 

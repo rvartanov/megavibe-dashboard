@@ -4,6 +4,7 @@
 // ctx.t. Works without AI. Plain ES module, no build step.
 import { esc } from "/static/ds/js/nav.js";
 import { errorText, loadOwners, ownerOptions, ownerText } from "/static/tasks.js";
+import { formatDay } from "/static/ds/js/i18n.js";
 import { textOf } from "/static/monitoring_parts.js";
 
 const TASKS = "/api/tasks";
@@ -127,7 +128,7 @@ function dependencyRow(ctx, alert) {
   const severity = t(`monitoring.alerts.severity.${alert.severity || "unknown"}`);
   const name = alert.package || "?";
   const fixed = alert.fixed_in ? t("monitoring.alerts.fixed", { version: alert.fixed_in }) : t("monitoring.alerts.not_fixed");
-  const more = [alert.affected ? t("monitoring.alerts.affected", { range: alert.affected }) : "", fixed, alert.file, alert.advisory].filter(Boolean);
+  const more = [alert.affected ? t("monitoring.alerts.affected", { range: alert.affected }) : "", fixed, alert.file, alert.advisory, alert.accepted_until ? t("monitoring.alerts.accepted", { day: formatDay(alert.accepted_until, "UTC") }) : ""].filter(Boolean);
   return `<li class="mvd-mon-check"><span class="mvd-mon-row__body"><span class="mvd-mon-row__title"><strong>${esc(name)}</strong>
     <span class="ds-status ds-status--${SEVERE.has(alert.severity) ? "danger" : "warning"}">${esc(severity)}</span></span>
     ${alert.summary ? `<span>${esc(alert.summary)}</span>` : ""}

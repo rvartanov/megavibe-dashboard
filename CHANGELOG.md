@@ -1,6 +1,8 @@
 # Changelog / Wijzigingen
 
 ## Unreleased / Niet uitgebracht
+- Monitoring reminds you of an open problem once a day instead of every hour; severity 1 stays every hour. Such a mail is called "Reminder", and the line about quiet hours is only there when there are quiet hours. A `github` check can accept known alerts until a day (`accepted_alerts`), so a leak without a fix does not hide the next one.
+- De bewaking herinnert je één keer per dag aan een open probleem in plaats van elk uur; ernst 1 blijft elk uur. Zo'n mail heet "Herinnering", en de regel over stille uren staat er alleen als er stille uren zijn. Een `github`-controle kan bekende meldingen tot een dag accepteren (`accepted_alerts`), zodat een lek zonder oplossing het volgende niet verbergt.
 - Visitors: programs that borrow the name of a recent Safari or Firefox, and one that always poses as the same old iPhone, now count as bots. Titles with a date or short numbers in them, as blogs and podcasts have, show in full; codes and telephone numbers still do not.
 - Bezoekers: programma's die zich voordoen als een recente Safari of Firefox, en een die altijd dezelfde oude iPhone nadoet, tellen nu als bot. Titels met een datum of korte getallen erin, zoals bij blogs en podcasts, staan er voluit; codes en telefoonnummers nog steeds niet.
 - New page Visitors: how many people come to every public site, which pages they open and where they came from, counted on the machine that serves the sites from Caddy's access logs (`mvd-agent-visits`). MVD gets totals per day; no address of a visitor is kept and nobody can be followed to the next day. Own right `monitoring.visitors.view`. Monitoring migration 6; ADR 0008 changed (#63).
