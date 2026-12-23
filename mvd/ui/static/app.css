@@ -309,8 +309,7 @@ a.mvd-mon-row:hover .mvd-mon-row__body strong{text-decoration:underline}
 }
 
 /* Services: forms behind a tap, a new secret stacked and readable on a phone. */
-.mvd-services__add{margin-bottom:var(--space-4)}
-.mvd-services__add>summary,.mvd-services__details>summary,.mvd-services__change>summary{min-height:var(--target-min);align-content:center;cursor:pointer}
+.mvd-services__details>summary,.mvd-services__change>summary{min-height:var(--target-min);align-content:center;cursor:pointer}
 .mvd-services__secret{display:grid;gap:var(--space-2);flex:1;min-width:0}
 .mvd-services__secret p{margin:0}
 .mvd-services__off{margin:0;padding:var(--space-2) var(--space-3);border-inline-start:3px solid var(--state-degraded);background:var(--state-degraded-bg)}
@@ -403,8 +402,15 @@ a.mvd-mon-row:hover .mvd-mon-row__body strong{text-decoration:underline}
 .mvd-estate__agent .ds-muted{flex-basis:100%;font-size:var(--type-secondary)}
 .mvd-reception{margin-top:var(--space-4)}
 .mvd-reception .mvd-mon-recent .ds-muted{flex:none;white-space:nowrap}
-/* A form behind its own line: add a machine, add a domain. */
-.mvd-fold>summary{min-height:var(--target-min);align-content:center;cursor:pointer}
+/* Tabs that do not fit a phone stay on one line and scroll sideways. */
+.mvd-tabs{flex-wrap:nowrap;overflow-x:auto}
+.mvd-tabs a{flex:none;white-space:nowrap}
+/* Adding on a list page: one button, its form opens in place (add_panel.js). */
+.mvd-add{margin:var(--space-3) 0}
+.mvd-add__panel{margin-bottom:var(--space-4)}
+.mvd-add__panel[hidden]{display:none}
+.mvd-add__panel .mvd-route-form{margin-bottom:0}
+.mvd-add__panel form>p{margin:0}
 .mvd-settings__card{scroll-margin-top:6rem}
 /* The first set-up on the Reception. */
 .mvd-setup ol,.mvd-setup ul{list-style:none;margin:var(--space-3) 0 0;padding:0;display:grid;gap:var(--space-3)}
