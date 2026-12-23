@@ -325,37 +325,32 @@ of its own and takes a person's yes, every time:
 
 | Operation | Action | Takes |
 | --- | --- | --- |
-| `repository.delete` | `security.github.delete` | first `repository.copy`; `body.without` when the copy misses something |
+| `repository.delete` | `security.github.delete` | `body.copy`: the name that `repository.copy` gave; `body.without` when the copy misses something |
 | `repository.visibility` | `security.github.visibility` | `body.visibility`: `public` or `private` |
 | `repository.rename` | `security.github.rename` | `body.name` |
 | `person.give` | `security.github.access` | `name` (the account), `body.permission` in an organization |
-| `key.give` | `security.github.access` | `body`: `title`, `key` (a public SSH key), `read_only` |
+| `key.give` | `security.github.access` | `body`: `title`, `public` (the public SSH key), `read_only` |
 | `hook.give`, `hook.change` | `security.github.access` | `body`: `config` (`url` with https, `content_type`, `secret`), `events`, `active` |
 
-**The yes, in one of two ways:**
-
-1. **In MVD.** The answer is `202` with the id of an approval. The person sees the step and the
-   repository under "Waiting for you" and taps Approve. Then the same request goes again with that id
-   (`MVD-Approval`, or `mvd_approval` over MCP). It counts for exactly this request, once, for 24 hours.
-2. **Given elsewhere:** typed in a chat or said in a call. Send it along as `said`:
-   `{"words": "yes, delete it", "where": "project chat, 23-12-2026 16:15"}`. The step goes at once.
-   The words and the place are in the audit log and under Reports.
-
-**What is a hard limit and what is an agreement.** The first way is hard: MVD does nothing until that
-person approved in their own strong sign-in. The second is an agreement: MVD cannot check that the
-person said it, so an agent that is wrong, misled or lying gets through. Whoever gives the grant
-chooses: mode `approve` allows only the first way, mode `report` or `free` both. The hard limits
-that stay in either case are the copy, the one repository and step, and the log.
+**The yes** is given in MVD, whatever the mode of the grant. The answer is `202` with the id of an
+approval. The person sees the step and the repository under "Waiting for you" and taps Approve, in
+their own strong sign-in. Then the same request goes again with that id (`MVD-Approval`, or
+`mvd_approval` over MCP). It counts for exactly this request, once, for 24 hours. A yes from a chat,
+a mail or a call does not count: MVD cannot see who gave it.
 
 - **A copy before deleting.** `repository.copy` (with `security.github.manage`) writes
   `repository-copies/<owner>__<name>__<time>/` in the data directory: `code.bundle` with every
   branch, tag and pull request, `wiki.bundle`, the issues, pull requests, reviews, comments, labels,
   milestones, releases and their files, and `about.json` with counts and checksums. Deleting is
-  refused (`github_copy_first`) without a whole copy of at most seven days old, or when there was a
-  push or a change to an issue after it. It can take minutes; asking again gives the copy that is there.
-- **Not in a copy:** the values of secrets, the settings around Actions, rules and access, logs of
-  runs, packages and stars. Git LFS files and discussions are named in `missing`; deleting then needs the same names in
-  `body.without`, so the person sees them in the question. `wiki_refs` 0 means GitHub gave no wiki.
+  refused (`github_copy_first`) without a whole copy of at most seven days old, or when something
+  changed after it: a push, the wiki, an issue, a comment, a label, a milestone or a release. A new
+  copy has another name, so it takes a new yes. Making one can take minutes; asking again gives the
+  copy that is there.
+- **Named in `missing`:** `wiki` when GitHub shows no wiki (it says the same when there is none),
+  `lfs` when any commit used Git LFS, `discussions` when they are on. Deleting then needs the same
+  names in `body.without`, so the person sees them in the question.
+- **Not in a copy, and not named:** the values of secrets, the settings around Actions, rules and
+  access, logs of runs, draft releases, packages and stars.
 - **Getting it back.** Within 90 days a person can restore most deleted repositories at GitHub
   (Settings, Repositories, Deleted repositories). From the copy: `git clone --mirror code.bundle`,
   then `git push --mirror` to a new repository; issues are only there to read.
@@ -366,7 +361,8 @@ that stay in either case are the copy, the one repository and step, and the log.
   watchers, and a private repository uses Actions minutes.
 - **After a new name** GitHub sends the old address on, but MVD's grants and checks go by name:
   change those too.
-- **Taking access away** needs no yes. In an approval the value of `key` and `secret` is masked.
+- **Taking access away** needs no yes. In an approval the `secret` of a webhook is masked; a public
+  SSH key is shown.
 
 ## The Vault page
 

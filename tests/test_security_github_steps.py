@@ -16,13 +16,14 @@ from fastapi.testclient import TestClient
 from test_security_github import ORIGIN, PEM, TOKEN, FakeGithub, agent, build, may, trail
 
 from mvd.app import create_app
+from mvd.core.approvals import ApprovalError
 from mvd.core.context import Core
-from mvd.core.identity import Kind
+from mvd.core.identity import Kind, Principal
 from mvd.core.permissions import Mode
 from mvd.security import github, github_copy, github_manage
 
 URL = "/api/security/github/manage"
-SAID = {"words": "yes, delete it", "where": "project chat, 23-12-2026 16:15"}
+PUBLIC = "ssh-ed25519 " + "A" * 68 + " person-a"
 STORAGE = "https://release-assets.githubusercontent.com/one?sig=x"
 
 
@@ -42,7 +43,9 @@ class Hub(FakeGithub):
             "temp_clone_token": "never-kept",
         }
         self.lists: dict[str, Any] = {
-            "/issues": [{"number": 1, "updated_at": "2026-12-02T00:00:00Z", "body": "text"}],
+            "/issues": [
+                {"id": 11, "number": 1, "updated_at": "2026-12-02T00:00:00Z", "body": "text"}
+            ],
             "/pulls": [{"number": 2}],
             "/pulls/2/reviews": [{"id": 5}],
             "/releases": [{"id": 3}],
@@ -130,6 +133,32 @@ def do(client: TestClient, auth: dict[str, str], operation: str, **more: Any) ->
     return client.post(URL, json=body, headers=auth)
 
 
+def yes(core: Core, client: TestClient, auth: dict[str, str], operation: str, **more: Any) -> Any:
+    """Ask, let a person approve it in MVD, and send the same request again."""
+    waits = do(client, auth, operation, **more)
+    if waits.status_code != 202:
+        return waits
+    ident = waits.json()["detail"]["approval"]
+    core.approvals.decide(ident, approver(core), approve=True)
+    return do(client, {**auth, "MVD-Approval": ident}, operation, **more)
+
+
+def approver(core: Core) -> Principal:
+    if (person := core.identities.by_name("person-a")) is None:
+        person = core.identities.add("person-a", Kind.PERSON)
+        for right in ("delete", "visibility", "rename", "access"):
+            core.permissions.grant(person, by=person, bootstrap=True, **may(right))
+    return person
+
+
+def copied(client: TestClient, auth: dict[str, str]) -> dict[str, Any]:
+    """A copy, and the body that deletes with it."""
+    answer = do(client, auth, "repository.copy")
+    assert answer.status_code == 200, answer.text
+    made = answer.json()["answer"]
+    return {"copy": made["copy"], "without": made["missing"]}
+
+
 def why(answer: Any) -> tuple[int, str]:
     return answer.status_code, answer.json()["detail"]["code"]
 
@@ -159,47 +188,78 @@ def test_without_a_yes_it_waits_in_mvd_whatever_the_mode(
     # Not yet: the number of the question is no yes.
     ahead = {**auth, "MVD-Approval": ident}
     assert do(client, ahead, "repository.visibility", **asked).status_code == 403
-    person = core.identities.add("person-a", Kind.PERSON)
-    core.permissions.grant(person, by=person, bootstrap=True, **may("visibility"))
-    core.approvals.decide(ident, person, approve=True)
-    # For this step only, and once.
+    core.approvals.decide(ident, approver(core), approve=True)
+    # For this step on this repository only, and once.
     other = do(client, ahead, "repository.visibility", body={"visibility": "private"})
     assert other.status_code == 403
+    elsewhere = {"repository": "acme/other", "operation": "repository.visibility", **asked}
+    assert client.post(URL, json=elsewhere, headers=ahead).status_code == 403
+    assert hub.done == []
     assert do(client, ahead, "repository.visibility", **asked).status_code == 200
     assert hub.done == [("PATCH", "", {"visibility": "public"})]
     assert do(client, ahead, "repository.visibility", **asked).status_code == 403
     assert len(hub.done) == 1
 
 
-def test_a_yes_from_elsewhere_is_written_down(core: Core, client: TestClient, hub: Hub) -> None:
+@pytest.mark.parametrize("mode", list(Mode))
+def test_what_an_agent_says_is_no_yes(core: Core, client: TestClient, hub: Hub, mode: Mode) -> None:
+    auth = agent(core, "a", may("rename", mode=mode))
+    said = {"words": "yes, do it", "where": "a chat"}
+    asked = {"body": {"name": "new"}}
+    assert do(client, auth, "repository.rename", **asked, said=said).status_code == 422
+    # The one who asked cannot give the yes either.
+    ident = do(client, auth, "repository.rename", **asked).json()["detail"]["approval"]
+    itself = core.identities.by_name("a")
+    assert itself is not None
+    with pytest.raises(ApprovalError):
+        core.approvals.decide(ident, itself, approve=True)
+    assert (
+        do(client, {**auth, "MVD-Approval": ident}, "repository.rename", **asked).status_code == 403
+    )
+    assert hub.done == []
+
+
+def test_a_refusal_is_final(core: Core, client: TestClient, hub: Hub) -> None:
     auth = agent(core, "a", may("rename"))
-    assert do(client, auth, "repository.rename", body={"name": "new"}, said=SAID).status_code == 200
+    asked = {"body": {"name": "new"}}
+    ident = do(client, auth, "repository.rename", **asked).json()["detail"]["approval"]
+    core.approvals.decide(ident, approver(core), approve=False)
+    assert (
+        do(client, {**auth, "MVD-Approval": ident}, "repository.rename", **asked).status_code == 403
+    )
+    assert hub.done == []
+
+
+def test_the_step_and_its_yes_are_in_the_log(core: Core, client: TestClient, hub: Hub) -> None:
+    auth = agent(core, "a", may("rename"))
+    assert yes(core, client, auth, "repository.rename", body={"name": "new"}).status_code == 200
     assert hub.done == [("PATCH", "", {"name": "new"})]
-    first, last = trail(core)
-    assert first[0] == "security.github.rename"
-    for part in ("to=new", SAID["words"], SAID["where"]):
-        assert part in first[1]
+    *_, asked, last = trail(core)
+    assert asked[0] == "security.github.rename"
+    assert "to=new approval=ap_" in asked[1]
     assert last[1:] == ("github:acme/app done repository.rename to=new", "ok")
-    [report] = core.approvals.reports()
-    assert SAID["where"] in str(report["target"])
 
 
-def test_a_grant_can_leave_it_to_mvd_only(core: Core, client: TestClient, hub: Hub) -> None:
-    auth = agent(core, "a", may("access", mode=Mode.APPROVE))
-    assert do(client, auth, "person.give", name="someone", said=SAID).status_code == 202
-    assert hub.calls == []
+def test_the_person_sees_the_key_that_gets_in(core: Core, client: TestClient, hub: Hub) -> None:
+    auth = agent(core, "a", may("access"))
+    body = {"title": "deploy", "public": PUBLIC, "read_only": True}
+    assert do(client, auth, "key.give", body=body).status_code == 202
+    [filed] = core.approvals.requested_by(core.identities.by_name("a"))  # type: ignore[arg-type]
+    assert PUBLIC in filed.summary
+    assert yes(core, client, auth, "key.give", body=body).status_code == 200
+    assert hub.done == [("POST", "/keys", {"title": "deploy", "key": PUBLIC, "read_only": True})]
 
 
 def test_each_big_step_has_a_right_of_its_own(core: Core, client: TestClient, hub: Hub) -> None:
     auth = agent(core, "a", may("manage"), may("rename"))
     for operation, more in (
-        ("repository.delete", {}),
+        ("repository.delete", {"body": {"copy": "x"}}),
         ("repository.visibility", {"body": {"visibility": "public"}}),
         ("person.give", {"name": "someone"}),
-        ("key.give", {"body": {"title": "x", "key": "y", "read_only": True}}),
+        ("key.give", {"body": {"title": "x", "public": PUBLIC, "read_only": True}}),
         ("hook.give", {"body": {"config": {"url": "https://example.test"}}}),
     ):
-        assert do(client, auth, operation, **more, said=SAID).status_code == 403, operation
+        assert do(client, auth, operation, **more).status_code == 403, operation
     assert do(client, agent(core, "b", may("rename")), "person.list").status_code == 403
     assert hub.calls == []
     # Taking access away is ordinary work.
@@ -209,7 +269,7 @@ def test_each_big_step_has_a_right_of_its_own(core: Core, client: TestClient, hu
 def test_not_public_with_a_runner(core: Core, client: TestClient, hub: Hub) -> None:
     hub.lists["/actions/runners"] = {"total_count": 1}
     auth = agent(core, "a", may("visibility"))
-    public = do(client, auth, "repository.visibility", body={"visibility": "public"}, said=SAID)
+    public = yes(core, client, auth, "repository.visibility", body={"visibility": "public"})
     assert why(public) == (502, "github_public_runner")
     assert hub.done == []
 
@@ -224,7 +284,7 @@ def test_a_copy_holds_everything_and_gives_it_back(
     answer = do(client, auth, "repository.copy")
     assert answer.status_code == 200, answer.text
     made = answer.json()["answer"]
-    assert made["missing"] == []
+    assert made["missing"] == ["wiki"]  # GitHub shows none: a person has to know that
     assert made["counts"] | {"refs": 3, "issues": 1, "assets": 1, "wiki_refs": 0} == made["counts"]
     [folder] = copies(core)
     assert folder.name == made["copy"]
@@ -249,17 +309,45 @@ def test_deleting_needs_a_copy_before_anyone_is_asked(
     core: Core, client: TestClient, hub: Hub, code: Path
 ) -> None:
     auth = agent(core, "a", may("delete"), may("manage"))
-    assert why(do(client, auth, "repository.delete")) == (409, "github_copy_first")
+    for name in ("x", "../x", "*", ""):
+        answer = do(client, auth, "repository.delete", body={"copy": name})
+        assert why(answer) == (409, "github_copy_first")
     assert core.approvals.requested_by(core.identities.by_name("a")) == []  # type: ignore[arg-type]
-    assert do(client, auth, "repository.copy").status_code == 200
-    assert do(client, auth, "repository.delete").status_code == 202
+    body = copied(client, auth)
+    # Only for the repository it is a copy of.
+    core.permissions.grant(
+        core.identities.by_name("a"),  # type: ignore[arg-type]
+        by=approver(core),
+        bootstrap=True,
+        **may("delete", scope="github:acme/other"),
+    )
+    other = {"repository": "acme/other", "operation": "repository.delete", "body": body}
+    assert why(client.post(URL, json=other, headers=auth)) == (409, "github_copy_first")
+    assert do(client, auth, "repository.delete", body=body).status_code == 202
     assert hub.done == []
-    assert do(client, auth, "repository.delete", said=SAID).status_code == 200
+    assert yes(core, client, auth, "repository.delete", body=body).status_code == 200
     assert hub.done == [("DELETE", "", None)]
     assert len(copies(core)) == 1
 
 
-@pytest.mark.parametrize("what", ["push", "issue", "file", "old", "other"])
+def test_a_yes_does_not_move_to_a_newer_copy(
+    core: Core, client: TestClient, hub: Hub, code: Path
+) -> None:
+    auth = agent(core, "a", may("delete"), may("manage"))
+    old = copied(client, auth)
+    ident = do(client, auth, "repository.delete", body=old).json()["detail"]["approval"]
+    core.approvals.decide(ident, approver(core), approve=True)
+    hub.lists["/issues"][0]["updated_at"] = "2026-12-03T00:00:00Z"
+    new = copied(client, auth)
+    assert new != old
+    ahead = {**auth, "MVD-Approval": ident}
+    assert do(client, ahead, "repository.delete", body=new).status_code == 403
+    assert hub.done == []
+
+
+@pytest.mark.parametrize(
+    "what", ["push", "ref", "wiki", "issue", "comment", "release", "asset", "file", "old", "other"]
+)
 def test_a_copy_that_does_not_hold_any_more(
     core: Core,
     client: TestClient,
@@ -269,9 +357,21 @@ def test_a_copy_that_does_not_hold_any_more(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     auth = agent(core, "a", may("delete"), may("manage"))
-    assert do(client, auth, "repository.copy").status_code == 200
+    body = copied(client, auth)
+    ident = do(client, auth, "repository.delete", body=body).json()["detail"]["approval"]
+    core.approvals.decide(ident, approver(core), approve=True)
     [folder] = copies(core)
-    if what == "push":
+    if what == "ref":
+        git(code, "branch", "new")
+    elif what == "wiki":
+        git(code.parent, "clone", "--quiet", "--bare", str(code), "app.wiki.git")
+    elif what == "comment":
+        hub.lists["/issues/comments"] = [{"id": 1, "updated_at": "2026-12-03T00:00:00Z"}]
+    elif what == "release":
+        hub.lists["/releases"][0]["body"] = "other words"
+    elif what == "asset":
+        hub.lists["/releases"][0]["assets"] = [{"id": 9, "size": 1}]
+    elif what == "push":
         hub.about["pushed_at"] = "2026-12-03T00:00:00Z"
     elif what == "issue":
         hub.lists["/issues"][0]["updated_at"] = "2026-12-03T00:00:00Z"
@@ -281,7 +381,7 @@ def test_a_copy_that_does_not_hold_any_more(
         monkeypatch.setattr(github_copy, "FRESH", github_copy.FRESH * 0)
     else:
         hub.about["id"] = 8  # another repository under the same name
-    answer = do(client, auth, "repository.delete", said=SAID)
+    answer = do(client, {**auth, "MVD-Approval": ident}, "repository.delete", body=body)
     assert why(answer) == (409, "github_copy_first")
     assert hub.done == []
     monkeypatch.undo()
@@ -291,15 +391,28 @@ def test_what_a_copy_misses_is_named_in_the_question(
     core: Core, client: TestClient, hub: Hub, code: Path
 ) -> None:
     hub.about["has_discussions"] = True
+    # Used once, long ago: those files are lost as well.
     (code / ".gitattributes").write_text("*.bin filter=lfs\n")
     git(code, "add", ".gitattributes")
     git(code, "commit", "--quiet", "-m", "two")
+    git(code, "rm", "--quiet", ".gitattributes")
+    git(code, "commit", "--quiet", "-m", "three")
     auth = agent(core, "a", may("delete"), may("manage"))
-    assert do(client, auth, "repository.copy").json()["answer"]["missing"] == ["lfs", "discussions"]
-    assert why(do(client, auth, "repository.delete", said=SAID)) == (409, "github_copy_misses")
-    without = {"without": ["discussions", "lfs"]}
-    assert do(client, auth, "repository.delete", body=without, said=SAID).status_code == 200
+    body = copied(client, auth)
+    assert body["without"] == ["lfs", "wiki", "discussions"]
+    for part in ([], ["wiki"], ["lfs", "wiki"]):
+        less = {**body, "without": part}
+        assert why(do(client, auth, "repository.delete", body=less)) == (409, "github_copy_misses")
+    assert yes(core, client, auth, "repository.delete", body=body).status_code == 200
     assert hub.done == [("DELETE", "", None)]
+
+
+def test_a_wiki_goes_along(core: Core, client: TestClient, hub: Hub, code: Path) -> None:
+    git(code.parent, "clone", "--quiet", "--bare", str(code), "app.wiki.git")
+    made = do(client, agent(core, "a", may("manage")), "repository.copy").json()["answer"]
+    assert made["missing"] == []
+    assert made["counts"]["wiki_refs"] > 0
+    assert (copies(core)[0] / "wiki.bundle").exists()
 
 
 @pytest.mark.parametrize("what", ["size", "elsewhere", "list", "git", "room"])
@@ -324,7 +437,10 @@ def test_half_a_copy_is_no_copy(
     auth = agent(core, "a", may("manage"), may("delete"))
     assert why(do(client, auth, "repository.copy")) == (502, "github_copy_failed")
     assert copies(core) == []
-    assert why(do(client, auth, "repository.delete", said=SAID)) == (409, "github_copy_first")
+    assert why(do(client, auth, "repository.delete", body={"copy": "x"})) == (
+        409,
+        "github_copy_first",
+    )
     assert hub.calls[-1] == ("DELETE", "/installation/token")
 
 

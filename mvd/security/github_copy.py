@@ -48,6 +48,15 @@ _LISTS = {
     "milestones.json": "/milestones?state=all",
     "releases.json": "/releases?",
 }
+# What of a list tells that it changed; not what changes by itself, like a download count.
+_TELLS = {
+    "/releases?": ("id", "tag_name", "name", "body", "draft", "prerelease"),
+    "/labels?": ("id", "name", "color", "description"),
+    "/milestones?state=all": ("id", "updated_at"),
+    "/comments?": ("id", "updated_at"),
+}
+# Lists that can be long: their last change says enough.
+_LAST = ("/issues?state=all&", "/issues/comments?", "/pulls/comments?")
 # A path below the repository: GitHub's code and its answer.
 Get = Callable[[str], tuple[int, Any]]
 
@@ -72,24 +81,43 @@ def _all(get: Get, path: str) -> list[Any]:
         some = _get(get, f"{path}{joint}per_page=100&page={page}")
         if not isinstance(some, list):
             raise _incomplete("GitHub's answer cannot be read")
-        found += some
-        if len(some) < 100:
+        # A short page is not always the last one.
+        if not some:
             return found
+        found += some
     raise _incomplete("a list is too long")
 
 
-def marks(get: Get) -> dict[str, Any]:
-    """What tells whether a repository is still as it was: itself, its last push and its last
-    change to an issue or a pull request."""
-    about = _get(get, "")
-    newest = _get(get, "/issues?state=all&sort=updated&direction=desc&per_page=1")
-    if not isinstance(about, dict) or not isinstance(newest, list) or not about.get("id"):
+def _digest(what: Any) -> str:
+    return hashlib.sha256(json.dumps(what, sort_keys=True).encode()).hexdigest()
+
+
+def marks(read: Reader, name: str) -> dict[str, Any]:
+    """What tells whether a repository is still as it was: itself, every ref of its code and its
+    wiki, its releases with their files, and the last change to what people wrote."""
+    about = _get(read.get, "")
+    if not isinstance(about, dict) or not about.get("id"):
         raise GithubError("github_unavailable", "GitHub's answer cannot be read")
-    return {
-        "id": about["id"],
-        "pushed_at": about.get("pushed_at"),
-        "issue_updated_at": newest[0].get("updated_at") if newest else None,
-    }
+    found: dict[str, Any] = {"id": about["id"], "pushed_at": about.get("pushed_at")}
+    try:
+        for path in _LAST:
+            last = _get(read.get, f"{path}sort=updated&direction=desc&per_page=1")
+            found[path] = [[one["id"], one["updated_at"]] for one in last]
+        for path, keys in _TELLS.items():
+            seen = [
+                [
+                    [one.get(key) for key in keys],
+                    [[a["id"], a["size"], a.get("updated_at")] for a in one.get("assets", [])],
+                ]
+                for one in _all(read.get, path)
+            ]
+            found[path] = _digest(seen)
+    except (AttributeError, KeyError, TypeError):
+        raise GithubError("github_unavailable", "GitHub's answer cannot be read") from None
+    with tempfile.TemporaryDirectory() as home:
+        found["code"] = _refs(Path(home), read.token, name)
+        found["wiki"] = _refs(Path(home), read.token, f"{name}.wiki")
+    return found
 
 
 def _git(home: Path, token: str, *args: str) -> subprocess.CompletedProcess[bytes]:
@@ -130,9 +158,26 @@ def _git(home: Path, token: str, *args: str) -> subprocess.CompletedProcess[byte
         raise _incomplete("git did not finish") from None
 
 
+def _refs(home: Path, token: str, name: str) -> str | None:
+    """A digest of every ref GitHub has now; None when it shows no such repository."""
+    done = _git(home, token, "ls-remote", "--quiet", f"{REMOTE}/{name}.git")
+    if done.returncode:
+        if NOT_THERE in done.stderr.lower():
+            return None
+        raise _incomplete("git could not read the code")
+    # GitHub makes a trial merge of a pull request again whenever it likes.
+    return _digest(
+        [
+            line
+            for line in done.stdout.decode("utf-8", "replace").splitlines()
+            if not (line.partition("\t")[2].startswith("refs/pull/") and line.endswith("/merge"))
+        ]
+    )
+
+
 def _bundle(work: Path, token: str, name: str, to: Path) -> tuple[int, bool] | None:
     """Every ref of a repository in one file: their number and whether git LFS is in use. None
-    when GitHub has no such repository (a wiki nobody wrote in)."""
+    when GitHub shows no such repository."""
     bare = work / to.stem
     done = _git(work, token, "clone", "--quiet", "--mirror", f"{REMOTE}/{name}.git", str(bare))
     if done.returncode:
@@ -155,16 +200,13 @@ def _bundle(work: Path, token: str, name: str, to: Path) -> tuple[int, bool] | N
     inside = ask("bundle", "list-heads", str(to), wrong="the file with the code is not whole")
     if not set(listed) <= set(inside):
         raise _incomplete("the file with the code misses a branch")
-    heads = [r.partition(" ")[2] for r in listed if r.partition(" ")[2].startswith("refs/heads/")]
-    lfs = False
-    for head in heads:
-        found = _git(
-            work, token, "-C", str(bare), "grep", "-q", "filter=lfs", head, "--", "*.gitattributes"
-        )
-        if found.returncode not in (0, 1):
-            raise _incomplete("the code cannot be searched")
-        lfs = lfs or found.returncode == 0
-    return len(listed), lfs
+    # In all of the history: files of an old commit are as lost as those of today.
+    lfs = ask(
+        *("log", "--all", "-m", "--no-ext-diff", "--no-textconv", "--format=%H", "-1"),
+        *("-Sfilter=lfs", "--", "*.gitattributes"),
+        wrong="the code cannot be searched",
+    )
+    return len(listed), bool(lfs)
 
 
 def _sum(path: Path) -> str:
@@ -180,11 +222,21 @@ def _files(folder: Path) -> dict[str, str]:
     }
 
 
+def _settle(*paths: Path) -> None:
+    """On the disk itself, not only in memory: the original may be gone a second later."""
+    for path in paths:
+        handle = os.open(path, os.O_RDONLY)
+        try:
+            os.fsync(handle)
+        finally:
+            os.close(handle)
+
+
 def _fill(read: Reader, folder: Path, work: Path, name: str) -> dict[str, Any]:
     """Write everything into ``folder``; what ``about.json`` says of it."""
     settings = _get(read.get, "")
     # From before the copy: what changes meanwhile makes it one that no longer counts.
-    before = marks(read.get)
+    before = marks(read, name)
     size = settings.get("size")
     room = shutil.disk_usage(folder).free
     if room < SPARE + 3 * 1024 * (size if isinstance(size, int) else 0):
@@ -212,9 +264,12 @@ def _fill(read: Reader, folder: Path, work: Path, name: str) -> dict[str, Any]:
     counts["refs"], lfs = code
     if lfs:
         missing.append("lfs")
-    if settings.get("has_wiki"):
-        wiki = _bundle(work, read.token, f"{name}.wiki", folder / "wiki.bundle")
-        counts["wiki_refs"] = wiki[0] if wiki else 0
+    # GitHub says the same of a wiki that is not there and of one it does not show: a person
+    # has to know that there is none.
+    wiki = _bundle(work, read.token, f"{name}.wiki", folder / "wiki.bundle")
+    counts["wiki_refs"] = wiki[0] if wiki else 0
+    if wiki is None:
+        missing.append("wiki")
     if settings.get("has_discussions"):
         missing.append("discussions")
     counts["assets"] = 0
@@ -229,10 +284,12 @@ def _fill(read: Reader, folder: Path, work: Path, name: str) -> dict[str, Any]:
     return {"marks": before, "counts": counts, "missing": missing}
 
 
-def _found(root: Path, name: str) -> tuple[Path, dict[str, Any]] | None:
-    """The newest copy of a repository that is whole and not too old."""
+def _found(root: Path, name: str, copy: object = None) -> tuple[Path, dict[str, Any]] | None:
+    """The newest copy of a repository that is whole and not too old, or the one named."""
     best: tuple[Path, dict[str, Any]] | None = None
     for file in root.glob(f"*/{ABOUT}"):
+        if file.parent.suffix == ".part" or copy not in (None, file.parent.name):
+            continue
         try:
             about = json.loads(file.read_text("utf-8"))
             made = datetime.fromisoformat(about["made_at"])
@@ -254,12 +311,17 @@ def _shown(folder: Path, about: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def ready(data: Path, owner: str, name: str, without: Any) -> tuple[Path, dict[str, Any]]:
+def ready(
+    data: Path, owner: str, name: str, copy: str, without: Any
+) -> tuple[Path, dict[str, Any]]:
     """The copy that deleting may rest on, or :class:`GithubError`: ask it before a person is
-    asked, so nobody says yes to what cannot be done."""
-    found = _found(data / DIRECTORY, f"{owner}/{name}")
+    asked, so nobody says yes to what cannot be done. The request names the copy, so the yes is
+    for the repository as it was then and not for what takes its name or its place later."""
+    found = _found(data / DIRECTORY, f"{owner}/{name}", copy)
     if found is None:
-        raise GithubError("github_copy_first", "make a copy first: repository.copy")
+        raise GithubError(
+            "github_copy_first", "make a copy first (repository.copy) and name it in body.copy"
+        )
     missing = found[1]["missing"]
     if sorted(without or []) != sorted(missing):
         raise GithubError(
@@ -269,10 +331,10 @@ def ready(data: Path, owner: str, name: str, without: Any) -> tuple[Path, dict[s
     return found
 
 
-def still_good(get: Get, copy: tuple[Path, dict[str, Any]]) -> None:
+def still_good(read: Reader, copy: tuple[Path, dict[str, Any]]) -> None:
     """Right before deleting: the files are as they were written, the repository as copied."""
     folder, about = copy
-    if marks(get) != about["marks"]:
+    if marks(read, about["repository"]) != about["marks"]:
         raise GithubError(
             "github_copy_first", "the repository changed after the copy: make a new one"
         )
@@ -294,7 +356,7 @@ def make(hub: Github, data: Path, owner: str, name: str) -> dict[str, Any]:
         with hub.copying(owner, name) as read:
             if (there := _found(root, full)) is not None:
                 try:
-                    still_good(read.get, there)
+                    still_good(read, there)
                     return _shown(*there)
                 except GithubError as exc:
                     if exc.code != "github_copy_first":
@@ -303,14 +365,16 @@ def make(hub: Github, data: Path, owner: str, name: str) -> dict[str, Any]:
             # ``.part`` until it is whole; what a stopped server left of one goes.
             for old in root.glob("*.part"):
                 shutil.rmtree(old, ignore_errors=True)
-            folder = root / f"{owner}__{name}__{now:%Y%m%dT%H%M%S}"
+            folder = root / f"{owner}__{name}__{now:%Y%m%dT%H%M%S%f}"
             part = ensure_private_dir(root / f"{folder.name}.part")
             try:
                 with tempfile.TemporaryDirectory(dir=part) as work:
                     about = _fill(read, part, Path(work), full)
                 about |= {"repository": full, "made_at": now.isoformat(), "files": _files(part)}
                 (part / ABOUT).write_text(json.dumps(about, indent=1), "utf-8")
+                _settle(*part.rglob("*"), part)
                 part.rename(folder)
+                _settle(root)
             except BaseException as exc:
                 shutil.rmtree(part, ignore_errors=True)
                 if isinstance(exc, (OSError, KeyError, TypeError, ValueError)):

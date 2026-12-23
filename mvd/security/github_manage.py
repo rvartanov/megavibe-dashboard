@@ -114,8 +114,9 @@ OPERATIONS: Mapping[str, Operation] = {
     DELETE: Operation(
         "DELETE",
         "",
-        {"administration": "write", "issues": "read"},
-        frozenset({"without"}),
+        _ADMIN,
+        frozenset({"copy", "without"}),
+        must=frozenset({"copy"}),
         asks=actions.GITHUB_DELETE,
     ),
     VISIBILITY: Operation(
@@ -151,8 +152,10 @@ OPERATIONS: Mapping[str, Operation] = {
         "POST",
         "/keys",
         _ADMIN,
-        frozenset({"title", "key", "read_only"}),
-        must=frozenset({"title", "key", "read_only"}),
+        # ``public`` goes to GitHub as ``key``: under that name MVD would hide it from the
+        # person who has to say yes to it.
+        frozenset({"title", "public", "read_only"}),
+        must=frozenset({"title", "public", "read_only"}),
         asks=actions.GITHUB_ACCESS,
     ),
     "key.remove": Operation("DELETE", "/keys/{number}", _ADMIN),
@@ -342,11 +345,19 @@ def _segment(text: str, what: str) -> str:
     return quote(text, safe="")
 
 
-_MAY_BE_EMPTY = ("environment.set", DELETE, "person.give")
+_MAY_BE_EMPTY = ("environment.set", "person.give")
+_PUBLIC_KEY = re.compile(
+    r"(?:ssh|ecdsa|sk)-[a-z0-9@.-]{1,60} [A-Za-z0-9+/]{16,8000}={0,2}(?: .{1,200})?"
+)
 
 
 def _check_step(operation: str, sent: Mapping[str, Any]) -> None:
     """The values of the big steps, where a wrong one does harm."""
+    if OPERATIONS[operation].asks and not json.dumps(sent, ensure_ascii=False).isprintable():
+        # A person reads this before the yes: nothing in it may hide or turn the text around.
+        raise ValueError("only visible characters here")
+    if operation == DELETE and not isinstance(sent["copy"], str):
+        raise ValueError("copy is the name of a copy, from repository.copy")
     if operation == VISIBILITY and sent["visibility"] not in ("public", "private"):
         raise ValueError("visibility is public or private")
     if operation == "repository.rename":
@@ -355,8 +366,11 @@ def _check_step(operation: str, sent: Mapping[str, Any]) -> None:
         without = sent["without"]
         if not isinstance(without, list) or not all(isinstance(one, str) for one in without):
             raise ValueError("without is a list of names")
-    if operation == "key.give" and not isinstance(sent["read_only"], bool):
-        raise ValueError("read_only is true or false")
+    if operation == "key.give":
+        if not isinstance(sent["read_only"], bool):
+            raise ValueError("read_only is true or false")
+        if not isinstance(sent["public"], str) or not _PUBLIC_KEY.fullmatch(sent["public"]):
+            raise ValueError("public is a public SSH key on one line")
     if operation in ("hook.give", "hook.change") and "config" in sent:
         config = sent["config"]
         if not isinstance(config, dict) or set(config) - {"url", "content_type", "secret"}:
@@ -423,6 +437,10 @@ def asked(
     fields = f" fields={','.join(sorted(sent))}" if sent else ""
     if operation in (VISIBILITY, "repository.rename"):
         fields = " to=" + str(*sent.values())
+    if operation == DELETE:
+        fields = f" copy={sent['copy']}"
+    if operation == "key.give":
+        sent["key"] = sent.pop("public")
     return Asked(
         operation,
         known.path.format(**parts),
@@ -445,10 +463,15 @@ def _clean(answer: Any) -> Any:
     return answer
 
 
+def _copy(data: Path, owner: str, name: str, wanted: Asked) -> tuple[Path, dict[str, Any]]:
+    body = wanted.body or {}
+    return github_copy.ready(data, owner, name, str(body.get("copy")), body.get("without"))
+
+
 def ready(data: Path, owner: str, name: str, wanted: Asked) -> None:
     """Refuse what cannot be done anyway, before a person is asked for a yes."""
     if wanted.operation == DELETE:
-        github_copy.ready(data, owner, name, (wanted.body or {}).get("without"))
+        _copy(data, owner, name, wanted)
 
 
 def run(hub: Github, data: Path, owner: str, name: str, wanted: Asked) -> dict[str, Any]:
@@ -459,6 +482,11 @@ def run(hub: Github, data: Path, owner: str, name: str, wanted: Asked) -> dict[s
         made = github_copy.make(hub, data, owner, name)
         return {"repository": f"{owner}/{name}", "operation": COPY, "answer": made}
     body = wanted.body
+    if wanted.operation == DELETE:
+        copy = _copy(data, owner, name, wanted)
+        with hub.copying(owner, name) as read:
+            github_copy.still_good(read, copy)
+        body = None
     with hub.managing(owner, name, known.needs) as call:
         if wanted.operation == "runner.code":
             code, about = call("GET", "", None)
@@ -469,10 +497,6 @@ def run(hub: Github, data: Path, owner: str, name: str, wanted: Asked) -> dict[s
                     "github_public_runner",
                     "no own runner for a public repository: anyone could run code on it",
                 )
-        if wanted.operation == DELETE:
-            copy = github_copy.ready(data, owner, name, (body or {}).get("without"))
-            github_copy.still_good(lambda path: call("GET", path, None), copy)
-            body = None
         if wanted.operation == VISIBILITY and body == {"visibility": "public"}:
             code, own = call("GET", "/actions/runners?per_page=1", None)
             if code != 200 or not isinstance(own, dict) or own.get("total_count") != 0:

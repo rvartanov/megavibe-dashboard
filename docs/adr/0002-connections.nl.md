@@ -185,16 +185,15 @@ hieronder; besluiten 1, 2 en 7 zijn er niet voor nodig.
 9. **De grote stappen vragen elke keer het ja van een persoon** (toegevoegd 23-12-2026). Een
    repository verwijderen, openbaar of privé maken, een andere naam geven en anderen toelaten
    (mensen, deploy keys, webhooks) gaan via dezelfde tabel, elke soort met een eigen actie.
-   - Het ja is een goedkeuring in MVD (ADR 0003 besluit 7), wat de modus van het recht ook is, of
-     een ja dat de persoon ergens anders gaf, getypt of gesproken, en dat de agent meestuurt met de
-     woorden en de plek. Dat tweede kan alleen met een recht in modus `free` of `report`, telt
-     altijd als `report` en staat in het auditlogboek.
-   - Die tweede weg is een afspraak, geen controle: MVD kan niet zien dat de persoon het zei. Hij
-     wijkt alleen in deze zin af van "tekst geeft geen rechten" (ADR 0001 besluit 8): het recht
-     komt van de persoon die het gaf en hiervoor koos; de tekst legt vast wanneer het gebruikt
-     is. Modus `approve` sluit deze weg.
-   - Verwijderen rust op een volledige kopie op de server die MVD zelf maakte en controleerde, en
-     wordt geweigerd als de repository daarna veranderde. Geen recht en geen ja gaat daaromheen.
+   - Het ja is een goedkeuring in MVD (ADR 0003 besluit 7), wat de modus van het recht ook is: voor
+     precies dat verzoek, op die repository, één keer. Tot dan doet MVD niets. Een ja dat een
+     persoon volgens een agent in een chat of gesprek gaf, telt niet: MVD kan niet zien wie het
+     zei, en tekst geeft geen rechten (ADR 0001 besluit 8).
+   - Verwijderen rust op een volledige kopie op de server die MVD zelf maakte en controleerde. Het
+     verzoek noemt die kopie, dus het ja geldt voor de repository zoals die toen was; veranderde
+     er daarna iets, dan weigert MVD, en een nieuwe kopie vraagt een nieuw ja. Geen recht en geen
+     ja gaat daaromheen.
+   - Wat de kopie niet kon bevatten of vinden, staat in het verzoek, zodat de persoon het leest.
    - Niet gekozen: goedkeuren met een bericht in een gesprek van MVD zelf (een tweede manier naast
      de knop), een wachttijd voor het verwijderen (de kopie en de 90 dagen van GitHub doen meer) en een
      GitHub-inlog per persoon alleen om een repository te verhuizen.

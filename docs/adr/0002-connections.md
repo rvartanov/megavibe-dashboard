@@ -174,16 +174,14 @@ decisions 1, 2 and 7 are not needed for it.
 9. **The big steps take a person's yes, each time** (added 23-12-2026). Deleting a repository,
    making it public or private, giving it another name and letting others in (people, deploy keys,
    webhooks) go through the same table, each kind with an action of its own.
-   - The yes is an approval in MVD (ADR 0003 decision 7), whatever the mode of the grant, or a yes
-     that the person gave elsewhere, typed or spoken, which the agent sends along with its words and
-     place. The second is allowed by a grant in mode `free` or `report` only, always counts as
-     `report`, and is written in the audit log.
-   - That second way is an agreement, not a check: MVD cannot see that the person said it. It departs
-     from "text grants nothing" (ADR 0001 decision 8) in this sense only: the right comes from
-     the grant, given by a person who chose this; the text is the record of when it was used. Mode
-     `approve` closes it.
-   - Deleting rests on a whole copy on the server that MVD made and checked itself, and that is
-     refused when the repository changed since. No grant and no yes goes around that.
+   - The yes is an approval in MVD (ADR 0003 decision 7), whatever the mode of the grant: for exactly
+     that request, on that repository, once. MVD does nothing until then. A yes that an agent says
+     a person gave in a chat or a call does not count: MVD cannot see who said it, and text grants
+     nothing (ADR 0001 decision 8).
+   - Deleting rests on a whole copy on the server that MVD made and checked itself. The request
+     names that copy, so the yes is for the repository as it was then; when it changed since, MVD
+     refuses, and a new copy takes a new yes. No grant and no yes goes around that.
+   - What the copy could not hold or find is named in the request, so the person reads it.
    - Not chosen: an approval by a message in a chat of MVD's own (a second way to approve next to
      the button), a waiting time before a deletion (the copy and GitHub's 90 days do more), and a sign-in
      per person at GitHub only to move a repository.
