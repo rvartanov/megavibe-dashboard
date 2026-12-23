@@ -12,7 +12,8 @@ from typing import Any
 import pytest
 from mvd_agent.runner import Refused, accounts
 from mvd_agent.runner.accounts import COMMENT, SHELL, Accounts
-from mvd_agent.runner.service import Runner
+from mvd_agent.runner.folders import Folders
+from mvd_agent.runner.service import Runner, describe
 
 from .test_agent_runner import NOW, Machine
 from .test_agent_runner_service import ME, Place, result, tool
@@ -313,3 +314,164 @@ def test_without_an_account_nothing_runs(tmp_path: Path, machine: Machine, users
     found = result(place.work)
     assert (found["status"], found["code"]) == ("refused", "account_taken")
     assert not list(place.tools.glob("*.args"))
+
+
+# -- a folder per agent -----------------------------------------------------------------------
+
+AGENTS = (
+    POLICY
+    + """
+[role.director.agents]
+at_once = 1
+memory_percent = 40
+"""
+)
+A, B = "p_00000000000000aa", "p_00000000000000bb"
+
+
+def test_the_policy_and_the_order_agree_on_the_folder(machine: Machine) -> None:
+    with pytest.raises(Refused, match="agent_differs"):
+        ask(machine, agent=A)  # this machine does not tell agents apart
+    machine.write("policy.toml", AGENTS)
+    mine = ask(machine, agent=A)
+    assert (mine.agent, mine.at_once, mine.memory_percent) == (A, 1, 40)
+    with pytest.raises(Refused, match="agent_differs"):
+        ask(machine)
+    root = ask(machine, "root")
+    assert (root.agent, root.at_once, root.memory_percent) == (None, None, 80)
+    with pytest.raises(Refused, match="agent_differs"):
+        ask(machine, "root", agent=A)
+
+
+@pytest.mark.parametrize(
+    "name", ["", ".", "..", "a/b", "../a", "A", "-a", "a b", "a:b", "a\n", 7, None]
+)
+def test_only_a_plain_name_is_a_folder(machine: Machine, name: Any) -> None:
+    machine.write("policy.toml", AGENTS)
+    with pytest.raises(Refused, match="order_malformed"):
+        ask(machine, agent=name)
+
+
+@pytest.mark.parametrize(
+    "wrong",
+    [
+        "at_once = 0\nmemory_percent = 40",
+        "at_once = 9\nmemory_percent = 40",
+        "at_once = true\nmemory_percent = 40",
+        "at_once = 2\nmemory_percent = 81",
+        "at_once = 2",
+        "at_once = 2\nmemory_percent = 40\nmore = 1",
+    ],
+)
+def test_wrong_limits_make_the_policy_unusable(machine: Machine, wrong: str) -> None:
+    machine.write("policy.toml", f"{POLICY}\n[role.director.agents]\n{wrong}\n")
+    with pytest.raises(Refused, match="policy_unusable"):
+        ask(machine, agent=A)
+
+
+REAL = (
+    '#!/bin/sh\necho "$@" >> "{base}/calls"\n'
+    'while [ "$1" != -- ]; do shift; done\nshift\nexec "$@"\n'
+)
+
+
+def folders(tmp_path: Path, run: str = REAL) -> Folders:
+    """With a stand-in that makes the folders for real, as this user."""
+    made = tool(tmp_path / "systemd-run-folders", run)
+    return Folders(tmp_path, base=tmp_path / "agents", systemd_run=made)
+
+
+def test_every_agent_has_its_own_folder_and_ports_and_keeps_them(tmp_path: Path) -> None:
+    made, me = folders(tmp_path), pwd.getpwnam(ME)
+    first, second = made.ensure(me, A), made.ensure(me, B)
+    assert (first.port_base, second.port_base) == (50000, 50100)
+    assert first.home == str(tmp_path / "agents" / ME / A)
+    for path in (first.home, first.tmp):
+        assert Path(path).stat().st_mode & 0o777 == 0o700
+    base, above, own = (tmp_path / "calls").read_text().splitlines()[:3]
+    assert base.endswith(f"-m 0755 -- {tmp_path}/agents")
+    assert above.endswith(f"-m 0755 -- {tmp_path}/agents/{ME}")
+    assert f"-m 0700 -o {me.pw_uid} -g {me.pw_gid} -- {first.home} {first.tmp}" in own
+    calls = (tmp_path / "calls").read_text()
+    assert folders(tmp_path).ensure(me, A) == first
+    assert (tmp_path / "calls").read_text() == calls  # it is there: nothing to make
+    (tmp_path / "folders.json").write_text(json.dumps([f"x/{i}" for i in range(100)]))
+    assert "MVD_PORT_BASE" not in made.ensure(me, A).environment()
+
+
+def test_folders_others_can_write_above_are_refused_before_anything_is_made(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "agents" / ME).mkdir(parents=True)
+    (tmp_path / "agents" / ME).chmod(0o775)
+    with pytest.raises(Refused, match="folder_failed"):
+        folders(tmp_path).ensure(pwd.getpwnam(ME), A)
+    (tmp_path / "agents" / ME).rmdir()
+    (tmp_path / "agents" / ME).symlink_to(tmp_path)
+    with pytest.raises(Refused, match="folder_failed"):
+        folders(tmp_path).ensure(pwd.getpwnam(ME), A)
+    assert not (tmp_path / "calls").exists()
+    assert not (tmp_path / "folders.json").exists()
+
+
+def test_a_folder_that_cannot_be_made_or_is_not_its_own_is_refused(tmp_path: Path) -> None:
+    me = pwd.getpwnam(ME)
+    with pytest.raises(Refused, match="folder_failed"):
+        folders(tmp_path, "#!/bin/sh\nexit 1\n").ensure(me, A)
+    with pytest.raises(Refused, match="folder_failed"):
+        Folders(tmp_path, base=tmp_path / "agents", systemd_run="/no").ensure(me, A)
+    made = folders(tmp_path)
+    place = made.ensure(me, A)
+    Path(place.tmp).rmdir()
+    Path(place.tmp).symlink_to("/")
+    with pytest.raises(Refused, match="folder_failed"):
+        made.ensure(me, A)
+    (tmp_path / "folders.json").write_text("{}")
+    with pytest.raises(Refused, match="folder_failed"):
+        made.ensure(me, B)
+
+
+def test_an_agent_works_in_its_folder_and_holds_nobody_up(
+    tmp_path: Path, machine: Machine, users: Users, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    machine.write("policy.toml", AGENTS)
+    place = Place(tmp_path)
+    me = pwd.getpwnam(ME)
+    real = pwd.getpwnam
+    monkeypatch.setattr(pwd, "getpwnam", lambda name: me if name == NAME else real(name))
+    runner = Runner(machine.gate, place.work, place.state, ours(tmp_path, users), folders(tmp_path))
+
+    def order(agent: str, text: str) -> int:
+        body = machine.order(right="ssh", session=line(command=text, agent=agent))
+        del body["action"]
+        message = json.loads(machine.sign(json.dumps(body).encode()))
+        assert runner.answer({"do": "order", "message": message}) == {"taken": machine.number}
+        return machine.number
+
+    long = order(A, "sleep 30")
+    over = order(A, "echo no")
+    refused = result(place.work)
+    assert (refused["number"], refused["code"]) == (over, "agent_busy")
+    other = order(B, "echo yes")
+    assert (done := result(place.work))["number"] == other
+    assert done["status"] == "done"
+    place.work.stop([long])
+    assert result(place.work)["status"] == "stopped"
+    args = (place.tools / f"mvd-order-{other}.service.args").read_text().splitlines()
+    home = f"{tmp_path}/agents/{ME}/{B}"
+    for wanted in (
+        f"--working-directory={home}",
+        f"--setenv=HOME={home}",
+        "--setenv=MVD_PORT_BASE=50100",
+        "--property=MemoryMax=40%",
+        f"--property=TemporaryFileSystem={tmp_path}/agents:ro,mode=0755",
+        f"--property=BindPaths={home}",
+        f"--property=BindPaths={home}.tmp:/tmp",
+    ):
+        assert wanted in args
+
+
+def test_the_machine_tells_how_many_an_agent_may_run(machine: Machine) -> None:
+    machine.write("policy.toml", AGENTS)
+    told = describe(machine.folder, os.getuid())
+    assert told["roles"]["director"]["at_once"] == 1

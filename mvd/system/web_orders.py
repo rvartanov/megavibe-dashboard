@@ -69,6 +69,8 @@ class NewOrder(Strict):
 class RoleThere(Strict):
     allow: list[Literal["actions", "ssh", "sudo", "root"]] = Field(max_length=4)
     max_minutes: StrictInt = Field(ge=1, le=60)
+    # Every agent with this role has its own folder there, and this many commands at once.
+    at_once: StrictInt | None = Field(default=None, ge=1, le=8)
 
 
 class ParameterThere(Strict):

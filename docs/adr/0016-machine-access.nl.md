@@ -125,7 +125,10 @@ doelwit van de estate. Daarom zegt deze ADR eerlijk wat er nog geldt als een ond
    weigert een naam die al bestaat en die hij niet zelf maakte. Elk commando draait in een eigen
    tijdelijke systemd-unit, met een limiet op tijd en geheugen, en wat bij het einde van het
    commando nog in de unit zit wordt gestopt. Het account zit vanaf het begin op slot en wordt nooit
-   verwijderd, zodat het nummer niet opnieuw wordt gebruikt.
+   verwijderd, zodat het nummer niet opnieuw wordt gebruikt. (Toegevoegd 23-12-2026: het beleid kan
+   elke agent van een rol binnen dat ene account een eigen map, `/tmp`, poorten en aantal opdrachten
+   geven. Zo zitten ze elkaar niet in de weg; het is geen muur ertussen. Een account per agent viel
+   af: dat is meer dan nodig.)
 
 ### C. Gebruik, einde en vastlegging
 

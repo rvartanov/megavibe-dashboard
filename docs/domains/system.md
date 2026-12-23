@@ -669,7 +669,7 @@ an order, hands it over and brings the result back; it cannot make or change an 
   text, as with any program. The account of a role (`account` in the policy) is made at its first
   use: no password, no login shell, always locked, never removed by MVD. A name that exists and that the
   runner did not make is refused (`account_taken`).
-- At most five commands at once; further orders wait in MVD, at most five minutes. A result waits on the
+- At most eight commands at once; further orders wait in MVD, at most five minutes. A result waits on the
   machine until MVD has it. The first 64 MiB of the output stays in `/var/lib/mvd-agent-runner/output`
   for 30 days, 1 GiB of all together, and MVD gets the last 256 KiB of that.
 - When the runner restarts, commands of before are stopped and told as `runner_restarted`.
@@ -693,7 +693,7 @@ open to others: they cannot replace a file of root there):
 | File | What it holds |
 |---|---|
 | `/etc/mvd-agent/order-key.pub` | MVD's public key for orders, base64 on one line. Changed by hand only. |
-| `/etc/mvd-agent/policy.toml` | Per role: its `account` (starts with `mvd-r-`), the rights it may use here (`allow`: `actions`, `ssh`, `sudo`, `root`) and `max_minutes` (1 to 60). A role that is not listed can do nothing here. |
+| `/etc/mvd-agent/policy.toml` | Per role: its `account` (starts with `mvd-r-`), the rights it may use here (`allow`: `actions`, `ssh`, `sudo`, `root`) and `max_minutes` (1 to 60). Optional: `[role.<name>.agents]`, see below. A role that is not listed can do nothing here. |
 | `/etc/mvd-agent/actions.d/<name>.toml` | One action: `right` (`actions` or `sudo`), `program`, `arguments`, `account` (an account of the machine such as `root`, or `role` for the role's own), `seconds` (1 to 3600), and per parameter a list of `values`, or `characters` (such as `a-z0-9.`) with a `max_length`. |
 | `/var/lib/mvd-agent-runner/last-number` | The last order number taken; the folder has mode 0700. |
 
@@ -717,6 +717,33 @@ account = "mvd-r-director"
 allow = ["actions", "ssh"]
 max_minutes = 30
 ```
+
+**Several agents in one role** share its account. With this in the policy they do not get in each
+other's way:
+
+```toml
+[role.director.agents]
+at_once = 2             # commands of one agent at the same time (1 to 8)
+memory_percent = 40     # of the machine, for one command (1 to 80)
+```
+
+- A command of a session (`ssh`) then runs in `/var/lib/mvd-agents/<account>/<id of the agent>`. The
+  runner makes that folder at the agent's first command, so nobody has to do anything on
+  the machine for a new agent. It is the command's `HOME`, so settings and caches are its own too.
+  Only root can change the folders above it, so the account cannot put a link in its place.
+- `/tmp` is a folder of the agent (`<id>.tmp` next to its own) and keeps what is in it until the agent
+  removes it. `/var/tmp`, `/dev/shm` and the home folder of the account stay shared.
+- `MVD_PORT_BASE` is the first of a hundred ports for its test servers, from 50000 up, always the
+  same for one agent. A program that takes a random port can still pick one of them. After a hundred
+  agents, removed ones included, a new one gets none.
+- Over its `at_once` a command waits in MVD while those of others go first, five minutes at most.
+- The folder has the id of the agent in MVD, which stays when its name changes. It is not removed with
+  the agent: remove it by hand.
+
+This prevents accidents and is not a wall: the agents are one account, and one that wants to can reach
+the files and the running commands of another. Agents that may not see each other's work need a role each. Root sessions and actions
+do not change. Update MVD first, then the runner, then the policy: an older MVD refuses the
+machine's report, and an older runner the policy.
 
 With `ssh` a role can read whatever is open to every account of the machine. With `root` it can also
 change the runner, the policy and the output kept there; leave `root` out where that must not happen.

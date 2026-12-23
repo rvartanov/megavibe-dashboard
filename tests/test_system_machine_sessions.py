@@ -9,8 +9,9 @@ from typing import Any
 
 import pytest
 from test_system_machine_tools import Tools
-from test_system_orders import ACCESS, BASE, World, add_machine, outcomes, world
+from test_system_orders import ACCESS, BASE, World, add_machine, bearer, outcomes, world
 
+from mvd.core.identity import Kind
 from mvd.core.permissions import Mode
 from mvd.system.errors import StateError
 from mvd.system.machine_sessions import Sessions
@@ -312,3 +313,85 @@ def test_the_tools_say_what_is_wrong(shell: World) -> None:
     mine = session(shell)
     assert "seconds" in tools.bad("machine_run", {"session": mine, "command": "id", "seconds": 0})
     assert "either" in tools.bad("machine_stop", {"session": mine, "all": True})
+
+
+# -- a folder and a number per agent ----------------------------------------------------------
+
+
+def apart(world: World, at_once: int) -> None:
+    there = {"allow": ["ssh", "root"], "max_minutes": 60, "at_once": at_once}
+    access = {**ACCESS, "roles": {"director": there}}
+    told = world.client.post(f"{BASE}/agent/access", json={"access": access}, headers=world.agent)
+    assert told.status_code == 200, told.text
+
+
+def another(world: World) -> dict[str, str]:
+    """A second agent in the same role."""
+    entity = world.core.identities.add("director-b", Kind.AGENT)
+    made = world.core.roles.assign(world.role, by=world.person, principal=entity)
+    token = world.core.identities.issue_token(entity.id, "b", assignment=made.id)[1]
+    return bearer(token)
+
+
+def test_the_order_names_the_agent_where_the_machine_keeps_them_apart(shell: World) -> None:
+    mine = session(shell)
+    run(shell, mine)
+    first = shell.claimed()
+    assert "agent" not in first["session"]
+    shell.finish(first["number"])
+    apart(shell, 2)
+    run(shell, mine)
+    assert shell.claimed()["session"]["agent"] == shell.entity.id
+    root = session(shell, "root")
+    run(shell, root)
+    assert "agent" not in shell.claimed()["session"]
+
+
+def test_an_agent_with_enough_running_waits_and_another_goes_first(shell: World) -> None:
+    apart(shell, 1)
+    mine = session(shell)
+    run(shell, mine)
+    first = shell.claimed()
+    later = run(shell, mine, command="echo later").json()["id"]
+    orders = Orders(shell.core)
+    assert not orders.pending("server-a")  # the long poll keeps waiting
+    assert shell.claim()["order"] is None
+
+    shell.token, own = another(shell), shell.token
+    theirs = session(shell)
+    run(shell, theirs, command="echo theirs")
+    assert orders.pending("server-a")
+    assert shell.claimed()["session"]["command"] == "echo theirs"
+    shell.token = own
+    assert shell.follow(later)["status"] == "waiting"
+    shell.finish(first["number"])
+    assert orders.pending("server-a")
+    assert shell.claimed()["session"]["command"] == "echo later"
+
+
+def test_what_waits_for_its_turn_still_ends_with_its_session(shell: World) -> None:
+    apart(shell, 1)
+    mine = session(shell)
+    run(shell, mine)
+    shell.claimed()
+    later = run(shell, mine).json()["id"]
+    close(shell, mine)
+    shell.claim()
+    assert shell.follow(later)["status"] == "ended"
+
+
+@pytest.mark.parametrize("end", ["claim", "tidy"])
+def test_what_waited_too_long_for_its_turn_says_so(shell: World, end: str) -> None:
+    apart(shell, 1)
+    mine = session(shell)
+    run(shell, mine)
+    shell.claimed()
+    later = run(shell, mine).json()["id"]
+    late = Orders(shell.core, now=lambda: datetime.now(UTC) + timedelta(minutes=6))
+    if end == "claim":
+        assert late.pending("server-a")
+        late.claim("server-a")
+    else:
+        late.tidy()
+    found = shell.follow(later)
+    assert (found["status"], found["code"]) == ("expired", "agent_busy")

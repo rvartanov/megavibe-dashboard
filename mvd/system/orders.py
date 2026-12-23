@@ -22,7 +22,7 @@ import secrets
 import sqlite3
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -79,6 +79,7 @@ _PARTS = (
     re.compile(r"((?<!\S)-u\s*[\"']?[^\s:\"']{1,100}:)[^\s\"']+"),
 )
 
+Limits = dict[tuple[str, str], int | None]  # commands at once, per machine and role
 COLUMNS = (
     "id", "machine", "number", "status", "code", "principal", "assignment", "token",
     "roles",
@@ -559,8 +560,8 @@ class Orders:
         """Whether a claim would bring something; changes nothing, for the long poll."""
         again = iso(self.now() - OFFER_AGAIN)
         with self._store.reading() as conn:
-            waiting, open_now, offered = conn.execute(
-                "SELECT COALESCE(SUM(status = 'waiting'), 0), COUNT(*),"
+            open_now, offered = conn.execute(
+                "SELECT COUNT(*),"
                 " COALESCE(SUM(status = 'running' AND taken_at IS NULL"
                 " AND stop_asked_at IS NULL AND offered_at > ?), 0)"
                 " FROM system_order WHERE machine = ? AND status IN ('waiting', 'running')",
@@ -573,7 +574,62 @@ class Orders:
                 return True
             if full:
                 return False
-            return not offered and (bool(waiting) or self._untaken(conn, machine) is not None)
+            return not offered and (
+                self._untaken(conn, machine) is not None
+                or next(self._waiting(conn, machine, self.now(), {}), None) is not None
+            )
+
+    def _at_once(self, machine: str, role: str) -> int | None:
+        """How many commands one agent with this role may have running on the machine, which then
+        has a folder for each agent; None when it does not tell them apart."""
+        access = self.access(machine)
+        there = None if access is None else access["roles"].get(role)
+        return None if there is None else there.get("at_once")
+
+    @staticmethod
+    def _running(conn: sqlite3.Connection, order: dict[str, Any]) -> int:
+        """How many commands the agent of this order has running there with this role."""
+        (number,) = conn.execute(
+            "SELECT COUNT(*) FROM system_order WHERE machine = ? AND principal = ? AND role = ?"
+            " AND status = 'running' AND session IS NOT NULL AND right = ?",
+            (order["machine"], order["principal"], order["role"], actions.MACHINE_SSH),
+        ).fetchone()
+        return int(number)
+
+    def _held(self, conn: sqlite3.Connection, order: dict[str, Any], most: Limits) -> bool:
+        """Whether the agent has as many commands running as the machine lets it, so that this
+        one waits for its turn. ``most`` keeps the limits for one round."""
+        if order["session"] is None or order["right"] != actions.MACHINE_SSH:
+            return False
+        there = (order["machine"], order["role"])
+        if there not in most:
+            most[there] = self._at_once(*there)
+        limit = most[there]
+        return limit is not None and self._running(conn, order) >= limit
+
+    def _expire(self, conn: sqlite3.Connection, order: dict[str, Any], most: Limits) -> None:
+        """Close what waited too long: for the machine, or for the agent's own other commands."""
+        code = "agent_busy" if self._held(conn, order, most) else "expired"
+        self._close(conn, order, "expired", code)
+
+    def _waiting(
+        self,
+        conn: sqlite3.Connection,
+        machine: str,
+        now: datetime,
+        most: Limits,
+    ) -> Iterator[dict[str, Any]]:
+        """What waits, the oldest first, without the commands of an agent that has as many
+        running as the machine lets it: those wait for their turn, and others go first. One that
+        ended while it waited does come along, so that it is closed."""
+        for row in conn.execute(
+            SELECT + " WHERE machine = ? AND status = 'waiting' ORDER BY created_at, rowid",
+            (machine,),
+        ).fetchall():
+            order = dict(zip(COLUMNS, row, strict=True))
+            if self._held(conn, order, most) and self._ended(conn, order, now) is None:
+                continue
+            yield order
 
     def _untaken(self, conn: sqlite3.Connection, machine: str) -> dict[str, Any] | None:
         """The order the agent was given and did not confirm: perhaps it never arrived. One that
@@ -610,15 +666,14 @@ class Orders:
                 return None, stop
             if untaken is not None:  # its rights still stand: ``_to_stop`` just marked the others
                 return self._offer(conn, untaken, int(untaken["number"]), now), stop
-            waiting = conn.execute(
-                SELECT + " WHERE machine = ? AND status = 'waiting' ORDER BY created_at, rowid",
-                (machine,),
-            ).fetchall()
-            for row in waiting:
-                order = dict(zip(COLUMNS, row, strict=True))
+            most: Limits = {}
+            for order in self._waiting(conn, machine, now, most):
                 why = self._ended(conn, order, now)
+                if why == "expired":
+                    self._expire(conn, order, most)
+                    continue
                 if why is not None:
-                    self._close(conn, order, "expired" if why == "expired" else "ended", why)
+                    self._close(conn, order, "ended", why)
                     continue
                 (last,) = conn.execute(
                     "SELECT MAX(number) FROM system_order WHERE machine = ?", (machine,)
@@ -656,8 +711,7 @@ class Orders:
             kind: call,
         }
 
-    @staticmethod
-    def _call(conn: sqlite3.Connection, order: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    def _call(self, conn: sqlite3.Connection, order: dict[str, Any]) -> tuple[str, dict[str, Any]]:
         """What the machine is asked: an action from its list, or a command in a session."""
         parameters = json.loads(order["parameters"])
         if order["session"] is None:
@@ -670,13 +724,18 @@ class Orders:
             "SELECT opened_at, ends_at FROM system_machine_session WHERE id = ?",
             (order["session"],),
         ).fetchone()
+        # The id and not the name: that can change, and another may get it later.
+        own_folder = (
+            order["right"] == actions.MACHINE_SSH
+            and self._at_once(order["machine"], order["role"]) is not None
+        )
         return "session", {
             "id": order["session"],
             "opened_at": int(datetime.fromisoformat(opened).timestamp()),
             "ends_at": int(datetime.fromisoformat(ends).timestamp()),
             "command": parameters["command"],
             "seconds": order["seconds"],
-        }
+        } | ({"agent": order["principal"]} if own_folder else {})
 
     def taken(self, machine: str, number: int) -> bool:
         """The agent has the order: it is not offered again, and the log masks from now on."""
@@ -932,6 +991,7 @@ class Orders:
         """End what nobody fetched, mark what never came back and forget what is over a year
         old. Returns the orders that were found lost just now."""
         lost = []
+        most: Limits = {}
         with self._store.unit() as conn:
             now = self.now()
             for row in conn.execute(
@@ -940,7 +1000,7 @@ class Orders:
                 order = dict(zip(COLUMNS, row, strict=True))
                 if order["status"] == WAITING:
                     if datetime.fromisoformat(order["created_at"]) + WAIT_FOR_AGENT <= now:
-                        self._close(conn, order, "expired", "expired")
+                        self._expire(conn, order, most)
                     continue
                 # An order that was never confirmed is over once it is not offered any more.
                 untaken = order["taken_at"] is None
