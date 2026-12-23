@@ -158,7 +158,8 @@ class Setting:
     or raises :class:`SettingError`. ``tied`` (on a secret) are the settings that decide
     where the secret is sent (the mail server for the SMTP password): while the secret is
     set on the server they are locked too, and changing one clears a secret saved on the
-    page, so nobody can point a saved secret at a server of their own."""
+    page, so nobody can point a saved secret at a server of their own. ``more``: nobody has to look
+    at it to get going; it is folded away at the end of its card."""
 
     key: str
     kind: Kind
@@ -176,6 +177,7 @@ class Setting:
     hint: str = ""
     check: Callable[[Any], Any] | None = None
     tied: tuple[str, ...] = ()
+    more: bool = False
 
     def __post_init__(self) -> None:
         if not ACTION_NAME.fullmatch(self.key):
