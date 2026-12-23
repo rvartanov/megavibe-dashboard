@@ -64,8 +64,9 @@ wegvalt; besluit 2 hieronder geeft daar antwoord op.
    **Kijk eerst de backup na:** een credential die met de sleutel van de machine is
    versleuteld, gaat open met `/var/lib/systemd/credential.secret`. Een backup met `/etc` en
    heel `/var/lib` bevat dan de kluis, de versleutelde sleutel én de sleutel daarop. Verzegel de
-   credential met de TPM (`systemd-creds encrypt --with-key=host+tpm2`), of laat
-   `credential.secret` buiten de backup. Na een herinstallatie komt de sleutel uit de
+   credential met de TPM (`systemd-creds encrypt --with-key=host+tpm2`; `systemd-analyze has-tpm2`
+   moet eerst `yes` zeggen, `partial` betekent dat er iets ontbreekt, zoals een bibliotheek), of
+   laat `credential.secret` buiten de backup. Na een herinstallatie komt de sleutel uit de
    wachtwoordbeheerder.
 5. **Veertien dagen om terug te gaan**, zoals in het productieplan. De oude kopie op
    `prod-host` gaat alleen eerder weg als de beheerder dat zegt.
@@ -85,8 +86,9 @@ Klaar betekent dat dit allemaal waar is. Het kan zonder de draaiende installatie
       ingeschakeld**: de server, de kluissleutel, bewaking, toezicht, exports en de backupkopie.
       Units en instellingen zijn regel voor regel vergeleken, en elk verschil heeft een reden:
       een pad, een luisteradres, of besluit 3 (openbare ingang, vertrouwde proxy).
-- [ ] De kluissleutel staat als credential op `home-host` (besluit 4), en de unit ervan geeft
-      gebruiker `mvd` een sleutel van 32 bytes in het geheugen.
+- [ ] De kluissleutel staat als credential op `home-host`, verzegeld met de TPM (besluit 4), en de
+      unit ervan geeft gebruiker `mvd` een sleutel van 32 bytes in een `tmpfs` met `noswap`. MVD
+      start ook zonder ([ADR 0024](../adr/0024-vault-after-restart.nl.md) besluit 1).
 - [ ] De dagelijkse export heeft een nieuwe deploy key op `home-host`; de oude wordt na de
       verhuizing ingetrokken.
 - [ ] De proxysite voor `mvd.example.test` alleen op het privéadres, met een certificaat via
@@ -201,7 +203,7 @@ machtigste geheimen in de kluis dan vervangen worden, kiest de beheerder.
 - Diensten op `prod-host` met één keer aanmelden vragen het aan MVD: aanmelden daar wacht dus
   ook op thuis.
 - Bij stroomuitval thuis stopt MVD. Het moet na een herstart vanzelf starten, zonder mens. De
-  kluis vergrendeld laten starten (issue #171) verandert dat, en wordt na de verhuizing besloten.
+  kluis op slot laten starten verandert dat: [ADR 0024](../adr/0024-vault-after-restart.nl.md).
 
 ## Open
 
