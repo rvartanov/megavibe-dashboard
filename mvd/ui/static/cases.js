@@ -63,13 +63,16 @@ export function caseRow(ctx, c, { closable, taskable = false }) {
       <textarea class="ds-textarea" name="note" rows="2" maxlength="4000" required></textarea></label>
       <button class="ds-btn" type="submit">${esc(ctx.t("cases.close_now"))}</button></form></details>`
     : "";
+  const problem = c.incident && !c.closed
+    ? `<br><a href="#/monitoring/problem/${Number(c.incident)}" aria-label="${esc(ctx.t("cases.see_problem_named", { name: caseTitle(ctx, c) }))}">${esc(ctx.t("cases.see_problem"))}</a>`
+    : "";
   // The person sees and changes the title before it becomes a task others read.
   const task = taskable && !c.closed
     ? `<br><a href="#/tasks?case=${esc(c.id)}" aria-label="${esc(ctx.t("cases.make_task_named", { name: caseTitle(ctx, c) }))}">${esc(ctx.t("cases.make_task"))}</a>`
     : "";
   return `<li class="mvd-route">${state}<span class="mvd-route__body"><strong>${esc(ctx.t(`case.kind.${c.kind}`))}</strong>
     <code>${esc(c.subject)}</code><br>${esc(lastText(ctx, c.last))}
-    <span class="ds-muted">${esc(ctx.t("cases.since", { date: formatDay(c.opened_at) }))}</span>${task}${close}</span></li>`;
+    <span class="ds-muted">${esc(ctx.t("cases.since", { date: formatDay(c.opened_at) }))}</span>${problem}${task}${close}</span></li>`;
 }
 
 // The section for a list of cases; empty text when there are none to show.

@@ -52,7 +52,8 @@ Who gets what:
   `concierge.case.watch`; when no person fills one, the maintainer. A monitoring incident is no
   second notice through its case.
 - **Monitoring**: the people on Settings › Notices (default the maintainer): a problem, that it
-  is still there, and its recovery. The mail with the details goes to those who chose mail or
+  is still there, and its recovery. It opens the page of that problem, where it can be given to
+  someone. The mail with the details goes to those who chose mail or
   both, or have no device. Severity 1 goes at once, by push and by mail, also in quiet hours and to
   who chose push only or nothing.
   An address set on the server (`MVD_MONITORING_*`) keeps getting every mail.

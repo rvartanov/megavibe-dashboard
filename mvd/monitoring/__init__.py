@@ -8,6 +8,8 @@ notice. Checks and alerts work without AI. See ``docs/domains/monitoring.md``.
 
 from __future__ import annotations
 
+import re
+
 from fastapi import APIRouter
 
 from mvd.core.context import Core
@@ -18,8 +20,8 @@ from mvd.core.links import LinkResolver, Target
 from mvd.core.settings import Kind, Setting, TopicStatus
 from mvd.core.tools import Tool
 from mvd.core.visits import Visits
-from mvd.monitoring import web
-from mvd.monitoring.actions import ACTIONS, ROLES, STATUS_READ, VISITORS_VIEW
+from mvd.monitoring import notify, web
+from mvd.monitoring.actions import ACTIONS, INCIDENT_READ, ROLES, STATUS_READ, VISITORS_VIEW
 from mvd.monitoring.agents import AgentChecks
 from mvd.monitoring.catalog import AlreadyInDatabase, OtherList
 from mvd.monitoring.editor import EditError
@@ -39,6 +41,7 @@ from mvd.monitoring.service import (
     Settings,
     TooSoon,
     UnknownCheck,
+    UnknownIncident,
     check_environment,
     load_registry,
 )
@@ -95,6 +98,7 @@ SETTINGS = (
 )
 
 JOB_RUN = "monitoring.run"
+_NUMBER = re.compile(r"[1-9][0-9]{0,9}")
 
 __all__ = [
     "DOMAIN",
@@ -160,7 +164,21 @@ def domain(settings: Settings | None = None) -> Domain:
                 return None
             return Target(found.name, f"#/monitoring/thing/{found.id}", "link.resource")
 
-        return {"resource": resource}
+        def incident(who: Principal, ref: str) -> Target | None:
+            if not core.permissions.allowed(who, INCIDENT_READ) or not _NUMBER.fullmatch(ref):
+                return None
+            try:
+                found = Service(core, settings).incident(int(ref))
+            except UnknownIncident:
+                return None
+            return Target(
+                found["system_name"] or found["system"],
+                notify.problem_page(int(ref)),
+                "link.incident",
+                "closed" if found["closed_at"] else "open",
+            )
+
+        return {"resource": resource, "incident": incident}
 
     return Domain(
         name="monitoring",

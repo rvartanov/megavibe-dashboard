@@ -45,6 +45,7 @@ from mvd.monitoring.runner import Outcome
 
 PREFIX = "MVD_MONITORING_"
 DEFAULT_LANGUAGE = "nl"
+PAGE = "#/monitoring"
 MARK_TEXT = {
     "bad": "\N{BLACK CIRCLE} ",
     "worse": "\N{BLACK UP-POINTING TRIANGLE} ",
@@ -55,6 +56,11 @@ TONE = {
     "worse": ("bad", "#fff0f1", "#a32632", "#a32632"),
     "ok": ("ok", "#ecfbf1", "#169d43", "#117934"),
 }
+
+
+def problem_page(incident: int | None) -> str:
+    """The page of one problem inside MVD; the Monitoring page for a notice without one."""
+    return PAGE if incident is None else f"{PAGE}/problem/{incident}"
 
 
 class NotifyError(RuntimeError):
@@ -142,6 +148,7 @@ class Item:
     mark: str
     title: str
     lines: list[str]
+    link: str | None = None
 
 
 @dataclass(frozen=True)
@@ -189,7 +196,11 @@ def build(
         mark = _mark(o)
         if mark != "ok":
             lines.append(t("mail.line.status", status=t(f"mail.status.{o.observation.status}")))
-        items.append(Item(mark, system, lines))
+        # Only from MVD's own page: an address set on the server may be another one.
+        page = None
+        if link and link.endswith("/" + PAGE) and o.incident is not None:
+            page = link.removesuffix(PAGE) + problem_page(o.incident.id)
+        items.append(Item(mark, system, lines, page))
     bad = sum(1 for i in items if i.mark != "ok")
     good = len(items) - bad
     if bad and good:
@@ -226,7 +237,10 @@ def render_text(mail: Mail) -> str:
     out = [f"{mail.head}, {mail.when}", ""]
     for it in mail.items:
         prefix = MARK_TEXT[it.mark] + (t("mail.text.worse") if it.mark == "worse" else "")
-        out += [prefix + it.title] + ["  " + x for x in it.lines] + [""]
+        out += [prefix + it.title] + ["  " + x for x in it.lines]
+        if it.link:
+            out.append("  " + t("mail.text.problem", url=it.link))
+        out.append("")
     if mail.link:
         out += [t("mail.text.status_page", url=mail.link), ""]
     out.append(mail.footer)
@@ -267,6 +281,12 @@ def render_html(mail: Mail) -> str:
     for it in mail.items:
         cls, tint, edge, word = TONE[it.mark]
         lines = "".join(f'<div class="sec" style="{LINE_STYLE}">{_esc(x)}</div>' for x in it.lines)
+        if it.link:
+            lines += (
+                f'<div style="{LINE_STYLE}margin-top:8px;"><a class="w-{cls}" '
+                f'href="{_esc(it.link)}" style="display:inline-block;padding:8px 0;'
+                f'font-weight:600;color:{word};">{_esc(t("mail.item.link"))}</a></div>'
+            )
         parts.append(
             '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
             'style="margin:0 0 12px;"><tr>'

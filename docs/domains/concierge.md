@@ -29,7 +29,8 @@ A case closes by itself when its signal clears, or by hand with a note.
 
 A signal keeps the catalogue key of its text, our own text in both languages where the
 publishing domain gives one (a monitoring summary), and short plain values from the event.
-Signals and notes are data: they grant nothing. The start page shows the open cases first; the
+Signals and notes are data: they grant nothing. A `monitoring.incident` case gives the number of
+its problem as `incident`, and the page links to it. The start page shows the open cases first; the
 Concierge page lists them with a form to close one with a note.
 
 The handlers run in the process that publishes the event, also `mvd monitoring run` from a

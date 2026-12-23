@@ -228,7 +228,8 @@ def test_a_problem_and_its_recovery_push_and_mail_by_default(tmp_path: Path) -> 
     assert watch.go("failed") == "sent"
     (found,) = queued(watch.core, watch.boss)
     assert found["title"] == "Storing / Problem"
-    assert (found["link"], found["way"]) == ("#/monitoring", "push_only")
+    # On the problem itself: there it can be looked at and given to someone.
+    assert (found["link"], found["way"]) == ("#/monitoring/problem/1", "push_only")
     assert watch.mails == ["boss@example.test"]
     watch.go("healthy", 3)
     assert queued(watch.core, watch.boss)[0]["counts"] == {"monitoring": 2}

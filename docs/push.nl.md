@@ -55,7 +55,8 @@ Wie krijgt wat:
   `concierge.case.watch`; vult geen mens zo'n rol, dan de beheerder. Een storing uit de bewaking
   geeft niet nog een melding via zijn zaak.
 - **Bewaking**: de mensen op Instellingen › Meldingen (standaard de beheerder): een storing, dat
-  die er nog is, en het herstel. De mail met de details gaat naar wie mail of beide koos, of geen
+  die er nog is, en het herstel. Hij opent de pagina van die storing, waar je hem aan iemand kunt
+  geven. De mail met de details gaat naar wie mail of beide koos, of geen
   apparaat heeft. Ernst 1 gaat meteen, per push en per mail, ook in stille uren en naar wie alleen
   push of niets koos. Een adres dat
   op de server staat (`MVD_MONITORING_*`) blijft elke mail krijgen.

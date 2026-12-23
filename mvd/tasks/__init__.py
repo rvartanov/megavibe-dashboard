@@ -66,6 +66,7 @@ from mvd.tasks.store import (
     check_choice,
     check_due,
     check_labels,
+    check_link_filter,
     check_links,
     clean,
     parse_id,
@@ -356,6 +357,7 @@ class Service:
         label: object = None,
         due_before: object = None,
         query: object = None,
+        link: object = None,
         old: bool = False,
         limit: int = LIST_LIMIT,
     ) -> list[dict[str, Any]]:
@@ -383,6 +385,7 @@ class Service:
             label=None if label is None else clean(label, "a label", MAX_TITLE),
             due_before=check_due(due_before),
             query=None if not query else clean(query, "query", MAX_TITLE),
+            link=None if link is None else check_link_filter(link),
             old=old,
             limit=limit,
         )
@@ -800,6 +803,7 @@ def router(core: Core) -> APIRouter:
         label: str | None = None,
         due_before: str | None = None,
         query: str | None = None,
+        link: str | None = Query(default=None, max_length=MAX_REF),
         old: bool = False,
         limit: int = Query(default=LIST_LIMIT, ge=1, le=LIST_LIMIT),
     ) -> dict[str, Any]:
@@ -813,6 +817,7 @@ def router(core: Core) -> APIRouter:
                 label=label,
                 due_before=due_before,
                 query=query,
+                link=link,
                 old=old,
                 limit=limit,
             )

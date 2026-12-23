@@ -18,8 +18,8 @@ the API, the MCP tools, the page, pings, and the tasks from conversations and fr
 - An **owner** is a person or agent (name or id), `role:<name>`, `group:<name>`, `me`, or
   nobody. MVD refuses an owner who cannot read the board: by its own or its groups' rights, or
   through a role it fills. An owner who loses that right stays, shown with `can_read: false`.
-- A **link** is a kind (`conversation`, `message`, `case`, `page`, `resource`, `approval`,
-  `url`) and a reference, never a copy of what it points at. `GET /tasks/{id}` and `task_get`
+- A **link** is a kind (`conversation`, `message`, `case`, `incident` (a problem of monitoring), `page`,
+  `resource`, `approval`, `url`) and a reference, never a copy of what it points at. `GET /tasks/{id}` and `task_get`
   answer in `links` the title, state and page of each, asked from the domain that owns it with
   the viewer's own rights; one you may not read answers `available: false`, like one that does
   not exist.
@@ -61,8 +61,9 @@ Under `/api/tasks`:
 
 - `GET /boards`, `POST /boards` `{"name", "title", "labels"?}`,
   `PATCH /boards/{name}` `{"title"?, "labels"?, "archived"?}`
-- `GET /tasks?board=&owner=&status=&label=&due_before=&query=&old=&limit=` (`owner=me`
-  includes your groups and roles, `owner=nobody` finds unowned tasks), `POST /tasks`
+- `GET /tasks?board=&owner=&status=&label=&due_before=&query=&link=&old=&limit=` (`owner=me`
+  includes your groups and roles, `owner=nobody` finds unowned tasks, `link=incident` finds
+  every task with a link of that kind and `link=incident:7` those about one thing), `POST /tasks`
   `{"title", "board"?, "text"?, "owner"?, "due"?, "priority"?, "labels"?, "links"?}`
 - `GET /boards/{name}/owners`: who can own a task there, for who may set an owner; whose
   changes there all wait for approval gets only themselves
