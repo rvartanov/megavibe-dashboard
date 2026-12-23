@@ -28,12 +28,13 @@ from pathlib import Path
 from typing import IO, Any
 
 from mvd_agent.runner import Refused
+from mvd_agent.runner.folders import Place
 from mvd_agent.runner.gate import Command
+from mvd_agent.runner.policy import MAX_AT_ONCE
 
 SYSTEMD_RUN = "/usr/bin/systemd-run"
 SYSTEMCTL = "/usr/bin/systemctl"
 SLICE = "mvd-orders.slice"
-MAX_AT_ONCE = 5
 KEEP_OUTPUT = 64 * 1024 * 1024
 SEND_OUTPUT = 256 * 1024
 KEEP_SECONDS = 30 * 24 * 3600
@@ -52,6 +53,11 @@ def unit(number: int) -> str:
 @dataclass
 class _Running:
     stop: threading.Event = field(default_factory=threading.Event)
+    whose: tuple[str, str] | None = None  # the account and the agent
+
+
+def _whose(command: Command) -> tuple[str, str] | None:
+    return None if command.agent is None else (command.account, command.agent)
 
 
 class Work:
@@ -93,6 +99,14 @@ class Work:
         with self._changed:
             return len(self._running) >= MAX_AT_ONCE
 
+    def busy(self, command: Command) -> bool:
+        """Whether this agent has as many commands running as the policy lets it."""
+        if command.at_once is None:
+            return False
+        whose = _whose(command)
+        with self._changed:
+            return sum(r.whose == whose for r in self._running.values()) >= command.at_once
+
     def refuse(self, number: int, code: str) -> bool:
         """Keep that an order was refused after its number was taken: it will not come again, so
         MVD has to hear it even when the courier fails now. False when it could not be kept."""
@@ -104,7 +118,7 @@ class Work:
             self._changed.notify_all()
         return True
 
-    def start(self, command: Command) -> None:
+    def start(self, command: Command, place: Place | None = None) -> None:
         """Start the command; its record is on disk before anything runs."""
         try:
             account = pwd.getpwnam(command.account)
@@ -114,11 +128,11 @@ class Work:
             self._write({"number": command.number, "status": "running", "at": int(self._now())})
         except OSError:
             raise Refused("record_failed") from None
-        running = _Running()
+        running = _Running(whose=_whose(command))
         with self._changed:
             self._running[command.number] = running
         follow = threading.Thread(
-            target=self._follow, args=(command, account, running), daemon=True
+            target=self._follow, args=(command, account, running, place), daemon=True
         )
         try:
             follow.start()
@@ -127,17 +141,25 @@ class Work:
                 del self._running[command.number]
             raise Refused("runner_failed") from None
 
-    def argv(self, command: Command, account: pwd.struct_passwd) -> list[str]:
+    def argv(
+        self, command: Command, account: pwd.struct_passwd, place: Place | None = None
+    ) -> list[str]:
         """The call that makes the unit. Nothing in the command is expanded or read by a shell."""
         limits = [
             f"RuntimeMaxSec={command.seconds + 30}",  # the runner's own clock comes first
             "TimeoutStopSec=10",
-            "MemoryMax=80%",
+            f"MemoryMax={command.memory_percent}%",
             "TasksMax=1024",
             "UMask=0077",
         ]
         if account.pw_uid != 0:
             limits.append("NoNewPrivileges=yes")
+        start = account.pw_dir if command.own_account else "/"
+        environment = {"LC_ALL": "C.UTF-8"}
+        if place is not None:
+            start = place.home
+            limits += place.properties()
+            environment |= place.environment()
         return [
             self._systemd_run,
             "--quiet",
@@ -149,19 +171,25 @@ class Work:
             f"--unit={unit(command.number)}",
             f"--slice={SLICE}",
             f"--uid={command.account}",
-            f"--working-directory={account.pw_dir if command.own_account else '/'}",
+            f"--working-directory={start}",
             # Otherwise systemd names the unit after the command, for all to read in its log.
             f"--description=MVD order {command.number}",
-            "--setenv=LC_ALL=C.UTF-8",
+            *(f"--setenv={name}={value}" for name, value in environment.items()),
             *(f"--property={limit}" for limit in limits),
             "--",
             *command.argv,
         ]
 
-    def _follow(self, command: Command, account: pwd.struct_passwd, running: _Running) -> None:
+    def _follow(
+        self,
+        command: Command,
+        account: pwd.struct_passwd,
+        running: _Running,
+        place: Place | None,
+    ) -> None:
         result: dict[str, Any] = {"status": "failed", "code": "runner_failed"}
         try:
-            result = self._run(command, account, running)
+            result = self._run(command, account, running, place)
         except OSError:
             self._halt(command.number)
         finally:
@@ -174,7 +202,11 @@ class Work:
                 self.forget()
 
     def _run(
-        self, command: Command, account: pwd.struct_passwd, running: _Running
+        self,
+        command: Command,
+        account: pwd.struct_passwd,
+        running: _Running,
+        place: Place | None,
     ) -> dict[str, Any]:
         ends = time.monotonic() + command.seconds
         why: str | None = None
@@ -184,7 +216,7 @@ class Work:
         with (
             self._open_output(command.number) as kept,
             subprocess.Popen(  # noqa: S603 (a fixed program; the command passed every check)
-                self.argv(command, account),
+                self.argv(command, account, place),
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,

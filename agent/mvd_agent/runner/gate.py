@@ -25,6 +25,9 @@ class Command:
     account: str
     seconds: int
     own_account: bool = False  # the role's own: the runner makes it, and it starts at home
+    agent: str | None = None  # whose folder it runs in, where every agent of the role has one
+    at_once: int | None = None
+    memory_percent: int = policy.MEMORY_PERCENT
 
 
 @dataclass(frozen=True)
@@ -94,6 +97,9 @@ class Gate:
         if left < 1:
             raise Refused("session_over")
         root = order.right == "root"
+        own_folder = role.at_once is not None and not root
+        if own_folder != (line.agent is not None):
+            raise Refused("agent_differs")  # MVD and this machine do not agree on the folders
         return Command(
             number=order.number,
             role=order.role,
@@ -102,4 +108,7 @@ class Gate:
             account="root" if root else role.account,
             seconds=min(line.seconds, left),
             own_account=not root,
+            agent=line.agent,
+            at_once=role.at_once if own_folder else None,
+            memory_percent=policy.MEMORY_PERCENT if root else role.memory_percent,
         )
