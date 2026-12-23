@@ -225,11 +225,12 @@ Superseded in wording and layout by [monitoring.md](monitoring.md); the routes b
 - **Environment wins and locks.** A value set in the environment (or a systemd credential)
   keeps working unchanged and shows as read only "set on the server"; that is the migration
   promise for the running install and needs no import. Clear it on the server to edit in MVD.
-- The Settings page has one card per topic; each card starts with a status line (icon +
-  "Works" / "Not set up: <what is missing>") and typed fields with an explicit Save.
+- The Settings page has one card per topic. Closed, a card is one line: its name and a status
+  (icon + "Works" / "Not set up: <what is missing>"); open, it has typed fields with one
+  explicit Save.
 
 ### 3.2 Secrets
-- Never shown back, anywhere. A secret field is write only: "Set" / "Replace" / "Remove",
+- Never shown back, anywhere. A secret field is write only: type a new one and Save, or "Remove",
   with "set on 21-12-2026 by <name>" or "from the server credential".
 - Storage: the vault, reserved folder `mvd/` (`mvd/mail-smtp-password`, `mvd/dns-transip-key`),
   through a small `SecretStore` port in core that the security domain implements and
@@ -312,9 +313,10 @@ only what sections 2.8 and 2.11 already list. No domain tiles; the nav is the wa
 
 ## 5. First run: setup checklist on Reception
 
-Shown as the first block while a required step is open; "Hide" appears when the required
-ones are done; always reachable from Settings › About. One line per step: status icon, what,
-why in six words, a link. Computed from `GET /core/settings/status` plus the lists.
+Shown while a required step is open: as the first block, or right after what waits on you
+when something does. "Hide" appears when the required ones are done; always reachable from
+Settings › About. One line per step still to do: status icon, what, why in six words, a link;
+the finished steps fold away behind "Done: N". Computed from `GET /core/settings/status` plus the lists.
 
 | # | Step | Done when | Goes to |
 |---|---|---|---|

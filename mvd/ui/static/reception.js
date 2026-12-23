@@ -1,5 +1,5 @@
-// The Reception (docs/design/product.md sections 4 and 5): the first set-up while it is not
-// done, what waits on you, then the estate, the
+// The Reception (docs/design/product.md sections 4 and 5): what waits on you and the first set-up
+// while it is not done (the set-up first when nothing waits), then the estate, the
 // agents and what happened recently. Composed here from the lists that exist: every block is
 // read only with its right (a refused read is recorded), all at once, and fails on its own.
 // Plain ES module, no build step. Every text goes through ctx.t, every interpolation through esc().
@@ -127,9 +127,13 @@ function setupSection(ctx, steps) {
       <span><a href="${s.href}">${esc(t(`setup.${s.id}`))}</a>${s.done ? "" : ` <span class="ds-muted">${esc(t(`setup.${s.id}.why`))}</span>`}</span></li>`;
   };
   const finished = steps.every((s) => s.done || s.optional);
+  // What is left to do shows; what is done folds away behind its count.
+  const left = steps.filter((s) => !s.done);
+  const ready = steps.filter((s) => s.done);
   return `<section class="ds-card mvd-setup" aria-labelledby="setup-title"><h2 id="setup-title">${esc(t("setup.title"))}</h2>
     <p class="ds-muted">${esc(t("setup.progress", { done, count: steps.length }))}</p>
-    <ol>${steps.map(row).join("")}</ol>
+    ${left.length ? `<ol>${left.map(row).join("")}</ol>` : ""}
+    ${ready.length ? `<details class="mvd-mon-more"><summary>${esc(t("setup.done_steps", { count: ready.length }))}</summary><ul>${ready.map(row).join("")}</ul></details>` : ""}
     ${finished ? `<p class="mvd-form-actions"><button class="ds-btn" type="button" data-setup-hide>${esc(t("setup.hide"))}</button>
       <span class="ds-hint">${esc(t("setup.hide.hint"))}</span></p>` : ""}</section>`;
 }
@@ -185,7 +189,7 @@ export async function showReception(ctx, changed) {
   if (location.hash !== shown) return;
   const estate = `${monitoring}${machines}${certificates}`;
   main.innerHTML = `<h1>${esc(t("reception.title"))}</h1>
-    <div class="mvd-reception">${setup}${waits}${used}
+    <div class="mvd-reception">${waitingCount(lists) ? `${waits}${used}${setup}` : `${setup}${waits}${used}`}
     ${estate || health ? `<section aria-labelledby="reception-estate"><h2 id="reception-estate">${esc(t("nav.group.estate"))}</h2>
     ${estate ? `<ul class="mvd-estate">${estate}</ul>` : ""}${health}</section>` : ""}
     ${agents ? `<section aria-labelledby="reception-agents"><h2 id="reception-agents">${esc(t("reception.agents.title"))}</h2>${agents}</section>` : ""}
@@ -196,7 +200,7 @@ export async function showReception(ctx, changed) {
   main.querySelector("[data-setup-hide]")?.addEventListener("click", () => {
     remembered.set(HIDDEN_KEY, "1");
     main.querySelector(".mvd-setup").remove();
-    main.querySelector("#waiting-title").focus();
+    main.querySelector("#waiting-title").focus({ preventScroll: true });
   });
   // Read when opened: most visits do not need it.
   main.querySelector("#reception-recent")?.addEventListener("toggle", async (event) => {
