@@ -36,7 +36,7 @@ def add_parser(commands: Any, t: Callable[[str], str]) -> None:
 
 
 def _terminal() -> bool:
-    return sys.stdin.isatty()
+    return sys.stdin.isatty() and sys.stdout.isatty()
 
 
 class Refused(Exception):
@@ -45,6 +45,7 @@ class Refused(Exception):
 
 def _password(args: argparse.Namespace, lang: str) -> int:
     from mvd.app import build_core
+    from mvd.core.credentials import CredentialError
     from mvd.core.oidc import KeyFileError
     from mvd.core.paths import InsecurePathError
     from mvd.core.storage import StorageError
@@ -62,7 +63,7 @@ def _password(args: argparse.Namespace, lang: str) -> int:
         print(exc, file=sys.stderr)
     except (EOFError, KeyboardInterrupt):
         print("\n" + i18n.translate("cli.password.stopped", lang), file=sys.stderr)
-    except (StorageError, InsecurePathError, KeyFileError, sqlite3.Error) as exc:
+    except (StorageError, InsecurePathError, KeyFileError, CredentialError, sqlite3.Error) as exc:
         print(i18n.translate("cli.password.failed", lang, reason=exc), file=sys.stderr)
     else:
         return EXIT_OK
@@ -123,33 +124,32 @@ def _new_password(lang: str) -> str:
 
 
 def _with_authenticator(core: Any, who: Any, password: str, lang: str) -> None:
-    """A fresh key and its first code; until that code the old authenticator keeps working."""
+    """A fresh key and its first code; until that code the old authenticator keeps working.
+
+    The key is stored only with that code: an open setup in the database can be read by
+    whoever is signed in as this person."""
     from mvd.core.credentials import CredentialError
 
-    core.credentials.totp_cancel(who)  # never the key of a setup someone began elsewhere
-    try:
-        secret, uri = core.credentials.totp_begin(who)
-        groups = " ".join(secret[i : i + 4] for i in range(0, len(secret), 4))
-        print(i18n.translate("cli.password.authenticator", lang, secret=groups, uri=uri))
-        for _ in range(TRIES):
-            code = _ask("cli.password.code", lang)
-            try:
-                _save(core, who, password, code)
-            except CredentialError:
-                print(i18n.translate("cli.password.wrong_code", lang), file=sys.stderr)
-            else:
-                return
-        raise Refused(i18n.translate("cli.password.stopped", lang))
-    finally:
-        core.credentials.totp_cancel(who)
+    secret, text, uri = core.credentials.totp_fresh(who)
+    groups = " ".join(text[i : i + 4] for i in range(0, len(text), 4))
+    print(i18n.translate("cli.password.authenticator", lang, secret=groups, uri=uri))
+    for _ in range(TRIES):
+        code = _ask("cli.password.code", lang)
+        try:
+            _save(core, who, password, (secret, code))
+        except CredentialError:
+            print(i18n.translate("cli.password.wrong_code", lang), file=sys.stderr)
+        else:
+            return
+    raise Refused(i18n.translate("cli.password.stopped", lang))
 
 
-def _save(core: Any, who: Any, password: str, code: str | None = None) -> None:
+def _save(core: Any, who: Any, password: str, fresh: tuple[bytes, str] | None = None) -> None:
     """The change, its audit entries and the notice to the person, in one transaction."""
     with core.store.atomic():
         actions = []
-        if code is not None:
-            replaced = core.credentials.totp_confirm(who, code)
+        if fresh is not None:
+            replaced = core.credentials.totp_set(who, *fresh)
             actions.append("core.totp.replace" if replaced else "core.totp.add")
         core.credentials.set_password(who, password)
         core.credentials.forget_failures(who)
@@ -165,7 +165,7 @@ def _tell(core: Any, who: Any, action: str) -> None:
     from mvd.core.push import PushError, both
     from mvd.core.web import METHODS_LINK
 
-    with contextlib.suppress(PushError):  # past the limit: the audit log still has it
+    with contextlib.suppress(PushError):  # no notice never undoes the change; the audit has it
         core.push.from_system(
             who, both("push.message.signin_change"), both("action." + action), METHODS_LINK
         )
