@@ -10,11 +10,13 @@ mailadres en meldingen staan op je eigen pagina's (Passkeys, Meldingen), nooit h
 
 - De pagina heeft één kaart per onderwerp: Algemeen, Mail, Waarschuwingen van bewaking, DNS,
   GitHub, Kluis, Deze server,
-  Achtergrondwerk, Over. Elke kaart begint met een statusregel: een icoon en een woord (Werkt,
-  Niet ingesteld, Probleem, Niet in gebruik), en wat er ontbreekt.
+  Achtergrondwerk, Over. Dicht is een kaart één regel: de naam, een icoon en een woord (Werkt,
+  Niet ingesteld, Probleem, Niet in gebruik), en wat er ontbreekt. Tik op de regel om de kaart
+  te openen; een kaart met een probleem staat al open.
 - Een kaart heeft één **Opslaan**. Die stuurt alleen wat je wijzigde, in één keer: past één
   waarde niet, dan wordt er niets opgeslagen en staat de reden bij dat veld. Een wachtwoord
-  heeft een eigen knop. **Terug naar standaard**, of een veld leegmaken, haalt een opgeslagen
+  gaat met dezelfde Opslaan mee: het wordt na de andere waarden opgeslagen, en lukt dat niet,
+  dan zegt de pagina wat wel en wat niet is opgeslagen. **Terug naar standaard**, of een veld leegmaken, haalt een opgeslagen
   waarde weg. Een leeg veld noemt zijn standaard. Wat je typte en nog niet opsloeg, blijft
   staan als iets anders wordt opgeslagen. Tijden
   zijn in 24 uur, `UU:MM`.
@@ -22,8 +24,8 @@ mailadres en meldingen staan op je eigen pagina's (Passkeys, Meldingen), nooit h
   instelling" voor een variabele die van vroeger nog werkt). Haal hem op de server weg om hem
   hier te wijzigen. Een waarde op de server die niet past, toont "De waarde op de server is
   niet geldig" naast het veld (nooit de waarde zelf), en de kaart noemt hem onder "Niet geldig".
-- Een geheim (het SMTP-wachtwoord, de DNS-sleutel, de sleutel van de GitHub App) is alleen te schrijven: **Instellen**, **Vervangen**,
-  **Weghalen**. Het wordt nooit teruggetoond. Zonder kluis is het veld grijs: "Heeft de kluis
+- Een geheim (het SMTP-wachtwoord, de DNS-sleutel, de sleutel van de GitHub App) is alleen te schrijven: typ een nieuwe en kies
+  **Opslaan**, of kies **Weghalen**; een leeg veld houdt wat er staat. Het wordt nooit teruggetoond. Zonder kluis is het veld grijs: "Heeft de kluis
   nodig, of een credential op de server".
 - Mail heeft **Stuur mij een testmail**: die gaat naar je eigen bevestigde mailadres.
 - Waarschuwingen van bewaking heeft **Wie krijgt waarschuwingen**: een vinkje per persoon, met één Opslaan. Iemand
@@ -54,7 +56,7 @@ mailadres en meldingen staan op je eigen pagina's (Passkeys, Meldingen), nooit h
   onder Achtergrondwerk. Een optionele taak die nooit draaide, toont "Niet in gebruik", geen
   waarschuwing. Elk item heeft `required` (`true` of `false`) in `GET /settings/status`.
 - Iets wijzigen vraagt om een verse inlog met een passkey (of een wachtwoord met een tweede
-  stap), hooguit 15 minuten oud, in de browser.
+  stap), hooguit 15 minuten oud, in de browser. De pagina vraagt erom op het moment dat je opslaat.
 
 ## Rechten
 

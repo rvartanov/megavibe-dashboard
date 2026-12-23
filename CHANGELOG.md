@@ -1,6 +1,8 @@
 # Changelog / Wijzigingen
 
 ## Unreleased / Niet uitgebracht
+- Settings reads as a list: a closed card is one line with its name and how it stands, and the line itself opens it. A password is saved with the card's one Save instead of a button of its own. The bare word "Default" under a field and the note about a fresh sign-in above the page are gone; the page still asks for that sign-in when you save.
+- Instellingen leest als een lijst: een dichte kaart is één regel met de naam en hoe het ervoor staat, en de regel zelf opent de kaart. Een wachtwoord gaat mee met de ene Opslaan van de kaart in plaats van een eigen knop. Het losse woord "Standaard" onder een veld en de zin over een verse inlog boven de pagina zijn weg; de pagina vraagt nog steeds om die inlog als je opslaat.
 - Visitors: programs that borrow the name of a recent Safari or Firefox, and one that always poses as the same old iPhone, now count as bots. Titles with a date or short numbers in them, as blogs and podcasts have, show in full; codes and telephone numbers still do not.
 - Bezoekers: programma's die zich voordoen als een recente Safari of Firefox, en een die altijd dezelfde oude iPhone nadoet, tellen nu als bot. Titels met een datum of korte getallen erin, zoals bij blogs en podcasts, staan er voluit; codes en telefoonnummers nog steeds niet.
 - New page Visitors: how many people come to every public site, which pages they open and where they came from, counted on the machine that serves the sites from Caddy's access logs (`mvd-agent-visits`). MVD gets totals per day; no address of a visitor is kept and nobody can be followed to the next day. Own right `monitoring.visitors.view`. Monitoring migration 6; ADR 0008 changed (#63).

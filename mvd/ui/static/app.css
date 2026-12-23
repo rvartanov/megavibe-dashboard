@@ -250,14 +250,18 @@ a.mvd-mon-row:hover .mvd-mon-row__body strong{text-decoration:underline}
 }
 
 /* Settings (#/settings): one card per topic, the status line first, fields stacked. */
-.mvd-settings{display:grid;gap:var(--space-4)}
-.mvd-settings__card{position:relative;display:grid;gap:var(--space-3)}
+.mvd-settings{display:grid;gap:var(--space-3)}
+.mvd-settings__card{position:relative;display:grid;gap:var(--space-3);padding:var(--space-3) var(--space-4)}
 .mvd-settings__card>h2,.mvd-settings__card>p{margin:0}
 .mvd-settings>h1,.mvd-settings>p{margin:0}
 #settings-status:empty{position:absolute}
-.mvd-settings__card>.mvd-mon-more{margin:0}
+.mvd-settings__fold>summary{min-height:var(--target-min);cursor:pointer}
+.mvd-settings__fold>summary>h2{display:inline;margin:0;font-size:var(--type-h3)}
+.mvd-settings__fold>summary>h2{margin-right:var(--space-2)}
+.mvd-settings__why{display:block;margin-top:var(--space-1);color:var(--secondary);font-size:var(--type-secondary)}
+.mvd-settings__fold[open]>summary{margin-bottom:var(--space-3)}
+.mvd-settings__body>p{margin:0}
 .mvd-settings__body{display:grid;gap:var(--space-3)}
-.mvd-settings__status{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2);margin:0}
 .mvd-settings__field{position:relative;display:grid;gap:var(--space-2);padding-top:var(--space-3);border-top:1px solid var(--line)}
 .mvd-settings__field p{margin:0}
 .mvd-settings__form{display:grid;gap:var(--space-3)}
