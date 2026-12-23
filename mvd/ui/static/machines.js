@@ -12,6 +12,7 @@ import { REPORT_ICONS, renderReport } from "/static/machine_report.js";
 import { renderOwnCaddy } from "/static/own_caddy.js";
 import { WATCH, watchLink } from "/static/watch_link.js";
 import { needsSignIn } from "/static/oauth.js";
+import { addPanel, bindAddPanels } from "/static/add_panel.js";
 
 const PAGE = "#/machines";
 const API = "/api/system/machines";
@@ -63,8 +64,9 @@ const versionText = (ctx, m) => (m.agent_version ? ctx.t("system.machine.version
 function machineRow(ctx, machine) {
   const { t } = ctx;
   const { label, icon } = stateOf(ctx, machine);
+  const sites = machine.counts?.sites;
   const counts = machine.counts
-    ? t("system.machine.row", { sites: machine.counts.sites, unmanaged: machine.unmanaged })
+    ? [t(sites === 1 ? "system.machine.sites.one" : "system.machine.sites", { count: sites }), machine.unmanaged ? t("system.machine.row_unmanaged", { count: machine.unmanaged }) : ""].filter(Boolean).join(", ")
     : machine.enrolled ? t("system.machine.no_report") : "";
   const expiry = machine.next_expiry ? t("system.machine.next_expiry", { date: formatDay(machine.next_expiry) }) : "";
   return `<li class="ds-card mvd-route">${icon}
@@ -93,7 +95,8 @@ function addForm(ctx) {
     <label class="ds-field"><span class="ds-label">${esc(ctx.t("system.machine.field"))}</span>
       <input class="ds-input" name="name" required maxlength="31" pattern="[a-z0-9][a-z0-9\\-]{0,30}" autocomplete="off" autocapitalize="none" spellcheck="false">
       <span class="ds-hint">${esc(ctx.t("system.machine.field_hint"))}</span></label>
-    <p class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(ctx.t("system.machine.add"))}</button></p>
+    <p class="ds-hint">${esc(ctx.t("system.machine.add_next"))}</p>
+    <p class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(ctx.t("system.machine.add_now"))}</button></p>
     <p id="system-machine-error" role="alert"></p></form>`;
 }
 
@@ -109,8 +112,9 @@ async function showList(ctx, has, shown) {
   const rows = `${own ? ownRow(ctx) : ""}${machines.map((m) => machineRow(ctx, m)).join("")}`;
   main.innerHTML = `<h1>${esc(t("domain.machines"))}</h1><p>${esc(t("system.machines.intro"))}</p>
     <div data-code></div>
-    ${rows ? `<ul class="mvd-routes">${rows}</ul>` : `<p>${esc(t(has(READ) ? "system.machines.none" : "system.machines.no_read"))}</p>`}
-    ${has(MANAGE) ? `<details class="mvd-fold"${machines.length ? "" : " open"}><summary>${esc(t("system.machine.add"))}</summary>${addForm(ctx)}</details>` : ""}`;
+    ${has(MANAGE) ? addPanel({ id: "system-machine-add", label: t("system.machine.add"), body: addForm(ctx), open: !machines.length }) : ""}
+    ${rows ? `<ul class="mvd-routes">${rows}</ul>` : `<p>${esc(t(has(READ) ? "system.machines.none" : "system.machines.no_read"))}</p>`}`;
+  bindAddPanels(main);
   const form = main.querySelector("#system-machine-form");
   form?.addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -143,7 +147,7 @@ function showCode(ctx, box, made) {
 
 function tabs(ctx, name, current) {
   const { t } = ctx;
-  return `<nav class="ds-tabs" aria-label="${esc(t("system.machine.tabs"))}">${TABS.map((tab) =>
+  return `<nav class="ds-tabs mvd-tabs" aria-label="${esc(t("system.machine.tabs"))}">${TABS.map((tab) =>
     `<a href="${PAGE}/${esc(name)}${tab === TABS[0] ? "" : `?tab=${tab}`}"${tab === current ? ' aria-current="page"' : ""}>${esc(t(`system.machine.tab.${tab}`))}</a>`).join("")}</nav>`;
 }
 
@@ -232,6 +236,7 @@ async function showMachine(ctx, has, { name, tab }, shown) {
   if (location.hash !== shown) return;
   main.innerHTML = `<p><a href="${PAGE}">${esc(t("system.machines.back"))}</a></p><h1>${esc(own ? t("system.machines.own") : name)}</h1>
     ${own ? "" : tabs(ctx, name, tab)}<div data-body></div>`;
+  main.querySelector(".mvd-tabs [aria-current]")?.scrollIntoView({ block: "nearest", inline: "nearest" });
   const box = main.querySelector("[data-body]");
   if (own) await renderOwnCaddy(ctx, box, has);
   else if (tab === "routes") await routesTab(ctx, box, machine, has);

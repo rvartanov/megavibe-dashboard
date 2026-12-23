@@ -23,6 +23,9 @@ The detailed design behind [ADR 0011](../adr/0011-one-product.md). Route names a
    each other (`page_tools.js`). Refresh keeps open what was open and warns before typed text is
    lost. Compact keeps one section open at a time; the choice is remembered per page on the
    device. A new group of sections takes `groupAttr`. Consent pages have none of this.
+9. Adding to a list is a button that says what it adds and opens its form in place, with the
+   cursor in the first field (`add_panel.js`): filled where adding is what people come for, plain
+   where it is not. A row of tabs that does not fit a phone stays on one line and scrolls sideways.
 
 ## 1. Information architecture
 

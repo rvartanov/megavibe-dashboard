@@ -5,8 +5,9 @@ import { esc } from "/static/ds/js/nav.js";
 import { formatDay } from "/static/ds/js/i18n.js";
 import {
   ACCESS_ICONS, API, NAME_PATTERN, bindOnce, bindRights, changer, confirmPart, errorText, idFromHash, keepOnce, loadRights, onEach, onceBoxes,
-  optional, quietIcon, recentPart, rights, rightsPart, rolesText, seenText, send,
+  optional, quietIcon, recentPart, rights, rightsPart, seenText, send,
 } from "/static/access.js";
+import { addPanel, bindAddPanels } from "/static/add_panel.js";
 
 const PAGE = "#/people";
 const MANAGE = "core.principal.manage";
@@ -24,16 +25,26 @@ function methodsText(ctx, methods) {
   ].filter(Boolean).join(", ");
 }
 
-function personRow(ctx, person, me) {
+// A row says in words how the person signs in and which roles they have, and what is still
+// to do: a person who cannot sign in yet leads to where that is set up.
+function personRow(ctx, person, me, may) {
   const { t } = ctx;
   const ways = methodsText(ctx, person.methods);
+  const own = person.id === me.id;
   const [icon, word, tone] = !person.active
     ? ["clock", "people.state.paused", "unknown"]
     : ways ? ["circle-check", "people.state.active", "healthy"] : ["circle-help", "people.state.no_way_in", "unknown"];
-  return `<li><a class="mvd-mon-row" href="${PAGE}/${esc(person.id)}">${quietIcon(ctx, icon, t(word), tone)}
-    <span class="mvd-mon-row__body"><strong>${esc(person.id === me.id ? t("people.you", { name: person.name }) : person.name)}</strong>
-    ${person.roles ? `<span>${esc(rolesText(ctx, person))}</span>` : ""}
-    <span class="ds-muted">${esc([ways || t("people.method.none"), seenText(ctx, person)].join(" · "))}</span></span></a></li>`;
+  const names = (person.roles || []).map((r) => r.name);
+  const roles = !person.roles ? "" : names.length ? t(names.length === 1 ? "people.row.role" : "people.row.roles", { names: names.join(", ") }) : t("people.row.no_role");
+  const state = [person.active ? "" : t("people.state.paused"), ways ? t("people.row.signs_in", { ways }) : t("people.state.no_way_in"), roles].filter(Boolean).join(" · ");
+  const todo = ways || !person.active
+    ? ""
+    : own ? `<a href="#/account">${esc(t("people.own_methods"))}</a>`
+      : may(LINK) && person.has_sign_in !== true ? `<a href="${PAGE}/${esc(person.id)}" aria-label="${esc(t("people.row.fix_named", { name: person.name }))}">${esc(t("people.row.fix"))}</a>` : "";
+  return `<li class="mvd-mon-row">${quietIcon(ctx, icon, t(word), tone)}
+    <span class="mvd-mon-row__body"><a href="${PAGE}/${esc(person.id)}"><strong>${esc(own ? t("people.you", { name: person.name }) : person.name)}</strong></a>
+    <span>${esc(state)}</span>
+    <span class="ds-muted">${esc(seenText(ctx, person))}</span>${todo}</span></li>`;
 }
 
 const linkUrl = (id) => `${API}/principals/${encodeURIComponent(id)}/link`;
@@ -54,15 +65,17 @@ async function showList(ctx) {
   const people = (await ctx.json(`${API}/principals`)).filter((p) => p.kind === "person");
   const active = people.filter((p) => p.active);
   const paused = people.filter((p) => !p.active);
-  const rows = (list) => `<ul class="mvd-mon-list">${list.map((p) => personRow(ctx, p, me)).join("")}</ul>`;
+  const rows = (list) => `<ul class="mvd-mon-list">${list.map((p) => personRow(ctx, p, me, may)).join("")}</ul>`;
   main.innerHTML = `<h1>${esc(t("people.title"))}</h1><p>${esc(t("people.intro"))}</p><p id="people-status" role="status"></p>${onceBoxes(ctx, me)}
-    ${may(MANAGE) ? `<details class="mvd-mon-more"><summary>${esc(t("people.add"))}</summary><form class="mvd-route-form" data-add>
+    ${may(MANAGE) ? addPanel({ id: "people-add", label: t("people.add"), body: `<form class="mvd-route-form ds-card" data-add>
       <label class="ds-field"><span class="ds-label">${esc(t("people.name"))}</span>
       <input class="ds-input" name="name" required maxlength="48" pattern="${NAME_PATTERN}" autocomplete="off" autocapitalize="none" spellcheck="false"><span class="ds-hint">${esc(t("people.name_hint"))}</span></label>
-      <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("people.add"))}</button></div></form></details>` : ""}
+      <p class="ds-hint">${esc(t(may(LINK) ? "people.add_next" : "people.add_next_other"))}</p>
+      <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("people.add_now"))}</button></div></form>` }) : ""}
     ${rows(active)}
     ${paused.length ? `<details class="mvd-mon-more"><summary>${esc(t("people.paused", { count: paused.length }))}</summary>${rows(paused)}</details>` : ""}`;
   bindOnce(ctx, main);
+  bindAddPanels(main);
   onEach(main)("form[data-add]", "submit", async (form, data) => {
     const button = form.querySelector("button[type=submit]");
     button.disabled = true;

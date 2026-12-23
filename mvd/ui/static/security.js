@@ -9,6 +9,7 @@ import { esc } from "/static/ds/js/nav.js";
 import { figurePage } from "/static/brand.js";
 import { rights } from "/static/access.js";
 import { aliasPart, bindMove, loadReach, moveForm, reachPart } from "/static/vault_reach.js";
+import { addPanel, bindAddPanels } from "/static/add_panel.js";
 
 const API = "/api/security";
 const HIDE_AFTER_MS = 60_000;
@@ -56,11 +57,12 @@ function itemRow(ctx, folder, name, { withFolder = false, more = false } = {}) {
         <textarea class="ds-input mvd-secret-input" name="secret" required maxlength="65536" rows="3" autocomplete="off" autocapitalize="none" spellcheck="false"></textarea></label>
         <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(ctx.t("vault.save"))}</button>
         <button class="ds-btn" type="button" data-cancel>${esc(ctx.t("vault.cancel"))}</button></div></form>
-      ${more ? `<details class="mvd-mon-more" data-more><summary aria-label="${esc(ctx.t("vault.more_named", { name }))}">${esc(ctx.t("vault.more"))}</summary><div aria-live="polite"></div></details>` : ""}</span>
+      </span>
     <span class="mvd-route__actions">
       <button class="ds-btn" type="button" data-show aria-label="${esc(ctx.t("vault.show_named", { name }))}">${esc(ctx.t("vault.show"))}</button>
       <button class="ds-btn" type="button" data-edit aria-label="${esc(ctx.t("vault.change_named", { name }))}">${esc(ctx.t("vault.change"))}</button>
-    </span></li>`;
+    </span>
+    ${more ? `<details class="mvd-mon-more mvd-item__more" data-more><summary aria-label="${esc(ctx.t("vault.more_named", { name }))}">${esc(ctx.t("vault.more"))}</summary><div aria-live="polite"></div></details>` : ""}</li>`;
 }
 
 // The folder MVD keeps its own secrets in (the SMTP password, the DNS key): its item names
@@ -77,23 +79,29 @@ function reservedBody(ctx, items) {
     ${items.length ? `<ul class="mvd-routes">${rows}</ul>` : `<p class="ds-muted">${esc(ctx.t("vault.folder.empty"))}</p>`}`;
 }
 
-function folderBody(ctx, folder, items, { more, reach }) {
+function folderBody(ctx, folder, items, { more, reach }, index) {
   const list = items.length
     ? `<ul class="mvd-routes">${items.map((n) => itemRow(ctx, folder, n, { more })).join("")}</ul>`
     : `<p class="ds-muted">${esc(ctx.t("vault.folder.empty"))}</p>`;
   const who = reach ? `<details class="mvd-mon-more" data-reach><summary>${esc(ctx.t("vault.reach.folder"))}</summary><div aria-live="polite"></div></details>` : "";
-  return `${list}${who}<details><summary>${esc(ctx.t("vault.add.title"))}</summary>
-    <form class="mvd-route-form" data-add="${esc(folder)}">
+  // Adding comes before who can reach the folder: it is what people open a folder for, after reading.
+  return `${list}${addPanel({ id: `vault-add-${index}`, label: ctx.t("vault.add.title"), quiet: true, body: `<form class="mvd-route-form ds-card" data-add="${esc(folder)}">
     <label class="ds-field"><span class="ds-label">${esc(ctx.t("vault.add.name"))}</span>
-    <input class="ds-input" name="name" required maxlength="128" autocomplete="off" spellcheck="false"></label>
+    <input class="ds-input" name="name" required maxlength="128" autocomplete="off" spellcheck="false"><span class="ds-hint">${esc(ctx.t("vault.add.name_hint"))}</span></label>
     <label class="ds-field"><span class="ds-label">${esc(ctx.t("vault.add.value"))}</span>
     <textarea class="ds-input mvd-secret-input" name="secret" required maxlength="65536" rows="3" autocomplete="off" autocapitalize="none" spellcheck="false"></textarea></label>
-    <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(ctx.t("vault.save"))}</button></div></form></details>`;
+    <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(ctx.t("vault.save"))}</button></div></form>` })}${who}`;
+}
+
+// A folder inside another shows its parents quietly, so the own name stands out.
+function folderName(folder) {
+  const at = folder.lastIndexOf("/");
+  return at < 0 ? `<strong>${esc(folder)}</strong>` : `<span><span class="ds-muted">${esc(folder.slice(0, at).split("/").join(" / "))} /</span> <strong>${esc(folder.slice(at + 1))}</strong></span>`;
 }
 
 function folderCard(ctx, folder, reserved) {
   const lock = reserved ? ` ${quietIcon(ctx, "shield", ctx.t("vault.reserved"))}<span class="ds-muted">${esc(ctx.t("vault.reserved"))}</span>` : "";
-  return `<li><details class="mvd-folder" ${groupAttr("vault-folders", "vault")} data-folder="${esc(folder)}"${reserved ? " data-reserved" : ""}><summary>${quietIcon(ctx, "layout-grid", ctx.t("vault.folder"))}<strong>${esc(folder)}</strong>${lock}</summary>
+  return `<li><details class="mvd-folder" ${groupAttr("vault-folders", "vault")} data-folder="${esc(folder)}"${reserved ? " data-reserved" : ""}><summary><span class="mvd-folder__mark" aria-hidden="true"></span>${quietIcon(ctx, "layout-grid", ctx.t("vault.folder"))}${folderName(folder)}${lock}</summary>
     <div class="mvd-folder__body" aria-live="polite"></div></details></li>`;
 }
 
@@ -127,12 +135,13 @@ export async function showSecurity(ctx) {
     <div class="mvd-vault-found" aria-live="polite"></div>
     <h2>${esc(ctx.t("vault.folders"))}</h2>
     ${folders.length ? `<ul class="mvd-tree mvd-folders">${folders.map((f) => folderCard(ctx, f, reserved.includes(f))).join("")}</ul>` : `<p class="ds-muted">${esc(ctx.t("vault.folders.empty"))}</p>`}
-    <details><summary>${esc(ctx.t("vault.folder.new"))}</summary>
-      <form class="mvd-route-form" data-new-folder>
+    ${addPanel({ id: "vault-folder-new", label: ctx.t("vault.folder.new"), quiet: true, body: `<form class="mvd-route-form ds-card" data-new-folder>
       <label class="ds-field"><span class="ds-label">${esc(ctx.t("vault.folder.name"))}</span>
       <input class="ds-input" name="name" required maxlength="128" autocomplete="off" spellcheck="false"><span class="ds-hint">${esc(ctx.t("vault.folder.name_hint"))}</span></label>
-      <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(ctx.t("vault.folder.create"))}</button></div></form></details>${old}</div>`;
+      <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(ctx.t("vault.folder.create"))}</button></div></form>` })}${old}</div>`;
   const root = ctx.main.querySelector(".mvd-vault");
+  bindAddPanels(root);
+  const folderDetails = [...root.querySelectorAll(".mvd-folder")];
 
   const status = (text) => { document.getElementById("vault-status").textContent = text; };
   const confirmBox = root.querySelector(".mvd-confirm");
@@ -211,7 +220,8 @@ export async function showSecurity(ctx) {
     };
     try {
       const answer = await ctx.json(`${API}/folders/${encodePath(details.dataset.folder)}/items`);
-      replace(answer.reserved ? reservedBody(ctx, answer.items) : folderBody(ctx, details.dataset.folder, answer.items, extra));
+      replace(answer.reserved ? reservedBody(ctx, answer.items) : folderBody(ctx, details.dataset.folder, answer.items, extra, folderDetails.indexOf(details)));
+      bindAddPanels(body);
     } catch (error) {
       if (error.signin) return location.reload();  // in a handler: the sign-in page
       replace(`<p class="ds-callout ds-callout--danger" role="alert">${esc(errorText(ctx, error))}</p>`);
