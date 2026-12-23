@@ -3,6 +3,7 @@
 // build step. Every text goes through ctx.t, every interpolation through esc().
 import { esc } from "/static/ds/js/nav.js";
 import { formatDateTime } from "/static/ds/js/i18n.js";
+import { agentShown, loadDisplayNames, roleShown } from "/static/actor.js";
 import { needsSignIn } from "/static/oauth.js";
 
 export const API = "/api/core";
@@ -84,17 +85,33 @@ export const seenText = (ctx, who) =>
     : ctx.t("access.never_seen");
 
 export const rolesText = (ctx, who) =>
-  !who.roles ? "" : who.roles.length ? who.roles.map((r) => r.name).join(", ") : ctx.t("access.no_role");
+  !who.roles ? "" : who.roles.length ? who.roles.map((r) => roleShown(r.name)).join(", ") : ctx.t("access.no_role");
 
 // Which agent a connection belongs to (ADR 0003 decision 19): people see and choose the agent.
 export const agentChoice = (ctx, people, { but = "", chosen = "" } = {}) => {
   const agents = people.filter((p) => p.kind === "agent" && p.active && !p.connection_of && p.id !== but && !p.name.startsWith("machine."));
   if (!agents.length) return "";
   return `<label class="ds-field"><span class="ds-label">${esc(ctx.t("agents.connection_of"))}</span>
-    <select class="ds-select" name="agent">${[["", ctx.t("agents.connection_of.none")], ...agents.map((a) => [a.id, a.name])]
+    <select class="ds-select" name="agent">${[["", ctx.t("agents.connection_of.none")], ...agents.map((a) => [a.id, agentShown(a.name)])]
       .map(([value, text]) => `<option value="${esc(value)}"${value === chosen ? " selected" : ""}>${esc(text)}</option>`).join("")}</select>
     <span class="ds-hint">${esc(ctx.t("agents.connection_of.hint"))}</span></label>`;
 };
+
+// The technical name under a display name: what keys, scopes and the record use.
+export const technicalName = (ctx, thing) =>
+  thing.display_name ? `<span class="ds-muted">${esc(ctx.t("access.technical_name", { name: thing.name }))}</span>` : "";
+
+export const displayNamePart = (ctx, thing) => `<details class="mvd-mon-more"><summary>${esc(ctx.t("access.display_name"))}</summary><form class="mvd-route-form" data-display-name>
+    <label class="ds-field"><span class="ds-label">${esc(ctx.t("access.display_name.label"))}</span>
+    <input class="ds-input" name="display_name" value="${esc(thing.display_name || "")}" maxlength="48" autocomplete="off"><span class="ds-hint">${esc(ctx.t("access.display_name.hint", { name: thing.name }))}</span></label>
+    <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(ctx.t("access.save"))}</button></div></form></details>`;
+
+export const bindDisplayName = (ctx, change, url) =>
+  onEach(ctx.main)("form[data-display-name]", "submit", (el, data) =>
+    change(async () => {
+      await send(ctx, `${url}/display-name`, "PUT", { display_name: data.get("display_name").trim() || null });
+      await loadDisplayNames(ctx.json);
+    }, "access.saved"));
 
 // A step that cannot be taken back sits behind one tap that says what it does.
 export const confirmPart = (ctx, { label, named, text, attr }) =>
@@ -110,11 +127,13 @@ export const keepOnce = (key, entry) => unseen.set(key, entry);
 
 export function onceBoxes(ctx, me) {
   for (const [key, entry] of unseen) if (entry.by !== me.id) unseen.delete(key);
+  const field = (f) => `<label class="ds-field"><span class="ds-label">${esc(f.label)}</span>
+      <input class="ds-input" readonly value="${esc(f.value)}"></label>
+      <button class="ds-btn" type="button" data-copy aria-label="${esc(ctx.t("access.copy_named", { name: f.label }))}">${esc(ctx.t("access.copy"))}</button>`;
   return [...unseen].map(([key, entry]) => `<div class="ds-callout ds-callout--success" data-once="${esc(key)}" tabindex="-1"><div class="ds-callout__body">
     <p><strong>${esc(entry.title)}</strong></p><p>${esc(entry.text)}</p>
-    ${entry.fields.map((f) => `<label class="ds-field"><span class="ds-label">${esc(f.label)}</span>
-      <input class="ds-input" readonly value="${esc(f.value)}"></label>
-      <button class="ds-btn" type="button" data-copy aria-label="${esc(ctx.t("access.copy_named", { name: f.label }))}">${esc(ctx.t("access.copy"))}</button>`).join("")}
+    ${entry.fields.map(field).join("")}
+    ${entry.more ? `<details class="mvd-mon-more"><summary>${esc(entry.more.label)}</summary>${entry.more.fields.map(field).join("")}</details>` : ""}
     <p class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="button" data-once-done="${esc(key)}">${esc(ctx.t("access.copied_all"))}</button></p></div></div>`).join("");
 }
 
@@ -148,12 +167,28 @@ export function bindOnce(ctx, box) {
   }
 }
 
-// The entry for a new connection's key: a token with the MCP address, or a secret address.
-export function credentialEntry(ctx, answer, name, role, by) {
-  const fields = answer.via === "url"
-    ? [{ label: ctx.t("agents.credential.url"), value: location.origin + answer.path }]
-    : [{ label: ctx.t("agents.credential.address"), value: `${location.origin}/mcp` }, { label: ctx.t("agents.credential.token"), value: answer.token }];
-  return { by, title: ctx.t("agents.credential.for", { name, role }), text: ctx.t(answer.via === "url" ? "agents.credential.once_url" : "agents.credential.once"), fields };
+// Where an AI service reaches MVD: the agents' own entrance when there is one (``me`` of
+// /api/core/me), else the address this page is on.
+export const agentsOrigin = (me) => me?.agents_origin || location.origin;
+
+// The entry for a new connection's key: a token with the MCP address, or a secret address. A
+// service that asks for a host, a header and its value gets those three ready to copy, so nobody
+// has to work out where "Bearer" goes.
+export function credentialEntry(ctx, answer, name, role, me) {
+  const origin = agentsOrigin(me);
+  const url = answer.via === "url";
+  const fields = url
+    ? [{ label: ctx.t("agents.credential.url"), value: origin + answer.path }]
+    : [{ label: ctx.t("agents.credential.address"), value: `${origin}/mcp` }, { label: ctx.t("agents.credential.token"), value: answer.token }];
+  const more = url ? null : {
+    label: ctx.t("agents.credential.parts"),
+    fields: [
+      { label: ctx.t("agents.credential.host"), value: new URL(origin).host },
+      { label: ctx.t("agents.credential.header"), value: "Authorization" },
+      { label: ctx.t("agents.credential.value"), value: `Bearer ${answer.token}` },
+    ],
+  };
+  return { by: me.id, title: ctx.t("agents.credential.for", { name, role }), text: ctx.t(url ? "agents.credential.once_url" : "agents.credential.once"), fields, more };
 }
 
 // One handler for every change on a page: do it, draw the page again, say what happened.

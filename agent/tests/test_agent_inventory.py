@@ -57,6 +57,10 @@ def test_units() -> None:
         ("a@tty1.service", "a@.service"),
         ("a@main.service", "a@main.service"),
         ("run-u5.service", None),
+        ("run-r0a1b2c.service", None),
+        ("run-p12-i34.timer", None),
+        ("run-backup.service", "run-backup.service"),
+        ("run-u5x.service", "run-u5x.service"),
         ("●", None),
     ],
 )

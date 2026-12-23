@@ -7,6 +7,7 @@ import { figure, figurePage } from "/static/brand.js";
 import { boot, esc, markCurrent, pageFromHash } from "/static/ds/js/nav.js";
 import { menuIcons, menuModel } from "/static/menu.js";
 import { applyStoredTheme, bindAccountMenu, remembered } from "/static/account_menu.js";
+import { loadDisplayNames } from "/static/actor.js";
 import { createI18n, formatDateTime, formatDay, resolveLocale } from "/static/ds/js/i18n.js";
 import { showMonitoring } from "/static/monitoring.js";
 import { showAgents } from "/static/agents.js";
@@ -760,7 +761,7 @@ function bindConcierge() {
 }
 
 async function start() {
-  const [person, menu] = await Promise.all([json("/api/core/me"), json("/api/core/nav")]);
+  const [person, menu] = await Promise.all([json("/api/core/me"), json("/api/core/nav"), loadDisplayNames(json)]);
   me = person;
   useLanguage(person.language);
   await renderNav(menu);

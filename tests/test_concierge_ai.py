@@ -1407,13 +1407,24 @@ def test_a_refusal_says_why_without_the_providers_words(
     assert "made-up-key" not in str(caught.value)
 
 
-def test_no_connection_and_a_broken_answer(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(
+    ("error", "free"),
+    [
+        (httpx2.ConnectError, True),  # nothing was sent
+        (httpx2.ConnectTimeout, True),
+        (httpx2.ReadTimeout, False),  # it was, and may be charged
+        (httpx2.RemoteProtocolError, False),
+    ],
+)
+def test_only_a_request_that_was_never_sent_costs_nothing(
+    monkeypatch: pytest.MonkeyPatch, error: type[httpx2.TransportError], free: bool
+) -> None:
     def gone(_: httpx2.Request) -> httpx2.Response:
-        raise httpx2.ConnectError("no route")
+        raise error("no route")
 
     with pytest.raises(model.ModelError) as caught:
         _send(monkeypatch, gone)
-    assert (caught.value.code, caught.value.free) == ("provider_unreachable", False)
+    assert (caught.value.code, caught.value.free) == ("provider_unreachable", free)
 
 
 def test_nobody_waits_for_a_silent_provider_that_may_not_go_on(
@@ -1641,6 +1652,46 @@ def test_a_look_that_did_not_end_well(
     assert runner.run_once(core, _later(core)) is (how == "stopped")
     if how == "stopped":
         assert _notes(core, case) == ["now I see"]
+
+
+def test_a_case_comes_with_what_is_known(core: Core, maintainer: Principal, fake: Any) -> None:
+    """The check itself, the last note on the same thing and the tasks that name it, so that it
+    neither asks for a list of all nor makes a task twice."""
+    provider = fake(_answer("Known."))
+    _alone(core, maintainer, "undoable", "tasks.*")
+    earlier = _case(core)
+    Cases(core.store).close(maintainer, earlier, "accepted until the spring")
+    tools_of(core)["task_create"].handler(maintainer, {"title": "update web-a"})
+    _case(core)
+    runner.run_once(core, _later(core))
+    [first] = provider.sent[0]["messages"]
+    told = json.loads(first["content"])
+    assert told["earlier_cases"][0]["note"] == "accepted until the spring"
+    assert "update web-a" in told["tasks_that_name_it"]
+    assert "check_now" not in told  # the role may not read it
+
+
+def test_work_by_itself_is_rounded_off(core: Core, maintainer: Principal, fake: Any) -> None:
+    dear = replace(_answer("", ADD), cost=400_000)
+    provider = fake(dear, _answer("That is all."))
+    _alone(core, maintainer, "undoable", "tasks.*")
+    case = _case(core)
+    runner.run_once(core, _later(core))
+    assert [s["last"] for s in provider.sent] == [False, True]
+    [note] = _notes(core, case)
+    assert note.startswith("That is all.")
+    assert "task_create" in note  # what it asked with that answer was still done
+
+
+def test_one_day_does_not_use_up_the_month(core: Core, maintainer: Principal, fake: Any) -> None:
+    provider = fake(_answer("well"))
+    _alone(core, maintainer, "asks")
+    case = _case(core)
+    _spent(core, case, 5)  # a tenth of the half of 100
+    assert runner.run_once(core, _later(core)) is False
+    assert provider.sent == []
+    tomorrow = Ai(core, lambda: datetime.now(UTC) + timedelta(days=1))
+    assert tomorrow.spent(alone=True, today=True) == 0
 
 
 def test_the_language_of_notes_is_a_setting(core: Core, maintainer: Principal, fake: Any) -> None:
@@ -1904,6 +1955,7 @@ def test_mvd_alone_changes_the_task_it_works_on(
 def test_a_failed_task_says_so_and_a_loop_ends(
     core: Core, maintainer: Principal, fake: Any
 ) -> None:
+    core.settings.save(MONTH, 1000, "person:maintainer")  # what it cost is not known here
     provider = fake(*[RuntimeError("x")] * 20)
     _alone(core, maintainer, "undoable", "tasks.*")
     core.settings.save(PER_HOUR, 200, "person:maintainer")

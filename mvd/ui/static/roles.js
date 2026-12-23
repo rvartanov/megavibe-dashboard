@@ -6,8 +6,9 @@ import { figurePage } from "/static/brand.js";
 import { formatDay } from "/static/ds/js/i18n.js";
 import {
   ACCESS_ICONS, API, NAME_PATTERN, bindRights, changer, confirmPart, errorText, idFromHash, loadRights, onEach, optional, quietIcon, rights,
-  rightsPart, send,
+  rightsPart, bindDisplayName, displayNamePart, send, technicalName,
 } from "/static/access.js";
+import { agentShown, loadDisplayNames, roleShown } from "/static/actor.js";
 import { bindRoleVault, loadRoleVault, outsideVault, roleVaultPart } from "/static/vault_reach.js";
 
 const PAGE = "#/roles";
@@ -15,14 +16,14 @@ const MANAGE = "core.role.manage";
 const PRESETS = ["", "viewer"];
 
 const open = (role) => role.assignments.filter((a) => !a.ended_at && (!a.ends_at || Date.parse(a.ends_at) > Date.now()));
-const holderName = (a) => a.principal_name || a.group_name || a.group || a.principal;
+const holderName = (a) => (a.principal_name && agentShown(a.principal_name)) || a.group_name || a.group || a.principal;
 
 function roleRow(ctx, role) {
   const { t } = ctx;
   const names = open(role).map(holderName);
   const facts = [names.length ? t("roles.filled", { names: names.join(", ") }) : t("roles.assignments.empty"), t("roles.count", { count: role.grants.length })];
   return `<li><a class="mvd-mon-row" href="${PAGE}/${esc(role.id)}">${quietIcon(ctx, role.active ? "circle-check" : "clock", t(role.active ? "roles.active" : "roles.paused"), role.active ? "healthy" : "unknown")}
-    <span class="mvd-mon-row__body"><strong>${esc(role.name)}</strong>${role.alias ? `<span>${esc(t("roles.also", { name: role.alias }))}</span>` : ""}${role.description ? `<span>${esc(role.description)}</span>` : ""}
+    <span class="mvd-mon-row__body"><strong>${esc(roleShown(role.name))}</strong>${technicalName(ctx, role)}${role.alias ? `<span>${esc(t("roles.also", { name: role.alias }))}</span>` : ""}${role.description ? `<span>${esc(role.description)}</span>` : ""}
     <span class="ds-muted">${esc(facts.join(" · "))}</span></span></a></li>`;
 }
 
@@ -96,6 +97,16 @@ function namesPart(ctx, role) {
     <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("access.save"))}</button></div></form></details>`;
 }
 
+// What the role is told: how to work in it. Whoever fills the role reads it when it connects.
+function briefingPart(ctx, role) {
+  const { t } = ctx;
+  return `<details class="mvd-mon-more"${role.briefing ? " open" : ""}><summary>${esc(t("roles.briefing"))}</summary><form class="mvd-route-form" data-briefing>
+    <label class="ds-field"><span class="ds-label">${esc(t("roles.briefing.label"))}</span>
+    <textarea class="ds-textarea" name="briefing" rows="8" maxlength="8000">${esc(role.briefing || "")}</textarea>
+    <span class="ds-hint">${esc(t("roles.briefing.hint"))}</span></label>
+    <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("access.save"))}</button></div></form></details>`;
+}
+
 async function showRole(ctx, id) {
   const { t, main } = ctx;
   const { me, may } = await rights(ctx);
@@ -120,10 +131,10 @@ async function showRole(ctx, id) {
     : role.active
       ? confirmPart(ctx, { label: t("roles.pause"), text: t("roles.pause_text"), attr: 'data-active="0"' })
       : `<button class="ds-btn" type="button" data-active="1">${esc(t("roles.resume"))}</button>`;
-  main.innerHTML = `${back}<h1>${esc(role.name)}</h1><p id="roles-status" role="status"></p>
+  main.innerHTML = `${back}<h1>${esc(roleShown(role.name))}</h1>${role.display_name ? `<p>${technicalName(ctx, role)}</p>` : ""}<p id="roles-status" role="status"></p>
     <p class="mvd-mon-head">${quietIcon(ctx, role.active ? "circle-check" : "clock", state, role.active ? "healthy" : "unknown")} ${esc(state)}</p>
     ${role.alias ? `<p>${esc(t("roles.also", { name: role.alias }))}</p>` : ""}${role.description ? `<p>${esc(role.description)}</p>` : ""}
-    ${may(MANAGE) && !mine ? namesPart(ctx, role) : ""}
+    ${may(MANAGE) && !mine ? `${displayNamePart(ctx, role)}${namesPart(ctx, role)}${briefingPart(ctx, role)}` : ""}
     ${rightsPart(ctx, { title: t("roles.grants"), grants: outsideVault(role.grants, vault), rights: choice, can, empty: t("roles.grants.empty") })}
     ${roleVaultPart(ctx, role, vault, can)}
     ${mine && may("core.grant.manage") ? `<p class="ds-muted">${esc(t("roles.own"))}</p>` : ""}
@@ -134,9 +145,16 @@ async function showRole(ctx, id) {
   const change = changer(ctx, me, "roles-status", () => showRole(ctx, id));
   const on = onEach(main);
   bindRights(ctx, change, `${API}/estate/roles/${at}/grants`);
+  bindDisplayName(ctx, change, `${API}/estate/roles/${at}`);
   bindRoleVault(ctx, change, `${API}/estate/roles/${at}/grants`);
   on("form[data-names]", "submit", (el, data) =>
-    change(() => send(ctx, `${API}/estate/roles/${at}`, "PUT", { name: data.get("name").trim(), alias: data.get("alias").trim() || null, description: data.get("description").trim() }), "access.saved"));
+    change(async () => {
+      await send(ctx, `${API}/estate/roles/${at}`, "PUT", { name: data.get("name").trim(), alias: data.get("alias").trim() || null, description: data.get("description").trim() });
+      // The display names are kept by name.
+      await loadDisplayNames(ctx.json);
+    }, "access.saved"));
+  on("form[data-briefing]", "submit", (el, data) =>
+    change(() => send(ctx, `${API}/estate/roles/${at}/briefing`, "PUT", { briefing: data.get("briefing") }), "access.saved"));
   on("[data-end]", "click", (el) =>
     change(() => send(ctx, `${API}/estate/assignments/${encodeURIComponent(el.dataset.end)}`, "DELETE"), "roles.assignment.ended"));
   on("form[data-assign]", "submit", (el, data) =>

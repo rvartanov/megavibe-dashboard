@@ -714,17 +714,22 @@ async def _send_sign_outs(core: Core) -> None:
         await anyio.sleep(SIGN_OUT_INTERVAL)
 
 
+async def _begin_concierge(core: Core) -> None:
+    """Before the first request, so its role is there from the start."""
+    try:
+        await anyio.to_thread.run_sync(concierge_runner.begin, core)
+    except Exception:  # a store hiccup: the same work is done later by itself
+        log.exception("starting the Concierge failed")
+
+
 async def _answer_as_concierge(core: Core, ending: threading.Event) -> None:
     """The AI inside MVD answers what waits for the Concierge (ADR 0023), one message at a
     time. A task of its own, because an answer can take minutes. Off, it is one small look.
     ``ending`` ends an answer that runs, so stopping MVD waits for a moment only."""
-    try:
-        await anyio.to_thread.run_sync(concierge_runner.begin, core)
-    except Exception:  # a store hiccup: the same work ends later by itself
-        log.exception("starting the Concierge failed")
     while True:
         busy = False
         try:
+            await anyio.to_thread.run_sync(concierge_runner.check_key, core)
             busy = await anyio.to_thread.run_sync(
                 lambda: concierge_runner.run_once(core, ending=ending.is_set)
             )
@@ -743,6 +748,8 @@ def create_app(core: Core, public_listener: bool = False) -> FastAPI:
     @contextlib.asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         ending = threading.Event()
+        if not public_listener:
+            await _begin_concierge(core)
         async with mcp.running(), anyio.create_task_group() as tasks:
             if not public_listener:
                 tasks.start_soon(_send_wakes, core)

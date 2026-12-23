@@ -245,6 +245,7 @@ export async function showRequestRules(ctx, box) {
   box.innerHTML = `<h2>${esc(t("communication.rule.title"))}</h2>
     <p>${esc(t("communication.rule.about"))}</p>
     ${rules.length ? `<ul class="mvd-approvals">${rules.map(row).join("")}</ul>` : `<p class="ds-muted">${esc(t("communication.rule.none"))}</p>`}
+    <details><summary>${esc(t("communication.rule.more"))}</summary><p>${esc(t("communication.rule.more_text"))}</p></details>
     <p role="status" tabindex="-1" data-rules-said></p>`;
   for (const button of box.querySelectorAll("[data-change]")) {
     button.addEventListener("click", async () => {

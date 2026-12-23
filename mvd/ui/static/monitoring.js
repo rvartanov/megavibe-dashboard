@@ -12,7 +12,7 @@ import {
   TASK_CREATE, TASK_READ, alertsHtml, assignButton, assignForm, bindAssign, loadAlerts, loadProblemTasks, takenText, taskList, tasksOf,
 } from "/static/monitoring_act.js";
 import {
-  MONITORING_ICONS, PAGE, PUSH, SECTION, SECTIONS, checkName, checkState, duration, rank, stateBadge, stateIcon, stateWord, textOf, when, worstOf,
+  MONITORING_ICONS, PAGE, PUSH, SECTION, SECTIONS, checkNames, checkState, duration, placed, rank, stateBadge, stateIcon, stateWord, textOf, when, worstOf,
 } from "/static/monitoring_parts.js";
 
 const RUN = "monitoring.check.run";
@@ -107,24 +107,31 @@ function pausedText(ctx, things) {
   return n ? ctx.t(n === 1 ? "monitoring.head.paused_one" : "monitoring.head.paused", { n }) : "";
 }
 
-function runLine(ctx, report, canRun) {
-  const t = ctx.t;
+const runButton = (ctx) => `<button class="ds-btn" type="button" id="monitoring-run">${esc(ctx.t("monitoring.run"))}</button>`;
+
+function checkedText(ctx, report) {
   const last = report.last_checked_at || report.last_run_at;
-  const said = last ? t("monitoring.last_checked", { when: when(ctx, last) }) : t("monitoring.never_checked");
-  const button = canRun ? `<button class="ds-btn" type="button" id="monitoring-run">${esc(t("monitoring.run"))}</button>` : "";
-  return `<p class="mvd-run"><span class="ds-muted">${esc(said)}</span> ${button}</p><p id="monitoring-status" role="status"></p>`;
+  return last ? ctx.t("monitoring.last_checked", { when: when(ctx, last) }) : ctx.t("monitoring.never_checked");
 }
 
-function stoppedCallout(ctx, report) {
-  if (!report.runner_stopped) return "";
+// How fresh the page is, and the button to check by hand.
+function runLine(ctx, report, canRun) {
+  return `<p class="mvd-run"><span class="ds-muted">${esc(checkedText(ctx, report))}</span> ${canRun ? runButton(ctx) : ""}</p>`;
+}
+
+// A stopped automatic check makes everything below it old: it stays an alarm at the top, with
+// how old and the button to check by hand in the same box.
+function stoppedCallout(ctx, report, canRun) {
   const t = ctx.t;
   const text = report.last_run_at ? t("monitoring.stopped", { at: formatDateTime(report.last_run_at) }) : t("monitoring.stopped_never");
-  return `<p class="ds-callout ds-callout--danger" role="alert">${esc(text)}</p>`;
+  return `<div class="ds-callout ds-callout--danger" role="alert"><div class="ds-callout__body"><p>${esc(text)}${canRun ? ` ${esc(t("monitoring.stopped_do"))}` : ""}</p>
+    <p class="mvd-run"><span>${esc(checkedText(ctx, report))}</span> ${canRun ? runButton(ctx) : ""}</p></div></div>`;
 }
 
-function mailCallout(ctx, report) {
+// Said once, small: who hears of a problem when mail does not work, and where to change that.
+function mailLine(ctx, report) {
   if (!report.mail || report.mail === "configured") return "";
-  return `<div class="ds-callout ds-callout--warning"><p class="ds-callout__body">${esc(ctx.t(`monitoring.mail_page.${report.mail}`))} <a href="#/settings?card=mail">${esc(ctx.t("settings.set_up_link"))}</a></p></div>`;
+  return `<p class="ds-muted">${esc(ctx.t(`monitoring.mail_page.${report.mail}`))} <a href="#/settings?card=mail">${esc(ctx.t("monitoring.mail_link"))}</a></p>`;
 }
 
 function caseFor(cases, incident) {
@@ -244,7 +251,9 @@ function overview(ctx, report, page) {
   const paused = head.state === "paused" ? "" : pausedText(ctx, things);
   return `<p class="mvd-mon-head" role="status">${stateIcon(ctx, head.state, "", true)}<span>${esc(head.text)}</span></p>${muted}
     ${paused ? `<p class="ds-muted">${esc(paused)} <a href="${PAGE}?tab=checks">${esc(t("monitoring.tab.checks"))}</a></p>` : ""}
-    ${stoppedCallout(ctx, report)}${mailCallout(ctx, report)}${runLine(ctx, report, page.canRun)}${problems}${sections}${recent(ctx, report.timeline || [])}`;
+    ${report.runner_stopped ? stoppedCallout(ctx, report, page.canRun) : ""}${problems}
+    ${report.runner_stopped ? "" : runLine(ctx, report, page.canRun)}<p id="monitoring-status" role="status"></p>${mailLine(ctx, report)}
+    ${sections}${recent(ctx, report.timeline || [])}`;
 }
 
 // -- the problems tab ---------------------------------------------------------------------------
@@ -292,15 +301,15 @@ function resetText(ctx, check) {
   return typeof at === "string" && Date.parse(at) > Date.now() ? ctx.t("monitoring.check.resets", { at: formatDateTime(at) }) : "";
 }
 
-function checkLine(ctx, check, canManage) {
+function checkLine(ctx, check, canManage, names, spoken) {
   const t = ctx.t;
   const paused = check.paused_until ? t("monitoring.paused_until", { at: formatDateTime(check.paused_until) }) : "";
   const reading = paused || (!check.measured
     ? t("monitoring.check.never")
-    : [textOf(ctx, check.summary), resetText(ctx, check), check.observed_at ? formatDateTime(check.observed_at) : ""].filter(Boolean).join(" · "));
-  const change = canManage ? ` · <a href="${PAGE}/check/${esc(check.id)}" aria-label="${esc(t("monitoring.edit.change_named", { thing: checkName(ctx, check, false) }))}">${esc(t("monitoring.edit.change"))}</a>` : "";
-  return `<li class="mvd-mon-check">${stateIcon(ctx, check.state)}<span class="mvd-mon-row__body"><strong>${esc(checkName(ctx, check))}</strong>
-    <span class="ds-muted">${esc(reading)}${change}</span>${check.link ? `
+    : [textOf(ctx, check.summary), resetText(ctx, check), check.observed_at ? formatDateTime(check.observed_at) : ""].filter(Boolean).map(placed).join(" · "));
+  const change = canManage ? ` · <a href="${PAGE}/check/${esc(check.id)}" aria-label="${esc(t("monitoring.edit.change_named", { thing: spoken.get(check.id) }))}">${esc(t("monitoring.edit.change"))}</a>` : "";
+  return `<li class="mvd-mon-check">${stateIcon(ctx, check.state)}<span class="mvd-mon-row__body"><strong>${esc(names.get(check.id))}</strong>
+    <span class="ds-muted">${paused || !check.measured ? esc(reading) : reading}${change}</span>${check.link ? `
     <a href="${esc(check.link)}" rel="noopener noreferrer" target="_blank">${esc(t("monitoring.check.open", { thing: check.target }))}</a>` : ""}</span></li>`;
 }
 
@@ -341,7 +350,7 @@ function spark(ctx, history) {
 
 function allReadings(ctx, history) {
   if (!history.latest.length) return "";
-  const rows = history.latest.map((r) => `<li>${stateIcon(ctx, r.status)} <span>${esc(formatDateTime(r.at))} · ${esc(textOf(ctx, r.summary))}</span></li>`).join("");
+  const rows = history.latest.map((r) => `<li>${stateIcon(ctx, r.status)} <span>${esc(formatDateTime(r.at))} · ${placed(textOf(ctx, r.summary))}</span></li>`).join("");
   return `<details class="mvd-mon-more"><summary>${esc(ctx.t("monitoring.history.all"))}</summary><ul class="mvd-mon-checks">${rows}</ul></details>`;
 }
 
@@ -352,12 +361,14 @@ async function thingView(ctx, report, id, canManage) {
   const history = await ctx.json(`/api/monitoring/systems/${encodeURIComponent(id)}/history`);
   const open = report.incidents.find((i) => i.system === id);
   const callout = open
-    ? `<div class="ds-callout ds-callout--danger"><div><p>${esc(textOf(ctx, open.summary))}</p><p>${esc(t("monitoring.since", { when: when(ctx, open.opened_at) }))} · <a href="${PAGE}/problem/${open.id}">${esc(t("monitoring.see_problem"))}</a></p></div></div>`
+    ? `<div class="ds-callout ds-callout--danger"><div><p>${placed(textOf(ctx, open.summary))}</p><p>${esc(t("monitoring.since", { when: when(ctx, open.opened_at) }))} · <a href="${PAGE}/problem/${open.id}">${esc(t("monitoring.see_problem"))}</a></p></div></div>`
     : "";
   const where = thing.machine ? `<p class="ds-muted">${esc(t("monitoring.on", { machine: thing.machine.name }))}</p>` : "";
+  const names = checkNames(ctx, thing.checks);
+  const spoken = checkNames(ctx, thing.checks, false);
   return `<p><a href="${PAGE}">${esc(t("monitoring.back"))}</a></p>
     <h1>${esc(thing.name)}</h1><p>${stateBadge(ctx, thing.state, stateWord(ctx, thing.state, thing.pushOnly))}</p>${where}${callout}
-    <h2>${esc(t("monitoring.thing.checks"))}</h2><ul class="mvd-mon-list">${thing.checks.map((c) => checkLine(ctx, c, canManage)).join("")}</ul>
+    <h2>${esc(t("monitoring.thing.checks"))}</h2><ul class="mvd-mon-list">${thing.checks.map((c) => checkLine(ctx, c, canManage, names, spoken)).join("")}</ul>
     <h2>${esc(t("monitoring.history.title"))}</h2>${daysBlock(ctx, history)}${spark(ctx, history)}${allReadings(ctx, history)}`;
 }
 
@@ -371,6 +382,12 @@ function mailText(ctx, incident) {
   if (incident.mail === "broken") return t("monitoring.mail.broken");
   if (incident.held_until) return t("monitoring.mail.held", { at: formatDateTime(incident.held_until) });
   return t("monitoring.mail.waiting");
+}
+
+// Where to change it, when the alert only went by push because mail is not there.
+function mailFix(ctx, incident) {
+  if (incident.notified_at || incident.unwanted || !["missing", "broken"].includes(incident.mail)) return "";
+  return ` <a href="#/settings?card=mail">${esc(ctx.t("monitoring.mail_link"))}</a>`;
 }
 
 function courseText(ctx, e) {
@@ -404,16 +421,16 @@ async function problemView(ctx, page, id) {
   // One open task is enough: who it is for changes on the task itself.
   const assignable = page.canAssign && page.tasks && open && !tasks.some((task) => task.status !== "done");
   const rows = [
-    [t("monitoring.problem.what"), textOf(ctx, incident.summary)],
-    [t("monitoring.problem.since"), open ? when(ctx, incident.first_bad_at || incident.opened_at) : formatDateTime(incident.first_bad_at || incident.opened_at)],
-    [t("monitoring.problem.reported"), mailText(ctx, incident)],
+    [t("monitoring.problem.what"), placed(textOf(ctx, incident.summary))],
+    [t("monitoring.problem.since"), esc(open ? when(ctx, incident.first_bad_at || incident.opened_at) : formatDateTime(incident.first_bad_at || incident.opened_at))],
+    [t("monitoring.problem.reported"), `${esc(mailText(ctx, incident))}${mailFix(ctx, incident)}`],
   ];
-  if (doing) rows.push([t("monitoring.problem.doing"), doing]);
-  if (!open) rows.push([t("monitoring.problem.end"), endText(ctx, incident)]);
+  if (doing) rows.push([t("monitoring.problem.doing"), esc(doing)]);
+  if (!open) rows.push([t("monitoring.problem.end"), esc(endText(ctx, incident))]);
   const course = `<ol class="mvd-mon-recent">${incident.course.map((e) => `<li>${esc(courseText(ctx, e))}</li>`).join("")}</ol>`;
   const buttons = [
     assignable ? assignButton(ctx) : "",
-    page.canRun && open ? `<button class="ds-btn" type="button" data-check="${esc(incident.check)}" id="monitoring-run-one">${esc(t("monitoring.run"))}</button>` : "",
+    page.canRun && open ? `<button class="ds-btn" type="button" data-check="${esc(incident.check)}" id="monitoring-run-one">${esc(t("monitoring.run_one"))}</button>` : "",
     page.canClose && open ? `<button class="ds-btn" type="button" id="monitoring-close-open" aria-expanded="false" aria-controls="monitoring-close">${esc(t("monitoring.close.open"))}</button>` : "",
   ].join(" ");
   const closeForm = page.canClose && open
@@ -423,7 +440,7 @@ async function problemView(ctx, page, id) {
     : "";
   return `<p><a href="${PAGE}?tab=problems">${esc(t("monitoring.back"))}</a></p>
     <h1>${esc(title)}</h1>${urgent}${urgency}
-    <dl class="mvd-mon-facts">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl>${link}
+    <dl class="mvd-mon-facts">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join("")}</dl>${link}
     <p class="mvd-run">${buttons}</p><p id="monitoring-status" role="status"></p>
     ${assignable ? assignForm(ctx, title, textOf(ctx, incident.summary)) : ""}${closeForm}${taskList(ctx, tasks)}${alerts}
     <h2>${esc(t("monitoring.problem.course"))}</h2>${course}`;
@@ -479,9 +496,9 @@ function bind(ctx, page) {
   }
   const form = main.querySelector("#monitoring-close");
   main.querySelector("#monitoring-close-open")?.addEventListener("click", (e) => {
-    form.hidden = false;
-    e.currentTarget.setAttribute("aria-expanded", "true");
-    form.querySelector("textarea").focus();
+    form.hidden = !form.hidden;
+    e.currentTarget.setAttribute("aria-expanded", String(!form.hidden));
+    if (!form.hidden) form.querySelector("textarea").focus();
   });
   form?.addEventListener("submit", async (event) => {
     event.preventDefault();

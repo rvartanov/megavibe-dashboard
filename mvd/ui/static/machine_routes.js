@@ -6,6 +6,7 @@
 import { esc } from "/static/ds/js/nav.js";
 import { formatDateTime } from "/static/ds/js/i18n.js";
 import { WATCH, watchLink } from "/static/watch_link.js";
+import { addPanel, bindAddPanels, openAddPanel } from "/static/add_panel.js";
 
 const ACTION = {
   read: "system.route.read",
@@ -22,6 +23,7 @@ export const MACHINE_ROUTE_ICONS = [...new Set([...Object.values(ACCESS_ICON), .
 export const READ_ROUTES = ACTION.read;
 const READ_MACHINE = "system.machine.read";
 const POLL_MS = 10_000;
+const NEW_PANEL = "machine-route-new";
 
 const quietIcon = (ctx, name, label, cls = "") =>
   `<span class="mvd-state ${esc(cls)}" role="img" aria-label="${esc(label)}" title="${esc(label)}">${ctx.icons.get(name) || ""}</span>`;
@@ -86,12 +88,12 @@ function accessOptions(ctx, can) {
 
 function form(ctx, can, machine) {
   const id = (field) => `mr-${esc(machine)}-${field}`;
-  const field = (name, label, input) => `<label class="ds-field" for="${id(name)}"><span class="ds-label">${esc(ctx.t(label))}</span>${input}</label>`;
-  return `<form class="mvd-route-form" data-mr-form novalidate>
+  const field = (name, label, input, hint = "") => `<label class="ds-field" for="${id(name)}"><span class="ds-label">${esc(ctx.t(label))}</span>${input}${hint ? `<span class="ds-hint">${esc(ctx.t(hint))}</span>` : ""}</label>`;
+  return `<form class="mvd-route-form ds-card" data-mr-form novalidate>
     <p data-mr-form-note id="${id("note")}" hidden></p>
-    ${field("domain", "system.field.domain", `<input class="ds-input" id="${id("domain")}" name="domain" required maxlength="253" autocomplete="off" autocapitalize="none" spellcheck="false">`)}
-    ${field("path", "system.field.path", `<input class="ds-input" id="${id("path")}" name="path" value="/" maxlength="255" autocomplete="off" autocapitalize="none" spellcheck="false">`)}
-    ${field("port", "system.field.port", `<input class="ds-input" id="${id("port")}" name="port" required inputmode="numeric" autocomplete="off">`)}
+    ${field("domain", "system.field.domain", `<input class="ds-input" id="${id("domain")}" name="domain" required maxlength="253" autocomplete="off" autocapitalize="none" spellcheck="false">`, "system.machine_routes.hint.domain")}
+    ${field("path", "system.field.path", `<input class="ds-input" id="${id("path")}" name="path" value="/" maxlength="255" autocomplete="off" autocapitalize="none" spellcheck="false">`, "system.machine_routes.hint.path")}
+    ${field("port", "system.field.port", `<input class="ds-input" id="${id("port")}" name="port" required inputmode="numeric" autocomplete="off">`, "system.machine_routes.hint.port")}
     ${field("transport", "system.field.transport", `<select class="ds-select" id="${id("transport")}" name="transport"><option value="http">${esc(ctx.t("system.transport.http"))}</option><option value="https">${esc(ctx.t("system.transport.https"))}</option></select>`)}
     ${field("access", "system.field.access", `<select class="ds-select" id="${id("access")}" name="access">${accessOptions(ctx, can)}</select>`)}
     <p class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(ctx.t("system.route.save"))}</button></p>
@@ -180,12 +182,13 @@ export async function renderMachineRoutes(ctx, box, machine, has, message = "", 
   const onSummary = Boolean(active?.matches("[data-mr-hand] > summary"));
   box.innerHTML = `${message ? `<p class="ds-callout ds-callout--success" role="status">${esc(message)}</p>` : ""}
     ${statusHtml(ctx, state, can)}
+    ${can.edit ? addPanel({ id: NEW_PANEL, label: t("system.route.form_new"), body: form(ctx, can, machine) }) : ""}
     ${state.routes.length ? `<ul class="mvd-machine__list">${state.routes.map((r) => routeRow(ctx, r, can.edit, has(WATCH))).join("")}</ul>` : `<p class="ds-muted">${esc(t("system.machine_routes.none"))}</p>`}
     ${can.rollback ? `<p><button class="ds-btn" type="button" data-mr-rollback>${esc(t("system.machine_routes.rollback"))}</button></p>` : ""}
     ${handWrittenHtml(ctx, byHand, machine, has(WATCH))}
-    ${can.edit ? `<details class="mvd-mon-more" data-mr-new><summary>${esc(t("system.route.form_new"))}</summary>${form(ctx, can, machine)}</details>` : ""}
     <div data-mr-plan></div>`;
 
+  bindAddPanels(box);
   const hand = box.querySelector("[data-mr-hand]");
   if (hand && wasOpen) hand.open = true;
   if (onSummary) hand?.querySelector("summary").focus();
@@ -268,7 +271,7 @@ export async function renderMachineRoutes(ctx, box, machine, has, message = "", 
     button.addEventListener("click", () => {
       const f = box.querySelector("[data-mr-form]");
       const found = byHand[Number(button.dataset.mrTake)].take_over;
-      box.querySelector("[data-mr-new]").open = true;
+      openAddPanel(box, NEW_PANEL);
       f.reset();
       f.dataset.edited = "1";
       f.elements.domain.value = found.domain;

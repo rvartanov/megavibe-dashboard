@@ -1,9 +1,9 @@
 // Log (plan step 11, design 2.11): what happened, by whom, as which role, and proof that the
-// audit chain is intact. Tabs Audit (default) · Reports · Approvals.
+// audit chain is intact. Tabs: everything (default) · done without asking · decisions.
 // Plain ES module, no build step. Every text goes through ctx.t, every interpolation through
 // esc(); actors, actions and targets are data, shown as text only.
 import { esc } from "/static/ds/js/nav.js";
-import { actorName } from "/static/actor.js";
+import { actorName, agentShown, roleShown } from "/static/actor.js";
 import { aboutWords } from "/static/log_about.js";
 import { formatDateTime } from "/static/ds/js/i18n.js";
 
@@ -22,6 +22,10 @@ function label(t, key, raw) {
   const text = t(key);
   return text === key ? raw : text;
 }
+
+// The names of the ids in a target, as people read them.
+const shownNames = (names) =>
+  Object.fromEntries(Object.entries(names || {}).map(([id, name]) => [id, id.startsWith("r_") ? roleShown(name) : id.startsWith("p_") ? agentShown(name) : name]));
 
 const quietIcon = (ctx, name, text, tone) =>
   `<span class="mvd-state${tone ? ` mvd-state--${tone}` : ""}" role="img" aria-label="${esc(text)}" title="${esc(text)}">${ctx.icons.get(name) || ctx.icons.get("circle-help") || ""}</span>`;
@@ -43,24 +47,39 @@ export function dayBounds(text) {
   return { from: start.toISOString(), to: end.toISOString() };
 }
 
-// The exact text of the record, which the filters take, behind a tap.
-function exact(ctx, e) {
-  const { t } = ctx;
-  return `<details class="mvd-log__exact"><summary class="ds-muted">${esc(t("log.details"))}</summary><dl class="ds-muted">
-    <dt>${esc(t("log.details.actor"))}</dt><dd>${esc(e.actor)}</dd>
-    <dt>${esc(t("log.details.action"))}</dt><dd>${esc(e.action)}</dd>
-    <dt>${esc(t("log.details.target"))}</dt><dd>${esc(e.target)}</dd></dl></details>`;
+// Narrows the list to one actor or action and keeps the filters already set. The log stores an
+// actor's roles with spaces between them, so the link asks for it that way.
+function filterLink(t, name, value) {
+  const query = params();
+  query.set(name, name === "actor" ? String(value).replaceAll(",", " ") : value);
+  return ` <a href="#/log?${esc(query.toString())}">${esc(t("log.details.only"))}</a>`;
 }
 
-function auditRow(ctx, e) {
+// One entry: who did what to what on a line or two, the time quiet. The line itself opens the
+// exact text of the record, which the filters take. ``outcome`` is absent for a report.
+function entry(ctx, e, { time, outcome = "", filter = false }) {
   const { t } = ctx;
-  const outcome = label(t, `log.outcome.${e.outcome}`, e.outcome);
-  return `<tr><td>${quietIcon(ctx, OUTCOME_ICON[e.outcome] || "circle-help", outcome, OUTCOME_TONE[e.outcome])}</td>
-    <td class="mvd-nowrap">${esc(formatDateTime(e.time))}</td>
-    <td>${esc(actorName(ctx, e.actor))}</td>
-    <td>${esc(label(t, `action.${e.action}`, e.action))}</td>
-    <td class="mvd-break">${esc(aboutWords(t, e.target, e.names))}${exact(ctx, e)}</td></tr>`;
+  const word = outcome ? label(t, `log.outcome.${outcome}`, outcome) : "";
+  const about = aboutWords(t, e.target, shownNames(e.names));
+  return `<li><details class="mvd-entry"><summary>
+    ${outcome ? quietIcon(ctx, OUTCOME_ICON[outcome] || "circle-help", word, OUTCOME_TONE[outcome]) : ""}
+    <span class="mvd-entry__what"><strong>${esc(actorName(ctx, e.actor))}</strong> <span>${esc(label(t, `action.${e.action}`, e.action))}</span></span>
+    <span class="mvd-entry__about">${esc(about)}</span>
+    <span class="mvd-entry__time ds-muted">${esc(formatDateTime(time))}</span></summary>
+    <dl class="mvd-entry__exact">
+    ${word ? `<dt>${esc(t("log.col.outcome"))}</dt><dd>${esc(word)}</dd>` : ""}
+    <dt>${esc(t("log.details.actor"))}</dt><dd>${esc(e.actor)}${filter ? filterLink(t, "actor", e.actor) : ""}</dd>
+    <dt>${esc(t("log.details.action"))}</dt><dd>${esc(e.action)}${filter ? filterLink(t, "action", e.action) : ""}</dd>
+    <dt>${esc(t("log.details.target"))}</dt><dd>${esc(e.target)}</dd></dl></details></li>`;
 }
+
+const auditRow = (ctx, e) => entry(ctx, e, { time: e.time, outcome: e.outcome, filter: true });
+
+// The column names above the lines, for a wide screen; a narrow one reads each line as a sentence.
+const head = (t, outcome) => `<div class="mvd-entry-head${outcome ? "" : " mvd-entry-head--plain"} ds-muted" aria-hidden="true">
+  <span>${esc(t("log.col.time"))}</span><span>${esc(t("log.col.actor"))}</span><span>${esc(t("log.col.action"))}</span><span>${esc(t("log.col.target"))}</span></div>`;
+
+const broken = (result) => Boolean(result && result.ok === false);
 
 function chainLine(ctx, result) {
   const { t } = ctx;
@@ -68,6 +87,18 @@ function chainLine(ctx, result) {
   if (result.ok) return esc(t("log.chain.ok", { count: String(result.count), when: formatDateTime(result.checked_at) }));
   const first = result.problems[0];
   return esc(t("log.chain.broken", { seq: String(first?.seq ?? "?"), when: formatDateTime(result.checked_at) }));
+}
+
+// The tamper check: a quiet line after the list, and a warning before everything when the
+// chain is broken.
+function chainBlock(ctx, result) {
+  const { t } = ctx;
+  const button = `<button class="ds-btn" type="button" id="log-verify">${esc(t("log.chain.verify"))}</button>`;
+  if (broken(result)) {
+    return `<div class="ds-callout ds-callout--danger">${ctx.icons.get("octagon-alert") || ""}<div class="ds-callout__body">
+      <p id="log-chain" role="status" tabindex="-1">${chainLine(ctx, result)}</p>${button}</div></div>`;
+  }
+  return `<p class="mvd-chain ds-muted"><span id="log-chain" role="status">${chainLine(ctx, result)}</span>${button}</p>`;
 }
 
 async function showAudit(ctx) {
@@ -81,13 +112,12 @@ async function showAudit(ctx) {
   if (bounds) { query.set("from", bounds.from); query.set("to", bounds.to); }
   const [entries, last] = await Promise.all([json(`/api/core/audit?${query}`), json("/api/core/audit/verify")]);
   const filtered = filters.actor || filters.action || filters.day;
-  main.innerHTML = `<h1>${esc(t("domain.log"))}</h1>${tabs(t, "")}
-    <p class="mvd-chain"><span id="log-chain" role="status">${chainLine(ctx, last)}</span>
-    <button class="ds-btn" type="button" id="log-verify">${esc(t("log.chain.verify"))}</button></p>
+  main.innerHTML = `<h1>${esc(t("domain.log"))}</h1><div id="log-chain-first"></div>${tabs(t, "")}
     <details class="mvd-log-filters"${filtered ? " open" : ""}><summary>${esc(t("log.filter"))}</summary>
     <form id="log-filter">
       <label class="ds-field"><span class="ds-label">${esc(t("log.filter.actor"))}</span>
-      <input class="ds-input" name="actor" maxlength="200" autocomplete="off" value="${esc(filters.actor)}"></label>
+      <input class="ds-input" name="actor" maxlength="200" autocomplete="off" value="${esc(filters.actor)}"
+        aria-describedby="log-actor-hint"><span class="ds-hint" id="log-actor-hint">${esc(t("log.filter.actor_hint"))}</span></label>
       <label class="ds-field"><span class="ds-label">${esc(t("log.filter.action"))}</span>
       <input class="ds-input" name="action" maxlength="200" autocomplete="off" spellcheck="false" value="${esc(filters.action)}"
         aria-describedby="log-action-hint"><span class="ds-hint" id="log-action-hint">${esc(t("log.filter.action_hint"))}</span></label>
@@ -98,29 +128,40 @@ async function showAudit(ctx) {
       <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("log.filter.apply"))}</button>
       ${filtered ? `<a class="ds-btn" href="#/log">${esc(t("log.filter.clear"))}</a>` : ""}</div>
     </form></details>
-    ${entries.length ? `<div class="ds-table-wrap" tabindex="0" role="group" aria-label="${esc(t("log.audit"))}"><table class="ds-table mvd-log"><caption class="ds-visually-hidden">${esc(t("log.audit"))}</caption><thead><tr>
-      <th scope="col"><span class="ds-visually-hidden">${esc(t("log.col.outcome"))}</span></th>
-      <th scope="col">${esc(t("log.col.time"))}</th><th scope="col">${esc(t("log.col.actor"))}</th>
-      <th scope="col">${esc(t("log.col.action"))}</th><th scope="col">${esc(t("log.col.target"))}</th></tr></thead>
-      <tbody id="log-rows">${entries.map((e) => auditRow(ctx, e)).join("")}</tbody></table></div>
+    ${entries.length ? `${head(t, true)}<ul class="mvd-entries" id="log-rows" aria-label="${esc(t("log.audit"))}">${entries.map((e) => auditRow(ctx, e)).join("")}</ul>
       <p id="log-more-status" role="status"></p>
       ${entries.length === PAGE ? `<button class="ds-btn" type="button" id="log-more">${esc(t("log.more"))}</button>` : ""}`
-      : `<p>${esc(t(filtered ? "log.none_filtered" : "log.none"))}</p>`}`;
+      : `<p>${esc(t(filtered ? "log.none_filtered" : "log.none"))}</p>`}
+    <div id="log-chain-last"></div>`;
 
-  document.getElementById("log-verify").addEventListener("click", async (event) => {
-    const button = event.currentTarget;
+  // Where the check stands follows its result: first when the chain is broken, else last.
+  const showChain = (result, focus = false) => {
+    document.getElementById("log-chain-first").innerHTML = broken(result) ? chainBlock(ctx, result) : "";
+    document.getElementById("log-chain-last").innerHTML = broken(result) ? "" : chainBlock(ctx, result);
     const line = document.getElementById("log-chain");
-    button.disabled = true;
-    line.textContent = t("log.chain.checking");
-    try {
-      line.innerHTML = chainLine(ctx, await json("/api/core/audit/verify", { method: "POST" }));
-    } catch (error) {
-      if (error.signin) throw error;
-      line.textContent = t("log.chain.failed");
-    } finally {
-      button.disabled = false;
+    if (focus) {
+      // A line that arrives filled is not always read out: fill it once it stands on the page.
+      const said = line.innerHTML;
+      line.textContent = "";
+      setTimeout(() => { line.innerHTML = said; }, 0);
+      if (broken(result)) line.focus();
     }
-  });
+    document.getElementById("log-verify").addEventListener("click", async (event) => {
+      const button = event.currentTarget;
+      button.disabled = true;
+      line.textContent = t("log.chain.checking");
+      try {
+        const result = await json("/api/core/audit/verify", { method: "POST" });
+        showChain(result, true);
+        if (!broken(result)) document.getElementById("log-verify").focus();
+      } catch (error) {
+        if (error.signin) throw error;
+        line.textContent = t("log.chain.failed");
+        button.disabled = false;
+      }
+    });
+  };
+  showChain(last);
 
   document.getElementById("log-filter").addEventListener("submit", (event) => {
     event.preventDefault();
@@ -161,27 +202,24 @@ async function showAudit(ctx) {
 async function showReports(ctx) {
   const { main, t, json } = ctx;
   const rows = await json("/api/core/reports?limit=200");
-  main.innerHTML = `<h1>${esc(t("domain.log"))}</h1>${tabs(t, "reports")}<p>${esc(t("log.reports.intro"))}</p>
-    ${rows.length ? `<div class="ds-table-wrap" tabindex="0" role="group" aria-label="${esc(t("log.reports"))}"><table class="ds-table mvd-log"><caption class="ds-visually-hidden">${esc(t("log.reports"))}</caption><thead><tr>
-      <th scope="col">${esc(t("log.col.time"))}</th><th scope="col">${esc(t("log.col.actor"))}</th>
-      <th scope="col">${esc(t("log.col.action"))}</th><th scope="col">${esc(t("log.col.target"))}</th></tr></thead><tbody>
-      ${rows.map((r) => `<tr><td class="mvd-nowrap">${esc(formatDateTime(r.at))}</td><td>${esc(actorName(ctx, r.actor))}</td>
-        <td>${esc(label(t, `action.${r.action}`, r.action))}</td><td class="mvd-break">${esc(aboutWords(t, r.target, r.names))}${exact(ctx, r)}</td></tr>`).join("")}
-      </tbody></table></div>` : `<p>${esc(t("log.reports.none"))}</p>`}`;
+  main.innerHTML = `<h1>${esc(t("domain.log"))}</h1>${tabs(t, "reports")}<p class="ds-muted">${esc(t("log.reports.intro"))}</p>
+    ${rows.length ? `${head(t, false)}<ul class="mvd-entries mvd-entries--plain" aria-label="${esc(t("log.reports"))}">${rows.map((r) => entry(ctx, r, { time: r.at })).join("")}</ul>`
+      : `<p>${esc(t("log.reports.none"))} <a href="#/approvals">${esc(t("log.reports.where"))}</a></p>`}`;
 }
 
 async function showApprovalHistory(ctx) {
   const { main, t, json } = ctx;
   const rows = await json("/api/core/approvals/history?limit=200");
-  main.innerHTML = `<h1>${esc(t("domain.log"))}</h1>${tabs(t, "approvals")}<p>${esc(t("log.approvals.intro"))}</p>
-    ${rows.length ? `<ul class="mvd-approvals">${rows.map((a) => {
+  main.innerHTML = `<h1>${esc(t("domain.log"))}</h1>${tabs(t, "approvals")}<p class="ds-muted">${esc(t("log.approvals.intro"))}</p>
+    ${rows.length ? `<ul class="mvd-entries mvd-decided">${rows.map((a) => {
       const state = label(t, `log.approval.${a.status}`, a.status);
       const withdrawn = a.status === "rejected" && a.reason === "withdrawn";
-      return `<li class="ds-card"><p>${quietIcon(ctx, APPROVAL_ICON[a.status] || "circle-help", withdrawn ? t("log.approval.withdrawn") : state)}
-        <strong>${esc(label(t, `action.${a.action}`, a.action))}</strong>${a.scope ? ` <span class="ds-muted">${esc(a.scope)}</span>` : ""}</p>
-        <p class="ds-muted">${esc(t("log.approvals.line", { who: actorName(ctx, a.actor), asked: formatDateTime(a.created_at) }))}</p>
-        ${a.reason && !withdrawn ? `<p>${esc(t("log.approvals.reason", { reason: a.reason }))}</p>` : ""}</li>`;
-    }).join("")}</ul>` : `<p>${esc(t("log.approvals.none"))}</p>`}`;
+      const said = withdrawn ? t("log.approval.withdrawn") : state;
+      return `<li>${quietIcon(ctx, APPROVAL_ICON[a.status] || "circle-help", said)}
+        <div><p><strong>${esc(label(t, `action.${a.action}`, a.action))}</strong>${a.scope ? ` <span class="ds-muted">${esc(a.scope)}</span>` : ""}</p>
+        <p class="ds-muted">${esc(said)} · ${esc(t("log.approvals.line", { who: actorName(ctx, a.actor), asked: formatDateTime(a.created_at) }))}</p>
+        ${a.reason && !withdrawn ? `<p>${esc(t("log.approvals.reason", { reason: a.reason }))}</p>` : ""}</div></li>`;
+    }).join("")}</ul>` : `<p>${esc(t("log.approvals.none"))} <a href="#/approvals">${esc(t("log.approvals.open"))}</a></p>`}`;
 }
 
 export async function showLog(ctx) {

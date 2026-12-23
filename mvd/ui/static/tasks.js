@@ -6,7 +6,7 @@
 import { conciergeText } from "/static/message_text.js";
 import { bindFiles, fileErrorText, fileList, filePicker, loadLimits, uploadFile } from "/static/files.js";
 import { esc } from "/static/ds/js/nav.js";
-import { actorName } from "/static/actor.js";
+import { actorName, agentShown, roleShown } from "/static/actor.js";
 import { formatDateTime, formatDay } from "/static/ds/js/i18n.js";
 import { CASE_ICONS, caseTitle, casesSection, loadCases } from "/static/cases.js";
 
@@ -66,9 +66,12 @@ function dueText(ctx, task) {
   return ctx.t("tasks.due_on", { date: dayText(task.due) });
 }
 
+const shownOwner = (kind, name) => (kind === "role" ? roleShown(name) : kind === "group" ? name : agentShown(name));
+
 export function ownerText(ctx, owner) {
   if (!owner) return ctx.t("tasks.unowned");
-  const name = owner.kind === "principal" ? owner.name : ctx.t(`tasks.owner.${owner.kind}`, { name: owner.name });
+  const shown = shownOwner(owner.kind, owner.name);
+  const name = owner.kind === "principal" ? shown : ctx.t(`tasks.owner.${owner.kind}`, { name: shown });
   return owner.can_read ? name : `${name} (${ctx.t("tasks.owner.cannot_read")})`;
 }
 
@@ -203,7 +206,7 @@ const field = (label, input, hint = "") =>
   `<label class="ds-field"><span class="ds-label">${esc(label)}</span>${input}${hint ? `<span class="ds-hint">${esc(hint)}</span>` : ""}</label>`;
 
 export const ownerOptions = (ctx, owners, chosen, nobody = ctx.t("tasks.unowned")) =>
-  options([["", nobody], ...owners.map((o) => [o.owner, o.kind === "role" || o.kind === "group" ? ctx.t(`tasks.owner.${o.kind}`, { name: o.name }) : o.name])], chosen);
+  options([["", nobody], ...owners.map((o) => [o.owner, o.kind === "role" || o.kind === "group" ? ctx.t(`tasks.owner.${o.kind}`, { name: shownOwner(o.kind, o.name) }) : shownOwner(o.kind, o.name)])], chosen);
 
 // A connection is in the list as its agent.
 const listed = (owners, ref) => owners.find((o) => o.connections?.includes(ref))?.owner || ref;
@@ -334,6 +337,8 @@ async function showMine(ctx, boards, route) {
   if (!still(shown)) return;
   const mine = sortMine(answer.tasks.map((x) => named(ctx, x)));
   frame(ctx, "mine", boards, "", (mine.length ? rows(ctx, mine) : `<p class="ds-muted">${esc(ctx.t("tasks.none_mine"))}</p>`) + other);
+  // With no task of your own, what waits elsewhere is what there is to do: show it.
+  if (!mine.length) ctx.main.querySelector("#task-elsewhere")?.setAttribute("open", "");
   if (route.case) await fromCase(ctx, route.case);
 }
 
@@ -355,13 +360,14 @@ async function showBoard(ctx, boards, route) {
     : "";
   const drag = board.may.includes("move");
   // On a phone one column at a time: these tabs choose it. Wide screens show all four.
-  const columns = `<nav class="ds-tabs mvd-board-tabs" aria-label="${esc(t("tasks.columns"))}">${STATUSES.map((s) =>
+  const columns = `<nav class="ds-tabs mvd-tabs mvd-board-tabs" aria-label="${esc(t("tasks.columns"))}">${STATUSES.map((s) =>
     `<a href="${here}&amp;status=${s}"${s === current ? ' aria-current="true"' : ""}>${esc(columnName(ctx, board, s))} (${count(s)})</a>`).join("")}</nav>
     <div class="mvd-board">${STATUSES.map((s) => `<section class="mvd-column${s === current ? " mvd-column--current" : ""}" data-column="${s}" aria-labelledby="column-${s}">
       <h2 id="column-${s}">${esc(columnName(ctx, board, s))} <span class="ds-muted">${count(s)}</span></h2>
       ${of(s).length ? rows(ctx, of(s), { drag: drag && s !== "done" }) : `<p class="ds-muted">${esc(t("tasks.none_column"))}</p>`}</section>`).join("")}</div>
     <p class="ds-muted">${esc(t("tasks.closed_hint"))}</p>`;
   frame(ctx, "board", boards, board.name, chooser + columns);
+  main.querySelector(".mvd-board-tabs [aria-current]")?.scrollIntoView({ block: "nearest", inline: "nearest" });
   main.querySelector("[data-board] select")?.addEventListener("change", (event) => {
     location.hash = `${PAGE}?view=board&board=${encodeURIComponent(event.target.value)}`;
   });
@@ -413,12 +419,15 @@ async function showAll(ctx, boards, route) {
   if (route.old) query.set("old", "true");
   const tasks = (await ctx.json(`${API}/tasks?${query}`)).tasks.map((x) => named(ctx, x));
   if (!still(shown)) return;
-  const filters = `<form class="mvd-route-form" data-filter role="search">
-    ${field(t("tasks.search"), `<input class="ds-input" name="q" type="search" maxlength="200" value="${esc(route.query)}">`)}
-    <div class="ds-form-row">${field(t("tasks.field.status"), `<select class="ds-input" name="status">${options([["", t("tasks.any")], ...STATUSES.map((s) => [s, t(`tasks.status.${s}`)])], route.status)}</select>`)}
-    ${field(t("tasks.field.board"), `<select class="ds-input" name="board">${options([["", t("tasks.any")], ...boards.map((b) => [b.name, b.title])], route.board)}</select>`)}</div>
-    <label class="ds-check"><input type="checkbox" name="old"${route.old ? " checked" : ""}> ${esc(t("tasks.with_old"))}</label>
-    <div class="mvd-form-actions"><button class="ds-btn" type="submit">${esc(t("tasks.filter"))}</button></div></form>`;
+  // The search field and its button on one line; the narrower choices behind Filters, open when one is set.
+  const narrowed = route.status || route.board || route.old;
+  const filters = `<form class="mvd-search" data-filter role="search">
+    <div class="mvd-search__row">${field(t("tasks.search"), `<input class="ds-input" name="q" type="search" maxlength="200" value="${esc(route.query)}">`)}
+    <button class="ds-btn" type="submit">${esc(t("tasks.filter"))}</button></div>
+    <details${narrowed ? " open" : ""}><summary>${esc(t("tasks.filters"))}</summary><div class="mvd-search__filters">
+    ${field(t("tasks.field.status"), `<select class="ds-input" name="status">${options([["", t("tasks.any")], ...STATUSES.map((s) => [s, t(`tasks.status.${s}`)])], route.status)}</select>`)}
+    ${field(t("tasks.field.board"), `<select class="ds-input" name="board">${options([["", t("tasks.any")], ...boards.map((b) => [b.name, b.title])], route.board)}</select>`)}
+    <label class="ds-check"><input type="checkbox" name="old"${route.old ? " checked" : ""}> ${esc(t("tasks.with_old"))}</label></div></details></form>`;
   frame(ctx, "all", boards, route.board, filters + (tasks.length ? rows(ctx, tasks) : `<p class="ds-muted">${esc(t("tasks.none_found"))}</p>`));
   main.querySelector("[data-filter]").addEventListener("submit", (event) => {
     event.preventDefault();
@@ -447,7 +456,7 @@ function linkRow(ctx, link, at, editable) {
 
 function versionRow(ctx, version, task, canUndo) {
   const { t } = ctx;
-  const who = version.via ? t("tasks.history.via", { who: version.author_name, agent: version.via }) : version.author_name;
+  const who = version.via ? t("tasks.history.via", { who: agentShown(version.author_name), agent: actorName(ctx, version.via) }) : agentShown(version.author_name);
   const undone = /^undo to ([0-9]+)$/.exec(version.change);
   const what = undone ? t("tasks.change.undo", { version: undone[1] }) : t(`tasks.change.${version.change}`);
   const named = version.fields.filter((f) => f !== "owner_kind" || !version.fields.includes("owner"));
@@ -459,7 +468,7 @@ function versionRow(ctx, version, task, canUndo) {
 }
 
 function commentRow(ctx, comment) {
-  const who = comment.via ? ctx.t("tasks.history.via", { who: comment.author_name, agent: comment.via }) : comment.author_name;
+  const who = comment.via ? ctx.t("tasks.history.via", { who: agentShown(comment.author_name), agent: actorName(ctx, comment.via) }) : agentShown(comment.author_name);
   const text = comment.text === null ? `<span class="ds-muted">${esc(ctx.t("tasks.comment.hidden"))}</span>` : `<span class="mvd-conv-text">${conciergeText(comment.text)}</span>`;
   return `<li><span class="ds-muted">${esc(who)} · ${esc(formatDateTime(comment.at))}</span><br>${text}</li>`;
 }
@@ -531,7 +540,7 @@ async function showTask(ctx, boards, id) {
     <dl class="mvd-mon-facts">${fact(t("tasks.field.owner"), ownerText(ctx, task.owner))}${fact(t("tasks.field.due"), dueText(ctx, task))}
       ${fact(t("tasks.field.waiting_on"), task.status === "waiting" ? task.waiting_on : "")}${fact(t("tasks.field.priority"), task.priority === "high" ? t("tasks.priority.high") : "")}
       ${fact(t("tasks.field.labels"), task.labels.join(", "))}${fact(t("tasks.field.note"), task.note)}
-      ${fact(t("tasks.made"), `${task.created_by.name} · ${formatDay(task.created_at)}`)}</dl>
+      ${fact(t("tasks.made"), `${agentShown(task.created_by.name)} · ${formatDay(task.created_at)}`)}</dl>
     ${moveButtons(ctx, task, board, may)}${update ? editForms(ctx, task, boards) : ""}
     ${links.length || update ? `<section class="mvd-mon-section" aria-labelledby="task-links"><h2 id="task-links">${esc(t("tasks.field.links"))}</h2>
       ${links.length ? `<ul class="mvd-routes">${links.map((l, at) => linkRow(ctx, l, at, update)).join("")}</ul>` : ""}

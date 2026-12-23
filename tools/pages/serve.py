@@ -149,6 +149,10 @@ class Seed:
         names = {"name": "writer", "alias": "scribe", "description": "Keeps the wiki"}
         self.call(me, "PUT", f"core/estate/roles/{roles['writer']}", names)
         self.core.identities.add("sam", Kind.PERSON)
+        # Names for people to read, next to agents and roles without one.
+        second = self.core.identities.by_name("assistant-b")
+        self.core.identities.set_display_name(second.id, "Assistant B")
+        self.core.roles.set_display_name(roles["writer"], "Wiki writer", by=admin)
 
         # On, so the pages show the buttons; ``voice.mjs`` answers in place of the providers.
         self.core.settings.save("ai.voice.listen", "openai", "person:robin")

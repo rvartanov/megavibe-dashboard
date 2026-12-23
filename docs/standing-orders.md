@@ -6,7 +6,7 @@ lets that role make such changes at once, for you, and lists each change for you
 
 ## Give one
 
-Approvals page (`#/approvals`), section *Standing orders*, in a fresh session from a passkey (or password with a second step) sign-in: pick the
+Approvals page (`#/approvals`), section *Standing orders*, button *Give a standing order*, in a fresh session from a passkey (or password with a second step) sign-in: pick the
 agent (in its role), what it may do for you (change roles and assignments, change grants) and for how many
 days (at most 90). A new order to the same agent replaces the earlier one. End it at any time.
 
@@ -43,7 +43,7 @@ agent only acts as itself.
 
 Een **vaste opdracht** laat een rol die voor je werkt wijzigingen in rollen en rechten meteen
 voor je doen, zonder elke keer goedkeuring; je ziet achteraf elke wijziging. Je geeft hem op
-de pagina Goedkeuringen in een verse sessie na aanmelden met passkey (of wachtwoord met tweede stap) (agent in zijn rol, wat, hoeveel dagen, hoogstens 90) en
+de pagina Goedkeuringen met de knop *Vaste opdracht geven*, in een verse sessie na aanmelden met passkey (of wachtwoord met tweede stap) (agent in zijn rol, wat, hoeveel dagen, hoogstens 90) en
 stopt hem wanneer je wilt. De agent stuurt `MVD-For: <jouw naam>` met het eigen roltoken. Hij
 werkt dan met jouw huidige rechten, alleen voor de opgedragen acties, elke wijziging gemeld, en
 nooit aan zichzelf, aan een rol die hij vervult, een groep waarin hij zit of iets dat hij zelf maakte, en nooit aan jouw eigen rechten. Alleen een agent die je zelf koppelde kan een opdracht krijgen, zolang die loopt vernieuw alleen jij zijn sleutel, en alleen de agent die je kiest werkt ermee, nooit een andere in dezelfde rol.

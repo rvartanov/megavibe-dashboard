@@ -81,7 +81,7 @@ export async function showSearch(ctx) {
   const { main, t } = ctx;
   const question = questionFrom(location.hash);
   const here = location.hash;
-  main.innerHTML = `<h1>${esc(t("search.title"))}</h1><p>${esc(t("search.intro"))}</p>${formHtml(t, question)}`;
+  main.innerHTML = `<h1>${esc(t("search.title"))}</h1><p>${esc(t("search.intro"))} <a href="#/vault">${esc(t("search.vault_link"))}</a></p>${formHtml(t, question)}`;
   const form = main.querySelector("form");
   const box = main.querySelector(".mvd-search__results");
   form.addEventListener("submit", (event) => {

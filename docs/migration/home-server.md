@@ -60,8 +60,9 @@ the line drops; decision 2 below answers that.
    **Check the backup first:** a credential encrypted with the host key opens with
    `/var/lib/systemd/credential.secret`. A backup that holds `/etc` and all of `/var/lib` then
    holds the vault, the encrypted key and the key to that. Seal the credential with the TPM
-   (`systemd-creds encrypt --with-key=host+tpm2`), or leave `credential.secret` out of the
-   backup. After a rebuild the key comes from the password manager.
+   (`systemd-creds encrypt --with-key=host+tpm2`; `systemd-analyze has-tpm2` first has to say
+   `yes`, `partial` means that something such as a library is missing), or leave
+   `credential.secret` out of the backup. After a rebuild the key comes from the password manager.
 5. **Fourteen days to go back**, as in the production plan. The old copy on `prod-host` goes
    away earlier only on the maintainer's word.
 
@@ -79,8 +80,9 @@ Ready means all of these. Each is done without touching the running install.
       server, the vault key, monitoring, watch, exports and the backup copy. Units and
       settings files are compared line by line, and every difference has a reason: a path, a
       listen address, or decision 3 (public listener, trusted proxy).
-- [ ] The vault key is on `home-host` as a credential (decision 4), and its unit gives user
-      `mvd` a key of 32 bytes in memory.
+- [ ] The vault key is on `home-host` as a credential sealed by the TPM (decision 4), and its unit
+      gives user `mvd` a key of 32 bytes in a `tmpfs` mounted with `noswap`. MVD starts without
+      it too ([ADR 0024](../adr/0024-vault-after-restart.md) decision 1).
 - [ ] The daily export has a new deploy key on `home-host`; the old one is revoked after the move.
 - [ ] The proxy site for `mvd.example.test` on the private address only, with a certificate
       made by DNS challenge, and the security headers, body limit and streaming (`/mcp`,
@@ -187,7 +189,7 @@ vault then is the maintainer's choice.
   copy of their own as a systemd credential, so a restart of `prod-host` never waits for home.
 - Services with single sign-on on `prod-host` ask MVD: signing in there waits for home too.
 - A power cut at home stops MVD. It must start by itself after a boot, without a person.
-  Starting the vault locked (issue #171) would change that and is decided after the move.
+  Starting the vault locked would change that: [ADR 0024](../adr/0024-vault-after-restart.md).
 
 ## Open
 

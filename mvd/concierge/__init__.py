@@ -21,9 +21,9 @@ from pydantic import BaseModel, Field
 
 from mvd.concierge import cases as case_signals
 from mvd.concierge.ai import ACTIONS as AI_ACTIONS
+from mvd.concierge.ai import KEY_CODES, SETTINGS, Ai
 from mvd.concierge.ai import READ as AI_READ
 from mvd.concierge.ai import RESUME as AI_RESUME
-from mvd.concierge.ai import SETTINGS, Ai
 from mvd.concierge.ai import STOP as AI_STOP
 from mvd.concierge.cases import (
     CASE_CLOSE,
@@ -179,7 +179,7 @@ def _answering(core: Core, ai: Ai, thread: Thread, messages: Sequence[Message]) 
         and datetime.now(UTC) - datetime.fromisoformat(messages[-1].created_at) < WAITS
         and person is not None
         and person.kind is Kind.PERSON
-        and ai.state() in ("ready", "limit")
+        and ai.state() in ("ready", "limit", *KEY_CODES)
     )
 
 
@@ -762,7 +762,12 @@ def links(core: Core) -> dict[str, LinkResolver]:
         except CaseNotFound:
             return None
         state = "open" if found.closed_at is None else "closed"
-        return Target(found.subject, "#/concierge", f"case.kind.{found.kind}", state)
+        return Target(
+            case_signals.subject_name(found.subject),
+            "#/concierge",
+            f"case.kind.{found.kind}",
+            state,
+        )
 
     return {"case": case}
 
@@ -780,13 +785,14 @@ def attention_items(core: Core, who: Principal) -> list[dict[str, Any]]:
             signals = [e for e in cases.entries(case.id) if e.source == "signal"]
             body = signals[-1].body if signals else {}
             text = body.get("text")
+            about = case_signals.subject_name(case.subject)
             items.append(
                 {
                     "id": f"case:{case.id}",
                     "kind": "waiting",
                     "type": "case",
                     "ref": case.id,
-                    "title": f"{translate(f'case.kind.{case.kind}')}: {case.subject}",
+                    "title": f"{translate(f'case.kind.{case.kind}')}: {about}",
                     "detail": text.get("en") if isinstance(text, dict) else _signal_text(body),
                     # 1 is urgent; only a monitoring incident has one.
                     "severity": (body.get("data") or {}).get("severity"),

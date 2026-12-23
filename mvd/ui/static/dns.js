@@ -38,7 +38,7 @@ function zoneBlock(ctx, zone, managed, canAsk) {
   const own = new Set((managed[zone.name] || []).map(recordKey));
   const records = zone.records || [];
   const privateCount = records.filter((r) => r.reach === "private").length;
-  const summary = ctx.t("system.dns.zone_summary", { zone: zone.name, count: records.length, private: privateCount });
+  const summary = ctx.t(records.length === 1 ? "system.dns.zone_summary.one" : "system.dns.zone_summary", { zone: zone.name, count: records.length, private: privateCount });
   const body = records.length
     ? `<ul class="mvd-machine__list mvd-dns__records">${records.map((r) => recordRow(ctx, zone.name, r, own)).join("")}</ul>`
     : `<p class="ds-muted">${esc(ctx.t("system.dns.no_records"))}</p>`;

@@ -23,6 +23,9 @@ The detailed design behind [ADR 0011](../adr/0011-one-product.md). Route names a
    each other (`page_tools.js`). Refresh keeps open what was open and warns before typed text is
    lost. Compact keeps one section open at a time; the choice is remembered per page on the
    device. A new group of sections takes `groupAttr`. Consent pages have none of this.
+9. Adding to a list is a button that says what it adds and opens its form in place, with the
+   cursor in the first field (`add_panel.js`): filled where adding is what people come for, plain
+   where it is not. A row of tabs that does not fit a phone stays on one line and scrolls sideways.
 
 ## 1. Information architecture
 
@@ -192,11 +195,14 @@ Superseded in wording and layout by [monitoring.md](monitoring.md); the routes b
   `DELETE /core/grants/{id}`. Missing: `GET /core/actions` (registered actions with risk and
   label, for the picker) if the UI derives it from templates today.
 
-### 2.11 Log (`#/log`, tabs Audit · Reports · Approvals)
+### 2.11 Log (`#/log`, tabs Everything · Without asking · Decisions)
 - Purpose: what happened, by whom, as which role; proof the chain is intact.
-- Audit (default): newest first: time, actor (`role via entity`), action, scope, outcome.
-  Filters: actor, action prefix, day. Chain status line "Chain verified up to 21-12-2026
-  14:00" with "Verify now". Reports: the `report`-mode digest. Approvals: decided and expired.
+- Everything (default, the audit log): newest first, one compact line per entry: outcome, who,
+  action, what it is about, with the time quiet. The line opens the exact record (outcome, exact
+  name, action code, exact text), where "Show only this" filters on that name or action.
+  Filters: who, action code prefix, day. The tamper check stands after the list as a quiet line
+  with "Check now"; a broken chain is a warning above everything else. Without asking: the
+  `report`-mode digest. Decisions: approval requests that were decided, withdrawn or ran out.
 - Exists: `GET /core/audit?limit=`, `GET /core/reports`. Missing:
   `GET /core/audit?before=&actor=&action=&from=&to=` (paging and filters),
   `POST /core/audit/verify`, `GET /core/approvals?state=decided&limit=`.

@@ -36,6 +36,8 @@ PARTS = {"service": "services", "timer": "timers", "container": "containers"}
 CHANCE_PORTS = 32768
 # A name that was gone this long is new when it comes back.
 FORGET_AFTER = timedelta(days=90)
+# How long a name that somebody announced may take to come.
+AHEAD = timedelta(days=1)
 # Something new that left again stays listed for a while: a job that runs every night is then
 # one case, and a person still has time to mark it.
 LINGER = dict.fromkeys(("service", "timer", "container", "port"), timedelta(days=8))
@@ -46,6 +48,10 @@ OWN_ORDER = re.compile(r"mvd-order-([1-9][0-9]{0,17})\.service")
 ORDER_ENDED = timedelta(days=1)
 # The row that says a kind was reported before, also when that was an empty list.
 START = ""
+
+
+def _stamp(moment: datetime) -> str:
+    return moment.isoformat(timespec="seconds")
 
 
 def _loopback(bind: str) -> bool:
@@ -136,9 +142,15 @@ class Inventory:
         nobody was told about yet (see :meth:`told`), ``new`` how many there are in total, and
         ``cleared`` is true when the last new name went away."""
         moment = datetime.now(UTC)
-        now = moment.isoformat(timespec="seconds")
+        now = _stamp(moment)
         dropped: set[str] = set()
         with self._store.unit() as conn:
+            # Forgotten first, so what comes too late is new, also in a report after a silence.
+            conn.execute(
+                "DELETE FROM system_machine_seen"
+                " WHERE machine = ? AND expected = 1 AND gone_at <= ?",
+                (machine, _stamp(moment - FORGET_AFTER)),
+            )
             for kind, reported in names(report).items():
                 own = own_orders(conn, machine, reported) if kind == "service" else set()
                 present = reported - own
@@ -227,9 +239,15 @@ class Inventory:
             for k, n, at, gone in rows
         ]
 
-    def expect(self, machine: str, items: list[tuple[str, str]]) -> dict[str, Any]:
+    def expect(
+        self, machine: str, items: list[tuple[str, str]], *, ahead: bool = False
+    ) -> dict[str, Any]:
         """Mark names as expected; how many were marked, how many new ones are left, and the
-        topics in which that was the last one."""
+        topics in which that was the last one. With ``ahead`` also names that are not there yet
+        (``announced``): they are kept as expected and gone, for :data:`AHEAD` and no longer.
+        A name that was there before is simply marked."""
+        moment = datetime.now(UTC)
+        announced: list[str] = []
         with self._store.unit() as conn:
             before = self.left(machine)
             marked = sum(
@@ -240,6 +258,22 @@ class Inventory:
                 ).rowcount
                 for kind, name in items
             )
+            # The row is forgotten after FORGET_AFTER, so this one a day from now.
+            until = _stamp(moment - FORGET_AFTER + AHEAD)
+            for kind, name in items if ahead else ():
+                if conn.execute(
+                    "INSERT INTO system_machine_seen (machine, kind, name, first_seen,"
+                    " expected, told, gone_at) VALUES (?, ?, ?, ?, 1, 0, ?)"
+                    " ON CONFLICT (machine, kind, name) DO UPDATE"
+                    " SET gone_at = excluded.gone_at WHERE gone_at < excluded.gone_at",
+                    (machine, kind, name, _stamp(moment), until),
+                ).rowcount:
+                    announced.append(f"{kind} {name}")
             left = self.left(machine)
         settled = [topic for topic, number in before.items() if number and not left[topic]]
-        return {"marked": marked, "left": sum(left.values()), "settled": settled}
+        return {
+            "marked": marked,
+            "announced": announced,
+            "left": sum(left.values()),
+            "settled": settled,
+        }

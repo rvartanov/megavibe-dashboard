@@ -3,6 +3,24 @@
 An AI service (a chat app, an agent platform) reaches MVD through the MCP server at `/mcp`.
 It acts as a role: it can do exactly what that role may do (ADR 0003 decision 9).
 
+## A key is enough
+
+Whichever way a service connects, the address and its sign-in are all it needs. The rest comes
+from MVD itself:
+
+- The server tells every client to start with `mvd_whoami`.
+- `mvd_whoami` answers who the connection is, which roles it acts as, and for each role its
+  description and its **briefing**: how to work in that role (where things are, what to leave
+  alone, who to report to), plus the actions it may do and a short guide to approvals.
+- The list of tools is exactly what the role may do.
+
+Write a role's briefing under Roles › the role › **What this role is told**
+(`PUT /api/core/estate/roles/{id}/briefing` `{"briefing"}`, at most 8000 characters, in a strong
+sign-in). Only a person writes it, never an agent and never whoever fills the role. A briefing
+explains; it never gives a right. Only who manages roles reads the briefings in the list of
+roles; the log records its length and a fingerprint, not the text. The `concierge` role has
+none: the Concierge inside MVD is told how to work by MVD. Never put a password or a key in it. So there is nothing to send the service by hand afterwards.
+
 ## With your own sign-in (OAuth)
 
 This is the normal way. Add MVD's address (`https://<mvd address>/mcp`) as a connector in the
@@ -27,7 +45,12 @@ keys stop at once and its role ends, as when the service disconnects itself.
 For a service that cannot sign in that way: Agents › Connect an AI service › "Use a key". Give
 the service a name and a role, and choose what it accepts: the address and a key (sent as
 `Authorization: Bearer`), or one secret address. MVD shows the key or the address once; it
-stays on the page until you say you saved it. The agent's own page renews it (the old one
+stays on the page until you say you saved it. For a service that asks for a host, a header
+and a value (a secret that its network adds to requests, so the agent itself never sees the
+key), the box has those three ready to copy: the host, `Authorization`, and `Bearer` with the
+key. When one address is plainly the agents' entrance (the only public entrance, or the only
+address besides the consent address, both below), the pages show that address; otherwise the
+one you are on. The agent's own page renews it (the old one
 keeps working for 24 hours, or stops at once), revokes it, ends or adds roles, and pauses the
 agent. Renewing is `POST /api/core/estate/assignments/{id}/token` with `days` and
 `grace_hours` in a fresh strong sign-in, for the person who connected the agent and may still hand out every role it has:
@@ -45,6 +68,19 @@ Pausing the agent on its page pauses its connections too. Pausing it in the API 
 pauses that one only; the connections of a paused agent stand on their own. On the server: `mvd
 operator connection --data DIR --admin NAME --agent agent-a-2 --of agent-a` (`--of ""` undoes it). In the API: `agent` (an id) when connecting, and
 `PUT /api/core/principals/{id}/connection-of` `{"agent": id or null}`.
+
+## Display names
+
+An agent and a role each have a technical name in lower case, which keys, scopes, machine policies
+and the log's record use. Give either a **display name** on its page under Agents or Roles and people read that one in
+lists, tasks and the log; the exact text of a log entry keeps the name. In the API:
+`PUT /api/core/principals/{id}/display-name` and `PUT /api/core/estate/roles/{id}/display-name`
+with `{"display_name": text or null}`; `null` goes back to the name. It has at most 48 characters:
+Latin letters, digits, spaces and `. & -`. An agent never gets what another agent or a person is
+called, a role never what another role or a person is called; capitals, accents, spaces, punctuation
+and look-alikes such as `I` and `l` make no difference. Words the pages use for something else ("Nobody",
+"MVD itself", or a name that starts with "Role") are refused. Only a person sets it, in a strong sign-in and with the right to manage agents or
+roles. `GET /api/core/display-names` gives them all, for whoever may read those lists.
 
 ## What to call a role
 
