@@ -16,6 +16,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StrictInt, Val
 from mvd.core.context import Core
 from mvd.core.identity import Kind, Principal
 from mvd.core.permissions import Mode
+from mvd.core.route_tools import route_tool
 from mvd.core.tools import Tool, ToolError
 from mvd.core.web import CallerDep, bad_request, core_of, perform, strong_session
 from mvd.monitoring import actions
@@ -626,6 +627,8 @@ def tools(core: Core, settings: Settings | None = None) -> list[Tool]:
     def service() -> Service:
         return Service(core, settings)
 
+    api = router(core, settings)
+
     def status_read(who: Principal, _: Mapping[str, Any]) -> dict[str, Any]:
         with _errors():
             return perform(core, who, actions.STATUS_READ, service().status)
@@ -842,6 +845,29 @@ def tools(core: Core, settings: Settings | None = None) -> list[Tool]:
                 "required": ["incident"],
                 "additionalProperties": False,
             },
+        ),
+        route_tool(
+            api,
+            "read_visitors",
+            "monitoring_visitors",
+            "How many people came to every public site, as totals per day.",
+            action=actions.VISITORS_VIEW,
+        ),
+        route_tool(
+            api,
+            "read_site_visitors",
+            "monitoring_visitors_site",
+            "The visitors of one site: totals per day, pages, and where they came from. The last"
+            " days, or from start up to and including end (YYYY-MM-DD).",
+            action=actions.VISITORS_VIEW,
+        ),
+        route_tool(
+            api,
+            "run_checks",
+            "monitoring_run",
+            "Run one check now, or without check every check that is due.",
+            action=actions.CHECK_RUN,
+            read_only=False,
         ),
         Tool(
             "monitoring_incident_close",

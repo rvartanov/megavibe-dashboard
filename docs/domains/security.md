@@ -191,7 +191,7 @@ An agent reaches the vault over the MCP server (`/mcp`) with the same actions, s
 and audit as the API: `vault_folders`, `vault_items {folder}`, `vault_search {query}`,
 `vault_read {folder,name}`, `vault_write {folder,name,secret,create_only?}` and
 `vault_move {folder,name,to_folder,to_name?,keep_out?,plan_only?}`, which only shows the plan unless
-`plan_only` is false. A tool is listed
+`plan_only` is false. `vault_folder_create {name}` makes a folder. A tool is listed
 only when the caller may do its action somewhere; reading or writing a value needs a grant
 that names the action exactly and covers the folder, so a role gets values per folder only.
 A grant in mode `approve` returns `approval_required`; the agent sends the same call again with

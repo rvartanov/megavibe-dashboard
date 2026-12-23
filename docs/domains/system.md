@@ -339,6 +339,17 @@ A value set on the server wins and locks the field:
 | `system.dns.transip_key` | `MVD_DNS_TRANSIP_KEY_FILE`, credential `dns-transip-key` | The account's private key (PEM, RSA, no password). A key file must be a regular file of the service user with mode 0400 or 0600, not a symlink; the credential systemd makes (root, 0400 or 0440) works as it is. |
 | `system.dns.zones` | `MVD_DNS_ZONES` | Optional, comma separated: the zones to read. Default: every domain on the account, at most 100; `zones_left_out` in the answer counts the domains past that limit. |
 
+### MCP tools for the pages
+
+What the pages Machines and Domains do has a tool with the same rights, approvals and audit:
+`system_status`, `system_routes`, `system_route_preview`, `system_route_apply`,
+`system_route_rollback`, `system_recheck`, `system_domains`, `system_domain_save`,
+`system_domain_remove` and `system_certificates` for this server, and `machine_details`,
+`machine_expect`, `machine_routes`, `machine_route_preview` and `machine_route_apply` for a machine.
+A change to a route names the revision and the `plan_id` of its preview. Adding and removing a
+machine, starting a paused one again and giving up an unfinished change are for a person in the
+browser.
+
 ### Changing records
 
 There is no DNS editor: the page only reads ([ADR 0008](../adr/0008-focus.md)). A record

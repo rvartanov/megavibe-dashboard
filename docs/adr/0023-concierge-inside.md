@@ -1,6 +1,6 @@
 # ADR 0023: The Concierge runs inside MVD
 
-- Status: proposed, 22-12-2026. Steps 1 to 3 and the first part of step 4 are built and off by default ([concierge](../domains/concierge.md))
+- Status: proposed, 22-12-2026. All four steps are built and off by default ([concierge](../domains/concierge.md))
 - Builds on: [ADR 0003](0003-roles-and-entities.md) decision 18, [ADR 0004](0004-concierge.md),
   [ADR 0009](0009-concierge-watches.md), [ADR 0011](0011-one-product.md) decisions 7 and 8
 - Amends: ADR 0004 decision 1 ("MVD does not run a model itself") and decision 8 (what it sees);
@@ -61,7 +61,8 @@ instructions to the model only make it useful; no safety rests on them.
    decided about.
 7. **What does reach the provider.** The person's conversation with the Concierge, their name, and
    what the tools give back: pages and proposals for them, registers, named values, tasks, cases,
-   checks, incidents, the names and addresses of machines, DNS records including private ones, names
+   checks, incidents, routes, certificates, visitors as totals, services, roles, who has an account,
+   settings (of a secret only whether it is there), the names and addresses of machines, DNS records including private ones, names
    in the vault, the decision log and the audit log. Also which pages of MVD the person can open. The
    provider keeps it for 30 days. Settings says so where it is turned on.
 8. **Emergency stop.** One switch on the Concierge page and on the server's command line. It holds
@@ -98,7 +99,10 @@ Each step is off until the maintainer turns it on.
    person or of everyone who wrote on the task, and the machine's own policy must name the role. A
    person approves every order. The model gets the status and the exit code. Free commands stay
    out: without their output, which decision 6 keeps from the model, they are of no use to it.
-   Then what can be closed (a case can be opened again), and the pages that have no tools yet.
+   It can close cases (which can be opened again) and incidents.
+   What the other pages do gets a tool made from the route of the page itself, so there is one set
+   of checks. What gives access stays with a person: rights and keys
+   are not there for it, and roles, people, services and settings it can read, not change.
 
 ## Alternatives
 

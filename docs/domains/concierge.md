@@ -68,8 +68,8 @@ MCP tools: `concierge_cases`, `concierge_case`, `concierge_case_note`,
 MVD can run the AI that answers as the Concierge itself
 ([ADR 0023](../adr/0023-concierge-inside.md)). Built so far are step 1, it answers what
 people ask and looks things up for it, step 2, it does what they ask, and what is risky waits
-for an approval, step 3: it looks at cases and does its own tasks by itself, and of step 4 the
-actions on machines. It is off by default.
+for an approval, step 3: it looks at cases and does its own tasks by itself, and step 4: actions on
+machines and what the other pages do. It is off by default.
 
 ### Turning it on
 
@@ -110,6 +110,17 @@ Turning it off is choosing Off for the provider.
   still there opens a new one. What follows from a change
   happens as when the person does it: a new owner of a task hears about it, a new end date in
   a register closes its warning, and a page goes along in `mvd docs export`.
+- It also changes routes and domains (a public route waits for an approval), runs one check now,
+  makes and changes boards, makes a folder in the vault and moves an item there (with an approval).
+  That something new on a machine belongs there, and the fields of a register, have no earlier
+  version to go back to: these also wait for an approval (`ASK_FIRST`). It reads certificates, what a
+  machine reported, visitors, services, roles, people and settings (of a secret only whether it is
+  there).
+- **What stays with a person,** on the page for it: rights, roles, people, keys and sign-in, services,
+  settings, approvals and proposals, adding or removing a machine, starting again what was stopped,
+  and the value of a secret. It also does not speak or decide in someone's own name (conversations,
+  requests, the decision of a proposal). The tools it does not get are in `STAYS` and `LATER` in the
+  same file, with the reason; a test fails for a new one that nobody decided about.
 - **What waits for an approval:** every risky change (a public DNS record, what is watched), and
   every change for which the person or the role has the right in mode `approve`. MVD files the
   approval with the exact call, says so under the answer, and tells whoever may decide, as for any
@@ -153,7 +164,7 @@ Settings > Concierge > "Work on cases and tasks by itself" is off until the main
 |---|---|---|
 | Off | nothing | |
 | Every change waits for approval | makes a task, or a comment on one | every other change |
-| It does what can be undone | also closes, moves and changes tasks, and writes wiki pages, registers, values and the decision log | DNS records, actions on machines, and what is watched |
+| It does what can be undone | also closes, moves and changes tasks, and writes wiki pages, registers, values and the decision log, and runs one check now | DNS records, routes and domains, actions on machines, what belongs on a machine, boards, the fields of a register, and what is watched |
 
 - It looks at an open case about two minutes after its newest signal, so a case that clears by
   itself costs nothing. It looks once per signal, and at most three times a day at the same kind
@@ -166,7 +177,7 @@ Settings > Concierge > "Work on cases and tasks by itself" is off until the main
   rest, a right of the role in mode `approve` always waits.
 - What it finds is a note on the case, or a comment on the task, in the language chosen in Settings, with MVD's list of
   what was changed and what waits. **Everyone who may read the case or the board reads that.** So it does not
-  get the names in the vault, the audit log or the named values here; a page, a task or a register
+  get the names in the vault, the audit log, the named values, roles, people, services, settings or visitors here; a page, a task or a register
   that the role may read can end up in it.
 - It sends no mail or notice of its own and does not close the case or an incident: it says in its note that it is solved. What MVD always tells
   still goes out: who gets a task hears about it, and who may approve something hears that it waits.

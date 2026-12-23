@@ -2123,7 +2123,7 @@
   "settings.concierge.note_language": "Language of its notes on cases and tasks",
   "settings.concierge.note_language.hint": "Cases and tasks are for everyone, so one language for all of them.",
   "settings.concierge.provider": "AI that answers as the Concierge",
-  "settings.concierge.provider.hint": "With Anthropic the conversation goes there, with what the Concierge looks up for it: pages, registers, values, tasks, cases, checks, machines, DNS, names in the vault and the logs. Never the value of a secret, and no conversations between others. Anthropic keeps it for 30 days.",
+  "settings.concierge.provider.hint": "With Anthropic the conversation goes there, with what the Concierge looks up for it: pages, registers, values, tasks, cases, checks, machines, DNS, routes, certificates, visitor totals, services, roles, who has an account, settings, names in the vault and the logs. Never the value of a secret, and no conversations between others. Anthropic keeps it for 30 days.",
   "settings.dns.invalid": "The DNS settings do not work: check the login and the key.",
   "settings.dns.key": "DNS provider key",
   "settings.dns.key.hint": "Paste the private key (PEM, without a password). It is kept in the vault and never shown.",
