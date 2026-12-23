@@ -100,7 +100,7 @@ const PLACES = [
 export function placed(text) {
   for (const [tail, href] of PLACES) {
     const found = tail.exec(text);
-    if (found) return `${esc(text.slice(0, found.index))}<a href="${href}">${esc(found[0].replace(/\.$/, ""))}</a>.`;
+    if (found) return `${esc(text.slice(0, found.index))}<a href="${href}">${esc(found[0].replace(/\.$/, ""))}</a>${found[0].endsWith(".") ? "." : ""}`;
   }
   return esc(text);
 }

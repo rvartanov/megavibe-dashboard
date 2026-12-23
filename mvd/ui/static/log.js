@@ -43,8 +43,13 @@ export function dayBounds(text) {
   return { from: start.toISOString(), to: end.toISOString() };
 }
 
-const filterLink = (t, name, value) =>
-  ` <a href="#/log?${name}=${esc(encodeURIComponent(value))}">${esc(t("log.details.only"))}</a>`;
+// Narrows the list to one actor or action and keeps the filters already set. The log stores an
+// actor's roles with spaces between them, so the link asks for it that way.
+function filterLink(t, name, value) {
+  const query = params();
+  query.set(name, name === "actor" ? String(value).replaceAll(",", " ") : value);
+  return ` <a href="#/log?${esc(query.toString())}">${esc(t("log.details.only"))}</a>`;
+}
 
 // One entry: who did what to what on a line or two, the time quiet. The line itself opens the
 // exact text of the record, which the filters take. ``outcome`` is absent for a report.
@@ -130,7 +135,13 @@ async function showAudit(ctx) {
     document.getElementById("log-chain-first").innerHTML = broken(result) ? chainBlock(ctx, result) : "";
     document.getElementById("log-chain-last").innerHTML = broken(result) ? "" : chainBlock(ctx, result);
     const line = document.getElementById("log-chain");
-    if (focus && broken(result)) line.focus();
+    if (focus) {
+      // A line that arrives filled is not always read out: fill it once it stands on the page.
+      const said = line.innerHTML;
+      line.textContent = "";
+      setTimeout(() => { line.innerHTML = said; }, 0);
+      if (broken(result)) line.focus();
+    }
     document.getElementById("log-verify").addEventListener("click", async (event) => {
       const button = event.currentTarget;
       button.disabled = true;

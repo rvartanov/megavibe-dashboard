@@ -21,6 +21,7 @@ export async function showProposals(ctx, tabs, { all, path }) {
   const { proposals } = await ctx.json(`${API}?${query}`);
   const row = (p) => `<li class="ds-card mvd-route"><span class="mvd-route__body">
     <a href="${href(p)}"><strong>${esc(p.title)}</strong></a>
+    <span class="ds-muted">${esc(p.path)}</span>
     <span>${badge(t, p)}</span>
     ${p.reason ? `<span>${esc(p.reason)}</span>` : ""}<span class="ds-muted">${by(t, p)}</span></span></li>`;
   const other = `#/docs?view=proposals${path ? `&amp;path=${esc(path)}` : ""}${all ? "" : "&amp;all=1"}`;
