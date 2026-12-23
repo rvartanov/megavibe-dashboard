@@ -16,6 +16,9 @@ from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from fastapi.testclient import TestClient
 
 from mvd.app import build_core, create_app
+from mvd.concierge import model, runner
+from mvd.concierge.ai import PROVIDER
+from mvd.concierge.threads import ASK, THREAD_READ, THREAD_REPLY, Threads
 from mvd.core.context import Core
 from mvd.core.identity import Kind, Principal
 from mvd.core.mcp import run_tool, tools_of
@@ -409,6 +412,74 @@ def test_a_public_change_through_the_concierge_waits_for_approval(
     assert answer.result.is_error
     assert answer.result.structured_content["status"] == "approval_required"
     assert provider.writes == []
+
+
+def test_the_ai_changes_dns_for_a_person(
+    world: tuple[Core, TestClient, Provider], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """ADR 0023: a private record at once, a public one after an approval, and a change that was
+    only half made is not called undone."""
+    core, _, provider = world
+    key = tmp_path / "ai.key"
+    key.write_text("made-up-key", encoding="utf-8")
+    key.chmod(0o600)
+    monkeypatch.setenv("MVD_CONCIERGE_AI_ANTHROPIC_KEY_FILE", str(key))
+    rights = ("system.dns.read", "system.dns.manage", "system.dns.publish")
+    more = ("system.dns.publish", ASK, THREAD_READ, THREAD_REPLY)
+    admin = operator(core, "admin", *more).principal
+    core.permissions.grant(admin, by=admin, bootstrap=True, pattern="core.grant.manage")
+    core.permissions.grant(admin, by=admin, bootstrap=True, pattern="core.role.manage")
+    role = core.roles.create_role("concierge", by=admin)
+    for right in (THREAD_READ, THREAD_REPLY, *rights):
+        core.permissions.grant_holder(role.holder, by=admin, pattern=right)
+    agent = core.identities.add("concierge", Kind.AGENT)
+    core.roles.assign(role.id, by=admin, principal=agent)
+    core.settings.save(PROVIDER, "anthropic", "person:admin")
+    results: list[dict[str, Any]] = []
+
+    def answer(body: dict[str, Any], *, public: bool) -> Any:
+        """The model previews, applies with the plan it got, and says something."""
+
+        def ask(_key: str, _name: str, **request: Any) -> model.Answer:
+            last = request["messages"][-1]["content"]
+            if isinstance(last, str):
+                call = ("dns_change_preview", body)
+            elif "plan_id" in last[0]["content"] and not results:
+                plan = json.loads(last[0]["content"])["plan_id"]
+                more = {"acknowledge_public": True} if public else {}
+                call = ("dns_change_apply", {**body, "plan_id": plan, **more})
+                results.append({})
+            else:
+                results.append(last[0])
+                return model.Answer("end_turn", [], "that is it", (), 1, 1, 1)
+            return model.Answer("tool_use", [], "", (("c", *call),), 1, 1, 1)
+
+        return ask
+
+    def ask_for(body: dict[str, Any], *, public: bool = False) -> list[str]:
+        results.clear()
+        monkeypatch.setattr(model, "ask", answer(body, public=public))
+        threads = Threads(core.store, core.audit)
+        thread, _ = threads.open(admin, "change it", own=True, instruction=True)
+        assert runner.run_once(core) is True
+        return [m.body for m in threads.messages(thread.id) if m.concierge]
+
+    [said] = ask_for(add(PRIVATE))
+    assert "Changed by the Concierge:\n- dns_change_apply:" in said
+    assert len(provider.writes) == 1
+
+    [said] = ask_for(add(PUBLIC, 1), public=True)
+    assert "Waits for approval" in said
+    assert len(provider.writes) == 1
+    [waiting] = core.approvals.pending_for(admin)
+    core.approvals.decide(waiting.id, admin, approve=True)
+    assert runner.run_once(core) is True
+    assert len(provider.writes) == 2
+
+    provider.ignore_writes = True
+    [said] = ask_for({"action": "remove", "zone": ZONE, "old": PRIVATE, "revision": 2})
+    assert results[-1]["is_error"] is True
+    assert "(it failed halfway: check whether this was done)" in said
 
 
 def test_the_read_tool_names_the_revision_a_change_needs(

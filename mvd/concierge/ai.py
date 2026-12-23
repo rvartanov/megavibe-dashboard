@@ -11,11 +11,13 @@ stop, what it did and what it cost. The conversation with the model is in
   (a broken connection), the whole amount stays counted.
 - **Nothing twice.** A message is taken once. Work whose process stopped ends as failed; it is
   not done again by itself.
+- **What waits for an approval** is kept here with the exact call, and runs at most once.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+import json
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -127,6 +129,20 @@ class Change:
     id: int
     line: str
     done: bool  # else it began and nobody knows how it ended
+
+
+@dataclass(frozen=True)
+class Waiting:
+    """A call that a person must approve first, or that ended without being done."""
+
+    id: int
+    job: Job
+    approval: str
+    person: str
+    tool: str
+    arguments: dict[str, Any] = field(repr=False)
+    line: str
+    state: str  # waits, rejected, expired (undecided), late (approved, not run) or failed
 
 
 @dataclass(frozen=True)
@@ -363,6 +379,112 @@ class Ai:
             conn.executemany(
                 "DELETE FROM concierge_ai_change WHERE id = ?", [(c,) for c in changes]
             )
+
+    # -- what waits for an approval -----------------------------------------------------------
+
+    def waits(
+        self,
+        job: Job,
+        change: int,
+        approval: str,
+        person: str,
+        tool: str,
+        arguments: Mapping[str, Any],
+        line: str,
+    ) -> None:
+        """The change that began was not made: a person must approve this exact call first."""
+        with self._core.store.transaction() as conn:
+            conn.execute("DELETE FROM concierge_ai_change WHERE id = ?", (change,))
+            # Asked for twice in one answer: the same approval, so the same call.
+            conn.execute(
+                "INSERT OR IGNORE INTO concierge_ai_waiting (job, approval, person, tool,"
+                " arguments, line) VALUES (?, ?, ?, ?, ?, ?)",
+                (job.id, approval, person, tool, json.dumps(arguments), line),
+            )
+
+    def waiting(self) -> list[Waiting]:
+        """Every call that still waits, oldest first."""
+        return self._waiting("w.state = 'waits'", ())
+
+    def untold_waiting(self, thread: str) -> list[Waiting]:
+        """As :meth:`untold`, for calls that wait or ended without being done."""
+        return self._waiting(
+            "w.told = 0 AND (t.id = ? OR (t.closed_at IS NOT NULL AND t.principal ="
+            " (SELECT principal FROM concierge_thread WHERE id = ?)))",
+            (thread, thread),
+        )
+
+    def _waiting(self, where: str, values: tuple[str, ...]) -> list[Waiting]:
+        with self._core.store.reading() as conn:
+            rows = conn.execute(
+                "SELECT w.id, w.job, j.thread, j.seq, w.approval, w.person, w.tool,"  # noqa: S608 (constant)
+                " w.arguments, w.line, w.state FROM concierge_ai_waiting w"
+                " JOIN concierge_ai_job j ON j.id = w.job"
+                f" JOIN concierge_thread t ON t.id = j.thread WHERE {where} ORDER BY w.id",
+                values,
+            ).fetchall()
+        return [
+            Waiting(
+                int(r[0]),
+                Job(int(r[1]), str(r[2]), int(r[3])),
+                str(r[4]),
+                str(r[5]),
+                str(r[6]),
+                json.loads(r[7]),
+                str(r[8]),
+                str(r[9]),
+            )
+            for r in rows
+        ]
+
+    def left_to_tell(self) -> list[str]:
+        """Open threads whose person was not told yet what became of something."""
+        with self._core.store.reading() as conn:
+            rows = conn.execute(
+                "SELECT DISTINCT t.id FROM concierge_ai_job j"
+                " JOIN concierge_thread t ON t.id = j.thread WHERE t.closed_at IS NULL"
+                " AND (EXISTS (SELECT 1 FROM concierge_ai_change c WHERE c.job = j.id)"
+                " OR EXISTS (SELECT 1 FROM concierge_ai_waiting w WHERE w.job = j.id"
+                " AND w.told = 0)) ORDER BY t.id"
+            ).fetchall()
+        return [str(r[0]) for r in rows]
+
+    def approved(self, call: Waiting) -> int:
+        """The call runs now, and never again: from here on it is a change that began."""
+        with self._core.store.transaction() as conn:
+            gone = conn.execute(
+                "DELETE FROM concierge_ai_waiting WHERE id = ? AND state = 'waits'", (call.id,)
+            )
+            if gone.rowcount != 1:
+                raise LookupError("this call does not wait any more")
+            made = conn.execute(
+                "INSERT INTO concierge_ai_change (job, line) VALUES (?, ?)",
+                (call.job.id, call.line),
+            )
+        return int(made.lastrowid or 0)
+
+    def not_done(self, call: Waiting, state: str, line: str, change: int | None = None) -> None:
+        """The call ended without being done; what it held is not kept."""
+        with self._core.store.transaction() as conn:
+            if change is not None:
+                conn.execute("DELETE FROM concierge_ai_change WHERE id = ?", (change,))
+            conn.execute("DELETE FROM concierge_ai_waiting WHERE id = ?", (call.id,))
+            conn.execute(
+                "INSERT INTO concierge_ai_waiting (job, approval, person, tool, arguments, line,"
+                " state) VALUES (?, ?, ?, ?, '{}', ?, ?)",
+                (call.job.id, call.approval, call.person, call.tool, line, state),
+            )
+
+    def told_waiting(self, calls: Sequence[Waiting]) -> None:
+        """The person was told; a call that still waits stays, one that ended goes."""
+        with self._core.store.transaction() as conn:
+            for call in calls:
+                # Only in the state the person read: it can have ended in the meantime.
+                conn.execute(
+                    "UPDATE concierge_ai_waiting SET told = 1 WHERE id = ? AND state = ?",
+                    (call.id, call.state),
+                )
+            conn.execute("DELETE FROM concierge_ai_waiting WHERE told = 1 AND state != 'waits'")
 
     def open(self, job: Job) -> bool:
         """Whether nobody ended this job yet."""

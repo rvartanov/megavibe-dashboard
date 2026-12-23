@@ -54,4 +54,23 @@ MIGRATIONS = (
         ) STRICT""",
         ),
     ),
+    Migration(
+        7,
+        "calls of the AI of the Concierge that wait for a person's approval",
+        (
+            # ``arguments``: the exact call, as the approval was asked for; empty once it ended.
+            """CREATE TABLE concierge_ai_waiting (
+            id        INTEGER PRIMARY KEY,
+            job       INTEGER NOT NULL REFERENCES concierge_ai_job(id),
+            approval  TEXT NOT NULL UNIQUE,
+            person    TEXT NOT NULL REFERENCES principal(id),
+            tool      TEXT NOT NULL,
+            arguments TEXT NOT NULL,
+            line      TEXT NOT NULL,
+            state     TEXT NOT NULL DEFAULT 'waits'
+                      CHECK (state IN ('waits', 'rejected', 'expired', 'late', 'failed')),
+            told      INTEGER NOT NULL DEFAULT 0 CHECK (told IN (0, 1))
+        ) STRICT""",
+        ),
+    ),
 )

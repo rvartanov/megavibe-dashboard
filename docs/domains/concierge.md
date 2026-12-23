@@ -65,8 +65,8 @@ MCP tools: `concierge_cases`, `concierge_case`, `concierge_case_note` and
 
 MVD can run the AI that answers as the Concierge itself
 ([ADR 0023](../adr/0023-concierge-inside.md)). Built so far are step 1, it answers what
-people ask and looks things up for it, and the first part of step 2: it does what they ask inside
-MVD, as far as that can be undone. It is off by default.
+people ask and looks things up for it, and step 2: it does what they ask, and what is risky waits
+for an approval. Orders on machines are not part of it yet. It is off by default.
 
 ### Turning it on
 
@@ -78,6 +78,9 @@ MVD, as far as that can be undone. It is off by default.
    limited to some objects, or with an exception, counts just so for the AI.
    For what it may change, give the writing rights in mode `free` or `report`, such as
    `tasks.*`, `docs.page.write` or `docs.register.write`. Without them it only looks things up.
+   For what reaches further: `core.push.send` and `core.mail.send` (a notice or a mail to a person),
+   `system.dns.manage` and `system.dns.publish` (DNS), `monitoring.registry.manage` (what is
+   watched). A right in mode `approve` lets it ask, and each change then waits for an approval.
 3. Settings > Concierge: enter the key, look at the model and the limit per month, and choose
    Anthropic.
 4. Concierge: "Make the agent" makes the agent it works as, in the role, without a key. Is
@@ -97,16 +100,32 @@ Turning it off is choosing Off for the provider.
   approvals, the output of machine orders.
 - It changes something only for a person who signed in with a passkey, or a password and a second
   step, and only what that person and the role may both change: tasks, notes on cases, wiki pages
-  and proposals, registers, values and the decision log. The list is `CHANGES` in the same file.
-  Every earlier version is kept, but a line in the log, a comment and a note stay. It has no
-  tool to close a case or an incident yet, deletes nothing and sends nothing by itself. What follows from a change
+  and proposals, registers, values, the decision log, DNS records that MVD manages, a mail or a
+  notice to a person, and what is watched. The list is `CHANGES` in the same file. For pages,
+  registers, values and tasks every earlier version is kept; a line in the log, a comment, a note
+  and a mail stay. It has no tool to close a case or an incident yet, and none for orders on
+  machines, which take them from a role and not from a person. What follows from a change
   happens as when the person does it: a new owner of a task hears about it, a new end date in
-  a register closes its warning, and a page goes along in `mvd docs export`. A right in mode `approve` is not used yet: it says so and points to the
-  page.
+  a register closes its warning, and a page goes along in `mvd docs export`.
+- **What waits for an approval:** every risky change (a public DNS record, what is watched), and
+  every change for which the person or the role has the right in mode `approve`. MVD files the
+  approval with the exact call, says so under the answer, and tells whoever may decide, as for any
+  approval. Once it is approved MVD does exactly that call, once and without the model, and writes
+  the result in the conversation; when that was closed, under the next answer in another one. The
+  person who asked may approve it, with a strong sign-in, unless their own right is in mode
+  `approve`: then someone else decides. The
+  rights of the person and the role are checked again at that moment. Nothing is done when it is
+  rejected, when nobody decides within a day, or when another agent took over the role; the
+  conversation says so. A newer message or a closed conversation does not withdraw it: withdraw it
+  under Approvals. While the emergency stop is on or the AI is off, an approved change waits, until
+  the day is over.
+- A mail or notice it sends carries no web address, also not one without `https://`, so a text it
+  read cannot make it send a link to a page. Only the bare name of a site may stand in it. The
+  list under the answer shows how the text begins.
 - Under an answer MVD itself lists what was changed, also when the rest went wrong or the server
-  restarted. At most 10 changes for one question.
+  restarted. At most 10 changes for one question, with those that wait for an approval.
 - What it finds goes to Anthropic with the question, which keeps it for 30 days.
-- An answer is plain text. The page and the panel show that it is working and then the answer.
+- An answer is plain text; only the address of a page of MVD in it is a link, without a query. The page and the panel show that it is working and then the answer.
 - For one question it gets at most 12 rounds, 8 tools per round and 200,000 characters.
 - When something goes wrong, the person gets a fixed text and can ask again. MVD does not try again
   by itself.
@@ -119,7 +138,8 @@ Turning it off is choosing Off for the provider.
   mvd operator concierge --data DIR --admin NAME --stop     # and --resume
   ```
 
-  What runs ends within a few seconds, and messages wait. Messages older than a day are not
+  What runs ends within a few seconds, and messages and approved changes wait. A mail or notice
+  that already stands in MVD's queue still goes, also when the role loses the right meanwhile. Messages older than a day are not
   answered afterwards.
 - **Per month:** before each request MVD counts the most it can cost, and does not make it when
   that would go over the limit. So it stops a little before the limit, and a limit below two
