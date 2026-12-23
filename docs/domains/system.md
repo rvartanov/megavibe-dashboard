@@ -235,7 +235,7 @@ audited. A change that makes a route public needs `--confirm-public` and is audi
 | `system.certificate.read` | read | Certificates and expiry. Those on a machine only for who may read that machine. |
 | `system.machine.read` | read | The machines and the last report of their agents. With the scope `machine:<name>` only that machine. |
 | `system.machine.manage` | **risky** | Add or remove a machine and hand out its enrolment code. Exact grant only. |
-| `system.inventory.expect` | write | Say that something new on a machine (a service, timer, container or open port) belongs there, or that a kind of error is known. |
+| `system.inventory.expect` | write | Say that something new on a machine (a service, timer, container or open port) belongs there, or will come there within a day, or that a kind of error is known. |
 | `system.agent.poll` | read | The agent of one machine asks for its changes. Granted only scoped to `machine:<name>`. |
 | `system.agent.report` | write | The agent of one machine reports what it serves. Granted only scoped to `machine:<name>`. |
 | `system.machine.actions` | **risky** | Run an action from a machine's list that asks for `actions`. Works only for a role, with a grant on that one machine (`machine:<name>`). |
@@ -278,7 +278,7 @@ A problem is `{"detail": {"code", "message", "reason"}}`; the interface translat
 | `GET /certificates` | `system.certificate.read` |
 | `GET /machines`, `GET /machines/{name}` | `system.machine.read` |
 | `POST /machines` `{name}`, `POST /machines/{name}/code`, `DELETE /machines/{name}` | `system.machine.manage`; for the two `POST`s a person needs a fresh strong sign-in |
-| `POST /machines/{name}/expected` `{items: [{kind, name}]}` | `system.inventory.expect` |
+| `POST /machines/{name}/expected` `{items: [{kind, name}], ahead}` (`ahead: true`: it may still have to come, see [Something new](#what-runs-on-a-machine)) | `system.inventory.expect` |
 | `POST /agent/enrol` `{machine, code, version}` | none: the one-time code is the credential |
 | `GET /agent/desired`, `POST /agent/report`, `POST /agent/applied` `{revision, ok, code}`, `POST /agent/checks` `{results}` (results of [monitoring checks](monitoring.md#checks-measured-on-the-machine)) | `system.agent.poll`, `system.agent.report` (the agent's own machine) |
 | `POST /agent/checks/late` `{results: [... age_seconds]}` | `system.agent.report` (the agent's own machine); what it measured while MVD was away |
@@ -435,6 +435,16 @@ stays listed for 8 days, so a job that runs every night gives one case and can s
 Restarts, updates, another state or image give no notice. Ports on the loopback address
 do not count, and ports from 32768 up count per program, because they change by themselves.
 A name that has been gone for 90 days is forgotten and counts as new when it returns.
+
+**Saying it ahead.** Whoever installs something can say so first, with the same right:
+`ahead: true` on `POST /machines/{name}/expected` or on the tool `machine_expect`. The name may
+then come within a day, gives no case and is expected from then on, like any other marked name.
+Only exact names count, as the agent reports them (`example.service`, `example.timer`, the name
+of a container, the number of a port), at most 10 per machine at the same time, and no errors.
+A name that is there already is marked at once. What did not come within a day is new when it
+does come. The machine page and `machine_details` (`ahead`) show what is still to come; the
+audit log keeps the names and who said them. How to do it:
+[Install without a warning](../machine-ahead.md).
 
 ### Errors in the logs
 

@@ -188,6 +188,7 @@ class Machines:
                 self._core.identities.set_active(str(row[0]), False)
             conn.execute("DELETE FROM system_machine_route WHERE machine = ?", (name,))
             conn.execute("DELETE FROM system_machine_seen WHERE machine = ?", (name,))
+            conn.execute("DELETE FROM system_machine_ahead WHERE machine = ?", (name,))
             conn.execute("DELETE FROM system_machine WHERE name = ?", (name,))
 
     def _cut_off(self, principal_id: str) -> int:

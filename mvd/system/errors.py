@@ -67,6 +67,11 @@ MESSAGES = {
     "machine_unknown": "This machine does not exist.",
     "enrol_code_invalid": "The enrolment code is not valid, used or expired. Ask for a new one.",
     "not_a_machine": "This token does not belong to a machine agent.",
+    "ahead_invalid": (
+        "Say ahead only the exact name of a service (ends in .service), a timer (ends in .timer),"
+        " a container or a port."
+    ),
+    "ahead_too_many": "At most 10 names per machine can be said ahead at the same time.",
     "report_invalid": "The report of the agent has an unknown shape or is too large.",
     "machine_paused": "Changes to this machine are paused after a failed apply. Resume first.",
     "access_machine": (

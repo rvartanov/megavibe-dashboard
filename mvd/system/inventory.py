@@ -8,6 +8,9 @@ make something new, so a restart or an update gives no notice.
 
 Errors in the logs work the same way (issue 163): a kind of error is a fingerprint per service,
 and a clear jump is new until it is over.
+
+Whoever may mark a name as expected can also say it **ahead** (issue 268): the exact name may
+come within a day and is expected from then on.
 """
 
 from __future__ import annotations
@@ -19,6 +22,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from mvd.core.context import Core
+from mvd.system.errors import StateError
 
 # Two topics, each with its own case: what is there, and what goes wrong in the logs.
 TOPICS = {
@@ -44,6 +48,17 @@ LINGER = dict.fromkeys(("service", "timer", "container", "port"), timedelta(days
 OWN_ORDER = re.compile(r"mvd-order-([1-9][0-9]{0,17})\.service")
 # How long the unit of an order that ended may still be in a report.
 ORDER_ENDED = timedelta(days=1)
+# How long a name that was said ahead may take to come, and how many wait per machine: enough for
+# one job, too few to open the door wide.
+AHEAD = timedelta(days=1)
+MAX_AHEAD = 10
+# The name as the agent reports it. One that can never match would give a false sense of quiet.
+AHEAD_NAMES = {
+    "service": re.compile(r"[^\s/]+\.service"),
+    "timer": re.compile(r"[^\s/]+\.timer"),
+    "container": re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*"),
+    "port": re.compile(r"[1-9][0-9]{0,4}|\S+ \(32768\+\)"),
+}
 # The row that says a kind was reported before, also when that was an empty list.
 START = ""
 
@@ -149,11 +164,19 @@ class Inventory:
                 ).fetchall()
                 seen = {str(name): (bool(ok), gone) for name, ok, gone in rows}
                 first = START not in seen and kind not in ALWAYS_NEW
+                ahead = self._said_ahead(conn, machine, kind, now)
                 for name in sorted((present | {START} if first else present) - set(seen)):
                     conn.execute(
                         "INSERT INTO system_machine_seen (machine, kind, name, first_seen,"
                         " expected, told) VALUES (?, ?, ?, ?, ?, 0)",
-                        (machine, kind, name, now, int(first)),
+                        (machine, kind, name, now, int(first or name in ahead)),
+                    )
+                # It came, now or with the starting point: said once is for one name, one time.
+                for name in ahead & present:
+                    conn.execute(
+                        "DELETE FROM system_machine_ahead"
+                        " WHERE machine = ? AND kind = ? AND name = ?",
+                        (machine, kind, name),
                     )
                 for name, (expected, gone) in seen.items():
                     if name == START:
@@ -195,6 +218,62 @@ class Inventory:
             }
             for topic, number in left.items()
         }
+
+    @staticmethod
+    def _said_ahead(conn: sqlite3.Connection, machine: str, kind: str, now: str) -> set[str]:
+        """The names of this kind that may come now; what did not come in time is forgotten."""
+        conn.execute("DELETE FROM system_machine_ahead WHERE until <= ?", (now,))
+        rows = conn.execute(
+            "SELECT name FROM system_machine_ahead WHERE machine = ? AND kind = ?",
+            (machine, kind),
+        )
+        return {str(name) for (name,) in rows}
+
+    def ahead(self, machine: str) -> list[dict[str, str]]:
+        """What was said ahead and did not come yet."""
+        now = datetime.now(UTC).isoformat(timespec="seconds")
+        with self._store.reading() as conn:
+            rows = conn.execute(
+                "SELECT kind, name, said_by, until FROM system_machine_ahead"
+                " WHERE machine = ? AND until > ? ORDER BY kind, name",
+                (machine, now),
+            ).fetchall()
+        return [
+            {"kind": str(k), "name": str(n), "said_by": str(by), "until": str(until)}
+            for k, n, by, until in rows
+        ]
+
+    def expect_ahead(self, machine: str, items: list[tuple[str, str]], by: str) -> dict[str, Any]:
+        """Mark names as expected that may still have to come. One that is there already is
+        marked at once; the others have a day (:data:`AHEAD`)."""
+        for kind, name in items:
+            shape = AHEAD_NAMES.get(kind)
+            if shape is None or not name.isprintable() or not shape.fullmatch(name):
+                raise StateError("ahead_invalid")
+        moment = datetime.now(UTC)
+        now, until = (at.isoformat(timespec="seconds") for at in (moment, moment + AHEAD))
+        with self._store.unit() as conn:
+            done = self.expect(machine, items)
+            conn.execute("DELETE FROM system_machine_ahead WHERE until <= ?", (now,))
+            waiting = 0
+            for kind, name in dict.fromkeys(items):
+                known = conn.execute(
+                    "SELECT 1 FROM system_machine_seen WHERE machine = ? AND kind = ? AND name = ?",
+                    (machine, kind, name),
+                ).fetchone()
+                if known is None:
+                    conn.execute(
+                        "INSERT OR REPLACE INTO system_machine_ahead"
+                        " (machine, kind, name, said_by, until) VALUES (?, ?, ?, ?, ?)",
+                        (machine, kind, name, by, until),
+                    )
+                    waiting += 1
+            (total,) = conn.execute(
+                "SELECT COUNT(*) FROM system_machine_ahead WHERE machine = ?", (machine,)
+            ).fetchone()
+            if total > MAX_AHEAD:
+                raise StateError("ahead_too_many")
+        return {**done, "waiting": waiting, "until": until if waiting else None}
 
     def told(self, machine: str, items: list[dict[str, str]]) -> None:
         """The notice about these names went out. Kept, so a restart in between loses none."""

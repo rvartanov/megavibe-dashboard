@@ -34,9 +34,13 @@ def tools(core: Core, errors: Any, api: APIRouter) -> list[Tool]:
         if not isinstance(name, str):
             raise ToolError("machine is the name of a machine")
         try:
-            body = Expected.model_validate({"items": args.get("items")})
+            body = Expected.model_validate(
+                {"items": args.get("items"), "ahead": args.get("ahead", False)}
+            )
         except ValidationError:
-            raise ToolError("items is a list of kind and name, as machine_details shows") from None
+            raise ToolError(
+                "items is a list of kind and name, as machine_details shows; ahead is true or false"
+            ) from None
         return mark_expected(core, errors, who, name, body)
 
     machine = {"name": "machine"}
@@ -134,7 +138,9 @@ def tools(core: Core, errors: Any, api: APIRouter) -> list[Tool]:
         Tool(
             "machine_expect",
             "Say that something new on a machine belongs there (new in machine_details), so its"
-            " warning ends. Changes nothing on the machine.",
+            " warning ends. Before you install or start something there yourself: ahead true, with"
+            " at most 10 exact names; what comes within a day then gives no warning. Changes"
+            " nothing on the machine.",
             expect,
             action=actions.INVENTORY_EXPECT,
             read_only=False,
@@ -159,6 +165,7 @@ def tools(core: Core, errors: Any, api: APIRouter) -> list[Tool]:
                             "additionalProperties": False,
                         },
                     },
+                    "ahead": {"type": "boolean"},
                 },
                 "required": ["machine", "items"],
                 "additionalProperties": False,

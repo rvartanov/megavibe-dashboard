@@ -12,6 +12,7 @@ takes the visitor totals of the public sites this machine serves (through ``Core
 
 from __future__ import annotations
 
+import json
 from datetime import date
 from typing import Annotated, Any, Literal
 
@@ -128,6 +129,7 @@ class Seen(Strict):
 
 class Expected(Strict):
     items: list[Seen] = Field(min_length=1, max_length=MAX_ITEMS)
+    ahead: StrictBool = False  # it may still have to come (:data:`inventory.AHEAD`)
 
 
 class Report(Strict):
@@ -222,18 +224,31 @@ def _change(body: MachineChange) -> model.Change:
 def mark_expected(
     core: Core, errors: Any, who: Principal, name: str, body: Expected
 ) -> dict[str, Any]:
-    """Say that something new on a machine belongs there, for the page and the tool alike."""
+    """Say that something new on a machine belongs there, for the page and the tool alike.
+    With ``ahead`` it may still have to come; then the audit log names it, because the names
+    are nowhere else once they came."""
     with errors():
         valid = machine_name(name)
         items = [(item.kind, item.name) for item in body.items]
+        seen = inventory.Inventory(core)
+        named = ""
+        if body.ahead:
+            named = " ahead=" + json.dumps([f"{k} {n}" for k, n in items[: inventory.MAX_AHEAD]])
+
+        def mark() -> dict[str, Any]:
+            machine = Machines(core).get(valid)["name"]
+            if body.ahead:
+                return seen.expect_ahead(machine, items, who.actor)
+            return seen.expect(machine, items)
+
         done: dict[str, Any] = perform(
             core,
             who,
             actions.INVENTORY_EXPECT,
-            lambda: inventory.Inventory(core).expect(Machines(core).get(valid)["name"], items),
+            mark,
             scope=scope(valid),
-            detail=f"machine={valid} items={len(items)}",
-            outcome_detail=lambda d: f"machine={valid} marked={d['marked']}",
+            detail=f"machine={valid} items={len(items)}{named}",
+            outcome_detail=lambda d: f"machine={valid} marked={d['marked']}{named}",
         )
     for topic in done.pop("settled"):
         core.events.publish(f"system.{topic}.settled", who.actor, {"machine": valid})
@@ -277,7 +292,11 @@ def routes(api: APIRouter, core: Core, errors: Any) -> None:
                 core,
                 who,
                 actions.MACHINE_READ,
-                lambda: {**machines.get(valid), "new": seen_before.new(valid)},
+                lambda: {
+                    **machines.get(valid),
+                    "new": seen_before.new(valid),
+                    "ahead": seen_before.ahead(valid),
+                },
                 scope=scope(valid),
             )
 

@@ -25,6 +25,14 @@ function newHtml(ctx, items, canExpect) {
   return `<h2>${esc(t("system.inventory.new"))}</h2><ul class="mvd-machine__list">${items.map(row).join("")}</ul>`;
 }
 
+// What someone said will come within a day, so nobody wonders why there is no notice.
+function aheadHtml(ctx, items) {
+  if (!items?.length) return "";
+  const t = ctx.t;
+  const names = items.map((item) => `${t(`system.inventory.kind.${item.kind}`)} ${item.name}`).join(", ");
+  return `<p class="ds-muted">${esc(t("system.inventory.ahead", { names }))}</p>`;
+}
+
 function inventoryHtml(ctx, inventory) {
   if (!inventory) return "";
   const t = ctx.t;
@@ -98,7 +106,7 @@ async function ownChecks(ctx, name) {
 export async function renderReport(ctx, box, machine, has, fail) {
   const checks = has(CHECKS) ? await ownChecks(ctx, machine.name) : [];
   const { report } = machine;
-  box.innerHTML = healthHtml(ctx, checks) + newHtml(ctx, machine.new, has(EXPECT)) + errorsHtml(ctx, report.errors) + inventoryHtml(ctx, report.inventory);
+  box.innerHTML = healthHtml(ctx, checks) + newHtml(ctx, machine.new, has(EXPECT)) + aheadHtml(ctx, machine.ahead) + errorsHtml(ctx, report.errors) + inventoryHtml(ctx, report.inventory);
   box.addEventListener("click", async (event) => {
     const button = event.target.closest("button[data-expect-kind]");
     if (!button) return;

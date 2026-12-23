@@ -274,6 +274,20 @@ SCHEMA = Schema(
             # Principals with the role each acts as, as JSON; NULL when the role asked by itself.
             ("ALTER TABLE system_order ADD COLUMN within TEXT",),
         ),
+        Migration(
+            13,
+            "what will come on a machine, said ahead (issue 268)",
+            (
+                """CREATE TABLE system_machine_ahead (
+                    machine TEXT NOT NULL REFERENCES system_machine(name) ON DELETE CASCADE,
+                    kind    TEXT NOT NULL,
+                    name    TEXT NOT NULL,
+                    said_by TEXT NOT NULL,
+                    until   TEXT NOT NULL,
+                    PRIMARY KEY (machine, kind, name)
+                ) STRICT""",
+            ),
+        ),
     ),
 )
 

@@ -343,3 +343,126 @@ def test_only_a_fingerprint_gets_in(world: World, wrong: str) -> None:
     body = {"version": "0.1", "errors": errors(wrong)}
     answer = world.client.post(f"{BASE}/agent/report", json=body, headers=world.agent)
     assert answer.status_code == 400
+
+
+def say(world: World, *items: tuple[str, str], ahead: Any = True, who: Any = None) -> Any:
+    body = {"items": [{"kind": k, "name": n} for k, n in items], "ahead": ahead}
+    url = f"{BASE}/machines/server-a/expected"
+    return world.client.post(url, json=body, headers=who or world.admin)
+
+
+def ahead(world: World) -> list[str]:
+    shown = world.client.get(f"{BASE}/machines/server-a", headers=world.admin).json()
+    return [f"{item['kind']} {item['name']}" for item in shown["ahead"]]
+
+
+def pass_days(world: World, hours: int) -> None:
+    until = (datetime.now(UTC) + timedelta(hours=24 - hours)).isoformat(timespec="seconds")
+    with world.core.store.unit() as conn:
+        conn.execute("UPDATE system_machine_ahead SET until = ?", (until,))
+
+
+def test_a_name_said_ahead_gives_no_case_and_another_does(world: World) -> None:
+    world.report(containers=[])
+    done = say(
+        world,
+        ("service", "app.service"),
+        ("timer", "app.timer"),
+        ("container", "app"),
+        ("port", "4444"),
+    ).json()
+    assert (done["marked"], done["left"], done["waiting"]) == (0, 0, 4)
+    assert ahead(world) == ["container app", "port 4444", "service app.service", "timer app.timer"]
+    came = {
+        "services": service("web.service", "app.service"),
+        "timers": service("app.timer"),
+        "containers": [container("app")],
+    }
+    world.report(("0.0.0.0", 4444), **came)  # noqa: S104
+    assert (world.new(), world.cases(), ahead(world)) == ([], [], [])
+    # Another name still gives a case, and one that was said counts as expected for good.
+    came["services"] = service("web.service", "app.service", "app-two.service")
+    world.report(("0.0.0.0", 4444), **came)  # noqa: S104
+    assert world.new() == ["service app-two.service"]
+    assert len(world.cases()) == 1
+
+
+def test_what_was_said_ahead_ends_after_a_day(world: World) -> None:
+    world.report()
+    say(world, ("service", "late.service"), ("service", "timely.service"))
+    pass_days(world, 23)
+    world.report(services=service("web.service", "timely.service"))
+    assert world.new() == []
+    assert ahead(world) == ["service late.service"]
+    pass_days(world, 25)
+    assert ahead(world) == []
+    world.report(services=service("web.service", "timely.service", "late.service"))
+    assert world.new() == ["service late.service"]
+    assert world.cases()
+
+
+def test_ahead_marks_what_is_there_already(world: World) -> None:
+    world.report()
+    world.report(services=service("web.service", "odd.service"))
+    done = say(world, ("service", "odd.service"), ("service", "web.service")).json()
+    assert (done["marked"], done["left"], done["waiting"]) == (1, 0, 0)
+    assert done["until"] is None
+    assert (world.cases(), ahead(world)) == ([], [])
+
+
+@pytest.mark.parametrize(
+    ("kind", "name"),
+    [
+        ("error", "web.service 0123456789ab"),
+        ("service", "app"),
+        ("service", "app*.service x"),
+        ("service", "app\n.service"),
+        ("timer", "app.service"),
+        ("container", "*"),
+        ("port", "80-90"),
+    ],
+)
+def test_only_an_exact_name_can_be_said_ahead(world: World, kind: str, name: str) -> None:
+    world.report()
+    answer = say(world, ("port", "4444"), (kind, name))
+    assert answer.status_code == 400 or answer.json()["detail"]["code"] == "ahead_invalid"
+    assert ahead(world) == []
+
+
+def test_at_most_ten_names_wait(world: World) -> None:
+    world.report()
+    ten = [("port", str(port)) for port in range(4001, 4011)]
+    assert say(world, *ten, ("port", "4011")).status_code == 409
+    assert ahead(world) == []
+    assert say(world, *ten).json()["waiting"] == 10
+    assert say(world, *ten).status_code == 200  # the same names again only take a day more
+    assert say(world, ("port", "4011")).json()["detail"]["code"] == "ahead_too_many"
+    assert len(ahead(world)) == 10
+
+
+def test_ahead_needs_the_same_right_and_is_in_the_audit_log(world: World) -> None:
+    world.report()
+    viewer = world.person({"role": "system-viewer"})
+    assert say(world, ("port", "4444"), who=viewer).status_code == 403
+    assert say(world, ("port", "4444"), ahead="yes").status_code == 422
+    assert ahead(world) == []
+    assert say(world, ("port", "4444")).status_code == 200
+    logged = [e for e in world.core.audit.entries() if e.action == "system.inventory.expect"]
+    assert logged[-1].actor.startswith("person:")
+    assert "server-a" in logged[-1].target + logged[-1].outcome
+    assert 'ahead=["port 4444"]' in logged[-1].target + logged[-1].outcome
+
+
+def test_without_ahead_an_unknown_name_is_not_remembered(world: World) -> None:
+    world.report()
+    assert say(world, ("port", "4444"), ahead=False).json() == {"marked": 0, "left": 0}
+    world.report(("0.0.0.0", 4444))  # noqa: S104
+    assert world.new() == ["port 4444"]
+
+
+def test_removing_a_machine_forgets_what_was_said_ahead(world: World) -> None:
+    world.report()
+    say(world, ("port", "4444"))
+    assert world.client.delete(f"{BASE}/machines/server-a", headers=world.admin).status_code == 200
+    with world.core.store.reading() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM system_machine_ahead").fetchone() == (0,)

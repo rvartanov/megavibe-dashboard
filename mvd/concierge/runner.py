@@ -142,7 +142,7 @@ CHANGES: Mapping[str, tuple[str, ...]] = {
     "hb_value": ("key",),  # not the value, which the audit log leaves out as well
     "hb_write": ("path",),
     "machine_action_run": ("machine", "action", "parameters", "reason"),
-    "machine_expect": ("machine", "items"),
+    "machine_expect": ("machine", "items", "ahead"),
     "machine_route_apply": (
         "machine",
         "action",
