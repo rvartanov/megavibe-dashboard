@@ -792,6 +792,11 @@ class Credentials:
             ).fetchone()
         return int(count) >= LOCK_FAILURES
 
+    def forget_failures(self, who: Principal) -> None:
+        """End the wait after too many wrong passwords: the person has a new one."""
+        with self._store.transaction() as conn:
+            conn.execute("DELETE FROM signin_failure WHERE principal = ?", (who.id,))
+
     def _failed(self, principal_id: str) -> bool:
         """Count a failure; True when this one locks the person out."""
         now = datetime.now(UTC)

@@ -14,6 +14,7 @@ The door is for when MVD cannot be repaired quickly. Look at these first:
 | What you see | What to do |
 | --- | --- |
 | You cannot sign in, but MVD works | On the machine: `mvd link --data DIR --origin https://mvd.example.test NAME` prints a link that works once, for 15 minutes ([ways back in](sign-in.md)). A service that accepts only a passkey refuses this sign-in; add a passkey first |
+| You cannot sign in at home without internet | On the machine: `mvd password --data DIR NAME` sets a new password ([ways back in](sign-in.md)) |
 | MVD does not answer | `systemctl status mvd` and `journalctl -u mvd -n 50`, then restart it |
 | MVD broke after an update | Go back to the previous version **with the copy of the database made before the update** |
 | Only one service refuses you | On the Services page: is it on, and do you hold `core.service.use` for it? |

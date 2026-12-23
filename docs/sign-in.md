@@ -22,6 +22,10 @@ People sign in to MVD in one of these ways (ADR 0001, ADR 0010):
 - **A one-time link.** `mvd link --data DIR --origin https://<address> <name>` on the server
   prints a link that works once within 15 minutes. It is the way back in when nothing else
   works; afterwards add a passkey or set up a password.
+- **A new password on the server.** `mvd password --data DIR <name>` asks for a new password twice
+  and sets it; `--new-authenticator` also sets up a new authenticator app when the old one is lost.
+  It needs no mail, link or internet, so it is the way back in for the addresses at home too. Run it as MVD's own
+  user, in a terminal.
 - **A first link from a maintainer.** `POST /api/core/principals/{id}/link` makes the same
   kind of one-time link, as People › Add person and the page of a person do, for another
   person who cannot sign in yet (no passkey, password,
@@ -59,8 +63,9 @@ mvd serve --origin https://mvd.example.test \
 
 A local address is https with a private IP address or a `.local` name, next to at least one
 `--origin`. You sign in there with name, password and the code of your authenticator app; set
-those up beforehand under Account. A code by mail needs the internet. A passkey belongs to the
-name it was made on, so it works on the usual address only. Pasted tokens, one-time links and
+those up beforehand under Account, or on the server with `mvd password`. A code by mail needs the internet. A passkey belongs to the
+name it was made on, so it works on the usual address only: never on an IP address, and
+on a `.local` name only after installing a certificate on every device, which MVD does not support. Pasted tokens, one-time links and
 "Remember this device" are closed there, and a remembered session does not count. The audit
 marks these sign-ins with `entrance=local` ([ADR 0013](adr/0013-entrances-hub-and-wiki.md)).
 

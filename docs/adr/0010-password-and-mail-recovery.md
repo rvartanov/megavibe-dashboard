@@ -64,7 +64,8 @@ password, a second factor; rule 47 describes how the second step works.
   user, sender address, password as a systemd credential). The same mail account as the
   monitoring notices can serve.
 - MVD stays reachable on the private network only; these methods do not make it public.
-- A lost authenticator with no mail address still needs `mvd link` on the server.
+- A lost authenticator with no mail address still needs the server: `mvd link`, or `mvd password
+  --new-authenticator`, which also works without internet.
 
 ## Build order
 
