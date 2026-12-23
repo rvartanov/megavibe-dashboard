@@ -355,7 +355,7 @@ def test_ending_the_assignment_stops_access_and_refresh(core: Core, client: Test
     got = _connected(core, client)
     _signed_in(client, got["admin"])
     roles = client.get("/api/core/estate/roles").json()
-    assignment = roles[0]["assignments"][0]["id"]
+    [assignment] = [a["id"] for r in roles for a in r["assignments"]]
     assert (
         client.delete(f"/api/core/estate/assignments/{assignment}", headers=ORIGIN).status_code
         == 200
@@ -552,7 +552,9 @@ def test_revoking_ends_the_assignment_too(core: Core, client: TestClient) -> Non
     client.post("/oauth/revoke", data={"token": got["refresh_token"]}, headers=FORM)
     _signed_in(client, got["admin"])
     roles = client.get("/api/core/estate/roles").json()
-    assert all(a["ended_at"] for a in roles[0]["assignments"])
+    given = [a for r in roles for a in r["assignments"]]
+    assert given
+    assert all(a["ended_at"] for a in given)
 
 
 def test_a_failed_metadata_fetch_is_not_retried_at_once(core: Core) -> None:

@@ -38,16 +38,8 @@ READ = "core.role.read"
 MANAGE = "core.role.manage"
 
 
-# What a preset gives a new role, as ``(template, mode)``. The Concierge as in
-# ``docs/domains/concierge.md``: it reads the estate freely and proposes every change.
+# What a preset gives a new role, as ``(template, mode)``.
 PRESETS: dict[str, tuple[tuple[str, Mode], ...]] = {
-    "concierge": (
-        ("concierge-keeper", Mode.FREE),
-        ("monitoring-watcher", Mode.FREE),
-        ("system-viewer", Mode.FREE),
-        ("monitoring-operator", Mode.APPROVE),
-        ("system-operator", Mode.APPROVE),
-    ),
     "viewer": (("viewer", Mode.FREE),),
 }
 
@@ -55,7 +47,7 @@ PRESETS: dict[str, tuple[tuple[str, Mode], ...]] = {
 class NewRole(BaseModel):
     name: str = Field(min_length=1, max_length=64)
     description: str = Field(default="", max_length=500)
-    preset: Literal["concierge", "viewer"] | None = None
+    preset: Literal["viewer"] | None = None
 
 
 class RoleNames(BaseModel):
