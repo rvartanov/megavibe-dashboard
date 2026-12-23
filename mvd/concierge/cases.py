@@ -69,6 +69,12 @@ MIGRATION = Migration(
 _OPEN_CASE = "SELECT id FROM concierge_case WHERE kind = ? AND subject = ? AND closed_at IS NULL"
 
 
+def subject_name(subject: str) -> str:
+    """What a case is about as people read it: ``server-a`` for ``machine:server-a``. The same
+    as ``subjectName`` of the page."""
+    return re.sub(r"^[a-z_]+:(?=.)", "", subject)
+
+
 class CaseError(ValueError):
     """A request about a case that cannot be done as asked."""
 

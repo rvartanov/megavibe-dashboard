@@ -843,9 +843,9 @@ def test_attention_shows_open_cases_to_who_may_read_them(
     found = call(client, "GET", "/attention", BOT_TOKEN).json()
     assert (found["total"], found["counts"]["waiting"]) == (2, 2)
     shown = {i["title"]: i for i in found["items"]}
-    down = shown["Check down: check:site-a"]
+    down = shown["Check down: site-a"]
     assert (down["ref"], down["severity"], down["detail"]) == (urgent, 1, "Site A is down")
-    new = shown["Something new on a machine: machine:server-a"]
+    new = shown["Something new on a machine: server-a"]
     assert new["severity"] is None
     assert "odd.service" in new["detail"]
     act = {"item": down["id"], "action": "accept"}
@@ -866,7 +866,7 @@ def test_every_kind_of_signal_has_words_in_the_attention_list(
     # One without its data loses its words, not the list.
     Cases(core.store).signal("system.silent", "machine:odd", key="case.signal.date_due")
     found = call(client, "GET", "/attention", BOT_TOKEN).json()
-    details = {i["title"].split("machine:")[1]: i["detail"] for i in found["items"]}
+    details = {i["title"].split(": ")[1]: i["detail"] for i in found["items"]}
     assert found["total"] == len(texts) + 1
     assert details.pop("odd") is None
     assert details == {k: t.replace("{", "<").replace("}", ">") for k, t in texts.items()}
