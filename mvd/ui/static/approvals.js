@@ -2,7 +2,7 @@
 // request as the server recorded it, and your own requests, which you can take back.
 // Plain ES module, no build step. Every text goes through ctx.t, every interpolation through esc().
 import { esc } from "/static/ds/js/nav.js";
-import { actorName } from "/static/actor.js";
+import { actorName, agentShown, roleShown } from "/static/actor.js";
 import { figurePage } from "/static/brand.js";
 import { formatDateTime } from "/static/ds/js/i18n.js";
 import { showRequestRules } from "/static/requests.js";
@@ -138,7 +138,7 @@ async function showStanding(ctx) {
   }
   const live = orders.filter((o) => o.live);
   const row = (o) => `<li class="ds-card" data-order="${esc(o.id)}">
-    <p><strong>${esc(t("standing.agent_in_role", { agent: o.agent_name, role: o.role_name }))}</strong>: ${esc(o.actions.map((a) => t(`action.${a}`)).join(", "))}</p>
+    <p><strong>${esc(t("standing.agent_in_role", { agent: agentShown(o.agent_name), role: roleShown(o.role_name) }))}</strong>: ${esc(o.actions.map((a) => t(`action.${a}`)).join(", "))}</p>
     <p class="ds-muted">${esc(t("standing.until", { when: when(ctx, o.ends_at) }))}</p>
     <button type="button" class="ds-btn" data-end>${esc(t("standing.end"))}</button></li>`;
   // An order is pinned to one agent in one role: list each agent you connected that fills
@@ -148,7 +148,7 @@ async function showStanding(ctx) {
     .flatMap((r) => r.assignments
       .filter((a) => a.principal_kind === "agent" && a.connected_by === me.id && !a.ended_at
         && (!a.ends_at || new Date(a.ends_at) > new Date()))
-      .map((a) => `<option value="${esc(a.id)}">${esc(t("standing.agent_in_role", { agent: a.principal_name, role: r.name }))}</option>`))
+      .map((a) => `<option value="${esc(a.id)}">${esc(t("standing.agent_in_role", { agent: agentShown(a.principal_name), role: roleShown(r.name) }))}</option>`))
     .join("");
   box.innerHTML = `<h2 id="standing-title">${esc(t("standing.title"))}</h2>
     <p>${esc(t("standing.intro"))}</p>

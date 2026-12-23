@@ -6,7 +6,7 @@
 import { conciergeText } from "/static/message_text.js";
 import { bindFiles, fileErrorText, fileList, filePicker, loadLimits, uploadFile } from "/static/files.js";
 import { esc } from "/static/ds/js/nav.js";
-import { actorName } from "/static/actor.js";
+import { actorName, agentShown, roleShown } from "/static/actor.js";
 import { formatDateTime, formatDay } from "/static/ds/js/i18n.js";
 import { CASE_ICONS, caseTitle, casesSection, loadCases } from "/static/cases.js";
 
@@ -66,9 +66,12 @@ function dueText(ctx, task) {
   return ctx.t("tasks.due_on", { date: dayText(task.due) });
 }
 
+const shownOwner = (kind, name) => (kind === "role" ? roleShown(name) : kind === "group" ? name : agentShown(name));
+
 export function ownerText(ctx, owner) {
   if (!owner) return ctx.t("tasks.unowned");
-  const name = owner.kind === "principal" ? owner.name : ctx.t(`tasks.owner.${owner.kind}`, { name: owner.name });
+  const shown = shownOwner(owner.kind, owner.name);
+  const name = owner.kind === "principal" ? shown : ctx.t(`tasks.owner.${owner.kind}`, { name: shown });
   return owner.can_read ? name : `${name} (${ctx.t("tasks.owner.cannot_read")})`;
 }
 
@@ -203,7 +206,7 @@ const field = (label, input, hint = "") =>
   `<label class="ds-field"><span class="ds-label">${esc(label)}</span>${input}${hint ? `<span class="ds-hint">${esc(hint)}</span>` : ""}</label>`;
 
 export const ownerOptions = (ctx, owners, chosen, nobody = ctx.t("tasks.unowned")) =>
-  options([["", nobody], ...owners.map((o) => [o.owner, o.kind === "role" || o.kind === "group" ? ctx.t(`tasks.owner.${o.kind}`, { name: o.name }) : o.name])], chosen);
+  options([["", nobody], ...owners.map((o) => [o.owner, o.kind === "role" || o.kind === "group" ? ctx.t(`tasks.owner.${o.kind}`, { name: shownOwner(o.kind, o.name) }) : shownOwner(o.kind, o.name)])], chosen);
 
 // A connection is in the list as its agent.
 const listed = (owners, ref) => owners.find((o) => o.connections?.includes(ref))?.owner || ref;
@@ -447,7 +450,7 @@ function linkRow(ctx, link, at, editable) {
 
 function versionRow(ctx, version, task, canUndo) {
   const { t } = ctx;
-  const who = version.via ? t("tasks.history.via", { who: version.author_name, agent: version.via }) : version.author_name;
+  const who = version.via ? t("tasks.history.via", { who: agentShown(version.author_name), agent: actorName(ctx, version.via) }) : agentShown(version.author_name);
   const undone = /^undo to ([0-9]+)$/.exec(version.change);
   const what = undone ? t("tasks.change.undo", { version: undone[1] }) : t(`tasks.change.${version.change}`);
   const named = version.fields.filter((f) => f !== "owner_kind" || !version.fields.includes("owner"));
@@ -459,7 +462,7 @@ function versionRow(ctx, version, task, canUndo) {
 }
 
 function commentRow(ctx, comment) {
-  const who = comment.via ? ctx.t("tasks.history.via", { who: comment.author_name, agent: comment.via }) : comment.author_name;
+  const who = comment.via ? ctx.t("tasks.history.via", { who: agentShown(comment.author_name), agent: actorName(ctx, comment.via) }) : agentShown(comment.author_name);
   const text = comment.text === null ? `<span class="ds-muted">${esc(ctx.t("tasks.comment.hidden"))}</span>` : `<span class="mvd-conv-text">${conciergeText(comment.text)}</span>`;
   return `<li><span class="ds-muted">${esc(who)} · ${esc(formatDateTime(comment.at))}</span><br>${text}</li>`;
 }
@@ -531,7 +534,7 @@ async function showTask(ctx, boards, id) {
     <dl class="mvd-mon-facts">${fact(t("tasks.field.owner"), ownerText(ctx, task.owner))}${fact(t("tasks.field.due"), dueText(ctx, task))}
       ${fact(t("tasks.field.waiting_on"), task.status === "waiting" ? task.waiting_on : "")}${fact(t("tasks.field.priority"), task.priority === "high" ? t("tasks.priority.high") : "")}
       ${fact(t("tasks.field.labels"), task.labels.join(", "))}${fact(t("tasks.field.note"), task.note)}
-      ${fact(t("tasks.made"), `${task.created_by.name} · ${formatDay(task.created_at)}`)}</dl>
+      ${fact(t("tasks.made"), `${agentShown(task.created_by.name)} · ${formatDay(task.created_at)}`)}</dl>
     ${moveButtons(ctx, task, board, may)}${update ? editForms(ctx, task, boards) : ""}
     ${links.length || update ? `<section class="mvd-mon-section" aria-labelledby="task-links"><h2 id="task-links">${esc(t("tasks.field.links"))}</h2>
       ${links.length ? `<ul class="mvd-routes">${links.map((l, at) => linkRow(ctx, l, at, update)).join("")}</ul>` : ""}

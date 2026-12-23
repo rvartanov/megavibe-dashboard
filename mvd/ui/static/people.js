@@ -7,6 +7,7 @@ import {
   ACCESS_ICONS, API, NAME_PATTERN, bindOnce, bindRights, changer, confirmPart, errorText, idFromHash, keepOnce, loadRights, onEach, onceBoxes,
   optional, quietIcon, recentPart, rights, rightsPart, rolesText, seenText, send,
 } from "/static/access.js";
+import { roleShown } from "/static/actor.js";
 
 const PAGE = "#/people";
 const MANAGE = "core.principal.manage";
@@ -89,9 +90,9 @@ function rolesPart(ctx, person, roles, may, me) {
   const rows = person.roles.map((r) => {
     const facts = [r.group ? t("access.role.through_group") : "", r.ends_at ? t("access.role.until", { date: formatDay(r.ends_at) }) : ""].filter(Boolean).join(" · ");
     const end = may("core.role.manage") && !r.group
-      ? confirmPart(ctx, { label: t("agents.role.end"), named: t("agents.role.end_named", { name: r.name }), text: t("people.role.end_text", { name: r.name }), attr: `data-end-role="${esc(r.assignment)}"` })
+      ? confirmPart(ctx, { label: t("agents.role.end"), named: t("agents.role.end_named", { name: roleShown(r.name) }), text: t("people.role.end_text", { name: roleShown(r.name) }), attr: `data-end-role="${esc(r.assignment)}"` })
       : "";
-    return `<li class="mvd-route"><span class="mvd-route__body"><a href="#/roles/${esc(r.id)}"><strong>${esc(r.name)}</strong></a>${facts ? `<span class="ds-muted">${esc(facts)}</span>` : ""}</span>${end}</li>`;
+    return `<li class="mvd-route"><span class="mvd-route__body"><a href="#/roles/${esc(r.id)}"><strong>${esc(roleShown(r.name))}</strong></a>${facts ? `<span class="ds-muted">${esc(facts)}</span>` : ""}</span>${end}</li>`;
   }).join("");
   const free = roles.filter((r) => r.active && !person.roles.some((own) => own.id === r.id));
   // Nobody fills a role by their own hand, also not through a person they added.
@@ -101,7 +102,7 @@ function rolesPart(ctx, person, roles, may, me) {
     else if (free.length) {
       add = `<details class="mvd-mon-more"><summary>${esc(t("people.role.add"))}</summary><form class="mvd-route-form" data-add-role>
         <label class="ds-field"><span class="ds-label">${esc(t("agents.key.role"))}</span>
-        <select class="ds-select" name="role">${free.map((r) => `<option value="${esc(r.id)}">${esc(r.name)}</option>`).join("")}</select></label>
+        <select class="ds-select" name="role">${free.map((r) => `<option value="${esc(r.id)}">${esc(roleShown(r.name))}</option>`).join("")}</select></label>
         <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("agents.role.give"))}</button></div></form></details>`;
     }
   }
