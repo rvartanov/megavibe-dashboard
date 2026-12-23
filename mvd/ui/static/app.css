@@ -374,14 +374,51 @@ a.mvd-mon-row:hover .mvd-mon-row__body strong{text-decoration:underline}
     display: none;
   }
 }
-.mvd-chain{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2)}
-.mvd-log td{vertical-align:top}
-.mvd-log__exact>summary{min-height:var(--target-min);align-content:center;cursor:pointer}
-.mvd-log__exact dl{margin:0}
-.mvd-log__exact dd{margin:0 0 var(--space-2);overflow-wrap:anywhere}
-.mvd-nowrap{white-space:nowrap}
-.mvd-break{overflow-wrap:anywhere}
-@media (max-width:40rem){.mvd-log thead{display:none}.mvd-log tr{display:grid;grid-template-columns:auto 1fr;column-gap:var(--space-3);padding:var(--space-3) var(--space-4);border-bottom:1px solid var(--subtle)}.mvd-log td{display:block;padding:0;border:0}.mvd-log td:first-child{grid-row:span 4}.mvd-log td:not(:first-child){grid-column:2}}
+.mvd-chain{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2);margin-top:var(--space-5)}
+.mvd-log-filters{margin-bottom:var(--space-3)}
+.mvd-log-filters>summary{min-height:var(--control);align-content:center;cursor:pointer}
+/* The log: one entry is a line or two that opens its exact record. */
+.mvd-entries{list-style:none;margin:0;padding:0;background:var(--surface);border:1px solid var(--subtle);border-radius:var(--radius)}
+.mvd-entries>li+li{border-top:1px solid var(--subtle)}
+.mvd-entry>summary,.mvd-decided>li,.mvd-entry-head{display:grid;grid-template-columns:auto minmax(0,1fr) auto;column-gap:var(--space-3);padding:var(--space-2) var(--space-3)}
+.mvd-entry>summary{align-items:start;cursor:pointer;list-style:none;overflow-wrap:anywhere}
+.mvd-entry>summary::-webkit-details-marker{display:none}
+.mvd-entry>summary:focus-visible{outline:var(--focus-ring-width) solid var(--focus);outline-offset:calc(-1*var(--focus-ring-width))}
+.mvd-entry>summary>.mvd-state{grid-row:span 2}
+.mvd-entry__what{grid-column:2/-1}
+.mvd-entry__about{grid-column:2}
+.mvd-entry__time{grid-column:3;font-size:var(--type-small);white-space:nowrap;align-self:end}
+/* A quiet mark that the line opens: after the time on a phone, last on a wide screen. */
+.mvd-entry__time::after,.mvd-entry>summary::after{content:"";display:inline-block;margin-inline-start:var(--space-2);border:var(--space-1) solid transparent;border-top-color:currentColor;border-bottom-width:0}
+.mvd-entry>summary::after{display:none;color:var(--secondary);align-self:center}
+.mvd-entry[open] .mvd-entry__time::after,.mvd-entry[open]>summary::after{transform:rotate(180deg)}
+.mvd-entries--plain .mvd-entry__what{grid-column:1/-1}
+.mvd-entries--plain .mvd-entry__about{grid-column:1/3}
+.mvd-entry[open]>summary{background:var(--subtle)}
+.mvd-entry__exact{margin:0;padding:var(--space-2) var(--space-3) var(--space-3);font-size:var(--type-small);color:var(--secondary)}
+.mvd-entry__exact dd{margin:0 0 var(--space-2);overflow-wrap:anywhere}
+.mvd-entry__exact a{display:inline-block;min-height:var(--target-min);margin-inline-start:var(--space-2)}
+.mvd-entry-head{display:none;font-size:var(--type-small)}
+.mvd-decided>li{grid-template-columns:auto minmax(0,1fr);overflow-wrap:anywhere}
+.mvd-decided p{margin:0}
+@media (min-width:40rem){
+.mvd-entry>summary,.mvd-entry-head{grid-template-columns:var(--space-5) 9.5rem minmax(0,1fr) minmax(0,2fr) minmax(0,2fr) var(--space-4);align-items:start}
+.mvd-entries--plain .mvd-entry>summary,.mvd-entry-head--plain{grid-template-columns:9.5rem minmax(0,1fr) minmax(0,2fr) minmax(0,2fr) var(--space-4)}
+.mvd-entry__time::after{display:none}
+.mvd-entry>summary::after{display:block;grid-row:1;grid-column:-2}
+.mvd-entry-head{display:grid}
+.mvd-entry-head:not(.mvd-entry-head--plain)>span:first-child{grid-column:2}
+.mvd-entry>summary>.mvd-state{grid-row:1;grid-column:1}
+.mvd-entry__what{display:contents}
+.mvd-entry__time{grid-row:1;grid-column:2;align-self:start;font-size:inherit}
+.mvd-entry__what>strong{grid-row:1;grid-column:3;font-weight:inherit}
+.mvd-entry__what>span{grid-row:1;grid-column:4}
+.mvd-entry__about{grid-row:1;grid-column:5}
+.mvd-entries--plain .mvd-entry__time{grid-column:1}
+.mvd-entries--plain .mvd-entry__what>strong{grid-column:2}
+.mvd-entries--plain .mvd-entry__what>span{grid-column:3}
+.mvd-entries--plain .mvd-entry__about{grid-column:4}
+}
 
 /* Reception: what waits on you first, then the estate in compact cards. */
 .mvd-reception{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--space-5)}

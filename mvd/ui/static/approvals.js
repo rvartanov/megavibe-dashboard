@@ -150,18 +150,27 @@ async function showStanding(ctx) {
         && (!a.ends_at || new Date(a.ends_at) > new Date()))
       .map((a) => `<option value="${esc(a.id)}">${esc(t("standing.agent_in_role", { agent: a.principal_name, role: r.name }))}</option>`))
     .join("");
+  // What a person can do comes first; the limits stand in the form, where the order is given.
   box.innerHTML = `<h2 id="standing-title">${esc(t("standing.title"))}</h2>
     <p>${esc(t("standing.intro"))}</p>
-    ${live.length ? `<ul class="mvd-approvals">${live.map(row).join("")}</ul>` : `<p>${esc(t("standing.none"))}</p>`}
-    ${options ? `<details><summary>${esc(t("standing.new"))}</summary>
-    <form class="ds-stack" data-standing>
+    ${live.length ? `<ul class="mvd-approvals">${live.map(row).join("")}</ul>` : `<p class="ds-muted">${esc(t("standing.none"))}</p>`}
+    ${options ? `<button type="button" class="ds-btn" data-standing-open aria-expanded="false" aria-controls="standing-form">${esc(t("standing.new"))}</button>
+    <form class="ds-stack" id="standing-form" data-standing hidden>
+      <p class="ds-hint">${esc(t("standing.limits"))}</p>
       <label class="ds-field"><span class="ds-label">${esc(t("standing.role"))}</span><select class="ds-input" name="assignment" required>${options}</select></label>
       <fieldset><legend>${esc(t("standing.actions"))}</legend>
       ${ORDERABLE.map((a) => `<label class="ds-check"><input type="checkbox" name="action" value="${esc(a)}" checked> <span>${esc(t(`action.${a}`))}</span></label>`).join("")}
       </fieldset>
       <label class="ds-field"><span class="ds-label">${esc(t("standing.days"))}</span><input class="ds-input" name="days" type="number" min="1" max="90" value="30" required></label>
       <button class="ds-btn ds-btn--primary">${esc(t("standing.give"))}</button>
-    </form></details>` : ""}`;
+    </form>` : `<p class="ds-muted">${esc(t("standing.no_agent"))} <a href="#/agents">${esc(t("standing.to_agents"))}</a></p>`}`;
+  const open = box.querySelector("[data-standing-open]");
+  open?.addEventListener("click", () => {
+    const form = box.querySelector("[data-standing]");
+    form.hidden = !form.hidden;
+    open.setAttribute("aria-expanded", String(!form.hidden));
+    if (!form.hidden) form.elements.assignment.focus();
+  });
   const say = (text) => { document.getElementById("approvals-status").textContent = text; };
   for (const item of box.querySelectorAll("[data-order]")) {
     item.querySelector("[data-end]").addEventListener("click", async () => {
