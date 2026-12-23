@@ -152,6 +152,27 @@ def test_a_test_counts_as_a_call(core: Core) -> None:
     assert len(inbox.calls) == 2
 
 
+def test_an_answer_of_a_person_waits_two_minutes_at_most(core: Core) -> None:
+    person = _person(core)
+    agent = core.identities.add("agent-a", Kind.AGENT)
+    core.wakes.set_claude(agent.id, TASK, TASK_KEY, person)
+    inbox = Inbox()
+    core.wakes.hurry([agent.id])  # nothing waits: nobody is woken
+    assert core.wakes.deliver_due(inbox, now=T0) == 0
+    core.wakes.wake([agent.id])
+    assert core.wakes.deliver_due(inbox, now=T0) == 1
+    # Two answers right after each other go in one call.
+    for _ in range(2):
+        core.wakes.wake([agent.id])
+        core.wakes.hurry([agent.id])
+    assert core.wakes.deliver_due(inbox, now=T0 + timedelta(seconds=119)) == 0
+    assert core.wakes.deliver_due(inbox, now=T0 + timedelta(minutes=2)) == 1
+    # What is no answer waits its five minutes again.
+    core.wakes.wake([agent.id])
+    assert core.wakes.deliver_due(inbox, now=T0 + timedelta(minutes=5)) == 0
+    assert core.wakes.deliver_due(inbox, now=T0 + timedelta(minutes=7)) == 1
+
+
 def test_it_is_reminded_once_after_an_hour(core: Core) -> None:
     person = _person(core)
     agent = core.identities.add("agent-a", Kind.AGENT)

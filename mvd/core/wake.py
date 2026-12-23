@@ -12,8 +12,8 @@ person set for that entity.
   task's own key as bearer. The key is kept in the vault folder ``mvd/``, never in this table;
   the address is only ever Anthropic's, so the key goes nowhere else (stored as a webhook with
   that address, which is what tells them apart). The call has no content and always starts a
-  new session. At most one call per five minutes per entity, retries and tests included: a
-  task takes 30 calls an hour.
+  new session. At most one call per five minutes per entity, retries and tests included; two
+  minutes when a person's answer waits (:meth:`Wakes.hurry`): a task takes 30 calls an hour.
 - ``schedule``: the entity looks by itself every so many minutes; MVD sends nothing and only
   shows the round.
 - no option: the entity looks when it is opened.
@@ -64,6 +64,7 @@ REMIND_AFTER = timedelta(hours=1)
 MAX_BACKOFF = timedelta(hours=1)
 TIMEOUT = 5.0
 CLAUDE_SPACING = timedelta(minutes=5)
+CLAUDE_SOON = timedelta(minutes=2)  # what a task can take all day long
 CLAUDE_TIMEOUT = 15.0  # it answers after the session is found or made
 CLAUDE_VERSION = "2023-06-01"
 _CLAUDE_URL = re.compile(
@@ -115,6 +116,14 @@ SCHEMA = Schema(
                         OR (kind = 'schedule' AND url IS NULL AND salt IS NULL
                             AND every_minutes IS NOT NULL))
                 ) STRICT""",
+            ),
+        ),
+        Migration(
+            2,
+            "a person's answer goes sooner",
+            (
+                "ALTER TABLE wake_option ADD COLUMN soon INTEGER NOT NULL DEFAULT 0"
+                " CHECK (soon IN (0, 1))",
             ),
         ),
     ),
@@ -442,6 +451,15 @@ class Wakes:
                 [(now, i) for i in ids],
             )
 
+    def hurry(self, principal_ids: Iterable[str]) -> None:
+        """What waits for these entities is a person's answer: a Claude task is called for it
+        after ``CLAUDE_SOON`` instead of ``CLAUDE_SPACING``. It wakes nobody by itself."""
+        with self._store.unit() as conn:
+            conn.executemany(
+                "UPDATE wake_option SET soon = 1 WHERE principal = ? AND pending_since IS NOT NULL",
+                [(i,) for i in sorted(set(principal_ids))],
+            )
+
     def role_holders(self, role_name: str) -> list[str]:
         """Every principal that fills ``role_name`` through a live assignment."""
         now = utc_now()
@@ -484,7 +502,7 @@ class Wakes:
         with self._store.unit() as conn:
             rows = conn.execute(
                 "SELECT principal, url, salt, pending_since, sent_at, seen_at, reminded,"
-                " due_kind, claimed_at, tried_at, failures FROM wake_option"
+                " due_kind, claimed_at, tried_at, failures, soon FROM wake_option"
                 " WHERE kind = 'webhook' ORDER BY principal"
             ).fetchall()
             for (
@@ -499,6 +517,7 @@ class Wakes:
                 claimed_at,
                 tried,
                 failures,
+                soon,
             ) in rows:
                 if principal in done:
                     continue
@@ -507,7 +526,8 @@ class Wakes:
                 if (
                     is_claude(url)
                     and tried is not None
-                    and now - datetime.fromisoformat(str(tried)) < CLAUDE_SPACING
+                    and now - datetime.fromisoformat(str(tried))
+                    < (CLAUDE_SOON if soon else CLAUDE_SPACING)
                 ):
                     continue  # every call counts, also a test or one that failed
                 last = datetime.fromisoformat(str(sent)) if sent is not None else None
@@ -668,7 +688,9 @@ class Wakes:
                     conn.execute(
                         # A wake that came in while sending stays pending for the next one.
                         "UPDATE wake_option SET pending_since = CASE WHEN pending_seq ="
-                        " claimed_seq THEN NULL ELSE pending_since END, reminded = 0, sent_at = ?,"
+                        " claimed_seq THEN NULL ELSE pending_since END,"
+                        " soon = CASE WHEN pending_seq = claimed_seq THEN 0 ELSE soon END,"
+                        " reminded = 0, sent_at = ?,"
                         " due_kind = NULL, claimed_at = NULL, failures = 0, last_error = NULL"
                         " WHERE principal = ? AND claimed_at = ? AND salt = ?",
                         (stamp, principal, stamp, salt),

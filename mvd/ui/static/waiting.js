@@ -1,79 +1,145 @@
-// What waits on this person: one list of sources, read once for both the Reception and the
-// number in the menu. A new kind of waiting work is one more entry in SOURCES. Plain ES module,
-// no build step. Every text goes through ctx.t, every interpolation through esc().
+// What waits on this person, as one list of single things: read for both the Reception and the
+// number in the menu, and kept up to date while the page is open (live.js). A new kind of waiting
+// work is one more entry in SOURCES. Plain ES module, no build step. Every text goes through
+// ctx.t, every interpolation through esc().
 import { esc } from "/static/ds/js/nav.js";
-import { formatDateTime } from "/static/ds/js/i18n.js";
+import { formatDateTime, formatClock } from "/static/ds/js/i18n.js";
 import { approvalCard, bindApprovals, refusal } from "/static/approvals.js";
 import { bindProposals, proposalRow } from "/static/proposals.js";
-import { REQUEST_ICONS, bindRequests, requestCard } from "/static/requests.js";
+import { REQUEST_ICONS, answering, bindRequests, loadRequest, outcomeText, requestCard, requestFromHash } from "/static/requests.js";
 import { CASE_ICONS, caseRow } from "/static/cases.js";
-import { TASK_ICONS, waitingTaskRows, waitingTasks } from "/static/tasks.js";
-import { waitingWiki, waitingWikiRows } from "/static/wiki_proposals.js";
+import { TASK_ICONS, waitingTaskCard, waitingTasks } from "/static/tasks.js";
+import { arrange, caseWaits, changes } from "/static/waiting_model.js";
+import { waitingWiki, waitingWikiCard } from "/static/wiki_proposals.js";
 
-const cards = (html) => `<ul class="mvd-approvals">${html.join("")}</ul>`;
-const rows = (html) => `<ul class="mvd-routes">${html.join("")}</ul>`;
+const API = "/api/communication";
+// How long an answer can be taken back before it goes.
+const UNDO_MS = 5000;
 
-function answerRow(ctx, thread) {
+const line = (inner) => `<div class="mvd-route"><span class="mvd-route__body">${inner}</span></div>`;
+
+function answerCard(ctx, thread) {
   const { t } = ctx;
-  return `<li class="mvd-route"><span class="mvd-state" aria-hidden="true">${ctx.icons.get("bell") || ""}</span>
-    <span class="mvd-route__body"><a href="#/concierge?thread=${esc(thread.id)}">${esc(t(thread.unread_answers === 1 ? "waiting.answer_one" : "waiting.answer_new", { count: thread.unread_answers }))}</a>
-    <span class="ds-muted">${esc(formatDateTime(thread.updated_at))}</span></span></li>`;
+  return line(`<a href="#/concierge?thread=${esc(thread.id)}">${esc(t(thread.unread_answers === 1 ? "waiting.answer_one" : "waiting.answer_new", { count: thread.unread_answers }))}</a>`);
 }
 
-// id: names the texts waiting.<id> (heading) and waiting.<id>.failed. action: the right it
-// takes to read the list; without it the source is skipped (a refused read is recorded).
-// load: the items. body: their HTML. bind: the buttons; after(said, card) once one is decided.
-// refused: what a 403 on a decision means here.
+function messageCard(ctx, m) {
+  const { t } = ctx;
+  return `${line(`<a href="#/conversations?c=${esc(m.conversation)}">${esc(t("waiting.message", { who: m.from_name, title: m.title }))}</a>
+    <span class="mvd-conv-text">${esc(m.detail)}</span>`)}
+    <div class="mvd-form-actions"><button class="ds-btn" type="button" data-read="${esc(m.conversation)}" data-upto="${Number(m.up_to)}">${esc(t("waiting.message.read"))}</button></div>`;
+}
+
+function bindMessages(ctx, root, after, failed) {
+  for (const button of root.querySelectorAll("[data-read]")) {
+    button.addEventListener("click", async () => {
+      button.disabled = true;
+      try {
+        await ctx.json(`${API}/conversations/${encodeURIComponent(button.dataset.read)}/read`, {
+          method: "POST",
+          body: JSON.stringify({ up_to: Number(button.dataset.upto) }),
+        });
+        await after(ctx.t("waiting.message.was_read"));
+      } catch (error) {
+        if (error.signin) return ctx.signin();
+        button.disabled = false;
+        failed(error);
+      }
+    });
+  }
+}
+
+// id: names the texts waiting.<id>.one (what it is) and waiting.<id>.failed. rank: who waits for
+// a decision goes first. action: the right it takes to read the list; without it the source is
+// skipped (a refused read is recorded). load: the items. key and at: of one item, its id and
+// since when it waits. waits: false when it does not need this person now. card: its HTML.
+// bind: the buttons; after(said) once one is decided. refused: what a 403 on a decision means.
 const SOURCES = [
   {
     id: "requests",
+    rank: 0,
     icons: REQUEST_ICONS,
-    load: async (json) => (await json("/api/communication/requests?state=pending&for_me=true")).requests,
-    body: (ctx, items, me) => cards(items.map((r) => `<li>${requestCard(ctx, r, { me: me.id, open: true, level: 4 })}</li>`)),
-    bind: bindRequests,
+    load: async (json) => (await json(`${API}/requests?state=pending&for_me=true`)).requests,
+    key: (r) => r.id,
+    at: (r) => r.created_at,
+    card: (ctx, r, me) => requestCard(ctx, r, { me: me.id, open: true }),
+    bind: (ctx, root, after, failed, me) => bindRequests(ctx, root, after, {
+      // A session that has to ask for the passkey first does that at the tap itself.
+      wait: me.session?.strong && !me.session.lapsed ? UNDO_MS : 0,
+    }),
   },
   {
     id: "approvals",
+    rank: 0,
     load: async (json) => (await json("/api/core/approvals")).to_decide,
-    body: (ctx, items) => cards(items.map((a) => approvalCard(ctx, a, { level: 4 }))),
+    key: (a) => a.id,
+    at: (a) => a.created_at,
+    card: (ctx, a) => approvalCard(ctx, a, { tag: "div" }),
     bind: bindApprovals,
     refused: "approvals.fresh",
   },
   {
     id: "proposals",
+    rank: 0,
     load: async (json) => (await json("/api/core/proposals")).to_decide,
-    body: (ctx, items) => cards(items.map((p) => proposalRow(ctx, p))),
+    key: (p) => p.id,
+    at: (p) => p.created_at,
+    card: (ctx, p) => proposalRow(ctx, p, "div"),
     bind: bindProposals,
     refused: "concierge.page.error.forbidden",
   },
   {
     id: "wiki",
+    rank: 0,
     action: "docs.page.read",
     load: waitingWiki,
-    body: waitingWikiRows,
+    key: (p) => p.id,
+    at: (p) => p.created_at,
+    card: waitingWikiCard,
   },
   {
     id: "tasks",
+    rank: 1,
     action: "tasks.task.read",
     icons: TASK_ICONS,
     load: waitingTasks,
-    body: waitingTaskRows,
+    key: (task) => task.id,
+    at: (task) => task.created_at,
+    card: waitingTaskCard,
   },
   {
     // Closing a case is on the Concierge page.
     id: "cases",
+    rank: 1,
     action: "concierge.case.read",
     icons: CASE_ICONS,
     load: async (json) => (await json("/api/concierge/cases")).cases,
-    body: (ctx, items, me) => `${rows(items.map((c) => caseRow(ctx, c, { closable: false, taskable: me.actions.includes("tasks.task.create") })))}
+    key: (c) => c.id,
+    at: (c) => c.opened_at,
+    waits: caseWaits,
+    card: (ctx, c, me) => `${caseRow(ctx, c, { closable: false, taskable: me.actions.includes("tasks.task.create"), tag: "div" })}
       <p><a href="#/concierge">${esc(ctx.t("waiting.cases.all"))}</a></p>`,
   },
   {
+    id: "messages",
+    rank: 2,
+    action: "communication.conversation.read",
+    load: async (json) => (await json(`${API}/attention`)).items.filter((i) => i.kind === "mention"),
+    key: (m) => m.id,
+    at: (m) => m.at,
+    card: messageCard,
+    bind: bindMessages,
+    refused: "waiting.message.failed",
+  },
+  {
     id: "answers",
+    rank: 2,
     action: "concierge.chat.ask",
     icons: ["bell"],
     load: async (json) => (await json("/api/concierge/threads")).threads.filter((th) => th.unread_answers > 0),
-    body: (ctx, items) => rows(items.map((th) => answerRow(ctx, th))),
+    key: (th) => th.id,
+    at: (th) => th.updated_at,
+    card: answerCard,
   },
 ];
 
@@ -90,49 +156,181 @@ export async function loadWaiting(json, me) {
   }));
 }
 
-export const waitingCount = (lists) => lists.reduce((sum, { items }) => sum + (items ? items.length : 0), 0);
+export const waitingCount = (lists) => arrange(lists, Date.now()).waits.length;
 
-const heading = (ctx, id, count) => ctx.t(`waiting.${id}`, { count });
+const failedLines = (ctx, lists) => lists.filter(({ items }) => items === null)
+  .map(({ source }) => `<p class="ds-callout ds-callout--warning">${esc(ctx.t(`waiting.${source.id}.failed`))}</p>`).join("");
 
-export async function waitingSection(ctx, lists, me) {
+function itemHtml(ctx, entry, me) {
+  const { source, item, at } = entry;
+  const when = Number.isNaN(Date.parse(at)) ? "" : ` · ${esc(ctx.t("waiting.since", { when: formatDateTime(at) }))}`;
+  return `<li class="mvd-waiting__item" data-item="${esc(entry.key)}"><p class="ds-muted mvd-waiting__what">${esc(ctx.t(`waiting.${source.id}.one`))}${when}</p>${source.card(ctx, item, me)}</li>`;
+}
+
+export async function waitingSection(ctx) {
   const { t } = ctx;
-  await Promise.all(lists.flatMap(({ source }) => (source.icons || []).map(ctx.loadIcon)));
-  const failed = lists.filter(({ items }) => items === null);
-  const blocks = lists.filter(({ items }) => items?.length).map(({ source, items }) =>
-    `<section class="mvd-waiting" aria-labelledby="waiting-${source.id}" data-waiting="${source.id}" data-count="${items.length}">
-      <h3 id="waiting-${source.id}">${esc(heading(ctx, source.id, items.length))}</h3>${source.body(ctx, items, me)}</section>`);
-  return `<section aria-labelledby="waiting-title"><h2 id="waiting-title" tabindex="-1">${esc(t("waiting.title"))}</h2>
+  await Promise.all(SOURCES.flatMap((source) => source.icons || []).map(ctx.loadIcon));
+  return `<section class="mvd-waiting" aria-labelledby="waiting-title"><div class="mvd-waiting__head"><h2 id="waiting-title" tabindex="-1"></h2>
+    <p class="ds-muted" id="waiting-fresh"></p></div>
     <p id="waiting-said" role="status"></p>
-    ${failed.map(({ source }) => `<p class="ds-callout ds-callout--warning">${esc(t(`waiting.${source.id}.failed`))}</p>`).join("")}
-    ${blocks.join("")}<p data-waiting-none${blocks.length || failed.length ? " hidden" : ""}>${esc(t("waiting.none"))}</p>
+    <div data-asked></div><div data-failed></div>
+    <ul class="mvd-waiting__list" data-list="waits"></ul>
+    <p data-waiting-none hidden>${esc(t("waiting.none"))}</p>
+    <details class="mvd-mon-more" data-block="running" hidden><summary></summary><ul class="mvd-waiting__list" data-list="running"></ul></details>
+    <details class="mvd-mon-more" data-block="handled" hidden><summary></summary><ul class="mvd-waiting__list" data-list="handled"></ul></details>
     <p><a href="#/approvals">${esc(t("approvals.all"))}</a></p></section>`;
 }
 
-// Decisions in place. A decided card leaves the page and the rest stays as it is, so a note
-// being typed on another card is not lost. ``changed(count)`` hears what still waits.
-export function bindWaiting(ctx, root, lists, changed) {
-  const said = root.querySelector("#waiting-said");
-  let left = waitingCount(lists);
-  for (const { source, items } of lists) {
-    if (!items?.length || !source.bind) continue;
-    const block = root.querySelector(`[data-waiting="${source.id}"]`);
-    const after = async (text, card) => {
-      // The person went elsewhere meanwhile; the page they are on now is not this one.
-      if (!block.isConnected) return;
-      (card.closest("li") || card).remove();
-      left -= 1;
-      const count = Number(block.dataset.count) - 1;
-      block.dataset.count = String(count);
-      if (count) block.querySelector("h3").textContent = heading(ctx, source.id, count);
-      else block.remove();
-      if (!left && !lists.some((l) => l.items === null)) root.querySelector("[data-waiting-none]").hidden = false;
+// What the person was asked and no longer waits since a day, with how it ended.
+const HANDLED = {
+  id: "handled",
+  rank: 0,
+  key: (r) => r.id,
+  at: (r) => r.closed_at || r.decided_at || r.expires_at,
+  card(ctx, r) {
+    const { t } = ctx;
+    const back = ["elsewhere", "withdrawn"].includes(r.status) && Date.parse(r.expires_at) > Date.now();
+    const sent = r.decided_at && !r.fetched_at ? `<span class="ds-muted">${esc(t("waiting.handled.sent", { who: r.worker_name }))}</span>` : "";
+    return `${line(`<a href="#/conversations?c=${esc(r.conversation)}&amp;r=${esc(r.id)}">${esc(r.asker_name)}: ${esc(r.summary)}</a>
+      <span>${esc(outcomeText(ctx, r))}</span>${r.note ? `<span class="mvd-conv-text">${esc(r.note)}</span>` : ""}${sent}`)}
+      ${back ? `<div class="mvd-form-actions"><button class="ds-btn" type="button" data-back="${esc(r.id)}">${esc(t("waiting.handled.back"))}</button></div>` : ""}`;
+  },
+};
+
+// The list on the page, and how it follows what changes. A card stays as it is until its own
+// thing changes, so a note being typed is not lost. ``changed(count)`` hears what still waits.
+export function bindWaiting(ctx, root, lists, me, changed) {
+  const { t } = ctx;
+  const box = root.querySelector(".mvd-waiting");
+  const said = box.querySelector("#waiting-said");
+  const shown = { waits: new Map(), running: new Map(), handled: new Map() };
+  const find = (key) => box.querySelector(`[data-item="${CSS.escape(key)}"]`);
+  const refused = (source) => (error) => { said.textContent = t(refusal(error, source.refused)); };
+  // Reads everything again after a step of the person here.
+  const again = async () => draw(await loadWaiting(ctx.json, me), await loadHandled(ctx.json));
+
+  function bind(entry, el) {
+    if (!entry.source.bind) return;
+    entry.source.bind(ctx, el, async (text) => {
+      if (!box.isConnected) return;
       said.textContent = text;
+      el.remove();
+      shown.waits.delete(entry.key);
       // The button that had the focus is gone: go on from the heading above what is left.
-      root.querySelector("#waiting-title").focus({ preventScroll: true });
-      changed(left);
-    };
-    source.bind(ctx, block, after, (error) => {
-      said.textContent = ctx.t(refusal(error, source.refused));
-    });
+      box.querySelector("#waiting-title").focus({ preventScroll: true });
+      await again().catch((error) => { if (error.signin) throw error; });
+    }, refused(entry.source), me);
   }
+
+  function place(name, entries) {
+    const list = box.querySelector(`[data-list="${name}"]`);
+    const { gone, draw: fresh } = changes(shown[name], entries);
+    const kept = (key) => { const el = find(key); return el && answering(el); };
+    for (const key of gone) {
+      if (kept(key)) continue; // it goes when its answer is in
+      find(key)?.remove();
+      shown[name].delete(key);
+    }
+    let before = null;
+    for (const entry of entries) {
+      let el = list.querySelector(`[data-item="${CSS.escape(entry.key)}"]`);
+      if (!el || (fresh.includes(entry.key) && !answering(el))) {
+        const made = document.createElement("template");
+        made.innerHTML = itemHtml(ctx, entry, me);
+        const next = made.content.firstElementChild;
+        const note = el?.querySelector("[name=note]")?.value;
+        if (note && next.querySelector("[name=note]")) next.querySelector("[name=note]").value = note;
+        if (el) el.replaceWith(next);
+        else list.insertBefore(next, before ? before.nextSibling : list.firstChild);
+        el = next;
+        bind(entry, el);
+        shown[name].set(entry.key, JSON.stringify(entry.item));
+      }
+      before = el;
+    }
+    return entries.length;
+  }
+
+  function draw(now, handled) {
+    if (!box.isConnected) return;
+    // A list that cannot be read now keeps what it showed.
+    const { waits, running } = arrange(now, Date.now());
+    const known = new Set(shown.waits.keys());
+    const first = box.dataset.drawn !== "1";
+    box.dataset.drawn = "1";
+    const count = place("waits", waits);
+    const fold = (name, number) => {
+      const block = box.querySelector(`[data-block="${name}"]`);
+      block.hidden = !number;
+      block.querySelector("summary").textContent = t(`waiting.${name}`, { count: number });
+    };
+    fold("running", place("running", running));
+    if (handled) {
+      fold("handled", place("handled", handled.map((r) => ({ key: `handled:${r.id}`, source: HANDLED, item: r, at: HANDLED.at(r) }))));
+    }
+    box.querySelector("#waiting-title").textContent = count ? t("waiting.title_count", { count }) : t("waiting.title");
+    const failed = failedLines(ctx, now);
+    box.querySelector("[data-failed]").innerHTML = failed;
+    box.querySelector("[data-waiting-none]").hidden = Boolean(count || failed);
+    const added = waits.filter((e) => !known.has(e.key)).length;
+    if (added && !first) said.textContent = t(added === 1 ? "waiting.new_one" : "waiting.new", { count: added });
+    changed(count);
+  }
+
+  box.addEventListener("click", async (event) => {
+    const button = event.target.closest("[data-back]");
+    if (!button) return;
+    button.disabled = true;
+    try {
+      await ctx.json(`${API}/requests/${encodeURIComponent(button.dataset.back)}/reopen`, { method: "POST" });
+      await again();
+      said.textContent = t("waiting.handled.was_back");
+      box.querySelector("#waiting-title").focus({ preventScroll: true });
+    } catch (error) {
+      if (error.signin) return ctx.signin();
+      button.disabled = false;
+      said.textContent = t(refusal(error, "approvals.failed"));
+    }
+  });
+
+  draw(lists, null);
+  loadHandled(ctx.json).then((handled) => draw(lists, handled)).catch(() => null);
+  asked(ctx, box, me, find).catch((error) => { if (error.signin) ctx.signin(); });
+  return {
+    connected: () => box.isConnected,
+    refresh: async (json) => draw(await loadWaiting(json, me), await loadHandled(json)),
+    state(name) {
+      const fresh = box.querySelector("#waiting-fresh");
+      const text = name === "live" ? t("waiting.fresh", { when: formatClock(new Date()) })
+        : t(`waiting.${name}`, { when: fresh.dataset.when || formatClock(new Date()) });
+      if (name === "live") fresh.dataset.when = formatClock(new Date());
+      if (fresh.textContent !== text) fresh.textContent = text;
+    },
+  };
+}
+
+async function loadHandled(json) {
+  try {
+    return (await json(`${API}/requests/handled`)).requests;
+  } catch (error) {
+    if (error.signin) throw error;
+    return null;
+  }
+}
+
+// The request a push message or a link points at: brought into view, or shown with how it ended.
+async function asked(ctx, box, me, find) {
+  const id = requestFromHash();
+  if (!id) return;
+  let el = find(`requests:${id}`);
+  if (!el) {
+    const found = await loadRequest(ctx.json, id).catch((error) => { if (error.signin) throw error; return null; });
+    const place = box.querySelector("[data-asked]");
+    place.innerHTML = found
+      ? requestCard(ctx, { ...found, person: "" }, { me: me.id, open: true })
+      : `<p class="ds-callout ds-callout--info">${esc(ctx.t("waiting.unknown"))}</p>`;
+    el = place;
+  }
+  (el.querySelector("[data-request]") || el).classList.add("mvd-approval--focus");
+  el.scrollIntoView({ block: "start" });
 }

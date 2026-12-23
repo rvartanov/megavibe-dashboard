@@ -355,7 +355,7 @@ def test_a_ping_with_a_link_and_an_audit_without_text(core: Core, estate: Estate
             estate.person.id,
             estate.asker.id,
             "agent-a: Put the new homepage live",
-            f"#/conversations?c={estate.cid}&r={asked['id']}",
+            f"#/reception?r={asked['id']}",
         )
     ]
     estate.decide(asked["id"], note="a private remark")

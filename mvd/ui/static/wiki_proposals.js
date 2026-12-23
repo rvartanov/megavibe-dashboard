@@ -122,6 +122,5 @@ export async function showProposal(ctx, id, done = "") {
 // proposal shows the changed lines, so deciding is there.
 export const waitingWiki = async (json) => (await json(`${API}?to_decide=true`)).proposals;
 
-export const waitingWikiRows = ({ t }, items) => `<ul class="mvd-routes">${items.map((p) =>
-  `<li class="mvd-route"><span class="mvd-route__body"><a href="${href(p)}">${esc(t("docs.proposals.line", { who: p.author_name, title: p.title }))}</a>
-    <span class="ds-muted">${esc(formatDateTime(p.created_at))}</span></span></li>`).join("")}</ul>`;
+export const waitingWikiCard = ({ t }, p) => `<div class="mvd-route"><span class="mvd-route__body">
+    <a href="${href(p)}">${esc(t("docs.proposals.line", { who: p.author_name, title: p.title }))}</a></span></div>`;

@@ -18,9 +18,9 @@ function wanted() {
 const when = (ctx, iso) => formatDateTime(iso);
 
 // ``level``: the heading level; the Reception puts the cards one deeper.
-export function approvalCard(ctx, a, { focus = "", level = 3 } = {}) {
+export function approvalCard(ctx, a, { focus = "", level = 3, tag = "li" } = {}) {
   const { t } = ctx;
-  return `<li class="ds-card mvd-approval${a.id === focus ? " mvd-approval--focus" : ""}" id="${esc(a.id)}" data-approval="${esc(a.id)}">
+  return `<${tag} class="ds-card mvd-approval${a.id === focus ? " mvd-approval--focus" : ""}" id="${esc(a.id)}" data-approval="${esc(a.id)}">
     <h${level}>${esc(t("approvals.asks", { who: actorName(ctx, a.actor) }))}</h${level}>
     <p><strong>${esc(t(`action.${a.action}`))}</strong>${a.scope ? ` <span class="ds-muted">${esc(a.scope)}</span>` : ""}</p>
     <details ${a.id === focus ? "open" : ""}><summary>${esc(t("approvals.request"))}</summary><pre class="mvd-approval__request">${esc(a.summary)}</pre></details>
@@ -30,7 +30,7 @@ export function approvalCard(ctx, a, { focus = "", level = 3 } = {}) {
     <div class="mvd-form-actions">
       <button class="ds-btn ds-btn--primary" type="button" data-decide="approve">${esc(t("approvals.approve"))}</button>
       <button class="ds-btn" type="button" data-decide="reject">${esc(t("approvals.reject"))}</button>
-    </div></li>`;
+    </div></${tag}>`;
 }
 
 function mineRow(ctx, a) {

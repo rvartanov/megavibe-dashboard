@@ -141,7 +141,7 @@ function setupSection(ctx, steps) {
 const checkCount = (tree) => tree.reduce((sum, node) => sum + node.checks.length + checkCount(node.children), 0);
 
 // Draws the page. ``changed(count)`` hears how much waits, first
-// and after every decision.
+// and after every change. Resolves to what keeps the list up to date (live.js).
 export async function showReception(ctx, changed) {
   const { main, t, json } = ctx;
   const shown = location.hash;
@@ -185,7 +185,7 @@ export async function showReception(ctx, changed) {
     checks: report ? checkCount(report.tree || []) : null,
     principals: principals || null,
   })) : "";
-  const [waits, used] = await Promise.all([waitingSection(ctx, lists, me), usedRulesBlock(ctx)]);
+  const [waits, used] = await Promise.all([waitingSection(ctx), usedRulesBlock(ctx)]);
   if (location.hash !== shown) return;
   const estate = `${monitoring}${machines}${certificates}`;
   main.innerHTML = `<h1>${esc(t("reception.title"))}</h1>
@@ -194,9 +194,8 @@ export async function showReception(ctx, changed) {
     ${estate ? `<ul class="mvd-estate">${estate}</ul>` : ""}${health}</section>` : ""}
     ${agents ? `<section aria-labelledby="reception-agents"><h2 id="reception-agents">${esc(t("reception.agents.title"))}</h2>${agents}</section>` : ""}
     ${may("core.audit.read") ? `<details class="mvd-mon-more" id="reception-recent"><summary>${esc(t("reception.recent.title"))}</summary><div></div></details>` : ""}</div>`;
-  bindWaiting(ctx, main, lists, changed);
+  const waiting = bindWaiting(ctx, main, lists, me, changed);
   bindUsedRules(ctx, main);
-  changed(waitingCount(lists));
   main.querySelector("[data-setup-hide]")?.addEventListener("click", () => {
     remembered.set(HIDDEN_KEY, "1");
     main.querySelector(".mvd-setup").remove();
@@ -213,4 +212,5 @@ export async function showReception(ctx, changed) {
       box.innerHTML = `<p class="ds-callout ds-callout--warning">${esc(t("reception.failed.recent"))}</p>`;
     }
   });
+  return waiting;
 }

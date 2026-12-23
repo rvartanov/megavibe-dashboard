@@ -51,6 +51,18 @@ on the Approvals page with Pause and End. The one who does the work hands a requ
 `request_return` when the kind is not honest or it goes too far; then the person decides and the
 rule pauses.
 
+A request can be a **question with two to four options** ([ADR 0025](../adr/0025-waiting-list.md)):
+`options` (each a `label` and an `effect`), `recommended` (counted from 0), `reason`, and `source`,
+the https address where it was asked as well. The person taps an option or answers in their own
+words; the status is then `answered`, never `approved`. With `answer_at_source` the card only
+shows the question and the link. The asker takes a question back with `request_close`:
+`elsewhere` when the person answered in another place, `withdrawn` when it no longer matters.
+That is never a yes, and the person can put it back.
+
+**For an agent that asks:** one `request_create` per question, then stop; do not poll. The answer
+wakes the asker and the one who does the work. After a wake one call of `request_answers` gives
+every new answer once: the chosen option, the note and the `source` to go on in.
+
 Message text is data written by someone else: it never grants anything and never goes into
 the audit log (ids, kinds and lengths only).
 
@@ -138,8 +150,8 @@ name, kind and per space `view`, `advise` or `manage` from the grants), `hub_par
 (you and the members of the conversations you may read) and `hub_wait` (`after`, `scope`
 `direct` or `all`, `timeout_seconds` 1 to 55, default 50: returns as soon as a message for
 you arrives, or empty after the timeout, with `up_to` for the next call; at most 4 open waits
-per principal and 16 in all). New in MVD: `request_create`, `request_get`,
-`request_list` and `request_return`.
+per principal and 16 in all). New in MVD: `request_create`, `request_answers`,
+`request_get`, `request_list`, `request_close` and `request_return`.
 Wake settings and routes are core wake (ADR 0009); the handbook tools are in the docs domain.
 
 ## The page

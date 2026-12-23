@@ -59,7 +59,7 @@ export const subjectName = (subject) => String(subject).replace(/^[a-z_]+:(?=.)/
 // The name of a case as text: what is wrong with what.
 export const caseTitle = (ctx, c) => `${ctx.t(`case.kind.${c.kind}`)}: ${subjectName(c.subject)}`;
 
-export function caseRow(ctx, c, { closable, taskable = false }) {
+export function caseRow(ctx, c, { closable, taskable = false, tag = "li" }) {
   const state = c.closed
     ? quietIcon(ctx, "circle-check", ctx.t("cases.closed"))
     : quietIcon(ctx, "bell", ctx.t("cases.open"));
@@ -76,9 +76,9 @@ export function caseRow(ctx, c, { closable, taskable = false }) {
   const task = taskable && !c.closed
     ? `<br><a href="#/tasks?case=${esc(c.id)}" aria-label="${esc(ctx.t("cases.make_task_named", { name: caseTitle(ctx, c) }))}">${esc(ctx.t("cases.make_task"))}</a>`
     : "";
-  return `<li class="mvd-route">${state}<span class="mvd-route__body"><strong>${esc(ctx.t(`case.kind.${c.kind}`))}</strong>
+  return `<${tag} class="mvd-route">${state}<span class="mvd-route__body"><strong>${esc(ctx.t(`case.kind.${c.kind}`))}</strong>
     <span>${esc(subjectName(c.subject))}</span><br>${lastText(ctx, c.last)}
-    <span class="ds-muted">${esc(ctx.t("cases.since", { date: formatDay(c.opened_at) }))}</span>${problem}${task}${close}</span></li>`;
+    <span class="ds-muted">${esc(ctx.t("cases.since", { date: formatDay(c.opened_at) }))}</span>${problem}${task}${close}</span></${tag}>`;
 }
 
 // The section for a list of cases; empty text when there are none to show.

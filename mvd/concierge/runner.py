@@ -277,6 +277,7 @@ STAYS: Mapping[str, str] = {
     "hub_post": IN_NAME,
     "hub_start": IN_NAME,
     "hub_task_status": IN_NAME,
+    "request_close": IN_NAME,
     "request_create": IN_NAME,
     "request_return": IN_NAME,
 }
@@ -318,6 +319,7 @@ WITHHELD: Mapping[str, str] = {
     "hub_participants": CONVERSATIONS,
     "hub_read": CONVERSATIONS,
     "hub_wait": CONVERSATIONS,
+    "request_answers": CONVERSATIONS,
     "request_get": CONVERSATIONS,
     "request_list": CONVERSATIONS,
     "concierge_my_threads": OWN,

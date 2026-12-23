@@ -5,6 +5,7 @@
   [ADR 0003](0003-roles-and-entities.md) (approvals, modes),
   [ADR 0013](0013-entrances-hub-and-wiki.md) (conversations),
   [ADR 0014](0014-app-and-push.md) (push), [standing orders](../standing-orders.md)
+- Extended by: [ADR 0025](0025-waiting-list.md) (options, taking back, one list)
 - Nederlands: [0019-requests.nl.md](0019-requests.nl.md)
 
 ## Context
@@ -50,7 +51,7 @@ person agreed. Two things look alike but do not fit:
    request; it shows in `request_list`.
 8. **Rights:** `communication.request.create` (also needs `message.write`) and
    `communication.request.decide`, both `write`, in both conversation role templates. Nobody
-   can be asked who could not decide. At most 20 open requests per asker. The audit log holds
+   can be asked who could not decide. At most 50 open requests per asker. The audit log holds
    ids, kind and lengths, never the text.
 
 ### B. Standing permission

@@ -1,0 +1,75 @@
+// What waits for you on the Reception, in two open screens of one person, on the MVD of
+// tools/pages/serve.py: an answer can be taken back, goes by itself after that, leaves the
+// other screen without a tap, and an idle screen asks for no more than the mark.
+//
+//   node tools/pages/waiting.mjs https://localhost:PORT STATE.json
+import assert from "node:assert/strict";
+import { TRUST, launch, name } from "./browser.mjs";
+
+const [base, state] = process.argv.slice(2);
+const browser = await launch();
+try {
+  const context = await browser.newContext({ ...TRUST, storageState: state, locale: "en-GB", viewport: { width: 390, height: 844 } });
+  const problems = [];
+  const open = async (hash = "#/reception") => {
+    const page = await context.newPage();
+    page.on("pageerror", (error) => problems.push(error.message));
+    await page.goto(`${base}/${hash}`);
+    await page.locator("#waiting-fresh").filter({ hasText: /\d\d:\d\d/ }).waitFor();
+    return page;
+  };
+  const card = (page, words) => page.locator("[data-list=waits] [data-item]").filter({ hasText: words });
+  const here = await open();
+  const there = await open();
+
+  // One row for one question: its message is not an unread mention as well.
+  assert.equal(await card(here, "When can the photos move?").count(), 1);
+  assert.equal(await card(here, "May the old copy go?").locator("[data-choice]").count(), 0, "answered at its source only");
+
+  // Taken back: nothing went, and the card is as it was.
+  const question = card(here, "When can the photos move?");
+  await question.locator("[data-choice='1']").click();
+  await question.locator("[data-undo]").click();
+  assert.equal(await question.locator("[data-choice='1']").isEnabled(), true);
+  assert.equal(await card(there, "When can the photos move?").count(), 1);
+
+  // A note being typed on another card stays while the list changes.
+  const other = card(there, "Which day suits the restart?");
+  await other.locator("summary").click();
+  await other.locator("[name=note]").fill("Not on a Monday");
+
+  const before = Number((await here.locator("#waiting-title").innerText()).match(/\d+/)[0]);
+  await question.locator("[data-choice='0']").click();
+  await question.waitFor({ state: "detached", timeout: 10_000 });
+  const gone = Date.now();
+  await card(there, "When can the photos move?").waitFor({ state: "detached", timeout: 10_000 });
+  console.log(`${name} waiting: the other screen followed after ${Date.now() - gone} ms`);
+  assert.equal(await other.locator("[name=note]").inputValue(), "Not on a Monday");
+  assert.match(await there.locator("#waiting-title").innerText(), new RegExp(`\\(${before - 1}\\)`));
+  const handled = here.locator("[data-block=handled]");
+  await handled.locator("summary").click();
+  await handled.getByText("Chosen: Tonight").waitFor();
+
+  // Leaving the page within the time to take it back sends the answer.
+  await other.locator("[data-choice='1']").click();
+  await there.evaluate(() => { location.hash = "#/push"; });
+  await card(here, "Which day suits the restart?").waitFor({ state: "detached", timeout: 10_000 });
+
+  // What the asker took off the list comes back when the person says so.
+  await handled.locator("[data-back]").click();
+  await card(here, "Which album goes first?").waitFor();
+
+  // An idle screen reads nothing but the mark.
+  await there.close();
+  await here.waitForTimeout(4000);
+  const asked = [];
+  here.on("request", (request) => asked.push(new URL(request.url()).pathname));
+  await here.waitForTimeout(10_000);
+  assert.ok(asked.includes("/api/core/changed"));
+  assert.deepEqual(asked.filter((path) => path !== "/api/core/changed"), []);
+
+  assert.deepEqual(problems, []);
+  console.log(`${name} waiting: 0 problems`);
+} finally {
+  await browser.close();
+}

@@ -1,0 +1,83 @@
+# ADR 0025: Eén lijst van wat op iemand wacht, met vragen die keuzes hebben
+
+- Status: aanvaard en gebouwd, 23-12-2026
+- Bouwt op: [ADR 0019](0019-requests.nl.md) (verzoeken), [ADR 0014](0014-app-and-push.nl.md)
+  (push), [ADR 0009](0009-concierge-watches.nl.md) (wekken)
+- English: [0025-waiting-list.md](0025-waiting-list.md)
+
+## Context
+
+Agents vragen mensen dingen op veel plekken: in MVD, in hun eigen chat, in een mail. De persoon
+moet dan overal kijken, en een vraag die op de ene plek is beantwoord blijft op de andere open
+staan. Een verzoek (ADR 0019) kende alleen ja of nee, terwijl de meeste vragen een keuze zijn. De
+Receptie liet zien wat er wachtte toen de pagina openging, en veranderde daarna niet meer.
+
+## Besluiten
+
+### A. Een vraag
+
+1. **Een verzoek kan twee tot vier keuzes hebben**, elk met wat er dan gebeurt, en ook een reden,
+   de keuze die de vrager zou maken en het https-adres waar het ook gevraagd is. Het blijft één
+   regel met één kaart. Alles staat vast vanaf het vragen, en wordt geweigerd als er tekens in
+   zitten die de persoon niet zou zien.
+2. **Het antwoord is een keuze, of eigen woorden van de persoon.** De status is `answered`, nooit
+   `approved`, want een keuze kan ook een nee zijn: een programma dat een ja zoekt vindt er geen.
+   Wie mag antwoorden, en met welke aanmelding, staat in ADR 0019 besluit 3. Het bericht in het
+   gesprek noemt het nummer van de keuze, nooit tekst van de vrager onder de naam van de persoon.
+3. **Een vaste toestemming dekt nooit een vraag**, en is er niet bij te geven.
+4. **Beantwoord waar het gevraagd is** (`answer_at_source`): sommige chats nemen een ja alleen
+   daar van de persoon aan. De kaart toont dan de vraag en een link, en de opslag weigert een
+   antwoord.
+5. **Terugnemen** (`request_close`): alleen de vrager, alleen het eigen open verzoek, als
+   `elsewhere` (de persoon antwoordde ergens anders) of `withdrawn`, met een toelichting. Dat is
+   nooit een ja. De persoon ziet het onder "Net afgehandeld" en kan het terugzetten.
+6. **Een antwoord in MVD wint** van een antwoord elders: een beantwoord verzoek is niet terug te
+   nemen, dus de vrager merkt het.
+
+### B. De lijst
+
+7. **Eén regel per ding**, waar het ook vandaan komt: verzoeken, goedkeuringen, voorstellen,
+   wijzigingen in de wiki, eigen taken, zaken, ongelezen vermeldingen en antwoorden van de
+   Concierge. Beslissingen eerst, daarna het oudste. Een verzoek is niet ook nog een ongelezen
+   vermelding.
+8. **"Loopt al"** bevat de zaken die iemand heeft opgepakt: ingeklapt, want de persoon hoeft niets
+   te doen. Een zaak komt terug in de lijst als er een half uur na het openen niemand iets bij
+   schreef, of een dag na de laatste notitie.
+9. **"Net afgehandeld"** bevat de verzoeken aan de persoon die in de laatste 24 uur eindigden, en
+   hoe. Er staat bij als de uitvoerder het antwoord nog niet heeft gelezen.
+10. **Een keuze gaat met één tik, met vijf seconden om hem ongedaan te maken.** Wie de pagina
+    verlaat verstuurt hem.
+11. **De pagina volgt vanzelf.** Elke drie seconden vraagt ze om één merkteken, dat na elke
+    wijziging anders is; alleen dan leest ze de lijsten. Een kaart die niet veranderde wordt niet
+    opnieuw getekend, dus getypte tekst blijft staan. De pagina zegt wanneer ze voor het laatst
+    bij was, en wanneer niet.
+12. **Vanzelf lezen is geen gebruik van de sessie.** De pagina merkt deze leesvragen
+    (`MVD-Background`), dus een sessie eindigt nog steeds als de persoon niets doet. De header kan
+    een sessie alleen eerder laten eindigen, nooit later.
+
+### C. Zuinig met de agents
+
+13. **Geen agent vraagt steeds de stand op.** Het antwoord wekt de vrager en de uitvoerder, en
+    niemand anders. `request_answers` geeft hun in één aanroep wat er beantwoord en nog niet
+    gelezen is, elk één keer en met alleen wat nodig is om verder te gaan. Antwoorden kort na
+    elkaar gaan in één wek.
+14. **Een Claude-taak wordt twee minuten na de vorige aanroep gestart als er een antwoord van een
+    persoon wacht**, in plaats van vijf. Dat zijn de 30 aanroepen per uur die een taak aankan; al
+    het andere houdt zijn vijf minuten, want elke aanroep kost een sessie.
+
+## Niet gekozen
+
+- **Een live-stroom voor de lijst.** De pagina zou per tabblad een verbinding openhouden en
+  alsnog de lijsten nodig hebben; één kleine leesvraag per drie seconden is eenvoudiger en komt
+  na een weggevallen verbinding vanzelf terug.
+- **Antwoorden uit chats overnemen.** MVD ziet geen chat buiten zichzelf. De vrager zegt dat een
+  vraag daar beantwoord is, en de persoon kan dat terugdraaien.
+- **Het antwoord in de wekaanroep.** Een wek heeft geen inhoud (ADR 0009), dus een uitgelekt adres
+  of sleutel vertelt niets.
+
+## Gevolgen
+
+- Een vrager die niet terugneemt wat elders beantwoord is, laat het in de lijst staan tot het
+  verloopt.
+- Een pushbericht dat al op een telefoon staat is niet weg te halen; geopend toont het hoe de
+  vraag eindigde.

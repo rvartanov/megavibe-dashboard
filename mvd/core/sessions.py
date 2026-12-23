@@ -311,9 +311,13 @@ class Sessions:
     def lookup(self, sid: str) -> LiveSession | None:
         """The live session a session id names, or None. Ends by expiry, idleness, a
         revoked token or a blocked person. Counts as a visit (written once a minute)."""
+        return self.live(sid, touch=True)
+
+    def live(self, sid: str, *, touch: bool) -> LiveSession | None:
+        """:meth:`lookup`, where ``touch`` says whether it counts as a visit."""
         if not sid or len(sid) > MAX_SECRET_LENGTH:
             return None
-        return self._live(digest(sid), touch=True)
+        return self._live(digest(sid), touch=touch)
 
     def live_by_digest(self, key: str) -> LiveSession | None:
         """The live session with this stored digest, or None, by the same rules as

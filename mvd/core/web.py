@@ -266,6 +266,10 @@ def require_same_origin(request: Request) -> None:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "request from another origin")
 
 
+# Sent by a page of MVD with the reads it does by itself, without the person.
+BACKGROUND_HEADER = "mvd-background"
+
+
 def caller(request: Request) -> Principal:
     """The authenticated principal, or 401.
 
@@ -275,6 +279,7 @@ def caller(request: Request) -> Principal:
     """
     core = core_of(request)
     principal = None
+    quiet = False
     header = request.headers.get("authorization")
     sid = request.cookies.get(COOKIE)
     if header is not None:
@@ -288,10 +293,14 @@ def caller(request: Request) -> Principal:
         if principal is None:
             refuse_if_throttled(request)
     else:
-        principal = core.sessions.principal(sid) if sid else None
+        # A page that keeps itself up to date is no visit: the session still ends when the
+        # person does nothing.
+        quiet = request.method == "GET" and request.headers.get(BACKGROUND_HEADER) is not None
+        live = core.sessions.live(sid, touch=not quiet) if sid else None
+        principal = live.principal if live else None
         if principal is not None and request.method in UNSAFE_METHODS:
             require_same_origin(request)
-    if principal is not None:
+    if principal is not None and not quiet:
         core.identities.seen(principal.id)
     stand_for = request.headers.get(STANDING_HEADER)
     if stand_for is not None and principal is not None:
@@ -913,7 +922,7 @@ def router(core: Core) -> APIRouter:
     def me(who: CallerDep, request: Request) -> dict[str, Any]:
         # Everyone may see their own account and rights; nothing else is shown.
         sid = None if "authorization" in request.headers else request.cookies.get(COOKIE)
-        live = core.sessions.lookup(sid) if sid else None
+        live = core.sessions.live(sid, touch=False) if sid else None  # caller() counted it
         return {
             **_me(who),
             "concierge": is_concierge(who),
@@ -929,6 +938,12 @@ def router(core: Core) -> APIRouter:
             if live
             else None,
         }
+
+    @api.get("/changed")
+    def changed(who: CallerDep) -> dict[str, str]:
+        """A mark that is another one after any change in MVD; an open page asks for it every
+        few seconds and reads its lists again only then. It tells nothing about the change."""
+        return {"mark": core.store.change_mark()}
 
     @api.get("/nav")
     def nav(who: CallerDep) -> list[dict[str, Any]]:

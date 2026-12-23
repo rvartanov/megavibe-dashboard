@@ -37,7 +37,7 @@ import re
 import secrets
 import sqlite3
 import threading
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -709,19 +709,21 @@ class Conversations:
         who: Principal,
         conversations: Sequence[Conversation],
         decide: Sequence[dict[str, Any]] = (),
+        asked: Collection[str] = (),
     ) -> dict[str, Any]:
         """What waits for ``who``: conversations with unread messages for them (mentions and
         private conversations) and open tasks given to them, newest first; other unread
         messages only as counts (``hub_attention``). Snippets and links are others' text:
         data. Each item names the ``actions`` that work on it, as in the hub. ``decide``: the
-        requests that wait for ``who`` (ADR 0019), each with its ``message``. The hub's kind
+        requests that wait for ``who`` (ADR 0019), each with its ``message``; ``asked``: the
+        messages of all requests to ``who``, never a mention too, however they ended. The kind
         ``waiting`` and its ``later`` list are always empty here."""
         items: list[dict[str, Any]] = list(decide)
-        asked = {i["message"] for i in decide}
+        elsewhere = {i["message"] for i in decide} | set(asked)
         unread: list[dict[str, Any]] = []
         for conversation, found, _ in self.unread(who, conversations):
             # A task or a request for me is an item of its own, so it is not unread here too.
-            messages = [m for m in found if m.assignee != who.id and m.id not in asked]
+            messages = [m for m in found if m.assignee != who.id and m.id not in elsewhere]
             if not messages:
                 continue
             upto = messages[-1].seq

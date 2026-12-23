@@ -15,6 +15,7 @@ marker row and takes an online copy with the SQLite backup API.
 from __future__ import annotations
 
 import hashlib
+import secrets
 import sqlite3
 import threading
 import time
@@ -183,6 +184,7 @@ class Store:
         ensure_private_file(self.path)
         self._lock = threading.RLock()
         self._joinable = 0
+        self._opened = secrets.token_hex(4)
         self._conn = _connect(self.path)
         try:
             self._migrate()
@@ -272,6 +274,13 @@ class Store:
                 yield self._conn
             finally:
                 self._conn.execute("COMMIT")
+
+    def change_mark(self) -> str:
+        """A mark that differs after any change in the database, by this process or another
+        one. The same mark: nothing changed. It says nothing about what changed."""
+        with self._lock:
+            (others,) = self._conn.execute("PRAGMA data_version").fetchone()
+            return f"{self._opened}.{others}.{self._conn.total_changes}"
 
     # -- schema -----------------------------------------------------------
 

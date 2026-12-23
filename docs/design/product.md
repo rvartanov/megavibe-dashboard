@@ -292,13 +292,13 @@ Composed in the browser from the lists that exist (the `ui` domain may not impor
 others); each block is fetched in parallel, shown only with its read action, and fails alone
 ("Could not load machines"). `GET /ui/reception` shrinks to the health per domain.
 
-1. **Waits on you** (always first; "Nothing waits on you" when empty)
-   - Approvals to decide: the exact action and parameters, who asked, as which role; Approve /
-     Reject right there with a fresh sign-in. (`GET /core/approvals`, `POST .../decision`)
-   - Proposals for the maintainer or for the person filling `concierge` (`GET /core/proposals`)
-   - Open cases with the Concierge's last note or "nobody has looked yet"
-     (`GET /concierge/cases`); monitoring incidents show through their case, not twice
-   - Unread Concierge answers in my threads (`GET /concierge/threads`)
+1. **Waits on you** ([ADR 0025](../adr/0025-waiting-list.md); "Nothing waits on you" when empty)
+   - One row per single thing, decisions first, then the oldest: requests and questions with their
+     options, approvals, proposals, wiki changes, own tasks, cases nobody picked up, unread mentions
+     and answers of the Concierge. Each is decided right there.
+   - "Being handled" (folded): cases somebody picked up. "Just handled" (folded): how the person's
+     requests of the last 24 hours ended.
+   - It brings itself up to date within a few seconds and says when it last did.
 2. **Estate** (three compact cards, each one line of state + the exceptions only)
    - Monitoring: "31 checks healthy" or the failing ones by name (`GET /monitoring/status`)
    - Machines: "3 machines report" or the silent/paused ones (`GET /system/machines`)
@@ -308,7 +308,7 @@ others); each block is fetched in parallel, shown only with its read action, and
    nobody fills this role" when so (`GET /core/principals` with `last_seen_at`, `/core/wake`)
 4. **Recently** (collapsed): the last 10 audit entries that changed something (`/core/audit`)
 
-The waiting count (approvals + proposals + open cases) is the Reception badge. Missing API:
+The number of rows that wait is the Reception badge. Missing API:
 only what sections 2.8 and 2.11 already list. No domain tiles; the nav is the way in.
 
 ## 5. First run: setup checklist on Reception

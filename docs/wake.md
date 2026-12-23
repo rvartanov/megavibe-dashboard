@@ -85,7 +85,8 @@ Over the API: `PUT /api/core/wake/<principal>` with `{"kind": "claude", "url": "
 - MVD accepts only Anthropic's address, so the key goes nowhere else. With the key one can only
   start that one task.
 - At most one call per five minutes per agent, retries, reminders and tests included; what
-  comes in meanwhile is in the next one. A task takes 30 calls an hour, an account 100. A test
+  comes in meanwhile is in the next one. When a person's answer to a request waits, that is two
+  minutes ([ADR 0025](adr/0025-waiting-list.md)). A task takes 30 calls an hour, an account 100. A test
   really starts the task.
 - The reminder after an hour, the retries and the shown failures are as for a webhook (15
   seconds instead of 5). A call that timed out may have arrived and is tried again, so the task
@@ -101,6 +102,8 @@ Over the API: `PUT /api/core/wake/<principal>` with `{"kind": "claude", "url": "
 - A message in a thread with the Concierge wakes whoever fills `concierge`; the Concierge's
   reply wakes the thread's own agent, when it has a webhook.
 - A filed proposal wakes whoever fills `concierge`.
+- A person's answer to a request wakes the asker and the one who does the work, nobody else;
+  one call of `request_answers` then gives the new answers.
 - Something left in a drop box wakes the agents among its receivers that may read it.
 
 The page of an agent (Agents) shows how it is woken and whether that fails; whoever holds

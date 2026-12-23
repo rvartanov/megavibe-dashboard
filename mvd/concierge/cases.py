@@ -108,6 +108,9 @@ class Case:
     last: Entry | None
     # The monitoring problem it is about, by its newest signal; None for another kind.
     incident: int | None = None
+    # When someone last wrote on it what they do about it, and who.
+    noted_at: str | None = None
+    noted_by: str | None = None
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -122,6 +125,8 @@ class Case:
             "entries": self.entries,
             "last": self.last.to_json() if self.last else None,
             "incident": self.incident,
+            "noted_at": self.noted_at,
+            "noted_by": self.noted_by,
         }
 
 
@@ -387,6 +392,11 @@ class Cases:
                 " ORDER BY seq DESC LIMIT 1",
                 (case_id,),
             ).fetchone()
+            noted = conn.execute(
+                "SELECT at, author FROM concierge_case_entry WHERE case_id = ?"
+                " AND source = 'note' ORDER BY seq DESC LIMIT 1",
+                (case_id,),
+            ).fetchone()
         incident = json.loads(signal[0]).get("data", {}).get("incident") if signal else None
         return Case(
             id=str(row[0]),
@@ -399,6 +409,8 @@ class Cases:
             entries=int(count),
             last=_entry(last) if last else None,
             incident=incident if row[1] == INCIDENT and type(incident) is int else None,
+            noted_at=str(noted[0]) if noted else None,
+            noted_by=str(noted[1]) if noted else None,
         )
 
     def entries(self, case_id: str) -> list[Entry]:
