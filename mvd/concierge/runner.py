@@ -14,10 +14,13 @@ the model gets the conversation and the tools, and may ask for them a few times 
 - **Which tools.** Those in :data:`READS`, and after a strong sign-in those in :data:`CHANGES`. A
   tool in :data:`WITHHELD` never reaches the model, and a test fails for a reading tool that is in
   neither.
+- **What needs an approval.** MVD asks for it with the exact call and keeps that call. Once a
+  person approves, :func:`_after_approvals` runs it, once, without the model.
 - **What comes back is data.** A page, a log or a case can hold text that looks like an order. The
   model is told so, but that is no guard. The guards are the rights, that a change can be undone or
-  only adds a line, the number of changes for one message, and that MVD itself lists every change
-  under the answer, so the person sees what they did not ask for.
+  only adds a line, that a person approves what is risky, the number of changes for one message,
+  and that MVD itself lists every change under the answer, so the person sees what they did not
+  ask for.
 """
 
 from __future__ import annotations
@@ -27,12 +30,13 @@ import re
 import traceback
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import replace
+from datetime import UTC, datetime
 from typing import Any
 
 import mcp_types as types
 
 from mvd.concierge import model
-from mvd.concierge.ai import Ai, Job, OverLimit, Ready, dollars
+from mvd.concierge.ai import Ai, Change, Job, OverLimit, Ready, Waiting, dollars
 from mvd.concierge.threads import (
     ASK,
     INSTRUCTION_LIFETIME,
@@ -81,16 +85,36 @@ READS = frozenset(
         "vault_search",
     }
 )
-# What it may change for a person who asks (step 2), inside MVD: every earlier version is kept, or
-# it only adds a line. Each with the arguments that go in the list under the answer: first what it
-# was done to, then what matters most of the change.
+# Reads that are the first half of a change, so only for whoever may change something.
+PREVIEWS = frozenset({"dns_change_preview"})
+# What it may change for a person who asks (step 2). Inside MVD every earlier version is kept, or
+# it only adds a line. What reaches outside is what the person asks for, and what is risky waits
+# for an approval (``Core.on_behalf``). Each with the arguments that go in the list under the
+# answer: first what it was done to, then what matters most of the change.
 CHANGES: Mapping[str, tuple[str, ...]] = {
     "concierge_case_note": ("case",),
+    "dns_change_apply": ("zone", "action", "record", "old", "acknowledge_public"),
     "hb_log": ("kind", "page"),
+    "hb_meta": ("path", "owner"),
     "hb_propose": ("path", "id"),
     "hb_restore": ("path", "version"),
     "hb_value": ("key",),  # not the value, which the audit log leaves out as well
     "hb_write": ("path",),
+    "mail_person": ("to", "subject", "urgent", "text"),
+    "monitoring_check_pause": ("id", "until"),
+    "monitoring_check_remove": ("id",),
+    "monitoring_check_save": (
+        "id",
+        "system",
+        "type",
+        "via",
+        "interval_seconds",
+        "severity",
+        "settings",
+    ),
+    "monitoring_system_remove": ("id",),
+    "monitoring_system_save": ("id", "name", "kind", "parent"),
+    "notify_person": ("to", "title", "link", "urgent", "text"),
     "reg_write": ("name", "key", "retired", "data"),
     "task_close": ("id", "outcome"),
     "task_comment": ("id",),
@@ -100,11 +124,29 @@ CHANGES: Mapping[str, tuple[str, ...]] = {
     "task_undo": ("id", "to_version"),
     "task_update": ("id", "title", "owner", "board", "due"),
 }
+# Actions that a tool asks besides its own.
+ALSO: Mapping[str, tuple[str, ...]] = {
+    "dns_change_apply": ("system.dns.publish",),
+    "mail_person": ("core.push.urgent",),
+    "notify_person": ("core.push.urgent",),
+}
 # Changes that wait for a later step, each with the reason.
 LATER: Mapping[str, str] = {
     "concierge_case_close": "a closed case cannot be opened again, and stays silent",
     "monitoring_incident_close": "a closed incident cannot be opened again",
+    "monitoring_check_test": "every try would wait for an approval of its own",
+    "machine_action_run": "a machine takes orders from a role, not from a person",
+    "machine_run": "a machine takes orders from a role, not from a person",
+    "machine_session_open": "a machine takes orders from a role, not from a person",
+    "machine_stop": "a machine takes orders from a role, not from a person",
 }
+# What goes to a person cannot be taken back, and a text the model read can steer it. So it never
+# carries an address outside MVD: ``link`` of a notice is a page of MVD, a mail gets none.
+SENDS = frozenset({"mail_person", "notify_person"})
+NOT_OFFERED: Mapping[str, tuple[str, ...]] = {"mail_person": ("link",)}
+ADDRESS = re.compile(r"(?i)://|\bwww\.")
+# Refusals of a change that was partly made: the person is told to look.
+HALFWAY = ("dns_apply_incomplete",)
 NO_FILES = ("files",)  # files stay away from the model
 # Tools that read but stay away from the model, each with the reason.
 CONVERSATIONS = "conversations between others and private messages stay in MVD"
@@ -112,7 +154,6 @@ OWN = "about the caller itself, or the Concierge's own work"
 WITHHELD: Mapping[str, str] = {
     "vault_read": "the value of a secret never goes to an AI provider",
     "machine_output": "the raw output of an order can hold a secret",
-    "dns_change_preview": "the first half of a change; comes with changes",
     "monitoring_incident_alerts": "open weak spots; comes with fixing them",
     "file_read": "a file can belong to a private conversation",
     "mvd_search": "searches conversations too",
@@ -143,6 +184,11 @@ MAX_RESULTS = 200_000  # and of all of them for one message
 MAX_CALLS = 8  # tools in one answer of the model
 MAX_CHANGES = 10  # for one message
 MAX_LISTED = 20  # changes under one answer
+MAX_WHY = 200  # characters of why an approved call was not done
+WAITS = (
+    "Not done yet: this waits for a person's approval. MVD shows it under this answer and does it"
+    " by itself once it is approved. Do not send it again."
+)
 
 ROLE = """\
 You are the Concierge of MegaVibe Dashboard (MVD), one dashboard for a small estate of servers, \
@@ -157,8 +203,12 @@ conversation. Do exactly that and no more. A question is not a request for a cha
 - When it is not clear what they want or which object they mean, ask first.
 - Read the object before you change it, and keep what they did not ask you to change.
 - Afterwards say in one sentence what you changed. MVD puts a list of the changes under your answer.
-- When you have no tool for it, or it is refused or needs an approval, say so in one sentence and \
-point to the page in MVD where the person can do it.
+- When a tool says that the change waits for an approval, it is not done yet. Say so in one \
+sentence. MVD carries it out by itself once a person approves it, so never send it again.
+- Preview a DNS change first. Apply one that is public only when the person knows that it is.
+- Mail or notify someone only when the person asked you to, with what they want to say.
+- When you have no tool for it, or it is refused, say so in one sentence and point to the page in \
+MVD where the person can do it, by its address (#/...).
 
 How you answer:
 - In the language of the person's message, short and plain, the answer first.
@@ -213,8 +263,13 @@ def run_once(
     ready = ai.ready()
     if ready is None:
         return False
+    decided = _after_approvals(core, ai, ready)
     since = ai.now() - INSTRUCTION_LIFETIME
-    for thread, message in threads.unanswered(since.isoformat(timespec="seconds")):
+    unanswered = threads.unanswered(since.isoformat(timespec="seconds"))
+    told = _tell_rest(core, ai, threads, ready, {thread for thread, _ in unanswered})
+    if decided or told:
+        return True  # look again before the next thing: the stop, the role
+    for thread, message in unanswered:
         job = ai.take(thread, message.seq, ready.model)
         if job is None:
             continue
@@ -234,7 +289,8 @@ def _language(core: Core, thread_principal: str) -> str:
 
 def _fields(tool: Tool) -> dict[str, Any]:
     """The arguments of a tool as the model gets them."""
-    return {k: v for k, v in tool.schema.get("properties", {}).items() if k not in NO_FILES}
+    away = (*NO_FILES, *NOT_OFFERED.get(tool.name, ()))
+    return {k: v for k, v in tool.schema.get("properties", {}).items() if k not in away}
 
 
 def _schema(tool: Tool) -> dict[str, Any]:
@@ -246,6 +302,16 @@ def _short(value: Any) -> str:
         value = ", ".join(f"{k}: {str(v)[:40]}" for k, v in value.items())
         return f"({value[:200]})"
     return str(value)[:60]
+
+
+# What goes under one answer: changes, and calls that wait or ended without being done.
+_Listed = tuple[list[Change], list[Waiting]]
+ENDED = {
+    "rejected": "concierge.ai.rejected",
+    "expired": "concierge.ai.expired",
+    "late": "concierge.ai.late",
+    "failed": "concierge.ai.refused",
+}
 
 
 def _line(name: str, arguments: Mapping[str, Any], said: str = "") -> str:
@@ -261,25 +327,41 @@ def _line(name: str, arguments: Mapping[str, Any], said: str = "") -> str:
     return " ".join(f"{name}: {' '.join(parts)}".split())
 
 
-def _with_changes(ai: Ai, thread: str, language: str, text: str) -> tuple[str, list[int]]:
-    """The text with what was changed under it, and which changes those are. MVD writes this and
-    not the model, so the person always sees it, also when the rest went wrong."""
-    changes = ai.untold(thread)
-    if not changes:
-        return text, []
-    lines = [
-        f"- {c.line}{'' if c.done else ' ' + translate('concierge.ai.maybe', language)}"
-        for c in changes[:MAX_LISTED]
-    ]
-    if (more := len(changes) - MAX_LISTED) > 0:
-        lines.append(translate("concierge.ai.more_changes", language, count=more))
-    under = "\n".join([translate("concierge.ai.changed", language), *lines])
-    return f"{text[: MAX_TEXT - len(under) - 2]}\n\n{under}", [c.id for c in changes[:MAX_LISTED]]
+def _with_changes(ai: Ai, thread: str, language: str, text: str) -> tuple[str, _Listed]:
+    """The text with what was changed under it, what waits for an approval and what was not done
+    after all, and which those are. MVD writes this and not the model, so the person always sees
+    it, also when the rest went wrong."""
+    all_changes, all_calls = ai.untold(thread), ai.untold_waiting(thread)
+    changes = all_changes[:MAX_LISTED]
+    calls = all_calls[: MAX_LISTED - len(changes)]
+    more = len(all_changes) + len(all_calls) - len(changes) - len(calls)
+    parts = []
+    if changes:
+        parts.append(translate("concierge.ai.changed", language))
+        parts += [
+            f"- {c.line}{'' if c.done else ' ' + translate('concierge.ai.maybe', language)}"
+            for c in changes
+        ]
+    for waits, head in ((True, "concierge.ai.waits"), (False, "concierge.ai.not_done")):
+        lines = [
+            f"- {w.line}" + ("" if waits else f" ({translate(ENDED[w.state], language)})")
+            for w in calls
+            if (w.state == "waits") is waits
+        ]
+        if lines:
+            parts += [translate(head, language), *lines]
+    if not parts:
+        return text, ([], [])
+    if more > 0:
+        parts.append(translate("concierge.ai.more_changes", language, count=more))
+    under = "\n".join(parts)
+    return f"{text[: MAX_TEXT - len(under) - 2]}\n\n{under}", (changes, calls)
 
 
-def _told(ai: Ai, changes: list[int]) -> None:
+def _told(ai: Ai, listed: _Listed) -> None:
     try:
-        ai.told(changes)
+        ai.told([c.id for c in listed[0]])
+        ai.told_waiting(listed[1])
     except Exception as exc:  # noqa: BLE001 (the answer is there; they are listed once more)
         log.warning("the list of changes stays for the next answer: %s", type(exc).__name__)
 
@@ -292,8 +374,8 @@ def _say(
     key: str,
     *,
     upto: int = 0,
-) -> None:
-    """A fixed text of MVD itself in a thread, in the person's language."""
+) -> bool:
+    """A fixed text of MVD itself in a thread, in the person's language; whether it is there."""
     try:
         ai, language = Ai(core), _language(core, threads.get(thread).principal)
         text, told = _with_changes(ai, thread, language, translate(key, language))
@@ -308,6 +390,93 @@ def _say(
             core.perform(who, THREAD_READ, lambda: threads.mark_read(who, thread, upto))
     except Exception as exc:  # noqa: BLE001 (closed meanwhile, or the role lost its right)
         log.warning("the Concierge could not say %s: %s", key, type(exc).__name__)
+        return False
+    return True
+
+
+def _actions(core: Core, names: Collection[str]) -> tuple[str, ...]:
+    """Every action these tools ask, and no other."""
+    tools = tools_of(core).values()
+    found = {t.action for t in tools if t.name in names and t.action}
+    return tuple(sorted(found.union(*(ALSO.get(name, ()) for name in names))))
+
+
+def _tell_rest(
+    core: Core, ai: Ai, threads: Threads, ready: Ready, unanswered: Collection[str]
+) -> bool:
+    """Tell what became of something in one thread where no answer will do so: after an approval,
+    or after the server stopped halfway. ``unanswered``: threads where a message waits. Its answer
+    tells it, because a text of MVD's own would pass for that answer."""
+    for thread in ai.left_to_tell():
+        if thread not in unanswered and not ai.answering(thread):
+            return _say(core, threads, ready.who, thread, "concierge.ai.update")
+    return False
+
+
+def _after_approvals(core: Core, ai: Ai, ready: Ready) -> bool:
+    """Go on with one call whose approval was decided or ran out; True when there was one."""
+    for call in ai.waiting():
+        approval = core.approvals.get(call.approval)
+        if approval is not None and approval.status == "rejected":
+            ai.not_done(call, "rejected", call.line)
+        elif approval is None or approval.status not in ("pending", "approved"):
+            ai.not_done(call, "failed", call.line)
+        elif datetime.fromisoformat(approval.expires_at) <= datetime.now(UTC):
+            ai.not_done(call, "late" if approval.status == "approved" else "expired", call.line)
+        elif approval.status == "pending":
+            continue
+        elif ai.ready() is None:
+            return False  # stopped just now
+        else:
+            _approved(core, ai, ready, call)
+        return True
+    return False
+
+
+def _approved(core: Core, ai: Ai, ready: Ready, call: Waiting) -> None:
+    """Run the exact call that was approved, once, as whom it was asked for. The approval is the
+    fresh decision here, so the message need not be the newest any more. Core checks the approval
+    and the rights of the person and the role again."""
+    ref = f"concierge:{call.job.thread}#{call.job.seq}"
+    acting = core.on_behalf(call.person, f"{ready.who.actor} instruction={ref}")
+    tool = tools_of(core).get(call.tool)
+    if (
+        acting is None
+        or not core.permissions.allowed(acting, ASK)
+        or tool is None
+        or tool.action is None
+        or tool.name not in CHANGES
+    ):
+        ai.not_done(call, "failed", call.line)
+        return
+    acting = replace(
+        acting, restriction=Restriction(_actions(core, (*READS, tool.name))), within=ready.who
+    )
+    change = ai.approved(call)
+    outcome = "failed"
+    try:
+        result = run_tool(core, acting, tool, {**call.arguments, "mvd_approval": call.approval})
+    except Exception as exc:  # noqa: BLE001 (it may be done: the person is told to look)
+        log.error("an approved call failed for the Concierge: %s: %s", tool.name, _where(exc))
+    else:
+        said = _text(result)
+        if result.is_error and not _halfway(said):
+            why = " ".join(said.split())[:MAX_WHY]
+            ai.not_done(call, "failed", f"{call.line}: {why}" if why else call.line, change)
+        elif not result.is_error:
+            ai.changed(change, _line(tool.name, call.arguments, said))
+            outcome = "ok"
+    core.audit.append(
+        acting.actor, tool.action, f"tool={tool.name} approval={call.approval}", outcome
+    )
+
+
+def _text(result: types.CallToolResult) -> str:
+    return "\n".join(c.text for c in result.content if isinstance(c, types.TextContent))
+
+
+def _halfway(said: str) -> bool:
+    return any(code in said for code in HALFWAY)
 
 
 class _Run:
@@ -335,12 +504,8 @@ class _Run:
         self.changed = 0
         self.ending = ending
         # Every action the model's tools are for, and no other.
-        self.reads = self._actions(READS)
-        self.changes = self._actions(CHANGES)
-
-    def _actions(self, names: Collection[str]) -> tuple[str, ...]:
-        tools = tools_of(self.core).values()
-        return tuple(sorted({t.action for t in tools if t.name in names and t.action}))
+        self.reads = _actions(core, READS)
+        self.changes = _actions(core, (*PREVIEWS, *CHANGES))
 
     def go(self) -> None:
         outcome, said = "failed", "concierge.ai.failed"
@@ -417,6 +582,7 @@ class _Run:
             if t.action is not None
             and (
                 (t.name in READS and t.read_only)
+                or (t.name in PREVIEWS and self.may_change and t.read_only)
                 or (t.name in CHANGES and self.may_change and not t.read_only)
             )
         }
@@ -554,34 +720,48 @@ class _Run:
         elif unknown := sorted(set(arguments) - set(_fields(tool))):
             # Also so that the list under the answer says what was really done.
             said, wrong = f"unknown arguments: {', '.join(unknown)[:200]}", True
+        elif name in SENDS and any(ADDRESS.search(str(v)) for v in arguments.values()):
+            said, wrong = "what you send carries no web address: the person can send that", True
         elif not tool.read_only and self.changed >= MAX_CHANGES:
             said, wrong = "too many changes for one message: ask the person to go on", True
         else:
-            said, wrong = self._run(acting, tool, arguments)
-            self.core.audit.append(
-                acting.actor, tool.action, f"tool={name}", "failed" if wrong else "ok"
-            )
+            said, outcome = self._run(acting, tool, arguments)
+            wrong = outcome == "failed"
+            self.core.audit.append(acting.actor, tool.action, f"tool={name}", outcome)
         if len(said) > MAX_RESULT:
             said = f"{said[:MAX_RESULT]}\n[cut off: ask for less at a time]"
         self.results += len(said)
         return {"type": "tool_result", "tool_use_id": call_id, "content": said, "is_error": wrong}
 
-    def _run(self, acting: Principal, tool: Tool, arguments: dict[str, Any]) -> tuple[str, bool]:
+    def _run(self, acting: Principal, tool: Tool, arguments: dict[str, Any]) -> tuple[str, str]:
+        """What the model hears, and the outcome for the log: ok, pending or failed."""
         # Written down before it runs, so a crash halfway does not hide it from the person.
-        change = None if tool.read_only else self.ai.changing(self.job, _line(tool.name, arguments))
+        line = "" if tool.read_only else _line(tool.name, arguments)
+        change = None if tool.read_only else self.ai.changing(self.job, line)
         self.changed += change is not None
         try:
-            result = run_tool(self.core, acting, tool, arguments, may_wait=False)
+            # Only a change asks for an approval; a read that needs one is refused.
+            result = run_tool(self.core, acting, tool, arguments, may_wait=change is not None)
         except Exception as exc:  # noqa: BLE001 (a tool fed something odd is no end)
             log.error("a tool failed for the Concierge: %s: %s", tool.name, _where(exc))
             if change is None:
-                return f"this tool failed: {type(exc).__name__}", True
-            return "this tool failed and may have made the change: look before you try again", True
-        said = "\n".join(c.text for c in result.content if isinstance(c, types.TextContent))
-        wrong = bool(result.is_error)
-        if change is not None and wrong:
+                return f"this tool failed: {type(exc).__name__}", "failed"
+            said = "this tool failed and may have made the change: look before you try again"
+            return said, "failed"
+        said = _text(result)
+        if change is None:
+            return said or "nothing", "failed" if result.is_error else "ok"
+        if not result.is_error:
+            self.ai.changed(change, _line(tool.name, arguments, said))
+            return said or "nothing", "ok"
+        about = result.structured_content or {}
+        if about.get("status") == "approval_required" and about.get("approval"):
+            # It counts as a change, so one message cannot ask for more approvals than that.
+            self.ai.waits(
+                self.job, change, about["approval"], acting.id, tool.name, arguments, line
+            )
+            return WAITS, "pending"
+        if not _halfway(said):
             self.ai.not_changed(change)
             self.changed -= 1
-        elif change is not None:
-            self.ai.changed(change, _line(tool.name, arguments, said))
-        return said or "nothing", wrong
+        return said or "nothing", "failed"

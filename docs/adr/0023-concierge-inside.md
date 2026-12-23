@@ -1,6 +1,6 @@
 # ADR 0023: The Concierge runs inside MVD
 
-- Status: proposed, 22-12-2026. Step 1 and the first part of step 2 (changes inside MVD that can be undone) are built and off by default ([concierge](../domains/concierge.md))
+- Status: proposed, 22-12-2026. Step 1 and step 2, without orders on machines, are built and off by default ([concierge](../domains/concierge.md))
 - Builds on: [ADR 0003](0003-roles-and-entities.md) decision 18, [ADR 0004](0004-concierge.md),
   [ADR 0009](0009-concierge-watches.md), [ADR 0011](0011-one-product.md) decisions 7 and 8
 - Amends: ADR 0004 decision 1 ("MVD does not run a model itself") and decision 8 (what it sees);
@@ -48,8 +48,9 @@ instructions to the model only make it useful; no safety rests on them.
    | A free command on a server | asks, with the exact command | asks first |
    | Permanent deletion, access and rights, money | asks | asks |
 
-   "Asks" is the existing approval: a person confirms the exact call with a strong sign-in. How
-   much it may start by itself is the maintainer's choice, still open.
+   "Asks" is the existing approval: a person confirms the exact call with a strong sign-in. MVD
+   keeps that call, runs it once after the approval without asking the model again, and tells the
+   result. Risky actions always ask, also in the rows above: a public DNS record is one. How much it may start by itself is the maintainer's choice, still open.
 6. **What never reaches the model.** The value of a secret (it may manage and use one without
    seeing it), conversations between others and private messages, files and their names,
    approvals, and the raw output of machine orders. It cannot use a person's own sign-in means and cannot decide an approval. A
@@ -82,7 +83,8 @@ instructions to the model only make it useful; no safety rests on them.
 Each step is off until the maintainer turns it on.
 
 1. **Talk.** It answers in the panel and on the page, and only reads. Settings, limit, stop, log.
-2. **Do what a person asks**, along the table above.
+2. **Do what a person asks**, along the table above. Orders on machines come later: a machine takes
+   them from a role, and its own policy decides, so they do not fit "with the person's rights".
 3. **Pick up cases, tasks and requests by itself**, and hand on what belongs to another role. The
    other roles then stop following the same cases. It never reacts to its own events.
 4. **A tool for every function** that has none yet.

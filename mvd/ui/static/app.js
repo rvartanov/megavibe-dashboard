@@ -29,6 +29,7 @@ import { showConversations } from "/static/conversations.js";
 import { showDropboxes } from "/static/dropboxes.js";
 import { showLog } from "/static/log.js";
 import { showTasks } from "/static/tasks.js";
+import { conciergeText } from "/static/message_text.js";
 import { showApprovals } from "/static/approvals.js";
 import { showReception } from "/static/reception.js";
 import { bindPageTools } from "/static/page_tools.js";
@@ -644,7 +645,7 @@ function bindConcierge() {
   let current = null;
   let loading = null;
   loadIcon("concierge-bell").then((svg) => { openButton.querySelector(".mvd-concierge-open__icon").innerHTML = svg; });
-  const line = (m) => `<li class="${m.from_concierge ? "" : "mvd-mine"}"><span class="mvd-conv-text"${m.from_concierge ? " data-aloud" : ""}>${esc(m.text)}</span></li>`;
+  const line = (m) => `<li class="${m.from_concierge ? "" : "mvd-mine"}"><span class="mvd-conv-text"${m.from_concierge ? " data-aloud" : ""}>${m.from_concierge ? conciergeText(m.text) : esc(m.text)}</span></li>`;
   const footer = () => `<li class="ds-muted"><a href="#/concierge${current ? `?thread=${esc(current)}` : ""}">${esc(t("concierge.panel.all"))}</a></li>`;
   // Loads when the panel opens and again before every message, so a message goes into the
   // thread that is open now.
