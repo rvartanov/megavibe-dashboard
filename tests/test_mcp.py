@@ -108,6 +108,42 @@ def test_a_role_token_sees_the_roles_tools_only(core: Core, client: TestClient) 
     assert me["result"]["structuredContent"]["role"] == "watcher"
 
 
+def test_whoami_briefs_a_connection_on_its_roles(core: Core, client: TestClient) -> None:
+    admin = _admin(core)
+    agent, plain = _agent(core, admin)
+    role = core.roles.create_role("watcher", by=admin, description="Watches the checks")
+    core.roles.brief_role(role.id, by=admin, briefing="Report to person-a once a day.")
+    other = core.roles.create_role("writer", by=admin)
+    core.roles.brief_role(other.id, by=admin, briefing="Not for the watcher.")
+    assignment = core.roles.assign(role.id, by=admin, principal=agent)
+    token = core.identities.issue_token(agent.id, "r", assignment=assignment.id)[1]
+    call = {"name": "mvd_whoami", "arguments": {}}
+    me = _rpc(client, token, "tools/call", call).json()["result"]["structuredContent"]
+    assert me["roles"] == [
+        {
+            "name": "watcher",
+            "description": "Watches the checks",
+            "briefing": "Report to person-a once a day.",
+        }
+    ]
+    assert "mvd_whoami" in me["guide"]
+    # Without a role there is nothing to brief on, and no other role's briefing leaks.
+    bare = _rpc(client, plain, "tools/call", call).json()["result"]["structuredContent"]
+    assert bare["roles"] == []
+    # The server says where to start, to every client that connects.
+    hello = _rpc(
+        client,
+        token,
+        "initialize",
+        {
+            "protocolVersion": "2025-11-25",
+            "capabilities": {},
+            "clientInfo": {"name": "t", "version": "1"},
+        },
+    ).json()
+    assert "mvd_whoami" in hello["result"]["instructions"]
+
+
 def test_every_call_is_checked_not_only_the_list(core: Core, client: TestClient) -> None:
     admin = _admin(core)
     _, token = _agent(core, admin)

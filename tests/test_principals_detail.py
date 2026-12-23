@@ -676,6 +676,27 @@ def test_an_agent_becomes_a_connection_and_a_role_gets_a_name(
     named = client.put(path, json=names, headers=ORIGIN)
     assert named.status_code == 200, named.text
     assert (named.json()["name"], named.json()["alias"]) == ("devops", "agent-x")
+    # What the role is told, in the same strong sign-in; the agent cannot write it.
+    told = {"briefing": "Push from the cloud, not from server-a."}
+    briefed = client.put(f"{path}/briefing", json=told, headers=ORIGIN)
+    assert briefed.json()["briefing"] == told["briefing"]
+    listed = client.get("/api/core/estate/roles", headers=ORIGIN).json()
+    assert told["briefing"] in [r["briefing"] for r in listed]
+    # The log says which text, never the text.
+    assert told["briefing"] not in str(core.audit.recent(5))
+    # A reader of the roles does not get it: it can say where things are.
+    reader = core.identities.add("agent-r", Kind.AGENT)
+    core.permissions.grant(reader, by=admin, pattern="core.role.read")
+    client.cookies.clear()
+    seen = client.get("/api/core/estate/roles", headers=_bearer(core, reader))
+    assert seen.status_code == 200
+    assert all("briefing" not in r for r in seen.json())
+    # An agent that may manage roles still does not write it, and a person's own token does
+    # not either: it takes the strong sign-in.
+    core.permissions.grant(agent, by=admin, pattern="core.role.manage")
+    by_agent = client.put(f"{path}/briefing", json=told, headers=_bearer(core, agent))
+    assert by_agent.status_code == 403, by_agent.text
+    assert client.put(f"{path}/briefing", json=told, headers=me).status_code == 403
 
 
 def test_a_display_name_is_set_in_a_strong_sign_in(core: Core, client: TestClient) -> None:

@@ -13,6 +13,7 @@ credential is shown once.
 
 from __future__ import annotations
 
+import hashlib
 from datetime import datetime, timedelta
 from typing import Any, Literal
 
@@ -20,13 +21,20 @@ from fastapi import APIRouter, HTTPException, Request, status
 from pydantic import BaseModel, Field
 
 from mvd.core.context import Core
-from mvd.core.identity import DEFAULT_TOKEN_DAYS, MAX_TOKEN_DAYS, IdentityError, Principal
+from mvd.core.identity import (
+    DEFAULT_TOKEN_DAYS,
+    MAX_TOKEN_DAYS,
+    IdentityError,
+    Kind,
+    Principal,
+)
 from mvd.core.mcp import URL_PATH
 from mvd.core.permissions import GrantError, Mode
-from mvd.core.roles import Role, RoleError
+from mvd.core.roles import BRIEFING_LENGTH, Role, RoleError
 from mvd.core.web import (
     BrowserDep,
     CallerDep,
+    audit_refusal,
     bad_request,
     browser_session,
     perform,
@@ -59,6 +67,10 @@ class RoleNames(BaseModel):
 class DisplayName(BaseModel):
     # Empty or null: people read the name itself.
     display_name: str | None = Field(default=None, max_length=200)
+
+
+class RoleBriefing(BaseModel):
+    briefing: str = Field(default="", max_length=BRIEFING_LENGTH)
 
 
 class RoleActive(BaseModel):
@@ -108,13 +120,17 @@ def _kind(core: Core, principal_id: str | None) -> str | None:
     return found.kind.value if found else None
 
 
-def _role_json(core: Core, role: Role) -> dict[str, Any]:
+def _role_json(core: Core, role: Role, *, told: bool = False) -> dict[str, Any]:
+    """``told``: with what the role is told. Only for who manages roles; whoever fills a role
+    reads its own in ``mvd_whoami``. It can say where things are, so a reader of the list
+    (and what the Concierge may pass to its model) does not get it."""
     return {
         "id": role.id,
         "name": role.name,
         "alias": role.alias,
         "display_name": role.display_name,
         "description": role.description,
+        **({"briefing": role.briefing} if told else {}),
         "active": role.active,
         "grants": [
             g.__dict__ | {"holder": None} for g in core.permissions.holder_grants(role.holder)
@@ -152,7 +168,10 @@ def routes(api: APIRouter, core: Core) -> None:
 
     @api.get("/estate/roles")
     def estate_roles(who: CallerDep) -> list[dict[str, Any]]:
-        return perform(core, who, READ, lambda: [_role_json(core, r) for r in core.roles.roles()])
+        told = MANAGE in core.permissions.allowed_actions(who)
+        return perform(
+            core, who, READ, lambda: [_role_json(core, r, told=told) for r in core.roles.roles()]
+        )
 
     @api.post("/estate/roles", status_code=201)
     def create_role(body: NewRole, who: CallerDep, request: Request) -> dict[str, Any]:
@@ -252,6 +271,32 @@ def routes(api: APIRouter, core: Core) -> None:
             detail=f"display_name={body.display_name!r}",
         )
         return _role_json(core, role)
+
+    @api.put("/estate/roles/{role_id}/briefing")
+    def brief_role(
+        role_id: str, body: RoleBriefing, who: CallerDep, request: Request
+    ) -> dict[str, Any]:
+        """What the role is told about how to work; whoever fills it reads it in mvd_whoami."""
+        if who.kind is not Kind.PERSON or who.standing is not None:
+            # Refused here, before it can become a request for approval: it is read as
+            # instructions, and those come from a person.
+            audit_refusal(core, who, MANAGE, f"role:{role_id}")
+            raise HTTPException(
+                status.HTTP_403_FORBIDDEN, "only a person writes what a role is told"
+            )
+        person_strong(request, who, MANAGE, f"role:{role_id}")
+        text = body.briefing.strip()
+        mark = hashlib.sha256(text.encode()).hexdigest()[:16]
+        role = perform(
+            core,
+            who,
+            MANAGE,
+            checked(lambda: core.roles.brief_role(role_of(role_id).id, by=who, briefing=text)),
+            scope=f"role:{role_id}",
+            # Which text, without the text: the log is read more widely than a briefing.
+            detail=f"briefing length={len(text)} sha256={mark}",
+        )
+        return _role_json(core, role, told=True)
 
     @api.put("/estate/roles/{role_id}/active")
     def set_role_active(
