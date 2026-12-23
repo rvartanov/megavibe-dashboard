@@ -7,7 +7,8 @@ import json
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -18,7 +19,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
 
 from mvd import monitoring
-from mvd.app import MONITORING, build_core, create_app, monitoring_service
+from mvd.app import MONITORING, _watch_repository, build_core, create_app, monitoring_service
 from mvd.core.context import Core
 from mvd.core.identity import Kind
 from mvd.monitoring.model import Observation, Status
@@ -249,6 +250,51 @@ def test_alerts_show_as_open_or_not_and_never_which(
     assert "synthetic-leak" not in written
 
 
+KNOWN, OTHER = "GHSA-aaaa-bbbb-cccc", "GHSA-dddd-eeee-ffff"
+
+
+def advisory(number: int, ghsa: str) -> dict[str, Any]:
+    return {
+        "number": number,
+        "dependency": {"package": {"name": "example-lib"}},
+        "security_advisory": {"ghsa_id": ghsa},
+        "security_vulnerability": {"severity": "medium"},
+    }
+
+
+def look_accepting(core: Core, until: date, now: datetime) -> Observation:
+    kind = repository.monitor(partial(_watch_repository, core))
+    return kind(check(repository="acme/app", accepted_alerts=[f"{KNOWN} {until}"]), now)
+
+
+def test_an_accepted_alert_counts_again_from_its_day_and_another_always(
+    core: Core, hub: FakeGithub
+) -> None:
+    now = datetime.now(UTC)
+    tomorrow = now.date() + timedelta(days=1)
+    hub.dependencies = (200, [advisory(5, KNOWN)])
+    seen = look_accepting(core, tomorrow, now)
+    assert (seen.status, seen.facts["dependency_alerts"]) == (Status.HEALTHY, "accepted")
+    assert "accepted for now" in seen.summary_en
+    assert KNOWN not in json.dumps(seen.to_dict())
+    assert look_accepting(core, now.date(), now).status is Status.DEGRADED
+    hub.dependencies = (200, [advisory(6, OTHER), advisory(5, KNOWN)])
+    assert look_accepting(core, tomorrow, now).status is Status.DEGRADED
+    taken = check(repository="acme/app", accepted_alerts=[f"{KNOWN} {tomorrow}"])
+    listed = repository.open_alerts(partial(_watch_repository, core), taken)
+    until = {a["advisory"]: a["accepted_until"] for a in listed["dependencies"]["alerts"]}
+    assert until == {KNOWN: tomorrow.isoformat(), OTHER: None}
+    # A full page may have another one behind it.
+    hub.dependencies = (200, [advisory(n, KNOWN) for n in range(100)])
+    assert look_accepting(core, tomorrow, now).status is Status.DEGRADED
+
+
+@pytest.mark.parametrize("entry", [KNOWN, f"{KNOWN} soon", "example-lib 2027-02-01", 5])
+def test_an_accepted_alert_needs_an_advisory_and_a_day(entry: Any) -> None:
+    with pytest.raises(ValueError, match="accepted_alerts"):
+        repository.validate(check(repository="acme/app", accepted_alerts=[entry]))
+
+
 def test_alerts_that_are_off_or_not_allowed_are_named_and_change_nothing_else(
     core: Core, hub: FakeGithub, tmp_path: Path
 ) -> None:
@@ -426,6 +472,7 @@ def test_who_has_the_right_sees_which_alerts_are_open(
         "advisory": "GHSA-aaaa-bbbb-cccc",
         "affected": "< 2.0",
         "fixed_in": "2.0",
+        "accepted_until": None,
         "link": "https://github.com/Acme/App/security/dependabot/6",
     }
     assert (second["package"], second["fixed_in"]) == ("calm-pkg", None)
