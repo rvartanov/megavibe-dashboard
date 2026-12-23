@@ -58,6 +58,12 @@ class NewRole(BaseModel):
     preset: Literal["concierge", "viewer"] | None = None
 
 
+class RoleNames(BaseModel):
+    name: str = Field(min_length=1, max_length=48)
+    alias: str | None = Field(default=None, max_length=48)
+    description: str = Field(default="", max_length=500)
+
+
 class RoleActive(BaseModel):
     active: bool
 
@@ -77,6 +83,8 @@ class NewAssignment(BaseModel):
 class NewConnection(BaseModel):
     name: str = Field(min_length=1, max_length=64)
     via: Literal["bearer", "url"] = "bearer"
+    # The id of the agent this is one more connection of (ADR 0003 decision 19).
+    agent: str | None = Field(default=None, max_length=64)
     days: int = Field(default=DEFAULT_TOKEN_DAYS, ge=1, le=MAX_TOKEN_DAYS)
 
 
@@ -107,6 +115,7 @@ def _role_json(core: Core, role: Role) -> dict[str, Any]:
     return {
         "id": role.id,
         "name": role.name,
+        "alias": role.alias,
         "description": role.description,
         "active": role.active,
         "grants": [
@@ -193,6 +202,37 @@ def routes(api: APIRouter, core: Core) -> None:
             detail=f"create name={body.name}" + (f" preset={body.preset}" if grants else ""),
             outcome_detail=lambda r: f"role={r.id}",
             at_least=grant_mode,
+        )
+        return _role_json(core, role)
+
+    @api.put("/estate/roles/{role_id}")
+    def describe_role(
+        role_id: str, body: RoleNames, who: CallerDep, request: Request
+    ) -> dict[str, Any]:
+        """What the role is called; its rights and whoever fills it stay."""
+        person_strong(request, who, MANAGE, f"role:{role_id}")
+        alias = body.alias or None
+
+        was: list[str] = []
+
+        def run() -> Role:
+            was.append(role_of(role_id).name)
+            return core.roles.describe_role(
+                role_of(role_id).id,
+                by=who,
+                name=body.name,
+                alias=alias,
+                description=body.description,
+            )
+
+        role = perform(
+            core,
+            who,
+            MANAGE,
+            checked(run),
+            scope=f"role:{role_id}",
+            detail=f"name={body.name} alias={alias}",
+            outcome_detail=lambda _: f"was={was[0]}",
         )
         return _role_json(core, role)
 
@@ -327,7 +367,12 @@ def routes(api: APIRouter, core: Core) -> None:
 
         def run() -> tuple[Principal, Any, str | None]:
             return core.roles.connect(
-                role_of(role_id).id, body.name, by=who, days=body.days, via=body.via
+                role_of(role_id).id,
+                body.name,
+                by=who,
+                days=body.days,
+                via=body.via,
+                agent=body.agent,
             )
 
         entity, assignment, token = perform(
@@ -336,7 +381,8 @@ def routes(api: APIRouter, core: Core) -> None:
             MANAGE,
             checked(run),
             scope=f"role:{role_id}",
-            detail=f"connect name={body.name} via={body.via} days={body.days}",
+            detail=f"connect name={body.name} via={body.via} days={body.days}"
+            + (f" agent={body.agent}" if body.agent else ""),
             outcome_detail=lambda r: f"principal={r[0].id} assignment={r[1].id}",
         )
         return {

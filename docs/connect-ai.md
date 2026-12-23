@@ -33,6 +33,44 @@ agent. Renewing is `POST /api/core/estate/assignments/{id}/token` with `days` an
 `grace_hours` in a fresh strong sign-in, for the person who connected the agent and may still hand out every role it has:
 its key acts as all of them. Anyone else revokes the key and connects the service again.
 
+## Several connections of one agent
+
+One agent can come in from several places: a chat service, a program on a server. Each is a
+connection with its own key, roles and name in the log, and you can end each on its own. Choose
+under **Connection of** which agent it belongs to, while connecting or later on its page under
+Agents. Lists then show and offer the agent once, with its connections folded under it. It
+changes no rights, but tasks for the connection then go to the agent, so it takes a strong sign-in.
+You need the right to manage both; a machine's own agent is never a connection.
+Pausing the agent on its page pauses its connections too. Pausing it in the API or on the server
+pauses that one only; the connections of a paused agent stand on their own. On the server: `mvd
+operator connection --data DIR --admin NAME --agent agent-a-2 --of agent-a` (`--of ""` undoes it). In the API: `agent` (an id) when connecting, and
+`PUT /api/core/principals/{id}/connection-of` `{"agent": id or null}`.
+
+## What to call a role
+
+A role says what someone does (`finance`, `devops`, `web-admin`); a name says who it is. A role can
+have an **alias**, a second name it answers to, such as that of the agent that fills it. Change
+both under Roles › the role › **Name and alias**, with `PUT /api/core/estate/roles/{id}`
+`{"name", "alias", "description"}`, or with `mvd operator role --data DIR --admin NAME --name
+agent-a --rename devops --alias agent-a`.
+
+Rights, assignments and keys stay, and with the old name as the alias, commands keep finding the
+role. The old name stays reserved for this role: no other role can get it, because a machine or a
+service may still mean this one by it. What to look at first:
+
+- A machine's own policy ([ADR 0016](adr/0016-machine-access.md)) names the role by its name, not
+  its alias. Change `[role.<name>]` there at the same moment and keep `account`; until then the
+  machine refuses that role. Open sessions and waiting orders of the role end.
+- An agent that asks a proof for `role:<name>` ([agent-identity.md](agent-identity.md)) names the
+  role by its own name; an alias is refused there.
+- A service that reads `mvd_role` from an agent's proof sees the new name; `sub` stays the same.
+- MVD refuses the rename while a right or key is limited to `role:<old name>` or `role:<new name>`, and always for the
+  `concierge` role, which it finds by that name (an alias is fine). Whoever fills a role does not
+  rename it.
+- Older entries in the log keep the old name.
+
+The way back is the same step with the old name.
+
 ## Several roles on one connection
 
 A connection can fill several roles at once, for example *web editor* and *personal

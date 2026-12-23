@@ -86,6 +86,16 @@ export const seenText = (ctx, who) =>
 export const rolesText = (ctx, who) =>
   !who.roles ? "" : who.roles.length ? who.roles.map((r) => r.name).join(", ") : ctx.t("access.no_role");
 
+// Which agent a connection belongs to (ADR 0003 decision 19): people see and choose the agent.
+export const agentChoice = (ctx, people, { but = "", chosen = "" } = {}) => {
+  const agents = people.filter((p) => p.kind === "agent" && p.active && !p.connection_of && p.id !== but && !p.name.startsWith("machine."));
+  if (!agents.length) return "";
+  return `<label class="ds-field"><span class="ds-label">${esc(ctx.t("agents.connection_of"))}</span>
+    <select class="ds-select" name="agent">${[["", ctx.t("agents.connection_of.none")], ...agents.map((a) => [a.id, a.name])]
+      .map(([value, text]) => `<option value="${esc(value)}"${value === chosen ? " selected" : ""}>${esc(text)}</option>`).join("")}</select>
+    <span class="ds-hint">${esc(ctx.t("agents.connection_of.hint"))}</span></label>`;
+};
+
 // A step that cannot be taken back sits behind one tap that says what it does.
 export const confirmPart = (ctx, { label, named, text, attr }) =>
   `<details class="mvd-confirm-step"><summary aria-label="${esc(named || label)}">${esc(label)}</summary>
