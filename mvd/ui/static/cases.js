@@ -1,5 +1,5 @@
 // Cases the Concierge watches (ADR 0009): open cases first, each with its last signal or note,
-// and a way to close one with a note. Shown on the Concierge page and on the Reception.
+// and a way to close one, or open it again, with a note. Shown on the Concierge page and on the Reception.
 // Works without AI. Plain ES module, no build step. Every text goes through ctx.t, every
 // interpolation through esc(); signal texts are data, shown as text only.
 import { esc } from "/static/ds/js/nav.js";
@@ -59,11 +59,11 @@ export function caseRow(ctx, c, { closable, taskable = false }) {
   const state = c.closed
     ? quietIcon(ctx, "circle-check", ctx.t("cases.closed"))
     : quietIcon(ctx, "bell", ctx.t("cases.open"));
-  const close = closable && !c.closed
-    ? `<details class="mvd-case-close"><summary>${esc(ctx.t("cases.close"))}</summary>
-      <form data-case="${esc(c.id)}"><label class="ds-field"><span class="ds-label">${esc(ctx.t("cases.note"))}</span>
+  const close = closable
+    ? `<details class="mvd-case-close"><summary>${esc(ctx.t(c.closed ? "cases.reopen" : "cases.close"))}</summary>
+      <form data-case="${esc(c.id)}" data-step="${c.closed ? "reopen" : "close"}"><label class="ds-field"><span class="ds-label">${esc(ctx.t("cases.note"))}</span>
       <textarea class="ds-textarea" name="note" rows="2" maxlength="4000" required></textarea></label>
-      <button class="ds-btn" type="submit">${esc(ctx.t("cases.close_now"))}</button></form></details>`
+      <button class="ds-btn" type="submit">${esc(ctx.t(c.closed ? "cases.reopen_now" : "cases.close_now"))}</button></form></details>`
     : "";
   const problem = c.incident && !c.closed
     ? `<br><a href="#/monitoring/problem/${Number(c.incident)}" aria-label="${esc(ctx.t("cases.see_problem_named", { name: caseTitle(ctx, c) }))}">${esc(ctx.t("cases.see_problem"))}</a>`
@@ -86,7 +86,7 @@ export function casesSection(ctx, cases, { closable = false, taskable = false, i
   return `<section aria-labelledby="${esc(id)}"><h2 id="${esc(id)}">${esc(ctx.t("cases.title"))}</h2>${body}</section>`;
 }
 
-// Close forms: one request at a time; ``redraw`` draws the page again on success.
+// Forms to close or reopen: one request at a time; ``redraw`` draws the page again on success.
 export function bindCaseClose(ctx, root, { redraw, status }) {
   for (const form of root.querySelectorAll("form[data-case]")) {
     form.addEventListener("submit", async (event) => {
@@ -94,18 +94,19 @@ export function bindCaseClose(ctx, root, { redraw, status }) {
       if (form.dataset.busy) return;
       const note = new FormData(form).get("note").trim();
       if (!note) return;
+      const reopen = form.dataset.step === "reopen";
       form.dataset.busy = "1";
       try {
-        await ctx.json(`${API}/${encodeURIComponent(form.dataset.case)}/close`, {
+        await ctx.json(`${API}/${encodeURIComponent(form.dataset.case)}/${form.dataset.step}`, {
           method: "POST",
           body: JSON.stringify({ note }),
         });
         await redraw();
-        status(ctx.t("cases.closed_done"));
+        status(ctx.t(reopen ? "cases.reopened" : "cases.closed_done"));
       } catch (error) {
         delete form.dataset.busy;
         if (error.signin) return ctx.signin?.();
-        status(ctx.t(error.status === 409 ? "cases.error.closed" : "cases.error.generic"));
+        status(ctx.t(error.status !== 409 ? "cases.error.generic" : reopen ? "cases.error.reopen" : "cases.error.closed"));
       }
     });
   }

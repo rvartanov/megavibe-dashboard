@@ -9,7 +9,8 @@ uses the same page.
 
 Other domains publish events; the Concierge domain turns those that may need attention into a
 **case** per kind and subject. One open case per kind and subject: a new signal is added to it.
-A case closes by itself when its signal clears, or by hand with a note.
+A case closes by itself when its signal clears, or by hand with a note. A closed case can be opened
+again with a note, unless a newer one about the same is open.
 
 | Kind | Subject | Opens on | Closes on |
 |---|---|---|---|
@@ -52,22 +53,23 @@ Persistent=true
 |---|---|---|
 | `concierge.case.read` | read | List and read cases |
 | `concierge.case.note` | write | Add a note to an open case |
-| `concierge.case.close` | write | Close an open case with a note (the note's length is audited, not its text) |
+| `concierge.case.close` | write | Close an open case with a note, or open a closed one again (the note's length is audited, not its text) |
 
 API: `GET /api/concierge/cases[?closed=true]`, `GET /api/concierge/cases/{id}` (with its
 entries), `POST /api/concierge/cases/{id}/notes` and `POST /api/concierge/cases/{id}/close`
-with `{"note": "..."}` (409 when it is closed already).
+with `{"note": "..."}` (409 when it is closed already). `POST /api/concierge/cases/{id}/reopen`
+takes the same (409 when it is open, a newer case about the same is, or 200 cases are).
 
-MCP tools: `concierge_cases`, `concierge_case`, `concierge_case_note` and
-`concierge_case_close`, each behind the action above.
+MCP tools: `concierge_cases`, `concierge_case`, `concierge_case_note`,
+`concierge_case_close` and `concierge_case_reopen`, each behind the action above.
 
 ## The AI inside MVD
 
 MVD can run the AI that answers as the Concierge itself
 ([ADR 0023](../adr/0023-concierge-inside.md)). Built so far are step 1, it answers what
 people ask and looks things up for it, step 2, it does what they ask, and what is risky waits
-for an approval, and step 3: it looks at cases and does its own tasks by itself. Orders on
-machines are not part of it yet. It is off by default.
+for an approval, step 3: it looks at cases and does its own tasks by itself, and of step 4 the
+actions on machines. It is off by default.
 
 ### Turning it on
 
@@ -104,8 +106,8 @@ Turning it off is choosing Off for the provider.
   and proposals, registers, values, the decision log, DNS records that MVD manages, a mail or a
   notice to a person, and what is watched. The list is `CHANGES` in the same file. For pages,
   registers, values and tasks every earlier version is kept; a line in the log, a comment, a note
-  and a mail stay. It has no tool to close a case or an incident yet, and none for orders on
-  machines, which take them from a role and not from a person. What follows from a change
+  and a mail stay. It closes a case, which can be opened again, and an incident: a problem that is
+  still there opens a new one. What follows from a change
   happens as when the person does it: a new owner of a task hears about it, a new end date in
   a register closes its warning, and a page goes along in `mvd docs export`.
 - **What waits for an approval:** every risky change (a public DNS record, what is watched), and
@@ -120,6 +122,18 @@ Turning it off is choosing Off for the provider.
   conversation says so. A newer message or a closed conversation does not withdraw it: withdraw it
   under Approvals. While the emergency stop is on or the AI is off, an approved change waits, until
   the day is over.
+- **Actions on machines:** it runs an action from a machine's own list
+  ([ADR 0016](../adr/0016-machine-access.md)), never a free command, and **always after an
+  approval of that exact action**. A machine takes orders from a role, so the log of the machine
+  names the role `concierge`; the audit log also names the person it was for. All of these are
+  needed: the role and the person have `system.machine.read` and `system.machine.actions` (or
+  `system.machine.sudo`, for actions that need it), the role by name on that one machine, and the
+  machine's own policy names the role `concierge`. MVD waits up to 20 seconds and writes the status
+  and exit code under the answer; what the action wrote goes neither to the model nor into the
+  conversation. The reason in the order says for whom and for which
+  message it is, so whoever approves it sees that. The rights are checked again when the machine
+  fetches the order and while it runs; when one of them ended, it does not start or it stops. It can
+  stop an order that the same person asked for, but not everything at once: that is for a person.
 - A mail or notice it sends carries no web address, also not one without `https://`, so a text it
   read cannot make it send a link to a page. Only the bare name of a site may stand in it. The
   list under the answer shows how the text begins.
@@ -139,7 +153,7 @@ Settings > Concierge > "Work on cases and tasks by itself" is off until the main
 |---|---|---|
 | Off | nothing | |
 | Every change waits for approval | makes a task, or a comment on one | every other change |
-| It does what can be undone | also closes, moves and changes tasks, and writes wiki pages, registers, values and the decision log | DNS records, and what is watched |
+| It does what can be undone | also closes, moves and changes tasks, and writes wiki pages, registers, values and the decision log | DNS records, actions on machines, and what is watched |
 
 - It looks at an open case about two minutes after its newest signal, so a case that clears by
   itself costs nothing. It looks once per signal, and at most three times a day at the same kind
@@ -154,7 +168,7 @@ Settings > Concierge > "Work on cases and tasks by itself" is off until the main
   what was changed and what waits. **Everyone who may read the case or the board reads that.** So it does not
   get the names in the vault, the audit log or the named values here; a page, a task or a register
   that the role may read can end up in it.
-- It sends no mail or notice of its own and has no tool to close the case. What MVD always tells
+- It sends no mail or notice of its own and does not close the case or an incident: it says in its note that it is solved. What MVD always tells
   still goes out: who gets a task hears about it, and who may approve something hears that it waits.
 - An approved change still runs when the case closed meanwhile, or when this setting was turned off; the result goes on that case. After
   a stop or a restart it looks again. When something else goes wrong, a note says so and

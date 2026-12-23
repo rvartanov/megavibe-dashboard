@@ -63,6 +63,8 @@ class Sessions:
     ) -> dict[str, Any]:
         """Open a session; runs inside ``Core.perform`` under its right."""
         machine = machine_name(machine)
+        if who.within is not None:
+            raise StateError("order_role_only")  # a session does not remember for whom it is
         role = self.check(who, machine, right, minutes)
         name = RIGHTS[right]
         mode = self._core.permissions.mode(who, name, scope(machine)) or Mode.APPROVE

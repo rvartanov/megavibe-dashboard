@@ -298,6 +298,30 @@ class Cases:
             )
         return self.get(case_id)
 
+    def reopen(self, who: Principal, case_id: str, note: str) -> Case:
+        """Open a closed case again with a note (runs inside the caller's ``perform``). It stays
+        open until someone closes it, or its signal comes and clears again."""
+        note = note.strip()
+        if not note or len(note) > MAX_NOTE:
+            raise CaseError("note")
+        with self._store.unit() as conn:
+            found = self.get(case_id)
+            if found.closed_at is None:
+                raise CaseError("open")
+            if conn.execute(_OPEN_CASE, (found.kind, found.subject)).fetchone() is not None:
+                raise CaseError("newer")  # a newer case is about the same thing
+            (count,) = conn.execute(
+                "SELECT count(*) FROM concierge_case WHERE closed_at IS NULL"
+            ).fetchone()
+            if count >= MAX_OPEN:
+                raise CaseError("too many")
+            self._add(conn, case_id, "note", who.actor, {"note": note})
+            conn.execute(
+                "UPDATE concierge_case SET closed_at = NULL, closed_by = NULL WHERE id = ?",
+                (case_id,),
+            )
+        return self.get(case_id)
+
     def report(self, who: Principal, case_id: str, note: str) -> Entry:
         """As :meth:`note`, for what the AI of the Concierge did: also when the case closed
         meanwhile, or nobody would read there what it changed."""

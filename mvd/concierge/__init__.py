@@ -247,6 +247,23 @@ def router(core: Core) -> APIRouter:
             raise HTTPException(status.HTTP_409_CONFLICT, f"case {exc}") from None
         return {"case": done.to_json()}
 
+    @api.post("/cases/{case_id}/reopen")
+    def reopen_case(case_id: str, body: Note, who: CallerDep) -> dict[str, Any]:
+        """Whoever may close a case may also take that back."""
+        try:
+            done = perform(
+                core,
+                who,
+                CASE_CLOSE,
+                lambda: cases.reopen(who, case_id, body.note),
+                detail=f"case={case_id} reopen note len={len(body.note)}",
+            )
+        except CaseNotFound:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "no such case") from None
+        except CaseError as exc:
+            raise HTTPException(status.HTTP_409_CONFLICT, f"case {exc}") from None
+        return {"case": done.to_json()}
+
     @api.get("/holders")
     def holders(who: CallerDep) -> dict[str, Any]:
         """Who fills the Concierge role now: names of principals and groups, no ids.
@@ -596,6 +613,18 @@ def tools(core: Core) -> list[Tool]:
         )
         return {"case": done.to_json()}
 
+    def reopen_case(who: Principal, args: Mapping[str, Any]) -> dict[str, Any]:
+        case_id, note = case_arg(args), note_arg(args)
+        done = on_case(
+            lambda: core.perform(
+                who,
+                CASE_CLOSE,
+                lambda: cases.reopen(who, case_id, note),
+                detail=f"case={case_id} reopen note len={len(note)}",
+            )
+        )
+        return {"case": done.to_json()}
+
     note_schema = {"type": "string", "minLength": 1, "maxLength": MAX_NOTE}
     case_note_schema = {
         "type": "object",
@@ -641,6 +670,15 @@ def tools(core: Core) -> list[Tool]:
             "concierge_case_close",
             "Close an open case with a note saying why (for example: handled, or not a problem).",
             close_case,
+            action=CASE_CLOSE,
+            read_only=False,
+            schema=case_note_schema,
+        ),
+        Tool(
+            "concierge_case_reopen",
+            "Open a closed case again with a note saying why, unless a newer case about the same"
+            " is open.",
+            reopen_case,
             action=CASE_CLOSE,
             read_only=False,
             schema=case_note_schema,
