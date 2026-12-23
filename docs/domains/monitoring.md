@@ -9,7 +9,7 @@ without AI. It replaces Argos (see [How Argos maps to MVD](#how-argos-maps-to-mv
 
 - **Monitor types, not custom jobs.** A *pull* type is measured by MVD itself: `http`, `tls`,
   `site` (is a public website set up safely), `domain` (registration, over RDAP), `dns`,
-  `tcp` (a port answers), `github` (a repository) and `usage` (an AI service). A *push* type
+  `tcp` (a port answers), `line` (MVD's own internet line), `github` (a repository) and `usage` (an AI service). A *push* type
   (`push`, `usage_push`) is reported by a service or a script. An *agent* type (`disk`,
   `memory`, `units`, `reboot` and more) is measured by `mvd-agent` on the machine itself, or
   (`snmp`) near it. A new kind of watching is a new monitor type in code, with tests; the registry
@@ -117,7 +117,7 @@ parent = "home-net"      # optional; the tree must not loop
 [[check]]
 id = "web-app.http"
 system = "web-app"
-type = "http"            # http, tls, site, domain, dns, tcp, github, usage, push, usage_push,
+type = "http"            # http, tls, site, domain, dns, tcp, line, github, usage, push, usage_push,
                          # disk, memory, units, reboot, snmp or one of the health types
 interval_seconds = 60    # at least 30; default 300
 severity = 1             # 1 is the most urgent; default 2
@@ -134,6 +134,7 @@ Settings per type (`site` refuses a setting it does not know):
 | `domain` | `name`, `warn_days`, `fail_days`, `timeout_seconds` (20). Some registries publish no expiry date; then only the status counts. An answer that is not an RDAP domain object (empty, wrong shape, bad date) is `unknown`. |
 | `dns` | `host`, `expect` (a list of addresses; the answer must be exactly this set). |
 | `tcp` | `host`, `port` (required), `slow_ms` (1000), `timeout_seconds`. Opens and closes a connection, sends nothing: for a NAS, router, printer, file share or SSH. |
+| `line` | `addresses` (2 to 5 public IP addresses of different services, `ADDRESS` or `ADDRESS:PORT`; port 443 without one), `timeout_seconds` (5, for each). See [The line of MVD itself](#the-line-of-mvd-itself). |
 | `github` | `repository` (`owner/name`), `stale_days` (14), `accepted_alerts`, `timeout_seconds` (30). At most every 300 seconds. See [Repositories](#repositories). |
 | `usage` | `provider` (`openrouter`, `elevenlabs` or `deepseek`), `warn_percent` (80), or for `deepseek` `minimum` (5, in its currency), `timeout_seconds` (15). At most every 300 seconds. See [AI services](#ai-services). |
 | `usage_push` | `warn_percent` (80). Reported like `push`, with the metrics `used` and `limit`. |
@@ -257,6 +258,34 @@ resolve to public addresses only (no loopback, private, link-local, multicast, r
 unspecified address, IPv4-mapped forms included), at most three redirects are followed by
 hand, and the connection goes to the address that was checked. Only an `rdap_base` that the
 operator wrote down is used as written.
+
+### The line of MVD itself
+
+An MVD at home or in an office loses sight of everything outside when its internet line drops.
+With one `line` check that is one problem instead of one for every site, certificate and report:
+
+```toml
+[[check]]
+id = "home-net.line"
+system = "home-net"
+type = "line"
+interval_seconds = 60
+addresses = ["1.1.1.1", "9.9.9.9"]
+```
+
+- The line works when one of the addresses accepts a connection. Nothing is sent to them.
+- It is also looked at as soon as something outside fails, so the first failure already waits.
+- While it is down, checks that need it are not tried and what fails is not noted. A problem that
+  was open stays open, and nothing new opens. They go on as soon as the line is back.
+- `http`, `tls` and `tcp` checks of a private IP address, `localhost` or a `.local` name go on as
+  usual, so a device that fails during the outage is told.
+- A report that stays away (`push` and what an agent measures) may come from outside. It counts
+  again one interval after the line is back, at most an hour.
+- Mail and push leave only when the line is back. To hear of it earlier, an
+  outside watch has to notice that MVD is silent ([the plan for a server at
+  home](../migration/home-server.md), decision 2).
+- One check run by hand always shows what it saw. MVD uses the first `line` check that is not
+  paused; without one nothing changes.
 
 ### Repositories
 
@@ -705,7 +734,7 @@ count as silence like `monitoring.silence`, so imported rows keep working.
 
 Differences to know when moving over:
 
-- `mvd monitoring record` refuses a pull-type check (`http`, `tls`, `site`, `domain`, `dns`, `tcp`) and a
+- `mvd monitoring record` refuses a pull-type check (`http`, `tls`, `site`, `domain`, `dns`, `tcp`, `line`) and a
   `resource_id` that is not the check's system.
 - A `[notify]` table in the registry is refused; the mail settings come from the environment
   or a mail file (see [Notices](#notices)).

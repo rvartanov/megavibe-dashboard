@@ -4,6 +4,9 @@ Measuring (network) and applying (database) are separate steps, so a check never
 the database while it waits for a slow answer. A check is due when its last observation is
 at least one interval old. A push check that has gone stale gets an ``unknown``
 observation, so a source that stops reporting opens an incident like any failure.
+
+With a ``line`` check in the registry, an internet line that is down is one problem: what
+fails on the other side of it is not noted until the line is back.
 """
 
 from __future__ import annotations
@@ -16,12 +19,12 @@ from datetime import datetime, timedelta
 
 from mvd.monitoring import engine
 from mvd.monitoring.model import Observation, Status, local_text
-from mvd.monitoring.monitors import PULL, PUSH, PullType
+from mvd.monitoring.monitors import PULL, PUSH, PullType, line
 from mvd.monitoring.monitors.agent import AGENT
 from mvd.monitoring.monitors.common import fresh_for
 from mvd.monitoring.registry import Check, Registry
 from mvd.monitoring.rules import Event, Policy
-from mvd.monitoring.store import CHANGED, Incident, Ledger
+from mvd.monitoring.store import CHANGED, Incident, Ledger, ts
 
 log = logging.getLogger(__name__)
 
@@ -33,6 +36,9 @@ KEEP_DAYS = 30
 KEEP_DAILY_DAYS = 400
 # One pass measures for at most this long; checks it does not reach are noted as unknown.
 BATCH_SECONDS = 120.0
+# A report that stayed away while the line was down gets one interval, at most this long, to
+# come in again after it is back.
+LINE_GRACE_SECONDS = 3600
 # After this many seconds of slow checks no further one starts in the same pass. The rest stay
 # due, so they spread out over the next passes and the quick checks soon get their turn again.
 SLOW_SECONDS = 30.0
@@ -89,7 +95,8 @@ def is_due(last: Observation | None, check: Check, now: datetime) -> bool:
 def _in_order(
     due: list[tuple[Check, Observation | None]], pull: Mapping[str, PullType]
 ) -> list[tuple[Check, Observation | None]]:
-    """The quick checks as they stand in the registry, then the slow ones: first those never
+    """The line first, for what it says about the others. Then the quick checks as they stand
+    in the registry, then the slow ones: first those never
     measured, then the one that waits longest, so none is passed over again and again."""
 
     def is_slow(check: Check) -> bool:
@@ -100,6 +107,7 @@ def _in_order(
         return 0.0 if last is None or last.source == CHANGED else last.observed_at.timestamp()
 
     quick = [item for item in due if not is_slow(item[0])]
+    quick.sort(key=lambda item: item[0].type != line.TYPE)
     return quick + sorted((item for item in due if is_slow(item[0])), key=waiting_since)
 
 
@@ -116,6 +124,58 @@ def _silence(check: Check, last: Observation | None, now: datetime, timezone: st
         summary_en=f"No report received (last: {since})",
         summary_nl=f"Geen melding ontvangen (laatste: {since_nl})",
     )
+
+
+def _look(monitor: PullType, check: Check, now: datetime) -> Observation:
+    try:
+        return replace(monitor.run(check, now), generated=True)
+    except Exception as exc:  # noqa: BLE001 - one check never stops the pass
+        log.warning("check %s failed to run: %s", check.id, type(exc).__name__)
+        return _unknown(
+            check,
+            now,
+            f"The check could not run ({type(exc).__name__})",
+            f"De controle kon niet draaien ({type(exc).__name__})",
+        )
+
+
+NOTHING = Registry({}, {})
+
+
+class _Line:
+    """What the ``line`` check (the first one that is not paused) says in this pass. It is
+    looked at when its turn comes, or as soon as something on the other side of it fails."""
+
+    def __init__(
+        self, registry: Registry, ledger: Ledger, now: datetime, look: Callable[[Check], Measured]
+    ) -> None:
+        self._ledger, self._now, self._look = ledger, now, look
+        self.check = next(
+            (c for c in registry.checks.values() if c.type == line.TYPE and not c.paused(now)),
+            None,
+        )
+        self.seen: Measured | None = None
+
+    def known_down(self) -> bool:
+        return self.seen is not None and self.seen.observation.status is Status.FAILED
+
+    def down(self) -> bool:
+        if self.check is not None and self.seen is None:
+            self.seen = self._look(self.check)
+        return self.known_down()
+
+    def excuses_silence(self, check: Check) -> bool:
+        """Whether a report may have stayed away because of the line: it is down, or it was
+        until less than one interval ago."""
+        if self.check is None:
+            return False
+        if self.down():
+            return True
+        bad = self._ledger.last_bad_until(self.check.id, ts(self._now))
+        grace = timedelta(seconds=min(check.interval_seconds, LINE_GRACE_SECONDS))
+        return (
+            bad is not None and bad.status is Status.FAILED and self._now - bad.observed_at < grace
+        )
 
 
 def measure(
@@ -135,7 +195,11 @@ def measure(
     ``budget`` seconds the checks not yet reached are recorded as ``unknown`` with a reason,
     never dropped. Slow checks come last and get ``slow_budget`` seconds of it; one that is not
     reached is not noted, also not when its last result is stale (after a standstill all are):
-    a note would put it off for an interval, now it is among the first of the next pass."""
+    a note would put it off for an interval, now it is among the first of the next pass.
+
+    While the line is down (:class:`_Line`), what needs it is not tried, and what failed is
+    not noted: it stays due, an open problem stays open, and nothing new opens. One check that
+    was asked for (``only``) always shows what it saw."""
     measured: list[Measured] = []
     end = clock() + budget
     slow_end: float | None = None
@@ -149,7 +213,19 @@ def measure(
         if only is None and not is_due(last, check, now):
             continue
         due.append((check, last))
+
+    def look(check: Check) -> Measured:
+        last = ledger.latest(check.id)
+        obs = _look(pull[check.type], check, now)
+        return Measured(check, obs, None if last is None else last.observed_at)
+
+    own_line = _Line(registry if only is None and line.TYPE in pull else NOTHING, ledger, now, look)
     for check, last in _in_order(due, pull):
+        if own_line.check is check:
+            own_line.down()
+            continue  # added at the end, also when it was not its turn
+        if own_line.known_down() and line.needs_line(check):
+            continue
         monitor = pull.get(check.type)
         if monitor is not None:
             moment = clock()
@@ -165,16 +241,10 @@ def measure(
                     "Niet gemeten: de ronde had geen tijd meer",
                 )
             else:
-                try:
-                    obs = replace(monitor.run(check, now), generated=True)
-                except Exception as exc:  # noqa: BLE001 - one check never stops the pass
-                    log.warning("check %s failed to run: %s", check.id, type(exc).__name__)
-                    obs = _unknown(
-                        check,
-                        now,
-                        f"The check could not run ({type(exc).__name__})",
-                        f"De controle kon niet draaien ({type(exc).__name__})",
-                    )
+                obs = _look(monitor, check, now)
+                bad = obs.status is not Status.HEALTHY
+                if bad and line.needs_line(check) and own_line.down():
+                    continue
         elif check.type not in PUSH and check.type not in AGENT:
             # The database may hold a type of another version; the other checks go on.
             obs = _unknown(
@@ -184,10 +254,14 @@ def measure(
                 "Deze versie van MVD kent dit soort controle niet",
             )
         elif last is None or is_silence(last) or last.is_stale(now):
+            if own_line.excuses_silence(check):
+                continue
             obs = _silence(check, last, now, timezone)
         else:
             continue
         measured.append(Measured(check, obs, None if last is None else last.observed_at))
+    if own_line.seen is not None:
+        measured.append(own_line.seen)
     return measured
 
 
