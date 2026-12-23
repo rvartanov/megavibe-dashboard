@@ -52,8 +52,12 @@ function lastText(ctx, entry) {
 const quietIcon = (ctx, name, label) =>
   `<span class="mvd-state" role="img" aria-label="${esc(label)}" title="${esc(label)}">${ctx.icons.get(name) || ""}</span>`;
 
+// What a case is about, as a name: the kind of case already says whether it is a check or a
+// machine, so the code in front of the name ("check:", "machine:") is left out.
+export const subjectName = (subject) => String(subject).replace(/^[a-z_]+:(?=.)/, "");
+
 // The name of a case as text: what is wrong with what.
-export const caseTitle = (ctx, c) => `${ctx.t(`case.kind.${c.kind}`)}: ${c.subject}`;
+export const caseTitle = (ctx, c) => `${ctx.t(`case.kind.${c.kind}`)}: ${subjectName(c.subject)}`;
 
 export function caseRow(ctx, c, { closable, taskable = false }) {
   const state = c.closed
@@ -73,7 +77,7 @@ export function caseRow(ctx, c, { closable, taskable = false }) {
     ? `<br><a href="#/tasks?case=${esc(c.id)}" aria-label="${esc(ctx.t("cases.make_task_named", { name: caseTitle(ctx, c) }))}">${esc(ctx.t("cases.make_task"))}</a>`
     : "";
   return `<li class="mvd-route">${state}<span class="mvd-route__body"><strong>${esc(ctx.t(`case.kind.${c.kind}`))}</strong>
-    <code>${esc(c.subject)}</code><br>${lastText(ctx, c.last)}
+    <span>${esc(subjectName(c.subject))}</span><br>${lastText(ctx, c.last)}
     <span class="ds-muted">${esc(ctx.t("cases.since", { date: formatDay(c.opened_at) }))}</span>${problem}${task}${close}</span></li>`;
 }
 
