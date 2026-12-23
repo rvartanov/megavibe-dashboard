@@ -336,6 +336,12 @@ MAX_MESSAGES = 40  # of the conversation, newest
 MAX_HISTORY = 60_000  # characters of the conversation
 MAX_RESULT = 30_000  # characters of one tool's answer
 MAX_RESULTS = 200_000  # and of all of them for one message
+# For work by itself: enough for one problem, and what it reads is most of what it costs.
+ALONE_RESULT = 12_000
+ALONE_RESULTS = 80_000
+ALONE_COST = 300_000  # millionths of a dollar; above it the work is rounded off
+MAX_EARLIER = 3  # cases on the same thing
+MAX_RELATED = 10  # tasks that name it
 MAX_CALLS = 8  # tools in one answer of the model
 MAX_CHANGES = 10  # for one message
 MAX_LISTED = 20  # changes under one answer
@@ -390,12 +396,18 @@ services, tasks and documentation. Nobody asked you anything now: MVD opened a c
 something may need attention, and you look at it.
 
 What you do:
-- Find out with your tools what is going on: the state and history of what the case is about, what \
-the documentation says, whether a task for it exists already.
+- Start with what comes with the case: the check now and its settings, earlier cases on the same \
+thing, and tasks that name it. Then look up only what is still missing, and no more: ask for one \
+check, one page or one search, not for everything.
+- Before you call something a problem or make a task, see whether it is known: an exception in the \
+settings of the check, an earlier note, a task (also a closed one), or a decision in the \
+documentation or its log. What someone decided to accept needs no task: say who decided it and \
+until when, as far as you can see.
 - Change something only when that solves this case or records what was learned from it, and it \
 fits the documentation. When you are not sure, change nothing.
 - When a person or another role has to do something, make one task for it, unless there is one. \
-Give it to who the documentation says it belongs to, or to nobody.
+Give it to who the documentation says it belongs to, or to nobody. Work on the code of a project \
+belongs to that project, on its own board when it has one, not to whoever runs the servers.
 - When a tool says that the change waits for an approval, it is not done yet. MVD carries it out \
 by itself once a person approves it, so never send it again.
 - Preview a change to DNS or to a route first.
@@ -878,6 +890,9 @@ class _Work:
     action = THREAD_REPLY  # under which the audit log has the start and the end
     given = READS
     offered: Collection[str] = CHANGES
+    max_result = MAX_RESULT
+    max_results = MAX_RESULTS
+    max_cost: int | None = None  # millionths of a dollar, after which it has to round off
 
     def __init__(
         self,
@@ -898,6 +913,7 @@ class _Work:
         self.used = 0
         self.results = 0  # characters that tools gave so far
         self.changed = 0
+        self.enough = False  # the next answer is the last
         self.may_change = False
         self.ending = ending
         # Every action the model's tools are for, and no other.
@@ -995,8 +1011,9 @@ class _Work:
         fixed = model.size(offered, system)
         while True:
             self.requests += 1
-            answer = self._ask(system, offered, messages, fixed)
-            if answer.stop_reason == "tool_use" and self.requests < MAX_REQUESTS:
+            last = self.enough or self.requests >= MAX_REQUESTS
+            answer = self._ask(system, offered, messages, fixed, last=last)
+            if answer.stop_reason == "tool_use" and not last:
                 messages.append({"role": "assistant", "content": answer.content})
                 messages.append(
                     {
@@ -1004,6 +1021,8 @@ class _Work:
                         "content": [self._use(tools, c, n) for n, c in enumerate(answer.calls)],
                     }
                 )
+                # What it asked just now still counts, for a change can be among it.
+                self.enough = self._spent_enough()
                 continue
             if answer.stop_reason == "refusal":
                 raise Ended("declined", "concierge.ai.declined")
@@ -1021,6 +1040,8 @@ class _Work:
         offered: list[dict[str, Any]],
         messages: list[dict[str, Any]],
         fixed: int,
+        *,
+        last: bool,
     ) -> model.Answer:
         self._go_on()
         try:
@@ -1036,7 +1057,7 @@ class _Work:
                 system=system,
                 tools=offered,
                 messages=messages,
-                last=self.requests >= MAX_REQUESTS,
+                last=last,
                 may_go_on=self._may_go_on,
             )
         except model.Stopped:
@@ -1051,6 +1072,9 @@ class _Work:
         self.ai.key_said(self.ready.about, "")
         return answer
 
+    def _spent_enough(self) -> bool:
+        return self.max_cost is not None and self.ai.cost_of(self.job) >= self.max_cost
+
     def _use(
         self, tools: Mapping[str, Tool], call: tuple[str, str, Any], place: int
     ) -> dict[str, Any]:
@@ -1060,7 +1084,7 @@ class _Work:
         call_id, name, arguments = call
         tool = tools.get(name)
         self.used += 1
-        if place >= MAX_CALLS or self.results >= MAX_RESULTS:
+        if place >= MAX_CALLS or self.results >= self.max_results:
             said, wrong = "too much for one question: answer with what you have", True
         elif tool is None or tool.action is None or not isinstance(arguments, dict):
             said, wrong = "no such tool, or its arguments are not an object", True
@@ -1077,8 +1101,8 @@ class _Work:
             said, outcome = self._run(acting, tool, arguments)
             wrong = outcome == "failed"
             self.core.audit.append(acting.actor, tool.action, f"tool={name}", outcome)
-        if len(said) > MAX_RESULT:
-            said = f"{said[:MAX_RESULT]}\n[cut off: ask for less at a time]"
+        if len(said) > self.max_result:
+            said = f"{said[: self.max_result]}\n[cut off: ask for less at a time]"
         self.results += len(said)
         return {"type": "tool_result", "tool_use_id": call_id, "content": said, "is_error": wrong}
 
@@ -1205,6 +1229,9 @@ class _Alone(_Work):
 
     given = LOOK_READS
     offered = LOOK_CHANGES
+    max_result = ALONE_RESULT
+    max_results = ALONE_RESULTS
+    max_cost = ALONE_COST
     kind = ""  # case or task, in the keys of its texts
     role = ""
 
@@ -1275,8 +1302,26 @@ class _Look(_Alone):
             "opened_at": case.opened_at,
             "incident": case.incident,
             "entries": kept[::-1],
+            "earlier_cases": self.core.perform(
+                self.ready.who, CASE_READ, lambda: cases.earlier(case, MAX_EARLIER)
+            ),
         }
+        name = case.subject.partition(":")[2] or case.subject
+        related = {"query": name, "owner": "anyone", "old": True, "limit": MAX_RELATED}
+        self._add(told, "tasks_that_name_it", "task_list", related)
+        if case.subject.startswith("check:"):
+            self._add(told, "check_now", "monitoring_status", {"check": name})
+            self._add(told, "check_settings", "monitoring_checks", {"check": name})
         return [{"role": "user", "content": json.dumps(told, ensure_ascii=False)}]
+
+    def _add(self, told: dict[str, Any], key: str, name: str, arguments: dict[str, Any]) -> None:
+        """What every look at a case needs, so that it is not asked for with a list of all. As
+        the role: what it may not read is left out."""
+        tool = tools_of(self.core)[name]
+        who = replace(self._go_on(), restriction=Restriction(_actions(self.core, (name,))))
+        result = run_tool(self.core, who, tool, arguments, may_wait=False)
+        if not result.is_error:
+            told[key] = _text(result)[: self.max_result]
 
 
 class _Task(_Alone):

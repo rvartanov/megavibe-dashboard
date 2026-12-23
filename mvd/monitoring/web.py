@@ -629,9 +629,43 @@ def tools(core: Core, settings: Settings | None = None) -> list[Tool]:
 
     api = router(core, settings)
 
-    def status_read(who: Principal, _: Mapping[str, Any]) -> dict[str, Any]:
+    def one_check(args: Mapping[str, Any]) -> str | None:
+        check = args.get("check")
+        if check is not None and (not isinstance(check, str) or not _CHECK_ID.fullmatch(check)):
+            raise ToolError("check is the id of a check in the registry")
+        return check
+
+    def status_read(who: Principal, args: Mapping[str, Any]) -> dict[str, Any]:
+        check = one_check(args)
         with _errors():
-            return perform(core, who, actions.STATUS_READ, service().status)
+            found = perform(core, who, actions.STATUS_READ, service().status)
+        if check is None:
+            return found
+        systems = list(found["tree"])
+        while systems:
+            system = systems.pop()
+            systems += system["children"]
+            for entry in system["checks"]:
+                if entry["id"] == check:
+                    return {"system": {k: system[k] for k in ("id", "kind", "name")}, **entry}
+        raise ToolError("no such check")
+
+    def checks_read(who: Principal, args: Mapping[str, Any]) -> dict[str, Any]:
+        check = one_check(args)
+        found = edits.listing(who, fresh=not _needs_session(who))
+        if check is None:
+            return found
+        for entry in found["checks"]:
+            if entry["id"] == check:
+                kinds = [k for k in found["types"] if k["type"] == entry["type"]]
+                return {"check": entry, "types": kinds}
+        raise ToolError("no such check")
+
+    only_check = {
+        "type": "object",
+        "properties": {"check": {"type": "string", "description": "the id of one check"}},
+        "additionalProperties": False,
+    }
 
     def history_read(who: Principal, args: Mapping[str, Any]) -> dict[str, Any]:
         system_id = args.get("system")
@@ -735,9 +769,10 @@ def tools(core: Core, settings: Settings | None = None) -> list[Tool]:
         Tool(
             "monitoring_checks",
             "What is watched: systems, checks with their settings, and per type of check the"
-            " settings it takes.",
-            lambda who, _: edits.listing(who, fresh=not _needs_session(who)),
+            " settings it takes. With check only that one, which is much shorter.",
+            checks_read,
             action=actions.REGISTRY_READ,
+            schema=only_check,
         ),
         Tool(
             "monitoring_check_save",
@@ -801,9 +836,11 @@ def tools(core: Core, settings: Settings | None = None) -> list[Tool]:
         ),
         Tool(
             "monitoring_status",
-            "The current state of every check: ok, warning or down, with the reason.",
+            "The current state of every check: ok, warning or down, with the reason. With check"
+            " only that one, which is much shorter.",
             status_read,
             action=actions.STATUS_READ,
+            schema=only_check,
         ),
         Tool(
             "monitoring_history",

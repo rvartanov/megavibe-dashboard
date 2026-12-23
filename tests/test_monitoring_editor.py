@@ -19,6 +19,7 @@ from mvd import cli
 from mvd.app import create_app
 from mvd.core.identity import Kind
 from mvd.core.permissions import Mode
+from mvd.core.tools import ToolError
 from mvd.monitoring import web
 from mvd.monitoring.agents import AgentChecks
 from mvd.monitoring.catalog import Catalog
@@ -483,6 +484,21 @@ SECRET = "https://user:pw@app.example.test/hook/TOKEN123?key=abc"
 
 def url_in(listing: Any) -> str:
     return str(next(c for c in listing["checks"] if c["id"] == "web-app.http")["settings"]["url"])
+
+
+def test_the_tools_give_one_check(world: World) -> None:
+    tools = {t.name: t for t in web.tools(world.core, world.settings)}
+    agent = world.core.identities.add("helper", Kind.AGENT)
+    world.core.permissions.grant(agent, by=agent, bootstrap=True, pattern="monitoring.*")
+    one = tools["monitoring_checks"].handler(agent, {"check": "web-app.http"})
+    assert one["check"]["id"] == "web-app.http"
+    assert [k["type"] for k in one["types"]] == [one["check"]["type"]]
+    now = tools["monitoring_status"].handler(agent, {"check": "web-app.http"})
+    assert (now["id"], "tree" in now) == ("web-app.http", False)
+    for name in ("monitoring_checks", "monitoring_status"):
+        for wrong in ("nothing.here", "No Id", 3):
+            with pytest.raises(ToolError):
+                tools[name].handler(agent, {"check": wrong})
 
 
 def test_whole_addresses_only_for_who_may_change_them_now(world: World, client: TestClient) -> None:

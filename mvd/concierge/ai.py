@@ -136,6 +136,7 @@ SETTLE = timedelta(minutes=2)  # a case may clear by itself, and more signals ma
 LOOK_ROOM = 2_000_000  # two dollars: with less a look would only stop halfway
 TASK_ID = re.compile(r"T-[1-9][0-9]*")
 TURNS_PER_DAY = 10  # at one task: its owner and someone else can go back and forth
+DAYS = 10  # what it may do by itself in a month lasts at least this many days
 LOOKS_PER_DAY = 3  # at one subject, so a check that comes and goes costs little
 # It did not get to look, through no fault of the case: it looks again.
 AGAIN = ("stopped", "server stops", "left behind")
@@ -394,16 +395,18 @@ class Ai:
         """What cases and tasks may still cost this month: half of the limit is for people."""
         return min(self.limit() // 2 - self.spent(alone=True), self.limit() - self.spent())
 
-    def spent(self, *, alone: bool = False) -> int:
+    def spent(self, *, alone: bool = False, today: bool = False) -> int:
         """This calendar month (UTC), in millionths of a dollar, with what is set aside.
-        ``alone``: only what it did by itself."""
-        month = self.now().astimezone(UTC).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        ``alone``: only what it did by itself. ``today``: only since midnight (UTC)."""
+        since = self.now().astimezone(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+        if not today:
+            since = since.replace(day=1)
         with self._core.store.reading() as conn:
             (total,) = conn.execute(
                 "SELECT COALESCE(SUM(c.millionths), 0) FROM concierge_ai_cost c"
                 " JOIN concierge_ai_job j ON j.id = c.job WHERE c.at >= ?"
                 " AND (? = 0 OR j.thread IS NULL)",
-                (_iso(month), int(alone)),
+                (_iso(since), int(alone)),
             ).fetchone()
         return int(total)
 
@@ -530,15 +533,17 @@ class Ai:
         return None
 
     def _free(self, conn: sqlite3.Connection, now: datetime) -> bool:
-        """Whether it may start something by itself: nothing runs, and half of the hour and of
-        the month stays for people."""
+        """Whether it may start something by itself: nothing runs, half of the hour and of the
+        month stays for people, and today did not use up its share of that."""
         (busy, hour) = conn.execute(
             "SELECT COALESCE(SUM(ended_at IS NULL), 0),"
             " COALESCE(SUM(thread IS NULL AND started_at > ?), 0) FROM concierge_ai_job",
             (_iso(now - HOUR),),
         ).fetchone()
         half = int(self._core.settings.value(PER_HOUR)) // 2
-        return not busy and hour < half and self.room_alone() >= LOOK_ROOM
+        if busy or hour >= half or self.room_alone() < LOOK_ROOM:
+            return False
+        return self.spent(alone=True, today=True) < self.limit() // 2 // DAYS
 
     def end(self, job: Job, outcome: str) -> bool:
         """End a job; False when it had ended already."""

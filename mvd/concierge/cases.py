@@ -353,6 +353,28 @@ class Cases:
             ]
         return [self.get(i) for i in ids]
 
+    def earlier(self, case: Case, most: int) -> list[dict[str, Any]]:
+        """The newest closed cases on the same thing, each with its last note."""
+        with self._store.reading() as conn:
+            rows = conn.execute(
+                "SELECT c.id, c.opened_at, c.closed_at, c.closed_by,"
+                " (SELECT body FROM concierge_case_entry e WHERE e.case_id = c.id"
+                " AND e.source = 'note' ORDER BY seq DESC LIMIT 1)"
+                " FROM concierge_case c WHERE c.kind = ? AND c.subject = ?"
+                " AND c.closed_at IS NOT NULL ORDER BY c.closed_at DESC LIMIT ?",
+                (case.kind, case.subject, most),
+            ).fetchall()
+        return [
+            {
+                "case": str(r[0]),
+                "opened_at": str(r[1]),
+                "closed_at": str(r[2]),
+                "closed_by": r[3],
+                "note": json.loads(r[4]).get("note") if r[4] else None,
+            }
+            for r in rows
+        ]
+
     def open_subjects(self, kind: str) -> list[str]:
         """The subjects of the open cases of one kind."""
         with self._store.reading() as conn:
