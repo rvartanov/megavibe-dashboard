@@ -334,6 +334,8 @@ async function showMine(ctx, boards, route) {
   if (!still(shown)) return;
   const mine = sortMine(answer.tasks.map((x) => named(ctx, x)));
   frame(ctx, "mine", boards, "", (mine.length ? rows(ctx, mine) : `<p class="ds-muted">${esc(ctx.t("tasks.none_mine"))}</p>`) + other);
+  // With no task of your own, what waits elsewhere is what there is to do: show it.
+  if (!mine.length) ctx.main.querySelector("#task-elsewhere")?.setAttribute("open", "");
   if (route.case) await fromCase(ctx, route.case);
 }
 
@@ -355,13 +357,14 @@ async function showBoard(ctx, boards, route) {
     : "";
   const drag = board.may.includes("move");
   // On a phone one column at a time: these tabs choose it. Wide screens show all four.
-  const columns = `<nav class="ds-tabs mvd-board-tabs" aria-label="${esc(t("tasks.columns"))}">${STATUSES.map((s) =>
+  const columns = `<nav class="ds-tabs mvd-tabs mvd-board-tabs" aria-label="${esc(t("tasks.columns"))}">${STATUSES.map((s) =>
     `<a href="${here}&amp;status=${s}"${s === current ? ' aria-current="true"' : ""}>${esc(columnName(ctx, board, s))} (${count(s)})</a>`).join("")}</nav>
     <div class="mvd-board">${STATUSES.map((s) => `<section class="mvd-column${s === current ? " mvd-column--current" : ""}" data-column="${s}" aria-labelledby="column-${s}">
       <h2 id="column-${s}">${esc(columnName(ctx, board, s))} <span class="ds-muted">${count(s)}</span></h2>
       ${of(s).length ? rows(ctx, of(s), { drag: drag && s !== "done" }) : `<p class="ds-muted">${esc(t("tasks.none_column"))}</p>`}</section>`).join("")}</div>
     <p class="ds-muted">${esc(t("tasks.closed_hint"))}</p>`;
   frame(ctx, "board", boards, board.name, chooser + columns);
+  main.querySelector(".mvd-board-tabs [aria-current]")?.scrollIntoView({ block: "nearest", inline: "nearest" });
   main.querySelector("[data-board] select")?.addEventListener("change", (event) => {
     location.hash = `${PAGE}?view=board&board=${encodeURIComponent(event.target.value)}`;
   });
@@ -413,12 +416,15 @@ async function showAll(ctx, boards, route) {
   if (route.old) query.set("old", "true");
   const tasks = (await ctx.json(`${API}/tasks?${query}`)).tasks.map((x) => named(ctx, x));
   if (!still(shown)) return;
-  const filters = `<form class="mvd-route-form" data-filter role="search">
-    ${field(t("tasks.search"), `<input class="ds-input" name="q" type="search" maxlength="200" value="${esc(route.query)}">`)}
-    <div class="ds-form-row">${field(t("tasks.field.status"), `<select class="ds-input" name="status">${options([["", t("tasks.any")], ...STATUSES.map((s) => [s, t(`tasks.status.${s}`)])], route.status)}</select>`)}
-    ${field(t("tasks.field.board"), `<select class="ds-input" name="board">${options([["", t("tasks.any")], ...boards.map((b) => [b.name, b.title])], route.board)}</select>`)}</div>
-    <label class="ds-check"><input type="checkbox" name="old"${route.old ? " checked" : ""}> ${esc(t("tasks.with_old"))}</label>
-    <div class="mvd-form-actions"><button class="ds-btn" type="submit">${esc(t("tasks.filter"))}</button></div></form>`;
+  // The search field and its button on one line; the narrower choices behind Filters, open when one is set.
+  const narrowed = route.status || route.board || route.old;
+  const filters = `<form class="mvd-search" data-filter role="search">
+    <div class="mvd-search__row">${field(t("tasks.search"), `<input class="ds-input" name="q" type="search" maxlength="200" value="${esc(route.query)}">`)}
+    <button class="ds-btn" type="submit">${esc(t("tasks.filter"))}</button></div>
+    <details${narrowed ? " open" : ""}><summary>${esc(t("tasks.filters"))}</summary><div class="mvd-search__filters">
+    ${field(t("tasks.field.status"), `<select class="ds-input" name="status">${options([["", t("tasks.any")], ...STATUSES.map((s) => [s, t(`tasks.status.${s}`)])], route.status)}</select>`)}
+    ${field(t("tasks.field.board"), `<select class="ds-input" name="board">${options([["", t("tasks.any")], ...boards.map((b) => [b.name, b.title])], route.board)}</select>`)}
+    <label class="ds-check"><input type="checkbox" name="old"${route.old ? " checked" : ""}> ${esc(t("tasks.with_old"))}</label></div></details></form>`;
   frame(ctx, "all", boards, route.board, filters + (tasks.length ? rows(ctx, tasks) : `<p class="ds-muted">${esc(t("tasks.none_found"))}</p>`));
   main.querySelector("[data-filter]").addEventListener("submit", (event) => {
     event.preventDefault();

@@ -1,6 +1,6 @@
 # One search
 
-The Search page looks through conversations, wiki pages, registers, the decision log and tasks
+The Search page looks through conversations, wiki pages, registers, the wiki log and tasks
 at once. Agents have the same in the MCP tool `mvd_search`; the API is `GET /api/core/search`.
 
 - **Words.** Every word must occur, in any order; capitals do not matter. At most 8 words.

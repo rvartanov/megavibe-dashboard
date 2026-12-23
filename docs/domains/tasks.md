@@ -85,8 +85,9 @@ page per task (`#/tasks?id=T-42`). Mine puts overdue tasks and those due today f
 a card moves it to a column or above another card; the buttons on the task do the same, so
 nothing needs dragging. Reception lists your tasks that are to do, due today or overdue.
 
-Under Mine a folded block "From elsewhere" lists the open cases and the approvals and proposals
-you may decide, from their own lists; they are not tasks. A case has "Make a task of this", there
+Under Mine a block "Also waiting for you" lists the open cases and the approvals and proposals
+you may decide, from their own lists; they are not tasks. It is folded while you have tasks of
+your own, and open when you have none. A case has "Make a task of this", there
 and on the Concierge page: it opens the add form with the case's name as the title, and the
 task links to the case. Closing the case does not close the task; the link then says "closed".
 
