@@ -120,8 +120,11 @@ def test_too_many_waiting_calls_answer_at_once(
     tools: Tools, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(machine_tools, "MAX_WAITING", 0)
+    tools.world.core.tools = None  # made again, now with no room for a waiting call
     fresh = Tools(tools.world)
+    began = time.monotonic()
     assert fresh.good("machine_action_run", {**RESTART, "wait": 50})["status"] == "waiting"
+    assert time.monotonic() - began < 5
 
 
 def test_a_token_that_ended_ends_the_wait(tools: Tools, monkeypatch: pytest.MonkeyPatch) -> None:

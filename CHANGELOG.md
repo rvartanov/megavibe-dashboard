@@ -1,6 +1,8 @@
 # Changelog / Wijzigingen
 
 ## Unreleased / Niet uitgebracht
+- The tests take well under half the time, on GitHub and on an own machine: what is the same for every app is worked out once (`tests/cheap_apps.py`). Nothing changes in MVD itself.
+- De tests duren ruim de helft korter, op GitHub en op een eigen machine: wat voor elke app gelijk is, wordt één keer uitgerekend (`tests/cheap_apps.py`). Aan MVD zelf verandert niets.
 - Monitoring reminds you of an open problem once a day instead of every hour; severity 1 stays every hour. Such a mail is called "Reminder", and the line about quiet hours is only there when there are quiet hours. A `github` check can accept known alerts until a day (`accepted_alerts`), so a leak without a fix does not hide the next one.
 - De bewaking herinnert je één keer per dag aan een open probleem in plaats van elk uur; ernst 1 blijft elk uur. Zo'n mail heet "Herinnering", en de regel over stille uren staat er alleen als er stille uren zijn. Een `github`-controle kan bekende meldingen tot een dag accepteren (`accepted_alerts`), zodat een lek zonder oplossing het volgende niet verbergt.
 - Visitors: programs that borrow the name of a recent Safari or Firefox, and one that always poses as the same old iPhone, now count as bots. Titles with a date or short numbers in them, as blogs and podcasts have, show in full; codes and telephone numbers still do not.

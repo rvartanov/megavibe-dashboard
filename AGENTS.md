@@ -73,7 +73,11 @@ uv run mypy
 npm ci --ignore-scripts --prefix tools/lint-js && npm run lint --prefix tools/lint-js
 npm ci --ignore-scripts --prefix tools/pages && tools/pages/run.sh  # every page in a browser, with axe
 PAGES_BROWSER=webkit tools/pages/run.sh  # the same in Safari's engine; CI does it too
-uv run pytest
+uv run pytest -n auto --dist worksteal   # every test, on all processors
 ```
+
+A test that builds an app gets it cheaply through [`tests/cheap_apps.py`](tests/cheap_apps.py): a
+copied database, the smallest password hash and validators made at first use. Give a wait in a
+test a short limit; a real pause of seconds counts in every run.
 
 Give every long command a time limit and keep temporary files outside the repository.
