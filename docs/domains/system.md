@@ -416,7 +416,8 @@ environment variable or a container's configuration. The page of the machine sho
 the sites, ports and certificates.
 
 - **Services and timers** come from `systemctl`: units that are enabled, running or failed.
-  Units that only another unit starts (`static`) and one-off units (`run-...`) are left out;
+  Units that only another unit starts (`static`) and one-off units with a name that systemd made
+  up (`run-u12.service`) are left out;
   instances with a changing name count as their template (`worker@.service`).
 - **Containers** come from the root program [`mvd-agent-facts`](monitoring.md#what-only-root-can-read)
   (`docker ps` or `podman ps`), because reading the socket itself would make the agent root.
