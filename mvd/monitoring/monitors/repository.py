@@ -14,15 +14,17 @@ This module knows what to ask and what the answers mean. How GitHub is reached i
 business: the app hands it a ``Connect`` (the security domain's GitHub App), which gives a
 read-only :class:`Connection` for one repository.
 
-Settings: repository (``owner/name``, required), stale_days (14), timeout_seconds (30).
+Settings: repository (``owner/name``, required), stale_days (14), timeout_seconds (30), and
+accepted_alerts: known advisories that count no longer until a day, ``GHSA-xxxx-xxxx-xxxx
+2027-02-01`` each. Any other alert still counts, and from that day this one does again.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Collection, Mapping
 from contextlib import AbstractContextManager
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any, Protocol
 from urllib.parse import quote
 
@@ -31,10 +33,11 @@ from mvd.monitoring.monitors.common import Field, result, setting_int, timeout, 
 from mvd.monitoring.registry import Check
 
 TYPE = "github"
-SETTINGS = frozenset({"repository", "stale_days", "timeout_seconds"})
+SETTINGS = frozenset({"repository", "stale_days", "timeout_seconds", "accepted_alerts"})
 FIELDS = (
     Field("repository", "text", required=True),
     Field("stale_days", "int", default=14, minimum=2, maximum=365),
+    Field("accepted_alerts", "list"),
     timeout_field(30.0),
 )
 # Several requests per look: more often is no use and costs GitHub's limit per hour.
@@ -116,6 +119,30 @@ def _repository(check: Check) -> str:
     return value
 
 
+def accepted(check: Check) -> dict[str, date]:
+    """The advisories somebody accepted for now, each with the day it counts again."""
+    entries = check.settings.get("accepted_alerts", [])
+    found: dict[str, date] = {}
+    for entry in entries if isinstance(entries, list) else [entries]:
+        words = entry.split() if isinstance(entry, str) else []
+        try:
+            advisory, day = words
+            if not _GHSA.fullmatch(advisory):
+                raise ValueError(advisory)
+            found[advisory] = date.fromisoformat(day)
+        except ValueError:
+            raise ValueError(
+                f"check {check.id}: accepted_alerts takes an advisory and a day each,"
+                " like 'GHSA-xxxx-xxxx-xxxx 2027-02-01'"
+            ) from None
+    return found
+
+
+def _accepted_now(check: Check, now: datetime) -> dict[str, date]:
+    today = now.astimezone(UTC).date()
+    return {advisory: day for advisory, day in accepted(check).items() if today < day}
+
+
 def link(check: Check) -> str | None:
     """Where a person looks further."""
     try:
@@ -133,6 +160,7 @@ def validate(check: Check) -> None:
         raise ValueError(f"check {check.id}: stale_days must be 2 or more")
     if check.interval_seconds < MIN_INTERVAL:
         raise ValueError(f"check {check.id}: interval_seconds must be {MIN_INTERVAL} or more")
+    accepted(check)
     timeout(check)
 
 
@@ -197,9 +225,16 @@ class _Look:
         checks = self._read(f"/commits/{sha}/check-runs?per_page=100")["check_runs"]
         return "failing" if any(c["conclusion"] in FAILING for c in checks) else None
 
-    def alerts(self, kind: str, permission: str) -> str:
-        """``open``, ``none``, ``off`` (at GitHub) or ``no_access`` (for the App)."""
-        return self.alert_list(kind, permission, 1)[0]
+    def alerts(self, kind: str, permission: str, skip: Collection[str] = ()) -> str:
+        """``open``, ``none``, ``off`` (at GitHub), ``no_access`` (for the App), or ``accepted``
+        when the advisories in ``skip`` are all that is open."""
+        state, found = self.alert_list(kind, permission, MOST_ASKED if skip else 1)
+        # A full page may have more behind it: then it stays open.
+        if state == "open" and skip and len(found) < MOST_ASKED:
+            advisories = [alert["security_advisory"]["ghsa_id"] for alert in found]
+            if all(advisory in skip for advisory in advisories):
+                return "accepted"
+        return state
 
     def alert_list(self, kind: str, permission: str, most: int) -> tuple[str, list[Any]]:
         """The state of :meth:`alerts`, and the newest open alerts as GitHub gives them."""
@@ -225,7 +260,7 @@ def _word(value: object) -> str | None:
     return line[:MAX_ALERT_TEXT] or None
 
 
-def _dependency(alert: Any, address: str) -> dict[str, Any]:
+def _dependency(alert: Any, address: str, skip: Mapping[str, date]) -> dict[str, Any]:
     package, advisory = alert["dependency"]["package"], alert["security_advisory"]
     flaw = alert["security_vulnerability"]
     severity, ghsa = flaw["severity"], advisory.get("ghsa_id")
@@ -238,12 +273,13 @@ def _dependency(alert: Any, address: str) -> dict[str, Any]:
         "advisory": ghsa if isinstance(ghsa, str) and _GHSA.fullmatch(ghsa) else None,
         "affected": _word(flaw.get("vulnerable_version_range")),
         "fixed_in": _word((flaw.get("first_patched_version") or {}).get("identifier")),
+        "accepted_until": skip[ghsa].isoformat() if ghsa in skip else None,
         # Made here from the number: no address of an answer becomes a link.
         "link": f"{address}/security/dependabot/{int(alert['number'])}",
     }
 
 
-def _secret(alert: Any, address: str) -> dict[str, Any]:
+def _secret(alert: Any, address: str, _skip: Mapping[str, date]) -> dict[str, Any]:
     """What kind of secret, never the secret itself."""
     return {
         "name": _word(alert.get("secret_type_display_name")) or _word(alert.get("secret_type")),
@@ -260,6 +296,7 @@ def open_alerts(connect: Connect | None, check: Check) -> dict[str, Any]:
         ("dependencies", "dependabot", "vulnerability_alerts", _dependency),
         ("secrets", "secret-scanning", "secret_scanning_alerts", _secret),
     )
+    skip = _accepted_now(check, datetime.now(UTC))
     out: dict[str, Any] = {"error": None}
     try:
         if connect is None:
@@ -268,7 +305,7 @@ def open_alerts(connect: Connect | None, check: Check) -> dict[str, Any]:
             look = _Look(connection, datetime.now(UTC))
             for name, kind, permission, read in kinds:
                 state, found = look.alert_list(kind, permission, MOST_ASKED)
-                alerts = [read(alert, address) for alert in found]
+                alerts = [read(alert, address, skip) for alert in found]
                 alerts.sort(key=lambda a: rank.get(str(a.get("severity")), len(rank)))
                 out[name] = {
                     "state": state,
@@ -348,6 +385,13 @@ def _judge(
                     f"de App mag meldingen over {nl} niet lezen",
                 )
             )
+    if alerts["dependency_alerts"] == "accepted":
+        said.append(
+            (
+                "a known alert about a dependency is accepted for now",
+                "een bekende melding over een afhankelijkheid is voorlopig geaccepteerd",
+            )
+        )
     en, nl = ("; ".join(parts) + "." for parts in zip(*said, strict=True))
     return status, en[0].upper() + en[1:], nl[0].upper() + nl[1:]
 
@@ -358,6 +402,7 @@ def monitor(connect: Connect | None) -> Callable[[Check, datetime], Observation]
     def run(check: Check, now: datetime) -> Observation:
         validate(check)
         stale_days = setting_int(check, "stale_days", 14)
+        skip = _accepted_now(check, now)
         try:
             if connect is None:
                 raise NoConnection("github_not_set_up")
@@ -367,7 +412,7 @@ def monitor(connect: Connect | None) -> Callable[[Check, datetime], Observation]
                 pulls = look.pull_requests(stale_days)
                 alerts = {
                     "secret_alerts": look.alerts("secret-scanning", "secret_scanning_alerts"),
-                    "dependency_alerts": look.alerts("dependabot", "vulnerability_alerts"),
+                    "dependency_alerts": look.alerts("dependabot", "vulnerability_alerts", skip),
                 }
         except NoConnection as exc:
             # Not knowing is never healthy, but it says nothing bad about the repository.
