@@ -57,15 +57,16 @@ def _setup(core: Core) -> tuple[Principal, Principal, Principal]:
 
 
 def test_a_new_case_and_news_wake_the_concierge_once_each(core: Core) -> None:
+    start = datetime.now(UTC)
     _, concierge, _ = _setup(core)
     data = {"check": "c1", "incident": 1, "severity": "high", "status": "down", "system": "s"}
     core.events.publish("monitoring.incident.opened", "monitoring", data)
     inbox = Inbox()
-    assert core.wakes.deliver_due(inbox, now=T0) == 0  # whoever caused it may clear it
-    assert core.wakes.deliver_due(inbox, now=T0 + SOON) == 1
+    assert core.wakes.deliver_due(inbox, now=start) == 0  # whoever caused it may clear it
+    assert core.wakes.deliver_due(inbox, now=start + SOON) == 1
     assert inbox.entities == [concierge.id]
     core.events.publish("monitoring.incident.opened", "monitoring", data)  # the same again
-    assert core.wakes.deliver_due(inbox, now=T0 + 2 * SOON) == 0
+    assert core.wakes.deliver_due(inbox, now=start + 2 * SOON) == 0
 
 
 def test_a_message_wakes_the_concierge_and_a_reply_the_asker(core: Core) -> None:
@@ -102,28 +103,31 @@ def _incident(core: Core, what: str, number: int = 1, **more: Any) -> None:
 
 
 def test_a_watching_role_is_woken_for_what_is_still_open(core: Core) -> None:
+    start = datetime.now(UTC)
     person, concierge, _ = _setup(core)
     watcher = _watcher(core, person, watch=True)
     _watcher(core, person, watch=False)
     _incident(core, "opened", severity=2)
     inbox = Inbox()
-    core.wakes.deliver_due(inbox, now=T0 + SOON)
+    core.wakes.deliver_due(inbox, now=start + SOON)
     assert sorted(inbox.entities) == sorted([concierge.id, watcher.id])
     # It recovers: nobody is called for that, and nobody is reminded of it either.
     _incident(core, "closed", how="recovered")
     for minutes in (10, 70, 200):
-        assert core.wakes.deliver_due(inbox, now=T0 + timedelta(minutes=minutes)) == 0
+        assert core.wakes.deliver_due(inbox, now=start + timedelta(minutes=minutes)) == 0
 
 
 def test_the_worst_kind_does_not_wait(core: Core) -> None:
+    start = datetime.now(UTC)
     _, concierge, _ = _setup(core)
     _incident(core, "opened", severity=1)
     inbox = Inbox()
-    core.wakes.deliver_due(inbox, now=T0)
+    core.wakes.deliver_due(inbox, now=start)
     assert inbox.entities == [concierge.id]
 
 
 def test_nobody_is_woken_for_a_case_that_is_over_or_picked_up(core: Core) -> None:
+    start = datetime.now(UTC)
     _, concierge, _ = _setup(core)
     cases = Cases(core.store)
     _incident(core, "opened", 1, severity=2)
@@ -132,7 +136,7 @@ def test_nobody_is_woken_for_a_case_that_is_over_or_picked_up(core: Core) -> Non
     [case] = cases.all(open_only=True)
     cases.note(concierge, case.id, "I am on it")
     inbox = Inbox()
-    assert core.wakes.deliver_due(inbox, now=T0 + SOON) == 0
+    assert core.wakes.deliver_due(inbox, now=start + SOON) == 0
     option = core.wakes.get(concierge.id)
     assert option is not None
     assert option.pending_since is None
@@ -142,7 +146,7 @@ def test_nobody_is_woken_for_a_case_that_is_over_or_picked_up(core: Core) -> Non
         "monitoring",
         {"check": "c2", "incident": 3, "severity": 3, "status": "down", "system": "s"},
     )
-    assert core.wakes.deliver_due(inbox, now=T0 + 2 * SOON) == 1
+    assert core.wakes.deliver_due(inbox, now=start + 2 * SOON) == 1
 
 
 def test_a_wildcard_grant_does_not_make_a_role_watch(core: Core) -> None:
@@ -166,17 +170,19 @@ def test_a_scoped_watch_grant_does_not_make_a_role_watch(core: Core) -> None:
 
 
 def test_a_case_goes_along_with_what_is_called_for_anyway(core: Core) -> None:
+    start = datetime.now(UTC)
     _, concierge, asker = _setup(core)
     _incident(core, "opened", severity=2)
     Threads(core.store, core.audit, core.wakes).open(asker, "hello")
     inbox = Inbox()
-    assert core.wakes.deliver_due(inbox, now=T0) == 1
+    assert core.wakes.deliver_due(inbox, now=start) == 1
     # The agent was told, so its reminder still knows the case is open.
-    assert core.wakes.deliver_due(inbox, now=T0 + timedelta(minutes=62)) == 1
+    assert core.wakes.deliver_due(inbox, now=start + timedelta(minutes=62)) == 1
     assert inbox.entities == [concierge.id] * 2
 
 
 def test_news_does_not_put_a_wake_off_for_ever(core: Core) -> None:
+    start = datetime.now(UTC)
     _setup(core)
     for number in range(1, 4):
         core.events.publish(
@@ -188,6 +194,6 @@ def test_news_does_not_put_a_wake_off_for_ever(core: Core) -> None:
         conn.execute(
             "UPDATE concierge_case_entry SET at = ? WHERE seq ="
             " (SELECT MIN(seq) FROM concierge_case_entry)",
-            ((T0 - SOON).isoformat(),),
+            ((start - SOON).isoformat(),),
         )
-    assert core.wakes.deliver_due(Inbox(), now=T0) == 1
+    assert core.wakes.deliver_due(Inbox(), now=start) == 1
