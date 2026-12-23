@@ -221,9 +221,12 @@ of access to management and to information. The hub and MVD are where that is ma
 20. **People read a display name; everything else keeps the name.** An agent and a role can have
     one display name (`Finance`, `Agent A`), which pages show in lists, tasks and the log. Keys,
     scopes, machine policies and the audit record keep the name, and nothing is found by a display
-    name. It is never the name or display name of another person or agent, or of another role, so
-    nobody is taken for someone else. Setting it takes the same right and strong sign-in as the
-    change of a name, and nobody does it for a role they fill.
+    name. An agent is never shown under what another agent or a person is called, a role never
+    under what another role or a person is called, and neither under words the pages use for
+    something else, so nobody is taken for someone else; capitals, accents, spaces and
+    punctuation make no difference. An agent and a role may read the same, as when the one fills
+    the other. Only a person sets it, in a strong sign-in and with the right to manage agents or
+    roles, and nobody does it for a role they fill.
 
 ## What this ADR does not decide yet
 

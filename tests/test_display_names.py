@@ -29,13 +29,22 @@ def admin(core: Core) -> Principal:
 
 @pytest.mark.parametrize(
     ("text", "shown"),
-    [("  Agent   A ", "Agent A"), ("Financiën & co.", "Financiën & co."), ("", None), (None, None)],
+    [("  Agent   A ", "Agent A"), ("Financiën & Co.", "Financiën & Co."), ("", None), (None, None)],
 )
 def test_what_a_display_name_becomes(text: str | None, shown: str | None) -> None:
     assert clean_display_name(text) == shown
 
 
-@pytest.mark.parametrize("text", ["x" * 49, "a\u202eb", "a\u200bb", "<b>", "role:x", "-a", "a=b"])
+@pytest.mark.parametrize(
+    "text",
+    [
+        *("x" * 49, "a\u202eb", "a\u200bb", "<b>", "role:x", "-a", "a=b", "a_b", "a, b"),
+        # Invisible, blank or another script's letter in place of a Latin one.
+        *("robin\u034f", "robin\ufe0f", "robin\u3164", "ro\u115fbin", "r\u043ebin"),
+        # What the pages say for someone else.
+        *("MVD itself", "mvd  zelf", "Me", "Niemand", "person-a (role admin)", "Role finance"),
+    ],
+)
 def test_what_is_no_display_name(text: str) -> None:
     with pytest.raises(IdentityError):
         clean_display_name(text)
@@ -47,7 +56,7 @@ def test_an_agent_is_never_shown_as_someone_else(core: Core, admin: Principal) -
     # Its own name in another shape is fine.
     assert ids.set_display_name(one.id, "Agent-A") == "Agent-A"
     assert ids.set_display_name(one.id, "Helper") == "Helper"
-    for taken in ("Person-A", "AGENT-A", "helper"):
+    for taken in ("Person-A", "AGENT-A", "Agent A", "helper", "Hélper.", "Person A"):
         with pytest.raises(IdentityError, match="in use"):
             ids.set_display_name(two.id, taken)
     # Nor does anyone new get a name that is shown for another.
@@ -68,7 +77,7 @@ def test_a_role_is_never_shown_as_another(core: Core, admin: Principal) -> None:
     one, two = roles.create_role("role-a", by=admin), roles.create_role("role-b", by=admin)
     roles.describe_role(one.id, by=admin, name="role-a", alias="helper", description="")
     assert roles.set_display_name(one.id, "Finance", by=admin).display_name == "Finance"
-    for taken in ("ROLE-A", "Helper", "finance"):
+    for taken in ("ROLE-A", "Helper", "finance", "Person A"):
         with pytest.raises(RoleError, match="in use"):
             roles.set_display_name(two.id, taken, by=admin)
     with pytest.raises(RoleError, match="in use"):
@@ -90,7 +99,7 @@ def test_whoever_fills_a_role_does_not_name_it(core: Core, admin: Principal) -> 
     core.permissions.grant(person, by=admin, role="admin")
     core.roles.assign(role.id, by=admin, principal=person)
     with pytest.raises(RoleError, match="fill"):
-        core.roles.set_display_name(role.id, "Role A", by=person)
+        core.roles.set_display_name(role.id, "Boss", by=person)
 
 
 def test_the_api_names_only_for_who_may_read_and_the_record_keeps_the_name(

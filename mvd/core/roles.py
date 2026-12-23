@@ -230,7 +230,8 @@ class Roles:
 
     def set_display_name(self, role_id: str, text: str | None, *, by: Principal) -> Role:
         """What people read instead of the role's name; None or empty: the name itself. It is
-        never what another role is called, and like the name not for whoever fills the role."""
+        never what another role or a person is called, and like the name not for whoever fills
+        the role."""
         self._check_authority(by)
         try:
             shown = clean_display_name(text)
@@ -245,12 +246,9 @@ class Roles:
             ):
                 raise RoleError("nobody renames a role they fill")
             others = [r for r in self.roles() if r.id != role.id]
-            if shown and any(
-                same_name(shown, n)
-                for r in others
-                for n in (r.name, r.alias, r.display_name)
-                if n is not None
-            ):
+            taken = [n for r in others for n in (r.name, r.alias, r.display_name) if n]
+            taken += [p.name for p in self._identities.all() if p.kind is Kind.PERSON]
+            if shown and any(same_name(shown, n) for n in taken):
                 raise RoleError(f"role name already in use: {shown!r}")
             conn.execute("UPDATE role SET display_name = ? WHERE id = ?", (shown, role.id))
         return replace(role, display_name=shown)

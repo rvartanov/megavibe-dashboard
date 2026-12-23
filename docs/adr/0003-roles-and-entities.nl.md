@@ -224,10 +224,12 @@ geregeld wordt.
 20. **Mensen lezen een weergavenaam; al het andere houdt de naam.** Een agent en een rol kunnen één
     weergavenaam hebben (`Financiën`, `Agent A`), die de pagina's tonen in lijsten, taken en het
     logboek. Sleutels, bereiken, machineregels en de audit houden de naam, en niets wordt op een
-    weergavenaam gevonden. Hij is nooit de naam of weergavenaam van een andere persoon of agent, of
-    van een andere rol, zodat niemand voor een ander wordt aangezien. Hem zetten vraagt hetzelfde
-    recht en dezelfde sterke aanmelding als een naam wijzigen, en niemand doet het voor een rol
-    die hij zelf vervult.
+    weergavenaam gevonden. Een agent heet nooit zoals een andere agent of een persoon, een rol nooit
+    zoals een andere rol of een persoon, en geen van beide zoals woorden die de pagina's voor iets
+    anders gebruiken, zodat niemand voor een ander wordt aangezien; hoofdletters, accenten, spaties
+    en leestekens maken geen verschil. Een agent en een rol mogen wel hetzelfde heten, zoals wanneer
+    de een de ander vervult. Alleen een persoon zet hem, met een sterke aanmelding en het recht om
+    agents of rollen te beheren, en niemand doet het voor een rol die hij zelf vervult.
 
 ## Wat deze ADR nog niet beslist
 

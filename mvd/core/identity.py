@@ -26,6 +26,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 
+from mvd.core.i18n import LANGUAGES, catalogue
 from mvd.core.storage import Migration, Schema, Store, utc_now
 
 log = logging.getLogger(__name__)
@@ -38,6 +39,10 @@ ACTOR_ROLES_MAX = 600  # characters of extra role names in an audit actor
 SEEN_SECONDS = 60  # a visit is written at most this often
 NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,47}")
 DISPLAY_NAME_MAX = 48
+# What the pages call MVD, its command line, the reader and nobody, and how they start the name
+# of a role or a group: never the display name of an agent or a role.
+RESERVED_TEXTS = ("actor.system", "actor.operator", "tasks.owner.me", "tasks.unowned")
+RESERVED_FIRST = frozenset({"role", "rol", "group", "groep"})
 
 SCHEMA = Schema(
     "identity",
@@ -307,24 +312,34 @@ class IdentityError(ValueError):
 
 
 def clean_display_name(text: str | None) -> str | None:
-    """A display name as it is stored, or None for none. Letters and digits of any language,
-    single spaces and a little punctuation: nothing invisible, nothing that turns the text
-    around it."""
+    """A display name as it is stored, or None for none: Latin letters (with accents), digits,
+    single spaces and ``. & -``. No letter of another script that looks like a Latin one,
+    nothing invisible, and never words the pages use for someone else."""
     shown = " ".join(unicodedata.normalize("NFKC", text or "").split())
     if not shown:
         return None
     if len(shown) > DISPLAY_NAME_MAX:
         raise IdentityError(f"a display name has at most {DISPLAY_NAME_MAX} characters")
     if not shown[0].isalnum() or not all(
-        c in " .,'&()_-" or unicodedata.category(c)[0] in "LMN" for c in shown
+        c in " .&-0123456789" or (c.isalpha() and unicodedata.name(c, "").startswith("LATIN "))
+        for c in shown
     ):
-        raise IdentityError("a display name has letters, digits, spaces and . , ' & ( ) _ -")
+        raise IdentityError("a display name has Latin letters, digits, spaces and . & -")
+    taken = (texts[key] for texts in map(catalogue, LANGUAGES) for key in RESERVED_TEXTS)
+    if shown.casefold().split()[0] in RESERVED_FIRST or any(same_name(shown, t) for t in taken):
+        raise IdentityError(f"the pages use {shown!r} for something else")
     return shown
 
 
+def _bare(name: str) -> str:
+    parts = unicodedata.normalize("NFKD", name.casefold())
+    return "".join(c for c in parts if c.isalnum())
+
+
 def same_name(one: str, other: str) -> bool:
-    """Whether a reader would take two names for the same."""
-    return one.casefold() == other.casefold()
+    """Whether a reader could take two names for the same: capitals, accents, spaces and
+    punctuation do not tell them apart."""
+    return _bare(one) == _bare(other)
 
 
 def new_token() -> str:
@@ -474,7 +489,8 @@ class Identities:
 
     def set_display_name(self, principal_id: str, text: str | None) -> str | None:
         """What people read instead of an agent's name; None or empty: the name itself. It is
-        never the name or display name of someone else, so nobody is taken for another."""
+        never the name or display name of another person or agent, so nobody is taken for
+        another. An agent may be shown under the name of a role, such as the one it fills."""
         shown = clean_display_name(text)
         with self._store.unit() as conn:
             one = self.get(principal_id)

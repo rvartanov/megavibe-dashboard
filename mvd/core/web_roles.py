@@ -244,9 +244,10 @@ def routes(api: APIRouter, core: Core) -> None:
 
     @api.put("/estate/roles/{role_id}/display-name")
     def role_display_name(
-        role_id: str, body: DisplayName, who: CallerDep, request: Request
+        role_id: str, body: DisplayName, who: BrowserDep, request: Request
     ) -> dict[str, Any]:
-        """What people read instead of the role's name; everything else keeps the name."""
+        """What people read instead of the role's name; everything else keeps the name. Only
+        a person sets it, in a strong sign-in."""
         person_strong(request, who, MANAGE, f"role:{role_id}")
         role = perform(
             core,

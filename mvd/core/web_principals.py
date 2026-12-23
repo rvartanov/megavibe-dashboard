@@ -115,10 +115,11 @@ def routes(api: APIRouter, core: Core) -> None:
 
     @api.put("/principals/{principal_id}/display-name")
     def display_name(
-        principal_id: str, body: DisplayName, who: CallerDep, request: Request
+        principal_id: str, body: DisplayName, who: BrowserDep, request: Request
     ) -> dict[str, Any]:
         """What people read instead of an agent's name; keys, scopes and the record keep the
-        name. People go by it, so it takes a strong sign-in."""
+        name. People go by it, so only a person sets it, in a strong sign-in; no agent does,
+        for itself or another."""
         scope = f"principal:{principal_id}"
         person_strong(request, who, MANAGE, scope)
 
