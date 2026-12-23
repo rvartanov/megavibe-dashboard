@@ -93,7 +93,8 @@ def used_by_others(core: Core, of: Role) -> bool:
 def agent(core: Core, fills: Role, name: str) -> Principal:
     """The agent of MVD itself in the role, without any key. An agent with this name that is
     nothing more than that (:func:`_bare`) is taken over, and is then nobody's but MVD's; when the
-    name is in use otherwise, another one is made."""
+    name is in use otherwise, another one is made. Paused, or taken out of the role before, it stays
+    so: somebody chose that."""
     with core.store.unit() as conn:
         found: Principal | None = None
         for wanted in (name, f"{name}-ai", *(f"{name}-ai-{n}" for n in range(2, 100))):
@@ -103,7 +104,7 @@ def agent(core: Core, fills: Role, name: str) -> Principal:
                 made = f"principal:{found.id} name={wanted}"
                 core.audit.append(ACTOR, "core.principal.manage", made, "ok")
                 break
-            if there.kind is Kind.AGENT and there.active and _bare(core, there, fills):
+            if there.kind is Kind.AGENT and _bare(core, there, fills):
                 found = there
                 conn.execute(
                     "UPDATE principal SET created_by = NULL, connection_of = NULL WHERE id = ?",
@@ -114,7 +115,8 @@ def agent(core: Core, fills: Role, name: str) -> Principal:
                 break
         if found is None:
             raise IdentityError(f"no name left for {name}")
-        if core.roles.live_assignment_of(fills.id, found) is None:
+        before = [a for a in core.roles.assignments(fills.id) if a.principal == found.id]
+        if not before:
             assignment = "a_" + secrets.token_hex(8)
             conn.execute(
                 "INSERT INTO assignment (id, role, principal, grp, created_by, created_at)"
