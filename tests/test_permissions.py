@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -9,7 +10,7 @@ import pytest
 from mvd.core import identity, permissions
 from mvd.core.actions import Action, ActionRegistry, Risk
 from mvd.core.identity import Identities, Kind, Principal
-from mvd.core.permissions import GrantError, Holder, Permissions, RoleTemplate
+from mvd.core.permissions import GrantError, Holder, Mode, Permissions, RoleTemplate
 from mvd.core.storage import Store
 
 ACTIONS = (
@@ -293,3 +294,30 @@ def test_a_domain_spells_its_scopes_one_way(env: tuple[Permissions, Identities])
     assert not perms.allowed(who, "monitoring.incident.close", "repo:acme/app")
     # Other scope types keep only the general rules.
     perms.grant(who, **grant, scope="service:Web")  # type: ignore[arg-type]
+
+
+def test_within_another_principal_needs_both_on_the_same_object(
+    env: tuple[Permissions, Identities],
+) -> None:
+    perms, ids = env
+    person, agent = _who(ids, "a"), _who(ids, "b")
+    read, close = "monitoring.incident.read", "monitoring.incident.close"
+    perms.grant(person, by=person, bootstrap=True, pattern=read, scope="host:one")
+    perms.grant(person, by=person, bootstrap=True, pattern=close)
+    perms.grant(person, by=person, bootstrap=True, pattern="security.secret.read")
+    perms.grant(agent, by=agent, bootstrap=True, pattern=read, excluded=["host:two"])
+    perms.grant(agent, by=agent, bootstrap=True, pattern=close, mode="approve")
+    both = replace(person, within=agent)
+    assert perms.allowed(both, read, "host:one")
+    assert not perms.allowed(both, read, "host:two")  # neither the person nor the agent
+    assert not perms.allowed(both, read, "host:three")  # the agent only
+    assert not perms.allowed(both, "security.secret.read")  # the person only
+    assert perms.mode(person, close) is Mode.FREE
+    assert perms.mode(both, close) is Mode.APPROVE
+    assert set(perms.allowed_actions(both)) == {read, close}
+    perms.grant(person, by=person, bootstrap=True, pattern=read)
+    assert perms.allowed(both, read, "host:three")
+    assert not perms.allowed(both, read, "host:two")  # the agent's exception
+    gone = replace(both, within=replace(agent, active=False))
+    assert perms.allowed_actions(gone) == []
+    assert not perms.allowed(gone, read, "host:one")

@@ -258,6 +258,10 @@ class Principal:
     # On a remembered device whose sign-in no longer counts as strong (see ``sessions``): the
     # person is signed in, but a risky action asks for the passkey first (``Core.perform``).
     lapsed: bool = field(default=False, compare=False)
+    # Set when this principal may do no more than another one may as well (ADR 0023 decision 3:
+    # what the Concierge looks up for a person stays within its own role): every check asks both,
+    # on the same object.
+    within: Principal | None = None
 
     @property
     def actor(self) -> str:
