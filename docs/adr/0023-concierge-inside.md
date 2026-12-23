@@ -1,6 +1,6 @@
 # ADR 0023: The Concierge runs inside MVD
 
-- Status: proposed, 22-12-2026. Step 1, step 2 without orders on machines, and step 3 are built and off by default ([concierge](../domains/concierge.md))
+- Status: proposed, 22-12-2026. Steps 1 to 3 and the first part of step 4 are built and off by default ([concierge](../domains/concierge.md))
 - Builds on: [ADR 0003](0003-roles-and-entities.md) decision 18, [ADR 0004](0004-concierge.md),
   [ADR 0009](0009-concierge-watches.md), [ADR 0011](0011-one-product.md) decisions 7 and 8
 - Amends: ADR 0004 decision 1 ("MVD does not run a model itself") and decision 8 (what it sees);
@@ -45,6 +45,7 @@ instructions to the model only make it useful; no safety rests on them.
    | Read, notes, tasks, handing on | does it | does it |
    | A change inside MVD that can be undone | does it | does it and reports it |
    | What reaches outside (DNS, routes, publishing, mail for someone) | does it | asks first |
+   | An action from a machine's own list | asks, with the exact action | asks first |
    | A free command on a server | asks, with the exact command | asks first |
    | Permanent deletion, access and rights, money | asks | asks |
 
@@ -85,15 +86,19 @@ instructions to the model only make it useful; no safety rests on them.
 Each step is off until the maintainer turns it on.
 
 1. **Talk.** It answers in the panel and on the page, and only reads. Settings, limit, stop, log.
-2. **Do what a person asks**, along the table above. Orders on machines come later: a machine takes
-   them from a role, and its own policy decides, so they do not fit "with the person's rights".
+2. **Do what a person asks**, along the table above. Orders on machines come in step 4.
 3. **Pick up cases, tasks and requests by itself**, and hand on what belongs to another role. The
    other roles then stop following the same cases. It is not woken for a case its own work cleared,
    and looks at one subject at most three times a day, so it cannot keep itself busy. What it finds
    is a note on the case for everyone who may read cases, so it reads less than for a person.
    Its own tasks go the same way: a comment, and MVD closes the task or puts it on waiting. It does for a
    task only what everyone who wrote on it may do as well.
-4. **A tool for every function** that has none yet.
+4. **A tool for every function** that has none yet. First the actions from a machine's own list. A
+   machine takes orders from a role (ADR 0016), so here the role asks, within the rights of the
+   person or of everyone who wrote on the task, and the machine's own policy must name the role. A
+   person approves every order. The model gets the status and the exit code. Free commands stay
+   out: without their output, which decision 6 keeps from the model, they are of no use to it.
+   Then what can be closed (a case can be opened again), and the pages that have no tools yet.
 
 ## Alternatives
 

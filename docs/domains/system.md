@@ -607,6 +607,10 @@ stopped at the agent's next contact.
   and "stop all" all cancel what waits and stop what runs. A token that only expires or is renewed
   does not.
 - A machine has at most 20 waiting orders, 10 of one entity.
+- The AI of the Concierge gives orders for someone ([concierge](concierge.md)). MVD keeps for whom, and
+  that person's rights (for a task, of everyone who wrote on it) are checked as well: when the order is
+  given, when the machine fetches it and while it runs. Such an order is shown to and stopped by the
+  role for the same person only, and there are no sessions for someone.
 - The signing key is `machine-order.key` next to the database (mode 0600, made on first use). It is
   not in the database or its backups. After a restore without it MVD makes a new one, and its public
   half (`GET /order-key`) has to be put on every machine by hand.

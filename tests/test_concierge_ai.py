@@ -467,7 +467,8 @@ def test_what_is_risky_waits_for_an_approval(core: Core, maintainer: Principal) 
         assert tool.action is not None
         for action in (tool.action, *runner.ALSO.get(name, ())):
             found = core.actions.get(action)
-            assert found.risk is not Risk.READ
+            # The tools for machines ask the right of the order themselves.
+            assert found.risk is not Risk.READ or name in runner.AS_ROLE
             if found.risk is Risk.RISKY or found.person_decides:
                 assert core.permissions.mode(acting, action) in (None, Mode.APPROVE)
 
@@ -475,12 +476,12 @@ def test_what_is_risky_waits_for_an_approval(core: Core, maintainer: Principal) 
 def test_a_tool_that_changes_or_a_reserved_argument_does_nothing(
     core: Core, maintainer: Principal, fake: Any
 ) -> None:
-    changing = "concierge_case_close"
+    changing = "machine_run"
     assert tools_of(core)[changing].read_only is False
     provider = fake(
         _answer(
             "",
-            (changing, {"case": "cs_1", "note": "x"}),
+            (changing, {"session": "ms_1", "command": "x"}),
             ("concierge_cases", {"mvd_instruction": "concierge:th_0000000000000000#1"}),
             ("concierge_cases", "not an object"),
         ),
