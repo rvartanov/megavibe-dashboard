@@ -939,7 +939,15 @@ class Permissions:
 
     def mode(self, principal: Principal, action: str, scope: str | None = None) -> Mode | None:
         """How ``principal`` may do ``action`` on ``scope``: the strictest mode of the
-        grants that cover it, or None when no grant does. Reads are always ``free``."""
+        grants that cover it, or None when no grant does. Reads are always ``free``. For a
+        principal ``within`` another one both must have it, and the stricter mode counts."""
+        if principal.within is not None:
+            both = [
+                self.mode(p, action, scope)
+                for p in (replace(principal, within=None), principal.within)
+            ]
+            modes = [m for m in both if m is not None]
+            return strictest(modes) if len(modes) == len(both) else None
         if not principal.active:
             return None
         try:
@@ -1017,6 +1025,10 @@ class Permissions:
 
     def allowed_actions(self, principal: Principal) -> list[str]:
         """Every action name the principal may do on some object."""
+        if principal.within is not None:
+            other = set(self.allowed_actions(principal.within))
+            own = self.allowed_actions(replace(principal, within=None))
+            return [a for a in own if a in other]
         if not principal.active:
             return []
         patterns = [p for g in self.effective_grants(principal) for p in self._patterns(g)]
