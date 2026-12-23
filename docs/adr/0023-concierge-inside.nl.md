@@ -24,8 +24,10 @@ code. De instructies aan het model maken het alleen nuttig; geen beveiliging rus
    model, voert de gevraagde tools uit langs dezelfde weg als elke andere aanroeper (`run_tool`,
    `Core.perform`) en zet het antwoord in het gesprek. Een agent van buiten of een persoon kan de
    rol nog steeds vervullen. Alles werkt ook zonder.
-2. **Een eigen agent.** Hij werkt als één agent (standaard `concierge`) die de rol `concierge`
-   vervult. Die wordt gemaakt zonder sleutel, want die heeft hij niet nodig. Wie sleutels mag
+2. **Een eigen agent, die bij MVD hoort.** Hij werkt als één agent (`concierge`) die de rol
+   `concierge` vervult. MVD maakt beide zelf, met hun rechten, dus een AI kiezen en de sleutel geven
+   is alles; werkt er iemand anders in de rol, dan geeft MVD die niet vanzelf rechten. De agent heeft
+   geen sleutel, want die heeft hij niet nodig. Wie sleutels mag
    uitgeven en alle rechten van de rol heeft, kan er wel een maken, zoals bij elke agent; dat staat
    in het logboek. Eindigt de toewijzing, dan stopt zijn werk meteen. Hij werkt alleen als die rol,
    wat de agent verder ook mag.

@@ -141,9 +141,10 @@ async function showList(ctx) {
       status(errorText(ctx, error));
     }
   });
-  bindAi(ctx, main, ai, {
+  bindAi(ctx, main, {
     done: async (said) => { await showList(ctx); status(said); },
-    failed: (error) => (error.signin ? signInAgain(ctx) : status(errorText(ctx, error))),
+    signin: () => signInAgain(ctx),
+    why: (error) => errorText(ctx, error),
   });
   bindCaseClose(ctx, main, { redraw: () => showList(ctx), status });
   bindProposals({ ...ctx, signin: () => signInAgain(ctx) }, main, async (said) => {

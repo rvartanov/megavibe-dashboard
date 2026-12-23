@@ -154,8 +154,7 @@ Superseded in wording and layout by [monitoring.md](monitoring.md); the routes b
 - Purpose: which AI services are connected, as which role, how, and are they alive.
 - List: each agent once, its other connections folded under it (ADR 0003 decision 19); name, role(s) it fills, connection kind (OAuth / token / secret URL), last seen,
   wake option, active. Button "Connect an AI service" → 3 steps on one sheet: name → role
-  (or preset "Concierge", which creates the role with the grants of
-  `docs/domains/concierge.md` in one go) → connection kind → credential shown once with
+  (the role `concierge` comes with MVD, `docs/domains/concierge.md`) → connection kind → credential shown once with
   copy-paste instructions per kind. This moves here from the Roles page.
 - Detail: assignments (end one), credentials (renew, revoke; #101/#104 land here), wake
   (none / webhook / every N minutes, last wake, last seen), last 20 audit entries, deactivate.
@@ -184,7 +183,7 @@ Superseded in wording and layout by [monitoring.md](monitoring.md); the routes b
 ### 2.10 Roles (`#/roles`, detail `#/roles/{id}`)
 - Purpose: the jobs in the estate and exactly what each may do.
 - List: role, alias, description, filled by (names), number of grants, active. "New role" behind a
-  button with presets: Concierge · Read everything · Empty.
+  button with presets: Read everything · Empty. The role `concierge` comes with MVD.
 - Detail: grants table (template or action, scope, mode free/report/approve as a segmented
   control that saves directly), "Add grant" (pick template first, single action second),
   filled by (assign person / link to Agents to connect a service), disable role.

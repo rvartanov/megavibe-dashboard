@@ -74,22 +74,16 @@ machines and what the other pages do. It is off by default.
 ### Turning it on
 
 1. Make a separate key at Anthropic, in a workspace of its own with a spending limit there too.
-2. Make the role `concierge` if it is not there yet (next section). Give it the reading rights the
-   AI may use: `monitoring-watcher` and `system-viewer` come with the role; for the wiki, tasks,
-   the vault's names and the log add `docs.page.read`, `docs.register.read`, `docs.log.read`,
-   `docs.value.read`, `tasks.task.read`, `security.folder.read` and `core.audit.read`. A right
-   limited to some objects, or with an exception, counts just so for the AI.
-   For what it may change, give the writing rights in mode `free` or `report`, such as
-   `tasks.*`, `docs.page.write` or `docs.register.write`. Without them it only looks things up.
-   For what reaches further: `core.push.send` and `core.mail.send` (a notice or a mail to a person),
-   `system.dns.manage` and `system.dns.publish` (DNS), `monitoring.registry.manage` (what is
-   watched). A right in mode `approve` lets it ask, and each change then waits for an approval.
-3. Settings > Concierge: enter the key, look at the model and the limit per month, and choose
-   Anthropic.
-4. Concierge: "Make the agent" makes the agent it works as, in the role, without a key. Is
-   there another agent in the role that answers threads, end that assignment first, or both answer.
-5. After an update of MVD, `mvd init --top-up` gives the first administrator the new risky right
-   `concierge.ai.resume`.
+2. Settings > Concierge: choose Anthropic, look at the model and the limit per month, save, and
+   enter the key. Within seconds the AI answers.
+
+That is all: the role `concierge` and the agent that fills it come with MVD, with their rights
+(next section), also on an install that was set up halfway before. Two things stay a choice of
+their own: "Work on cases and tasks by itself" is off at first, and actions on a machine need the
+right by name on that machine and the machine's own policy (below).
+
+After an update of MVD, `mvd init --top-up` gives the first administrator the new risky right
+`concierge.ai.resume`.
 
 Turning it off is choosing Off for the provider.
 
@@ -227,27 +221,34 @@ cost) and every tool that ran, never a text.
 | `concierge.ai.stop` | write | Stop it |
 | `concierge.ai.resume` | risky | Let it go on; a person decides, after a strong sign-in |
 
-API: `GET /api/concierge/ai`, `POST /api/concierge/ai/stop`, `POST /api/concierge/ai/resume`,
-`POST /api/concierge/ai/agent` (makes the agent in the role, by a person in the browser). On the
+API: `GET /api/concierge/ai`, `POST /api/concierge/ai/stop`, `POST /api/concierge/ai/resume`. On the
 server the key can also come from a file named in `MVD_CONCIERGE_AI_ANTHROPIC_KEY_FILE`.
 
-## Setting up the Concierge role
+## The Concierge role
 
-The `concierge` role holds what it may read freely, and the estate's change actions in mode
-`approve` (ADR 0009 decision 3): the Concierge can propose every fix, and each one runs only
-after the maintainer confirms the exact action with a passkey. Agents › Connect an AI service
-offers "Make the Concierge role" while there is none (for whoever may also
-give rights, `core.grant.manage`), and gives it exactly this:
+The role `concierge` comes with MVD: the server makes it when it starts, and gives it each of these
+rights once. What the maintainer takes away at Roles stays away.
 
-| Grant | Mode |
+| Right | Mode |
 |---|---|
 | role template `concierge-keeper` (threads and cases) | free |
-| role templates `monitoring-watcher` and `system-viewer` (read the estate) | free |
-| role templates `monitoring-operator` and `system-operator` (change the estate, DNS changes included) | approve |
+| role template `concierge-ai` (read and change what MVD keeps: pages, registers, values, tasks, checks, routes, domains, DNS and notices) | free |
+| `core.mail.send` | free |
+| `monitoring.registry.manage`, `security.secret.move`, `system.dns.publish`, `system.route.publish` | approve |
 
-A lower mode for one kind of action (for example `report` for resuming a machine) is the
-maintainer's choice later, through the same grants. Secrets stay out: the role gets no
-security grants.
+The role is a ceiling: for what a person asks, the AI never does more than that person may do
+themselves, and what is risky or has no way back waits for an approval. The value of a secret,
+rights, keys, settings and other people's conversations are not in it. The list is `OWN` and `RIGHTS` in
+`mvd/concierge/own.py`; a test holds it to what the tools of the AI ask.
+
+The agent `concierge` is made when an AI is chosen, without a key. When that name is used by
+someone else, or by an agent with rights, groups or connections of its own, it is `concierge-ai`. Give it no
+key: whoever holds that key has the rights of the role outside the limits of the AI. Take it out of the role at Roles and the AI no longer answers.
+
+A person, a group or an agent with a key of its own can fill the role as well, or instead of the AI. Then MVD
+gives the role no rights of its own accord, so an update never widens what someone else may do: the
+AI works with the rights the role has, and gets the rest at the first start after the other left
+the role. An agent whose key ended counts as well, since a key can be renewed. With the AI on, both answer.
 
 ## Other roles that follow the cases
 

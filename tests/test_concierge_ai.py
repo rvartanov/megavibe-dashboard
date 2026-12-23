@@ -22,9 +22,8 @@ from fastapi.testclient import TestClient
 from mvd.app import build_core, create_app
 from mvd.cli import main
 from mvd.concierge import ai as ai_module
-from mvd.concierge import model, runner
+from mvd.concierge import model, own, runner
 from mvd.concierge.ai import (
-    AGENT,
     ALONE,
     KEY,
     MONTH,
@@ -99,6 +98,7 @@ def _agent(core: Core, maintainer: Principal, *actions: str, reply: Mode = Mode.
     core.permissions.grant_holder(role.holder, by=maintainer, pattern=THREAD_REPLY, mode=reply)
     agent = core.identities.add("concierge", Kind.AGENT)
     core.roles.assign(role.id, by=maintainer, principal=agent)
+    own.remember(core, agent.id)
     return agent
 
 
@@ -197,16 +197,14 @@ def test_off_by_default_and_nothing_leaves(core: Core, maintainer: Principal, fa
     assert _said(core, thread) == []
 
 
-def test_not_set_up_without_an_agent_or_with_a_role_that_may_not_answer(
+def test_not_set_up_with_a_role_that_may_not_answer(
     core: Core, maintainer: Principal, fake: Any
 ) -> None:
     provider = fake()
     _on(core)
     _ask(core, _person(core, maintainer, "person-a"))
-    assert Ai(core).missing() == (AGENT,)
-    assert runner.run_once(core) is False
     _agent(core, maintainer, reply=Mode.APPROVE)
-    assert Ai(core).state() == "not_set_up"
+    assert Ai(core).state() == "no_role"
     assert runner.run_once(core) is False
     assert provider.sent == []
 
@@ -219,16 +217,6 @@ def test_not_set_up_without_a_key(
     _agent(core, maintainer)
     assert Ai(core).missing() == (KEY,)
     assert Ai(core).ready() is None
-
-
-def test_a_person_is_never_the_agent(core: Core, maintainer: Principal) -> None:
-    _on(core, **{AGENT: "person-a"})
-    _agent(core, maintainer)
-    person = _person(core, maintainer, "person-a")
-    role = core.roles.role_by_name("concierge")
-    assert role is not None
-    core.roles.assign(role.id, by=maintainer, principal=person)
-    assert Ai(core).agent() is None
 
 
 # -- an answer ---------------------------------------------------------------------------
@@ -663,7 +651,8 @@ def test_an_approval_does_not_outlive_the_rights(
     if what == "another agent":
         other = core.identities.add("agent-b", Kind.AGENT)
         core.roles.assign(role.id, by=maintainer, principal=other)
-        core.settings.save(AGENT, "agent-b", "person:maintainer")
+        with core.store.transaction() as conn:
+            conn.execute("UPDATE concierge_ai_self SET agent = ?", (other.id,))
     assert runner.run_once(core) is True
     assert _tasks(core, maintainer) == []
     assert "Not done:" in _said(core, thread)[1]
@@ -1458,45 +1447,6 @@ def test_one_request_is_tried_once_and_never_logged(
         _send(monkeypatch, busy, system=[{"type": "text", "text": "a private matter"}])
     assert seen == [1]
     assert "a private matter" not in caplog.text
-
-
-def test_making_the_agent_gives_it_the_role_and_no_key(
-    core: Core, client: TestClient, maintainer: Principal
-) -> None:
-    where, named = "/api/concierge/ai/agent", {"name": "concierge"}
-    plain = _person(core, maintainer, "person-a")
-    client.cookies.set(COOKIE, _session(core, plain, passkey=False))
-    core.roles.create_role("concierge", by=maintainer)
-    assert client.post(where, json=named, headers=ORIGIN).status_code == 403
-    client.cookies.set(COOKIE, _session(core, maintainer, passkey=True))
-    role = core.roles.role_by_name("concierge")
-    assert role is not None
-    core.permissions.grant_holder(role.holder, by=maintainer, pattern=THREAD_READ)
-    core.permissions.grant_holder(role.holder, by=maintainer, pattern=THREAD_REPLY)
-    assert Ai(core).agent() is None
-    for name, code in (("another", 409), ("not a name", 422)):
-        assert client.post(where, json={"name": name}, headers=ORIGIN).status_code == code
-    made = client.post(where, json=named, headers=ORIGIN)
-    assert made.status_code == 201
-    agent = Ai(core).agent()
-    assert agent is not None
-    assert agent.id == made.json()["id"]
-    with core.store.reading() as conn:
-        keys = conn.execute("SELECT COUNT(*) FROM token WHERE principal = ?", (agent.id,))
-        assert keys.fetchone()[0] == 0
-    assert client.post(where, json=named, headers=ORIGIN).status_code == 400  # it is there already
-
-
-def test_making_the_agent_needs_the_role(
-    core: Core, client: TestClient, maintainer: Principal
-) -> None:
-    client.cookies.set(COOKIE, _session(core, maintainer, passkey=True))
-    assert (
-        client.post(
-            "/api/concierge/ai/agent", json={"name": "concierge"}, headers=ORIGIN
-        ).status_code
-        == 404
-    )
 
 
 # -- cases, by itself (step 3) --------------------------------------------------------------
