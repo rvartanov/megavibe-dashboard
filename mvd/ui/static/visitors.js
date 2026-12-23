@@ -55,7 +55,8 @@ const svgLine = (values, label, w, h) => `<svg class="mvd-spark" viewBox="0 0 ${
 const figures = (ctx, list) => `<dl class="mvd-visits__figures">${list.map(([key, n]) =>
   `<div><dt>${esc(ctx.t(key))}</dt><dd>${esc(number(ctx, n))}</dd></div>`).join("")}</dl>`;
 
-const periodFigures = (ctx, found) => figures(ctx, [
+// The three numbers are visitors; said once above them, so the labels stay short.
+const periodFigures = (ctx, found) => `<p class="ds-muted mvd-visits__what">${esc(ctx.t("visitors.visitors"))}</p>` + figures(ctx, [
   ["visitors.today", found.today], ["visitors.week", found.week], ["visitors.month", found.month],
 ]);
 
@@ -78,12 +79,13 @@ async function overview(ctx) {
   const { t } = ctx;
   const found = await ctx.json(API);
   const head = `<h1>${esc(t("visitors.title"))}</h1>`;
-  if (!found.sites.length) return `${head}<p>${esc(t("visitors.empty"))}</p>`;
+  const machines = `<a href="#/machines">${esc(t("domain.machines"))}</a>`;
+  if (!found.sites.length) return `${head}<p>${esc(t("visitors.empty"))} ${machines}</p>`;
   const sites = [...found.sites].sort((a, b) => b.month - a.month || b.downloads - a.downloads || a.site.localeCompare(b.site));
   // The counts come from a machine: say so when they stopped coming.
   const at = new Date(found.updated_at);
   const old = Date.now() - at.getTime() > 26 * 3600 * 1000;
-  return `${head}${old ? `<p class="ds-callout ds-callout--warning">${esc(t("visitors.stale", { day: formatDay(at), time: formatClock(at) }))}</p>` : ""}
+  return `${head}${old ? `<p class="ds-callout ds-callout--warning">${esc(t("visitors.stale", { day: formatDay(at), time: formatClock(at) }))} ${machines}</p>` : ""}
     <section class="ds-card mvd-visits__total" aria-label="${esc(t("visitors.total"))}"><h2>${esc(t("visitors.total"))}</h2>
     ${periodFigures(ctx, found.total)}${trendText(ctx, found.total.trend)}</section>
     <ul class="mvd-visits">${sites.map((s) => siteCard(ctx, s, found.days)).join("")}</ul>

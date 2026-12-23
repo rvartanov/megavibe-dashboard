@@ -5,7 +5,7 @@
 // The form of a check follows from the fields the server gives for its type. Plain ES module.
 import { esc } from "/static/ds/js/nav.js";
 import { formatDateTime } from "/static/ds/js/i18n.js";
-import { PAGE, PUSH, SECTION, SECTIONS, checkName, checkState, everyText, stateIcon, stateBadge, textOf } from "/static/monitoring_parts.js";
+import { PAGE, PUSH, SECTION, SECTIONS, checkNames, checkState, everyText, placed, stateIcon, stateBadge, textOf } from "/static/monitoring_parts.js";
 
 export const EDIT_VIEWS = new Set(["new", "check", "edit"]);
 const API = "/api/monitoring";
@@ -90,9 +90,8 @@ function importCallout(ctx, list) {
     <p id="monitoring-import-said" role="status" hidden></p></div></div>`;
 }
 
-function checkRow(ctx, check, state, manage) {
+function checkRow(ctx, check, state, manage, name) {
   const until = check.paused_until ? ctx.t("monitoring.paused_until", { at: formatDateTime(check.paused_until) }) : "";
-  const name = checkName(ctx, { ...check, target: state?.target });
   const more = [check.severity === 1 ? ctx.t("monitoring.urgent") : "", until].filter(Boolean).map((x) => ` · ${esc(x)}`).join("");
   const text = manage ? `<a href="${PAGE}/check/${esc(check.id)}">${esc(name)}</a>` : esc(name);
   return `<li>${stateIcon(ctx, state ? checkState(state) : "never", until)} <span>${text}${more}</span></li>`;
@@ -127,6 +126,7 @@ export async function checksTab(ctx, report, canRegistry) {
   list.checks.forEach((c) => own.get(c.system)?.push(c));
   const thing = (s) => {
     const checks = own.get(s.id);
+    const names = checkNames(ctx, checks.map((c) => ({ ...c, target: states.get(c.id)?.target })));
     // Something that only holds other things (a network) is there to change, not to read.
     if (!checks.length && !manage) return "";
     const tools = manage
@@ -135,7 +135,7 @@ export async function checksTab(ctx, report, canRegistry) {
       : "";
     const title = checks.length ? `<a href="${PAGE}/thing/${esc(s.id)}"><strong>${esc(s.name)}</strong></a>` : `<strong>${esc(s.name)}</strong>`;
     const rows = checks.length
-      ? `<ul class="mvd-mon-checks">${checks.map((c) => checkRow(ctx, c, states.get(c.id), manage)).join("")}</ul>`
+      ? `<ul class="mvd-mon-checks">${checks.map((c) => checkRow(ctx, c, states.get(c.id), manage, names.get(c.id))).join("")}</ul>`
       : `<p class="ds-muted">${esc(t("monitoring.edit.no_checks"))}</p>`;
     return `<li class="mvd-mon-thing"><div class="mvd-mon-thing__head">${title}${tools}</div>${rows}</li>`;
   };
@@ -265,7 +265,7 @@ function bindTest(ctx, form, type, fields, id) {
     change(ctx, button, form.querySelector("[data-mon-said]"), async () => {
       try {
         const found = await send(ctx, "POST", "/checks/test", { type, settings: readFields(form, fields), ...(id ? { id } : {}) });
-        result.innerHTML = `<p>${stateBadge(ctx, found.status)} ${esc(textOf(ctx, found.summary))}</p>`;
+        result.innerHTML = `<p>${stateBadge(ctx, found.status)} ${placed(textOf(ctx, found.summary))}</p>`;
       } catch (error) {
         result.textContent = "";
         throw error;
@@ -325,17 +325,28 @@ function newCheck(ctx, list, params) {
   page(ctx, textOr(ctx, `monitoring.edit.what.${type}`, type), `<form class="mvd-route-form" id="monitoring-form" novalidate>
     ${agent ? labelled(ctx, t("monitoring.field.via"), `<select class="ds-select" name="via">${machines.map((m) => option(m, m, m === via)).join("")}</select>`, t("monitoring.edit.agent_measures")) : ""}
     ${fieldsHtml(ctx, fields, given)}
-    ${labelled(ctx, t("monitoring.edit.belongs"), `<select class="ds-select" name="system">${option("", t("monitoring.edit.new_thing"), !chosen)}${sorted(list.systems).map((s) => option(s.id, s.name, s.id === chosen)).join("")}</select>`)}
+    ${labelled(ctx, t("monitoring.edit.belongs"), `<select class="ds-select" name="system">${option("", t("monitoring.edit.new_thing"), !chosen)}${sorted(list.systems).map((s) => option(s.id, s.name, s.id === chosen)).join("")}</select>`, t("monitoring.edit.belongs_hint"))}
     <div id="monitoring-new-thing"${chosen ? " hidden" : ""}>
       ${labelled(ctx, t("monitoring.edit.name"), `<input class="ds-input" name="thing" maxlength="120" value="${agent ? esc(via) : ""}" autocomplete="off">`, t("monitoring.edit.name_hint"))}
       ${labelled(ctx, t("monitoring.edit.kind"), `<select class="ds-select" name="kind">${kindOptions(ctx, agent ? "machine" : KIND_DEFAULT[type] || "service")}</select>`)}
-      ${labelled(ctx, t("monitoring.edit.runs_on"), `<select class="ds-select" name="parent">${machineOptions(ctx, list, "")}</select>`)}</div>
+      ${labelled(ctx, t("monitoring.edit.runs_on"), `<select class="ds-select" name="parent">${machineOptions(ctx, list, "")}</select>`, t("monitoring.edit.runs_on_hint"))}</div>
     ${howHtml(ctx, type, EVERY_DEFAULT[type] || 3600, 2)}${buttons(ctx, !agent && !PUSH.has(type), t("monitoring.edit.save"))}</form>`, `${PAGE}/new${params.get("via") && agent ? `?via=${via}` : chosen && !agent ? `?system=${chosen}` : ""}`);
   const form = ctx.main.querySelector("#monitoring-form");
   const showThing = () => {
     ctx.main.querySelector("#monitoring-new-thing").hidden = form.elements.system.value !== "";
   };
   form.elements.system.addEventListener("change", showThing);
+  // The name starts as the address or name that was typed; it stays what a person made of it.
+  const main = fields.find((f) => f.required && f.kind === "text" && ["url", "host", "name", "repository"].includes(f.name));
+  const typed = main && form.elements[`f_${main.name}`];
+  let filled = "";
+  typed?.addEventListener("change", () => {
+    const name = form.elements.thing;
+    if (name.value.trim() && name.value !== filled) return;
+    const text = typed.value.trim();
+    filled = (main.name === "repository" ? text : text.replace(/^[a-z]+:\/\//i, "").replace(/\/.*$/, "")).slice(0, 120);
+    name.value = filled;
+  });
   // Another machine: it belongs to that one now, unless it was put under something else.
   let before = via;
   form.elements.via?.addEventListener("change", () => {
@@ -397,7 +408,7 @@ function reportHtml(ctx, check) {
   const body = `{"schema_version":2,"resource_id":"${check.system}","source":"${check.type === "push" ? "backup" : "script"}","observed_at":"'$(date -u +%Y-%m-%dT%H:%M:%SZ)'","fresh_for_seconds":${every},"status":"healthy","summary":{"en":"Done","nl":"Klaar"}${check.type === "usage_push" ? ',"metrics":{"used":40,"limit":100}' : ""}}`;
   const command = `curl -fsS -X POST ${location.origin}${API}/checks/${check.id}/observations \\\n  -H "Authorization: Bearer $(cat /path/to/token)" \\\n  -H "Content-Type: application/json" \\\n  -d '${body}'`;
   return `<section class="mvd-mon-section"><h2>${esc(ctx.t("monitoring.report.title"))}</h2><p>${esc(ctx.t("monitoring.report.text"))}</p>
-    <pre class="ds-pre">${esc(command)}</pre><p class="ds-muted">${esc(ctx.t("monitoring.report.token", { scope: `check:${check.id}` }))}</p></section>`;
+    <pre class="ds-pre">${esc(command)}</pre><p class="ds-muted">${esc(ctx.t("monitoring.report.token", { scope: `check:${check.id}` }))} <a href="#/roles">${esc(ctx.t("monitoring.report.roles"))}</a></p></section>`;
 }
 
 const removeHtml = (ctx, title, text) => `<details class="mvd-mon-more"><summary>${esc(title)}</summary><p>${esc(text)}</p>
@@ -410,7 +421,8 @@ function editCheck(ctx, list, check) {
   const fields = known?.fields || [];
   // A kind that is set up on the server keeps its settings; how often and how urgent can change.
   const fixed = known ? "" : `<p class="ds-callout ds-callout--info">${esc(t("monitoring.edit.server_type"))}</p>`;
-  page(ctx, `${typeName(ctx, check.type)} · ${thing?.name || check.system}`, `${PUSH.has(check.type) ? reportHtml(ctx, check) : ""}${fixed}
+  const named = checkNames(ctx, list.checks.filter((c) => c.system === check.system), false).get(check.id);
+  page(ctx, `${named} · ${thing?.name || check.system}`, `${PUSH.has(check.type) ? reportHtml(ctx, check) : ""}${fixed}
     ${check.via ? `<p class="ds-muted">${esc(t("monitoring.edit.measured_by", { machine: check.via }))}</p>` : ""}
     <form class="mvd-route-form" id="monitoring-form" novalidate>${fieldsHtml(ctx, fields, check.settings)}
       ${howHtml(ctx, check.type, check.interval_seconds, check.severity)}${buttons(ctx, known && !known.agent && !PUSH.has(check.type), t("monitoring.edit.save"))}</form>
@@ -455,7 +467,7 @@ function editThing(ctx, list, thing) {
   page(ctx, thing.name, `<form class="mvd-route-form" id="monitoring-form" novalidate>
     ${labelled(ctx, t("monitoring.edit.name"), `<input class="ds-input" name="thing" maxlength="120" required value="${esc(thing.name)}" autocomplete="off">`)}
     ${labelled(ctx, t("monitoring.edit.kind"), `<select class="ds-select" name="kind">${kindOptions(ctx, thing.kind)}</select>`)}
-    ${labelled(ctx, t("monitoring.edit.runs_on"), `<select class="ds-select" name="parent">${machineOptions(ctx, list, thing.parent || "", thing.id)}</select>`)}
+    ${labelled(ctx, t("monitoring.edit.runs_on"), `<select class="ds-select" name="parent">${machineOptions(ctx, list, thing.parent || "", thing.id)}</select>`, t("monitoring.edit.runs_on_hint"))}
     <p class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("monitoring.edit.save"))}</button></p><p data-mon-said role="alert" hidden></p></form>
     ${removeHtml(ctx, t("monitoring.edit.remove_thing"), t("monitoring.edit.remove_thing_text"))}`);
   const form = ctx.main.querySelector("#monitoring-form");
