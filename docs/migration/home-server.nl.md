@@ -94,6 +94,10 @@ Klaar betekent dat dit allemaal waar is. Het kan zonder de draaiende installatie
 - [ ] De proxysite voor `mvd.example.test` alleen op het privéadres, met een certificaat via
       een DNS-controle, en met de beveiligingskoppen, de grens op de grootte en het streamen
       (`/mcp`, Server-Sent Events) van de huidige.
+- [ ] De lokale ingang ([thuis inloggen zonder internet](../sign-in.md#at-home-without-internet)):
+      een vast adres op het thuisnetwerk, een certificaat ervoor, `--local-origin` in de unit, en
+      de cookies van MVD uit verzoeken naar de andere poorten gehaald. De beheerder heeft een
+      wachtwoord en een authenticator-app, en is daar ingelogd terwijl de internetkabel eruit was.
 - [ ] De firewall laat het privénetwerk bij de proxy, en niemand bij de loopbackpoorten.
       Houdt besluit 3 de agent-ingang, dan komt alleen `prod-host` bij die poort.
 - [ ] `home-host` heeft een eigen wacht buitenshuis. De units van MVD kunnen tijdens de
