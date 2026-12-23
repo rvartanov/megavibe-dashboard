@@ -438,23 +438,13 @@ def test_the_list_says_how_an_agent_connects(core: Core, client: TestClient) -> 
     }
 
 
-def test_the_concierge_preset_reads_freely_and_proposes_changes(
-    core: Core, client: TestClient
-) -> None:
+def test_a_preset_gives_a_new_role_its_rights(core: Core, client: TestClient) -> None:
     admin = _admin(core)
     _session(core, client, admin)
-    made = client.post(
-        "/api/core/estate/roles", json={"name": "concierge", "preset": "concierge"}, headers=ORIGIN
-    )
+    body = {"name": "reader", "preset": "viewer"}
+    made = client.post("/api/core/estate/roles", json=body, headers=ORIGIN)
     assert made.status_code == 201, made.text
-    modes = {g["role"]: g["mode"] for g in made.json()["grants"]}
-    assert modes == {
-        "concierge-keeper": "free",
-        "monitoring-watcher": "free",
-        "system-viewer": "free",
-        "monitoring-operator": "approve",
-        "system-operator": "approve",
-    }
+    assert [(g["role"], g["mode"]) for g in made.json()["grants"]] == [("viewer", "free")]
 
 
 def test_a_token_makes_no_role_with_rights(core: Core, client: TestClient) -> None:

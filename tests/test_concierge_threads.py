@@ -10,6 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from mvd.app import build_core, create_app
+from mvd.concierge.own import make_role
 from mvd.concierge.threads import (
     ASK,
     MAX_OPEN_THREADS,
@@ -61,7 +62,11 @@ def _asker(core: Core, admin: Principal, name: str) -> tuple[Principal, str]:
 
 def _concierge(core: Core, admin: Principal) -> tuple[Principal, str]:
     """An agent that fills the concierge role through an assignment-bound token."""
-    role = core.roles.create_role("concierge", by=admin)
+    make_role(core)  # as the server does when it starts
+    role = core.roles.role_by_name("concierge")
+    assert role is not None
+    for given in core.permissions.holder_grants(role.holder):
+        core.permissions.revoke_holder(given.id)  # what MVD gave it: here it has only these
     for pattern in (ASK, THREAD_READ, THREAD_REPLY):
         core.permissions.grant_holder(role.holder, by=admin, pattern=pattern)
     agent = core.identities.add("concierge-ai", Kind.AGENT)

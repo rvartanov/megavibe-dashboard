@@ -42,7 +42,7 @@ from typing import Any
 
 import mcp_types as types
 
-from mvd.concierge import model
+from mvd.concierge import model, own
 from mvd.concierge.ai import (
     AGAIN,
     LANGUAGE,
@@ -467,8 +467,9 @@ def _tidy(core: Core, ai: Ai, threads: Threads, *, starting: bool) -> None:
 
 
 def begin(core: Core) -> None:
-    """The server starts: what was running when it stopped has ended."""
+    """The server starts: what was running when it stopped has ended, and the role is there."""
     _tidy(core, Ai(core), Threads(core.store, core.audit, core.wakes), starting=True)
+    own.make_role(core)
 
 
 def run_once(
@@ -479,6 +480,8 @@ def run_once(
     ai = ai or Ai(core)
     threads = Threads(core.store, core.audit, core.wakes)
     _tidy(core, ai, threads, starting=False)
+    if ai.on() and not ai.missing():
+        own.make_agent(core)
     ready = ai.ready()
     if ready is None:
         return False

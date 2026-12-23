@@ -12,7 +12,7 @@ import { bindRoleVault, loadRoleVault, outsideVault, roleVaultPart } from "/stat
 
 const PAGE = "#/roles";
 const MANAGE = "core.role.manage";
-const PRESETS = ["", "concierge", "viewer"];
+const PRESETS = ["", "viewer"];
 
 const open = (role) => role.assignments.filter((a) => !a.ended_at && (!a.ends_at || Date.parse(a.ends_at) > Date.now()));
 const holderName = (a) => a.principal_name || a.group_name || a.group || a.principal;

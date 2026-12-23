@@ -721,7 +721,7 @@ async def _answer_as_concierge(core: Core, ending: threading.Event) -> None:
     try:
         await anyio.to_thread.run_sync(concierge_runner.begin, core)
     except Exception:  # a store hiccup: the same work ends later by itself
-        log.exception("ending old work of the Concierge failed")
+        log.exception("starting the Concierge failed")
     while True:
         busy = False
         try:

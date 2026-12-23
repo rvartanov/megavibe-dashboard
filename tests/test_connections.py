@@ -99,7 +99,8 @@ def test_a_person_connects_a_service_as_a_role(core: Core, client: TestClient) -
     assert "monitoring_status" in names
     assert "core_audit_read" not in names  # the role, not the admin who connected it
     roles = client.get("/api/core/estate/roles", headers={"Authorization": f"Bearer {token}"})
-    assert roles.json()[0]["assignments"][0]["principal"] == entity.id
+    [role] = [r for r in roles.json() if r["id"] == role_id]
+    assert role["assignments"][0]["principal"] == entity.id
 
 
 def test_a_secret_url_works_only_as_a_url(core: Core, client: TestClient) -> None:

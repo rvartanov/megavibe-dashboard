@@ -96,7 +96,6 @@ def _prepare(folder: Path) -> None:
     voice.chmod(0o600)
     os.environ["MVD_AI_VOICE_OPENAI_KEY_FILE"] = str(voice)
     os.environ["MVD_AI_VOICE_ELEVENLABS_KEY_FILE"] = str(voice)
-    os.environ["MVD_CONCIERGE_AI_ANTHROPIC_KEY_FILE"] = str(voice)
     os.environ["MVD_VAULT_DIR"] = str(folder / "vault")
     os.environ["MVD_VAULT_KEY_FILE"] = str(key)
     os.environ["MVD_MONITORING_REGISTRY"] = str(folder / "monitoring.toml")
@@ -133,10 +132,9 @@ class Seed:
         from mvd.core.identity import Kind
 
         admin = self.core.identities.by_name("robin")
-        roles = {}
-        for preset, name in (("concierge", "concierge"), (None, "writer")):
-            body = {"name": name, **({"preset": preset} if preset else {})}
-            roles[name] = self.call(me, "POST", "core/estate/roles", body)["id"]
+        writer = self.call(me, "POST", "core/estate/roles", {"name": "writer"})["id"]
+        # The role of the Concierge comes with MVD.
+        roles = {"concierge": self.core.roles.role_by_name("concierge").id, "writer": writer}
         for template in ("docs-editor", "conversation-lead"):
             self.call(me, "POST", f"core/estate/roles/{roles['writer']}/grants", {"role": template})
         agents = {}
@@ -155,7 +153,7 @@ class Seed:
         self.core.settings.save("ai.voice.listen", "openai", "person:robin")
         self.core.settings.save("ai.voice.elevenlabs_voice", "madeUpVoice0001", "person:robin")
         self.core.settings.save("ai.voice.aloud", "elevenlabs", "person:robin")
-        # The AI at the Concierge: on, but without its agent, so nothing here calls a provider.
+        # The AI at the Concierge: on, but without its key, so nothing here calls a provider.
         self.core.settings.save("concierge.ai.provider", "anthropic", "person:robin")
         self.machine(me)
         self.wiki_and_talk(me, agents["assistant-a"], agents["assistant-b"])

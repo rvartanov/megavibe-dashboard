@@ -23,46 +23,36 @@ export function aiBlock(ctx, ai, actions) {
   const manages = actions.includes("core.settings.manage");
   if (ai.state === "off" && !manages) return "";
   const text = t(`concierge.page.ai.${ai.state}`, { spent: ai.spent, limit: ai.limit });
-  const makes = ai.missing.includes("concierge.ai.agent") && actions.includes("core.role.manage");
   const buttons = [
     ai.may_stop && !ai.stopped_at && ai.state !== "off"
       ? `<button class="ds-btn" type="button" data-ai="stop">${esc(t("concierge.page.ai.stop"))}</button>` : "",
     ai.may_resume && ai.stopped_at
       ? `<button class="ds-btn" type="button" data-ai="resume">${esc(t("concierge.page.ai.resume"))}</button>` : "",
-    makes ? `<button class="ds-btn" type="button" data-ai="make">${esc(t("concierge.page.ai.make", { name: ai.agent }))}</button>` : "",
     manages ? `<a class="ds-btn" href="#/settings?card=concierge">${esc(t("concierge.page.ai.settings"))}</a>` : "",
   ].join("");
   return `<section class="ds-card" aria-labelledby="concierge-ai"><h2 id="concierge-ai">${esc(t("concierge.page.ai"))}</h2>
-    <p>${esc(text)}</p>${makes ? `<p class="ds-muted">${esc(t("concierge.page.ai.make_about"))}</p>` : ""}
-    ${buttons ? `<div class="mvd-form-actions">${buttons}</div>` : ""}</section>`;
+    <p>${esc(text)}</p>
+    ${buttons ? `<div class="mvd-form-actions">${buttons}</div>` : ""}
+    <p class="ds-callout ds-callout--warning" role="alert" data-ai-said hidden></p></section>`;
 }
 
-// Which text says what came of making the agent.
-async function make(json, name) {
-  try {
-    await json(`${API}/agent`, { method: "POST", body: JSON.stringify({ name }) });
-    return "made";
-  } catch (error) {
-    if (error.signin || ![400, 404, 409, 422].includes(error.status)) throw error;
-    return error.status === 404 ? "no_role" : "not_made";
-  }
-}
-
-/** done(text): draw the page again and say the text; failed(error): say why not. */
-export function bindAi(ctx, main, ai, { done, failed }) {
+/** done(text): draw the page again and say the text; signin(): sign in again; why(error): the
+ * text for an error, which stands right under the button. */
+export function bindAi(ctx, main, { done, signin, why }) {
+  const said = main.querySelector("[data-ai-said]");
   for (const button of main.querySelectorAll("[data-ai]")) {
     button.addEventListener("click", async () => {
       button.disabled = true;
+      said.hidden = true;
       const what = button.dataset.ai;
       try {
-        if (what === "make") {
-          return await done(ctx.t(`concierge.page.ai.${await make(ctx.json, ai.agent)}`, { name: ai.agent }));
-        }
         await ctx.json(`${API}/${what}`, { method: "POST" });
         await done(ctx.t(what === "stop" ? "concierge.page.ai.stopped" : "concierge.page.ai.resumed"));
       } catch (error) {
         button.disabled = false;
-        failed(error);
+        if (error.signin) return signin();
+        said.textContent = why(error);
+        said.hidden = false;
       }
     });
   }

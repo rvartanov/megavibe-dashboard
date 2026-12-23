@@ -96,11 +96,8 @@ async function showConnect(ctx) {
   const roles = every.filter((r) => r.active);
   const wanted = new URLSearchParams(location.hash.split("?")[1] || "").get("role");
   const address = `${agentsOrigin(me)}/mcp`;
-  const noConcierge = !every.some((r) => r.name === CONCIERGE) && may("core.grant.manage");
   main.innerHTML = `<p><a href="${PAGE}">${esc(t("agents.back"))}</a></p><h1>${esc(t("agents.connect"))}</h1>
     <p id="agents-status" role="status"></p>${onceBoxes(ctx, me)}
-    ${noConcierge ? `<section class="ds-card mvd-step"><h2>${esc(t("agents.concierge.title"))}</h2><p>${esc(t("agents.concierge.text"))}</p>
-      <button class="ds-btn" type="button" data-concierge>${esc(t("agents.concierge.make"))}</button></section>` : ""}
     <section class="ds-card mvd-step"><h2>${esc(t("agents.oauth.title"))}</h2>
       <ol><li>${esc(t("agents.oauth.step_add"))}</li><li>${esc(t("agents.oauth.step_sign_in"))}</li><li>${esc(t("agents.oauth.step_choose"))}</li></ol>
       <label class="ds-field"><span class="ds-label">${esc(t("agents.credential.address"))}</span><input class="ds-input" readonly value="${esc(address)}"></label>
@@ -123,17 +120,6 @@ async function showConnect(ctx) {
   bindOnce(ctx, main);
   const say = (text) => { document.getElementById("agents-status").textContent = text; };
   const fail = (error) => (error.signin ? ctx.signin() : say(errorText(ctx, error)));
-  main.querySelector("[data-concierge]")?.addEventListener("click", async (event) => {
-    event.target.disabled = true;
-    try {
-      await send(ctx, `${API}/estate/roles`, "POST", { name: CONCIERGE, description: t("agents.concierge.description"), preset: "concierge" });
-      await showConnect(ctx);
-      say(t("agents.concierge.made"));
-    } catch (error) {
-      event.target.disabled = false;
-      fail(error);
-    }
-  });
   main.querySelector("form[data-connect]")?.addEventListener("submit", async (event) => {
     event.preventDefault();
     const button = event.target.querySelector("button[type=submit]");

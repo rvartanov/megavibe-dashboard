@@ -22,7 +22,6 @@ from pydantic import BaseModel, Field
 
 from mvd.concierge import cases as case_signals
 from mvd.concierge.ai import ACTIONS as AI_ACTIONS
-from mvd.concierge.ai import AGENT as AI_AGENT
 from mvd.concierge.ai import READ as AI_READ
 from mvd.concierge.ai import RESUME as AI_RESUME
 from mvd.concierge.ai import SETTINGS, Ai
@@ -37,6 +36,7 @@ from mvd.concierge.cases import (
     CaseNotFound,
     Cases,
 )
+from mvd.concierge.own import OWN, agent_id
 from mvd.concierge.threads import (
     ASK,
     MAX_TEXT,
@@ -51,21 +51,20 @@ from mvd.concierge.threads import (
     TooMany,
 )
 from mvd.core.actions import Action, Risk
+from mvd.core.builtin import had_a_key
 from mvd.core.context import Core
 from mvd.core.domain import Domain, NavItem
 from mvd.core.i18n import DEFAULT_LANGUAGE, catalogue, placeholders, translate
-from mvd.core.identity import NAME, Kind, Principal
+from mvd.core.identity import Kind, Principal
 from mvd.core.links import LinkResolver, Target
-from mvd.core.permissions import GrantError, RoleTemplate
+from mvd.core.permissions import RoleTemplate
 from mvd.core.proposals import CONCIERGE, is_concierge
 from mvd.core.push import SEND as PUSH_SEND
 from mvd.core.push import both
-from mvd.core.roles import RoleError
 from mvd.core.sessions import COOKIE
 from mvd.core.tools import Instruction, InstructionCheck, Tool, ToolError
-from mvd.core.web import CallerDep, browser_session, perform, person_strong
+from mvd.core.web import CallerDep, perform, person_strong
 
-ROLE_MANAGE = "core.role.manage"
 ACTIONS = (
     Action(ASK, Risk.READ, "action.concierge.chat.ask"),
     Action(THREAD_READ, Risk.READ, "action.concierge.thread.read"),
@@ -88,15 +87,12 @@ ROLES = (
         "role.concierge_keeper",
         (THREAD_READ, THREAD_REPLY, CASE_READ, CASE_NOTE, CASE_CLOSE, PUSH_SEND),
     ),
+    OWN,
 )
 
 
 # The agent that did it, in an actor of the audit log.
 _AGENT = re.compile(r"\bagent:([a-z0-9._-]+)")
-
-
-class NewAgent(BaseModel):
-    name: str = Field(pattern=rf"^{NAME.pattern}$")
 
 
 class Note(BaseModel):
@@ -282,6 +278,12 @@ def router(core: Core) -> APIRouter:
                     continue
                 if a.principal is not None:
                     p = core.identities.get(a.principal)
+                    if (
+                        p is not None
+                        and p.id == agent_id(core)
+                        and not (ai.on() or had_a_key(core, p))
+                    ):
+                        continue  # MVD's own, while no AI is chosen
                     if p is not None and p.active:
                         found.append({"name": p.name, "kind": p.kind.value})
                 elif a.group is not None:
@@ -310,34 +312,6 @@ def router(core: Core) -> APIRouter:
         person_strong(request, who, AI_RESUME, "concierge")
         perform(core, who, AI_RESUME, ai.resume, detail="resume")
         return {"stopped_at": ai.stopped()}
-
-    @api.post("/ai/agent", status_code=status.HTTP_201_CREATED)
-    def ai_agent(body: NewAgent, request: Request, who: CallerDep) -> dict[str, str]:
-        """Make the agent the AI works as, in the role Concierge: the connection flow of
-        :meth:`mvd.core.roles.Roles.connect`, but with no key at all. The name is in the
-        request, so an approval is for that name, and it must be the one in the settings."""
-        role = core.roles.role_by_name(CONCIERGE)
-        if role is None:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, "there is no role concierge")
-        name = body.name
-        if name != core.settings.text(AI_AGENT):
-            raise HTTPException(status.HTTP_409_CONFLICT, "the settings name another agent")
-        scope = f"role:{role.id}"
-        person_strong(request, who, ROLE_MANAGE, f"{scope} connect name={name}")
-        browser_session(request)
-        try:
-            made, _, _ = perform(
-                core,
-                who,
-                ROLE_MANAGE,
-                lambda: core.roles.connect(role.id, name, by=who, days=1, via=None),
-                scope=scope,
-                detail=f"connect name={name} without a key",
-                outcome_detail=lambda r: f"principal={r[0].id} assignment={r[1].id}",
-            )
-        except (RoleError, GrantError) as exc:
-            raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from None
-        return {"id": made.id, "name": made.name}
 
     @api.get("/threads")
     def list_threads(

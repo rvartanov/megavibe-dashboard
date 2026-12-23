@@ -58,7 +58,7 @@ export function setupSteps({ signIn, topics, machines, checks, principals }) {
     { id: "machine", href: "#/machines", done: machines && machines.some((m) => m.reported_at) },
     { id: "checks", href: "#/monitoring", done: checks === null ? null : checks > 0 },
     { id: "background", href: "#/settings?card=background", done: works("background", ["not_used"]) },
-    { id: "concierge", href: "#/agents/connect", optional: true, done: roles ? !conciergeMissing(principals) : null },
+    { id: "concierge", href: "#/settings?card=concierge", optional: true, done: roles ? !conciergeMissing(principals) : null },
     { id: "dns", href: "#/settings?card=dns", optional: true, done: works("dns") },
   ].filter((step) => step.done !== null && step.done !== undefined);
 }
