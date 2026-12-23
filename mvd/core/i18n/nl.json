@@ -213,6 +213,7 @@
   "action.security.alias.remove": "Het oude adres van een verplaatst geheim laten vervallen",
   "action.security.folder.create": "Een kluismap maken",
   "action.security.folder.read": "Kluismappen en itemnamen zien",
+  "action.security.github.manage": "Een repository bij GitHub beheren: runners, branchregels, geheimen, instellingen",
   "action.security.github.read": "Een GitHub-token krijgen dat een repository leest",
   "action.security.github.workflows": "Een GitHub-token krijgen dat ook workflowbestanden wijzigt",
   "action.security.github.write": "Een GitHub-token krijgen dat code, issues en pull requests wijzigt",

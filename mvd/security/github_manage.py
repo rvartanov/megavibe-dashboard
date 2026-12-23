@@ -1,0 +1,375 @@
+"""Managing a repository at GitHub (ADR 0002, first connection, decision 8): runners, branch
+rules, secrets, variables, environments, settings, workflow runs and alerts.
+
+MVD does each operation itself and hands out no token for it, because GitHub's permission for
+this ("administration") also covers deleting a repository and making it public. What is possible
+is the table :data:`OPERATIONS`: its paths and fields are fixed here, so what is not in it cannot
+be asked. Left out on purpose, for a person at GitHub: deleting, making public, renaming or moving
+a repository, who else gets access (collaborators, deploy keys, webhooks) and paying: plans,
+budgets and paid features.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from typing import Any
+from urllib.parse import quote
+
+from mvd.security.github import Github, GithubError
+
+_ADMIN_READ = {"administration": "read"}
+_ADMIN = {"administration": "write"}
+_ACTIONS_READ = {"actions": "read"}
+_ACTIONS = {"actions": "write"}
+_SECRETS_READ = {"secrets": "read"}
+_SECRETS = {"secrets": "write"}
+_VARIABLES_READ = {"actions_variables": "read"}
+_VARIABLES = {"actions_variables": "write"}
+_ENVIRONMENTS_READ = {"environments": "read"}
+_ENVIRONMENTS = {"environments": "write"}
+
+_SEALED = frozenset({"encrypted_value", "key_id"})
+_PAIR = frozenset({"name", "value"})
+_RULES = frozenset({"name", "target", "enforcement", "bypass_actors", "conditions", "rules"})
+_CHECKS = frozenset({"strict", "contexts", "checks"})
+# Not here: name, private, visibility, allow_forking, security_and_analysis (can cost money).
+_SETTINGS = frozenset(
+    {
+        "allow_auto_merge",
+        "allow_merge_commit",
+        "allow_rebase_merge",
+        "allow_squash_merge",
+        "allow_update_branch",
+        "archived",
+        "default_branch",
+        "delete_branch_on_merge",
+        "description",
+        "has_issues",
+        "has_projects",
+        "has_wiki",
+        "homepage",
+        "merge_commit_message",
+        "merge_commit_title",
+        "squash_merge_commit_message",
+        "squash_merge_commit_title",
+        "web_commit_signoff_required",
+    }
+)
+_PROTECTION = frozenset(
+    {
+        "allow_deletions",
+        "allow_force_pushes",
+        "allow_fork_syncing",
+        "block_creations",
+        "enforce_admins",
+        "lock_branch",
+        "required_conversation_resolution",
+        "required_linear_history",
+        "required_pull_request_reviews",
+        "required_status_checks",
+        "restrictions",
+    }
+)
+
+
+@dataclass(frozen=True)
+class Operation:
+    """One thing that can be done. ``path`` is below the repository's own address and names the
+    arguments it takes (``name``, ``environment``, ``number``); ``fields`` are the only ones the
+    body may have, ``must`` those it needs."""
+
+    method: str
+    path: str
+    needs: Mapping[str, str]
+    fields: frozenset[str] = field(default_factory=frozenset)
+    must: frozenset[str] = field(default_factory=frozenset)
+
+    @property
+    def takes(self) -> tuple[str, ...]:
+        return tuple(a for a in ("name", "environment", "number") if f"{{{a}}}" in self.path)
+
+
+_LIST = "?per_page=100"
+_BRANCH = "/branches/{name}/protection"
+_ENV = "/environments/{environment}"
+
+OPERATIONS: Mapping[str, Operation] = {
+    # settings of the repository
+    "settings.read": Operation("GET", "", _ADMIN_READ),
+    "settings.change": Operation("PATCH", "", _ADMIN, _SETTINGS),
+    "topics.set": Operation(
+        "PUT", "/topics", _ADMIN, frozenset({"names"}), must=frozenset({"names"})
+    ),
+    "alerts.on": Operation("PUT", "/vulnerability-alerts", _ADMIN),
+    "fixes.on": Operation("PUT", "/automated-security-fixes", _ADMIN),
+    "fixes.off": Operation("DELETE", "/automated-security-fixes", _ADMIN),
+    # branch rules and required checks
+    "protection.read": Operation("GET", _BRANCH, _ADMIN_READ),
+    "protection.set": Operation(
+        "PUT",
+        _BRANCH,
+        _ADMIN,
+        _PROTECTION,
+        must=frozenset(
+            {
+                "enforce_admins",
+                "required_pull_request_reviews",
+                "required_status_checks",
+                "restrictions",
+            }
+        ),
+    ),
+    "protection.remove": Operation("DELETE", _BRANCH, _ADMIN),
+    "checks.set": Operation("PATCH", _BRANCH + "/required_status_checks", _ADMIN, _CHECKS),
+    "ruleset.list": Operation("GET", "/rulesets" + _LIST, _ADMIN_READ),
+    "ruleset.read": Operation("GET", "/rulesets/{number}", _ADMIN_READ),
+    "ruleset.add": Operation(
+        "POST", "/rulesets", _ADMIN, _RULES, must=frozenset({"name", "enforcement"})
+    ),
+    "ruleset.change": Operation("PUT", "/rulesets/{number}", _ADMIN, _RULES),
+    "ruleset.remove": Operation("DELETE", "/rulesets/{number}", _ADMIN),
+    # own runners
+    "runner.list": Operation("GET", "/actions/runners" + _LIST, _ADMIN_READ),
+    "runner.code": Operation("POST", "/actions/runners/registration-token", _ADMIN),
+    "runner.remove": Operation("DELETE", "/actions/runners/{number}", _ADMIN),
+    # what GitHub Actions may do here
+    "actions.read": Operation("GET", "/actions/permissions", _ADMIN_READ),
+    "actions.set": Operation(
+        "PUT",
+        "/actions/permissions",
+        _ADMIN,
+        frozenset({"enabled", "allowed_actions", "sha_pinning_required"}),
+        must=frozenset({"enabled"}),
+    ),
+    "actions.token.read": Operation("GET", "/actions/permissions/workflow", _ADMIN_READ),
+    "actions.token.set": Operation(
+        "PUT",
+        "/actions/permissions/workflow",
+        _ADMIN,
+        frozenset({"default_workflow_permissions", "can_approve_pull_request_reviews"}),
+    ),
+    # workflows and runs
+    "workflow.list": Operation("GET", "/actions/workflows" + _LIST, _ACTIONS_READ),
+    "workflow.start": Operation(
+        "POST",
+        "/actions/workflows/{number}/dispatches",
+        _ACTIONS,
+        frozenset({"ref", "inputs"}),
+        must=frozenset({"ref"}),
+    ),
+    "workflow.on": Operation("PUT", "/actions/workflows/{number}/enable", _ACTIONS),
+    "workflow.off": Operation("PUT", "/actions/workflows/{number}/disable", _ACTIONS),
+    "run.again": Operation("POST", "/actions/runs/{number}/rerun", _ACTIONS),
+    "run.again.failed": Operation("POST", "/actions/runs/{number}/rerun-failed-jobs", _ACTIONS),
+    "run.cancel": Operation("POST", "/actions/runs/{number}/cancel", _ACTIONS),
+    # secrets (GitHub never shows a value) and variables
+    "secret.list": Operation("GET", "/actions/secrets" + _LIST, _SECRETS_READ),
+    "secret.key": Operation("GET", "/actions/secrets/public-key", _SECRETS_READ),
+    "secret.set": Operation("PUT", "/actions/secrets/{name}", _SECRETS, _SEALED, must=_SEALED),
+    "secret.remove": Operation("DELETE", "/actions/secrets/{name}", _SECRETS),
+    "variable.list": Operation("GET", "/actions/variables" + _LIST, _VARIABLES_READ),
+    "variable.add": Operation("POST", "/actions/variables", _VARIABLES, _PAIR, must=_PAIR),
+    "variable.change": Operation(
+        "PATCH",
+        "/actions/variables/{name}",
+        _VARIABLES,
+        frozenset({"value"}),
+        must=frozenset({"value"}),
+    ),
+    "variable.remove": Operation("DELETE", "/actions/variables/{name}", _VARIABLES),
+    # environments, with secrets and variables of their own
+    "environment.list": Operation("GET", "/environments" + _LIST, _ACTIONS_READ),
+    "environment.set": Operation(
+        "PUT",
+        _ENV,
+        _ADMIN,
+        frozenset(
+            {"wait_timer", "prevent_self_review", "reviewers", "deployment_branch_policy"},
+        ),
+    ),
+    "environment.remove": Operation("DELETE", _ENV, _ADMIN),
+    "environment.secret.list": Operation("GET", _ENV + "/secrets" + _LIST, _ENVIRONMENTS_READ),
+    "environment.secret.key": Operation("GET", _ENV + "/secrets/public-key", _ENVIRONMENTS_READ),
+    "environment.secret.set": Operation(
+        "PUT", _ENV + "/secrets/{name}", _ENVIRONMENTS, _SEALED, must=_SEALED
+    ),
+    "environment.secret.remove": Operation("DELETE", _ENV + "/secrets/{name}", _ENVIRONMENTS),
+    "environment.variable.list": Operation("GET", _ENV + "/variables" + _LIST, _ENVIRONMENTS_READ),
+    "environment.variable.add": Operation(
+        "POST", _ENV + "/variables", _ENVIRONMENTS, _PAIR, must=_PAIR
+    ),
+    "environment.variable.change": Operation(
+        "PATCH",
+        _ENV + "/variables/{name}",
+        _ENVIRONMENTS,
+        frozenset({"value"}),
+        must=frozenset({"value"}),
+    ),
+    "environment.variable.remove": Operation("DELETE", _ENV + "/variables/{name}", _ENVIRONMENTS),
+    # alerts
+    "alert.list": Operation(
+        "GET", "/dependabot/alerts" + _LIST + "&state=open", {"vulnerability_alerts": "read"}
+    ),
+    "alert.set": Operation(
+        "PATCH",
+        "/dependabot/alerts/{number}",
+        {"vulnerability_alerts": "write"},
+        frozenset({"state", "dismissed_reason", "dismissed_comment"}),
+        must=frozenset({"state"}),
+    ),
+    "leak.list": Operation(
+        "GET",
+        "/secret-scanning/alerts" + _LIST + "&state=open&hide_secret=true",
+        {"secret_scanning_alerts": "read"},
+    ),
+    "leak.set": Operation(
+        "PATCH",
+        "/secret-scanning/alerts/{number}",
+        {"secret_scanning_alerts": "write"},
+        frozenset({"state", "resolution", "resolution_comment"}),
+        must=frozenset({"state"}),
+    ),
+}
+
+# Every permission the App needs at GitHub for all of the above, at its highest.
+NEEDS: Mapping[str, str] = {
+    permission: "write"
+    if any(o.needs.get(permission) == "write" for o in OPERATIONS.values())
+    else "read"
+    for permission in sorted({p for o in OPERATIONS.values() for p in o.needs})
+}
+
+# The token of a workflow can be held back here, never given more: a workflow that needs more
+# asks for it in its own file, where a review sees it.
+_TIGHT = {"default_workflow_permissions": "read", "can_approve_pull_request_reviews": False}
+
+_KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,99}")
+_LINE = re.compile(r"[^\x00-\x1f\x7f]{1,255}")
+# Values GitHub puts in an answer that nobody asked for: a leaked key in an alert, and a token to
+# clone a private repository in its settings.
+_HIDDEN = ("secret", "temp_clone_token")
+
+
+@dataclass(frozen=True)
+class Asked:
+    """One checked request."""
+
+    operation: str
+    path: str
+    body: Mapping[str, Any] | None
+    # What the audit log says: the operation, its target and which fields, never a value.
+    summary: str
+
+
+def _segment(text: str, what: str) -> str:
+    if not _LINE.fullmatch(text) or text in (".", ".."):
+        raise ValueError(f"{what} is not a name GitHub knows")
+    return quote(text, safe="")
+
+
+def asked(
+    operation: str,
+    name: str | None = None,
+    environment: str | None = None,
+    number: int | None = None,
+    body: Mapping[str, Any] | None = None,
+) -> Asked:
+    """The request behind an operation, or ``ValueError`` with what is wrong with it."""
+    known = OPERATIONS.get(operation)
+    try:
+        json.dumps(body, allow_nan=False)
+    except (TypeError, ValueError, RecursionError):
+        raise ValueError("body is not JSON") from None
+    if known is None:
+        raise ValueError(f"operation is one of: {', '.join(OPERATIONS)}")
+    given = {"name": name, "environment": environment, "number": number}
+    for argument, value in given.items():
+        if (value is None) == (argument in known.takes):
+            raise ValueError(
+                f"{operation} needs {argument}" if value is None else f"no {argument} here"
+            )
+    parts: dict[str, str] = {}
+    if name is not None:
+        # A secret or a variable has a stricter name than a branch.
+        if known.path.startswith(_BRANCH):
+            parts["name"] = _segment(name, "name")
+        elif _KEY.fullmatch(name):
+            parts["name"] = name
+        else:
+            raise ValueError("name holds letters, digits and underscores only")
+    if environment is not None:
+        parts["environment"] = _segment(environment, "environment")
+    if number is not None:
+        if number < 1:
+            raise ValueError("number is 1 or more")
+        parts["number"] = str(number)
+    sent = dict(body or {})
+    if extra := sorted(set(sent) - known.fields):
+        may = ", ".join(sorted(known.fields)) or "nothing"
+        raise ValueError(f"{', '.join(extra)[:200]} cannot be set here; possible: {may}")
+    if missing := sorted(known.must - set(sent)):
+        raise ValueError(f"{operation} needs {', '.join(missing)}")
+    if known.fields and not sent and operation != "environment.set":
+        raise ValueError(f"{operation} needs one of: {', '.join(sorted(known.fields))}")
+    if operation == "actions.token.set" and json.dumps(sent, sort_keys=True) != json.dumps(
+        {k: _TIGHT[k] for k in sent}, sort_keys=True
+    ):
+        raise ValueError(f"only the safe values can be set here: {json.dumps(_TIGHT)}")
+    target = "".join(f" {k}={parts[k]}" for k in ("environment", "name", "number") if k in parts)
+    fields = f" fields={','.join(sorted(sent))}" if sent else ""
+    return Asked(
+        operation,
+        known.path.format(**parts),
+        sent if known.fields else None,
+        f"{operation}{target}{fields}",
+    )
+
+
+def _said(answer: Any) -> str:
+    """GitHub's own reason, short and on one line: it says what is wrong with the request."""
+    text = answer.get("message") if isinstance(answer, dict) else None
+    return " ".join(str(text or "no reason given").split())[:300]
+
+
+def _clean(answer: Any) -> Any:
+    if isinstance(answer, list):
+        return [_clean(one) for one in answer]
+    if isinstance(answer, dict):
+        return {k: _clean(v) for k, v in answer.items() if k not in _HIDDEN}
+    return answer
+
+
+def run(hub: Github, owner: str, name: str, wanted: Asked) -> dict[str, Any]:
+    """Do it, with a token for this repository that holds only what the operation needs and is
+    ended right after; raises :class:`GithubError`."""
+    known = OPERATIONS[wanted.operation]
+    with hub.managing(owner, name, known.needs) as call:
+        if wanted.operation == "runner.code":
+            code, about = call("GET", "", None)
+            if code != 200 or not isinstance(about, dict):
+                raise GithubError("github_unavailable", f"GitHub answered {code}")
+            if about.get("private") is not True:
+                raise GithubError(
+                    "github_public_runner",
+                    "no own runner for a public repository: anyone could run code on it",
+                )
+        try:
+            code, answer = call(known.method, wanted.path, wanted.body)
+        except GithubError:
+            if known.method == "GET":
+                raise
+            raise GithubError(
+                "github_unsure", "GitHub did not answer; look whether it was done before you retry"
+            ) from None
+    if not 200 <= code < 300:
+        if code >= 500 and known.method != "GET":
+            raise GithubError("github_unsure", f"GitHub answered {code}; look whether it was done")
+        raise GithubError("github_refused", f"GitHub refused ({code}): {_said(answer)}")
+    return {
+        "repository": f"{owner}/{name}",
+        "operation": wanted.operation,
+        "answer": _clean(answer),
+    }
