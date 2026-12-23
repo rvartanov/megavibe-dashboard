@@ -205,6 +205,7 @@ a.mvd-mon-row:hover .mvd-mon-row__body strong{text-decoration:underline}
 .mvd-visits__figures dt{color:var(--secondary);font-size:var(--type-secondary)}
 .mvd-visits__figures dd{margin:0;font-size:var(--type-h3);font-weight:600;font-variant-numeric:tabular-nums}
 .mvd-visits__trend{margin:var(--space-2) 0 0}
+.mvd-visits__what{margin:0 0 var(--space-1);font-size:var(--type-secondary)}
 .mvd-visits__list{list-style:none;margin:0;padding:0}
 .mvd-visits__list li{display:flex;justify-content:space-between;gap:var(--space-3);padding:var(--space-1) 0;border-top:1px solid var(--subtle);overflow-wrap:anywhere}
 .mvd-visits__list li span:first-child{min-width:0}
