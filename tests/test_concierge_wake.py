@@ -163,3 +163,31 @@ def test_a_scoped_watch_grant_does_not_make_a_role_watch(core: Core) -> None:
         role.holder, by=person, pattern="concierge.case.watch", scope="service:app-a"
     )
     assert "narrow" not in watching_roles(core)
+
+
+def test_a_case_goes_along_with_what_is_called_for_anyway(core: Core) -> None:
+    _, concierge, asker = _setup(core)
+    _incident(core, "opened", severity=2)
+    Threads(core.store, core.audit, core.wakes).open(asker, "hello")
+    inbox = Inbox()
+    assert core.wakes.deliver_due(inbox, now=T0) == 1
+    # The agent was told, so its reminder still knows the case is open.
+    assert core.wakes.deliver_due(inbox, now=T0 + timedelta(minutes=62)) == 1
+    assert inbox.entities == [concierge.id] * 2
+
+
+def test_news_does_not_put_a_wake_off_for_ever(core: Core) -> None:
+    _setup(core)
+    for number in range(1, 4):
+        core.events.publish(
+            "monitoring.incident.opened",
+            "monitoring",
+            {"check": "c1", "incident": number, "severity": 2, "status": "down", "system": "s"},
+        )
+    with core.store.transaction() as conn:
+        conn.execute(
+            "UPDATE concierge_case_entry SET at = ? WHERE seq ="
+            " (SELECT MIN(seq) FROM concierge_case_entry)",
+            ((T0 - SOON).isoformat(),),
+        )
+    assert core.wakes.deliver_due(Inbox(), now=T0) == 1

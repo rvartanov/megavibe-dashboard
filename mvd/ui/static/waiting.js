@@ -222,6 +222,8 @@ export function bindWaiting(ctx, root, lists, me, changed) {
       said.textContent = text;
       el.remove();
       shown.waits.delete(entry.key);
+      const { id, key } = entry.source;
+      last.set(id, (last.get(id) || []).filter((item) => key(item) !== key(entry.item)));
       // The button that had the focus is gone: go on from the heading above what is left.
       box.querySelector("#waiting-title").focus({ preventScroll: true });
       await again().catch((error) => { if (error.signin) throw error; });
@@ -234,15 +236,16 @@ export function bindWaiting(ctx, root, lists, me, changed) {
     // Drawn again later, when the person is done with it.
     const inUse = (el) => answering(el) || el.contains(document.activeElement)
       || [...el.querySelectorAll("textarea")].some((field) => field.value.trim());
-    const kept = (key) => { const el = find(key); return el && answering(el); };
+    const own = (key) => list.querySelector(`[data-item="${CSS.escape(key)}"]`);
+    const kept = (key) => { const el = own(key); return el && answering(el); };
     for (const key of gone) {
       if (kept(key)) continue; // it goes when its answer is in
-      find(key)?.remove();
+      own(key)?.remove();
       shown[name].delete(key);
     }
     let before = null;
     for (const entry of entries) {
-      let el = list.querySelector(`[data-item="${CSS.escape(entry.key)}"]`);
+      let el = own(entry.key);
       if (!el || (fresh.includes(entry.key) && !inUse(el))) {
         const made = document.createElement("template");
         made.innerHTML = itemHtml(ctx, entry, me);

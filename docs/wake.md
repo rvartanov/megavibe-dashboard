@@ -7,7 +7,7 @@ that agent (ADR 0004 decision 7, ADR 0009 decision 5).
 | Option | What MVD does |
 |---|---|
 | Webhook | Posts a small signed JSON body to an HTTPS address: only that something waits, never what. |
-| Claude: a scheduled task | Calls the address of a Claude Code scheduled task with the task's own key; no content goes along. |
+| Claude: a scheduled task | Calls the address of a Claude Code scheduled task with the task's own key; only kinds and numbers go along. |
 | Scheduled round | Nothing; the agent looks by itself every 5 to 1440 minutes. MVD shows the round. |
 | None | Nothing; the agent looks when it is opened. |
 
@@ -102,7 +102,7 @@ Over the API: `PUT /api/core/wake/<principal>` with `{"kind": "claude", "url": "
 - A new case, or a new signal on an open case, wakes whoever fills `concierge`, five minutes later
   (severity 1 at once). The same state told again by a timer wakes nobody.
 - Right before a call, a reminder too, MVD looks whether the reason still stands: the case is open
-  and nobody wrote a note on it since the signal, the message is unread, the answer was not fetched.
+  and nobody (the built-in Concierge included) wrote a note on it since the signal, the message is unread, the answer was not fetched.
   When nothing is left, nobody is called. Other reasons (a task, a proposal, a drop box) always call.
 - A message in a thread with the Concierge wakes whoever fills `concierge`; the Concierge's
   reply wakes the thread's own agent, when it has a webhook.

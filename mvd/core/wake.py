@@ -44,6 +44,7 @@ import secrets
 import sqlite3
 import threading
 import time
+from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -444,6 +445,7 @@ class Wakes:
         with self._store.unit() as conn:
             self._agent(conn, principal_id)
             self._drop_key(conn, principal_id)
+            conn.execute("DELETE FROM wake_reason WHERE principal = ?", (principal_id,))
             conn.execute(
                 "INSERT INTO wake_option (principal, kind, url, salt, every_minutes, set_by,"
                 " set_at) VALUES (?, 'schedule', NULL, NULL, ?, ?, ?)"
@@ -505,8 +507,7 @@ class Wakes:
         ).fetchall()
         if not rows:
             return True, ""
-        counts: dict[str, int] = {}
-        later = False
+        found: list[tuple[str, bool]] = []
         for kind, ref in rows:
             waits: bool | None = True
             if (check := self._checks.get(str(kind))) is not None:
@@ -514,11 +515,14 @@ class Wakes:
                     waits = check(principal, str(ref), now)
                 except Exception:
                     log.exception("checking what waits failed: %s", kind)
-            later = later or waits is None
-            if waits:
-                counts[str(kind)] = counts.get(str(kind), 0) + 1
+            if waits is not False:
+                found.append((str(kind), waits is None))
+        if found and all(later for _, later in found):
+            return None, ""
+        # What could wait a little longer goes along when a call is made anyway.
+        counts = Counter(kind for kind, _ in found)
         about = ", ".join(f"{kind} {count}" for kind, count in counts.items())
-        return (True if counts else None if later else False), about
+        return bool(counts), about
 
     def hurry(self, principal_ids: Iterable[str]) -> None:
         """What waits for these entities is a person's answer: a Claude task is called for it
@@ -659,6 +663,12 @@ class Wakes:
             (principal,),
         )
         conn.execute("DELETE FROM wake_reason WHERE principal = ? AND sent = 0", (principal,))
+        # A reminder of the last call has nothing to say either when all it was about is over.
+        conn.execute(
+            "UPDATE wake_option SET reminded = 1 WHERE principal = ? AND NOT EXISTS"
+            " (SELECT 1 FROM wake_reason WHERE principal = ?)",
+            (principal, principal),
+        )
 
     def _message(
         self, hook: Hook, moment: datetime, *, reminder: bool, test: bool = False

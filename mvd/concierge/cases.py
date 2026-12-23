@@ -419,23 +419,18 @@ class Cases:
             case = conn.execute(
                 "SELECT closed_at FROM concierge_case WHERE id = ?", (case_id,)
             ).fetchone()
-            signal = conn.execute(
-                "SELECT seq, at, body FROM concierge_case_entry WHERE case_id = ?"
-                " AND source = 'signal' ORDER BY seq DESC LIMIT 1",
+            # The news since the last note, the oldest first.
+            news = conn.execute(
+                "SELECT at, body FROM concierge_case_entry WHERE case_id = ?1"
+                " AND source = 'signal' AND seq > COALESCE((SELECT MAX(seq) FROM"
+                " concierge_case_entry WHERE case_id = ?1 AND source = 'note'), -1) ORDER BY seq",
                 (case_id,),
-            ).fetchone()
-            if case is None or case[0] is not None or signal is None:
-                return False
-            noted = conn.execute(
-                "SELECT 1 FROM concierge_case_entry WHERE case_id = ? AND source = 'note'"
-                " AND seq > ?",
-                (case_id, signal[0]),
-            ).fetchone()
-        if noted is not None:
+            ).fetchall()
+        if case is None or case[0] is not None or not news:
             return False
-        if json.loads(signal[2]).get("data", {}).get("severity") == 1:
+        if json.loads(news[-1][1]).get("data", {}).get("severity") == 1:
             return True
-        young = now - datetime.fromisoformat(str(signal[1])) < SETTLE
+        young = now - datetime.fromisoformat(str(news[0][0])) < SETTLE
         return None if young else True
 
     def entries(self, case_id: str) -> list[Entry]:
