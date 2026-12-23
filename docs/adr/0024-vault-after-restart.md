@@ -1,7 +1,7 @@
 # ADR 0024: How the vault opens after a restart
 
-- Status: proposed, 23-12-2026. Nothing is built. The maintainer chooses whether an install at home
-  uses the default (A) or starts locked (B); B is built only after the move to the home server (#98)
+- Status: accepted, 23-12-2026. The maintainer chose A: the vault opens by itself. It is set up with
+  the move to the home server (#98). B is designed here and not built
 - Issue: #171
 - Builds on: [ADR 0011](0011-one-product.md) decision 8 (MVD's own secrets in the vault), [the move
   to the home server](../migration/home-server.md) decision 4 (the vault key)

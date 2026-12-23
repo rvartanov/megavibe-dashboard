@@ -1,8 +1,7 @@
 # ADR 0024: Hoe de kluis opengaat na een herstart
 
-- Status: voorgesteld, 23-12-2026. Er is niets gebouwd. De beheerder kiest of een installatie thuis
-  de standaard gebruikt (A) of op slot start (B); B wordt pas na de verhuizing naar de thuisserver
-  gebouwd (#98)
+- Status: aanvaard, 23-12-2026. De beheerder koos A: de kluis gaat vanzelf open. Dat wordt ingericht
+  bij de verhuizing naar de thuisserver (#98). B is hier ontworpen en niet gebouwd
 - Issue: #171
 - Bouwt op: [ADR 0011](0011-one-product.nl.md) besluit 8 (MVD's eigen geheimen in de kluis), [de
   verhuizing naar de thuisserver](../migration/home-server.nl.md) besluit 4 (de kluissleutel)

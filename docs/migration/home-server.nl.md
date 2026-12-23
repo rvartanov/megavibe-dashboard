@@ -86,8 +86,9 @@ Klaar betekent dat dit allemaal waar is. Het kan zonder de draaiende installatie
       ingeschakeld**: de server, de kluissleutel, bewaking, toezicht, exports en de backupkopie.
       Units en instellingen zijn regel voor regel vergeleken, en elk verschil heeft een reden:
       een pad, een luisteradres, of besluit 3 (openbare ingang, vertrouwde proxy).
-- [ ] De kluissleutel staat als credential op `home-host` (besluit 4), en de unit ervan geeft
-      gebruiker `mvd` een sleutel van 32 bytes in het geheugen.
+- [ ] De kluissleutel staat als credential op `home-host`, verzegeld met de TPM (besluit 4), en de
+      unit ervan geeft gebruiker `mvd` een sleutel van 32 bytes in een `tmpfs` met `noswap`. MVD
+      start ook zonder ([ADR 0024](../adr/0024-vault-after-restart.nl.md) besluit 1).
 - [ ] De dagelijkse export heeft een nieuwe deploy key op `home-host`; de oude wordt na de
       verhuizing ingetrokken.
 - [ ] De proxysite voor `mvd.example.test` alleen op het privéadres, met een certificaat via

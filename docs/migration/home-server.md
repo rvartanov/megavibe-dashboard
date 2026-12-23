@@ -80,8 +80,9 @@ Ready means all of these. Each is done without touching the running install.
       server, the vault key, monitoring, watch, exports and the backup copy. Units and
       settings files are compared line by line, and every difference has a reason: a path, a
       listen address, or decision 3 (public listener, trusted proxy).
-- [ ] The vault key is on `home-host` as a credential (decision 4), and its unit gives user
-      `mvd` a key of 32 bytes in memory.
+- [ ] The vault key is on `home-host` as a credential sealed by the TPM (decision 4), and its unit
+      gives user `mvd` a key of 32 bytes in a `tmpfs` mounted with `noswap`. MVD starts without
+      it too ([ADR 0024](../adr/0024-vault-after-restart.md) decision 1).
 - [ ] The daily export has a new deploy key on `home-host`; the old one is revoked after the move.
 - [ ] The proxy site for `mvd.example.test` on the private address only, with a certificate
       made by DNS challenge, and the security headers, body limit and streaming (`/mcp`,
