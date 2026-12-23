@@ -55,7 +55,7 @@ it accepts, so one that insists on a passkey refuses the others.
 
 ## Staying signed in on a device
 
-Without a choice a sign-in ends after 30 minutes without use, and after 12 hours at the
+An open page that brings itself up to date does not count as use. Without a choice a sign-in ends after 30 minutes without use, and after 12 hours at the
 latest. **Remember this device** on the sign-in page, or under Account, keeps you signed in
 on that browser: until 30 days without use, and 90 days at most. It works for a passkey and
 for a password with a second step; never for a token or a link, and not on a public entrance: its session does not count there

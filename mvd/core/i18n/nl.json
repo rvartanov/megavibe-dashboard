@@ -350,7 +350,7 @@
   "agents.via.url": "Geheim adres",
   "agents.wake.change": "Wekken wijzigen",
   "agents.wake.claude": "Claude: een geplande taak",
-  "agents.wake.claude.about": "Maak bij Claude een geplande taak zonder schema, voeg een API-trigger toe en zet het adres en de sleutel hier. Claude hoort alleen dat er iets wacht, nooit wat.",
+  "agents.wake.claude.about": "Maak bij Claude een geplande taak zonder schema, voeg een API-trigger toe en zet het adres en de sleutel hier. Claude hoort alleen hoeveel er van elke soort wacht, nooit wat er staat.",
   "agents.wake.claude.gone": "Claude kent deze taak niet meer. Controleer het adres.",
   "agents.wake.claude.key": "Sleutel",
   "agents.wake.claude.key_hint": "Gaat de kluis in en is daarna niet meer te zien. Bij een nieuw adres is de sleutel opnieuw nodig.",

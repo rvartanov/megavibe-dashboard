@@ -7,7 +7,7 @@ that agent (ADR 0004 decision 7, ADR 0009 decision 5).
 | Option | What MVD does |
 |---|---|
 | Webhook | Posts a small signed JSON body to an HTTPS address: only that something waits, never what. |
-| Claude: a scheduled task | Calls the address of a Claude Code scheduled task with the task's own key; no content goes along. |
+| Claude: a scheduled task | Calls the address of a Claude Code scheduled task with the task's own key; only kinds and numbers go along. |
 | Scheduled round | Nothing; the agent looks by itself every 5 to 1440 minutes. MVD shows the round. |
 | None | Nothing; the agent looks when it is opened. |
 
@@ -59,8 +59,10 @@ tied to an existing session (tried 22-12-2026). So let the task say everything, 
 
 - **The new session does the work**: say where MVD is, how it signs in, what to look at, and to
   end quietly when nothing waits.
+  MVD sends what waits along as `text`, in fixed words: `MVD: answer 1, case 2`. The kinds are
+  `answer`, `case`, `message` and `other`; never a text or an id.
 - **It passes the wake on**: the task of a Claude project can post one fixed line in that project
-  ("something waits in MVD") and stop. That wakes the project's coordinator, the conversation that
+  ("something waits in MVD", with the kinds and numbers of the `text`) and stop. That wakes the project's coordinator, the conversation that
   knows everything, within seconds. The line is visible to whoever reads the project. Such a
   session has fewer tools than a thread of the project: say exactly which one to use, and that it
   does nothing else. Starting a second task that is tied to the conversation is not reliable:
@@ -85,7 +87,8 @@ Over the API: `PUT /api/core/wake/<principal>` with `{"kind": "claude", "url": "
 - MVD accepts only Anthropic's address, so the key goes nowhere else. With the key one can only
   start that one task.
 - At most one call per five minutes per agent, retries, reminders and tests included; what
-  comes in meanwhile is in the next one. A task takes 30 calls an hour, an account 100. A test
+  comes in meanwhile is in the next one. When a person's answer to a request waits, that is two
+  minutes ([ADR 0025](adr/0025-waiting-list.md)). A task takes 30 calls an hour, an account 100. A test
   really starts the task.
 - The reminder after an hour, the retries and the shown failures are as for a webhook (15
   seconds instead of 5). A call that timed out may have arrived and is tried again, so the task
@@ -109,5 +112,5 @@ The page of an agent (Agents) shows how it is woken and whether that fails; whoe
 ## A service that cannot take a webhook
 
 For an AI service that only listens in a chat, run a small bridge next to it: it takes the
-webhook, checks the signature and puts a fixed line ("something waits in MVD") in that chat. The
+webhook, checks the signature and puts a fixed line ("something waits in MVD", with the kinds and numbers of the `text`) in that chat. The
 chat and the service's own secret stay with the bridge; MVD knows only its address.

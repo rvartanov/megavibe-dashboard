@@ -1,6 +1,6 @@
 """Waking a Claude Code session through a scheduled task with an API trigger: the task's key is
-kept in the vault and goes to Anthropic's address only, the call says nothing about what waits,
-and at most one call per five minutes. Synthetic keys and addresses only."""
+kept in the vault and goes to Anthropic's address only, the call says what waits in fixed
+words, and at most one call per five minutes. Synthetic keys and addresses only."""
 
 from __future__ import annotations
 
@@ -82,7 +82,7 @@ def _database(core: Core) -> str:
         return "\n".join(conn.iterdump())
 
 
-def test_the_call_has_the_key_and_no_content(core: Core) -> None:
+def test_the_call_has_the_key_and_fixed_words_only(core: Core) -> None:
     person = _person(core)
     agent = core.identities.add("agent-a", Kind.AGENT)
     core.wakes.set_claude(agent.id, TASK, TASK_KEY, person)
@@ -102,7 +102,7 @@ def test_the_call_has_the_key_and_no_content(core: Core) -> None:
         "authorization": f"Bearer {TASK_KEY}",
         "anthropic-version": "2023-06-01",
     }
-    assert json.loads(body) == {}
+    assert json.loads(body) == {"text": "MVD: other 1"}
 
 
 def test_many_changes_give_one_wake_per_five_minutes(core: Core) -> None:
@@ -150,6 +150,27 @@ def test_a_test_counts_as_a_call(core: Core) -> None:
     assert core.wakes.deliver_due(inbox, now=now) == 0
     assert core.wakes.deliver_due(inbox, now=now + timedelta(minutes=5)) == 1
     assert len(inbox.calls) == 2
+
+
+def test_an_answer_of_a_person_waits_two_minutes_at_most(core: Core) -> None:
+    person = _person(core)
+    agent = core.identities.add("agent-a", Kind.AGENT)
+    core.wakes.set_claude(agent.id, TASK, TASK_KEY, person)
+    inbox = Inbox()
+    core.wakes.hurry([agent.id])  # nothing waits: nobody is woken
+    assert core.wakes.deliver_due(inbox, now=T0) == 0
+    core.wakes.wake([agent.id])
+    assert core.wakes.deliver_due(inbox, now=T0) == 1
+    # Two answers right after each other go in one call.
+    for _ in range(2):
+        core.wakes.wake([agent.id])
+        core.wakes.hurry([agent.id])
+    assert core.wakes.deliver_due(inbox, now=T0 + timedelta(seconds=119)) == 0
+    assert core.wakes.deliver_due(inbox, now=T0 + timedelta(minutes=2)) == 1
+    # What is no answer waits its five minutes again.
+    core.wakes.wake([agent.id])
+    assert core.wakes.deliver_due(inbox, now=T0 + timedelta(minutes=5)) == 0
+    assert core.wakes.deliver_due(inbox, now=T0 + timedelta(minutes=7)) == 1
 
 
 def test_it_is_reminded_once_after_an_hour(core: Core) -> None:
