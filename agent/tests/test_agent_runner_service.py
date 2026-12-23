@@ -20,7 +20,7 @@ from typing import Any
 import pytest
 from mvd_agent import client, courier
 from mvd_agent.client import AgentError
-from mvd_agent.runner import Refused, actions, service, work
+from mvd_agent.runner import Refused, actions, policy, service, work
 from mvd_agent.runner.gate import Command
 from mvd_agent.runner.service import Runner
 from mvd_agent.runner.work import Work
@@ -245,11 +245,11 @@ def test_what_cannot_start_is_refused_or_told(place: Place) -> None:
 
 
 def test_no_more_than_a_few_at_once(place: Place) -> None:
-    for number in range(work.MAX_AT_ONCE):
+    for number in range(policy.MAX_AT_ONCE):
         place.work.start(command(20 + number, "/bin/sleep", "30"))
     assert place.work.full()
     place.work.stop()
-    for _ in range(work.MAX_AT_ONCE):
+    for _ in range(policy.MAX_AT_ONCE):
         assert result(place.work)["status"] == "stopped"
     assert not place.work.full()
 
@@ -474,7 +474,7 @@ def test_a_full_machine_fetches_no_order_but_hears_a_stop(
     running: tuple[Machine, Place, Path], mvd: Mvd
 ) -> None:
     _, place, path = running
-    for number in range(work.MAX_AT_ONCE):
+    for number in range(policy.MAX_AT_ONCE):
         place.work.start(command(20 + number, "/bin/sleep", "30"))
     mvd.claims = [{"order": None, "stop": [20]}]
     courier.Courier("https://mvd.example.test", mvd.token, path).fetch()

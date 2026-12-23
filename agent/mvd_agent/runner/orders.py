@@ -24,6 +24,9 @@ or, for a command in a session (the rights ``ssh`` and ``root``), in place of ``
       "session": {"id": "ms_0123456789abcdef", "opened_at": 1797944000, "ends_at": 1797947600,
                   "command": "df -h /srv", "seconds": 600}
 
+and, when the machine's policy gives every agent of the role a folder, ``"agent": "p_..."`` in
+the session: the name of that folder.
+
 Each command carries the whole of its session, so the machine keeps no list of sessions.
 """
 
@@ -47,6 +50,7 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from mvd_agent.runner import Refused, trusted
+from mvd_agent.runner.folders import FOLDER
 
 CONTEXT = b"mvd machine order v1\n"
 MAX_ORDER = 128 * 1024
@@ -80,6 +84,7 @@ class Line:
     ends_at: int
     command: str
     seconds: int
+    agent: str | None = None
 
 
 @dataclass(frozen=True)
@@ -165,7 +170,10 @@ def _call(raw: object) -> Call:
 
 def _line(raw: object) -> Line:
     fields = {"id", "opened_at", "ends_at", "command", "seconds"}
-    if not isinstance(raw, dict) or set(raw) != fields:
+    if not isinstance(raw, dict) or set(raw) - {"agent"} != fields:
+        raise Refused("order_malformed")
+    agent = raw.get("agent")
+    if "agent" in raw and not (isinstance(agent, str) and FOLDER.fullmatch(agent)):
         raise Refused("order_malformed")
     session, command = raw["id"], raw["command"]
     if (
@@ -184,7 +192,7 @@ def _line(raw: object) -> Line:
         raise Refused("order_malformed") from None
     if size > MAX_COMMAND:
         raise Refused("order_malformed")
-    return Line(session, raw["opened_at"], raw["ends_at"], command, raw["seconds"])
+    return Line(session, raw["opened_at"], raw["ends_at"], command, raw["seconds"], agent)
 
 
 def _whole(value: object) -> bool:

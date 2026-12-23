@@ -118,7 +118,9 @@ the estate, so this ADR says plainly what still holds when a part is broken into
    a name that exists and that it did not make. Every command runs in its own transient systemd
    unit, with a time and memory limit, and what is left in the unit when the command ends is
    stopped. The account is locked from the start and is never removed, so its number is not used
-   again.
+   again. (Added 23-12-2026: the policy can give every agent of a role its own folder, `/tmp`, ports
+   and number of commands within that one account. It keeps them out of each other's way and is no
+   wall between them; an account per agent was left out as more than is needed.)
 
 ### C. Use, end and record
 
