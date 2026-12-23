@@ -34,7 +34,9 @@ green; do not try to get around it.
 
 - One theme per pull request, small, from a fresh `origin/main`. Changes to `mvd/core` go in
   their own small pull request. Merge only when every check is green for the head commit; an
-  empty list of checks is not green.
+  empty list of checks is not green. GitHub refuses a merge until every check that `REQUIRED` in
+  `tests/test_workflows.py` names has passed. Renaming, removing or skipping such a job blocks
+  every merge: the maintainer changes the branch protection of `main` at the same moment.
 - Read `git status` before a commit; never `git add -A` blindly. English in code, commits and pull
   requests. Tests first for new behaviour. Never write a version number or a release by hand: see
   [releases.md](docs/releases.md).
