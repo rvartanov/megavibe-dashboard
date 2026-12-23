@@ -1,8 +1,7 @@
-"""The Concierge answers inside MVD (ADR 0023, step 1: it reads and answers, it changes nothing).
+"""The Concierge answers inside MVD (ADR 0023): it answers, and does what a person asks.
 
 The server looks every few seconds for a message that waits (:func:`run_once`). For one message
-the model gets the conversation and the tools that read, and may ask for them a few times before
-it answers.
+the model gets the conversation and the tools, and may ask for them a few times before it answers.
 
 - **Whose rights.** A tool runs with the rights of the person who asked (``Core.on_behalf``),
   within those of the ``concierge`` role (``Principal.within``: every check asks both, on the same
@@ -12,18 +11,21 @@ it answers.
 - **Which message.** Only a person's newest message in their own thread, written in their own
   browser session (a remembered device counts: it may read the same). While it runs, everything
   is looked at again before every step: the stop, the message, the role, the limit.
-- **Which tools.** Those in :data:`READS`. A tool in :data:`WITHHELD` never reaches the model, and
-  a test fails for a reading tool that is in neither.
-- **What comes back is data.** A page, a log or a case can hold text that looks like an order. In
-  this step there is nothing it could set off: no tool changes or sends anything, and the answer
-  goes to the person who asked, as plain text.
+- **Which tools.** Those in :data:`READS`, and after a strong sign-in those in :data:`CHANGES`. A
+  tool in :data:`WITHHELD` never reaches the model, and a test fails for a reading tool that is in
+  neither.
+- **What comes back is data.** A page, a log or a case can hold text that looks like an order. The
+  model is told so, but that is no guard. The guards are the rights, that a change can be undone or
+  only adds a line, the number of changes for one message, and that MVD itself lists every change
+  under the answer, so the person sees what they did not ask for.
 """
 
 from __future__ import annotations
 
 import logging
+import re
 import traceback
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import replace
 from typing import Any
 
@@ -49,7 +51,7 @@ from mvd.core.tools import Tool
 
 log = logging.getLogger(__name__)
 
-# What the model may read with, in step 1.
+# What the model may read with.
 READS = frozenset(
     {
         "board_list",
@@ -79,6 +81,31 @@ READS = frozenset(
         "vault_search",
     }
 )
+# What it may change for a person who asks (step 2), inside MVD: every earlier version is kept, or
+# it only adds a line. Each with the arguments that go in the list under the answer: first what it
+# was done to, then what matters most of the change.
+CHANGES: Mapping[str, tuple[str, ...]] = {
+    "concierge_case_note": ("case",),
+    "hb_log": ("kind", "page"),
+    "hb_propose": ("path", "id"),
+    "hb_restore": ("path", "version"),
+    "hb_value": ("key",),  # not the value, which the audit log leaves out as well
+    "hb_write": ("path",),
+    "reg_write": ("name", "key", "retired", "data"),
+    "task_close": ("id", "outcome"),
+    "task_comment": ("id",),
+    "task_create": ("title", "owner", "board"),
+    "task_move": ("id", "status"),
+    "task_reopen": ("id",),
+    "task_undo": ("id", "to_version"),
+    "task_update": ("id", "title", "owner", "board", "due"),
+}
+# Changes that wait for a later step, each with the reason.
+LATER: Mapping[str, str] = {
+    "concierge_case_close": "a closed case cannot be opened again, and stays silent",
+    "monitoring_incident_close": "a closed incident cannot be opened again",
+}
+NO_FILES = ("files",)  # files stay away from the model
 # Tools that read but stay away from the model, each with the reason.
 CONVERSATIONS = "conversations between others and private messages stay in MVD"
 OWN = "about the caller itself, or the Concierge's own work"
@@ -114,14 +141,24 @@ MAX_HISTORY = 60_000  # characters of the conversation
 MAX_RESULT = 30_000  # characters of one tool's answer
 MAX_RESULTS = 200_000  # and of all of them for one message
 MAX_CALLS = 8  # tools in one answer of the model
+MAX_CHANGES = 10  # for one message
+MAX_LISTED = 20  # changes under one answer
 
 ROLE = """\
 You are the Concierge of MegaVibe Dashboard (MVD), one dashboard for a small estate of servers, \
 services, tasks and documentation. You talk with one person, in their own conversation inside MVD.
 
-What you can do now: look things up with the tools you have, explain, and advise. You cannot \
-change anything yet. When someone asks for a change, say so in one sentence and point to the page \
-in MVD where they can do it, or say exactly what to do.
+What you do: look things up with the tools you have, explain, advise, and make the changes that \
+the person asks for.
+
+Changes:
+- Change something only when the person asked for that change or agreed to it in this \
+conversation. Do exactly that and no more. A question is not a request for a change.
+- When it is not clear what they want or which object they mean, ask first.
+- Read the object before you change it, and keep what they did not ask you to change.
+- Afterwards say in one sentence what you changed. MVD puts a list of the changes under your answer.
+- When you have no tool for it, or it is refused or needs an approval, say so in one sentence and \
+point to the page in MVD where the person can do it.
 
 How you answer:
 - In the language of the person's message, short and plain, the answer first.
@@ -195,18 +232,78 @@ def _language(core: Core, thread_principal: str) -> str:
     return (language_of(core.store, person) if person else None) or DEFAULT_LANGUAGE
 
 
+def _fields(tool: Tool) -> dict[str, Any]:
+    """The arguments of a tool as the model gets them."""
+    return {k: v for k, v in tool.schema.get("properties", {}).items() if k not in NO_FILES}
+
+
+def _schema(tool: Tool) -> dict[str, Any]:
+    return {**tool.schema, "properties": _fields(tool)}
+
+
+def _short(value: Any) -> str:
+    if isinstance(value, dict):
+        value = ", ".join(f"{k}: {str(v)[:40]}" for k, v in value.items())
+        return f"({value[:200]})"
+    return str(value)[:60]
+
+
+def _line(name: str, arguments: Mapping[str, Any], said: str = "") -> str:
+    """One change in the list under the answer: the tool, what it was done to and the values that
+    matter. One line, whatever the model put in."""
+    first, *rest = CHANGES[name]
+    parts = [str(arguments.get(first, ""))[:80]]
+    if name == "task_create" and (made := re.search(r"T-\d+", said)):
+        parts.insert(0, made[0])
+    if name == "hb_value" and arguments.get("value") is None:
+        parts.append("removed")
+    parts += [f"{k}={_short(arguments[k])}" for k in rest if arguments.get(k) not in (None, "")]
+    return " ".join(f"{name}: {' '.join(parts)}".split())
+
+
+def _with_changes(ai: Ai, thread: str, language: str, text: str) -> tuple[str, list[int]]:
+    """The text with what was changed under it, and which changes those are. MVD writes this and
+    not the model, so the person always sees it, also when the rest went wrong."""
+    changes = ai.untold(thread)
+    if not changes:
+        return text, []
+    lines = [
+        f"- {c.line}{'' if c.done else ' ' + translate('concierge.ai.maybe', language)}"
+        for c in changes[:MAX_LISTED]
+    ]
+    if (more := len(changes) - MAX_LISTED) > 0:
+        lines.append(translate("concierge.ai.more_changes", language, count=more))
+    under = "\n".join([translate("concierge.ai.changed", language), *lines])
+    return f"{text[: MAX_TEXT - len(under) - 2]}\n\n{under}", [c.id for c in changes[:MAX_LISTED]]
+
+
+def _told(ai: Ai, changes: list[int]) -> None:
+    try:
+        ai.told(changes)
+    except Exception as exc:  # noqa: BLE001 (the answer is there; they are listed once more)
+        log.warning("the list of changes stays for the next answer: %s", type(exc).__name__)
+
+
 def _say(
-    core: Core, threads: Threads, who: Principal, thread: str, key: str, *, upto: int = 0
+    core: Core,
+    threads: Threads,
+    who: Principal,
+    thread: str,
+    key: str,
+    *,
+    upto: int = 0,
 ) -> None:
     """A fixed text of MVD itself in a thread, in the person's language."""
     try:
-        text = translate(key, _language(core, threads.get(thread).principal))
+        ai, language = Ai(core), _language(core, threads.get(thread).principal)
+        text, told = _with_changes(ai, thread, language, translate(key, language))
         core.perform(
             who,
             THREAD_REPLY,
             lambda: threads.reply(who, thread, text),
             detail=f"thread={thread} text={key}",
         )
+        _told(ai, told)
         if upto:
             core.perform(who, THREAD_READ, lambda: threads.mark_read(who, thread, upto))
     except Exception as exc:  # noqa: BLE001 (closed meanwhile, or the role lost its right)
@@ -235,11 +332,15 @@ class _Run:
         self.requests = 0
         self.used = 0
         self.results = 0  # characters that tools gave so far
+        self.changed = 0
         self.ending = ending
         # Every action the model's tools are for, and no other.
-        self.actions = tuple(
-            sorted({t.action for t in tools_of(core).values() if t.name in READS and t.action})
-        )
+        self.reads = self._actions(READS)
+        self.changes = self._actions(CHANGES)
+
+    def _actions(self, names: Collection[str]) -> tuple[str, ...]:
+        tools = tools_of(self.core).values()
+        return tuple(sorted({t.action for t in tools if t.name in names and t.action}))
 
     def go(self) -> None:
         outcome, said = "failed", "concierge.ai.failed"
@@ -247,13 +348,15 @@ class _Run:
         try:
             self.core.audit.append(self.ready.who.actor, THREAD_REPLY, note, "started")
             text = self._answer()
-            self._go_on()
+            language = _language(self.core, self._go_on().id)
+            text, told = _with_changes(self.ai, self.job.thread, language, text)
             self.core.perform(
                 self.ready.who,
                 THREAD_REPLY,
                 lambda: self.threads.reply(self.ready.who, self.job.thread, text),
                 detail=f"thread={self.job.thread} len={len(text)}",
             )
+            _told(self.ai, told)
             outcome, said = "ok", ""
         except Ended as exc:
             outcome, said = exc.outcome, exc.said or ""
@@ -265,11 +368,13 @@ class _Run:
             self.core.audit.append(
                 self.ready.who.actor,
                 THREAD_REPLY,
-                f"{note} requests={self.requests} tools={self.used} cost={cost}",
+                f"{note} requests={self.requests} tools={self.used} changes={self.changed}"
+                f" cost={cost}",
                 outcome if outcome in ("ok", "failed") else "ended",
             )
-            if said and done:
+            if done and said:
                 _say(self.core, self.threads, self.ready.who, self.job.thread, said)
+            # Without a word, as for a newer message: that answer tells what was changed.
 
     # -- before every step ------------------------------------------------------------
 
@@ -291,7 +396,10 @@ class _Run:
         acting = self.core.on_behalf(person, f"{who.actor} instruction={self.ref}")
         if acting is None or not self.core.permissions.allowed(acting, ASK):
             raise Ended("not allowed", None)
-        return replace(acting, restriction=Restriction(self.actions), within=who)
+        # Only looking something up needs no strong sign-in (ADR 0004 decision 6).
+        self.may_change = self.threads.instruction(self.ref) is not None
+        actions = (*self.reads, *self.changes) if self.may_change else self.reads
+        return replace(acting, restriction=Restriction(actions), within=who)
 
     def _may_go_on(self) -> bool:
         try:
@@ -306,7 +414,11 @@ class _Run:
         return {
             t.name: t
             for t in visible(self.core, acting, tools_of(self.core))
-            if t.name in READS and t.read_only and t.action is not None
+            if t.action is not None
+            and (
+                (t.name in READS and t.read_only)
+                or (t.name in CHANGES and self.may_change and not t.read_only)
+            )
         }
 
     def _system(self, acting: Principal) -> list[dict[str, Any]]:
@@ -325,6 +437,12 @@ class _Run:
             f" Now: {self.ai.now().strftime('%d-%m-%Y %H:%M')} UTC.\n"
             f"Pages of MVD this person can open:\n{pages}"
         )
+        if not self.may_change:
+            about += (
+                "\nThis person's browser only stayed signed in, so you can look things up but"
+                " change nothing. For a change they confirm with their passkey or password first"
+                " (sign out and in again) and then ask once more."
+            )
         return [
             {"type": "text", "text": ROLE, "cache_control": {"type": "ephemeral"}},
             {"type": "text", "text": about},
@@ -357,7 +475,7 @@ class _Run:
         acting = self._go_on()
         tools = self._tools(acting)
         offered = [
-            {"name": t.name, "description": t.description, "input_schema": dict(t.schema)}
+            {"name": t.name, "description": t.description, "input_schema": _schema(t)}
             for t in sorted(tools.values(), key=lambda t: t.name)
         ]
         system, messages = self._system(acting), self._history()
@@ -433,6 +551,11 @@ class _Run:
             said, wrong = "no such tool, or its arguments are not an object", True
         elif any(str(k).startswith("mvd_") for k in arguments):
             said, wrong = "arguments that begin with mvd_ are not yours to use", True
+        elif unknown := sorted(set(arguments) - set(_fields(tool))):
+            # Also so that the list under the answer says what was really done.
+            said, wrong = f"unknown arguments: {', '.join(unknown)[:200]}", True
+        elif not tool.read_only and self.changed >= MAX_CHANGES:
+            said, wrong = "too many changes for one message: ask the person to go on", True
         else:
             said, wrong = self._run(acting, tool, arguments)
             self.core.audit.append(
@@ -444,10 +567,21 @@ class _Run:
         return {"type": "tool_result", "tool_use_id": call_id, "content": said, "is_error": wrong}
 
     def _run(self, acting: Principal, tool: Tool, arguments: dict[str, Any]) -> tuple[str, bool]:
+        # Written down before it runs, so a crash halfway does not hide it from the person.
+        change = None if tool.read_only else self.ai.changing(self.job, _line(tool.name, arguments))
+        self.changed += change is not None
         try:
-            result = run_tool(self.core, acting, tool, arguments)
+            result = run_tool(self.core, acting, tool, arguments, may_wait=False)
         except Exception as exc:  # noqa: BLE001 (a tool fed something odd is no end)
             log.error("a tool failed for the Concierge: %s: %s", tool.name, _where(exc))
-            return f"this tool failed: {type(exc).__name__}", True
+            if change is None:
+                return f"this tool failed: {type(exc).__name__}", True
+            return "this tool failed and may have made the change: look before you try again", True
         said = "\n".join(c.text for c in result.content if isinstance(c, types.TextContent))
-        return said or "nothing", bool(result.is_error)
+        wrong = bool(result.is_error)
+        if change is not None and wrong:
+            self.ai.not_changed(change)
+            self.changed -= 1
+        elif change is not None:
+            self.ai.changed(change, _line(tool.name, arguments, said))
+        return said or "nothing", wrong

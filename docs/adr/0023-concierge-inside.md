@@ -1,6 +1,6 @@
 # ADR 0023: The Concierge runs inside MVD
 
-- Status: proposed, 22-12-2026. Step 1 is built and off by default ([concierge](../domains/concierge.md))
+- Status: proposed, 22-12-2026. Step 1 and the first part of step 2 (changes inside MVD that can be undone) are built and off by default ([concierge](../domains/concierge.md))
 - Builds on: [ADR 0003](0003-roles-and-entities.md) decision 18, [ADR 0004](0004-concierge.md),
   [ADR 0009](0009-concierge-watches.md), [ADR 0011](0011-one-product.md) decisions 7 and 8
 - Amends: ADR 0004 decision 1 ("MVD does not run a model itself") and decision 8 (what it sees);

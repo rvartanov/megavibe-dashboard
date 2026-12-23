@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Literal
 
-from mvd.concierge.ai_schema import MIGRATION as AI_MIGRATION
+from mvd.concierge.ai_schema import MIGRATIONS as AI_MIGRATIONS
 from mvd.concierge.cases import MIGRATION as CASES_MIGRATION
 from mvd.core.audit import AuditChain
 from mvd.core.identity import Principal
@@ -88,7 +88,7 @@ SCHEMA = Schema(
                 " FROM concierge_message m WHERE m.thread = concierge_thread.id)",
             ),
         ),
-        AI_MIGRATION,
+        *AI_MIGRATIONS,
     ),
 )
 

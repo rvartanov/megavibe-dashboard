@@ -1,6 +1,6 @@
 # ADR 0023: De Concierge draait in MVD zelf
 
-- Status: voorgesteld, 22-12-2026. Stap 1 is gebouwd en staat standaard uit ([concierge](../domains/concierge.md))
+- Status: voorgesteld, 22-12-2026. Stap 1 en het eerste deel van stap 2 (wijzigingen binnen MVD die terug te draaien zijn) zijn gebouwd en staan standaard uit ([concierge](../domains/concierge.md))
 - Bouwt op: [ADR 0003](0003-roles-and-entities.nl.md) besluit 18, [ADR 0004](0004-concierge.nl.md),
   [ADR 0009](0009-concierge-watches.nl.md), [ADR 0011](0011-one-product.nl.md) besluiten 7 en 8
 - Wijzigt: ADR 0004 besluit 1 ("MVD draait zelf geen model") en besluit 8 (wat hij ziet); vanaf

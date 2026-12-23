@@ -243,8 +243,16 @@ def instructed(
     return acting
 
 
-def run_tool(core: Core, who: Principal, tool: Tool, arguments: Mapping[str, Any]) -> Any:
-    """Run one tool call as ``who`` (used by the server and by tests)."""
+def run_tool(
+    core: Core,
+    who: Principal,
+    tool: Tool,
+    arguments: Mapping[str, Any],
+    *,
+    may_wait: bool = True,
+) -> Any:
+    """Run one tool call as ``who`` (used by the server, the AI of the Concierge and tests).
+    ``may_wait`` off: nothing is filed for an approval, the call is only refused."""
     from mvd.core.context import Forbidden
 
     if "mvd_instruction" in arguments:
@@ -259,7 +267,7 @@ def run_tool(core: Core, who: Principal, tool: Tool, arguments: Mapping[str, Any
     if carried is None and not tool.large:
         return _error(f"this call is too large: at most {BODY_LIMIT // 1024} kB")
     try:
-        with serving(carried):
+        with serving(carried if may_wait else None):
             return _result(tool.handler(who, plain))
     except Forbidden as exc:
         return _error(f"not allowed: {exc.action}")
