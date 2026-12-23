@@ -3,6 +3,7 @@
 // build step. Every text goes through ctx.t, every interpolation through esc().
 import { esc } from "/static/ds/js/nav.js";
 import { formatDateTime } from "/static/ds/js/i18n.js";
+import { agentShown, loadDisplayNames, roleShown } from "/static/actor.js";
 import { needsSignIn } from "/static/oauth.js";
 
 export const API = "/api/core";
@@ -84,17 +85,33 @@ export const seenText = (ctx, who) =>
     : ctx.t("access.never_seen");
 
 export const rolesText = (ctx, who) =>
-  !who.roles ? "" : who.roles.length ? who.roles.map((r) => r.name).join(", ") : ctx.t("access.no_role");
+  !who.roles ? "" : who.roles.length ? who.roles.map((r) => roleShown(r.name)).join(", ") : ctx.t("access.no_role");
 
 // Which agent a connection belongs to (ADR 0003 decision 19): people see and choose the agent.
 export const agentChoice = (ctx, people, { but = "", chosen = "" } = {}) => {
   const agents = people.filter((p) => p.kind === "agent" && p.active && !p.connection_of && p.id !== but && !p.name.startsWith("machine."));
   if (!agents.length) return "";
   return `<label class="ds-field"><span class="ds-label">${esc(ctx.t("agents.connection_of"))}</span>
-    <select class="ds-select" name="agent">${[["", ctx.t("agents.connection_of.none")], ...agents.map((a) => [a.id, a.name])]
+    <select class="ds-select" name="agent">${[["", ctx.t("agents.connection_of.none")], ...agents.map((a) => [a.id, agentShown(a.name)])]
       .map(([value, text]) => `<option value="${esc(value)}"${value === chosen ? " selected" : ""}>${esc(text)}</option>`).join("")}</select>
     <span class="ds-hint">${esc(ctx.t("agents.connection_of.hint"))}</span></label>`;
 };
+
+// The technical name under a display name: what keys, scopes and the record use.
+export const technicalName = (ctx, thing) =>
+  thing.display_name ? `<span class="ds-muted">${esc(ctx.t("access.technical_name", { name: thing.name }))}</span>` : "";
+
+export const displayNamePart = (ctx, thing) => `<details class="mvd-mon-more"><summary>${esc(ctx.t("access.display_name"))}</summary><form class="mvd-route-form" data-display-name>
+    <label class="ds-field"><span class="ds-label">${esc(ctx.t("access.display_name.label"))}</span>
+    <input class="ds-input" name="display_name" value="${esc(thing.display_name || "")}" maxlength="48" autocomplete="off"><span class="ds-hint">${esc(ctx.t("access.display_name.hint", { name: thing.name }))}</span></label>
+    <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(ctx.t("access.save"))}</button></div></form></details>`;
+
+export const bindDisplayName = (ctx, change, url) =>
+  onEach(ctx.main)("form[data-display-name]", "submit", (el, data) =>
+    change(async () => {
+      await send(ctx, `${url}/display-name`, "PUT", { display_name: data.get("display_name").trim() || null });
+      await loadDisplayNames(ctx.json);
+    }, "access.saved"));
 
 // A step that cannot be taken back sits behind one tap that says what it does.
 export const confirmPart = (ctx, { label, named, text, attr }) =>
