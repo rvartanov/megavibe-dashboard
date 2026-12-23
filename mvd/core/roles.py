@@ -226,6 +226,10 @@ class Roles:
     def brief_role(self, role_id: str, *, by: Principal, briefing: str) -> Role:
         """Write what the role is told about how to work. Whoever fills the role does not
         write it: that would be an agent instructing itself."""
+        self._check_authority(by)
+        if by.kind is not Kind.PERSON or by.standing is not None:
+            # It is read as instructions: a person writes it, never an agent for another agent.
+            raise RoleError("only a person writes what a role is told")
         briefing = briefing.strip()
         if len(briefing) > BRIEFING_LENGTH:
             raise RoleError("the briefing is too long")
@@ -237,6 +241,9 @@ class Roles:
             if row is None:
                 raise RoleError("unknown role")
             role = _role(row)
+            if role.name == FIXED:
+                # The Concierge inside MVD is told how to work by MVD itself.
+                raise RoleError(f"the role {FIXED} has no briefing")
             if self._permissions.part_of(by, role.holder) or self._permissions.touches_stand_in(
                 by, role.holder
             ):

@@ -21,6 +21,7 @@ from mvd.core import oauth
 from mvd.core.context import Core
 from mvd.core.identity import Kind
 from mvd.core.oauth import OAuthError, redirect_matches, resource_matches, valid_redirect_uri
+from mvd.core.passkeys import Origins
 from mvd.core.permissions import Mode
 
 MVD = "https://mvd.example.test"
@@ -783,6 +784,13 @@ def test_a_public_entrance_sends_the_person_to_the_consent_address(tmp_path: Pat
     }
     # The pages show an AI service the address it can reach, not the one the person is on.
     assert built.origins.agents == public
+    # Only when one address is plainly meant for it: a public entrance wins, and with several
+    # candidates the pages keep the address the person is on.
+    third = "https://other.example.test"
+    assert Origins([MVD, public, third], MVD).agents is None
+    assert Origins([MVD, public], public, [public]).agents == public
+    assert Origins([MVD, public, third], MVD, [third]).agents == third
+    assert Origins([MVD]).agents is None
     try:
         with TestClient(create_app(built), base_url=public, follow_redirects=False) as outside:
             verifier, challenge = _pkce()
