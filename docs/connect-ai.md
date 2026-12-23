@@ -16,8 +16,10 @@ from MVD itself:
 
 Write a role's briefing under Roles › the role › **What this role is told**
 (`PUT /api/core/estate/roles/{id}/briefing` `{"briefing"}`, at most 8000 characters, in a strong
-sign-in). A briefing explains; it never gives a right, and whoever fills the role cannot write it.
-Never put a password or a key in it. So there is nothing to send the service by hand afterwards.
+sign-in). Only a person writes it, never an agent and never whoever fills the role. A briefing
+explains; it never gives a right. Only who manages roles reads the briefings in the list of
+roles; the log records its length and a fingerprint, not the text. The `concierge` role has
+none: the Concierge inside MVD is told how to work by MVD. Never put a password or a key in it. So there is nothing to send the service by hand afterwards.
 
 ## With your own sign-in (OAuth)
 
@@ -46,8 +48,9 @@ the service a name and a role, and choose what it accepts: the address and a key
 stays on the page until you say you saved it. For a service that asks for a host, a header
 and a value (a secret that its network adds to requests, so the agent itself never sees the
 key), the box has those three ready to copy: the host, `Authorization`, and `Bearer` with the
-key. When agents come in on another address than people do (`--consent-origin`, below), the
-pages show the agents' address. The agent's own page renews it (the old one
+key. When one address is plainly the agents' entrance (the only public entrance, or the only
+address besides the consent address, both below), the pages show that address; otherwise the
+one you are on. The agent's own page renews it (the old one
 keeps working for 24 hours, or stops at once), revokes it, ends or adds roles, and pauses the
 agent. Renewing is `POST /api/core/estate/assignments/{id}/token` with `days` and
 `grace_hours` in a fresh strong sign-in, for the person who connected the agent and may still hand out every role it has:
