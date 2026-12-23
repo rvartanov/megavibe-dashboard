@@ -186,4 +186,17 @@ MIGRATIONS = (
         ) STRICT""",
         ),
     ),
+    Migration(
+        11,
+        "whether the provider takes the key",
+        (
+            # ``about``: which key and model were asked; ``code`` is empty when both are fine.
+            """CREATE TABLE concierge_ai_key (
+            one        INTEGER PRIMARY KEY CHECK (one = 1),
+            about      TEXT NOT NULL,
+            code       TEXT NOT NULL,
+            checked_at TEXT NOT NULL
+        ) STRICT""",
+        ),
+    ),
 )

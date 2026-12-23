@@ -4,12 +4,13 @@ the conversation in the server's log, and with what it cost worked out from the 
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import queue
 import threading
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -30,6 +31,7 @@ BETAS = ("server-side-fallback-2026-07-01",)
 MAX_TOKENS = 16_000
 SECONDS = 300.0  # for one request, start to end
 PATIENCE = 60.0  # without a word from the provider
+CHECK_PATIENCE = 5.0  # the server may have to stop meanwhile
 LOOK_AGAIN = 1.0  # how often is looked whether a running request must stop
 
 # Replaced in tests; None is the real network.
@@ -180,32 +182,55 @@ def ask(
         given_up.set()
 
 
-def _request(key: str, request: Mapping[str, Any], given_up: threading.Event) -> Answer:
+def check(key: str, model: str) -> str:
+    """Whether the provider takes this key for this model: empty, or the code why not. Free."""
+    try:
+        with _client(key, httpx2.Timeout(CHECK_PATIENCE)) as client:
+            client.models.retrieve(model)
+    except anthropic.NotFoundError:
+        return "model_missing"
+    except anthropic.APIStatusError as exc:
+        return _code(exc)
+    except (anthropic.AnthropicError, httpx2.HTTPError):
+        return "provider_unreachable"
+    except (ValueError, TypeError):
+        return "key_refused"  # it cannot even be in a header
+    return ""
+
+
+@contextlib.contextmanager
+def _client(key: str, timeout: httpx2.Timeout) -> Iterator[anthropic.Anthropic]:
     def own_key(sent: httpx2.Request) -> None:
         # The SDK adds headers from the environment, also one with another key.
         sent.headers.pop("x-api-key", None)
         sent.headers["authorization"] = f"Bearer {key}"
 
+    with (
+        httpx2.Client(
+            trust_env=False,
+            follow_redirects=False,
+            transport=TRANSPORT,
+            timeout=timeout,
+            event_hooks={"request": [own_key]},
+        ) as http,
+        anthropic.Anthropic(
+            api_key=key,
+            base_url=ADDRESS,
+            http_client=http,
+            # A second try could be charged as well, and only one is set aside.
+            max_retries=0,
+            timeout=timeout,
+            open_telemetry=False,
+        ) as client,
+    ):
+        yield client
+
+
+def _request(key: str, request: Mapping[str, Any], given_up: threading.Event) -> Answer:
     begun = False
-    timeout = httpx2.Timeout(PATIENCE, connect=10.0)
     try:
         with (
-            httpx2.Client(
-                trust_env=False,
-                follow_redirects=False,
-                transport=TRANSPORT,
-                timeout=timeout,
-                event_hooks={"request": [own_key]},
-            ) as http,
-            anthropic.Anthropic(
-                api_key=key,
-                base_url=ADDRESS,
-                http_client=http,
-                # A second try could be charged as well, and only one is set aside.
-                max_retries=0,
-                timeout=timeout,
-                open_telemetry=False,
-            ) as client,
+            _client(key, httpx2.Timeout(PATIENCE, connect=10.0)) as client,
             client.beta.messages.stream(**request) as stream,
         ):
             for _ in stream:

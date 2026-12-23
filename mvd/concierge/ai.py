@@ -94,6 +94,7 @@ SETTINGS = (
         default=100,
         minimum=1,
         maximum=1000,
+        more=True,
         hint="settings.concierge.dollars_per_month.hint",
     ),
     Setting(
@@ -104,6 +105,7 @@ SETTINGS = (
         default=20,
         minimum=1,
         maximum=200,
+        more=True,
         hint="settings.concierge.answers_per_hour.hint",
     ),
     Setting(
@@ -113,6 +115,7 @@ SETTINGS = (
         TOPIC,
         default=OFF,
         choices=(OFF, ASKS, UNDOABLE),
+        more=True,
         hint="settings.concierge.alone.hint",
     ),
     Setting(
@@ -122,6 +125,7 @@ SETTINGS = (
         TOPIC,
         default=DEFAULT_LANGUAGE,
         choices=LANGUAGES,
+        more=True,
         hint="settings.concierge.note_language.hint",
     ),
 )
@@ -132,10 +136,13 @@ SETTLE = timedelta(minutes=2)  # a case may clear by itself, and more signals ma
 LOOK_ROOM = 2_000_000  # two dollars: with less a look would only stop halfway
 TASK_ID = re.compile(r"T-[1-9][0-9]*")
 TURNS_PER_DAY = 10  # at one task: its owner and someone else can go back and forth
+DAYS = 10  # what it may do by itself in a month lasts at least this many days
 LOOKS_PER_DAY = 3  # at one subject, so a check that comes and goes costs little
 # It did not get to look, through no fault of the case: it looks again.
 AGAIN = ("stopped", "server stops", "left behind")
 WARN = 0.8  # of the limit
+KEY_CODES = ("key_refused", "model_missing")  # a person has to change something
+KEY_AGAIN = timedelta(minutes=5)
 
 
 _PLACE = "COALESCE(j.thread, j.case_id, j.task)"
@@ -201,6 +208,7 @@ class Ready:
     who: Principal  # the agent, acting as the role
     model: str
     key: str = field(repr=False)
+    about: str  # which key and model these are, for what the provider says about them
 
 
 def _iso(moment: datetime) -> str:
@@ -260,20 +268,25 @@ class Ai:
     def ready(self) -> Ready | None:
         if not self.on() or self.stopped() is not None:
             return None
+        about = self._about_key()  # first: a key that comes now is not blamed for this one
         who, key = self.agent(), self._core.settings.secret(KEY)
         if who is None or not key:
             return None
-        return Ready(who, self._core.settings.text(MODEL), key)
+        return Ready(who, self._core.settings.text(MODEL), key, about)
 
     def state(self) -> str:
-        """``off``, ``stopped``, ``not_set_up`` (no key), ``starting`` (the server makes its agent
-        within seconds), ``no_role`` (somebody took the role away), ``limit`` or ``ready``."""
+        """``off``, ``stopped``, ``not_set_up`` (no key), ``key_refused`` or ``model_missing``
+        (the provider does not take the key, or not for this model), ``starting`` (the server
+        makes its agent within seconds), ``no_role`` (somebody took the role away),
+        ``limit`` or ``ready``."""
         if not self.on():
             return "off"
         if self.stopped() is not None:
             return "stopped"
         if self.missing():
             return "not_set_up"
+        if (code := self.key_code()) in KEY_CODES:
+            return code
         if self.agent() is None:
             return "starting" if agent_id(self._core) is None else "no_role"
         # Not even the smallest request fits any more.
@@ -288,7 +301,7 @@ class Ai:
             return TopicStatus(
                 TOPIC, "not_set_up", "settings.status.concierge.missing", missing=self.missing()
             )
-        if state in ("starting", "no_role"):
+        if state in ("starting", "no_role", *KEY_CODES):
             how = "works" if state == "starting" else "problem"
             return TopicStatus(TOPIC, how, f"settings.status.concierge.{state}")
         values = {"spent": dollars(self.spent()), "limit": dollars(self.limit())}
@@ -299,6 +312,58 @@ class Ai:
         if state == "limit":
             return TopicStatus(TOPIC, "problem", "settings.status.concierge.limit", values=values)
         return TopicStatus(TOPIC, "problem", "settings.status.concierge.stopped")
+
+    # -- the key -----------------------------------------------------------------------
+
+    def _about_key(self) -> str:
+        saved = self._core.settings.resolved(KEY).set_at or "server"
+        return f"{saved} {self._core.settings.text(MODEL)}"
+
+    def key_code(self) -> str:
+        """What the provider said about this key and this model; empty when it takes them, or
+        when it was not asked."""
+        with self._core.store.reading() as conn:
+            row = conn.execute("SELECT about, code FROM concierge_ai_key").fetchone()
+        return str(row[1]) if row is not None and row[0] == self._about_key() else ""
+
+    def key_said(self, about: str, code: str) -> None:
+        """What a request says about the key it was made with (``Ready.about``), unless there is
+        another one by now. Only what changes is written."""
+        if about != self._about_key():
+            return
+        if code in KEY_CODES or self.key_code() in KEY_CODES:
+            self._keep_key(about, code)
+
+    def _keep_key(self, about: str, code: str) -> None:
+        with self._core.store.unit() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO concierge_ai_key (one, about, code, checked_at)"
+                " VALUES (1, ?, ?, ?)",
+                (about, code, _iso(self.now())),
+            )
+
+    def forget_key(self) -> None:
+        """Ask once more: a key in a file on the server can be another one after a restart."""
+        with self._core.store.unit() as conn:
+            conn.execute("DELETE FROM concierge_ai_key")
+
+    def check_key(self) -> None:
+        """Ask the provider whether it takes the key, once for each key and model; again after a
+        while when there was no clear answer. Several servers of one MVD ask it once."""
+        key = self._core.settings.secret(KEY)
+        if not self.on() or not key or self.stopped() is not None:
+            return
+        about = self._about_key()
+        with self._core.store.unit() as conn:
+            row = conn.execute("SELECT about, code, checked_at FROM concierge_ai_key").fetchone()
+            if row is not None and row[0] == about:
+                clear = row[1] in ("", *KEY_CODES)
+                if clear or str(row[2]) > _iso(self.now() - KEY_AGAIN):
+                    return
+            self._keep_key(about, "asking")
+        code = model.check(key, self._core.settings.text(MODEL))
+        if about == self._about_key():  # else another key came meanwhile, which is asked next
+            self._keep_key(about, code)
 
     # -- the emergency stop -----------------------------------------------------------
 
@@ -330,16 +395,18 @@ class Ai:
         """What cases and tasks may still cost this month: half of the limit is for people."""
         return min(self.limit() // 2 - self.spent(alone=True), self.limit() - self.spent())
 
-    def spent(self, *, alone: bool = False) -> int:
+    def spent(self, *, alone: bool = False, today: bool = False) -> int:
         """This calendar month (UTC), in millionths of a dollar, with what is set aside.
-        ``alone``: only what it did by itself."""
-        month = self.now().astimezone(UTC).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        ``alone``: only what it did by itself. ``today``: only since midnight (UTC)."""
+        since = self.now().astimezone(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+        if not today:
+            since = since.replace(day=1)
         with self._core.store.reading() as conn:
             (total,) = conn.execute(
                 "SELECT COALESCE(SUM(c.millionths), 0) FROM concierge_ai_cost c"
                 " JOIN concierge_ai_job j ON j.id = c.job WHERE c.at >= ?"
                 " AND (? = 0 OR j.thread IS NULL)",
-                (_iso(month), int(alone)),
+                (_iso(since), int(alone)),
             ).fetchone()
         return int(total)
 
@@ -466,15 +533,17 @@ class Ai:
         return None
 
     def _free(self, conn: sqlite3.Connection, now: datetime) -> bool:
-        """Whether it may start something by itself: nothing runs, and half of the hour and of
-        the month stays for people."""
+        """Whether it may start something by itself: nothing runs, half of the hour and of the
+        month stays for people, and today did not use up its share of that."""
         (busy, hour) = conn.execute(
             "SELECT COALESCE(SUM(ended_at IS NULL), 0),"
             " COALESCE(SUM(thread IS NULL AND started_at > ?), 0) FROM concierge_ai_job",
             (_iso(now - HOUR),),
         ).fetchone()
         half = int(self._core.settings.value(PER_HOUR)) // 2
-        return not busy and hour < half and self.room_alone() >= LOOK_ROOM
+        if busy or hour >= half or self.room_alone() < LOOK_ROOM:
+            return False
+        return self.spent(alone=True, today=True) < self.limit() // 2 // DAYS
 
     def end(self, job: Job, outcome: str) -> bool:
         """End a job; False when it had ended already."""

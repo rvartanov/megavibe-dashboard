@@ -79,6 +79,46 @@ def test_an_agent_with_rights_of_its_own_is_left_alone(core: Core, maintainer: P
     assert core.roles.live_assignment_of(role.id, other) is None
 
 
+@pytest.mark.parametrize("how", ["taken out", "paused"])
+def test_an_agent_that_was_stopped_by_hand_stays_stopped(
+    core: Core, maintainer: Principal, how: str
+) -> None:
+    role = core.roles.create_role("concierge", by=maintainer)
+    left = core.identities.add("concierge", Kind.AGENT)
+    assignment = core.roles.assign(role.id, by=maintainer, principal=left)
+    if how == "paused":
+        core.identities.set_active(left.id, False)
+    else:
+        core.roles.end_assignment(assignment.id, by=maintainer)
+    _choose(core)
+    runner.begin(core)
+    assert runner.run_once(core) is False
+    assert Ai(core).state() == "no_role"
+    assert core.identities.by_name("concierge-ai") is None
+
+
+@pytest.mark.parametrize("more", ["group", "connection", "other role"])
+def test_an_agent_with_more_than_its_name_is_left_alone(
+    core: Core, maintainer: Principal, more: str
+) -> None:
+    other = core.identities.add("concierge", Kind.AGENT)
+    if more == "group":
+        group = core.roles.create_group("team", by=maintainer)
+        core.roles.add_member(group.id, other, by=maintainer)
+    elif more == "connection":
+        second = core.identities.add("agent-b", Kind.AGENT)
+        with core.store.transaction() as conn:
+            conn.execute(
+                "UPDATE principal SET connection_of = ? WHERE id = ?", (other.id, second.id)
+            )
+    else:
+        role = core.roles.create_role("writer", by=maintainer)
+        core.roles.assign(role.id, by=maintainer, principal=other)
+    _choose(core)
+    runner.run_once(core)
+    assert own.agent_id(core) not in (None, other.id)
+
+
 def test_a_provider_and_a_key_are_enough(
     core: Core, maintainer: Principal, fake: Callable[..., Any]
 ) -> None:
@@ -199,7 +239,7 @@ def test_without_a_key_nothing_starts(
     runner.begin(core)
     _choose(core)
     real = core.settings.resolved
-    empty = type("Empty", (), {"present": False})()
+    empty = type("Empty", (), {"present": False, "set_at": None})()
     monkeypatch.setattr(core.settings, "resolved", lambda k: empty if k == KEY else real(k))
     assert runner.run_once(core) is False
     assert Ai(core).missing() == (KEY,)
