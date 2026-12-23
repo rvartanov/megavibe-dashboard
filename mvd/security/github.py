@@ -94,6 +94,10 @@ _OWNER = re.compile(r"[a-z0-9][a-z0-9_-]{0,99}")
 _NAME = re.compile(r"[a-z0-9._-]{1,100}")
 
 
+# A method, a path below the repository and a body: GitHub's code and its answer.
+Manage = Callable[[str, str, Mapping[str, Any] | None], tuple[int, Any]]
+
+
 class GithubError(Exception):
     """No token: ``code`` for a program, the message for a person. Neither ever holds the
     key, the assertion or a token."""
@@ -381,8 +385,16 @@ class Github:
         return self._issue(owner, name, access, LEVELS[access], ("contents",))
 
     def _issue(
-        self, owner: str, name: str, access: str, level: Mapping[str, str], needs: tuple[str, ...]
+        self,
+        owner: str,
+        name: str,
+        access: str,
+        level: Mapping[str, str],
+        needs: tuple[str, ...],
+        *,
+        whole: bool = False,
     ) -> Issued:
+        """``whole``: all of ``level`` or nothing, instead of leaving out what the App lacks."""
         bearer = assertion(self._app, self._clock())
         code, found = self._call("GET", f"/repos/{owner}/{name}/installation", bearer)
         if code in (301, 302, 307, 308):
@@ -405,6 +417,9 @@ class Github:
         lacks = [p for p in needs if p not in wanted]
         if lacks:
             raise GithubError("github_no_permission", f"the App may not read {lacks[0]} at GitHub")
+        if whole and left_out:
+            lacking = ", ".join(f"{p} ({level[p]})" for p in left_out)
+            raise GithubError("github_no_permission", f"the App lacks at GitHub: {lacking}")
         code, given = self._call(
             "POST",
             f"/app/installations/{installation}/access_tokens",
@@ -470,6 +485,27 @@ class Github:
                 issued = self._issue(owner, name, "watch", _WATCH, _WATCH_NEEDS)
                 try:
                     yield Watcher(self, issued)
+                finally:
+                    self.revoke(issued.token)
+            finally:
+                self._http = None
+
+    @contextmanager
+    def managing(self, owner: str, name: str, needs: Mapping[str, str]) -> Iterator[Manage]:
+        """Ask GitHub things below this repository's own address (``mvd.security.github_manage``)
+        with exactly these permissions; the token stays here and ends with it."""
+        level = {"metadata": "read", **needs}
+        with self._client() as self._http:
+            try:
+                issued = self._issue(owner, name, "manage", level, (), whole=True)
+
+                def call(method: str, path: str, body: Mapping[str, Any] | None) -> tuple[int, Any]:
+                    return self._call(
+                        method, f"/repos/{owner}/{name}{path}", issued.token, body, MAX_LIST
+                    )
+
+                try:
+                    yield call
                 finally:
                     self.revoke(issued.token)
             finally:

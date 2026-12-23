@@ -53,6 +53,7 @@ covers its items; a grant or an exception can also be for one item. `GET /places
 | `security.alias.remove` | risky | let the old address of a moved item go; only a person decides |
 | `security.token.manage` | risky | issue and revoke vault tokens (compatibility API, later) |
 | `security.github.read`, `.write`, `.workflows` | risky | get a GitHub token for one repository, on the scope `github:<owner>/<repository>` ([below](#github-tokens-per-role)) |
+| `security.github.manage` | risky | let MVD manage a repository at GitHub, on the same scopes ([below](#managing-a-repository-at-github)) |
 
 Values are `risky`, so only a grant that names the action exactly gives them: no wildcard,
 `admin` or `viewer` template does. The role template `security-viewer` gives the overview and
@@ -264,6 +265,54 @@ user (the empty `helper` first drops any helper that would store the token):
 and the repository, never the token. In mode `approve` an approval is used up when the request
 runs, also when GitHub then fails. Ending the assignment or the grant stops new tokens at once;
 one already handed out works until its hour is over.
+
+## Managing a repository at GitHub
+
+[ADR 0002](../adr/0002-connections.md), first connection, decision 8. With `security.github.manage`
+on `github:acme/app` (or `github:acme`) a role manages a repository through MVD: MVD does it itself
+and gives no token. `POST /api/security/github/manage` or the MCP tool `github_manage` with
+`repository`, `operation` and what that operation takes: `name` (the branch, secret or variable),
+`environment`, `number` (from the list) and `body` (the fields of
+[GitHub's REST API](https://docs.github.com/en/rest)). A person in the browser needs a passkey
+sign-in from the last five minutes.
+
+| For | Operations |
+| --- | --- |
+| Settings | `settings.read`, `settings.change`, `topics.set`, `alerts.on`, `fixes.on`, `fixes.off` |
+| Branch rules and required checks | `protection.read`, `protection.set`, `protection.remove`, `checks.set`, `ruleset.list`, `ruleset.read`, `ruleset.add`, `ruleset.change`, `ruleset.remove` |
+| Own runners | `runner.list`, `runner.code`, `runner.remove` |
+| What GitHub Actions may do | `actions.read`, `actions.set`, `actions.token.read`, `actions.token.set` |
+| Workflows and runs | `workflow.list`, `workflow.start`, `workflow.on`, `workflow.off`, `run.again`, `run.again.failed`, `run.cancel` |
+| Secrets and variables | `secret.list`, `secret.key`, `secret.set`, `secret.remove`, `variable.list`, `variable.add`, `variable.change`, `variable.remove` |
+| Environments | `environment.list`, `environment.set`, `environment.remove`, `environment.secret.list`, `environment.secret.key`, `environment.secret.set`, `environment.secret.remove`, `environment.variable.list`, `environment.variable.add`, `environment.variable.change`, `environment.variable.remove` |
+| Alerts | `alert.list`, `alert.set`, `leak.list`, `leak.set` |
+
+```json
+{"repository": "acme/app", "operation": "checks.set", "name": "main",
+ "body": {"strict": true, "contexts": ["tests"]}}
+```
+
+- **Not possible, at any grant:** deleting, publishing, renaming or moving a repository, giving
+  others access (collaborators, deploy keys, webhooks), and plans, budgets and paid features. That stays with a person
+  at GitHub. So do making a repository and the bill: GitHub gives an App no right to see the bill
+  of a personal account.
+- **A secret** is sealed first: ask `secret.key`, seal the value with it (libsodium sealed box) and
+  send `{"encrypted_value", "key_id"}` with `secret.set`. MVD never sees the value.
+- **`runner.code`** gives a code to register a runner, a secret for an hour; not for a public
+  repository, where anyone could run code on that machine. A runner sees the token and the secrets of the jobs
+  it runs, so grant this action only to a role that may have those, or in mode `approve`.
+- **`actions.token.set`** only holds the standing token of workflows back (`read`, no approving).
+- **Starting or repeating a workflow** in a private repository uses its Actions minutes.
+- **Branch rules on a private repository** need a paid plan at GitHub; it says so in its refusal.
+- **The App needs** at GitHub, under Permissions & events, read and write on Administration,
+  Secrets, Variables, Environments, Actions, Dependabot alerts and Secret scanning alerts. After
+  saving, the account it is installed on approves them once. Whoever holds the App's key can then
+  do everything these allow, also what MVD does not offer: keep it on the server only.
+
+Refusals are those of a token, and `github_no_permission` (names what the App lacks),
+`github_refused` (with GitHub's own reason), `github_public_runner`, and `github_unsure`: GitHub did
+not answer a change, so look whether it was done before you retry. The audit log has each request
+twice, asked and the outcome, with the operation, its target and the names of the fields.
 
 ## The Vault page
 

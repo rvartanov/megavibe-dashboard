@@ -29,6 +29,8 @@ TOKEN_MANAGE = "security.token.manage"  # noqa: S105 (an action name)
 GITHUB_READ = "security.github.read"
 GITHUB_WRITE = "security.github.write"
 GITHUB_WORKFLOWS = "security.github.workflows"
+# Runners, branch rules, secrets, settings and alerts: MVD does it, no token leaves.
+GITHUB_MANAGE = "security.github.manage"
 
 ACTIONS = (
     Action(OVERVIEW_READ, Risk.READ, "action.security.overview.read"),
@@ -52,6 +54,7 @@ ACTIONS = (
     Action(GITHUB_READ, Risk.RISKY, "action.security.github.read", proposable=False),
     Action(GITHUB_WRITE, Risk.RISKY, "action.security.github.write", proposable=False),
     Action(GITHUB_WORKFLOWS, Risk.RISKY, "action.security.github.workflows", proposable=False),
+    Action(GITHUB_MANAGE, Risk.RISKY, "action.security.github.manage", proposable=False),
 )
 
 ROLES = (RoleTemplate("security-viewer", "role.security_viewer", (OVERVIEW_READ, FOLDER_READ)),)

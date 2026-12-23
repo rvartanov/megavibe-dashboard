@@ -107,7 +107,7 @@ hieronder; besluiten 1, 2 en 7 zijn er niet voor nodig.
    | `security.github.workflows` | hetzelfde als write, met schrijven op `workflows` (de workflowbestanden van GitHub Actions) |
 
    Een niveau geeft nooit meer dan de App zelf bij GitHub heeft: wat de App mist valt weg en
-   staat in het antwoord. Al het andere zit in geen enkel niveau; een recht aan een niveau
+   staat in het antwoord. Al het andere zit in geen enkel niveau (een repository beheren: besluit 8); een recht aan een niveau
    toevoegen is een wijziging van deze ADR. Elk niveau wordt apart gevraagd en verleend: een
    recht voor `write` dekt geen verzoek om `read`.
 
@@ -152,8 +152,37 @@ hieronder; besluiten 1, 2 en 7 zijn er niet voor nodig.
    nieuwe sleutel, stelt die in MVD in en verwijdert de oude.
 7. **Zonder GitHub of zonder de App** werkt MVD als voorheen; alleen een verzoek om een token
    mislukt, met een duidelijke reden.
+8. **Een repository beheren doet MVD zelf, zonder token** (toegevoegd 23-12-2026). Runners,
+   branchregels, geheimen, variabelen, omgevingen, instellingen, workflow-runs en meldingen
+   hebben één actie, `security.github.manage` (`risky`, nooit via een jokerteken, nooit
+   voorgesteld, nooit op een instructie), op dezelfde scopes. Het is geen niveau: het recht
+   `administration` van GitHub omvat ook een repository verwijderen en openbaar maken, en GitHub
+   kan dat niet splitsen. Daarom doet MVD het verzoek zelf (besluit 4 van deze ADR), uit een
+   vaste tabel met handelingen met vaste paden en velden, met een token dat alleen bevat wat die
+   handeling nodig heeft; MVD beëindigt het meteen daarna, en lukt dat niet dan doet GitHub het
+   binnen het uur. Wat niet in de tabel staat kan niet
+   gevraagd worden.
+   - Niet in de tabel, en dus voor een persoon bij GitHub: een repository verwijderen, openbaar
+     maken, hernoemen of verhuizen, wie er nog meer toegang krijgt (medewerkers, deploy keys,
+     webhooks) en betalen: abonnementen, budgetten en betaalde functies. Workflows starten
+     gebruikt wel de minuten van een privé-repository; het budget bij GitHub is de grens.
+   - Een geheim komt verzegeld binnen met de publieke sleutel van de repository: MVD ziet de
+     waarde nooit, en GitHub toont er nooit een. Een code om een runner aan te melden verlaat MVD
+     wel, werkt een uur en wordt nooit gegeven voor een openbare repository.
+   - De App heeft alleen hiervoor nodig: schrijven op `administration`, `secrets`,
+     `actions_variables`, `environments`, `actions`, `vulnerability_alerts` en
+     `secret_scanning_alerts`. Wat ontbreekt wordt geweigerd en genoemd. De niveaus en de
+     bewaking krijgen er niets bij.
+   - Een runner ziet wat de taken erop krijgen: hun token en hun geheimen. Wie dit mag, kan daar
+     dus bij door een eigen machine aan te melden. Geef de actie alleen aan een rol die ze mag
+     hebben, of in modus `approve`. Het vaste token van workflows kan hier alleen beperkt
+     worden, nooit verruimd.
+   - De prijs: wie de sleutel van de App steelt kan nu ook repositories verwijderen. De sleutel
+     blijft op de server en staat in geen enkel antwoord; besluit 6 zegt wat te doen als hij
+     gelekt is. Is deze actie niet in gebruik, neem de App deze rechten dan weer af.
+   - De audit noemt de handeling, het doel en de velden, gevraagd en gedaan, nooit een waarde.
 
-Hoort er niet bij: handelen op GitHub binnen MVD (issues of pull requests als eigen acties),
+Hoort er niet bij: aan code werken binnen MVD (issues of pull requests als eigen acties),
 tokens voor meer dan één repository, en een GitHub-inlog per persoon.
 
 ## Het verbruik van AI-diensten lezen

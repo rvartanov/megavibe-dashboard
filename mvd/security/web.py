@@ -1,5 +1,6 @@
 """The API under ``/api/security`` and the vault tools on the MCP server: folders, item
-names, values and search, and GitHub tokens for a role (``mvd.security.github``).
+names, values and search, and GitHub for a role: tokens (``mvd.security.github``) and managing a
+repository (``mvd.security.github_manage``).
 
 Every route goes through ``perform`` with a ``vault:<folder>`` scope, so who may do what is
 decided by core grants only. A value is read or changed by a program with a bearer token
@@ -19,7 +20,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request, status
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from mvd.core.context import Core
 from mvd.core.identity import Principal
@@ -32,7 +33,7 @@ from mvd.core.settings import READ as SETTINGS_READ
 from mvd.core.tools import Tool, ToolError
 from mvd.core.web import CallerDep, bad_request, perform
 from mvd.core.web_settings import STRONG, locked, save_one, strong_session
-from mvd.security import actions, github, moving
+from mvd.security import actions, github, github_manage, moving
 from mvd.security.actions import folder_scope
 from mvd.security.places import Place, Places
 from mvd.security.reads import Reads, TooManyReads
@@ -69,12 +70,29 @@ class TokenRequest(BaseModel):
     access: Literal["read", "write", "workflows"]
 
 
+class ManageRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    repository: str = Field(min_length=3, max_length=201, description="owner/name")
+    operation: str = Field(
+        max_length=64,
+        description="one of: " + ", ".join(github_manage.OPERATIONS),
+    )
+    name: str | None = Field(None, max_length=255, description="the branch, secret or variable")
+    environment: str | None = Field(None, max_length=255)
+    number: int | None = Field(
+        None, description="the ruleset, runner, workflow, run or alert, from its list"
+    )
+    body: dict[str, Any] | None = Field(None, description="the fields, as in GitHub's REST API")
+
+
 @contextmanager
 def _github_errors() -> Iterator[None]:
     try:
         yield
     except github.GithubError as exc:
-        # What the maintainer sets right (409), else GitHub itself (502); never GitHub's text.
+        # What the maintainer sets right (409), else GitHub itself (502). GitHub's text only
+        # as its reason to refuse an operation of github_manage.
         codes = (github.NOT_SET_UP[0], github.UNUSABLE[0])
         raise HTTPException(
             status.HTTP_409_CONFLICT if exc.code in codes else status.HTTP_502_BAD_GATEWAY,
@@ -120,6 +138,43 @@ def github_token(core: Core, who: Principal, repository: str, access: str) -> di
         asking.revoke(issued.token)
         raise
     return issued.to_json()
+
+
+def github_manage_one(core: Core, who: Principal, body: ManageRequest) -> dict[str, Any]:
+    """One operation of ``mvd.security.github_manage``, for the API and the MCP tool: checked and
+    audited as the action, then done by MVD itself; the outcome is audited too, no values."""
+    try:
+        owner, name = github.repository(body.repository)
+        wanted = github_manage.asked(
+            body.operation, body.name, body.environment, body.number, body.body
+        )
+    except ValueError as exc:
+        raise bad_request(exc) from None
+    action, scope = actions.GITHUB_MANAGE, github.scope_of(owner, name)
+    if who.via is not None:
+        core.audit.append(who.actor, action, f"{scope} on an instruction", "denied")
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, "a repository is never managed on an instruction"
+        )
+    with _github_errors():
+        app = perform(
+            core,
+            who,
+            action,
+            lambda: github.app_from(core.settings),
+            scope,
+            detail=f"asked {wanted.summary}",
+        )
+        try:
+            done = github_manage.run(
+                github.Github(app, transport=github.TRANSPORT), owner, name, wanted
+            )
+        except Exception as exc:
+            code = exc.code if isinstance(exc, github.GithubError) else "error"
+            core.audit.append(who.actor, action, f"{scope} {wanted.summary} {code}", "failed")
+            raise
+    core.audit.append(who.actor, action, f"{scope} done {wanted.summary}", "ok")
+    return done
 
 
 class ItemRef(BaseModel):
@@ -416,6 +471,11 @@ def router(core: Core, settings: Settings | None = None) -> APIRouter:
         _person_check(core, request, who, reveals)
         return github_token(core, who, body.repository, body.access)
 
+    @api.post("/github/manage")
+    def manage_github(body: ManageRequest, who: CallerDep, request: Request) -> dict[str, Any]:
+        _person_check(core, request, who, None)
+        return github_manage_one(core, who, body)
+
     @api.get("/github/check")
     def check_github(who: CallerDep) -> dict[str, Any]:
         """Settings, GitHub, "Check the App": its name and the accounts it is installed on."""
@@ -563,6 +623,15 @@ def tools(core: Core, settings: Settings | None = None) -> list[Tool]:
             },
         )
 
+    def manage(who: Principal, args: Mapping[str, Any]) -> dict[str, Any]:
+        try:
+            # Nothing is dropped silently: an approver would have read it.
+            wanted = ManageRequest.model_validate(dict(args))
+        except ValidationError as exc:
+            where = ", ".join(sorted({str(e["loc"][0]) for e in exc.errors()}))
+            raise ToolError(f"github_manage: not usable: {where}") from None
+        return github_manage_one(core, who, wanted)
+
     ref = {
         "folder": {"type": "string", "minLength": 1, "maxLength": 128},
         "name": {"type": "string", "minLength": 1, "maxLength": 128},
@@ -662,6 +731,18 @@ def tools(core: Core, settings: Settings | None = None) -> list[Tool]:
                 "required": ["folder", "name", "to_folder"],
                 "additionalProperties": False,
             },
+        ),
+        Tool(
+            "github_manage",
+            "Manage one repository at GitHub: runners, branch rules and required checks, secrets,"
+            " variables, environments, settings, workflow runs and alerts. MVD does it itself and"
+            " writes it in the audit log. A secret's value is sealed first with the key from"
+            " secret.key. The answer to runner.code is a one-hour secret: never show it. Not"
+            " possible: delete, publish, rename or move a repository, or give others access.",
+            manage,
+            action=actions.GITHUB_MANAGE,
+            read_only=False,
+            schema=ManageRequest.model_json_schema(),
         ),
         *(token_tool(level, github.ACTION_OF[level], what) for level, what in _LEVEL_TEXT.items()),
     ]

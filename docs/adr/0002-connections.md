@@ -102,7 +102,7 @@ decisions 1, 2 and 7 are not needed for it.
    | `security.github.workflows` | the same as write, with write on `workflows` (the workflow files of GitHub Actions) |
 
    A level never gives more than the App itself has at GitHub: what the App lacks is left out
-   and named in the answer. Everything else is in no level; adding a permission to a level is
+   and named in the answer. Everything else is in no level (managing a repository: decision 8); adding a permission to a level is
    a change to this ADR. Each level is asked and granted by itself: a grant for `write` does
    not cover a request for `read`.
 
@@ -144,8 +144,33 @@ decisions 1, 2 and 7 are not needed for it.
    new key at GitHub, sets it in MVD and deletes the old one.
 7. **Without GitHub or without the App** MVD works as before; only a request for a token fails,
    with a clear reason.
+8. **Managing a repository is done by MVD, without a token** (added 23-12-2026). Runners, branch
+   rules, secrets, variables, environments, settings, workflow runs and alerts have one action,
+   `security.github.manage` (`risky`, never by a wildcard, never proposed, never on an
+   instruction), on the same scopes. It is not a level: GitHub's permission `administration`
+   also covers deleting a repository and making it public, and GitHub cannot split it. So MVD
+   makes the request itself (decision 4 of this ADR), from a fixed table of operations with
+   fixed paths and fields, with a token that holds only what that operation needs; MVD ends it
+   right after, and GitHub does within the hour if that fails. Everything outside the table cannot be asked.
+   - Not in the table, and so for a person at GitHub: deleting, publishing, renaming or moving a
+     repository, who else gets access (collaborators, deploy keys, webhooks) and paying: plans, budgets and paid features. Starting workflows
+     does use the minutes a private repository has; the budget at GitHub is the limit.
+   - A secret arrives sealed with the repository's public key: MVD never sees its value, and
+     GitHub never shows one. A code to register a runner does leave MVD, works an hour, and is
+     never given for a public repository.
+   - The App needs, only for this: write on `administration`, `secrets`, `actions_variables`,
+     `environments`, `actions`, `vulnerability_alerts` and `secret_scanning_alerts`. What it
+     lacks is refused and named. The levels and the watch get nothing more from it.
+   - A runner sees what the jobs on it get: their token and their secrets. So whoever may do this
+     can reach those, by registering a machine of their own. Give the action only to a role that
+     may have them, or in mode `approve`. The standing token of workflows can only be held back
+     here, never widened.
+   - The price: whoever steals the App's key can now also delete repositories. The key stays on
+     the server and is in no answer; decision 6 says what to do when it leaked. Without this
+     action in use, take these permissions away from the App again.
+   - The audit names the operation, its target and the fields, asked and done, never a value.
 
-Not part of it: acting on GitHub inside MVD (issues or pull requests as actions of their own),
+Not part of it: working on code inside MVD (issues or pull requests as actions of their own),
 tokens for more than one repository, and per-person GitHub sign-in.
 
 ## Reading the usage of AI services
