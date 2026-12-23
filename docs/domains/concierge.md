@@ -210,6 +210,8 @@ Settings > Concierge > "Work on cases and tasks by itself" is off until the main
 - **Per month:** before each request MVD counts the most it can cost, and does not make it when
   that would go over the limit. So it stops a little before the limit, and a limit below two
   dollars gives no answers. Settings and the page show what is spent.
+  A request that never reached the provider, or that it refused, counts for nothing; one that broke
+  off counts for the most it can have cost.
 - **Per hour:** above the number of answers in Settings a message waits.
 
 The audit log has the start and end of every answer and every look at a case or turn at a task (model, requests, changes,
