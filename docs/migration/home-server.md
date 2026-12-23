@@ -87,6 +87,10 @@ Ready means all of these. Each is done without touching the running install.
 - [ ] The proxy site for `mvd.example.test` on the private address only, with a certificate
       made by DNS challenge, and the security headers, body limit and streaming (`/mcp`,
       Server-Sent Events) of the present one.
+- [ ] The local entrance ([signing in at home without internet](../sign-in.md#at-home-without-internet)):
+      a fixed address on the home network, a certificate for it, `--local-origin` in the unit, and
+      MVD's cookies taken out of requests to the other ports. The maintainer has a
+      password and an authenticator app, and has signed in there with the internet cable out.
 - [ ] The firewall lets the private network reach the proxy, and nobody the loopback ports.
       If decision 3 keeps the agent entrance, only `prod-host` reaches its port.
 - [ ] `home-host` has its own outside watch. MVD's units can leave the watch of `prod-host`

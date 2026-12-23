@@ -47,6 +47,36 @@ in again in the browser, or use `mvd operator` on the server for services, roles
 connecting an agent. Taking access away (revoke, end, block, disable)
 does not ask this. Agents and standing orders are held by their grants, as before.
 
+## At home without internet
+
+A server at home can also answer on its address on the home network, for when names, the
+internet or the private network do not work:
+
+```
+mvd serve --origin https://mvd.example.test \
+  --local-origin https://192.0.2.10 --local-origin https://server-a.local
+```
+
+A local address is https with a private IP address or a `.local` name, next to at least one
+`--origin`. You sign in there with name, password and the code of your authenticator app; set
+those up beforehand under Account. A code by mail needs the internet. A passkey belongs to the
+name it was made on, so it works on the usual address only. Pasted tokens, one-time links and
+"Remember this device" are closed there, and a remembered session does not count. The audit
+marks these sign-ins with `entrance=local` ([ADR 0013](adr/0013-entrances-hub-and-wiki.md)).
+
+The usual address keeps all its sign-in ways, also when the home network reaches it: serve it
+there only if that is what you want. Every other `Host` follows the local rules as soon as there
+is a local address. An agent's token works on `/api` and `/mcp` as on any private address.
+
+The proxy in front passes the address on in `Host` and needs a certificate for it, for example
+one of its own that you trust once on your device. **Other programs on the same address:** a
+browser sends cookies to every https port of a name. A program that
+receives your session cookie can use it on every address of MVD. Let the proxy take MVD's
+cookies (their names start with `__Host-mvd`) out of requests to the other ports, or give those
+programs a name of their own.
+
+## Single sign-on
+
 Every way of signing in to MVD also signs in to the other services you may use. MVD tells the
 service how you signed in ([sso.md](sso.md#how-the-person-signed-in)): `mvd:passkey`,
 `mvd:strong` (password with a second step) or `mvd:secret` (a link or a token). MVD itself asks

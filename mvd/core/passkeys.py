@@ -79,6 +79,7 @@ ALGORITHMS = [
     COSEAlgorithmIdentifier.RSASSA_PKCS1_v1_5_SHA_256,
 ]
 LOGIN, REGISTER = "login", "register"
+_LABEL = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")  # one part of a host name
 
 SCHEMA = Schema(
     "passkeys",
@@ -139,7 +140,7 @@ def _rp_id(text: str, host: str) -> str:
     rp_id = text.strip().lower().rstrip(".")
     labels = rp_id.split(".")
     if (rp_id == host or (host.endswith("." + rp_id) and len(labels) >= 2 and all(labels))) and all(
-        re.fullmatch(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?", label) for label in labels
+        _LABEL.fullmatch(label) for label in labels
     ):
         return rp_id
     raise OriginError(text)
@@ -176,17 +177,49 @@ def https_host(host: str) -> str:
     write the port. Any other port stays, so it never equals the plain name."""
     name = host.lower()
     bare = name.removesuffix(":443")
-    return name if ":" in bare else bare
+    return bare if ":" not in bare or bare.endswith("]") else name
+
+
+def _local_origin(text: str) -> str:
+    """An https origin on the home network: a private IP address or a ``.local`` name. No
+    other name counts, so a name that anyone can register never ends up here."""
+    origin = normalize_origin(text)
+    host = (urlsplit(origin).hostname if origin else None) or ""
+    if origin is None:
+        raise OriginError(text)
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        labels = host.split(".")
+        if labels[-1] == "local" and len(labels) >= 2 and all(_LABEL.fullmatch(x) for x in labels):
+            return origin
+        raise OriginError(text) from None
+    if (
+        not address.is_private
+        or address.is_unspecified
+        or address.is_loopback
+        or address.is_multicast
+        or address.is_link_local
+        or getattr(address, "ipv4_mapped", None) is not None
+    ):
+        raise OriginError(text)
+    # A browser writes an IPv6 address in its shortest form.
+    return origin.replace(host, address.compressed, 1)
 
 
 class Origins:
-    """The public https origins this server answers for. Empty means no passkeys."""
+    """The public https origins this server answers for. Empty means no passkeys.
+
+    ``local`` are the addresses of a local entrance (``--local-origin``, ADR 0013 A.5). They
+    are kept apart: such an address has no relying party, so nothing that asks for an origin
+    to build on (a passkey, a link, an OAuth issuer) can pick one up."""
 
     def __init__(
         self,
         origins: Iterable[str] = (),
         consent: str | None = None,
         public: Iterable[str] = (),
+        local: Iterable[str] = (),
     ) -> None:
         self._rps: dict[str, RelyingParty] = {}
         for text in origins:
@@ -211,6 +244,10 @@ class Origins:
         if self._rps and all(rp.public for rp in self._rps.values()):
             # Someone has to be able to make a passkey and use the rest of MVD.
             raise OriginError(", ".join(public))
+        self._local = frozenset(_local_origin(text) for text in local)
+        if self._local and not self._rps:
+            # Passkeys, links and OAuth need a real address next to it.
+            raise OriginError(", ".join(sorted(self._local)))
         self._consent: str | None = None
         if consent is not None:
             normal = normalize_origin(consent)
@@ -269,6 +306,17 @@ class Origins:
         (``mvd serve --public-listen``), never a header the caller chooses."""
         rp = self.at((host or "").strip())
         return rp is not None and rp.public
+
+    def local_host(self, host: str | None) -> str | None:
+        """The local entrance that ``host`` (a ``Host`` header) names, if any."""
+        origin = f"https://{https_host((host or '').strip())}"
+        return origin if origin in self._local else None
+
+    def on_local(self, host: str | None) -> bool:
+        """Whether a request with this ``Host`` header follows the local rules: once there is
+        a local entrance, every host but the usual addresses. The home network reaches MVD
+        then, so a made-up header must not open more ways in."""
+        return bool(self._local) and self.at((host or "").strip()) is None
 
 
 class PasskeyError(Exception):

@@ -49,6 +49,23 @@ elke dag gebruiken.
    bij elke blokkade, met tijd en adres; het auditlog noemt de ingang. Herstel blijft op
    privé-ingangen (en `mvd link` op de server).
 5. **Privé-ingangen blijven gelijk.** Alle manieren van inloggen, zoals nu.
+   Een **lokale ingang** (`--local-origin URL`, toegevoegd 23-12-2026) is een extra soort, voor
+   een server thuis: zijn privé-IP-adres of `.local`-naam op het thuisnetwerk, voor als namen,
+   het internet of het privénetwerk niet werken. Hij komt naast een privé-ingang, nooit alleen.
+   - Een passkey hoort bij een naam en kan dus niet werken op een IP-adres. Er is één voordeur:
+     naam, wachtwoord en tweede stap (sterk, ADR 0010). Geplakte tokens, eenmalige links,
+     herstel en onthouden apparaten zijn dicht.
+   - Er wordt nooit op dat adres gebouwd: geen links, OAuth-issuer, toestemmingspagina of
+     passkeydomein.
+   - Zijn `Origin` telt alleen voor verzoeken aan datzelfde adres. Browsers delen cookies tussen
+     de poorten van één naam en zien die pagina's ook als één site, dus een pagina van een
+     ander programma op die naam mag MVD op het gewone adres niet kunnen bedienen. De proxy
+     houdt de cookies van MVD weg bij die programma's.
+   - Zodra er een is, volgt elke `Host` behalve de gewone adressen deze regels, zodat een
+     verzonnen header niets opent. Een token op `/api` en MCP werkt als op een privé-ingang.
+   - Hij stuurt geen `Strict-Transport-Security`: dat geldt voor elke poort van de naam en zou de
+     gewone http-pagina's van andere programma's onbereikbaar maken.
+   - Https blijft nodig, met een certificaat van de server zelf.
 6. **Er een openzetten is een operatorstap met het ja van de beheerder**: DNS, de proxy en de
    vlag. De proxy geeft alles door aan MVD; MVD dwingt de regels hierboven zelf af.
 
