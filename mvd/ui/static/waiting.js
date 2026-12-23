@@ -63,9 +63,9 @@ const SOURCES = [
     key: (r) => r.id,
     at: (r) => r.created_at,
     card: (ctx, r, me) => requestCard(ctx, r, { me: me.id, open: true }),
-    bind: (ctx, root, after, failed, me) => bindRequests(ctx, root, after, {
+    bind: (ctx, root, after, failed, who) => bindRequests(ctx, root, after, {
       // A session that has to ask for the passkey first does that at the tap itself.
-      wait: me.session?.strong && !me.session.lapsed ? UNDO_MS : 0,
+      wait: () => (who().session?.strong && !who().session.lapsed ? UNDO_MS : 0),
     }),
   },
   {
@@ -190,7 +190,7 @@ const HANDLED = {
   card(ctx, r) {
     const { t } = ctx;
     const back = ["elsewhere", "withdrawn"].includes(r.status) && Date.parse(r.expires_at) > Date.now();
-    const sent = r.decided_at && !r.fetched_at ? `<span class="ds-muted">${esc(t("waiting.handled.sent", { who: r.worker_name }))}</span>` : "";
+    const sent = r.decided_at && !r.fetched_at ? `<span class="ds-muted">${esc(t("waiting.handled.sent"))}</span>` : "";
     return `${line(`<a href="#/conversations?c=${esc(r.conversation)}&amp;r=${esc(r.id)}">${esc(r.asker_name)}: ${esc(r.summary)}</a>
       <span>${esc(outcomeText(ctx, r))}</span>${r.note ? `<span class="mvd-conv-text">${esc(r.note)}</span>` : ""}${sent}`)}
       ${back ? `<div class="mvd-form-actions"><button class="ds-btn" type="button" data-back="${esc(r.id)}">${esc(t("waiting.handled.back"))}</button></div>` : ""}`;
@@ -204,10 +204,16 @@ export function bindWaiting(ctx, root, lists, me, changed) {
   const box = root.querySelector(".mvd-waiting");
   const said = box.querySelector("#waiting-said");
   const shown = { waits: new Map(), running: new Map(), handled: new Map() };
+  const last = new Map();
   const find = (key) => box.querySelector(`[data-item="${CSS.escape(key)}"]`);
   const refused = (source) => (error) => { said.textContent = t(refusal(error, source.refused)); };
   // Reads everything again after a step of the person here.
-  const again = async () => draw(await loadWaiting(ctx.json, me), await loadHandled(ctx.json));
+  const again = async (json = ctx.json) => {
+    me = await json("/api/core/me");
+    const now = await loadWaiting(json, me);
+    draw(now, await loadHandled(json));
+    return now.every(({ items }) => items !== null);
+  };
 
   function bind(entry, el) {
     if (!entry.source.bind) return;
@@ -219,12 +225,15 @@ export function bindWaiting(ctx, root, lists, me, changed) {
       // The button that had the focus is gone: go on from the heading above what is left.
       box.querySelector("#waiting-title").focus({ preventScroll: true });
       await again().catch((error) => { if (error.signin) throw error; });
-    }, refused(entry.source), me);
+    }, refused(entry.source), () => me);
   }
 
   function place(name, entries) {
     const list = box.querySelector(`[data-list="${name}"]`);
     const { gone, draw: fresh } = changes(shown[name], entries);
+    // Drawn again later, when the person is done with it.
+    const inUse = (el) => answering(el) || el.contains(document.activeElement)
+      || [...el.querySelectorAll("textarea")].some((field) => field.value.trim());
     const kept = (key) => { const el = find(key); return el && answering(el); };
     for (const key of gone) {
       if (kept(key)) continue; // it goes when its answer is in
@@ -234,12 +243,10 @@ export function bindWaiting(ctx, root, lists, me, changed) {
     let before = null;
     for (const entry of entries) {
       let el = list.querySelector(`[data-item="${CSS.escape(entry.key)}"]`);
-      if (!el || (fresh.includes(entry.key) && !answering(el))) {
+      if (!el || (fresh.includes(entry.key) && !inUse(el))) {
         const made = document.createElement("template");
         made.innerHTML = itemHtml(ctx, entry, me);
         const next = made.content.firstElementChild;
-        const note = el?.querySelector("[name=note]")?.value;
-        if (note && next.querySelector("[name=note]")) next.querySelector("[name=note]").value = note;
         if (el) el.replaceWith(next);
         else list.insertBefore(next, before ? before.nextSibling : list.firstChild);
         el = next;
@@ -254,7 +261,8 @@ export function bindWaiting(ctx, root, lists, me, changed) {
   function draw(now, handled) {
     if (!box.isConnected) return;
     // A list that cannot be read now keeps what it showed.
-    const { waits, running } = arrange(now, Date.now());
+    for (const { source, items } of now) if (items) last.set(source.id, items);
+    const { waits, running } = arrange(now.map((l) => ({ ...l, items: l.items || last.get(l.source.id) })), Date.now());
     const known = new Set(shown.waits.keys());
     const first = box.dataset.drawn !== "1";
     box.dataset.drawn = "1";
@@ -298,7 +306,7 @@ export function bindWaiting(ctx, root, lists, me, changed) {
   asked(ctx, box, me, find).catch((error) => { if (error.signin) ctx.signin(); });
   return {
     connected: () => box.isConnected,
-    refresh: async (json) => draw(await loadWaiting(json, me), await loadHandled(json)),
+    refresh: again,
     state(name) {
       const fresh = box.querySelector("#waiting-fresh");
       const text = name === "live" ? t("waiting.fresh", { when: formatClock(new Date()) })

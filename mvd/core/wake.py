@@ -399,7 +399,7 @@ class Wakes:
             " salt = excluded.salt, every_minutes = NULL,"
             " set_by = excluded.set_by, set_at = excluded.set_at, failures = 0,"
             # A delivery in flight to the old address no longer counts for this one.
-            " last_error = NULL, claimed_at = NULL,"
+            " last_error = NULL, claimed_at = NULL, soon = 0,"
             # Saving the same Claude task again does not make room for another call.
             " tried_at = CASE WHEN ? AND url = excluded.url THEN tried_at END",
             (principal_id, url, salt, by.actor, utc_now(), is_claude(url)),
@@ -424,7 +424,8 @@ class Wakes:
                 " set_at = excluded.set_at, pending_since = NULL, failures = 0,"
                 # No webhook delivery state carries over to a later webhook.
                 " last_error = NULL, sent_at = NULL, reminded = 0, seen_at = NULL,"
-                " due_kind = NULL, claimed_at = NULL, tried_at = NULL, claimed_seq = NULL",
+                " due_kind = NULL, claimed_at = NULL, tried_at = NULL, claimed_seq = NULL,"
+                " soon = 0",
                 (principal_id, every_minutes, by.actor, utc_now()),
             )
 
@@ -479,7 +480,7 @@ class Wakes:
         Recorded always, also while a wake is being sent (a delivery's ``sent_at`` is its
         claim time, so a call during the send counts as after it).
         """
-        with self._store.unit() as conn:
+        with self._store.quiet() as conn:
             conn.execute(
                 "UPDATE wake_option SET seen_at = ? WHERE principal = ?",
                 (utc_now(), principal_id),

@@ -156,7 +156,7 @@ class Request:
     choice: int | None
     closed_at: str | None
     closed_note: str | None
-    # When the asker or the one who does it first read the answer.
+    # When the answer was first read, by the asker or the one who does it.
     fetched_at: str | None
 
     @property
@@ -172,7 +172,7 @@ _SELECT = """SELECT r.id, r.message, r.conversation, r.asker, a.name, r.asker_ro
         r.status, r.decided_at, r.note, r.rule, r.returned_at,
         r.returned_note, r.reason, r.options, r.recommended, r.source, r.answer_at_source,
         r.choice, r.closed_at, r.closed_note,
-        (SELECT f.at FROM comm_request_fetched f WHERE f.request = r.id), r.closed_how
+        (SELECT MIN(f.at) FROM comm_request_fetched f WHERE f.request = r.id), r.closed_how
     FROM comm_request r JOIN principal a ON a.id = r.asker
         JOIN principal w ON w.id = r.worker JOIN principal p ON p.id = r.person"""
 
@@ -322,14 +322,15 @@ class Requests:
         return found
 
     def unfetched(self, who: Principal, conversations: Collection[str]) -> list[Request]:
-        """The answers of a person that neither the asker nor the one who does it has read,
-        for ``who`` as one of them, the oldest first."""
+        """The answers of a person that ``who``, as the asker or the one who does it, has not
+        read yet, the oldest first."""
         with self._store.reading() as conn:
             rows = conn.execute(
                 _SELECT + " LEFT JOIN comm_request_fetched n ON n.request = r.id"
+                " AND n.principal = ?"
                 " WHERE (r.asker = ? OR r.worker = ?) AND r.decided_at IS NOT NULL"
                 " AND n.request IS NULL ORDER BY r.decided_at",
-                (who.id, who.id),
+                (who.id, who.id, who.id),
             ).fetchall()
         now = _iso(datetime.now(UTC))
         found = [_request(row, now) for row in rows]
@@ -679,16 +680,16 @@ class Requests:
         return self.get(request_id)
 
     def fetched(self, who: Principal, request: Request) -> Request:
-        """Note that the answer reached the asker or the one who does it, once."""
-        if request.decided_at is None or request.by_rule or request.fetched_at is not None:
+        """Note that the answer reached ``who``, the asker or the one who does it."""
+        if request.decided_at is None or request.by_rule:
             return request
         if who.id not in (request.asker, request.worker):
             return request
         with self._store.unit() as conn:
             conn.execute(
-                "INSERT INTO comm_request_fetched (request, at) VALUES (?, ?)"
-                " ON CONFLICT (request) DO NOTHING",
-                (request.id, _iso(datetime.now(UTC))),
+                "INSERT INTO comm_request_fetched (request, principal, at) VALUES (?, ?, ?)"
+                " ON CONFLICT DO NOTHING",
+                (request.id, who.id, _iso(datetime.now(UTC))),
             )
         return self.get(request.id)
 

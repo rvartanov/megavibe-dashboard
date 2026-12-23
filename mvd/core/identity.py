@@ -480,7 +480,7 @@ class Identities:
         if row is None or (row[0] is not None and str(row[0]) > cutoff):
             return
         try:
-            with self._store.transaction() as conn:
+            with self._store.quiet() as conn:
                 conn.execute(
                     "UPDATE principal SET last_seen_at = ? WHERE id = ?",
                     (now.isoformat(timespec="microseconds"), principal_id),

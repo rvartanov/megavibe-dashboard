@@ -4,12 +4,12 @@
 //
 //   node tools/pages/waiting.mjs https://localhost:PORT STATE.json
 import assert from "node:assert/strict";
-import { TRUST, launch, name } from "./browser.mjs";
+import { ANSWERED, launch, name } from "./browser.mjs";
 
 const [base, state] = process.argv.slice(2);
 const browser = await launch();
 try {
-  const context = await browser.newContext({ ...TRUST, storageState: state, locale: "en-GB", viewport: { width: 390, height: 844 } });
+  const context = await browser.newContext({ ...ANSWERED, storageState: state, locale: "en-GB", viewport: { width: 390, height: 844 } });
   const problems = [];
   const open = async (hash = "#/reception") => {
     const page = await context.newPage();
@@ -38,12 +38,18 @@ try {
   await other.locator("summary").click();
   await other.locator("[name=note]").fill("Not on a Monday");
 
+  // A list that cannot be read for a moment leaves its cards where they are.
+  await there.route(/requests\?state=pending/, (route) => route.fulfill({ status: 500, json: {} }));
+
   const before = Number((await here.locator("#waiting-title").innerText()).match(/\d+/)[0]);
   await question.locator("[data-choice='0']").click();
   await question.waitFor({ state: "detached", timeout: 10_000 });
+  await there.locator("[data-failed] p").waitFor({ timeout: 10_000 });
+  assert.equal(await other.locator("[name=note]").inputValue(), "Not on a Monday");
+  await there.unroute(/requests\?state=pending/);
   const gone = Date.now();
   await card(there, "When can the photos move?").waitFor({ state: "detached", timeout: 10_000 });
-  console.log(`${name} waiting: the other screen followed after ${Date.now() - gone} ms`);
+  console.log(`${name} waiting: read again after a failure within ${Date.now() - gone} ms`);
   assert.equal(await other.locator("[name=note]").inputValue(), "Not on a Monday");
   assert.match(await there.locator("#waiting-title").innerText(), new RegExp(`\\(${before - 1}\\)`));
   const handled = here.locator("[data-block=handled]");

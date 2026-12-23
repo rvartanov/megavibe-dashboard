@@ -3125,7 +3125,7 @@
   "waiting.handled": "Just handled ({count})",
   "waiting.handled.back": "Put back",
   "waiting.handled.one": "Request",
-  "waiting.handled.sent": "Sent, not yet read by {who}",
+  "waiting.handled.sent": "Sent, not yet read",
   "waiting.handled.was_back": "The question is in the list again.",
   "waiting.message": "{who} in {title}",
   "waiting.message.failed": "That did not work. Open the conversation.",

@@ -366,7 +366,7 @@ class Sessions:
         if found is None or found[0].id != str(row[0]) or found[0].kind is not Kind.PERSON:
             return None
         if touch and str(row[5]) <= iso(now - timedelta(seconds=TOUCH_SECONDS)):
-            with self._store.transaction() as conn:
+            with self._store.quiet() as conn:
                 conn.execute(
                     # The visit and the lapse go together: a visit after a pause must not
                     # make the session look as if it had been in use all along.

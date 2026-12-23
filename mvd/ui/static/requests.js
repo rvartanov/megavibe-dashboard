@@ -36,6 +36,7 @@ export function outcomeText(ctx, r) {
 // Where the question was asked as well. The server takes only https addresses.
 function sourceLink(ctx, r, main) {
   if (!r.source?.startsWith("https://")) return "";
+  if (!URL.canParse(r.source)) return "";
   const host = new URL(r.source).hostname;
   return `<a class="ds-btn${main ? " ds-btn--primary" : ""}" href="${esc(r.source)}" target="_blank" rel="noopener noreferrer">${esc(ctx.t(main ? "communication.request.answer_at" : "communication.request.open_at", { host }))}</a>`;
 }
@@ -112,7 +113,7 @@ export function requestCard(ctx, r, { me, focus = "", open = false, level = 3 })
 }
 
 // Answers that wait a moment before they go, so a slip can be taken back; ``send`` makes one go
-// now. Leaving the page or the app sends them: an answer is never lost.
+// now. Leaving the page or the app sends them.
 const held = new Set();
 const sendHeld = () => { for (const one of [...held]) one.send(); };
 window.addEventListener("pagehide", sendHeld);
@@ -143,8 +144,8 @@ function hold(ctx, card, said, ms) {
 }
 
 // Binds the buttons of every card under ``root``; ``after(said, card)`` follows a decision.
-// ``wait``: how long an answer can be taken back before it goes.
-export function bindRequests(ctx, root, after, { wait = 0 } = {}) {
+// ``wait()``: how long an answer can be taken back before it goes, asked at the tap.
+export function bindRequests(ctx, root, after, { wait = () => 0 } = {}) {
   const { t, json } = ctx;
   for (const card of root.querySelectorAll("[data-request]")) {
     const buttons = [...card.querySelectorAll("[data-approve], [data-choice], [data-own]")];
@@ -162,7 +163,8 @@ export function bindRequests(ctx, root, after, { wait = 0 } = {}) {
         else card.dataset.busy = "1";
       };
       free(false);
-      if (wait && !(await hold(ctx, card, said, wait))) {
+      const ms = wait();
+      if (ms && !(await hold(ctx, card, said, ms))) {
         free(true);
         button.focus({ preventScroll: true });
         return;
@@ -176,6 +178,7 @@ export function bindRequests(ctx, root, after, { wait = 0 } = {}) {
       } catch (error) {
         if (error.signin) return ctx.signin();
         free(true);
+        button.focus({ preventScroll: true });
         const code = error?.detail?.code;
         card.querySelector("[data-said]").textContent = t(code === "strong_sign_in" ? "communication.request.strong"
           : error?.status === 202 ? "communication.error.waits"

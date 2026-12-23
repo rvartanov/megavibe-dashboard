@@ -8,7 +8,7 @@ export const AT_LEAST_MS = 60_000;
 // ``json`` for a read the page does by itself.
 export const inBackground = (json) => (url) => json(url, { headers: { "MVD-Background": "1" } });
 
-// ``changed()`` reads the lists again (a promise). ``state(name)`` hears "live", "offline" or
+// ``changed()`` reads the lists again (a promise; false when one failed). ``state(name)`` hears "live", "offline" or
 // "signin" (the session ended). ``wake()`` starts it again after a sign-in.
 export function keepLive({ json, changed, state }) {
   const read = inBackground(json);
@@ -23,8 +23,8 @@ export function keepLive({ json, changed, state }) {
     try {
       const { mark: now } = await read("/api/core/changed");
       if (now !== mark || Date.now() - readAt >= AT_LEAST_MS) {
-        await changed();
-        mark = now;
+        // What could not be read is tried again at the next look.
+        if ((await changed()) !== false) mark = now;
         readAt = Date.now();
       }
       state("live");

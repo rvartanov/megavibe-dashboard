@@ -3125,7 +3125,7 @@
   "waiting.handled": "Net afgehandeld ({count})",
   "waiting.handled.back": "Zet terug",
   "waiting.handled.one": "Verzoek",
-  "waiting.handled.sent": "Verstuurd, nog niet opgehaald door {who}",
+  "waiting.handled.sent": "Verstuurd, nog niet opgehaald",
   "waiting.handled.was_back": "De vraag staat weer in de lijst.",
   "waiting.message": "{who} in {title}",
   "waiting.message.failed": "Dat is niet gelukt. Open het gesprek.",

@@ -44,12 +44,12 @@ Receptie liet zien wat er wachtte toen de pagina openging, en veranderde daarna 
    te doen. Een zaak komt terug in de lijst als er een half uur na het openen niemand iets bij
    schreef, of een dag na de laatste notitie.
 9. **"Net afgehandeld"** bevat de verzoeken aan de persoon die in de laatste 24 uur eindigden, en
-   hoe. Er staat bij als de uitvoerder het antwoord nog niet heeft gelezen.
+   hoe. Er staat bij als nog niemand het antwoord heeft gelezen.
 10. **Een keuze gaat met één tik, met vijf seconden om hem ongedaan te maken.** Wie de pagina
-    verlaat verstuurt hem.
-11. **De pagina volgt vanzelf.** Elke drie seconden vraagt ze om één merkteken, dat na elke
-    wijziging anders is; alleen dan leest ze de lijsten. Een kaart die niet veranderde wordt niet
-    opnieuw getekend, dus getypte tekst blijft staan. De pagina zegt wanneer ze voor het laatst
+    verlaat verstuurt hem; gaat dat mis, dan staat de vraag er daarna nog.
+11. **De pagina volgt vanzelf.** Elke drie seconden vraagt ze om één merkteken, dat na een
+    wijziging anders is (niet na "is gezien" en "heeft gedraaid"); alleen dan leest ze de lijsten. Een kaart die niet veranderde, of
+    waar de persoon mee bezig is, wordt niet opnieuw getekend, dus getypte tekst blijft staan. De pagina zegt wanneer ze voor het laatst
     bij was, en wanneer niet.
 12. **Vanzelf lezen is geen gebruik van de sessie.** De pagina merkt deze leesvragen
     (`MVD-Background`), dus een sessie eindigt nog steeds als de persoon niets doet. De header kan
@@ -57,9 +57,8 @@ Receptie liet zien wat er wachtte toen de pagina openging, en veranderde daarna 
 
 ### C. Zuinig met de agents
 
-13. **Geen agent vraagt steeds de stand op.** Het antwoord wekt de vrager en de uitvoerder, en
-    niemand anders. `request_answers` geeft hun in één aanroep wat er beantwoord en nog niet
-    gelezen is, elk één keer en met alleen wat nodig is om verder te gaan. Antwoorden kort na
+13. **Geen agent vraagt steeds de stand op.** Het antwoord wekt de vrager en de uitvoerder, en in een
+    besloten gesprek ook de andere leden, zoals elk bericht daar. `request_answers` geeft elk van hen in één aanroep wat die nog niet las, elk één keer en met alleen wat nodig is om verder te gaan. Antwoorden kort na
     elkaar gaan in één wek.
 14. **Een Claude-taak wordt twee minuten na de vorige aanroep gestart als er een antwoord van een
     persoon wacht**, in plaats van vijf. Dat zijn de 30 aanroepen per uur die een taak aankan; al
@@ -79,5 +78,8 @@ Receptie liet zien wat er wachtte toen de pagina openging, en veranderde daarna 
 
 - Een vrager die niet terugneemt wat elders beantwoord is, laat het in de lijst staan tot het
   verloopt.
+- Terugnemen meldt niemand iets: de uitvoerder wachtte op een ja en heeft dat niet.
+- In de opslag is een beantwoorde vraag `approved` met keuzes ernaast; alleen MVD zelf leest dat, als
+  `answered`. Een query op de tabel moet ook naar de keuzes kijken.
 - Een pushbericht dat al op een telefoon staat is niet weg te halen; geopend toont het hoe de
   vraag eindigde.

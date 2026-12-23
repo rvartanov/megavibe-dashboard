@@ -11,6 +11,7 @@ import pytest
 from test_requests import API, ORIGIN, Estate, _browser, core, estate
 
 from mvd.communication.requests import DECIDE
+from mvd.core import heartbeat
 
 __all__ = ["core", "estate"]  # the fixtures
 
@@ -98,6 +99,9 @@ def test_a_plain_request_takes_no_option(estate: Estate) -> None:
         {"source": "javascript:alert(1)"},
         {"source": "https://name:word@example.test/"},
         {"source": "https://example.test/ x"},
+        {"source": "https://%zz/"},
+        {"source": "https://exa<mple.test/"},
+        {"source": "https://[::1]/"},
         {"answer_at_source": True},
     ],
 )
@@ -232,6 +236,8 @@ def test_one_call_gives_the_new_answers_once(estate: Estate) -> None:
     )
     assert open_one["id"] not in str(got)
     assert estate.call(estate.worker, "request_answers")["answers"] == []
+    # The asker reads them too: one of the two reading does not take them from the other.
+    assert len(estate.call(estate.asker, "request_answers")["answers"]) == 2
     assert estate.call(estate.asker, "request_answers")["answers"] == []
 
 
@@ -265,6 +271,10 @@ def test_the_mark_changes_with_what_changed(estate: Estate) -> None:
         return str(browser.get("/api/core/changed", headers=quiet).json()["mark"])
 
     before = mark()
+    assert mark() == before
+    estate.core.identities.seen(estate.worker.id)
+    estate.core.wakes.seen(estate.worker.id)
+    heartbeat.beat(estate.core.store, "a-job")
     assert mark() == before
     _question(estate)
     assert mark() != before

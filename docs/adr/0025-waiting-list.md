@@ -42,19 +42,21 @@ showed what waits when the page was opened, and did not change after that.
    nothing to do. A case comes back in the list when nobody wrote on it for half an hour after it
    opened, or for a day after the last note.
 9. **"Just handled"** holds the person's requests that ended in the last 24 hours, and how. It says
-   so when the answer was not read yet by the one who does the work.
-10. **An option goes at one tap, with five seconds to undo it.** Leaving the page sends it.
+   so when nobody read the answer yet.
+10. **An option goes at one tap, with five seconds to undo it.** Leaving the page sends it;
+    what then goes wrong shows as a question that is still open.
 11. **The page follows by itself.** Every three seconds it asks for one mark, which is another one
-    after any change; only then does it read the lists. A card that did not change is not drawn
-    again, so typed text stays. The page says when it was last up to date, and when it is not.
+    after a change (not for "was seen" and "did run"); only then does it read the lists. A card that did not change, or that
+    the person is busy with, is not drawn again, so typed text stays. The page says when it was last up to date, and when it is not.
 12. **Reading by itself is no use of the session.** The page marks these reads
     (`MVD-Background`), so a session still ends when the person does nothing. The header can only
     make a session end sooner, never later.
 
 ### C. Sparing the agents
 
-13. **No agent polls.** The answer wakes the asker and the one who does the work, nobody else.
-    `request_answers` gives them in one call what was answered and not read yet, each once and
+13. **No agent polls.** The answer wakes the asker and the one who does the work; in a
+    private conversation its other members too, as every message there does.
+    `request_answers` gives each of them in one call what they did not read yet, each once and
     with only what it takes to go on. Answers that come close together go in one wake.
 14. **A Claude task is called two minutes after its last call when a person's answer waits**,
     instead of five. That is the 30 calls an hour a task can take; everything else keeps its five
@@ -74,4 +76,7 @@ showed what waits when the page was opened, and did not change after that.
 
 - An asker that does not take back what was answered elsewhere leaves it in the list until it
   expires.
+- Taking a request back tells nobody: the one who does the work was waiting for a yes, and has none.
+- In the store an answered question is `approved` with options next to it; only MVD's own code reads
+  it, as `answered`. A query on the table has to look at the options too.
 - A push message that is on a phone cannot be removed; opened, it shows how the question ended.

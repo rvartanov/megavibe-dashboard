@@ -9,6 +9,7 @@ the card shows the question and a link, and MVD takes no answer.
 from __future__ import annotations
 
 import json
+import re
 import unicodedata
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -25,6 +26,8 @@ MAX_SOURCE = 500
 # How the asker takes a request off the list.
 CLOSED = ("elsewhere", "withdrawn")
 HANDLED_HOURS = 24
+# A name that every browser reads as one too.
+_HOST = re.compile(r"[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::[0-9]{1,5})?", re.ASCII)
 FIELDS = ("reason", "options", "recommended", "source", "answer_at_source")
 
 QUESTION_MIGRATION = Migration(
@@ -43,12 +46,15 @@ QUESTION_MIGRATION = Migration(
         " CHECK (closed_how IN ('elsewhere', 'withdrawn'))",
         "ALTER TABLE comm_request ADD COLUMN closed_note TEXT",
         """CREATE TABLE comm_request_fetched (
-            request TEXT PRIMARY KEY REFERENCES comm_request(id),
-            at      TEXT NOT NULL
+            request   TEXT NOT NULL REFERENCES comm_request(id),
+            principal TEXT NOT NULL REFERENCES principal(id),
+            at        TEXT NOT NULL,
+            PRIMARY KEY (request, principal)
         ) STRICT""",
         # What was decided before counts as read: nobody has to fetch old answers.
-        "INSERT INTO comm_request_fetched (request, at)"
-        " SELECT id, decided_at FROM comm_request WHERE decided_at IS NOT NULL",
+        "INSERT INTO comm_request_fetched (request, principal, at)"
+        " SELECT id, asker, decided_at FROM comm_request WHERE decided_at IS NOT NULL"
+        " UNION SELECT id, worker, decided_at FROM comm_request WHERE decided_at IS NOT NULL",
         """CREATE TRIGGER comm_request_question_fixed BEFORE UPDATE OF
             reason, options, recommended, source, answer_at_source ON comm_request
         BEGIN SELECT RAISE(ABORT, 'a request is fixed'); END""",
@@ -152,10 +158,9 @@ def _source(value: object) -> str | None:
         raise problem
     try:
         parts = urlsplit(value)
-        name = parts.hostname
     except ValueError:
         raise problem from None
-    if parts.scheme != "https" or not name or "@" in parts.netloc:
+    if parts.scheme != "https" or not _HOST.fullmatch(parts.netloc.lower()):
         raise problem
     return value
 

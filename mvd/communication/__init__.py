@@ -1497,9 +1497,9 @@ def tools(core: Core) -> list[Tool]:
         ),
         Tool(
             "request_answers",
-            "What people answered on requests you asked or will do and that nobody of you read"
-            " yet, each once. One call after a wake is enough: chosen is the option, note their"
-            " own words, source where you asked it.",
+            "What people answered on requests you asked or will do and that you did not read yet,"
+            " each once. One call after a wake is enough: chosen is the option, note their own"
+            " words, source where you asked it.",
             request_answers,
             action=READ,
         ),

@@ -72,7 +72,7 @@ def _iso(value: datetime) -> str:
 def beat(store: Store, job: str, at: datetime | None = None) -> None:
     """``job`` went through at ``at`` (now). Runs in the caller's transaction, if any."""
     when = (at or datetime.now(UTC)).astimezone(UTC).isoformat()
-    with store.transaction() as conn:
+    with store.quiet() as conn:
         conn.execute(
             "INSERT INTO heartbeat (job, beat_at) VALUES (?, ?)"
             " ON CONFLICT (job) DO UPDATE SET beat_at = excluded.beat_at",
