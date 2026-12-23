@@ -262,6 +262,7 @@ FILES = "files stay away from an AI provider"
 STAYS: Mapping[str, str] = {
     "vault_write": "the value of a secret never goes to an AI provider",
     "core_role_tell": "it would tell other agents how to work",
+    "github_manage": "gives a key, and changes who watches over the code",
     "github_token_read": "gives a key",
     "github_token_workflows": "gives a key",
     "github_token_write": "gives a key",

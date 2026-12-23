@@ -18,7 +18,12 @@ other way in is closed here, whatever the proxy in front passes on:
 
 Private entrances are not limited by this. What makes a request public is the listener
 it came in on (``mvd serve --public-listen``): a public listener applies these rules to every
-request whatever its ``Host``, so a caller cannot pick a private host to get around them."""
+request whatever its ``Host``, so a caller cannot pick a private host to get around them.
+
+A local entrance (``mvd serve --local-origin URL``, ADR 0013 A.5) is a private entrance on an
+address of the home network, for when names or the internet do not work. A passkey belongs to
+a name and cannot work there, so a person has one front door: name, password and second step.
+Pasted tokens, one-time links and remembered devices are closed there too."""
 
 from __future__ import annotations
 
@@ -27,10 +32,12 @@ from typing import Any
 
 # The key in the ASGI scope that marks a request as one through a public entrance.
 SCOPE_KEY = "mvd.public"
+LOCAL_KEY = "mvd.local"  # and one through a local entrance
 
 
-def mark(scope: MutableMapping[str, Any], public: bool) -> None:
+def mark(scope: MutableMapping[str, Any], public: bool, local: bool = False) -> None:
     scope[SCOPE_KEY] = public
+    scope[LOCAL_KEY] = local and not public
 
 
 def on_public(scope: Mapping[str, Any]) -> bool:
@@ -39,7 +46,12 @@ def on_public(scope: Mapping[str, Any]) -> bool:
     return bool(scope.get(SCOPE_KEY, False))
 
 
-# Sign-in ways that are closed on a public entrance: (method, exact path).
+def on_local(scope: Mapping[str, Any]) -> bool:
+    """Whether the request came in through a local entrance (never on the public listener)."""
+    return bool(scope.get(LOCAL_KEY, False))
+
+
+# Sign-in ways that are closed on a public and on a local entrance: (method, exact path).
 CLOSED: frozenset[tuple[str, str]] = frozenset(
     {
         ("POST", "/api/core/session"),  # a pasted token
@@ -69,9 +81,14 @@ def drop_cookie(scope: MutableMapping[str, Any], name: str) -> None:
     scope["headers"] = headers
 
 
+def closed_sign_in(method: str, path: str) -> bool:
+    """Whether ``method path`` is a way to sign in that only a usual entrance has."""
+    return (method.upper(), path.rstrip("/") or "/") in CLOSED
+
+
 def refused(method: str, path: str, headers: Mapping[str, str]) -> bool:
     """Whether a public entrance refuses ``method path`` with these request headers."""
-    if (method.upper(), path.rstrip("/") or "/") in CLOSED:
+    if closed_sign_in(method, path):
         return True
     if path.startswith(MCP_BY_URL) or path.rstrip("/") == MCP_BY_URL.rstrip("/"):
         return True
@@ -81,12 +98,14 @@ def refused(method: str, path: str, headers: Mapping[str, str]) -> bool:
     return api and "authorization" in {key.lower() for key in headers}
 
 
-def methods(public: bool) -> dict[str, bool]:
-    """The ways to sign in on an entrance, for the sign-in page."""
+def methods(scope: Mapping[str, Any]) -> dict[str, bool]:
+    """The ways to sign in on the entrance of this request, for the sign-in page."""
+    local = on_local(scope)
+    usual = not local and not on_public(scope)
     return {
-        "passkey": True,
+        "passkey": not local,
         "password": True,
-        "token": not public,
-        "link": not public,
-        "remember": not public,
+        "token": usual,
+        "link": usual,
+        "remember": usual,
     }

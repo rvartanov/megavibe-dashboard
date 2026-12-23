@@ -256,6 +256,9 @@ def same_origin(request: Request) -> bool:
         return False
     origins = core_of(request).origins
     if origins.enabled:
+        # A local entrance counts for itself only: other programs can share its name.
+        if public.on_local(request.scope):
+            return normal == origins.local_host(request.headers.get("host"))
         return normal in origins.all()
     host = request.headers.get("host", "")
     return normal == normalize_origin(f"{request.url.scheme}://{host}", ("http", "https"))
@@ -990,8 +993,9 @@ def router(core: Core) -> APIRouter:
         response.delete_cookie(COOKIE, path="/", secure=True, httponly=True, samesite="strict")
 
     def remembers(request: Request, asked: bool) -> bool:
-        """Whether this sign-in is remembered: when asked, and not on a public entrance."""
-        return asked and not public.on_public(request.scope)
+        """Whether this sign-in is remembered: when asked, and not on a public or local
+        entrance."""
+        return asked and public.methods(request.scope)["remember"]
 
     def end_old_session(request: Request) -> None:
         """One live session per browser: a new sign-in ends the one the cookie names."""
@@ -1001,6 +1005,8 @@ def router(core: Core) -> APIRouter:
 
     def entrance(request: Request) -> str:
         """Which kind of entrance the request came in on, for the audit (ADR 0013 A.4)."""
+        if public.on_local(request.scope):
+            return " entrance=local"
         return " entrance=public" if public.on_public(request.scope) else ""
 
     def notice(
@@ -1032,7 +1038,7 @@ def router(core: Core) -> APIRouter:
     ) -> None:
         where = entrance(request)
         core.audit.append(who.actor, "core.session.start", f"method={how}{detail}{where}", "ok")
-        if where:
+        if public.on_public(request.scope):
             notice(background, request, who, "mail.signin")
 
     def sign_in_failed(
@@ -1058,7 +1064,7 @@ def router(core: Core) -> APIRouter:
     @api.get("/session/methods")
     def session_methods(request: Request) -> dict[str, bool]:
         """The ways to sign in at this address (ADR 0013 A.3)."""
-        return public.methods(public.on_public(request.scope))
+        return public.methods(request.scope)
 
     @api.post("/session")
     def start_session(body: SignIn, request: Request, response: Response) -> dict[str, Any]:

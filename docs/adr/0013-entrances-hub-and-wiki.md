@@ -49,6 +49,23 @@ AI agents every day.
    entrance and on every lockout, with the time and address it came in on; the audit names
    the entrance. Recovery stays on private entrances (and `mvd link` on the server).
 5. **Private entrances are unchanged.** All sign-in ways, as today.
+   A **local entrance** (`--local-origin URL`, added 23-12-2026) is one more kind, for a server
+   at home: its private IP address or `.local` name on the home network, for when names, the
+   internet or the private network do not work. It comes next to a private entrance, never
+   alone.
+   - A passkey belongs to a name, so it cannot work on an IP address. There is one front door:
+     name, password and second step (strong, ADR 0010). Pasted tokens, one-time links, recovery
+     and remembered devices are closed.
+   - It is never an address to build on: no links, OAuth issuer, consent page or passkey domain.
+   - Its `Origin` counts only for requests to that same address. Browsers share cookies between
+     the ports of one name and also treat those pages as one site, so a page of another program
+     on that name must not be able to drive MVD on its usual address. The proxy keeps MVD's
+     cookies away from those programs.
+   - Once there is one, every `Host` but the usual addresses follows these rules, so a made-up
+     header opens nothing. A token on `/api` and MCP works as on a private entrance.
+   - It sends no `Strict-Transport-Security`: that holds for every port of the name and would
+     take the plain http pages of other programs away.
+   - Https stays needed, with a certificate of the server itself.
 6. **Opening one is an operator step with the maintainer's yes**: DNS, the proxy, and the
    flag. The proxy passes everything to MVD; MVD enforces the rules above itself.
 
