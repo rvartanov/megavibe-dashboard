@@ -217,6 +217,15 @@ SCHEMA = Schema(
                 "ALTER TABLE role ADD COLUMN display_name TEXT",
             ),
         ),
+        Migration(
+            9,
+            "what a role is told",
+            (
+                # How to work in this role: read by whoever fills it (``mvd_whoami``), written
+                # by whoever manages roles. It says how, it never grants anything.
+                "ALTER TABLE role ADD COLUMN briefing TEXT NOT NULL DEFAULT ''",
+            ),
+        ),
     ),
 )
 
