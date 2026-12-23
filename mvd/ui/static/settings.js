@@ -17,6 +17,9 @@ const MANAGE = "core.settings.manage";
 // "Read the zones now" uses the read-only overview's own route with a fresh read.
 const DNS_READ = "system.dns.read";
 const DNS_API = "/api/system/dns?fresh=true";
+// Copying a value from the vault into a secret setting.
+const VAULT_API = "/api/security";
+const VAULT_READ = "security.secret.read";
 const GITHUB_API = "/api/security/github/check";
 
 // state → design-system tone, icon and word: never colour alone.
@@ -190,7 +193,8 @@ function fieldHtml(ctx, s, may, secrets, clears) {
       <input class="ds-input" id="${id}" name="value" type="password" autocomplete="new-password" data-1p-ignore data-lpignore="true" maxlength="16384" data-was=""${s.present ? ` aria-describedby="${id}-replaces"` : ""}>
       ${hint}<span class="ds-hint">${esc(state)}</span></label>
       ${s.present ? `<p class="ds-hint mvd-settings__clears" id="${id}-replaces" data-replaces hidden>${iconSvg("triangle-alert", { size: 16 })}<span>${esc(t("settings.secret.replaces"))}</span></p>` : ""}
-      ${s.present ? `<div class="mvd-form-actions"><button class="ds-btn" type="button" data-clear aria-describedby="${id}-name">${esc(t("settings.secret.remove"))}</button></div>` : ""}${said}</div>`;
+      ${s.present ? `<div class="mvd-form-actions"><button class="ds-btn" type="button" data-clear aria-describedby="${id}-name">${esc(t("settings.secret.remove"))}</button></div>` : ""}
+      ${ctx.mayPick ? `<details class="mvd-mon-more" data-pick><summary aria-describedby="${id}-name">${esc(t("settings.pick"))}</summary><p class="ds-muted">${esc(t("settings.pick.loading"))}</p></details>` : ""}${said}</div>`;
   }
   // Back to the default is its own button: it takes effect at once, like removing a secret.
   const reset = s.source === "saved"
@@ -251,6 +255,28 @@ function keepTyped(root, saved) {
   };
 }
 
+// "Choose from the vault": the names a person may see there; those that look like the setting
+// ("anthropic" for its key) come first. The value itself never comes to this page.
+async function fillPick(ctx, fold) {
+  const { t, json } = ctx;
+  const { key } = fold.closest("[data-key]").dataset;
+  const { folders, reserved } = await json(`${VAULT_API}/folders`);
+  const lists = await Promise.all(folders.filter((f) => !reserved.includes(f)).map((f) => json(`${VAULT_API}/folders/${f.split("/").map(encodeURIComponent).join("/")}/items`)));
+  const word = key.split(".").pop().split("_")[0];
+  const fits = (i) => `${i.folder}/${i.name}`.toLowerCase().includes(word);
+  const items = lists.flatMap((l) => l.items.map((name) => ({ folder: l.folder, name })));
+  items.sort((a, b) => fits(b) - fits(a));
+  const id = `pick-${key.replace(/[^a-z0-9]/g, "-")}`;
+  const drawn = document.createElement("div");
+  drawn.innerHTML = items.length
+    ? `<label class="ds-field" for="${id}"><span class="ds-label">${esc(t("settings.pick.which"))}</span><select class="ds-select" id="${id}">${items
+      .map((i) => `<option data-folder="${esc(i.folder)}" data-name="${esc(i.name)}">${esc(`${i.folder} / ${i.name}`)}</option>`).join("")}</select>
+      <span class="ds-hint">${esc(t("settings.pick.hint"))}</span></label>
+      <div class="mvd-form-actions"><button class="ds-btn" type="button" data-pick-use>${esc(t("settings.pick.use"))}</button></div>`
+    : `<p class="ds-muted">${esc(t("settings.pick.none"))}</p>`;
+  fold.querySelector(":scope > p")?.replaceWith(drawn);
+}
+
 function aboutHtml(ctx, line) {
   const { t } = ctx;
   const values = (line && line.values) || {};
@@ -286,18 +312,21 @@ function jobsHtml(ctx, line) {
   }).join("")}</ul>`;
 }
 
-function cardHtml(ctx, topic, rows, line, byKey, may, secrets, mayDns, clearing, open) {
+function cardHtml(ctx, topic, rows, line, byKey, may, secrets, mayDns, clearing, open, more) {
   const { t } = ctx;
   const head = `<h2 id="settings-${topic}">${esc(t(`settings.topic.${topic}`))}</h2>`;
   const status = line ? statusLine(ctx, line, byKey) : "";
   const intro = `<p class="ds-muted">${esc(t(`settings.topic.${topic}.about`))}</p>`;
   const html = (list) => list.map((s) => fieldHtml(ctx, s, may, secrets, clearing.has(s.key))).join("");
-  // One Save for all that can be changed here, a password included.
-  const save = may && rows.some((s) => s.editable && (s.kind !== "secret" || secrets))
-    ? `<div class="mvd-settings__save"><button class="ds-btn ds-btn--primary" type="submit" aria-describedby="settings-${topic}">${esc(t("settings.save"))}</button>
-      <p class="mvd-settings__said" role="status" aria-live="polite"></p></div>`
-    : "";
-  const fields = save ? `<form class="mvd-settings__form" data-save>${html(rows)}${save}</form>` : html(rows);
+  // One Save for all that can be changed here, a password included. What nobody has to look at
+  // to get going is folded away below that, with a Save of its own.
+  const form = (list) => (may && list.some((s) => s.editable && (s.kind !== "secret" || secrets))
+    ? `<form class="mvd-settings__form" data-save>${html(list)}<div class="mvd-settings__save"><button class="ds-btn ds-btn--primary" type="submit" aria-describedby="settings-${topic}">${esc(t("settings.save"))}</button>
+      <p class="mvd-settings__said" role="status" aria-live="polite"></p></div></form>`
+    : html(list));
+  const rest = rows.filter((s) => s.more);
+  const fields = `${form(rows.filter((s) => !s.more))}${rest.length
+    ? `<details class="mvd-mon-more" data-more${more ? " open" : ""}><summary>${esc(t("settings.more"))}</summary>${form(rest)}</details>` : ""}`;
   let extra = "";
   if (topic === "mail" && may) {
     extra = `<div class="mvd-form-actions"><button class="ds-btn" type="button" data-mail-test>${esc(t("settings.mail.test"))}</button></div>`;
@@ -354,10 +383,37 @@ function saidFor(root, el) {
   return (card && card.querySelector(":scope > .mvd-settings__said")) || root.querySelector("#settings-status");
 }
 
+// What the server finds out after a save can take a moment (whether a provider takes a key): the
+// status line of its card follows that for a while, and what is wrong also comes next to Save.
+const FOLLOW = { every: 2000, times: 6 };
+function followStatus(ctx, topic, byKey, left = FOLLOW.times) {
+  const card = ctx.main.querySelector(`.mvd-settings [data-topic="${CSS.escape(topic)}"]`);
+  if (!left || !card) return;
+  setTimeout(async () => {
+    const summary = card.querySelector(":scope > details > summary");
+    let line = null;
+    try {
+      if (card.isConnected) line = (await ctx.json(`${API}/status`)).topics.find((l) => l.topic === topic);
+    } catch {
+      return; // the card keeps what it said; opening the page again reads it anew
+    }
+    if (!line || !card.isConnected) return;
+    const fresh = document.createElement("template");
+    fresh.innerHTML = statusLine(ctx, line, byKey);
+    const now = summary.querySelector(".mvd-settings__why")?.textContent;
+    if (fresh.content.querySelector(".mvd-settings__why")?.textContent !== now) {
+      summary.replaceChildren(summary.querySelector("h2"), fresh.content);
+      if (line.state === "problem" && line.reason) card.querySelector("form[data-save] .mvd-settings__save > .mvd-settings__said").textContent = ctx.t(line.reason, line.values || {});
+    }
+    followStatus(ctx, topic, byKey, left - 1);
+  }, FOLLOW.every);
+}
+
 export async function showSettings(ctx) {
   const { main, t, json } = ctx;
   const [answer, status, me] = await Promise.all([json(API), json(`${API}/status`), json("/api/core/me")]);
   const may = (me.actions || []).includes(MANAGE);
+  ctx.mayPick = may && (me.actions || []).includes(VAULT_READ);
   const mayDns = (me.actions || []).includes(DNS_READ);
   const labels = Object.fromEntries(answer.settings.map((s) => [s.key, s.label]));
   const byKey = Object.fromEntries(answer.settings.map((s) => [s.key, s]));
@@ -375,9 +431,10 @@ export async function showSettings(ctx) {
   // whatever was open before a redraw.
   const query = ctx.shownCard ? null : new URLSearchParams(location.hash.split("?")[1] || "").get("card");
   const wasOpen = new Set([...main.querySelectorAll(".mvd-settings__card:has(> details[open])")].map((el) => el.dataset.topic));
+  const moreOpen = new Set([...main.querySelectorAll(".mvd-settings__card:has([data-more][open])")].map((el) => el.dataset.topic));
   const isOpen = (topic) => wasOpen.has(topic) || topic === query || (!ctx.shownCard && lines[topic]?.state === "problem");
   const cards = topics
-    .map((topic) => cardHtml(ctx, topic, answer.settings.filter((s) => s.topic === topic), lines[topic], byKey, may, answer.secrets, mayDns, clearing, isOpen(topic)))
+    .map((topic) => cardHtml(ctx, topic, answer.settings.filter((s) => s.topic === topic), lines[topic], byKey, may, answer.secrets, mayDns, clearing, isOpen(topic), moreOpen.has(topic)))
     .join("");
   main.innerHTML = `<div class="mvd-settings"><h1>${esc(t("settings.title"))}</h1>
     <p>${esc(t("settings.intro"))} <a href="#/account">${esc(t("account.page"))}</a> · <a href="#/push">${esc(t("push.title"))}</a></p>
@@ -436,7 +493,8 @@ export async function showSettings(ctx) {
   // typed, on its own (the server keeps a secret apart). That order matters: a new server address
   // removes the saved password, and the one typed with it must come after.
   const saveCard = async (form) => {
-    const topic = form.closest("[data-topic]").dataset.topic;
+    const { topic } = form.closest("[data-topic]").dataset;
+    const part = form.closest("[data-more]") ? "[data-more] " : "";
     const fields = [...form.querySelectorAll("[data-kind]")];
     const changes = {};
     const passwords = {};
@@ -474,7 +532,7 @@ export async function showSettings(ctx) {
     const saved = [];
     let cleared = [];
     const again = (text) => redraw(saved, () => {
-      const near = main.querySelector(`[data-topic="${CSS.escape(topic)}"] form[data-save]`);
+      const near = main.querySelector(`[data-topic="${CSS.escape(topic)}"] ${part}form[data-save]`);
       return { near, focus: near?.querySelector('[type="submit"]') };
     }, text, cleared);
     const names = () => saved.map((key) => t(labels[key])).join(", ");
@@ -511,7 +569,9 @@ export async function showSettings(ctx) {
       // Part went through before this one failed: show the page as it now stands and say both.
       return shown(`${t("settings.saved", { name: names() })} ${t("settings.rest_failed", { why: t(problemKey(error)) })}`);
     }
-    return shown(t("settings.saved", { name: names() }));
+    await shown(t("settings.saved", { name: names() }));
+    followStatus(ctx, topic, byKey);
+    return null;
   };
 
   root.addEventListener("submit", (event) => {
@@ -519,7 +579,38 @@ export async function showSettings(ctx) {
     if (event.target.matches("form[data-save]")) saveCard(event.target);
   });
 
+  // ``toggle`` does not bubble, so it is caught on the way down.
+  root.addEventListener("toggle", (event) => {
+    const fold = event.target;
+    if (!fold.matches("[data-pick]") || !fold.open || fold.dataset.filled) return;
+    fold.dataset.filled = "yes";
+    fillPick(ctx, fold).catch((error) => {
+      delete fold.dataset.filled;
+      fold.open = false;
+      fail(fold, error);
+    });
+  }, true);
+
   root.addEventListener("click", async (event) => {
+    const pick = event.target.closest("button[data-pick-use]");
+    if (pick) {
+      const { key } = pick.closest("[data-key]").dataset;
+      const { folder, name } = pick.closest("[data-pick]").querySelector("select").selectedOptions[0].dataset;
+      hush(pick);
+      pick.disabled = true;
+      try {
+        const changed = await json(`${VAULT_API}/secrets/use`, { method: "POST", body: JSON.stringify({ folder, name, setting: key }) });
+        // It waits for a person: nothing is copied yet.
+        if (changed.status) throw Object.assign(new Error("waits"), { status: 202 });
+        await afterOne(key, "[data-pick] > summary", t("settings.pick.used", { name: t(labels[key]), item: `${folder} / ${name}` }), changed);
+        followStatus(ctx, byKey[key].topic, byKey);
+      } catch (error) {
+        pick.disabled = false;
+        const why = { 404: "vault.error.not_found", 429: "vault.error.too_many", 503: "vault.error.unavailable" }[error.status];
+        fail(pick, error, why);
+      }
+      return;
+    }
     const clear = event.target.closest("button[data-clear]");
     if (clear) {
       const key = clear.closest("[data-key]").dataset.key;

@@ -27,10 +27,11 @@ from mvd.core.mcp import RESERVED
 from mvd.core.paths import InsecurePathError
 from mvd.core.route_tools import route_tool
 from mvd.core.sessions import COOKIE
+from mvd.core.settings import MANAGE, SECRET_FOLDER, Kind, Locked, Source, UnknownSetting
 from mvd.core.settings import READ as SETTINGS_READ
-from mvd.core.settings import SECRET_FOLDER
 from mvd.core.tools import Tool, ToolError
 from mvd.core.web import CallerDep, bad_request, perform
+from mvd.core.web_settings import STRONG, locked, save_one, strong_session
 from mvd.security import actions, github, moving
 from mvd.security.actions import folder_scope
 from mvd.security.places import Place, Places
@@ -124,6 +125,10 @@ def github_token(core: Core, who: Principal, repository: str, access: str) -> di
 class ItemRef(BaseModel):
     folder: str = Field(min_length=1, max_length=128)
     name: str = Field(min_length=1, max_length=128)
+
+
+class UseAs(ItemRef):
+    setting: str = Field(min_length=1, max_length=128)
 
 
 class NewValue(ItemRef):
@@ -362,6 +367,40 @@ def router(core: Core, settings: Settings | None = None) -> APIRouter:
                 return read_with_credential(core, who, service(), body.folder, body.name)
             at = places()
             return _read(core, who, at, (body.folder, body.name), at.vault.get)
+
+    @api.post("/secrets/use")
+    def use_value(body: UseAs, who: CallerDep, request: Request) -> dict[str, Any]:
+        """Settings, "Choose from the vault": copy a value into a secret setting. It goes from
+        vault to vault and is never in the answer; who does it may read the value as well as
+        change the settings."""
+        what = f"key={body.setting} from the vault"
+        strong_session(core, request, who, what)
+        try:
+            secret = core.settings.get(body.setting).kind is Kind.SECRET
+        except UnknownSetting:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "no such setting") from None
+        if not secret:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "this setting is not a secret")
+        _scope(body.folder)
+        _refuse_reserved(core, who, actions.SECRET_READ, body.folder)
+        # As for showing a value: a recent sign-in with a passkey, and a few a minute.
+        # Saving checks this too; here it keeps a value from being read for nothing.
+        if not core.permissions.allowed(who, MANAGE):
+            core.audit.append(who.actor, MANAGE, what, "denied")
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "missing permission")
+        if core.settings.resolved(body.setting).source is Source.ENVIRONMENT:
+            raise locked(Locked("environment"))
+        try:
+            _person_check(core, request, who, reveals)
+        except HTTPException as exc:
+            if exc.status_code != status.HTTP_403_FORBIDDEN:
+                raise
+            # In the form for which every page asks for the passkey and goes on.
+            raise HTTPException(status.HTTP_403_FORBIDDEN, STRONG) from None
+        with _errors():
+            at = places()
+            found = _read(core, who, at, (body.folder, body.name), at.vault.get)
+            return save_one(core, who, body.setting, found["value"], what)
 
     @api.put("/secrets")
     def write_value(body: NewValue, who: CallerDep, request: Request) -> dict[str, bool]:
