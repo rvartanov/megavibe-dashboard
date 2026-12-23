@@ -54,7 +54,7 @@ def line(
     method: str = "GET",
     **headers: str,
 ) -> bytes:
-    sent = {"User-Agent": agent, "Accept-Language": "nl"}
+    sent = {"User-Agent": agent, "Accept-Language": "nl", "Sec-Fetch-Mode": "navigate"}
     sent |= {name.replace("_", "-"): value for name, value in headers.items()}
     request = {
         "remote_ip": ip,
@@ -271,8 +271,16 @@ def test_files_are_for_the_program_alone_except_the_totals(machine: Machine) -> 
     [
         (line(agent="Googlebot/2.1 (+http://www.google.com/bot.html)"), "bot"),
         (line(agent=FIREFOX, Accept_Language=""), "bot"),  # no browser does that
-        (line(agent=CHROME), "bot"),  # a real Chrome says how it came to ask
-        (line(agent=CHROME, Sec_Fetch_Mode="navigate"), "view"),
+        (line(agent=CHROME, Sec_Fetch_Mode=""), "bot"),  # a real one says how it came to ask
+        (line(agent=FIREFOX, Sec_Fetch_Mode=""), "bot"),
+        (line(agent=IPHONE, Sec_Fetch_Mode=""), "bot"),
+        (
+            line(agent=IPHONE.replace("18_0", "15_6").replace("18.0", "15.6"), Sec_Fetch_Mode=""),
+            "view",
+        ),
+        (line(agent=IPHONE.replace("18_0", "13_2_3")), "bot"),
+        (line().replace(b"client_ip", b"other"), "view"),
+        (line(agent=CHROME), "view"),
         (line(agent="mvd-monitoring/1.0"), "own"),
         (line(ip="100.64.1.2"), "own"),
         (line(ip="192.168.1.2"), "own"),
@@ -312,6 +320,18 @@ def test_what_counts(raw: bytes, expected: str | None) -> None:
         ("/search?q=private#there", "/search"),
         ("/2026-05-17-a-walk-of-12-km/", None),
         ("/episodes/s01e02.mp3", None),
+        ("/show/some-show-2026-12-19.mp3", None),
+        ("/show/some-show-3-2026-12-19/", None),
+        ("/show/some-show-2026-12-19-about-meters/", None),
+        ("/sport/2026-12-10-pyramid-1-2-3-4-3-2-1-5-7-km/", None),
+        ("/sport/2026-12-02-swimming-5x200-m-1150-m/", None),
+        ("/share/abCdEfGhIjKlMnOpQrStUvWx-yZaBcDe", "/share/…"),
+        ("/call/me-on-the-number-06-1234-5678/", "/call/…/"),
+        ("/born/2010-12-19/", "/born/…/"),
+        ("/born/person-1980-05-17/", "/born/…/"),
+        ("/born/person-17-05-1980/", "/born/…/"),
+        ("/born/person-17.5.1980/", "/born/…/"),
+        ("/call/number-06-12-34-56-78/", "/call/…/"),
         ("/episodes/episode12.mp3", None),
         ("/Episode-12.mp3", None),
         ("/tag/iPhone/", None),

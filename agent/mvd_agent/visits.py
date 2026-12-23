@@ -20,7 +20,7 @@ and whatever does not behave like a browser are counted apart. The lists are in 
 next to this file, and what ``/etc/mvd-agent/visits.toml`` adds.
 
 A path can hold a secret or a name (a link to reset a password): the part after ``?`` is never
-kept, and a piece of a path that looks like a key, a number, a date of birth or an address
+kept, and a piece of a path that looks like a key, a number, a bare date or an address
 becomes ``…``. A name made of ordinary words cannot be told from a title: a site where people sign
 in belongs in ``skip_sites``.
 """
@@ -194,8 +194,15 @@ def site_name(host: str) -> str | None:
 
 _WORDS = re.compile(r"[-_.~: ]+")
 _HEX = re.compile(r"[0-9a-f]{12,}", re.IGNORECASE)
-_EPISODE = re.compile(r"s\d{1,2}e\d{1,3}", re.IGNORECASE)
-_DATED = re.compile(r"^(19|20)\d\d-\d\d-\d\d-(?=[^\W\d_])")  # as in many blogs
+_ORDINARY = re.compile(r"s\d{1,2}e\d{1,3}|\d{1,2}x\d{1,4}", re.IGNORECASE)  # s01e02, 5x200
+# Another date, also with the day first; an IP address; a telephone number in pairs.
+_EXACT = re.compile(
+    r"\d{4}-\d\d-\d\d|(?<!\d)\d{1,2}([-_. ])\d{1,2}\1(19|20)\d\d(?!\d)"
+    r"|\d{1,3}([.,]\d{1,3}){3}|(?<!\d)\d\d([-_. ]\d\d){4}(?!\d)"
+)
+# The date of a title, as blogs and podcasts have; alone it may be of a person.
+_DATED = re.compile(r"(?<![^-])20\d\d-\d\d-\d\d(?![^-])")
+_TITLE = re.compile(r"(?<![^\W_])[^\W\d_]{3,}(?![^\W_])")
 _FILE = re.compile(r"\.[a-z][a-z0-9]{1,3}$", re.IGNORECASE)
 _TURNS = re.compile(r"(?<=[^\W\d_])(?=\d)|(?<=\d)(?=[^\W\d_])")
 _CAPITALS = re.compile(r"(?<=[a-z])(?=[A-Z])")
@@ -205,7 +212,7 @@ LONGEST_WORD = 30
 def _mixed(word: str) -> bool:
     """Letters and digits through each other, as in a code; ``episode12`` and ``2nd`` are not."""
     turns = len(_TURNS.findall(word))
-    if not turns or _EPISODE.fullmatch(word):
+    if not turns or _ORDINARY.fullmatch(word):
         return False
     return turns > 1 or len(word) > 15 or (word != word.lower() and word != word.upper())
 
@@ -214,11 +221,19 @@ def _private(piece: str) -> bool:
     """Whether a piece of a path may be a key, a number of someone, or a mail address."""
     if "@" in piece or " at " in piece or piece.count(":") > 1:
         return True
-    title = _FILE.sub("", _DATED.sub("", piece, count=1))
+    title = _FILE.sub("", piece)
+    titled = any(word == word.lower() for word in _TITLE.findall(title))
+    if titled:
+        title = _DATED.sub("", title, count=1)
+    if _EXACT.search(title):
+        return True
     words = [word for word in _WORDS.split(title) if word]
-    numbers = re.findall(r"\d+", title)
-    if sum(map(len, numbers)) > 7 or len(re.findall(r"(?<![^\W\d_])\d+(?![^\W\d_])", title)) > 2:
-        return True  # an IP address, a telephone number, a date, the number of a customer
+    # Distances and counts in a title are short; a telephone number has longer parts.
+    least = 3 if titled else 1
+    numbers = [run for run in re.findall(r"\d+", title) if len(run) >= least]
+    loose = [word for word in words if word.isdigit() and len(word) >= least]
+    if sum(map(len, numbers)) > 7 or len(loose) > 2:
+        return True  # a telephone number, a date, the number of a customer
     if any(any(c.isdigit() for c in run) for run in _HEX.findall(title)):
         return True
     codes = [word for word in words if _mixed(word) or len(word) > LONGEST_WORD]
@@ -244,16 +259,23 @@ def _header(headers: Any, name: str) -> str:
     return first if isinstance(first, str) else ""
 
 
-_CHROME = re.compile(r"Chrome/(\d{1,4})")
+# Since these versions every request says how the browser came to ask (Sec-Fetch-Mode).
+_ASKS = (
+    (re.compile(r"Chrome/(\d{1,4})"), 80),
+    (re.compile(r"Firefox/(\d{1,4})"), 90),
+    (re.compile(r"Version/(\d{1,4})[\d.]* (?:Mobile/\w+ )?Safari/"), 17),
+)
 
 
 def _browser_like(headers: Any, agent: str) -> bool:
-    """Every browser says which languages it wants, and a Chrome of the last years how it came
-    to ask. Most programs that borrow a browser's name do neither."""
+    """Every browser says which languages it wants, and one of the last years how it came to
+    ask. Most programs that borrow a browser's name do neither."""
     if not agent.startswith("Mozilla/") or not _header(headers, "Accept-Language"):
         return False
-    chrome = _CHROME.search(agent)
-    return not (chrome and int(chrome[1]) >= 80 and not _header(headers, "Sec-Fetch-Mode"))
+    if _header(headers, "Sec-Fetch-Mode"):
+        return True
+    versions = ((sign.search(agent), since) for sign, since in _ASKS)
+    return not any(found and int(found[1]) >= since for found, since in versions)
 
 
 def parse(raw: bytes, rule: Rules) -> Hit | None:
@@ -261,9 +283,10 @@ def parse(raw: bytes, rule: Rules) -> Hit | None:
     try:
         line = json.loads(raw)
         request = line["request"]
+        came_in = request.get("client_ip") or request["remote_ip"]  # some lines lack the first
         at, status, size = float(line["ts"]), int(line["status"]), int(line["size"])
         method, uri, headers = request["method"], request["uri"], request["headers"]
-        address = ipaddress.ip_address(str(request["client_ip"]).split("%", 1)[0])
+        address = ipaddress.ip_address(str(came_in).split("%", 1)[0])
         site = site_name(str(request["host"])[:300])
         if not 0 < at < 32503680000:  # until the year 3000
             return None

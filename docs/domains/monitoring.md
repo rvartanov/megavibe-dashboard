@@ -478,7 +478,7 @@ totals per site and day, never a line of a log or anything else about one visito
 - **Left out**: known bots, what does not behave like a browser, and our own monitors and
   addresses. That is an estimate: a program that behaves exactly like a browser counts.
 - A path can hold a secret. What comes after `?` is never kept, paths such as `/reset` and
-  `/invite` are left out, and a piece that looks like a long key, a long number, a date or an address
+  `/invite` are left out, and a piece that looks like a long key, a long number, a bare date or an address
   shows as `…`. That is an estimate too: a name written as ordinary words stays. Leave out a site
   where people sign in (`skip_sites`).
 - Countries come from the free database IP to Country Lite of [DB-IP](https://db-ip.com)

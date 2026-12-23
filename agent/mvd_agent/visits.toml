@@ -22,6 +22,8 @@ bots = [
   "headless", "phantom", "lighthouse", "pagespeed", "python", "curl", "wget", "go-http", "java/",
   "okhttp", "axios", "node", "libwww", "httpclient", "facebookexternalhit", "meta-external",
   "compatible;", "\\+https?:", "inspect", "check", "censys", "zgrab", "nmap", "feed", "rss",
+  # One program with thousands of addresses that always calls itself this old telephone.
+  "iPhone OS 13_2_3 ", "AppEngine-Google",
 ]
 
 # Apps that play or download; they are no browser, but there is a person behind them.
