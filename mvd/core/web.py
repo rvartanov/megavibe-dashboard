@@ -594,8 +594,9 @@ ACTIONS = (
         proposable=False,
     ),
     # What a role is told explains and grants nothing, so it is not a change to who may do
-    # what: an agent that holds this writes it without waiting for a person.
-    Action("core.role.brief", Risk.WRITE, "action.core.role.brief", proposable=False),
+    # what: an agent that holds this writes it without waiting for a person. Risky, so that
+    # only a grant by name gives it and no wildcard or template does.
+    Action("core.role.brief", Risk.RISKY, "action.core.role.brief", proposable=False),
     Action("core.audit.read", Risk.READ, "action.core.audit.read"),
     # How an agent entity is woken (ADR 0009 decision 5). A webhook hands out a signing
     # secret and sends to an address outside MVD, so a person sets it, by name.
@@ -2090,6 +2091,7 @@ def _page_tools(core: Core) -> list[Tool]:
             " nothing; never put a password or a key in it. An empty briefing clears it.",
             action="core.role.brief",
             read_only=False,
+            must=("briefing",),
         ),
         route_tool(
             api,

@@ -149,6 +149,7 @@ def test_a_connection_writes_what_a_role_is_told_when_its_role_may(
 ) -> None:
     admin = _admin(core)
     agent, _ = _agent(core, admin)
+    core.permissions.grant(admin, by=admin, bootstrap=True, pattern="core.role.brief")
     role = core.roles.create_role("watcher", by=admin)
     other = core.roles.create_role("writer", by=admin)
     assignment = core.roles.assign(role.id, by=admin, principal=agent)
@@ -162,7 +163,21 @@ def test_a_connection_writes_what_a_role_is_told_when_its_role_may(
     # Not without the right, which the right to manage roles does not bring along.
     core.permissions.grant_holder(role.holder, by=admin, pattern="core.role.manage")
     assert tell(other.id, "x")["isError"] is True
+    # A wildcard does not bring it, and a grant that waits for an approval writes nothing
+    # and leaves no text in a request.
+    core.permissions.grant_holder(role.holder, by=admin, pattern="core.*")
+    assert tell(other.id, "x")["isError"] is True
+    waiting = core.permissions.grant_holder(
+        role.holder, by=admin, pattern="core.role.brief", mode=Mode.APPROVE
+    )
+    assert tell(other.id, "Kept out of requests.")["isError"] is True
+    assert "Kept out of requests" not in str(core.approvals.history(20))
+    core.permissions.revoke_holder(waiting.id)
     core.permissions.grant_holder(role.holder, by=admin, pattern="core.role.brief")
+    # Without the text nothing is cleared by accident.
+    bare = {"name": "core_role_tell", "arguments": {"role_id": other.id}}
+    assert _rpc(client, token, "tools/call", bare).json()["result"]["isError"] is True
+    assert tell("r" * 1500, "x")["isError"] is True
     # Then at once, for another role and for the one it fills: setting up, no approval.
     assert tell(other.id, "Write in the general room.")["structuredContent"]["briefing"]
     assert tell(role.id, "Report once a day.")["structuredContent"]["briefing"]

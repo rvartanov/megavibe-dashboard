@@ -258,10 +258,12 @@ class Roles:
         return replace(role, display_name=shown)
 
     def brief_role(self, role_id: str, *, by: Principal, briefing: str) -> Role:
-        """Write what the role is told about how to work. Whoever manages roles writes it, a
-        person or an agent, also for a role they fill: it is part of setting MVD up, it grants
-        nothing, and the log says who wrote which text."""
-        if not by.active or by.restriction is not None:
+        """Write what the role is told about how to work. Whoever may writes it (the route
+        checks the right), a person or an agent, also for a role they fill: it is part of
+        setting MVD up, it grants nothing, and the log says who wrote which text."""
+        if not by.active:
+            raise RoleError("not active")
+        if by.restriction is not None:
             raise RoleError("a narrowed key does not write what a role is told")
         if by.standing is not None:
             # A standing order covers that order only; it does not tell roles how to work.

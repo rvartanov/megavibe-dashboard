@@ -45,6 +45,7 @@ from mvd.core.web import (
 READ = "core.role.read"
 MANAGE = "core.role.manage"
 BRIEF = "core.role.brief"
+ID_LENGTH = 100  # longer is no id of a role
 
 
 # What a preset gives a new role, as ``(template, mode)``.
@@ -302,6 +303,16 @@ def routes(api: APIRouter, core: Core) -> None:
             audit_refusal(core, who, action, f"role:{role_id}")
             raise HTTPException(
                 status.HTTP_403_FORBIDDEN, "a standing order does not write what a role is told"
+            )
+        if len(role_id) > ID_LENGTH:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "unknown role")
+        if core.permissions.mode(who, action, f"role:{role_id}") is Mode.APPROVE:
+            # A request for approval would keep the text where more people read than the
+            # briefing itself; a person writes it on the page instead.
+            audit_refusal(core, who, action, f"role:{role_id}")
+            raise HTTPException(
+                status.HTTP_403_FORBIDDEN,
+                "this right waits for an approval; a person writes the briefing on the page",
             )
         text = body.briefing.strip()
         mark = hashlib.sha256(text.encode()).hexdigest()[:16]

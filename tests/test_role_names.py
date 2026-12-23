@@ -201,7 +201,7 @@ def test_a_role_has_a_briefing_written_by_who_holds_the_right(core: Core, admin:
     agent, _, _ = core.roles.connect(role.id, "agent-x-one", by=admin, days=5)
     acting = core.identities.get(agent.id)
     assert acting is not None
-    with pytest.raises(RoleError, match="narrowed"):
+    with pytest.raises(RoleError, match="not active"):
         core.roles.brief_role(role.id, by=replace(acting, active=False), briefing="x")
     assert core.roles.brief_role(role.id, by=acting, briefing="Own.").briefing == "Own."
     other = core.roles.create_role("writer", by=admin)

@@ -702,6 +702,7 @@ def test_an_agent_becomes_a_connection_and_a_role_gets_a_name(
     again = {"briefing": "Report to the maintainer in the general room."}
     waits = client.post(f"{path}/briefing", json=again, headers=_bearer(core, agent))
     assert waits.status_code == 403, waits.text
+    core.permissions.grant(admin, by=admin, bootstrap=True, pattern="core.role.brief")
     core.permissions.grant(agent, by=admin, pattern="core.role.brief")
     by_tool = client.post(f"{path}/briefing", json=again, headers=_bearer(core, agent))
     assert by_tool.status_code == 200, by_tool.text
