@@ -192,6 +192,66 @@ def test_all_of_it_changes_or_nothing(
     assert everything(core) == before
 
 
+def test_nobody_else_can_read_the_new_key_and_an_open_setup_stays(
+    core: Core, data: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Someone in the account may ask the web for the open setup while the command waits."""
+    who, _ = with_authenticator(core)
+    begun, _ = core.credentials.totp_begin(who)
+    before = everything(core)
+    seen: list[str] = []
+
+    def answer(prompt: str) -> str:
+        if "6-digit" not in prompt:
+            return NEW
+        key = re.search(r"secret=([A-Z2-7]+)", capsys.readouterr().out)
+        assert key is not None
+        seen.append(key[1])
+        assert core.credentials.totp_begin(who)[0] == begun
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(cli_password, "_terminal", lambda: True)
+    monkeypatch.setattr("getpass.getpass", answer)
+    assert run(data, "--new-authenticator") == 1
+    assert seen
+    assert seen[0] != begun
+    assert everything(core) == before
+
+
+def test_an_authenticator_removed_meanwhile_is_a_plain_message(
+    core: Core,
+    data: Path,
+    typed: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    who, _ = with_authenticator(core)
+    save = cli_password._save
+
+    def removed_just_before(*args: object) -> None:
+        core.credentials.totp_remove(who)
+        save(*args)
+
+    monkeypatch.setattr(cli_password, "_save", removed_just_before)
+    typed(NEW, NEW)
+    assert run(data) == 1
+    assert "nothing changed" in capsys.readouterr().err.lower()
+
+
+def test_the_key_never_goes_into_a_file(
+    core: Core, data: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Terminal(io.StringIO):
+        def isatty(self) -> bool:
+            return True
+
+    with_authenticator(core)
+    monkeypatch.setattr("sys.stdin", Terminal())
+    monkeypatch.setattr("sys.stdout", io.StringIO())
+    monkeypatch.setattr("getpass.getpass", lambda _: NEW)
+    assert run(data) == 1
+
+
 def test_a_typing_error_may_be_tried_again(
     core: Core, data: Path, typed: Callable[..., None]
 ) -> None:
