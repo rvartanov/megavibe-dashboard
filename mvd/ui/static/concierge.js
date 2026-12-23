@@ -4,6 +4,7 @@
 // Plain ES module, no build step. Every text goes through ctx.t, every interpolation through esc().
 import { esc } from "/static/ds/js/nav.js";
 import { formatDay } from "/static/ds/js/i18n.js";
+import { aiBlock, bindAi, loadAi, lookForAnswer } from "/static/concierge_ai.js";
 import { bindCaseClose, casesSection, loadCases } from "/static/cases.js";
 import { bindProposals, proposalRow } from "/static/proposals.js";
 import { bindReading, bindVoice } from "/static/voice.js";
@@ -85,19 +86,20 @@ async function showList(ctx) {
   const { view, closed } = viewFromHash();
   // Every block is optional: a caller sees the tabs and blocks its rights allow.
   const me = await json("/api/core/me");
-  const [holders, mine, queue, proposals, cases] = await Promise.all([
+  const [holders, mine, queue, proposals, cases, ai] = await Promise.all([
     maybe(json, "/api/concierge/holders", (r) => r.holders),
     maybe(json, API, (r) => r.threads),
     // The queue is the Concierge's own; nobody else asks for it.
     me.concierge ? maybe(json, `${API}?queue=true`, (r) => r.threads) : null,
     maybe(json, "/api/core/proposals", (r) => r.to_decide),
     view === "" ? loadCases(json, { closed }) : Promise.resolve(null),
+    loadAi(json),
   ]);
   if (!onView("") || viewFromHash().view !== view) return false;
   const unread = (queue || []).filter((th) => th.unread_by_concierge > 0).length;
   const head = `<h1>${esc(t("concierge.page.title"))}</h1>${holderLine(ctx, holders)}
     ${tabsHtml(ctx, view, { unread, proposals: proposals?.length || 0, showProposals: proposals !== null })}
-    <p id="concierge-status" role="status"></p>`;
+    <p id="concierge-status" role="status"></p>${view === "proposals" ? "" : aiBlock(ctx, ai, me.actions)}`;
   let body = "";
   if (view === "proposals") {
     body = proposals === null ? `<p>${esc(t("concierge.page.error.forbidden"))}</p>` : proposals.length
@@ -137,6 +139,10 @@ async function showList(ctx) {
       if (error.signin) return signInAgain(ctx, text);
       status(errorText(ctx, error));
     }
+  });
+  bindAi(ctx, main, ai, {
+    done: async (said) => { await showList(ctx); status(said); },
+    failed: (error) => (error.signin ? signInAgain(ctx) : status(errorText(ctx, error))),
   });
   bindCaseClose(ctx, main, { redraw: () => showList(ctx), status });
   bindProposals({ ...ctx, signin: () => signInAgain(ctx) }, main, async (said) => {
@@ -198,14 +204,31 @@ function messageRow(ctx, thread, m) {
     const who = m.from_concierge ? ctx.t("concierge.title") : m.author === thread.principal ? thread.principal_name : m.author;
   // A person's own instruction (written with a passkey): a quiet key icon with its name.
   const mark = m.instruction ? `${quietIcon(ctx, "key-round", ctx.t("concierge.page.instruction"))} ` : "";
-  return `<li class="${m.from_concierge ? "" : "mvd-mine"}"><span class="ds-muted">${mark}${esc(who)} · ${esc(formatDay(m.created_at))}</span><br><span${m.from_concierge ? " data-aloud" : ""}>${esc(m.text)}</span></li>`;
+  return `<li class="${m.from_concierge ? "" : "mvd-mine"}"><span class="ds-muted">${mark}${esc(who)} · ${esc(formatDay(m.created_at))}</span><br><span class="mvd-conv-text"${m.from_concierge ? " data-aloud" : ""}>${esc(m.text)}</span></li>`;
+}
+
+// The AI works on it: once there is an answer, only the messages are drawn again, so what the
+// person is typing or saying meanwhile stays. One look at a time per page view.
+let waitingFor = null;
+async function waitForAnswer(ctx, id, had) {
+  const me = (waitingFor = {});
+  const now = await lookForAnswer(ctx.json, id, had, () => waitingFor === me && onView(id));
+  if (now === null || waitingFor !== me) return;
+  if (now.thread.closed) return showThread(ctx, id);
+  const log = ctx.main.querySelector(".mvd-thread");
+  log.innerHTML = now.messages.map((m) => messageRow(ctx, now.thread, m)).join("");
+  bindReading(ctx, log);
+  const line = ctx.main.querySelector("[data-answering]");
+  if (line) line.textContent = ctx.t(now.messages.length > had ? "concierge.page.ai.answered" : "concierge.page.waiting");
 }
 
 async function showThread(ctx, id) {
   const { main, t, json } = ctx;
-  const { thread, messages } = await json(`${API}/${encodeURIComponent(id)}`);
+  const { thread, messages, answering } = await json(`${API}/${encodeURIComponent(id)}`);
   if (!onView(id)) return false;
-  const waiting = !thread.closed && thread.unread_by_concierge > 0
+  const waiting = answering
+    ? `<p class="ds-callout ds-callout--info" role="status" data-answering>${esc(t("concierge.page.ai.answering"))}</p>`
+    : !thread.closed && thread.unread_by_concierge > 0
     ? `<p class="ds-callout ds-callout--info">${esc(t("concierge.page.waiting"))}</p>` : "";
   const form = thread.closed ? `<p class="ds-muted">${esc(t("concierge.page.closed"))}</p>` : `<form class="mvd-concierge-reply">
       <label class="ds-field"><span class="ds-label">${esc(t("concierge.page.reply"))}</span>
@@ -220,6 +243,7 @@ async function showThread(ctx, id) {
   bindVoice(ctx, main.querySelector(".mvd-concierge-reply"));
   bindReading(ctx, main.querySelector(".mvd-thread"));
   const status = (text) => { if (onView(id)) main.querySelector("#concierge-status").textContent = text; };
+  if (answering) waitForAnswer(ctx, id, messages.length);
   if (askedIn === id) status(t("concierge.page.sent_question"));
   askedIn = "";
   main.querySelector(".mvd-concierge-reply")?.addEventListener("submit", async (event) => {

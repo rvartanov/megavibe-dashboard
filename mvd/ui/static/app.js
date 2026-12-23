@@ -22,6 +22,7 @@ import { showOidc } from "/static/oidc.js";
 import { showSecurity } from "/static/security.js";
 import { showSettings } from "/static/settings.js";
 import { onlyAsked, showConcierge } from "/static/concierge.js";
+import { lookForAnswer } from "/static/concierge_ai.js";
 import { bindReading, bindVoice, stopReading, unbindVoice } from "/static/voice.js";
 import { showWiki } from "/static/wiki.js";
 import { showConversations } from "/static/conversations.js";
@@ -643,7 +644,7 @@ function bindConcierge() {
   let current = null;
   let loading = null;
   loadIcon("concierge-bell").then((svg) => { openButton.querySelector(".mvd-concierge-open__icon").innerHTML = svg; });
-  const line = (m) => `<li class="${m.from_concierge ? "" : "mvd-mine"}"><span${m.from_concierge ? " data-aloud" : ""}>${esc(m.text)}</span></li>`;
+  const line = (m) => `<li class="${m.from_concierge ? "" : "mvd-mine"}"><span class="mvd-conv-text"${m.from_concierge ? " data-aloud" : ""}>${esc(m.text)}</span></li>`;
   const footer = () => `<li class="ds-muted"><a href="#/concierge${current ? `?thread=${esc(current)}` : ""}">${esc(t("concierge.panel.all"))}</a></li>`;
   // Loads when the panel opens and again before every message, so a message goes into the
   // thread that is open now.
@@ -651,14 +652,22 @@ function bindConcierge() {
     loading = fill();
     return loading;
   }
+  let looking = null; // the look for an answer that counts now
+  async function followAnswer(id, had, mine) {
+    const now = await lookForAnswer(json, id, had, () => looking === mine && !panel.hidden && current === id);
+    if (now !== null && looking === mine) await load();
+  }
   async function fill() {
     try {
       const open = (await json(API)).threads.find((th) => !th.closed);
       current = open ? open.id : null;
-      const messages = open ? (await json(`${API}/${encodeURIComponent(open.id)}`)).messages : [];
+      const { messages, answering } = open ? await json(`${API}/${encodeURIComponent(open.id)}`) : { messages: [], answering: false };
       stopReading();
       if (panel.hidden) return; // closed or signed out while it loaded
-      log.innerHTML = messages.map(line).join("") + footer();
+      const working = answering ? `<li class="ds-muted" role="status">${esc(t("concierge.page.ai.answering"))}</li>` : "";
+      log.innerHTML = messages.map(line).join("") + working + footer();
+      looking = answering ? {} : null;
+      if (answering) followAnswer(open.id, messages.length, looking);
       bindReading({ t, json }, log);
     } catch (error) {
       log.innerHTML = `<li role="alert">${esc(t(error.signin ? "signin.failed" : "error.load"))}</li>`;
@@ -713,6 +722,7 @@ function bindConcierge() {
       if (!current) current = sent.thread.id;
       field.value = "";
       await load();
+      if (looking) return; // the AI in MVD works on it
       // The message waits in the thread; until someone answers, point to the right places.
       const answer = await json("/api/concierge/ask", { method: "POST", body: JSON.stringify({ text }) });
       const places = answer.places.map((p) => `<a href="#${esc(p.path)}">${esc(t(p.label))}</a>`).join(", ");

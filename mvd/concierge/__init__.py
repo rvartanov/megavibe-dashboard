@@ -2,22 +2,30 @@
 
 AI is a layer, not a dependency (ADR 0001). Without an AI provider the
 Concierge still answers: it says what it can do and points to the place in
-the dashboard. When a provider is added it acts only through registered
-actions with the asker's own grants; text in a chat never grants authority.
+the dashboard. An agent outside can fill the role (ADR 0004), or the AI inside
+MVD (ADR 0023: :mod:`mvd.concierge.ai`, :mod:`mvd.concierge.runner`). Either acts
+only through registered actions with the asker's own grants; text in a chat never
+grants authority.
 """
 
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
 
 from mvd.concierge import cases as case_signals
+from mvd.concierge.ai import ACTIONS as AI_ACTIONS
+from mvd.concierge.ai import AGENT as AI_AGENT
+from mvd.concierge.ai import READ as AI_READ
+from mvd.concierge.ai import RESUME as AI_RESUME
+from mvd.concierge.ai import SETTINGS, Ai
+from mvd.concierge.ai import STOP as AI_STOP
 from mvd.concierge.cases import (
     CASE_CLOSE,
     CASE_NOTE,
@@ -34,6 +42,8 @@ from mvd.concierge.threads import (
     SCHEMA,
     THREAD_READ,
     THREAD_REPLY,
+    Message,
+    Thread,
     ThreadError,
     ThreadNotFound,
     Threads,
@@ -43,16 +53,18 @@ from mvd.core.actions import Action, Risk
 from mvd.core.context import Core
 from mvd.core.domain import Domain, NavItem
 from mvd.core.i18n import DEFAULT_LANGUAGE, catalogue, placeholders, translate
-from mvd.core.identity import Kind, Principal
+from mvd.core.identity import NAME, Kind, Principal
 from mvd.core.links import LinkResolver, Target
-from mvd.core.permissions import RoleTemplate
+from mvd.core.permissions import GrantError, RoleTemplate
 from mvd.core.proposals import CONCIERGE, is_concierge
 from mvd.core.push import SEND as PUSH_SEND
 from mvd.core.push import both
+from mvd.core.roles import RoleError
 from mvd.core.sessions import COOKIE
 from mvd.core.tools import Instruction, InstructionCheck, Tool, ToolError
-from mvd.core.web import CallerDep, perform
+from mvd.core.web import CallerDep, browser_session, perform, person_strong
 
+ROLE_MANAGE = "core.role.manage"
 ACTIONS = (
     Action(ASK, Risk.READ, "action.concierge.chat.ask"),
     Action(THREAD_READ, Risk.READ, "action.concierge.thread.read"),
@@ -61,7 +73,11 @@ ACTIONS = (
     Action(CASE_CLOSE, Risk.WRITE, "action.concierge.case.close"),
     Action(CASE_NOTE, Risk.WRITE, "action.concierge.case.note"),
     Action(CASE_WATCH, Risk.READ, "action.concierge.case.watch"),
+    *AI_ACTIONS,
 )
+
+# How long the page keeps looking for an answer that did not begin.
+WAITS = timedelta(minutes=2)
 
 # What the Concierge needs for its own work; the maintainer adds the other domains' read
 # templates, and their change actions in mode ``approve`` (ADR 0009 decision 3).
@@ -72,6 +88,10 @@ ROLES = (
         (THREAD_READ, THREAD_REPLY, CASE_READ, CASE_NOTE, CASE_CLOSE, PUSH_SEND),
     ),
 )
+
+
+class NewAgent(BaseModel):
+    name: str = Field(pattern=rf"^{NAME.pattern}$")
 
 
 class Note(BaseModel):
@@ -111,12 +131,14 @@ def _own_or_concierge(threads: Threads, who: Principal, thread_id: str) -> tuple
     return THREAD_READ, True
 
 
-def _strong_session(core: Core, request: Request, who: Principal) -> bool:
-    """Whether ``who`` is a person writing as themselves in a browser session from a
-    strong sign-in (not a token, a sign-in link or a role): only then does MVD mark a message in
-    their own thread as their instruction (ADR 0004 decision 6)."""
+def _session(core: Core, request: Request, who: Principal) -> dict[str, bool]:
+    """How ``who`` writes. ``own``: a person as themselves in a browser session (not a token or
+    a role). ``instruction``: that session comes from a strong sign-in too (not a sign-in link):
+    only then does MVD mark a message in their own thread as their instruction (ADR 0004
+    decision 6)."""
+    no = {"own": False, "instruction": False}
     if request.headers.get("authorization") is not None:
-        return False
+        return no
     if (
         who.kind is not Kind.PERSON
         or who.restriction is not None
@@ -124,10 +146,12 @@ def _strong_session(core: Core, request: Request, who: Principal) -> bool:
         or who.via is not None
         or who.standing is not None
     ):
-        return False
+        return no
     sid = request.cookies.get(COOKIE)
     live = core.sessions.lookup(sid) if sid else None
-    return live is not None and live.strong and live.principal.id == who.id
+    if live is None or live.principal.id != who.id:
+        return no
+    return {"own": True, "instruction": live.strong}
 
 
 def instructions(core: Core) -> InstructionCheck:
@@ -145,8 +169,24 @@ def instructions(core: Core) -> InstructionCheck:
     return check
 
 
+def _answering(core: Core, ai: Ai, thread: Thread, messages: Sequence[Message]) -> bool:
+    if ai.answering(thread.id):
+        return True
+    person = core.identities.get(thread.principal)
+    return (
+        thread.closed_at is None
+        and bool(messages)
+        and not messages[-1].concierge
+        and datetime.now(UTC) - datetime.fromisoformat(messages[-1].created_at) < WAITS
+        and person is not None
+        and person.kind is Kind.PERSON
+        and ai.state() in ("ready", "limit")
+    )
+
+
 def router(core: Core) -> APIRouter:
     api = APIRouter()
+    ai = Ai(core)
     threads = Threads(core.store, core.audit, core.wakes)
     cases = Cases(core.store)
 
@@ -231,6 +271,52 @@ def router(core: Core) -> APIRouter:
         result: dict[str, Any] = perform(core, who, ASK, read)
         return result
 
+    @api.get("/ai")
+    def ai_state(who: CallerDep) -> dict[str, Any]:
+        """The AI inside MVD (ADR 0023): its state, its costs, and what the caller may do."""
+        result: dict[str, Any] = perform(core, who, AI_READ, lambda: ai.to_json(who))
+        return result
+
+    @api.post("/ai/stop")
+    def ai_stop(who: CallerDep) -> dict[str, Any]:
+        """The emergency stop: nothing starts any more, and what runs ends."""
+        perform(core, who, AI_STOP, ai.stop, detail="stop")
+        return {"stopped_at": ai.stopped()}
+
+    @api.post("/ai/resume")
+    def ai_resume(request: Request, who: CallerDep) -> dict[str, Any]:
+        person_strong(request, who, AI_RESUME, "concierge")
+        perform(core, who, AI_RESUME, ai.resume, detail="resume")
+        return {"stopped_at": ai.stopped()}
+
+    @api.post("/ai/agent", status_code=status.HTTP_201_CREATED)
+    def ai_agent(body: NewAgent, request: Request, who: CallerDep) -> dict[str, str]:
+        """Make the agent the AI works as, in the role Concierge: the connection flow of
+        :meth:`mvd.core.roles.Roles.connect`, but with no key at all. The name is in the
+        request, so an approval is for that name, and it must be the one in the settings."""
+        role = core.roles.role_by_name(CONCIERGE)
+        if role is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "there is no role concierge")
+        name = body.name
+        if name != core.settings.text(AI_AGENT):
+            raise HTTPException(status.HTTP_409_CONFLICT, "the settings name another agent")
+        scope = f"role:{role.id}"
+        person_strong(request, who, ROLE_MANAGE, f"{scope} connect name={name}")
+        browser_session(request)
+        try:
+            made, _, _ = perform(
+                core,
+                who,
+                ROLE_MANAGE,
+                lambda: core.roles.connect(role.id, name, by=who, days=1, via=None),
+                scope=scope,
+                detail=f"connect name={name} without a key",
+                outcome_detail=lambda r: f"principal={r[0].id} assignment={r[1].id}",
+            )
+        except (RoleError, GrantError) as exc:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from None
+        return {"id": made.id, "name": made.name}
+
     @api.get("/threads")
     def list_threads(
         who: CallerDep, queue: bool = Query(default=False), unread: bool = Query(default=False)
@@ -246,13 +332,13 @@ def router(core: Core) -> APIRouter:
 
     @api.post("/threads", status_code=201)
     def open_thread(body: Text, request: Request, who: CallerDep) -> dict[str, Any]:
-        marked = _strong_session(core, request, who)
+        how = _session(core, request, who)
         with _errors():
             thread, message = perform(
                 core,
                 who,
                 ASK,
-                lambda: threads.open(who, body.text, instruction=marked),
+                lambda: threads.open(who, body.text, **how),
                 detail=f"thread open len={len(body.text)}",
             )
         return {"thread": thread.to_json(), "message": message.to_json()}
@@ -269,7 +355,12 @@ def router(core: Core) -> APIRouter:
                     threads.mark_read(who, thread_id, messages[-1].seq)
                 elif messages:
                     threads.mark_seen(who, thread_id, messages[-1].seq)
-                return {"thread": thread.to_json(), "messages": [m.to_json() for m in messages]}
+                return {
+                    "thread": thread.to_json(),
+                    "messages": [m.to_json() for m in messages],
+                    # The AI inside MVD (ADR 0023) works on it now, or will take it up.
+                    "answering": _answering(core, ai, thread, messages),
+                }
 
             result: dict[str, Any] = perform(core, who, action, read, detail=f"thread={thread_id}")
             return result
@@ -293,7 +384,7 @@ def router(core: Core) -> APIRouter:
                     who,
                     ASK,
                     lambda: threads.write(
-                        who, thread_id, body.text, instruction=_strong_session(core, request, who)
+                        who, thread_id, body.text, **_session(core, request, who)
                     ),
                     detail=detail,
                 )
@@ -753,5 +844,7 @@ DOMAIN = Domain(
     ),
     instructions=instructions,
     links=links,
+    settings=SETTINGS,
+    setup=lambda core: [Ai(core).status()],
     order=900,
 )

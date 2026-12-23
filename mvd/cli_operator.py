@@ -19,6 +19,8 @@ screen: it is written once to a new file that only the operator can read (``0600
   token left, a fresh one on the same assignment (issue #101).
 - ``wake``: wake an agent through a Claude Code scheduled task (``core.wake.manage``); the
   task's key is read from a private file and kept in the vault.
+- ``concierge``: the emergency stop of the AI that answers as the Concierge
+  (``concierge.ai.stop``), and letting it go on again (``concierge.ai.resume``; ADR 0023).
 """
 
 from __future__ import annotations
@@ -127,6 +129,15 @@ def add_parsers(commands: Any, t: Callable[[str], str]) -> None:
         "--key-file", type=Path, required=True, metavar="PATH", help=t("cli.help.operator_wake_key")
     )
     wake.set_defaults(func=_wake)
+
+    concierge = sub.add_parser("concierge", help=t("cli.help.operator_concierge"))
+    common(concierge)
+    which = concierge.add_mutually_exclusive_group(required=True)
+    which.add_argument("--stop", action="store_true", help=t("cli.help.operator_concierge_stop"))
+    which.add_argument(
+        "--resume", action="store_true", help=t("cli.help.operator_concierge_resume")
+    )
+    concierge.set_defaults(func=_concierge)
 
 
 # -- the steps ------------------------------------------------------------
@@ -430,6 +441,20 @@ def _wake(args: argparse.Namespace, lang: str) -> int:
             detail=f"kind=claude {VIA}",
         )
         return i18n.translate("cli.operator.wake_set", lang, agent=agent.name)
+
+    return _run(args, lang, step)
+
+
+def _concierge(args: argparse.Namespace, lang: str) -> int:
+    def step(core: Any, admin: Any) -> str:
+        from mvd.app import concierge_ai
+
+        ai, stop, resume = concierge_ai(core)
+        action, run, said = (
+            (stop, ai.stop, "stopped") if args.stop else (resume, ai.resume, "resumed")
+        )
+        _perform(core, admin, lang, action, run, detail=f"{said} {VIA}")
+        return i18n.translate(f"cli.operator.concierge_{said}", lang)
 
     return _run(args, lang, step)
 

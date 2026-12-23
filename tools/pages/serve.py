@@ -96,6 +96,7 @@ def _prepare(folder: Path) -> None:
     voice.chmod(0o600)
     os.environ["MVD_AI_VOICE_OPENAI_KEY_FILE"] = str(voice)
     os.environ["MVD_AI_VOICE_ELEVENLABS_KEY_FILE"] = str(voice)
+    os.environ["MVD_CONCIERGE_AI_ANTHROPIC_KEY_FILE"] = str(voice)
     os.environ["MVD_VAULT_DIR"] = str(folder / "vault")
     os.environ["MVD_VAULT_KEY_FILE"] = str(key)
     os.environ["MVD_MONITORING_REGISTRY"] = str(folder / "monitoring.toml")
@@ -154,6 +155,8 @@ class Seed:
         self.core.settings.save("ai.voice.listen", "openai", "person:robin")
         self.core.settings.save("ai.voice.elevenlabs_voice", "madeUpVoice0001", "person:robin")
         self.core.settings.save("ai.voice.aloud", "elevenlabs", "person:robin")
+        # The AI at the Concierge: on, but without its agent, so nothing here calls a provider.
+        self.core.settings.save("concierge.ai.provider", "anthropic", "person:robin")
         self.machine(me)
         self.wiki_and_talk(me, agents["assistant-a"], agents["assistant-b"])
         for title, more in (("Look at the backup", {"due": self.at(days=-2)[:10]}), ("Plan", {})):

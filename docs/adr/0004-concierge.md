@@ -3,6 +3,7 @@
 - Status: proposed, 18-12-2026; built: conversations, the page, acting on an instruction, and waking the agent
 - Builds on: [ADR 0001](0001-mvd-monorepo.md) (AI is a layer, everything works without it),
   [ADR 0003](0003-roles-and-entities.md) decisions 1, 9, 15 to 18
+- Amended by: [ADR 0023](0023-concierge-inside.md): MVD can run the model itself
 - Nederlands: [0004-concierge.nl.md](0004-concierge.nl.md)
 
 ## Context

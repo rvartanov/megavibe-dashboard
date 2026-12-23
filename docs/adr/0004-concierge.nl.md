@@ -3,6 +3,7 @@
 - Status: voorgesteld, 18-12-2026; gebouwd: gesprekken, de pagina, handelen op een opdracht, en het wekken van de agent
 - Bouwt op: [ADR 0001](0001-mvd-monorepo.nl.md) (AI is een laag, alles werkt zonder),
   [ADR 0003](0003-roles-and-entities.nl.md) besluiten 1, 9, 15 tot en met 18
+- Gewijzigd door: [ADR 0023](0023-concierge-inside.nl.md): MVD kan het model zelf draaien
 - English: [0004-concierge.md](0004-concierge.md)
 
 ## Aanleiding

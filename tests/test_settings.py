@@ -386,6 +386,7 @@ def test_the_status_says_what_is_missing(core: Core) -> None:
         "dns",
         "github",
         "ai",
+        "concierge",
         "voice",
         "vault",
         "files",

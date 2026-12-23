@@ -8,6 +8,7 @@ license-files = ["LICENSE"]
 requires-python = ">=3.11"
 # Every dependency is pinned exactly; uv.lock pins the whole tree with hashes.
 dependencies = [
+    "anthropic==2.21.0",
     "argon2-cffi==25.1.0",
     "cryptography==51.0.1",
     "fastapi==0.168.3",
