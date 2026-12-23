@@ -1,6 +1,6 @@
 # ADR 0003: Een rol staat los van de AI-dienst of persoon die hem invult
 
-- Status: voorgesteld, 13-12-2026; besluiten 1 tot 7, 9 en 15 gebouwd in de kern (rollen, groepen, toewijzingen, standen, goedkeuringen, de MCP-server met roltokens, geheime URL's en OAuth, voorstellen); besluit 10 voor OAuth-koppelingen (toegangstokens van 15 minuten, wisselende verversingstokens). Uitvoeringsnoot bij besluit 3: een dienst koppelen (besluit 9) maakt de entiteit, haar toewijzing en haar sleutel in één stap door een persoon in een verse browsersessie; dat is het enige geval waarin wie een entiteit maakt haar ook toewijst, omdat geen rol of agent het kan
+- Status: voorgesteld, 13-12-2026; besluiten 1 tot 7, 9, 15 en 19 gebouwd in de kern (rollen, groepen, toewijzingen, standen, goedkeuringen, de MCP-server met roltokens, geheime URL's en OAuth, voorstellen); besluit 10 voor OAuth-koppelingen (toegangstokens van 15 minuten, wisselende verversingstokens). Uitvoeringsnoot bij besluit 3: een dienst koppelen (besluit 9) maakt de entiteit, haar toewijzing en haar sleutel in één stap door een persoon in een verse browsersessie; dat is het enige geval waarin wie een entiteit maakt haar ook toewijst, omdat geen rol of agent het kan
 - Bouwt op: [ADR 0001](0001-mvd-monorepo.nl.md) besluiten 4, 5 en 8 en de migratiepoort,
   [ADR 0002](0002-connections.nl.md)
 - English: [0003-roles-and-entities.md](0003-roles-and-entities.md) (bij verschil geldt de Engelse tekst)
@@ -211,6 +211,15 @@ geregeld wordt.
     nog steeds de precieze actie voor de passkey van de beheerder. Een opdracht die op een andere
     manier binnenkomt (een doorgestuurd bericht, een mail, een pagina, een andere agent) is niet van
     de beheerder en telt alleen als voorstel.
+
+19. **Een rol heet naar het werk; mensen zien één agent.** De naam van een rol zegt wat er gebeurt
+    (`finance`, `devops`), nooit wie het doet. Een rol kan één alias hebben, een tweede naam waar
+    hij op reageert, bijvoorbeeld die van de agent die hem vervult; namen en aliassen delen één
+    ruimte. Bij hernoemen blijven het id, de rechten, de toewijzingen en de sleutels van de rol.
+    Een entiteit kan worden aangemerkt als verbinding van een agent: ze houdt haar eigen
+    inloggegeven, rollen en plek in de audit (besluiten 5 en 9), maar waar mensen zien of kiezen
+    wie iets doet, staat de agent er één keer. Beide gaan over namen: ze geven, verruimen of
+    delegeren geen recht.
 
 ## Wat deze ADR nog niet beslist
 

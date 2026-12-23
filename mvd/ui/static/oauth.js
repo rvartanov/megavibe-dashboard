@@ -4,6 +4,7 @@
 // Plain ES module, no build step. Every text goes through ctx.t, every interpolation through esc().
 import { esc } from "/static/ds/js/nav.js";
 import { figurePage } from "/static/brand.js";
+import { agentChoice, optional } from "/static/access.js";
 
 const API = "/api/core";
 // The same rule as mvd.core.identity.NAME.
@@ -80,10 +81,12 @@ export async function showOAuth(ctx) {
   let request;
   let roles;
   let actions;
+  let people;
   try {
     request = await ctx.json(`${API}/oauth/requests/${id}`);
     roles = (await ctx.json(`${API}/estate/roles`)).filter((r) => r.active);
     actions = await ctx.json(`${API}/actions`);
+    people = await optional(ctx.json(`${API}/principals`), []);
   } catch (error) {
     if (error.signin) throw error;
     if (needsSignIn(error)) return signInAgain(ctx);
@@ -121,6 +124,7 @@ export async function showOAuth(ctx) {
       <label class="ds-field"><span class="ds-label">${esc(t("oauth.name"))}</span>
       <input class="ds-input" name="name" required maxlength="48" pattern="${NAME_PATTERN}" autocomplete="off" autocapitalize="none" spellcheck="false" value="${esc(suggestName(client.name))}">
       <span class="ds-hint">${esc(t("oauth.name_hint"))}</span></label>
+      ${agentChoice(ctx, people)}
       <label class="ds-field"><span class="ds-label">${esc(t("oauth.days"))}</span>
       <input class="ds-input" name="days" type="number" min="1" max="365" value="90" required>
       <span class="ds-hint">${esc(t("oauth.days_hint", { minutes: request.access_minutes }))}</span></label>
@@ -151,7 +155,7 @@ export async function showOAuth(ctx) {
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     const data = new FormData(form);
-    const base = { approve: true, name: data.get("name").trim(), days: Number(data.get("days")) };
+    const base = { approve: true, name: data.get("name").trim(), days: Number(data.get("days")), ...(data.get("agent") ? { agent: data.get("agent") } : {}) };
     if (data.get("kind") === "role") {
       const [role, ...also] = data.getAll("role");
       if (!role) return say(t("oauth.roles_none"));
