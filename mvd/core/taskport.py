@@ -13,6 +13,7 @@ The port checks no permission: the domain that calls it has checked its own acti
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from typing import Protocol
 
 from mvd.core.identity import Principal
@@ -33,6 +34,17 @@ class TaskPortError(ValueError):
     """The task cannot be made or changed; the caller's change must not happen either."""
 
 
+@dataclass(frozen=True)
+class TaskTurn:
+    """An open task of an agent in which someone else had the last say so far."""
+
+    id: str  # T-42
+    scope: str  # of its board, for the rights
+    seq: int  # grows with every change and comment of someone else
+    at: str  # when the last of those was
+    by: tuple[tuple[str, str | None], ...]  # who that were: principals, with the role they acted as
+
+
 class TaskPort(Protocol):
     def message_posted(self, who: Principal, message: str, space: str, assignee: str) -> None:
         """``who`` gave ``assignee`` a task in a conversation of ``space``: make the task,
@@ -49,6 +61,12 @@ class TaskPort(Protocol):
     ) -> None:
         """An entry of ``waiting`` was saved: ``open``, ``done``, or ``retired``, with its
         text and whether that changed. Nothing until the register was imported."""
+
+    def turns(self, who: Principal) -> list[TaskTurn]:
+        """The open tasks of an agent, or of the role it acts as, that someone else made or
+        changed, for an agent that MVD runs itself. Only on boards it may read. Not a task
+        given in a conversation, whose words are there, nor one that someone else has put on
+        waiting and said nothing about since."""
 
 
 class TaskBridge:

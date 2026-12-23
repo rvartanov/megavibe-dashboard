@@ -524,6 +524,16 @@ class Tasks:
             for r in rows
         ]
 
+    def changes(self, number: int) -> list[tuple[str, str, str | None, bool]]:
+        """Of every version, oldest first: when, by whom, as which role, and whether it set the
+        status."""
+        with self._store.reading() as conn:
+            rows = conn.execute(
+                "SELECT at, author, role, fields FROM task_version WHERE task = ? ORDER BY version",
+                (number,),
+            ).fetchall()
+        return [(str(at), str(who), role, "status" in json.loads(f)) for at, who, role, f in rows]
+
     def snapshot(self, number: int, version: object) -> dict[str, Any]:
         if not isinstance(version, int) or isinstance(version, bool):
             raise TaskError("a version is a whole number")

@@ -14,7 +14,7 @@ from typing import Any
 
 from mvd.core.context import Core
 from mvd.core.identity import Principal
-from mvd.core.taskport import MESSAGE, WAITING, TaskPortError
+from mvd.core.taskport import MESSAGE, WAITING, TaskPortError, TaskTurn
 from mvd.tasks import pings
 from mvd.tasks.store import ESTATE, MAX_TITLE, Conflict, Task, TaskError, Tasks
 
@@ -130,6 +130,37 @@ class Port:
         if new_text:
             put["title"], put["text"] = headline(what)
         self._put(who, task, put)
+
+    def turns(self, who: Principal) -> list[TaskTurn]:
+        own = self._core.identities.party(who.id)
+        roles = [r for name in who.roles if (r := self._core.roles.role_by_name(name))]
+        owners = [*(("principal", p) for p in own), *(("role", r.id) for r in roles)]
+        found = []
+        boards = [
+            b.name
+            for b in self._store.boards()
+            if self._core.permissions.allowed(who, pings.READ, b.scope)
+        ]
+        for task in self._store.find(boards, owners=owners):
+            source = self._store.source(task.number)
+            if task.status == "done" or (source is not None and source[0] == MESSAGE):
+                continue
+            changes = self._store.changes(task.number)
+            put = [(at, author) for at, author, _, status in changes if status]
+            wrote = [(at, author, role) for at, author, role, _ in changes if author not in own]
+            said = [
+                (c["at"], c["author"], c["role"])
+                for c in self._store.comments(task.number)
+                if c["author"] not in own
+            ]
+            since = put[-1][0] if put and put[-1][1] not in own else ""
+            if task.status == "waiting" and since and all(at < since for at, _, _ in said):
+                continue
+            if both := wrote + said:
+                by = tuple(dict.fromkeys((author, role) for _, author, role in both))
+                last = max(at for at, _, _ in both)
+                found.append(TaskTurn(task.id, task.scope, len(both), last, by))
+        return found
 
     def _put(self, who: Principal, task: Task, fields: dict[str, Any]) -> None:
         to = fields.get("status", task.status)
