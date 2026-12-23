@@ -258,7 +258,7 @@ def test_bad_text_is_refused_before_the_action(core: Core, client: TestClient) -
 
     # The server itself may still be writing about its start.
     def written() -> int:
-        return sum(1 for e in core.audit.entries() if editor.name in e.actor)
+        return sum(1 for e in core.audit.entries() if "editor-a" in e.actor)
 
     before = written()
     leak = _save(client, editor, "p", "# P\nmail x" + "@" + "private-mail.test", 0)
