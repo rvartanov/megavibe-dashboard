@@ -255,12 +255,17 @@ def test_history_diff_and_restore_over_the_api(core: Core, client: TestClient) -
 
 def test_bad_text_is_refused_before_the_action(core: Core, client: TestClient) -> None:
     editor = _holder(core, "editor-a", EDITOR)
-    before = len(core.audit.entries())
+
+    # The server itself may still be writing about its start.
+    def written() -> int:
+        return sum(1 for e in core.audit.entries() if editor.name in e.actor)
+
+    before = written()
     leak = _save(client, editor, "p", "# P\nmail x" + "@" + "private-mail.test", 0)
     assert leak.status_code == 400
     assert leak.json()["detail"]["code"] == "private"
     assert "e-mail" in leak.json()["detail"]["message"]
-    assert len(core.audit.entries()) == before
+    assert written() == before
 
 
 def test_the_owner_is_a_label_set_through_its_own_action(core: Core, client: TestClient) -> None:
