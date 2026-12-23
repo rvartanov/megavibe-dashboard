@@ -365,6 +365,11 @@ class Credentials:
         )
         return text, uri
 
+    def totp_cancel(self, who: Principal) -> None:
+        """Forget a setup that was not confirmed; a confirmed authenticator stays."""
+        with self._store.transaction() as conn:
+            conn.execute("DELETE FROM totp_setup WHERE principal = ?", (who.id,))
+
     def totp_confirm(self, who: Principal, code: str, keep_sid: str | None = None) -> bool:
         """Confirm the setup with its first code. It replaces an earlier authenticator, which
         keeps working until then; returns whether there was one."""

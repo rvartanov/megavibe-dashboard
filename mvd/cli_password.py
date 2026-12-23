@@ -10,8 +10,9 @@ lost one, it sets up a new one first and shows its key once.
 from __future__ import annotations
 
 import argparse
-import asyncio
+import contextlib
 import getpass
+import sqlite3
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -21,7 +22,6 @@ from mvd.core import i18n
 
 EXIT_OK = 0
 EXIT_PROBLEMS = 1
-EXIT_UNREADABLE = 2
 TRIES = 3
 
 
@@ -39,68 +39,133 @@ def _terminal() -> bool:
     return sys.stdin.isatty()
 
 
+class Refused(Exception):
+    """Nothing changed; the message is already translated."""
+
+
 def _password(args: argparse.Namespace, lang: str) -> int:
-    from fastapi import BackgroundTasks
+    from mvd.app import build_core
+    from mvd.core.oidc import KeyFileError
+    from mvd.core.paths import InsecurePathError
+    from mvd.core.storage import StorageError
 
-    from mvd.app import DATABASE, build_core
-    from mvd.core.credentials import PASSWORD_MAX, PASSWORD_MIN
-    from mvd.core.identity import Kind
-    from mvd.core.web import method_notice
-
-    def refuse(key: str, **values: object) -> int:
-        print(i18n.translate(key, lang, **values), file=sys.stderr)
-        return EXIT_PROBLEMS
-
-    def ask(key: str) -> str:
-        return getpass.getpass(i18n.translate(key, lang) + " ")
-
-    if not _terminal():
-        return refuse("cli.password.terminal")
-    if not (args.data / DATABASE).is_file():
-        refuse("cli.password.no_database", path=args.data)
-        return EXIT_UNREADABLE
-    core = build_core(args.data)
     try:
-        who = core.identities.by_name(args.name)
-        if who is None or who.kind is not Kind.PERSON or not who.active:
-            return refuse("cli.password.unknown", name=args.name)
-        changed = []
-        if args.new_authenticator or not core.credentials.status(who).totp:
-            secret, uri = core.credentials.totp_begin(who)
-            groups = " ".join(secret[i : i + 4] for i in range(0, len(secret), 4))
-            print(i18n.translate("cli.password.authenticator", lang, secret=groups, uri=uri))
-            if not _confirm(core, who, lambda: ask("cli.password.code")):
-                return refuse("cli.password.wrong_code")
-            changed.append("core.totp.add")
-            core.audit.append("operator:cli", "core.totp.add", f"principal:{who.id}", "ok")
-        password = ask("cli.password.new")
-        if not PASSWORD_MIN <= len(password) <= PASSWORD_MAX:
-            return refuse("cli.password.length", least=PASSWORD_MIN, most=PASSWORD_MAX)
-        if password != ask("cli.password.again"):
-            return refuse("cli.password.differs")
-        core.credentials.set_password(who, password)
-        core.credentials.forget_failures(who)
-        changed.append("core.password.set")
-        core.audit.append("operator:cli", "core.password.set", f"principal:{who.id}", "ok")
-        print(i18n.translate("cli.password.done", lang, name=who.name))
-        # The person hears of it as after a change in the browser. No mail server: no matter.
-        notices = BackgroundTasks()
-        for action in changed:
-            method_notice(core, who, action, notices)
-        asyncio.run(notices())
-    finally:
-        core.store.close()
-    return EXIT_OK
+        if not _terminal():
+            raise Refused(i18n.translate("cli.password.terminal", lang))
+        _check_database(args.data, lang)
+        core = build_core(args.data)
+        try:
+            _change(core, args.name, args.new_authenticator, lang)
+        finally:
+            core.store.close()
+    except Refused as exc:
+        print(exc, file=sys.stderr)
+    except (EOFError, KeyboardInterrupt):
+        print("\n" + i18n.translate("cli.password.stopped", lang), file=sys.stderr)
+    except (StorageError, InsecurePathError, KeyFileError, sqlite3.Error) as exc:
+        print(i18n.translate("cli.password.failed", lang, reason=exc), file=sys.stderr)
+    else:
+        return EXIT_OK
+    return EXIT_PROBLEMS
 
 
-def _confirm(core: Any, who: Any, ask: Callable[[], str]) -> bool:
-    """The first code of the new authenticator; until then the old one keeps working."""
-    from mvd.core.credentials import CredentialError
+def _check_database(data: Path, lang: str) -> None:
+    """Opening a database brings it to this program's version. That belongs to an update, not
+    here, next to a server that may run another version."""
+    from mvd.app import DATABASE, database_schemas
+    from mvd.core.storage import recorded_versions
+
+    path = data / DATABASE
+    if not path.is_file():
+        raise Refused(i18n.translate("cli.password.no_database", lang, path=data))
+    with contextlib.closing(
+        sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
+    ) as conn:
+        found = recorded_versions(conn)
+    if any(found.get(schema.name, 0) != schema.version for schema in database_schemas()):
+        raise Refused(i18n.translate("cli.password.other_version", lang))
+
+
+def _change(core: Any, name: str, new_authenticator: bool, lang: str) -> None:
+    from mvd.core.identity import Kind
+
+    who = core.identities.by_name(name)
+    if who is None or who.kind is not Kind.PERSON or not who.active:
+        raise Refused(i18n.translate("cli.password.unknown", lang, name=name))
+    # Everything is asked first; then all of it changes, or nothing.
+    password = _new_password(lang)
+    if not new_authenticator and core.credentials.status(who).totp:
+        _save(core, who, password)
+    else:
+        _with_authenticator(core, who, password, lang)
+    print(i18n.translate("cli.password.done", lang, name=who.name))
+
+
+def _ask(key: str, lang: str) -> str:
+    return getpass.getpass(i18n.translate(key, lang) + " ")
+
+
+def _new_password(lang: str) -> str:
+    from mvd.core.credentials import PASSWORD_MAX, PASSWORD_MIN
 
     for _ in range(TRIES):
-        try:
-            core.credentials.totp_confirm(who, ask())
-        except CredentialError:
-            continue
-        return True
-    return False
+        password = _ask("cli.password.new", lang)
+        if not PASSWORD_MIN <= len(password) <= PASSWORD_MAX:
+            wrong = i18n.translate(
+                "cli.password.length", lang, least=PASSWORD_MIN, most=PASSWORD_MAX
+            )
+        elif password != _ask("cli.password.again", lang):
+            wrong = i18n.translate("cli.password.differs", lang)
+        else:
+            return password
+        print(wrong, file=sys.stderr)
+    raise Refused(i18n.translate("cli.password.stopped", lang))
+
+
+def _with_authenticator(core: Any, who: Any, password: str, lang: str) -> None:
+    """A fresh key and its first code; until that code the old authenticator keeps working."""
+    from mvd.core.credentials import CredentialError
+
+    core.credentials.totp_cancel(who)  # never the key of a setup someone began elsewhere
+    try:
+        secret, uri = core.credentials.totp_begin(who)
+        groups = " ".join(secret[i : i + 4] for i in range(0, len(secret), 4))
+        print(i18n.translate("cli.password.authenticator", lang, secret=groups, uri=uri))
+        for _ in range(TRIES):
+            code = _ask("cli.password.code", lang)
+            try:
+                _save(core, who, password, code)
+            except CredentialError:
+                print(i18n.translate("cli.password.wrong_code", lang), file=sys.stderr)
+            else:
+                return
+        raise Refused(i18n.translate("cli.password.stopped", lang))
+    finally:
+        core.credentials.totp_cancel(who)
+
+
+def _save(core: Any, who: Any, password: str, code: str | None = None) -> None:
+    """The change, its audit entries and the notice to the person, in one transaction."""
+    with core.store.atomic():
+        actions = []
+        if code is not None:
+            replaced = core.credentials.totp_confirm(who, code)
+            actions.append("core.totp.replace" if replaced else "core.totp.add")
+        core.credentials.set_password(who, password)
+        core.credentials.forget_failures(who)
+        actions.append("core.password.set")
+        for action in actions:
+            core.audit.append("operator:cli", action, f"principal:{who.id}", "ok")
+            _tell(core, who, action)
+
+
+def _tell(core: Any, who: Any, action: str) -> None:
+    """Put the security notice in the queue; the running server sends it as a push message,
+    or by mail when no device takes it."""
+    from mvd.core.push import PushError, both
+    from mvd.core.web import METHODS_LINK
+
+    with contextlib.suppress(PushError):  # past the limit: the audit log still has it
+        core.push.from_system(
+            who, both("push.message.signin_change"), both("action." + action), METHODS_LINK
+        )
