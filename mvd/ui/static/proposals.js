@@ -5,16 +5,16 @@ import { esc } from "/static/ds/js/nav.js";
 import { actorName } from "/static/actor.js";
 import { formatDay } from "/static/ds/js/i18n.js";
 
-export function proposalRow(ctx, p) {
+export function proposalRow(ctx, p, tag = "li") {
   const scope = p.scope ? ` <span class="ds-muted">${esc(p.scope)}</span>` : "";
-  return `<li class="ds-card mvd-proposal" data-proposal="${esc(p.id)}">
+  return `<${tag} class="ds-card mvd-proposal" data-proposal="${esc(p.id)}">
     <p><strong>${esc(p.summary || p.action)}</strong><br><code>${esc(p.action)}</code>${scope}</p>
     ${p.reason ? `<p>${esc(p.reason)}</p>` : ""}
     <p class="ds-muted">${esc(ctx.t("concierge.page.proposal_by", { who: actorName(ctx, p.actor), date: formatDay(p.created_at) }))}</p>
     <div class="mvd-form-actions">
       <button class="ds-btn ds-btn--primary" type="button" data-decide="approve">${esc(ctx.t("concierge.page.approve"))}</button>
       <button class="ds-btn" type="button" data-decide="reject">${esc(ctx.t("concierge.page.reject"))}</button>
-    </div></li>`;
+    </div></${tag}>`;
 }
 
 // Binds the buttons under ``root``. ``after(said, card)`` runs when a decision is recorded,

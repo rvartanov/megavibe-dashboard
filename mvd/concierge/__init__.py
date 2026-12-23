@@ -11,7 +11,6 @@ grants authority.
 from __future__ import annotations
 
 import logging
-import re
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
@@ -89,10 +88,6 @@ ROLES = (
     ),
     OWN,
 )
-
-
-# The agent that did it, in an actor of the audit log.
-_AGENT = re.compile(r"\bagent:([a-z0-9._-]+)")
 
 
 class Note(BaseModel):
@@ -746,13 +741,10 @@ def watching_roles(core: Core) -> list[str]:
     ]
 
 
-def wake_case_watchers(core: Core, by: str = "") -> None:
-    """A new, renewed or cleared case wakes the Concierge and every watching role, but not the
-    agent ``by`` whose own work cleared it: that would wake it for what it just did."""
-    found = _AGENT.search(by)
-    own = core.identities.by_name(found[1]) if found else None
+def wake_case_watchers(core: Core, case: str) -> None:
+    """A new case, or news on one, wakes the Concierge and every watching role."""
     for name in dict.fromkeys([CONCIERGE, *watching_roles(core)]):
-        core.wakes.wake(i for i in core.wakes.role_holders(name) if own is None or i != own.id)
+        core.wakes.wake(core.wakes.role_holders(name), "case", case)
 
 
 def links(core: Core) -> dict[str, LinkResolver]:
@@ -846,6 +838,16 @@ def push_case_watchers(core: Core, kind: str) -> None:
             log.warning("case not pushed: %s", type(exc).__name__)
 
 
+def _listen(core: Core) -> None:
+    cases = Cases(
+        core.store,
+        on_signal=lambda case: wake_case_watchers(core, case),
+        on_open=lambda kind: push_case_watchers(core, kind),
+    )
+    case_signals.listen(cases, core.events.subscribe)
+    core.wakes.check("case", lambda _, case, now: cases.needs_somebody(case, now))
+
+
 DOMAIN = Domain(
     name="concierge",
     label="domain.concierge",
@@ -860,14 +862,7 @@ DOMAIN = Domain(
     schemas=(SCHEMA,),
     router=router,
     tools=tools,
-    listen=lambda core: case_signals.listen(
-        Cases(
-            core.store,
-            on_signal=lambda by: wake_case_watchers(core, by),
-            on_open=lambda kind: push_case_watchers(core, kind),
-        ),
-        core.events.subscribe,
-    ),
+    listen=_listen,
     instructions=instructions,
     links=links,
     settings=SETTINGS,

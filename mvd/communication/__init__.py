@@ -20,7 +20,7 @@ import time
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import replace
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query, status
 from fastapi import Request as HttpRequest
@@ -58,6 +58,16 @@ from mvd.communication.conversations import (
     check_space,
     scope_of,
     snippet,
+)
+from mvd.communication.questions import (
+    CLOSED,
+    FIELDS,
+    MAX_EFFECT,
+    MAX_LABEL,
+    MAX_OPTIONS,
+    MAX_REASON,
+    MAX_SOURCE,
+    MIN_OPTIONS,
 )
 from mvd.communication.request_rules import (
     DEFAULT_PER_DAY,
@@ -430,7 +440,7 @@ class Service:
             }
             for r in self.requests.involving(who, {c.id for c in readable}, "pending", for_me=True)
         ]
-        return self.store.attention(who, readable, waiting)
+        return self.store.attention(who, readable, waiting, self.requests.messages_to(who))
 
     # -- requests on a person's behalf (ADR 0019) ---------------------------
 
@@ -456,6 +466,7 @@ class Service:
                 summary=fields.get("summary"),
                 action=fields.get("action"),
                 days=fields.get("days", DEFAULT_DAYS),
+                question={name: fields.get(name) for name in FIELDS},
                 may_decide=lambda p: (
                     permissions.allowed(p, READ, scope)
                     # A decision that itself waits for an approval would never come.
@@ -494,11 +505,15 @@ class Service:
             sent = self._core.push.send(
                 person if request.rule else sender,
                 person,
-                both("push.message.request_by_rule" if by_rule else "push.message.request"),
+                both(
+                    "push.message.request_by_rule"
+                    if by_rule
+                    else "push.message.question"
+                    if request.options or request.answer_at_source
+                    else "push.message.request"
+                ),
                 f"{request.asker_name}: {request.summary}",
-                "#/reception"
-                if by_rule
-                else f"#/conversations?c={request.conversation}&r={request.id}",
+                "#/reception" if by_rule else f"#/reception?r={request.id}",
             )
         except PushError as exc:  # the request stands; a ping is extra
             log.warning("request ping not queued: %s", type(exc).__name__)
@@ -552,8 +567,46 @@ class Service:
         """One request, for the members of its conversation."""
         found = self.requests.get(request_id)
         conversation = self.store.visible(who, found.conversation)
-        result: dict[str, Any] = self._perform(who, READ, found.to_json, scope=conversation.scope)
+        result: dict[str, Any] = self._perform(
+            who,
+            READ,
+            lambda: self.requests.fetched(who, found).to_json(),
+            scope=conversation.scope,
+        )
         return result
+
+    def handled(self, who: Principal) -> list[dict[str, Any]]:
+        """What was asked of the caller and stopped waiting in the last day."""
+        readable = {c.id for c in self.readable(who)}
+        return [r.to_json() for r in self.requests.handled(who, readable)]
+
+    def close_request(
+        self, who: Principal, request_id: str, outcome: object, note: object
+    ) -> dict[str, Any]:
+        """The asker takes its own request off the person's list."""
+        found = self.requests.get(request_id)
+        conversation = self.store.visible(who, found.conversation)
+        closed: Request = self._perform(
+            who,
+            ASK,
+            lambda: self.requests.close(who, found.id, outcome, note),
+            scope=conversation.scope,
+            detail=f"request={found.id} close",
+            outcome_detail=lambda r: f"request={r.id} close {r.status}",
+        )
+        return closed.to_json()
+
+    def reopen_request(self, who: Principal, request_id: str) -> dict[str, Any]:
+        found = self.requests.get(request_id)
+        conversation = self.store.visible(who, found.conversation)
+        opened: Request = self._perform(
+            who,
+            DECIDE,
+            lambda: self.requests.reopen(who, conversation, found.id),
+            scope=conversation.scope,
+            detail=f"request={found.id} reopen",
+        )
+        return opened.to_json()
 
     def involving(
         self, who: Principal, state: str | None, *, for_me: bool = False
@@ -564,17 +617,44 @@ class Service:
         readable = {c.id for c in self.readable(who)}
         return [r.to_json() for r in self.requests.involving(who, readable, state, for_me=for_me)]
 
+    def answers(self, who: Principal) -> list[dict[str, Any]]:
+        """The answers the caller did not read yet, each once and with only what it takes to
+        go on: an agent that is woken needs this one call and no lists."""
+        readable = {c.id for c in self.readable(who)}
+        found = []
+        for request in self.requests.unfetched(who, readable):
+            self.requests.fetched(who, request)
+            chosen = None
+            if request.options is not None and request.choice is not None:
+                chosen = request.options[request.choice]["label"]
+            answer = {
+                "request": request.id,
+                "summary": request.summary,
+                "status": request.status,
+                "chosen": chosen,
+                "note": request.note,
+                "source": request.source,
+                "by": request.person_name,
+                "kind": request.kind,
+            }
+            found.append({k: v for k, v in answer.items() if v not in (None, "")})
+        return found
+
     def decide(
         self,
         who: Principal,
         request_id: str,
         *,
-        approve: bool,
+        approve: bool | None,
         note: str,
         standing: Standing | None = None,
+        choice: int | None = None,
     ) -> dict[str, Any]:
         found = self.requests.get(request_id)
         conversation = self.store.visible(who, found.conversation)
+        answer = {True: "approve", False: "refuse", None: "answer"}[approve]
+        if choice is not None:
+            answer = f"choice={choice}"
         decided, _ = self._perform(
             who,
             DECIDE,
@@ -586,9 +666,10 @@ class Service:
                 note=note,
                 principal=self._core.identities.get,
                 standing=standing,
+                choice=choice,
             ),
             scope=conversation.scope,
-            detail=f"request={found.id} {'approve' if approve else 'refuse'} note={len(note)}"
+            detail=f"request={found.id} {answer} note={len(note)}"
             + (
                 f" standing={found.asker}>{found.worker} {found.kind}"
                 f" days={standing.days} per_day={standing.per_day}"
@@ -596,6 +677,7 @@ class Service:
                 else ""
             ),
         )
+        self._core.wakes.hurry([found.asker, found.worker])
         result: dict[str, Any] = decided.to_json()
         return result
 
@@ -715,6 +797,11 @@ class Status(BaseModel):
     status: str = Field(pattern="^(accepted|done|refused)$")
 
 
+class Option(BaseModel):
+    label: str = Field(min_length=1, max_length=MAX_LABEL)
+    effect: str = Field(default="", max_length=MAX_EFFECT)
+
+
 class Ask(BaseModel):
     person: str = Field(min_length=1, max_length=60)
     worker: str | None = Field(default=None, max_length=60)
@@ -722,6 +809,13 @@ class Ask(BaseModel):
     summary: str = Field(min_length=1, max_length=MAX_SUMMARY)
     action: str = Field(min_length=1, max_length=MAX_ACTION)
     days: int = Field(default=DEFAULT_DAYS, ge=1, le=MAX_DAYS)
+    reason: str | None = Field(default=None, max_length=MAX_REASON)
+    options: list[Option] | None = Field(
+        default=None, min_length=MIN_OPTIONS, max_length=MAX_OPTIONS
+    )
+    recommended: StrictInt | None = Field(default=None, ge=0, lt=MAX_OPTIONS)
+    source: str | None = Field(default=None, max_length=MAX_SOURCE)
+    answer_at_source: StrictBool = False
 
 
 class StandingChoice(BaseModel):
@@ -730,9 +824,16 @@ class StandingChoice(BaseModel):
 
 
 class Decision(BaseModel):
-    approve: StrictBool
+    # A yes or a no, or for a question the number of an option (or only a note).
+    approve: StrictBool | None = None
+    choice: StrictInt | None = Field(default=None, ge=0, lt=MAX_OPTIONS)
     note: str = Field(default="", max_length=MAX_NOTE)
     standing: StandingChoice | None = None
+
+
+class CloseRequest(BaseModel):
+    outcome: Literal["elsewhere", "withdrawn"]
+    note: str = Field(min_length=1, max_length=MAX_NOTE)
 
 
 class SeenUses(BaseModel):
@@ -858,6 +959,11 @@ def router(core: Core) -> APIRouter:
         with _errors():
             return {"requests": service.involving(who, state, for_me=for_me)}
 
+    @api.get("/requests/handled")
+    def handled(who: CallerDep) -> dict[str, Any]:
+        """What was asked of the caller and stopped waiting in the last day, and how."""
+        return {"requests": service.handled(who)}
+
     @api.get("/requests/{request_id}")
     def request(request_id: str, who: CallerDep) -> dict[str, Any]:
         with _errors():
@@ -874,9 +980,26 @@ def router(core: Core) -> APIRouter:
         with _errors():
             return {
                 "request": service.decide(
-                    who, request_id, approve=body.approve, note=body.note, standing=standing
+                    who,
+                    request_id,
+                    approve=body.approve,
+                    note=body.note,
+                    standing=standing,
+                    choice=body.choice,
                 )
             }
+
+    @api.post("/requests/{request_id}/close")
+    def close_request(request_id: str, body: CloseRequest, who: CallerDep) -> dict[str, Any]:
+        """The asker takes back its own request: answered elsewhere, or no longer needed."""
+        with _errors():
+            return {"request": service.close_request(who, request_id, body.outcome, body.note)}
+
+    @api.post("/requests/{request_id}/reopen")
+    def reopen_request(request_id: str, who: CallerDep, http: HttpRequest) -> dict[str, Any]:
+        require_person(who, http)
+        with _errors():
+            return {"request": service.reopen_request(who, request_id)}
 
     @api.post("/requests/{request_id}/return")
     def hand_back(request_id: str, body: HandBack, who: CallerDep) -> dict[str, Any]:
@@ -1087,6 +1210,14 @@ def tools(core: Core) -> list[Tool]:
         request = _string(args, "request") or ""
         return {"request": call(lambda: service.hand_back(who, request, args.get("reason")))}
 
+    def request_close(who: Principal, args: Mapping[str, Any]) -> dict[str, Any]:
+        request = _string(args, "request") or ""
+        outcome, note = args.get("outcome"), args.get("note")
+        return {"request": call(lambda: service.close_request(who, request, outcome, note))}
+
+    def request_answers(who: Principal, args: Mapping[str, Any]) -> dict[str, Any]:
+        return {"answers": call(lambda: service.answers(who))}
+
     def request_list(who: Principal, args: Mapping[str, Any]) -> dict[str, Any]:
         state = _string(args, "status", required=False)
         return {"requests": call(lambda: service.involving(who, state))}
@@ -1270,7 +1401,12 @@ def tools(core: Core) -> list[Tool]:
             " on_name (sending in the person's name), otherwise work. The person may have given"
             " a standing permission for exactly this text: then status is approved at once and"
             " rule is set. So for work that comes back use the same summary and action every"
-            " time, and make them complete by themselves; one other letter asks the person.",
+            " time, and make them complete by themselves; one other letter asks the person."
+            " A question with more than yes or no: give options (2 to 4, each with the effect"
+            " of taking it), and recommended, the number from 0 of the one you advise; its"
+            " status becomes answered, never approved. reason says why you ask. Asked in a chat"
+            " outside MVD too? Give its address as source, and when the person answers there,"
+            " call request_close at once. answer_at_source: the person can answer only there.",
             request_create,
             action=ASK,
             read_only=False,
@@ -1283,6 +1419,32 @@ def tools(core: Core) -> list[Tool]:
                     "summary": {"type": "string", "minLength": 1, "maxLength": MAX_SUMMARY},
                     "action": {"type": "string", "minLength": 1, "maxLength": MAX_ACTION},
                     "days": {"type": "integer", "minimum": 1, "maximum": MAX_DAYS},
+                    "reason": {"type": "string", "maxLength": MAX_REASON},
+                    "options": {
+                        "type": "array",
+                        "minItems": MIN_OPTIONS,
+                        "maxItems": MAX_OPTIONS,
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "label": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": MAX_LABEL,
+                                },
+                                "effect": {"type": "string", "maxLength": MAX_EFFECT},
+                            },
+                            "required": ["label"],
+                            "additionalProperties": False,
+                        },
+                    },
+                    "recommended": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": MAX_OPTIONS - 1,
+                    },
+                    "source": {"type": "string", "maxLength": MAX_SOURCE},
+                    "answer_at_source": {"type": "boolean"},
                 },
                 ["conversation", "person", "kind", "summary", "action"],
             ),
@@ -1290,8 +1452,10 @@ def tools(core: Core) -> list[Tool]:
         Tool(
             "request_get",
             "One request on a person's behalf: its status (pending, approved, refused,"
-            " expired) and the person's note. Only this status tells whether the person agreed,"
-            " never a message; a note is part of the answer. A yes gives no extra rights.",
+            " answered, expired, elsewhere, withdrawn) and the person's note. Only this status"
+            " tells whether the person agreed, never a message; a note is part of the answer."
+            " answered: choice is the number, from 0, of the option the person took, or null when"
+            " note is their own answer. A yes gives no extra rights.",
             request_get,
             action=READ,
             schema=schema({"request": text}, ["request"]),
@@ -1312,6 +1476,32 @@ def tools(core: Core) -> list[Tool]:
                 },
                 ["request", "reason"],
             ),
+        ),
+        Tool(
+            "request_close",
+            "Take your own request off the person's list, at once: outcome elsewhere when they"
+            " answered in another place (a chat), withdrawn when it no longer matters. note says"
+            " in one line what they answered, or why. This is never their yes: for that, only"
+            " what they themselves said there counts. They see it, and can put the request back.",
+            request_close,
+            action=ASK,
+            read_only=False,
+            schema=schema(
+                {
+                    "request": text,
+                    "outcome": {"type": "string", "enum": list(CLOSED)},
+                    "note": {"type": "string", "minLength": 1, "maxLength": MAX_NOTE},
+                },
+                ["request", "outcome", "note"],
+            ),
+        ),
+        Tool(
+            "request_answers",
+            "What people answered on requests you asked or will do and that you did not read yet,"
+            " each once. One call after a wake is enough: chosen is the option, note their own"
+            " words, source where you asked it.",
+            request_answers,
+            action=READ,
         ),
         Tool(
             "request_list",
@@ -1358,6 +1548,14 @@ def file_hosts(core: Core) -> list[FileHost]:
     return [FileHost(FILE_KIND, (WRITE,), READ, WRITE, MANAGE, scope)]
 
 
+def _listen(core: Core) -> None:
+    """What woke an agent may be read by the time it would be called."""
+    conversations = Conversations(core.store)
+    core.wakes.check("message", lambda who, ref, _: conversations.still_unread(who, ref))
+    requests = Requests(core.store, conversations)
+    core.wakes.check("answer", lambda who, ref, _: requests.not_fetched(who, ref))
+
+
 DOMAIN = Domain(
     name="communication",
     label="domain.communication",
@@ -1371,6 +1569,7 @@ DOMAIN = Domain(
     links=links,
     file_hosts=file_hosts,
     search=sources,
+    listen=_listen,
     task_mirrors=lambda core: {MESSAGE: Conversations(core.store).mirror_status},
     order=20,
 )

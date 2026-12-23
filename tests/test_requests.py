@@ -355,7 +355,7 @@ def test_a_ping_with_a_link_and_an_audit_without_text(core: Core, estate: Estate
             estate.person.id,
             estate.asker.id,
             "agent-a: Put the new homepage live",
-            f"#/conversations?c={estate.cid}&r={asked['id']}",
+            f"#/reception?r={asked['id']}",
         )
     ]
     estate.decide(asked["id"], note="a private remark")
@@ -372,7 +372,7 @@ def test_the_answer_wakes_the_asker_and_the_worker(
 ) -> None:
     rid = estate.ask()["id"]
     woken: list[str] = []
-    monkeypatch.setattr(core.wakes, "wake", lambda ids: woken.extend(ids))
+    monkeypatch.setattr(core.wakes, "wake", lambda ids, *_: woken.extend(ids))
     browser = _browser(core, estate.person.id)
     browser.post(f"{API}/requests/{rid}/decision", json={"approve": True}, headers=ORIGIN)
     assert {estate.asker.id, estate.worker.id} <= set(woken)
