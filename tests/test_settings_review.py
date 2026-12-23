@@ -434,10 +434,9 @@ def test_deploy_time_and_server_people_show_no_value(tmp_path: Path) -> None:
     who = admin(core, client)
     core.settings.save("core.notices.others", [who.id], by=who.id)
     listed = client.get("/api/core/settings").json()
-    text = str(listed)
-    assert "8123" not in text
-    assert "someone@example.test" not in text
     port = by_key(listed, "core.server.port")
+    assert "8123" not in str(port)  # in the whole answer a time of day can hold these digits
+    assert "someone@example.test" not in str(listed)
     assert (port["value"], port["present"], port["source"]) == (None, True, "environment")
     assert (port["editable"], port["locked"], port["default"]) == (False, "deploy-time", 8000)
     unset = by_key(listed, "core.server.unset")

@@ -39,6 +39,7 @@ from typing import Any
 from mvd_agent.messages import text
 from mvd_agent.runner import Refused, actions, orders, policy, trusted
 from mvd_agent.runner.accounts import Accounts
+from mvd_agent.runner.folders import Folders
 from mvd_agent.runner.gate import FOLDER, NUMBERS, Gate
 from mvd_agent.runner.work import Work
 
@@ -81,6 +82,7 @@ def describe(folder: Path = FOLDER, owner: int = trusted.ROOT) -> dict[str, Any]
         "policy": allowed.digest,
         "roles": {
             name: {"allow": sorted(role.allow), "max_minutes": role.max_minutes}
+            | ({} if role.at_once is None else {"at_once": role.at_once})
             for name, role in allowed.roles.items()
         },
         "actions": listed,
@@ -98,12 +100,18 @@ class Runner:
     """What each question does; the socket is :func:`serve`'s."""
 
     def __init__(
-        self, gate: Gate, work: Work, state: Path = STATE, accounts: Accounts | None = None
+        self,
+        gate: Gate,
+        work: Work,
+        state: Path = STATE,
+        accounts: Accounts | None = None,
+        folders: Folders | None = None,
     ) -> None:
         self._gate = gate
         self._work = work
         self._state = state
         self._accounts = accounts or Accounts(state)
+        self._folders = folders or Folders(state)
         self._one = threading.Lock()
 
     def stopped(self) -> bool:
@@ -158,7 +166,12 @@ class Runner:
             try:
                 if command.own_account:
                     self._accounts.ensure(command.account)
-                self._work.start(command)
+                if self._work.busy(command):
+                    raise Refused("agent_busy")
+                place = None
+                if command.agent is not None:
+                    place = self._folders.ensure(pwd.getpwnam(command.account), command.agent)
+                self._work.start(command, place)
             except Refused as refused:
                 if self._work.refuse(command.number, refused.code):
                     return command.number
