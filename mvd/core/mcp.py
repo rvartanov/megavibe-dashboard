@@ -135,6 +135,8 @@ def credential_still_valid() -> bool:
 
 def tools_of(core: Core) -> dict[str, Tool]:
     """Every tool of every domain, by name; a name is used once."""
+    if core.tools is not None and core.tools[0] is core.domains:
+        return dict(core.tools[1])
     found: dict[str, Tool] = {}
     for domain in core.domains:
         if domain.tools is None:
@@ -145,7 +147,8 @@ def tools_of(core: Core) -> dict[str, Tool]:
             if tool.action is not None and tool.action not in core.actions:
                 raise ValueError(f"tool {tool.name} names an unknown action {tool.action}")
             found[tool.name] = tool
-    return found
+    core.tools = (core.domains, found)
+    return dict(found)
 
 
 def _schema(tool: Tool) -> dict[str, Any]:
