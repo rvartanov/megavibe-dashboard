@@ -9,19 +9,21 @@ notifications are on their own pages (Passkeys, Notifications), never here.
 ## For a person
 
 - The page has one card per topic: General, Mail, Monitoring alerts, DNS, GitHub, Vault, This server, Background
-  work, About. Each card starts with a status line: an icon and a word (Works, Not set up,
-  Problem, Not used), and what is missing.
+  work, About. Closed, a card is one line: its name, an icon and a word (Works, Not set up,
+  Problem, Not used), and what is missing. Tap the line to open the card; a card with a
+  problem is open already.
 - A card has one **Save**. It sends only what you changed, all at once: when one value does not
-  fit, nothing is saved and the reason shows next to that field. A password has its own
-  button. **Back to the default**, or emptying a field, removes a saved value. An empty field
-  names its default. What you typed and did not save yet stays when something else is saved. Times are 24-hour
+  fit, nothing is saved and the reason shows next to that field. A password goes with the
+  same Save: it is saved after the other values, and when that fails the page says what was
+  saved and what was not. **Back to the default**, or emptying a field, removes a saved value.
+  An empty field names its default. What you typed and did not save yet stays when something else is saved. Times are 24-hour
   `HH:MM`.
 - A value set on the server shows as read only, "Set on the server" ("older setting" for a
   variable that is still honoured from before). Clear it on the server to change it here.
   A value on the server that does not fit shows "The value on the server is not valid" next
   to the field (never the value itself), and its card names it under "Not valid".
-- A secret (the SMTP password, the DNS key, the GitHub App key) is write only: **Set**, **Replace**, **Remove**. It is never
-  shown back. Without a vault the field is greyed: "Needs the vault, or a credential on the
+- A secret (the SMTP password, the DNS key, the GitHub App key) is write only: type a new one and
+  **Save**, or **Remove** it; an empty field keeps what is there. It is never shown back. Without a vault the field is greyed: "Needs the vault, or a credential on the
   server".
 - Mail has **Send a test mail to me**: it goes to your own confirmed mail address.
 - Monitoring alerts has **Who gets alerts**: a tick per person, with one Save. A person without a
@@ -50,7 +52,7 @@ notifications are on their own pages (Passkeys, Notifications), never here.
   optional job that never ran shows "Not used", not a warning. Each item has `required`
   (`true` or `false`) in `GET /settings/status`.
 - Changing anything asks for a fresh sign-in with a passkey (or a password with a second
-  step), at most 15 minutes old, in the browser.
+  step), at most 15 minutes old, in the browser. The page asks for it at the moment you save.
 
 ## Rights
 
