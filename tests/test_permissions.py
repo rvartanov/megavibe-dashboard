@@ -321,3 +321,20 @@ def test_within_another_principal_needs_both_on_the_same_object(
     gone = replace(both, within=replace(agent, active=False))
     assert perms.allowed_actions(gone) == []
     assert not perms.allowed(gone, read, "host:one")
+
+
+def test_what_a_principal_asks_first_waits_for_an_approval(
+    env: tuple[Permissions, Identities],
+) -> None:
+    perms, ids = env
+    who, other = _who(ids, "a"), _who(ids, "b")
+    read, close = "monitoring.incident.read", "monitoring.incident.close"
+    asking = replace(who, asks=frozenset({read, close}))
+    assert perms.mode(asking, close) is None  # it never adds a right
+    for one in (who, other):
+        perms.grant(one, by=one, bootstrap=True, pattern="monitoring.*")
+    assert perms.mode(who, close) is Mode.FREE
+    assert perms.mode(asking, close) is Mode.APPROVE
+    assert perms.mode(asking, read) is Mode.FREE  # looking is never asked
+    assert perms.mode(replace(asking, within=other), close) is Mode.APPROVE
+    assert perms.mode(replace(other, within=asking), close) is Mode.APPROVE
