@@ -974,12 +974,14 @@ class Permissions:
             if registered.risk is Risk.READ:
                 return Mode.FREE
             held = strictest(modes)
-            if held is Mode.APPROVE:
+            if held is Mode.APPROVE or registered.name in principal.asks:
                 # What the person may only do after an approval is outside any order.
                 return None
             return strictest([held, Mode.REPORT])
         if registered.risk is Risk.READ:
             return Mode.FREE
+        if registered.name in principal.asks:
+            return Mode.APPROVE
         found = strictest(modes)
         if registered.person_decides and (
             principal.kind is not Kind.PERSON or principal.assignment is not None

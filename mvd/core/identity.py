@@ -262,6 +262,9 @@ class Principal:
     # what the Concierge looks up for a person stays within its own role): every check asks both,
     # on the same object.
     within: Principal | None = None
+    # Actions that wait for a person's approval for this principal, whatever mode its grants give
+    # (ADR 0023 decision 5: what the Concierge starts by itself). It never adds a right.
+    asks: frozenset[str] = frozenset()
 
     @property
     def actor(self) -> str:
