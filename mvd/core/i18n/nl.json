@@ -2123,7 +2123,7 @@
   "settings.concierge.note_language": "Taal van zijn notities bij zaken en taken",
   "settings.concierge.note_language.hint": "Zaken en taken zijn voor iedereen, dus één taal voor allemaal.",
   "settings.concierge.provider": "AI die als Concierge antwoordt",
-  "settings.concierge.provider.hint": "Met Anthropic gaat het gesprek daarheen, met wat de Concierge ervoor opzoekt: pagina's, registers, waarden, taken, zaken, controles, machines, DNS, namen in de kluis en de logboeken. Nooit de waarde van een geheim, en geen gesprekken tussen anderen. Anthropic bewaart het 30 dagen.",
+  "settings.concierge.provider.hint": "Met Anthropic gaat het gesprek daarheen, met wat de Concierge ervoor opzoekt: pagina's, registers, waarden, taken, zaken, controles, machines, DNS, routes, certificaten, bezoekersaantallen, diensten, rollen, wie een account heeft, instellingen, namen in de kluis en de logboeken. Nooit de waarde van een geheim, en geen gesprekken tussen anderen. Anthropic bewaart het 30 dagen.",
   "settings.dns.invalid": "De DNS-instellingen werken niet: controleer de login en de sleutel.",
   "settings.dns.key": "Sleutel van de DNS-aanbieder",
   "settings.dns.key.hint": "Plak de privésleutel (PEM, zonder wachtwoord). Hij staat in de kluis en wordt nooit getoond.",

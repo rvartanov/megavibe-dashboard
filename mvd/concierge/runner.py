@@ -86,6 +86,11 @@ READS = frozenset(
         "concierge_case",
         "concierge_cases",
         "core_audit_read",
+        "core_principals",
+        "core_roles",
+        "core_services",
+        "core_settings",
+        "core_settings_status",
         "dns_records",
         "hb_history",
         "hb_list",
@@ -95,13 +100,21 @@ READS = frozenset(
         "hb_search",
         "hb_values",
         "machine_actions",
+        "machine_details",
         "machine_list",
+        "machine_routes",
         "monitoring_checks",
         "monitoring_history",
         "monitoring_incidents",
         "monitoring_status",
+        "monitoring_visitors",
+        "monitoring_visitors_site",
         "reg_history",
         "reg_list",
+        "system_certificates",
+        "system_domains",
+        "system_routes",
+        "system_status",
         "task_get",
         "task_list",
         "vault_folders",
@@ -110,12 +123,14 @@ READS = frozenset(
     }
 )
 # Reads that are the first half of a change, so only for whoever may change something.
-PREVIEWS = frozenset({"dns_change_preview"})
-# What it may change for a person who asks (step 2). Inside MVD every earlier version is kept, or
-# it only adds a line. What reaches outside is what the person asks for, and what is risky waits
-# for an approval (``Core.on_behalf``). Each with the arguments that go in the list under the
-# answer: first what it was done to, then what matters most of the change.
+PREVIEWS = frozenset({"dns_change_preview", "machine_route_preview", "system_route_preview"})
+# What it may change for a person who asks (step 2). Inside MVD every earlier version is kept, it
+# only adds a line, or it waits (:data:`ASK_FIRST`). What reaches outside is what the person asks
+# for, and what is risky waits for an approval (``Core.on_behalf``). Each with the arguments that
+# go in the list under the answer: first what it was done to, then what matters most of the change.
 CHANGES: Mapping[str, tuple[str, ...]] = {
+    "board_change": ("name", "title", "archived", "labels"),
+    "board_create": ("name", "title"),
     "concierge_case_close": ("case",),
     "concierge_case_note": ("case",),
     "concierge_case_reopen": ("case",),
@@ -127,6 +142,15 @@ CHANGES: Mapping[str, tuple[str, ...]] = {
     "hb_value": ("key",),  # not the value, which the audit log leaves out as well
     "hb_write": ("path",),
     "machine_action_run": ("machine", "action", "parameters", "reason"),
+    "machine_expect": ("machine", "items"),
+    "machine_route_apply": (
+        "machine",
+        "action",
+        "route",
+        "route_id",
+        "acknowledge_public",
+        "acknowledge_handwritten",
+    ),
     "machine_stop": ("order",),
     "mail_person": ("to", "subject", "urgent", "text"),
     "monitoring_check_pause": ("id", "until"),
@@ -142,10 +166,17 @@ CHANGES: Mapping[str, tuple[str, ...]] = {
     ),
     # The check starts afresh, so a problem that is still there opens a new incident.
     "monitoring_incident_close": ("incident", "reason"),
+    "monitoring_run": ("check",),
     "monitoring_system_remove": ("id",),
     "monitoring_system_save": ("id", "name", "kind", "parent"),
     "notify_person": ("to", "title", "link", "urgent", "text"),
+    "reg_define": ("name", "title"),
     "reg_write": ("name", "key", "retired", "data"),
+    "system_domain_remove": ("domain",),
+    "system_domain_save": ("domain", "mode"),
+    "system_recheck": (),
+    "system_route_apply": ("action", "route", "route_id", "acknowledge_public"),
+    "system_route_rollback": ("revision", "acknowledge_public"),
     "task_close": ("id", "outcome"),
     "task_comment": ("id",),
     "task_create": ("title", "owner", "board"),
@@ -153,24 +184,39 @@ CHANGES: Mapping[str, tuple[str, ...]] = {
     "task_reopen": ("id",),
     "task_undo": ("id", "to_version"),
     "task_update": ("id", "title", "owner", "board", "due"),
+    "vault_folder_create": ("name",),
+    "vault_move": ("folder", "name", "to_folder", "to_name"),
 }
 # Actions that a tool asks besides its own.
 ALSO: Mapping[str, tuple[str, ...]] = {
     "dns_change_apply": ("system.dns.publish",),
     "machine_action_run": ("system.machine.actions", "system.machine.sudo"),
+    "machine_route_apply": ("system.route.publish", "system.route.rollback"),
     "mail_person": ("core.push.urgent",),
     "notify_person": ("core.push.urgent",),
+    "system_route_apply": ("system.route.publish",),
+    "system_route_rollback": ("system.route.publish",),
 }
+# Not risky, but nothing brings the old state back, so these wait for an approval as well when a
+# person asks: what a text of someone else may have led to is seen before it is done.
+ASK_FIRST = frozenset({"machine_expect", "reg_define"})
 # A machine takes orders from a role and not from a person, so with these the role asks, within the
 # rights of whoever it works for (``_as_role``).
 AS_ROLE = frozenset({"machine_action_run", "machine_actions", "machine_stop"})
 # Seconds that MVD waits for the result of an action on a machine.
 MACHINE_WAIT = 20
-# By itself, on a case. Not the names in the vault, the audit log and the named values: the note is
-# for everyone who may read cases.
+# By itself, on a case. Not the names in the vault, the audit log, named values, who may do what,
+# the settings and the visitors: the note is for everyone who may read cases.
 LOOK_READS = READS - {
     "core_audit_read",
+    "core_principals",
+    "core_roles",
+    "core_services",
+    "core_settings",
+    "core_settings_status",
     "hb_values",
+    "monitoring_visitors",
+    "monitoring_visitors_site",
     "vault_folders",
     "vault_items",
     "vault_search",
@@ -184,6 +230,8 @@ LOOK_CHANGES = frozenset(CHANGES) - {
     "mail_person",
     "monitoring_incident_close",
     "notify_person",
+    "vault_folder_create",
+    "vault_move",
 }
 # Of those, what never waits, and what does not when the setting says "what can be undone".
 LOOK_FREE = frozenset({"task_comment", "task_create"})
@@ -194,6 +242,7 @@ LOOK_UNDOABLE = LOOK_FREE | {
     "hb_restore",
     "hb_value",
     "hb_write",
+    "monitoring_run",
     "reg_write",
     "task_close",
     "task_move",
@@ -207,6 +256,30 @@ LATER: Mapping[str, str] = {
     "machine_run": "a free command says nothing without its output, which can hold a secret",
     "machine_session_open": "only for free commands",
 }
+# Changes it never makes, each with the reason.
+IN_NAME = "it would speak or decide in a person's own name"
+FILES = "files stay away from an AI provider"
+STAYS: Mapping[str, str] = {
+    "vault_write": "the value of a secret never goes to an AI provider",
+    "github_token_read": "gives a key",
+    "github_token_workflows": "gives a key",
+    "github_token_write": "gives a key",
+    "dropbox_send": FILES,
+    "file_add": FILES,
+    "file_remove": FILES,
+    "task_add_files": FILES,
+    "concierge_ask": "its own work: MVD writes the answer",
+    "concierge_reply": "its own work: MVD writes the answer",
+    "hb_decide": IN_NAME,
+    "hb_review": IN_NAME,
+    "hub_attention_act": IN_NAME,
+    "hub_invite": IN_NAME,
+    "hub_post": IN_NAME,
+    "hub_start": IN_NAME,
+    "hub_task_status": IN_NAME,
+    "request_create": IN_NAME,
+    "request_return": IN_NAME,
+}
 # What goes to a person cannot be taken back, and a text the model read can steer it. So it never
 # carries an address outside MVD: ``link`` of a notice is a page of MVD, a mail gets none.
 SENDS = frozenset({"mail_person", "notify_person"})
@@ -219,7 +292,13 @@ NOT_OFFERED: Mapping[str, tuple[str, ...]] = {
 # of a site may stand in it: that is what a message is about.
 ADDRESS = re.compile(r"(?i)://|\bwww\.|\w\.[a-z]{2,}(:\d+)?/")
 # Refusals of a change that was made, or partly: the person is told to look.
-HALFWAY = ("dns_apply_incomplete", "its result cannot be shown now")
+HALFWAY = (
+    "dns_apply_incomplete",
+    "its result cannot be shown now",
+    "reconcile_required",
+    "restore_failed",
+    "tailscale_unconfirmed",
+)
 NO_FILES = ("files",)  # files stay away from the model
 # Tools that read but stay away from the model, each with the reason.
 CONVERSATIONS = "conversations between others and private messages stay in MVD"
@@ -283,7 +362,8 @@ conversation. Do exactly that and no more. A question is not a request for a cha
 - Afterwards say in one sentence what you changed. MVD puts a list of the changes under your answer.
 - When a tool says that the change waits for an approval, it is not done yet. Say so in one \
 sentence. MVD carries it out by itself once a person approves it, so never send it again.
-- Preview a DNS change first. Apply one that is public only when the person knows that it is.
+- Preview a change to DNS or to a route first. Apply one that is public only when the person knows \
+that it is.
 - On a machine you can run an action from its own list, never another command. Look at the list \
 first. You get the status and the exit code, not what the action wrote.
 - Mail or notify someone only when the person asked you to, with what they want to say.
@@ -318,7 +398,7 @@ fits the documentation. When you are not sure, change nothing.
 Give it to who the documentation says it belongs to, or to nobody.
 - When a tool says that the change waits for an approval, it is not done yet. MVD carries it out \
 by itself once a person approves it, so never send it again.
-- Preview a DNS change first.
+- Preview a change to DNS or to a route first.
 
 How you end: with a note for people who read this case. In plain text, at most eight short \
 sentences: what is wrong and how bad it is, what you think causes it, what you did, and what \
@@ -345,7 +425,7 @@ the documentation how things are done here.
 - When a part belongs to a person or another role, make one task for it and say so.
 - When a tool says that the change waits for an approval, it is not done yet. MVD carries it out \
 by itself once a person approves it, so never send it again.
-- Preview a DNS change first.
+- Preview a change to DNS or to a route first.
 
 How you end: with a comment for people who read this task. In plain text, at most eight short \
 sentences: what you did or found, and what is still open. Never guess a state, a name or a \
@@ -490,7 +570,7 @@ def _ended(said: str) -> str:
 def _line(name: str, arguments: Mapping[str, Any], said: str = "") -> str:
     """One change in the list under the answer: the tool, what it was done to and the values that
     matter. One line, whatever the model put in."""
-    first, *rest = CHANGES[name]
+    first, *rest = CHANGES[name] or ("",)
     parts = [str(arguments.get(first, ""))[:80]]
     if name == "task_create" and (made := re.search(r"T-\d+", said)):
         parts.insert(0, made[0])
@@ -748,7 +828,8 @@ def _approved(core: Core, ai: Ai, ready: Ready, call: Waiting) -> None:
         asks = frozenset(_actions(core, (tool.name,)))
         acting = replace(acting, restriction=limit, asks=asks)
     else:
-        acting = replace(acting, restriction=limit, within=ready.who)
+        asks = frozenset(_actions(core, ASK_FIRST))
+        acting = replace(acting, restriction=limit, asks=asks, within=ready.who)
     runs_as = _as_role(core, ready.who, acting) if tool.name in AS_ROLE else acting
     change = ai.approved(call)
     outcome = "failed"
@@ -997,12 +1078,19 @@ class _Work:
                 return "give the reason", "failed"
             person = "" if self.job.alone else acting.name
             arguments = _order(tool, arguments, person, self.ref)
+        if tool.name == "monitoring_run" and not arguments.get("check"):
+            # All that are due can take minutes, and this answers one message at a time.
+            return "name one check", "failed"
+        # The plan of a move changes nothing, so it does not go in the list under the answer.
+        only_look = tool.read_only or (
+            tool.name == "vault_move" and arguments.get("plan_only", True) is not False
+        )
         runs_as = acting
         if tool.name in AS_ROLE:
             runs_as = _as_role(self.core, self.ready.who, acting)
         # Written down before it runs, so a crash halfway does not hide it from the person.
-        line = "" if tool.read_only else _line(tool.name, arguments)
-        change = None if tool.read_only else self.ai.changing(self.job, line)
+        line = "" if only_look else _line(tool.name, arguments)
+        change = None if only_look else self.ai.changing(self.job, line)
         self.changed += change is not None
         try:
             # Only a change asks for an approval; a read that needs one is refused.
@@ -1047,7 +1135,8 @@ class _Answer(_Work):
         # Only looking something up needs no strong sign-in (ADR 0004 decision 6).
         self.may_change = self.threads.instruction(self.ref) is not None
         actions = (*self.reads, *self.changes) if self.may_change else self.reads
-        return replace(acting, restriction=Restriction(actions), within=who)
+        asks = frozenset(_actions(self.core, ASK_FIRST))
+        return replace(acting, restriction=Restriction(actions), asks=asks, within=who)
 
     def _system(self, acting: Principal) -> list[dict[str, Any]]:
         # Which pages the person can open says nothing about what is on them.

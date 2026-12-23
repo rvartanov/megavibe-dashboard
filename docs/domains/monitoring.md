@@ -561,6 +561,8 @@ The history of one system (`GET /systems/{system}/history`, MCP tool `monitoring
 covers it and everything under it: per day over 90 days the worst state and how often it was
 measured (unknown counts as no answer and is left out of the uptime percentage), the response
 times of the last 24 hours of its most important `http` check, and the latest measurements.
+The MCP tools `monitoring_visitors` and `monitoring_visitors_site` read the visitors, and
+`monitoring_run` runs one check now, or every check that is due, as the API does.
 
 ```ini
 # mvd-monitoring.service (the registry and mail settings stay outside the repository)

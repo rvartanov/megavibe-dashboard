@@ -219,6 +219,27 @@ def _change(body: MachineChange) -> model.Change:
     return model.Change(body.action, route, body.route_id)
 
 
+def mark_expected(
+    core: Core, errors: Any, who: Principal, name: str, body: Expected
+) -> dict[str, Any]:
+    """Say that something new on a machine belongs there, for the page and the tool alike."""
+    with errors():
+        valid = machine_name(name)
+        items = [(item.kind, item.name) for item in body.items]
+        done: dict[str, Any] = perform(
+            core,
+            who,
+            actions.INVENTORY_EXPECT,
+            lambda: inventory.Inventory(core).expect(Machines(core).get(valid)["name"], items),
+            scope=scope(valid),
+            detail=f"machine={valid} items={len(items)}",
+            outcome_detail=lambda d: f"machine={valid} marked={d['marked']}",
+        )
+    for topic in done.pop("settled"):
+        core.events.publish(f"system.{topic}.settled", who.actor, {"machine": valid})
+    return done
+
+
 def routes(api: APIRouter, core: Core, errors: Any) -> None:
     """Add the machine routes to the system router; ``errors`` turns problems into HTTP."""
     machines = Machines(core)
@@ -263,21 +284,8 @@ def routes(api: APIRouter, core: Core, errors: Any) -> None:
     @api.post("/machines/{name}/expected")
     def expect(name: str, body: Expected, request: Request, who: CallerDep) -> dict[str, Any]:
         with errors():
-            valid = machine_name(name)
-            person_strong(request, who, actions.INVENTORY_EXPECT, f"expected {valid}")
-            items = [(item.kind, item.name) for item in body.items]
-            done: dict[str, Any] = perform(
-                core,
-                who,
-                actions.INVENTORY_EXPECT,
-                lambda: seen_before.expect(machines.get(valid)["name"], items),
-                scope=scope(valid),
-                detail=f"machine={valid} items={len(items)}",
-                outcome_detail=lambda d: f"machine={valid} marked={d['marked']}",
-            )
-        for topic in done.pop("settled"):
-            core.events.publish(f"system.{topic}.settled", who.actor, {"machine": valid})
-        return done
+            person_strong(request, who, actions.INVENTORY_EXPECT, f"expected {machine_name(name)}")
+        return mark_expected(core, errors, who, name, body)
 
     @api.post("/machines", status_code=status.HTTP_201_CREATED)
     def create_machine(body: NewMachine, who: CallerDep, request: Request) -> dict[str, str]:

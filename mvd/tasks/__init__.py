@@ -30,6 +30,7 @@ from mvd.core.files import FileHost, check_ids, in_audit
 from mvd.core.i18n import LANGUAGES, translate
 from mvd.core.identity import Principal
 from mvd.core.permissions import Holder, Mode, RoleTemplate, strictest
+from mvd.core.route_tools import route_tool
 from mvd.core.search import Source
 from mvd.core.tools import Tool
 from mvd.core.web import CallerDep
@@ -895,7 +896,27 @@ def router(core: Core) -> APIRouter:
 
 
 def tools(core: Core) -> list[Tool]:
-    return task_tools(
+    api = router(core)
+    boards = [
+        route_tool(
+            api,
+            "add_board",
+            "board_create",
+            "Make a board for tasks. labels: a name for each colour, or none.",
+            action=BOARD_MANAGE,
+            read_only=False,
+        ),
+        route_tool(
+            api,
+            "change_board",
+            "board_change",
+            "Change the title or the labels of a board, or archive it (archived: true) and take"
+            " that back.",
+            action=BOARD_MANAGE,
+            read_only=False,
+        ),
+    ]
+    return boards + task_tools(
         Service(core, core.perform),
         {
             "read": READ,

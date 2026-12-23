@@ -20,6 +20,7 @@ from mvd.system import (
     actions,
     certificates,
     machine_tools,
+    page_tools,
     web_dns,
     web_machines,
     web_orders,
@@ -352,10 +353,11 @@ def router(
     return api
 
 
-def tools(core: Core, dns: SharedDns, orders: SharedOrders) -> list[Tool]:
-    """The domain's MCP tools: DNS changes for the Concierge (ADR 0006 decision 6) and orders
-    for machines (ADR 0016 decision 9)."""
+def tools(core: Core, dns: SharedDns, orders: SharedOrders, api: APIRouter) -> list[Tool]:
+    """The domain's MCP tools: DNS changes for the Concierge (ADR 0006 decision 6), orders for
+    machines (ADR 0016 decision 9), and what the pages do through ``api``."""
     return [
         *web_dns.tools(core, _errors, dns),
         *machine_tools.tools(core, _errors, orders.get(core)),
+        *page_tools.tools(core, _errors, api),
     ]

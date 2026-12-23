@@ -1,6 +1,6 @@
 # ADR 0023: De Concierge draait in MVD zelf
 
-- Status: voorgesteld, 22-12-2026. Stap 1 tot en met 3 en het eerste deel van stap 4 zijn gebouwd en staan standaard uit ([concierge](../domains/concierge.md))
+- Status: voorgesteld, 22-12-2026. Alle vier de stappen zijn gebouwd en staan standaard uit ([concierge](../domains/concierge.md))
 - Bouwt op: [ADR 0003](0003-roles-and-entities.nl.md) besluit 18, [ADR 0004](0004-concierge.nl.md),
   [ADR 0009](0009-concierge-watches.nl.md), [ADR 0011](0011-one-product.nl.md) besluiten 7 en 8
 - Wijzigt: ADR 0004 besluit 1 ("MVD draait zelf geen model") en besluit 8 (wat hij ziet); vanaf
@@ -62,7 +62,8 @@ code. De instructies aan het model maken het alleen nuttig; geen beveiliging rus
    bij een nieuwe waar niemand over besloot.
 7. **Wat wel bij de aanbieder komt.** Het gesprek van de persoon met de Concierge, de naam van die
    persoon, en wat de tools teruggeven: pagina's en voorstellen daarvoor, registers, vaste waarden,
-   taken, zaken, controles, incidenten, namen en adressen van machines, DNS-records ook van binnen,
+   taken, zaken, controles, incidenten, routes, certificaten, bezoekers als totalen, diensten, rollen, wie
+   een account heeft, instellingen (van een geheim alleen of het er is), namen en adressen van machines, DNS-records ook van binnen,
    namen in de kluis, het besluitenlogboek en het logboek. Ook welke pagina's van MVD de persoon kan
    openen. De
    aanbieder bewaart het 30 dagen. Instellingen zegt dat op de plek waar je hem aanzet.
@@ -103,8 +104,10 @@ Elke stap staat uit tot de beheerder hem aanzet.
    de rechten van de persoon of van iedereen die op de taak schreef, en het eigen beleid van de
    machine moet de rol noemen. Een persoon keurt elke opdracht goed. Het model krijgt de status en
    de exitcode. Vrije opdrachten blijven erbuiten: zonder hun uitvoer, die besluit 6 bij het model
-   weghoudt, heeft het er niets aan. Daarna wat gesloten kan worden (een zaak kan weer open), en de
-   pagina's die nog geen tools hebben.
+   weghoudt, heeft het er niets aan. Hij kan zaken sluiten (die weer open
+   kunnen) en incidenten. Wat de andere pagina's doen krijgt een tool uit de route van de pagina
+   zelf, zodat er één stel controles is. Wat toegang geeft blijft bij een persoon: bij rechten
+   en sleutels kan hij niet, en rollen, mensen, diensten en instellingen kan hij lezen, niet wijzigen.
 
 ## Alternatieven
 
