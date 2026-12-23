@@ -686,3 +686,27 @@ def test_an_agent_becomes_a_connection_and_a_role_gets_a_name(
     named = client.put(path, json=names, headers=ORIGIN)
     assert named.status_code == 200, named.text
     assert (named.json()["name"], named.json()["alias"]) == ("devops", "agent-x")
+
+
+def test_a_display_name_is_set_in_a_strong_sign_in(core: Core, client: TestClient) -> None:
+    admin = _admin(core)
+    agent = core.identities.add("agent-x", Kind.AGENT)
+    role = core.roles.create_role("devops", by=admin)
+    _strong(core, client, admin)
+    for path, name in (
+        (f"principals/{agent.id}", "agent-x"),
+        (f"estate/roles/{role.id}", "devops"),
+    ):
+        url = f"/api/core/{path}/display-name"
+        set_to = client.put(url, json={"display_name": " Agent  X "}, headers=ORIGIN)
+        assert set_to.status_code == 200, set_to.text
+        assert (set_to.json()["name"], set_to.json()["display_name"]) == (name, "Agent X")
+        assert client.put(url, json={"display_name": "<b>"}, headers=ORIGIN).status_code == 400
+        cleared = client.put(url, json={"display_name": None}, headers=ORIGIN)
+        assert cleared.json()["display_name"] is None
+    assert (
+        client.put(
+            "/api/core/principals/p_unknown/display-name", json={}, headers=ORIGIN
+        ).status_code
+        == 404
+    )

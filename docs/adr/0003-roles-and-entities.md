@@ -1,6 +1,6 @@
 # ADR 0003: Roles are separate from the AI service or person that fills them
 
-- Status: proposed, 13-12-2026; decisions 1 to 7, 9, 15 and 19 built in core (roles, groups, assignments, modes, approvals, the MCP server with role tokens, secret URLs and OAuth, proposals); decision 10 for OAuth connections (15-minute access tokens, rotating refresh tokens). Implementation note on decision 3: connecting a service (decision 9) makes the entity, its assignment and its credential in one step by a person in a fresh browser session; that is the one case where the person who creates an entity also assigns it, because no role or agent can do it
+- Status: proposed, 13-12-2026; decisions 1 to 7, 9, 15, 19 and 20 built in core (roles, groups, assignments, modes, approvals, the MCP server with role tokens, secret URLs and OAuth, proposals); decision 10 for OAuth connections (15-minute access tokens, rotating refresh tokens). Implementation note on decision 3: connecting a service (decision 9) makes the entity, its assignment and its credential in one step by a person in a fresh browser session; that is the one case where the person who creates an entity also assigns it, because no role or agent can do it
 - Builds on: [ADR 0001](0001-mvd-monorepo.md) decisions 4, 5 and 8 and the migration gate,
   [ADR 0002](0002-connections.md)
 - Nederlands: [0003-roles-and-entities.nl.md](0003-roles-and-entities.nl.md)
@@ -217,6 +217,13 @@ of access to management and to information. The hub and MVD are where that is ma
     an agent: it keeps its own credential, roles and place in the audit (decisions 5 and 9), but
     where people see or choose who does something, the agent stands there once. Both are about
     names: neither gives, widens or passes on a right.
+
+20. **People read a display name; everything else keeps the name.** An agent and a role can have
+    one display name (`Finance`, `Agent A`), which pages show in lists, tasks and the log. Keys,
+    scopes, machine policies and the audit record keep the name, and nothing is found by a display
+    name. It is never the name or display name of another person or agent, or of another role, so
+    nobody is taken for someone else. Setting it takes the same right and strong sign-in as the
+    change of a name, and nobody does it for a role they fill.
 
 ## What this ADR does not decide yet
 

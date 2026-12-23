@@ -46,6 +46,15 @@ pauses that one only; the connections of a paused agent stand on their own. On t
 operator connection --data DIR --admin NAME --agent agent-a-2 --of agent-a` (`--of ""` undoes it). In the API: `agent` (an id) when connecting, and
 `PUT /api/core/principals/{id}/connection-of` `{"agent": id or null}`.
 
+## Display names
+
+An agent and a role each have a technical name in lower case, which keys, scopes, machine policies
+and the log's record use. Give either a **display name** and people read that one instead. In the API:
+`PUT /api/core/principals/{id}/display-name` and `PUT /api/core/estate/roles/{id}/display-name`
+with `{"display_name": text or null}`; `null` goes back to the name. It has at most 48 characters
+and is never what another agent, person or role is called. It takes a strong sign-in and the right to
+manage agents or roles. `GET /api/core/display-names` gives them all, for whoever may read those lists.
+
 ## What to call a role
 
 A role says what someone does (`finance`, `devops`, `web-admin`); a name says who it is. A role can

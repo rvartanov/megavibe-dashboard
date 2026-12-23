@@ -64,6 +64,11 @@ class RoleNames(BaseModel):
     description: str = Field(default="", max_length=500)
 
 
+class DisplayName(BaseModel):
+    # Empty or null: people read the name itself.
+    display_name: str | None = Field(default=None, max_length=200)
+
+
 class RoleActive(BaseModel):
     active: bool
 
@@ -116,6 +121,7 @@ def _role_json(core: Core, role: Role) -> dict[str, Any]:
         "id": role.id,
         "name": role.name,
         "alias": role.alias,
+        "display_name": role.display_name,
         "description": role.description,
         "active": role.active,
         "grants": [
@@ -233,6 +239,24 @@ def routes(api: APIRouter, core: Core) -> None:
             scope=f"role:{role_id}",
             detail=f"name={body.name} alias={alias}",
             outcome_detail=lambda _: f"was={was[0]}",
+        )
+        return _role_json(core, role)
+
+    @api.put("/estate/roles/{role_id}/display-name")
+    def role_display_name(
+        role_id: str, body: DisplayName, who: CallerDep, request: Request
+    ) -> dict[str, Any]:
+        """What people read instead of the role's name; everything else keeps the name."""
+        person_strong(request, who, MANAGE, f"role:{role_id}")
+        role = perform(
+            core,
+            who,
+            MANAGE,
+            checked(
+                lambda: core.roles.set_display_name(role_of(role_id).id, body.display_name, by=who)
+            ),
+            scope=f"role:{role_id}",
+            detail=f"display_name={body.display_name!r}",
         )
         return _role_json(core, role)
 

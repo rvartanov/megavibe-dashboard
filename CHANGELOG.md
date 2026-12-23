@@ -1,6 +1,8 @@
 # Changelog / Wijzigingen
 
 ## Unreleased / Niet uitgebracht
+- API: an agent and a role can have a display name for people to read; keys, scopes, machine policies and the record keep the technical name. Identity migration 8; ADR 0003 decision 20 (#266).
+- API: een agent en een rol kunnen een weergavenaam hebben die mensen lezen; sleutels, bereiken, machineregels en de audit houden de technische naam. Identity-migratie 8; ADR 0003 besluit 20 (#266).
 - Monitoring reminds you of an open problem once a day instead of every hour; severity 1 stays every hour. Such a mail is called "Reminder", and the line about quiet hours is only there when there are quiet hours. A `github` check can accept known alerts until a day (`accepted_alerts`), so a leak without a fix does not hide the next one.
 - De bewaking herinnert je één keer per dag aan een open probleem in plaats van elk uur; ernst 1 blijft elk uur. Zo'n mail heet "Herinnering", en de regel over stille uren staat er alleen als er stille uren zijn. Een `github`-controle kan bekende meldingen tot een dag accepteren (`accepted_alerts`), zodat een lek zonder oplossing het volgende niet verbergt.
 - Visitors: programs that borrow the name of a recent Safari or Firefox, and one that always poses as the same old iPhone, now count as bots. Titles with a date or short numbers in them, as blogs and podcasts have, show in full; codes and telephone numbers still do not.

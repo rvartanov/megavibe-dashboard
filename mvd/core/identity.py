@@ -21,6 +21,7 @@ import logging
 import re
 import secrets
 import sqlite3
+import unicodedata
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
@@ -36,6 +37,7 @@ MAX_TOKEN_DAYS = 3650
 ACTOR_ROLES_MAX = 600  # characters of extra role names in an audit actor
 SEEN_SECONDS = 60  # a visit is written at most this often
 NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,47}")
+DISPLAY_NAME_MAX = 48
 
 SCHEMA = Schema(
     "identity",
@@ -190,6 +192,16 @@ SCHEMA = Schema(
                 "CREATE INDEX principal_connection ON principal (connection_of)",
             ),
         ),
+        Migration(
+            8,
+            "display names of agents and roles",
+            (
+                # What people read instead of the name in lists, tasks and the log. Keys, scopes,
+                # policies and the record itself keep the name.
+                "ALTER TABLE principal ADD COLUMN display_name TEXT",
+                "ALTER TABLE role ADD COLUMN display_name TEXT",
+            ),
+        ),
     ),
 )
 
@@ -294,6 +306,27 @@ class IdentityError(ValueError):
     """A name or token request is not acceptable."""
 
 
+def clean_display_name(text: str | None) -> str | None:
+    """A display name as it is stored, or None for none. Letters and digits of any language,
+    single spaces and a little punctuation: nothing invisible, nothing that turns the text
+    around it."""
+    shown = " ".join(unicodedata.normalize("NFKC", text or "").split())
+    if not shown:
+        return None
+    if len(shown) > DISPLAY_NAME_MAX:
+        raise IdentityError(f"a display name has at most {DISPLAY_NAME_MAX} characters")
+    if not shown[0].isalnum() or not all(
+        c in " .,'&()_-" or unicodedata.category(c)[0] in "LMN" for c in shown
+    ):
+        raise IdentityError("a display name has letters, digits, spaces and . , ' & ( ) _ -")
+    return shown
+
+
+def same_name(one: str, other: str) -> bool:
+    """Whether a reader would take two names for the same."""
+    return one.casefold() == other.casefold()
+
+
 def new_token() -> str:
     return TOKEN_PREFIX + secrets.token_urlsafe(32)
 
@@ -387,6 +420,8 @@ class Identities:
         principal = Principal("p_" + secrets.token_hex(8), name, kind, True)
         try:
             with self._store.transaction() as conn:
+                if any(same_name(name, shown) for shown in self._displayed(conn).values()):
+                    raise IdentityError(f"name already in use: {name!r}")
                 conn.execute(
                     "INSERT INTO principal (id, name, kind, created_at, created_by)"
                     " VALUES (?, ?, ?, ?, ?)",
@@ -422,6 +457,38 @@ class Identities:
                 "SELECT created_by FROM principal WHERE id = ?", (principal_id,)
             ).fetchone()
         return str(row[0]) if row and row[0] is not None else None
+
+    # -- display names (ADR 0003 decision 20) -------------------------------
+
+    @staticmethod
+    def _displayed(conn: sqlite3.Connection) -> dict[str, str]:
+        rows = conn.execute(
+            "SELECT id, display_name FROM principal WHERE display_name IS NOT NULL"
+        ).fetchall()
+        return {str(r[0]): str(r[1]) for r in rows}
+
+    def display_names(self) -> dict[str, str]:
+        """``{principal id: display name}`` of the agents that have one."""
+        with self._store.reading() as conn:
+            return self._displayed(conn)
+
+    def set_display_name(self, principal_id: str, text: str | None) -> str | None:
+        """What people read instead of an agent's name; None or empty: the name itself. It is
+        never the name or display name of someone else, so nobody is taken for another."""
+        shown = clean_display_name(text)
+        with self._store.unit() as conn:
+            one = self.get(principal_id)
+            if one is None or one.kind is not Kind.AGENT or one.name.startswith(MACHINE):
+                raise IdentityError("only an agent has a display name")
+            if shown is not None:
+                taken = {p.id: p.name for p in self.all()}
+                for names in (taken, self._displayed(conn)):
+                    if any(same_name(shown, n) for i, n in names.items() if i != one.id):
+                        raise IdentityError(f"name already in use: {shown!r}")
+            conn.execute(
+                "UPDATE principal SET display_name = ? WHERE id = ?", (shown, principal_id)
+            )
+        return shown
 
     # -- connections of an agent (ADR 0003 decision 19) --------------------
 
