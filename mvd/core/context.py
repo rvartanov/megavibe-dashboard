@@ -45,6 +45,7 @@ from mvd.core.signout import SignOuts
 from mvd.core.standing import StandingOrders
 from mvd.core.storage import Store, utc_now
 from mvd.core.taskport import TaskBridge
+from mvd.core.tools import Tool
 from mvd.core.visits import Visits
 from mvd.core.wake import Wakes
 
@@ -95,6 +96,8 @@ class Core:
     # Visitors of the public sites, counted on the machines; None without a monitoring domain.
     visits: Visits | None = None
     tasks: TaskBridge = field(default_factory=TaskBridge)
+    # The tools of these domains, made once (``mcp.tools_of``).
+    tools: tuple[Sequence[Domain], dict[str, Tool]] | None = field(default=None, repr=False)
 
     def on_behalf(self, person_id: str, via: str) -> Principal | None:
         """The principal through which ``via`` carries out an instruction of a person (ADR

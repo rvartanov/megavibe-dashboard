@@ -2029,6 +2029,55 @@ def _audit_time(value: str | None, name: str) -> str | None:
     return parsed.astimezone(UTC).isoformat(timespec="microseconds")
 
 
+def _page_tools(core: Core) -> list[Tool]:
+    """What the pages of the estate and Settings show, to read."""
+    from mvd.core import web_oidc, web_principals, web_roles, web_settings  # import this module
+    from mvd.core.route_tools import route_tool
+
+    api = APIRouter()
+    for part in (web_principals, web_roles, web_settings):
+        part.routes(api, core)
+    web_oidc.api_routes(api, core)
+    return [
+        route_tool(
+            api,
+            "services",
+            "core_services",
+            "The services that people sign in to through MVD, with their addresses. No secrets.",
+            action="core.service.read",
+        ),
+        route_tool(
+            api,
+            "principals",
+            "core_principals",
+            "The people and agents in MVD: whether each is active, how they sign in, and which"
+            " roles they fill when you may see that.",
+            action="core.principal.read",
+        ),
+        route_tool(
+            api,
+            "estate_roles",
+            "core_roles",
+            "The roles, what each may do (its grants) and who fills it.",
+            action="core.role.read",
+        ),
+        route_tool(
+            api,
+            "read_settings",
+            "core_settings",
+            "Every setting with its value; of a secret only whether it is there.",
+            action="core.settings.read",
+        ),
+        route_tool(
+            api,
+            "settings_status",
+            "core_settings_status",
+            "Which parts of MVD are set up and work, and what is missing.",
+            action="core.settings.read",
+        ),
+    ]
+
+
 def tools(core: Core) -> list[Tool]:
     """The core's MCP tools: who the caller is and the state of its own requests."""
 
@@ -2102,6 +2151,7 @@ def tools(core: Core) -> list[Tool]:
 
     return [
         *web_files.tools(core),
+        *_page_tools(core),
         Tool(
             "mvd_whoami",
             "Who you are here: your name, kind, the role you act as and the actions you may do.",
