@@ -57,7 +57,11 @@ OUTPUT_SECONDS = 600
 MAX_OUTPUTS = 32 * 1024 * 1024
 
 WAITING, RUNNING, LOST = "waiting", "running", "lost"
-SECRET_VALUE = re.compile(r"(?i)(mvd_|gh[a-z]_|github_pat_|sk-|xox[a-z]-|eyJ|AKIA|BEGIN )")
+# Not ``sk-`` inside a word (a name such as ``desk-a``); the start of a JWT and of an AWS key in
+# capitals only, as they always are.
+SECRET_VALUE = re.compile(
+    r"(?i:mvd_|gh[a-z]_|github_pat_|(?<![a-z0-9])sk-|xox[a-z]-|BEGIN )|eyJ|AKIA"
+)
 
 # What a command may hold is up to 16 KB of anybody's making: every pattern here takes a time
 # that grows with the length only (a test holds it to that).
@@ -81,7 +85,7 @@ COLUMNS = (
     "restriction", "actor", "role", "right", "mode", "reason", "action", "action_digest",
     "policy_digest", "parameters", "seconds", "created_at", "claimed_at", "offered_at",
     "taken_at", "finished_at", "stop_asked_at", "stop_sent_at", "exit_code", "output_size",
-    "output_digest", "session",
+    "output_digest", "session", "within",
 )  # fmt: skip
 COMPARE_EDGE = timedelta(minutes=2)  # an order of this moment may not be in the journal yet
 COMPARE_WITHIN = timedelta(days=2)  # the machine compares every day
@@ -158,6 +162,16 @@ def masked_text(text: str) -> str:
 def limits(who: Principal) -> str | None:
     limit = who.restriction
     return None if limit is None else json.dumps([limit.patterns, limit.scope])
+
+
+def behind(who: Principal) -> str | None:
+    """For whom a role asks, within whose rights the order stays: ids with the role of each."""
+    found = []
+    one = who.within
+    while one is not None:
+        found.append((one.id, one.role))
+        one = one.within
+    return json.dumps(found[::-1]) if found else None
 
 
 class OrderKey:
@@ -370,8 +384,8 @@ class Orders:
             conn.execute(
                 "INSERT INTO system_order (id, machine, status, principal, assignment, token,"
                 " roles, restriction, actor, role, right, mode, reason, action, action_digest,"
-                " policy_digest, parameters, seconds, created_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " policy_digest, parameters, seconds, created_at, within)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     order,
                     machine,
@@ -392,6 +406,7 @@ class Orders:
                     _canonical(parameters),
                     listed["seconds"],
                     iso(self.now()),
+                    behind(who),
                 ),
             )
         return self._get(order)
@@ -504,10 +519,10 @@ class Orders:
 
     def own(self, who: Principal, order: str) -> dict[str, Any]:
         """An order of the entity itself, in the same assignment and with a token of the same
-        reach; others, a narrower token included, learn nothing of it."""
+        reach, for the same person; others, a narrower token included, learn nothing of it."""
         found = self._get(order)
-        asked = (found["principal"], found["assignment"], found["restriction"])
-        if asked != (who.id, who.assignment, limits(who)):
+        asked = (found["principal"], found["assignment"], found["restriction"], found["within"])
+        if asked != (who.id, who.assignment, limits(who), behind(who)):
             raise StateError("order_unknown")
         return found
 
@@ -516,8 +531,8 @@ class Orders:
         with self._store.reading() as conn:
             rows = conn.execute(
                 SELECT + " WHERE principal = ? AND assignment IS ? AND restriction IS ?"
-                " ORDER BY created_at DESC LIMIT ?",
-                (who.id, who.assignment, limits(who), limit),
+                " AND within IS ? ORDER BY created_at DESC LIMIT ?",
+                (who.id, who.assignment, limits(who), behind(who), limit),
             ).fetchall()
         return [dict(zip(COLUMNS, row, strict=True)) for row in rows]
 
@@ -718,6 +733,11 @@ class Orders:
             patterns, limit_scope = json.loads(limit)
             who = replace(who, restriction=Restriction(tuple(patterns), limit_scope))
         who = replace(who, assignment=order["assignment"], role=live[1], roles=still)
+        if order.get("within") is not None:
+            for_whom = self._core.all_of(json.loads(order["within"]))
+            if for_whom is None:
+                return "right_ended"
+            who = replace(who, within=for_whom)
         right, machine = order["right"], order["machine"]
         mode = self._core.permissions.mode(who, right, scope(machine))
         # The role the machine's policy will be asked about still gives this right itself.

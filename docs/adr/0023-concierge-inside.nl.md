@@ -1,6 +1,6 @@
 # ADR 0023: De Concierge draait in MVD zelf
 
-- Status: voorgesteld, 22-12-2026. Stap 1, stap 2 zonder opdrachten op machines, en stap 3 zijn gebouwd en staan standaard uit ([concierge](../domains/concierge.md))
+- Status: voorgesteld, 22-12-2026. Stap 1 tot en met 3 en het eerste deel van stap 4 zijn gebouwd en staan standaard uit ([concierge](../domains/concierge.md))
 - Bouwt op: [ADR 0003](0003-roles-and-entities.nl.md) besluit 18, [ADR 0004](0004-concierge.nl.md),
   [ADR 0009](0009-concierge-watches.nl.md), [ADR 0011](0011-one-product.nl.md) besluiten 7 en 8
 - Wijzigt: ADR 0004 besluit 1 ("MVD draait zelf geen model") en besluit 8 (wat hij ziet); vanaf
@@ -45,6 +45,7 @@ code. De instructies aan het model maken het alleen nuttig; geen beveiliging rus
    | Lezen, notities, taken, doorgeven | doet het | doet het |
    | Een wijziging in MVD die terug te draaien is | doet het | doet het en meldt het |
    | Wat naar buiten werkt (DNS, routes, publiceren, mail namens iemand) | doet het | vraagt eerst |
+   | Een actie uit de eigen lijst van een machine | vraagt, met de exacte actie | vraagt eerst |
    | Een vrije opdracht op een server | vraagt, met de exacte opdracht | vraagt eerst |
    | Definitief wissen, toegang en rechten, geld | vraagt | vraagt |
 
@@ -89,9 +90,7 @@ Elke stap staat uit tot de beheerder hem aanzet.
 
 1. **Praten.** Hij antwoordt in het paneel en op de pagina, en leest alleen. Instellingen, limiet,
    noodstop, logboek.
-2. **Doen wat een persoon vraagt**, volgens de tabel hierboven. Opdrachten op machines komen later:
-   een machine neemt die aan van een rol, en haar eigen beleid beslist, dus ze passen niet bij "met
-   de rechten van de persoon".
+2. **Doen wat een persoon vraagt**, volgens de tabel hierboven. Opdrachten op machines komen in stap 4.
 3. **Zelf zaken, taken en verzoeken oppakken**, en doorgeven wat bij een andere rol hoort. De andere
    rollen volgen dan niet meer dezelfde zaken. Hij wordt niet gewekt voor een zaak die door zijn
    eigen werk is afgehandeld, en kijkt hooguit drie keer per dag naar hetzelfde onderwerp, dus hij
@@ -99,7 +98,13 @@ Elke stap staat uit tot de beheerder hem aanzet.
    mag lezen, dus hij leest minder dan voor een persoon. Met zijn eigen taken gaat het net zo: een
    reactie, en MVD sluit de taak of zet hem op wachten. Voor een
    taak doet hij alleen wat iedereen die erop schreef zelf ook mag.
-4. **Een tool voor elke functie** die er nog geen heeft.
+4. **Een tool voor elke functie** die er nog geen heeft. Eerst de acties uit de eigen lijst van een
+   machine. Een machine neemt opdrachten aan van een rol (ADR 0016), dus hier vraagt de rol, binnen
+   de rechten van de persoon of van iedereen die op de taak schreef, en het eigen beleid van de
+   machine moet de rol noemen. Een persoon keurt elke opdracht goed. Het model krijgt de status en
+   de exitcode. Vrije opdrachten blijven erbuiten: zonder hun uitvoer, die besluit 6 bij het model
+   weghoudt, heeft het er niets aan. Daarna wat gesloten kan worden (een zaak kan weer open), en de
+   pagina's die nog geen tools hebben.
 
 ## Alternatieven
 

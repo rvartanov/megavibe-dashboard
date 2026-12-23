@@ -116,7 +116,9 @@ PREVIEWS = frozenset({"dns_change_preview"})
 # for an approval (``Core.on_behalf``). Each with the arguments that go in the list under the
 # answer: first what it was done to, then what matters most of the change.
 CHANGES: Mapping[str, tuple[str, ...]] = {
+    "concierge_case_close": ("case",),
     "concierge_case_note": ("case",),
+    "concierge_case_reopen": ("case",),
     "dns_change_apply": ("zone", "action", "record", "old", "acknowledge_public"),
     "hb_log": ("kind", "page"),
     "hb_meta": ("path", "owner"),
@@ -124,6 +126,8 @@ CHANGES: Mapping[str, tuple[str, ...]] = {
     "hb_restore": ("path", "version"),
     "hb_value": ("key",),  # not the value, which the audit log leaves out as well
     "hb_write": ("path",),
+    "machine_action_run": ("machine", "action", "parameters", "reason"),
+    "machine_stop": ("order",),
     "mail_person": ("to", "subject", "urgent", "text"),
     "monitoring_check_pause": ("id", "until"),
     "monitoring_check_remove": ("id",),
@@ -136,6 +140,8 @@ CHANGES: Mapping[str, tuple[str, ...]] = {
         "severity",
         "settings",
     ),
+    # The check starts afresh, so a problem that is still there opens a new incident.
+    "monitoring_incident_close": ("incident", "reason"),
     "monitoring_system_remove": ("id",),
     "monitoring_system_save": ("id", "name", "kind", "parent"),
     "notify_person": ("to", "title", "link", "urgent", "text"),
@@ -151,9 +157,15 @@ CHANGES: Mapping[str, tuple[str, ...]] = {
 # Actions that a tool asks besides its own.
 ALSO: Mapping[str, tuple[str, ...]] = {
     "dns_change_apply": ("system.dns.publish",),
+    "machine_action_run": ("system.machine.actions", "system.machine.sudo"),
     "mail_person": ("core.push.urgent",),
     "notify_person": ("core.push.urgent",),
 }
+# A machine takes orders from a role and not from a person, so with these the role asks, within the
+# rights of whoever it works for (``_as_role``).
+AS_ROLE = frozenset({"machine_action_run", "machine_actions", "machine_stop"})
+# Seconds that MVD waits for the result of an action on a machine.
+MACHINE_WAIT = 20
 # By itself, on a case. Not the names in the vault, the audit log and the named values: the note is
 # for everyone who may read cases.
 LOOK_READS = READS - {
@@ -163,7 +175,16 @@ LOOK_READS = READS - {
     "vault_items",
     "vault_search",
 }
-LOOK_CHANGES = frozenset(CHANGES) - {"concierge_case_note", "mail_person", "notify_person"}
+# Nor what silences something: its note says that it is solved, and a signal clears by itself.
+LOOK_CHANGES = frozenset(CHANGES) - {
+    "concierge_case_close",
+    "concierge_case_note",
+    "concierge_case_reopen",
+    "machine_stop",
+    "mail_person",
+    "monitoring_incident_close",
+    "notify_person",
+}
 # Of those, what never waits, and what does not when the setting says "what can be undone".
 LOOK_FREE = frozenset({"task_comment", "task_create"})
 LOOK_UNDOABLE = LOOK_FREE | {
@@ -182,23 +203,23 @@ LOOK_UNDOABLE = LOOK_FREE | {
 }
 # Changes that wait for a later step, each with the reason.
 LATER: Mapping[str, str] = {
-    "concierge_case_close": "a closed case cannot be opened again, and stays silent",
-    "monitoring_incident_close": "a closed incident cannot be opened again",
     "monitoring_check_test": "every try would wait for an approval of its own",
-    "machine_action_run": "a machine takes orders from a role, not from a person",
-    "machine_run": "a machine takes orders from a role, not from a person",
-    "machine_session_open": "a machine takes orders from a role, not from a person",
-    "machine_stop": "a machine takes orders from a role, not from a person",
+    "machine_run": "a free command says nothing without its output, which can hold a secret",
+    "machine_session_open": "only for free commands",
 }
 # What goes to a person cannot be taken back, and a text the model read can steer it. So it never
 # carries an address outside MVD: ``link`` of a notice is a page of MVD, a mail gets none.
 SENDS = frozenset({"mail_person", "notify_person"})
-NOT_OFFERED: Mapping[str, tuple[str, ...]] = {"mail_person": ("link",)}
+NOT_OFFERED: Mapping[str, tuple[str, ...]] = {
+    "machine_action_run": ("wait",),  # MVD decides, as it is part of the call that is approved
+    "machine_stop": ("all", "session"),  # it opens no session; all is for a person
+    "mail_person": ("link",),
+}
 # Also without the scheme (``example.test/x``), as mail programs make a link of that. Only the name
 # of a site may stand in it: that is what a message is about.
 ADDRESS = re.compile(r"(?i)://|\bwww\.|\w\.[a-z]{2,}(:\d+)?/")
-# Refusals of a change that was partly made: the person is told to look.
-HALFWAY = ("dns_apply_incomplete",)
+# Refusals of a change that was made, or partly: the person is told to look.
+HALFWAY = ("dns_apply_incomplete", "its result cannot be shown now")
 NO_FILES = ("files",)  # files stay away from the model
 # Tools that read but stay away from the model, each with the reason.
 CONVERSATIONS = "conversations between others and private messages stay in MVD"
@@ -263,6 +284,8 @@ conversation. Do exactly that and no more. A question is not a request for a cha
 - When a tool says that the change waits for an approval, it is not done yet. Say so in one \
 sentence. MVD carries it out by itself once a person approves it, so never send it again.
 - Preview a DNS change first. Apply one that is public only when the person knows that it is.
+- On a machine you can run an action from its own list, never another command. Look at the list \
+first. You get the status and the exit code, not what the action wrote.
 - Mail or notify someone only when the person asked you to, with what they want to say.
 - When you have no tool for it, or it is refused, say so in one sentence and point to the page in \
 MVD where the person can do it, by its address (#/...).
@@ -452,6 +475,18 @@ ENDED = {
 }
 
 
+def _ended(said: str) -> str:
+    """How an order on a machine went, from what its tool said."""
+    try:
+        order = json.loads(said)
+    except ValueError:
+        return ""
+    if not isinstance(order, dict) or "id" not in order:
+        return ""
+    code = "" if order.get("exit_code") is None else f" exit_code={order['exit_code']}"
+    return f"order={order['id']} status={order.get('status')}{code}"
+
+
 def _line(name: str, arguments: Mapping[str, Any], said: str = "") -> str:
     """One change in the list under the answer: the tool, what it was done to and the values that
     matter. One line, whatever the model put in."""
@@ -459,6 +494,8 @@ def _line(name: str, arguments: Mapping[str, Any], said: str = "") -> str:
     parts = [str(arguments.get(first, ""))[:80]]
     if name == "task_create" and (made := re.search(r"T-\d+", said)):
         parts.insert(0, made[0])
+    if name == "machine_action_run" and (ended := _ended(said)):
+        parts.append(ended)
     if name == "hb_value" and arguments.get("value") is None:
         parts.append("removed")
     parts += [f"{k}={_short(arguments[k])}" for k in rest if arguments.get(k) not in (None, "")]
@@ -609,29 +646,35 @@ def _still_waits(core: Core, ai: Ai, threads: Threads, who: Principal, place: st
         _on_task(core, who, "task_move", id=place, status="waiting", waiting_on=why)
 
 
-def _writers(core: Core, turn: TaskTurn) -> Principal | None:
-    """Everyone else who wrote on the task, each within the next: what they may all do. None when
-    one of them has no access any more."""
-    found: Principal | None = None
-    for ref, name in turn.by:
-        who = core.identities.get(ref)
-        if who is None or not who.active:
-            return None
-        if name is not None:
-            role = core.roles.role_by_name(name)
-            held = core.roles.live_assignment_of(role.id, who) if role and role.active else None
-            if role is None or held is None:
-                return None
-            who = replace(who, assignment=held.id, role=role.name, roles=(role.name,))
-        found = replace(who, within=found)
-    return found
-
-
 def _actions(core: Core, names: Collection[str]) -> tuple[str, ...]:
     """Every action these tools ask, and no other."""
     tools = tools_of(core).values()
     found = {t.action for t in tools if t.name in names and t.action}
     return tuple(sorted(found.union(*(ALSO.get(name, ()) for name in names))))
+
+
+def _as_role(core: Core, who: Principal, acting: Principal) -> Principal:
+    """The role itself, for an order on a machine, within the rights of the person (or the writers
+    of the task) that ``acting`` works for. A person approves every order, whatever the mode of the
+    rights. MVD keeps the limits and who it was for with an order, checks both again when the
+    machine fetches it, and only shows or stops it for the same ones."""
+    of_person = acting.id != who.id
+    return replace(
+        who,
+        restriction=Restriction(_actions(core, AS_ROLE)),
+        asks=frozenset(ALSO["machine_action_run"]),
+        within=replace(acting, within=None) if of_person else acting.within,
+    )
+
+
+def _order(tool: Tool, arguments: dict[str, Any], person: str, ref: str) -> dict[str, Any]:
+    """The arguments of an order on a machine as MVD sends them. The reason says who and what it is
+    for: whoever approves it reads that, and nobody shares an approval with someone else."""
+    about = f" [{person}, {ref}]" if person else f" [{ref}]"
+    room = int(tool.schema["properties"]["reason"]["maxLength"]) - len(about)
+    # Without brackets, so the text of the model cannot pass for that part.
+    reason = re.sub(r"[\[\]]", "", str(arguments["reason"])).strip()[:room]
+    return {**arguments, "reason": reason + about, "wait": MACHINE_WAIT}
 
 
 def _tell_rest(
@@ -686,6 +729,11 @@ def _approved(core: Core, ai: Ai, ready: Ready, call: Waiting) -> None:
         # As the role, for which this call had to be approved: it still has to be.
         acting, offered = ready.who if call.person == ready.who.id else None, LOOK_CHANGES
         reads = LOOK_READS
+        if acting is not None and is_task(call.job.place):
+            # Still no more than everyone who wrote on the task may do.
+            port = core.tasks.port
+            within = core.all_of(port.writers(acting, call.job.place)) if port else None
+            acting = replace(acting, within=within) if within else None
     else:
         ref = f"concierge:{call.job.place}#{call.job.seq}"
         acting = core.on_behalf(call.person, f"{ready.who.actor} instruction={ref}")
@@ -701,10 +749,11 @@ def _approved(core: Core, ai: Ai, ready: Ready, call: Waiting) -> None:
         acting = replace(acting, restriction=limit, asks=asks)
     else:
         acting = replace(acting, restriction=limit, within=ready.who)
+    runs_as = _as_role(core, ready.who, acting) if tool.name in AS_ROLE else acting
     change = ai.approved(call)
     outcome = "failed"
     try:
-        result = run_tool(core, acting, tool, {**call.arguments, "mvd_approval": call.approval})
+        result = run_tool(core, runs_as, tool, {**call.arguments, "mvd_approval": call.approval})
     except Exception as exc:  # noqa: BLE001 (it may be done: the person is told to look)
         log.error("an approved call failed for the Concierge: %s: %s", tool.name, _where(exc))
     else:
@@ -721,6 +770,11 @@ def _approved(core: Core, ai: Ai, ready: Ready, call: Waiting) -> None:
 
 
 def _text(result: types.CallToolResult) -> str:
+    """What a tool said, without what an order wrote: that can hold a secret. Neither its size and
+    digest, from which a short text can be guessed."""
+    if isinstance(result.structured_content, dict) and "output_digest" in result.structured_content:
+        told = {k: v for k, v in result.structured_content.items() if not k.startswith("output")}
+        return json.dumps(told, ensure_ascii=False)
     return "\n".join(c.text for c in result.content if isinstance(c, types.TextContent))
 
 
@@ -938,13 +992,21 @@ class _Work:
 
     def _run(self, acting: Principal, tool: Tool, arguments: dict[str, Any]) -> tuple[str, str]:
         """What the model hears, and the outcome for the log: ok, pending or failed."""
+        if tool.name == "machine_action_run":
+            if not re.search(r"\w", str(arguments.get("reason") or "")):
+                return "give the reason", "failed"
+            person = "" if self.job.alone else acting.name
+            arguments = _order(tool, arguments, person, self.ref)
+        runs_as = acting
+        if tool.name in AS_ROLE:
+            runs_as = _as_role(self.core, self.ready.who, acting)
         # Written down before it runs, so a crash halfway does not hide it from the person.
         line = "" if tool.read_only else _line(tool.name, arguments)
         change = None if tool.read_only else self.ai.changing(self.job, line)
         self.changed += change is not None
         try:
             # Only a change asks for an approval; a read that needs one is refused.
-            result = run_tool(self.core, acting, tool, arguments, may_wait=change is not None)
+            result = run_tool(self.core, runs_as, tool, arguments, may_wait=change is not None)
         except Exception as exc:  # noqa: BLE001 (a tool fed something odd is no end)
             log.error("a tool failed for the Concierge: %s: %s", tool.name, _where(exc))
             if change is None:
@@ -1140,7 +1202,7 @@ class _Task(_Alone):
     def _acting(self, who: Principal) -> Principal:
         """As the role, within the rights of everyone who wrote on the task: whoever may write on
         a board does not get the rights of the Concierge with it."""
-        writers = _writers(self.core, self._turn(who))
+        writers = self.core.all_of(self._turn(who).by)
         if writers is None:
             raise Ended("not allowed", "concierge.ai.task.gone")
         return replace(super()._acting(who), within=writers)

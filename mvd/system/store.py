@@ -268,6 +268,12 @@ SCHEMA = Schema(
                 " strftime('%Y-%m-%dT%H:%M:%S+00:00', 'now')",
             ),
         ),
+        Migration(
+            12,
+            "for whom a role gave an order (ADR 0023 step 4)",
+            # Principals with the role each acts as, as JSON; NULL when the role asked by itself.
+            ("ALTER TABLE system_order ADD COLUMN within TEXT",),
+        ),
     ),
 )
 

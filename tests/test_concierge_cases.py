@@ -207,6 +207,30 @@ def test_the_concierge_works_cases_through_mcp(world: tuple[Core, TestClient]) -
     assert shut.status_code == 409
 
 
+def test_a_closed_case_opens_again(world: tuple[Core, TestClient]) -> None:
+    core, client = world
+    incident(core)
+    who = watcher(core)
+    [case] = client.get(CASES, headers=who).json()["cases"]
+    path = f"{CASES}/{case['id']}"
+    early = client.post(f"{path}/reopen", json={"note": "not closed"}, headers=who)
+    assert (early.status_code, early.json()["detail"]) == (409, "case open")
+    client.post(f"{path}/close", json={"note": "Handled"}, headers=who)
+    reader = person(core, {"pattern": "concierge.case.read"})
+    refused = client.post(f"{path}/reopen", json={"note": "x"}, headers=reader)
+    assert refused.status_code == 403
+    back = client.post(f"{path}/reopen", json={"note": "It is still there"}, headers=who)
+    assert back.status_code == 200, back.text
+    assert (back.json()["case"]["closed"], back.json()["case"]["closed_by"]) == (False, None)
+    assert back.json()["case"]["last"]["note"] == "It is still there"
+    # Not next to a newer case about the same.
+    client.post(f"{path}/close", json={"note": "Handled"}, headers=who)
+    incident(core)
+    twice = client.post(f"{path}/reopen", json={"note": "x"}, headers=who)
+    assert (twice.status_code, twice.json()["detail"]) == (409, "case newer")
+    assert client.post(f"{CASES}/cs_{'0' * 16}/reopen", json={"note": "x"}, headers=who).is_error
+
+
 def test_a_note_through_the_web_needs_its_action(world: tuple[Core, TestClient]) -> None:
     core, client = world
     incident(core)
