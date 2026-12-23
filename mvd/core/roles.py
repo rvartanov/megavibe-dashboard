@@ -24,7 +24,7 @@ from __future__ import annotations
 import re
 import secrets
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 
 from mvd.core.identity import (
@@ -33,9 +33,11 @@ from mvd.core.identity import (
     IdentityError,
     Kind,
     Principal,
+    clean_display_name,
     direct_roles,
     live_assignment,
     principal_groups,
+    same_name,
 )
 from mvd.core.permissions import Holder, Mode, Permissions
 from mvd.core.storage import Store, utc_now
@@ -55,6 +57,8 @@ class Role:
     active: bool
     # A second name the role answers to, such as that of the agent that fills it.
     alias: str | None = None
+    # What people read instead of the name (decision 20); nothing finds the role by it.
+    display_name: str | None = None
 
     @property
     def holder(self) -> Holder:
@@ -83,8 +87,8 @@ class Assignment:
 
 
 def _role(row: sqlite3.Row | tuple[object, ...]) -> Role:
-    alias = None if row[4] is None else str(row[4])
-    return Role(str(row[0]), str(row[1]), str(row[2]), bool(row[3]), alias)
+    alias, shown = (None if value is None else str(value) for value in (row[4], row[5]))
+    return Role(str(row[0]), str(row[1]), str(row[2]), bool(row[3]), alias, shown)
 
 
 def _group(row: sqlite3.Row | tuple[object, ...]) -> Group:
@@ -100,7 +104,7 @@ def _assignment(row: sqlite3.Row | tuple[object, ...]) -> Assignment:
     )
 
 
-_ROLE_COLUMNS = "id, name, description, active, alias"
+_ROLE_COLUMNS = "id, name, description, active, alias, display_name"
 # MVD finds this role by its name (``mvd.core.proposals``), so that name stays put.
 FIXED = "concierge"
 _ASSIGNMENT_COLUMNS = "id, role, principal, grp, ends_at, ended_at"
@@ -163,6 +167,11 @@ class Roles:
             "SELECT 1 FROM role WHERE id <> ? AND (name = ? OR alias = ?)", (but, name, name)
         ).fetchone():
             raise RoleError(f"role name already in use: {name!r}")
+        shown = conn.execute(
+            "SELECT display_name FROM role WHERE id <> ? AND display_name IS NOT NULL", (but,)
+        ).fetchall()
+        if any(same_name(name, str(row[0])) for row in shown):
+            raise RoleError(f"role name already in use: {name!r}")
         if conn.execute(
             "SELECT 1 FROM role_past_name WHERE role <> ? AND name = ?", (but, name)
         ).fetchone():
@@ -217,7 +226,32 @@ class Roles:
                 "UPDATE role SET name = ?, alias = ?, description = ? WHERE id = ?",
                 (name, alias, description, role.id),
             )
-        return Role(role.id, name, description, role.active, alias)
+        return replace(role, name=name, description=description, alias=alias)
+
+    def set_display_name(self, role_id: str, text: str | None, *, by: Principal) -> Role:
+        """What people read instead of the role's name; None or empty: the name itself. It is
+        never what another role or a person is called, and like the name not for whoever fills
+        the role."""
+        self._check_authority(by)
+        try:
+            shown = clean_display_name(text)
+        except IdentityError as exc:
+            raise RoleError(str(exc)) from None
+        with self._store.unit() as conn:
+            role = self.role(role_id)
+            if role is None:
+                raise RoleError("unknown role")
+            if self._permissions.part_of(by, role.holder) or self._permissions.touches_stand_in(
+                by, role.holder
+            ):
+                raise RoleError("nobody renames a role they fill")
+            others = [r for r in self.roles() if r.id != role.id]
+            taken = [n for r in others for n in (r.name, r.alias, r.display_name) if n]
+            taken += [p.name for p in self._identities.all() if p.kind is Kind.PERSON]
+            if shown and any(same_name(shown, n) for n in taken):
+                raise RoleError(f"role name already in use: {shown!r}")
+            conn.execute("UPDATE role SET display_name = ? WHERE id = ?", (shown, role.id))
+        return replace(role, display_name=shown)
 
     @staticmethod
     def _check_unscoped(conn: sqlite3.Connection, name: str) -> None:
