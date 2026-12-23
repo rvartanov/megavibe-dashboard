@@ -1,6 +1,6 @@
 # ADR 0003: Een rol staat los van de AI-dienst of persoon die hem invult
 
-- Status: voorgesteld, 13-12-2026; besluiten 1 tot 7, 9, 15 en 19 gebouwd in de kern (rollen, groepen, toewijzingen, standen, goedkeuringen, de MCP-server met roltokens, geheime URL's en OAuth, voorstellen); besluit 10 voor OAuth-koppelingen (toegangstokens van 15 minuten, wisselende verversingstokens). Uitvoeringsnoot bij besluit 3: een dienst koppelen (besluit 9) maakt de entiteit, haar toewijzing en haar sleutel in één stap door een persoon in een verse browsersessie; dat is het enige geval waarin wie een entiteit maakt haar ook toewijst, omdat geen rol of agent het kan
+- Status: voorgesteld, 13-12-2026; besluiten 1 tot 7, 9, 15, 19 en 20 gebouwd in de kern (rollen, groepen, toewijzingen, standen, goedkeuringen, de MCP-server met roltokens, geheime URL's en OAuth, voorstellen); besluit 10 voor OAuth-koppelingen (toegangstokens van 15 minuten, wisselende verversingstokens). Uitvoeringsnoot bij besluit 3: een dienst koppelen (besluit 9) maakt de entiteit, haar toewijzing en haar sleutel in één stap door een persoon in een verse browsersessie; dat is het enige geval waarin wie een entiteit maakt haar ook toewijst, omdat geen rol of agent het kan
 - Bouwt op: [ADR 0001](0001-mvd-monorepo.nl.md) besluiten 4, 5 en 8 en de migratiepoort,
   [ADR 0002](0002-connections.nl.md)
 - English: [0003-roles-and-entities.md](0003-roles-and-entities.md) (bij verschil geldt de Engelse tekst)
@@ -220,6 +220,16 @@ geregeld wordt.
     inloggegeven, rollen en plek in de audit (besluiten 5 en 9), maar waar mensen zien of kiezen
     wie iets doet, staat de agent er één keer. Beide gaan over namen: ze geven, verruimen of
     delegeren geen recht.
+
+20. **Mensen lezen een weergavenaam; al het andere houdt de naam.** Een agent en een rol kunnen één
+    weergavenaam hebben (`Financiën`, `Agent A`), die de pagina's tonen in lijsten, taken en het
+    logboek. Sleutels, bereiken, machineregels en de audit houden de naam, en niets wordt op een
+    weergavenaam gevonden. Een agent heet nooit zoals een andere agent of een persoon, een rol nooit
+    zoals een andere rol of een persoon, en geen van beide zoals woorden die de pagina's voor iets
+    anders gebruiken, zodat niemand voor een ander wordt aangezien; hoofdletters, accenten, spaties,
+    leestekens en tekens die op elkaar lijken maken geen verschil. Een agent en een rol mogen wel hetzelfde heten, zoals wanneer
+    de een de ander vervult. Alleen een persoon zet hem, met een sterke aanmelding en het recht om
+    agents of rollen te beheren, en niemand doet het voor een rol die hij zelf vervult.
 
 ## Wat deze ADR nog niet beslist
 

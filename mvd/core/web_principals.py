@@ -32,10 +32,12 @@ from mvd.core.web import (
     perform,
     person_strong,
 )
+from mvd.core.web_roles import DisplayName
 from mvd.core.web_settings import strong_session
 
 READ = "core.principal.read"
 ROLES = "core.role.read"
+MANAGE = "core.principal.manage"
 REVOKE = "core.token.revoke"
 
 
@@ -45,6 +47,7 @@ def _view(
     p: Principal,
     times: dict[str, tuple[str, str | None]],
     connected: dict[str, str],
+    shown: dict[str, str],
 ) -> dict[str, Any]:
     created, seen = times.get(p.id, (None, None))
     return {
@@ -67,6 +70,8 @@ def _view(
         else None,
         # The agent this is a connection of (ADR 0003 decision 19).
         "connection_of": connected.get(p.id),
+        # What people read instead of the name (decision 20).
+        "display_name": shown.get(p.id),
     }
 
 
@@ -91,15 +96,55 @@ def routes(api: APIRouter, core: Core) -> None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "unknown principal")
         return found
 
+    def one(who: Principal, p: Principal) -> dict[str, Any]:
+        names = core.identities
+        return _view(core, who, p, names.times(), names.connected(), names.display_names())
+
+    @api.get("/display-names")
+    def display_names(who: CallerDep) -> dict[str, dict[str, str]]:
+        """``{name: display name}`` of the agents and of the roles, for a page that has the
+        names from somewhere else, such as the log. Each only for whoever may read that list;
+        without the right it is empty, and the page shows the name."""
+        found: dict[str, dict[str, str]] = {"agents": {}, "roles": {}}
+        if core.permissions.allowed(who, READ):
+            shown = core.identities.display_names()
+            found["agents"] = {p.name: shown[p.id] for p in core.identities.all() if p.id in shown}
+        if core.permissions.allowed(who, ROLES):
+            found["roles"] = {r.name: r.display_name for r in core.roles.roles() if r.display_name}
+        return found
+
+    @api.put("/principals/{principal_id}/display-name")
+    def display_name(
+        principal_id: str, body: DisplayName, who: BrowserDep, request: Request
+    ) -> dict[str, Any]:
+        """What people read instead of an agent's name; keys, scopes and the record keep the
+        name. People go by it, so only a person sets it, in a strong sign-in; no agent does,
+        for itself or another."""
+        scope = f"principal:{principal_id}"
+        person_strong(request, who, MANAGE, scope)
+
+        def run() -> dict[str, Any]:
+            target = target_of(principal_id)
+            try:
+                core.identities.set_display_name(target.id, body.display_name)
+            except IdentityError as exc:
+                raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from None
+            return one(who, target)
+
+        return perform(
+            core, who, MANAGE, run, scope=scope, detail=f"display_name={body.display_name!r}"
+        )
+
     @api.get("/principals")
     def principals(who: CallerDep) -> list[dict[str, Any]]:
         def run() -> list[dict[str, Any]]:
             times = core.identities.times()
             connected = core.identities.connected()
+            shown = core.identities.display_names()
             tokens = core.identities.token_kinds()
             clients = {c.principal for c in core.oauth.connections() if c.live}
             return [
-                _view(core, who, p, times, connected)
+                _view(core, who, p, times, connected, shown)
                 | (
                     # How an agent connects: with a person's own sign-in, a key, a secret URL.
                     {
@@ -125,7 +170,7 @@ def routes(api: APIRouter, core: Core) -> None:
             maker = core.identities.created_by(target.id)
             named = core.identities.get(maker) if maker else None
             answer = {
-                **_view(core, who, target, core.identities.times(), core.identities.connected()),
+                **one(who, target),
                 "created_by": named.name if named else None,
             }
             if target.kind is Kind.PERSON:
@@ -141,12 +186,11 @@ def routes(api: APIRouter, core: Core) -> None:
         """Make an agent a connection of another agent, or an agent of its own again. It
         changes how people see and choose it, not what it may do; but tasks for the one then
         go to the other, so it takes a strong sign-in and the right on both."""
-        manage = "core.principal.manage"
-        person_strong(request, who, manage, f"principal:{principal_id}")
+        person_strong(request, who, MANAGE, f"principal:{principal_id}")
 
         def run() -> dict[str, Any]:
             target = target_of(principal_id)
-            if body.agent and core.permissions.mode(who, manage, f"principal:{body.agent}") not in (
+            if body.agent and core.permissions.mode(who, MANAGE, f"principal:{body.agent}") not in (
                 Mode.FREE,
                 Mode.REPORT,
             ):
@@ -155,12 +199,12 @@ def routes(api: APIRouter, core: Core) -> None:
                 core.identities.set_connection_of(target.id, body.agent)
             except IdentityError as exc:
                 raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from None
-            return _view(core, who, target, core.identities.times(), core.identities.connected())
+            return one(who, target)
 
         return perform(
             core,
             who,
-            manage,
+            MANAGE,
             run,
             scope=f"principal:{principal_id}",
             detail=f"connection_of={body.agent}",
