@@ -219,6 +219,44 @@ def all_status(core: Core) -> list[TopicStatus]:
     return sorted(found.values(), key=lambda s: rank.get(s.topic, len(rank)))
 
 
+def locked(exc: Locked) -> HTTPException:
+    where = str(exc)
+    message = (
+        "set on the server: clear it there to change it here"
+        if where == "environment"
+        else "this is set when the server is installed, not from a page"
+    )
+    return HTTPException(status.HTTP_409_CONFLICT, {"code": f"locked_{where}", "message": message})
+
+
+def _needs_vault() -> HTTPException:
+    return HTTPException(
+        status.HTTP_409_CONFLICT,
+        {"code": "needs_vault", "message": "needs the vault, or a credential on the server"},
+    )
+
+
+def save_one(core: Core, who: Principal, key: str, value: Any, detail: str) -> dict[str, Any]:
+    """Save one setting through ``perform``, for a caller that passed :func:`strong_session`."""
+
+    def run() -> Resolved:
+        setting = core.settings.get(key)
+        fixed = core.settings.resolved(key).source is Source.ENVIRONMENT
+        if setting.kind is Kind.PEOPLE and setting.editable and not fixed:
+            check_people(core, setting.normalise(value))
+        return core.settings.save(key, value, who.id)
+
+    try:
+        found = perform(core, who, MANAGE, run, detail=detail)
+    except Locked as exc:
+        raise locked(exc) from None
+    except SettingError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from None
+    except NoSecretStore:
+        raise _needs_vault() from None
+    return _setting_json(core, found)
+
+
 def routes(api: APIRouter, core: Core) -> None:
     def one(key: str) -> None:
         try:
@@ -246,23 +284,6 @@ def routes(api: APIRouter, core: Core) -> None:
 
         return perform(core, who, READ, run)
 
-    def locked(exc: Locked) -> HTTPException:
-        where = str(exc)
-        message = (
-            "set on the server: clear it there to change it here"
-            if where == "environment"
-            else "this is set when the server is installed, not from a page"
-        )
-        return HTTPException(
-            status.HTTP_409_CONFLICT, {"code": f"locked_{where}", "message": message}
-        )
-
-    def needs_vault() -> HTTPException:
-        return HTTPException(
-            status.HTTP_409_CONFLICT,
-            {"code": "needs_vault", "message": "needs the vault, or a credential on the server"},
-        )
-
     @api.patch("/settings")
     def save_settings(body: Changes, request: Request, who: CallerDep) -> dict[str, Any]:
         for key in body.changes:
@@ -288,7 +309,7 @@ def routes(api: APIRouter, core: Core) -> None:
                 {"code": "refused", "message": str(exc), "refused": exc.why},
             ) from None
         except NoSecretStore:  # the vault went away after the check; nothing is saved
-            raise needs_vault() from None
+            raise _needs_vault() from None
         return {
             "settings": [_setting_json(core, r) for r in found],
             "cleared": sorted({key for r in found for key in r.cleared}),
@@ -298,23 +319,7 @@ def routes(api: APIRouter, core: Core) -> None:
     def save_setting(key: str, body: NewValue, request: Request, who: CallerDep) -> dict[str, Any]:
         one(key)
         strong_session(core, request, who, f"key={key}")
-
-        def run() -> Resolved:
-            setting = core.settings.get(key)
-            locked = core.settings.resolved(key).source is Source.ENVIRONMENT
-            if setting.kind is Kind.PEOPLE and setting.editable and not locked:
-                check_people(core, setting.normalise(body.value))
-            return core.settings.save(key, body.value, who.id)
-
-        try:
-            found = perform(core, who, MANAGE, run, detail=f"key={key}")
-        except Locked as exc:
-            raise locked(exc) from None
-        except SettingError as exc:
-            raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from None
-        except NoSecretStore:
-            raise needs_vault() from None
-        return _setting_json(core, found)
+        return save_one(core, who, key, body.value, f"key={key}")
 
     @api.delete("/settings/{key}")
     def clear_setting(key: str, request: Request, who: CallerDep) -> dict[str, Any]:
@@ -327,7 +332,7 @@ def routes(api: APIRouter, core: Core) -> None:
         except Locked as exc:
             raise locked(exc) from None
         except NoSecretStore:
-            raise needs_vault() from None
+            raise _needs_vault() from None
         return _setting_json(core, found)
 
     @api.post("/settings/mail/test")
