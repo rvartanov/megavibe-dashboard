@@ -278,7 +278,7 @@ A problem is `{"detail": {"code", "message", "reason"}}`; the interface translat
 | `GET /certificates` | `system.certificate.read` |
 | `GET /machines`, `GET /machines/{name}` | `system.machine.read` |
 | `POST /machines` `{name}`, `POST /machines/{name}/code`, `DELETE /machines/{name}` | `system.machine.manage`; for the two `POST`s a person needs a fresh strong sign-in |
-| `POST /machines/{name}/expected` `{items: [{kind, name}]}` | `system.inventory.expect` |
+| `POST /machines/{name}/expected` `{items: [{kind, name}], ahead?}` | `system.inventory.expect` |
 | `POST /agent/enrol` `{machine, code, version}` | none: the one-time code is the credential |
 | `GET /agent/desired`, `POST /agent/report`, `POST /agent/applied` `{revision, ok, code}`, `POST /agent/checks` `{results}` (results of [monitoring checks](monitoring.md#checks-measured-on-the-machine)) | `system.agent.poll`, `system.agent.report` (the agent's own machine) |
 | `POST /agent/checks/late` `{results: [... age_seconds]}` | `system.agent.report` (the agent's own machine); what it measured while MVD was away |
@@ -435,6 +435,16 @@ stays listed for 8 days, so a job that runs every night gives one case and can s
 Restarts, updates, another state or image give no notice. Ports on the loopback address
 do not count, and ports from 32768 up count per program, because they change by themselves.
 A name that has been gone for 90 days is forgotten and counts as new when it returns.
+
+Whoever is about to install or start something can say so ahead: `ahead: true` with that call, or
+in the tool `machine_expect`. The names, at most 10 and exactly as the machine will report them
+(`job.service`, `job.timer`, a container's name, a port below 32768; at most 64 characters), may
+then come within a day without a case. A numbered instance such as `job@1.service` is reported
+as `job@.service`, so announce that; a container without a name of its own gets one by chance and
+cannot be announced. What comes later is new. A name the machine had before is
+marked as expected, as without `ahead`. The audit log keeps the announced names. Errors in the
+logs cannot be announced, anything with another name still gives its case, and the Concierge AI
+cannot announce.
 
 ### Errors in the logs
 

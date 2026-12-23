@@ -284,6 +284,8 @@ STAYS: Mapping[str, str] = {
 # carries an address outside MVD: ``link`` of a notice is a page of MVD, a mail gets none.
 SENDS = frozenset({"mail_person", "notify_person"})
 NOT_OFFERED: Mapping[str, tuple[str, ...]] = {
+    # What an approver reads of the names is cut off, and it starts nothing on a machine itself.
+    "machine_expect": ("ahead",),
     "machine_action_run": ("wait",),  # MVD decides, as it is part of the call that is approved
     "machine_stop": ("all", "session"),  # it opens no session; all is for a person
     "mail_person": ("link",),
