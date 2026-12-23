@@ -68,6 +68,9 @@ class TaskPort(Protocol):
         given in a conversation, whose words are there, nor one that someone else has put on
         waiting and said nothing about since."""
 
+    def writers(self, who: Principal, task: str) -> tuple[tuple[str, str | None], ...]:
+        """Everyone but ``who`` who made, changed or commented on a task, as in ``by``."""
+
 
 class TaskBridge:
     """Holds the port and every source's mirror; without a tasks domain, neither."""

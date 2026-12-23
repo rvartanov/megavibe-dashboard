@@ -17,7 +17,7 @@ authority and mode, and the proposal is used in the action's transaction.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from typing import TypeVar
 
@@ -108,6 +108,23 @@ class Core:
             return None
         risky = tuple(a.name for a in self.actions if a.risk is Risk.RISKY)
         return replace(person, restriction=Restriction(("*", *risky)), via=via)
+
+    def all_of(self, refs: Iterable[tuple[str, str | None]]) -> Principal | None:
+        """Principals by id, with the role each acts as, each within the next: what they may all
+        do now. None without any, or when one of them has no access any more."""
+        found: Principal | None = None
+        for ref, name in refs:
+            who = self.identities.get(ref)
+            if who is None or not who.active:
+                return None
+            if name is not None:
+                role = self.roles.role_by_name(name)
+                held = self.roles.live_assignment_of(role.id, who) if role and role.active else None
+                if role is None or held is None:
+                    return None
+                who = replace(who, assignment=held.id, role=role.name, roles=(role.name,))
+            found = replace(who, within=found)
+        return found
 
     def refuse_lapsed(
         self,
