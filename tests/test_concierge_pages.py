@@ -29,7 +29,7 @@ from test_concierge_ai import (
 
 from mvd.concierge import runner
 from mvd.core.context import Core
-from mvd.core.identity import Principal
+from mvd.core.identity import Kind, Principal
 from mvd.core.mcp import run_tool, tools_of
 from mvd.system import model
 
@@ -231,3 +231,36 @@ def test_a_plan_is_no_change_and_one_check_runs_at_a_time(
     assert ran == ["vault_move", "vault_move"]
     assert "name one check" in str(provider.results())
     assert _said(core, thread)[0].count("vault_move") == 1
+
+
+def test_an_agent_announces_what_it_is_about_to_start(
+    core: Core, maintainer: Principal, machine: dict[str, str]
+) -> None:
+    agent = core.identities.add("agent-a", Kind.AGENT)
+    core.permissions.grant(agent, by=maintainer, pattern="system.inventory.expect")
+    given = {"machine": "server-a", "items": [{"kind": "service", "name": "job.service"}]}
+    tool = tools_of(core)["machine_expect"]
+    first = run_tool(core, agent, tool, given)
+    assert not first.is_error, first.content
+    assert first.structured_content["announced"] == []
+    done = run_tool(core, agent, tool, given | {"ahead": True})
+    assert done.structured_content["announced"] == ["service job.service"]
+    wrong = run_tool(core, agent, tool, given | {"ahead": "yes"})
+    assert wrong.is_error
+
+
+def test_the_concierge_cannot_announce(
+    core: Core, maintainer: Principal, machine: dict[str, str], fake: Callable[..., Any]
+) -> None:
+    right = "system.inventory.expect"
+    person = _person(core, maintainer, "person-a", right)
+    _agent(core, maintainer, right)
+    _on(core)
+    given = {"machine": "server-a", "items": [{"kind": "service", "name": "job.service"}]}
+    provider = fake(_answer("", ("machine_expect", given | {"ahead": True})), _answer("No."))
+    _ask(core, person, strong=True)
+    runner.run_once(core)
+    (result,) = provider.results()
+    assert result["is_error"]
+    assert "ahead" in result["content"]
+    assert core.approvals.pending_for(person) == []
