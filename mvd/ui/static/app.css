@@ -131,8 +131,12 @@
 .mvd-reveal{display:grid;gap:var(--space-2);margin-top:var(--space-2)}
 .mvd-reveal[hidden],.mvd-item [hidden],.mvd-confirm[hidden]{display:none}
 .mvd-reveal__value{font-family:var(--font-mono)}
-.mvd-vault-search{align-items:flex-end;margin-bottom:var(--space-3)}
+.mvd-vault-search{align-items:flex-end;flex-wrap:nowrap;gap:var(--space-2);margin-bottom:var(--space-3)}
 .mvd-vault-search .ds-field{margin:0;flex:0 1 24rem;min-width:0}
+.mvd-vault-search .ds-btn{flex:none;margin:0}
+.mvd-folder__mark::before{content:"\25B8";display:inline-block;color:var(--secondary)}
+.mvd-folder[open]>summary .mvd-folder__mark::before{transform:rotate(90deg)}
+.mvd-item__more{flex-basis:100%;margin-top:0}
 .mvd-item__name{display:flex;align-items:center;gap:var(--space-2)}
 .mvd-proposals{list-style:none;margin:0 0 var(--space-4);padding:0;display:grid;gap:var(--space-3)}
 .mvd-thread{margin-bottom:var(--space-4)}
