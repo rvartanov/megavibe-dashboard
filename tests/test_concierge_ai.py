@@ -1407,13 +1407,24 @@ def test_a_refusal_says_why_without_the_providers_words(
     assert "made-up-key" not in str(caught.value)
 
 
-def test_no_connection_and_a_broken_answer(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(
+    ("error", "free"),
+    [
+        (httpx2.ConnectError, True),  # nothing was sent
+        (httpx2.ConnectTimeout, True),
+        (httpx2.ReadTimeout, False),  # it was, and may be charged
+        (httpx2.RemoteProtocolError, False),
+    ],
+)
+def test_only_a_request_that_was_never_sent_costs_nothing(
+    monkeypatch: pytest.MonkeyPatch, error: type[httpx2.TransportError], free: bool
+) -> None:
     def gone(_: httpx2.Request) -> httpx2.Response:
-        raise httpx2.ConnectError("no route")
+        raise error("no route")
 
     with pytest.raises(model.ModelError) as caught:
         _send(monkeypatch, gone)
-    assert (caught.value.code, caught.value.free) == ("provider_unreachable", False)
+    assert (caught.value.code, caught.value.free) == ("provider_unreachable", free)
 
 
 def test_nobody_waits_for_a_silent_provider_that_may_not_go_on(
