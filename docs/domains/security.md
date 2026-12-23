@@ -80,6 +80,11 @@ Under `/api/security`, JSON:
 - `GET /search?q=`: folder and item names that hold `q`, case-insensitive, in folders the
   caller may list. Values are never searched.
 
+- `POST /secrets/use` (`folder`, `name`, `setting`): copy a value into a secret setting ("Choose
+  from the vault" at Settings). It asks the same recent passkey as showing a value and
+  counts as one, and it needs the right to read the item and the right to change settings. The
+  value is not in the answer. It is a copy: after a change of the item, choose it again.
+
 A program uses a bearer token. A person in the browser must have signed in with a passkey in
 the last five minutes to read or change a value (otherwise 403: confirm again); a session
 from a token or a sign-in link does not count. They see at

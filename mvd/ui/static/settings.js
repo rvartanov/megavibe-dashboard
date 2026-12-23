@@ -17,6 +17,9 @@ const MANAGE = "core.settings.manage";
 // "Read the zones now" uses the read-only overview's own route with a fresh read.
 const DNS_READ = "system.dns.read";
 const DNS_API = "/api/system/dns?fresh=true";
+// Copying a value from the vault into a secret setting.
+const VAULT_API = "/api/security";
+const VAULT_READ = "security.secret.read";
 const GITHUB_API = "/api/security/github/check";
 
 // state → design-system tone, icon and word: never colour alone.
@@ -190,7 +193,8 @@ function fieldHtml(ctx, s, may, secrets, clears) {
       <input class="ds-input" id="${id}" name="value" type="password" autocomplete="new-password" data-1p-ignore data-lpignore="true" maxlength="16384" data-was=""${s.present ? ` aria-describedby="${id}-replaces"` : ""}>
       ${hint}<span class="ds-hint">${esc(state)}</span></label>
       ${s.present ? `<p class="ds-hint mvd-settings__clears" id="${id}-replaces" data-replaces hidden>${iconSvg("triangle-alert", { size: 16 })}<span>${esc(t("settings.secret.replaces"))}</span></p>` : ""}
-      ${s.present ? `<div class="mvd-form-actions"><button class="ds-btn" type="button" data-clear aria-describedby="${id}-name">${esc(t("settings.secret.remove"))}</button></div>` : ""}${said}</div>`;
+      ${s.present ? `<div class="mvd-form-actions"><button class="ds-btn" type="button" data-clear aria-describedby="${id}-name">${esc(t("settings.secret.remove"))}</button></div>` : ""}
+      ${ctx.mayPick ? `<details class="mvd-mon-more" data-pick><summary aria-describedby="${id}-name">${esc(t("settings.pick"))}</summary><p class="ds-muted">${esc(t("settings.pick.loading"))}</p></details>` : ""}${said}</div>`;
   }
   // Back to the default is its own button: it takes effect at once, like removing a secret.
   const reset = s.source === "saved"
@@ -246,6 +250,28 @@ function keepTyped(root, saved) {
       else field.querySelector('[name="value"]').value = value;
     }
   };
+}
+
+// "Choose from the vault": the names a person may see there; those that look like the setting
+// ("anthropic" for its key) come first. The value itself never comes to this page.
+async function fillPick(ctx, fold) {
+  const { t, json } = ctx;
+  const { key } = fold.closest("[data-key]").dataset;
+  const { folders, reserved } = await json(`${VAULT_API}/folders`);
+  const lists = await Promise.all(folders.filter((f) => !reserved.includes(f)).map((f) => json(`${VAULT_API}/folders/${f.split("/").map(encodeURIComponent).join("/")}/items`)));
+  const word = key.split(".").pop().split("_")[0];
+  const fits = (i) => `${i.folder}/${i.name}`.toLowerCase().includes(word);
+  const items = lists.flatMap((l) => l.items.map((name) => ({ folder: l.folder, name })));
+  items.sort((a, b) => fits(b) - fits(a));
+  const id = `pick-${key.replace(/[^a-z0-9]/g, "-")}`;
+  const drawn = document.createElement("div");
+  drawn.innerHTML = items.length
+    ? `<label class="ds-field" for="${id}"><span class="ds-label">${esc(t("settings.pick.which"))}</span><select class="ds-select" id="${id}">${items
+      .map((i) => `<option data-folder="${esc(i.folder)}" data-name="${esc(i.name)}">${esc(`${i.folder} / ${i.name}`)}</option>`).join("")}</select>
+      <span class="ds-hint">${esc(t("settings.pick.hint"))}</span></label>
+      <div class="mvd-form-actions"><button class="ds-btn" type="button" data-pick-use>${esc(t("settings.pick.use"))}</button></div>`
+    : `<p class="ds-muted">${esc(t("settings.pick.none"))}</p>`;
+  fold.querySelector(":scope > p")?.replaceWith(drawn);
 }
 
 function aboutHtml(ctx, line) {
@@ -384,6 +410,7 @@ export async function showSettings(ctx) {
   const { main, t, json } = ctx;
   const [answer, status, me] = await Promise.all([json(API), json(`${API}/status`), json("/api/core/me")]);
   const may = (me.actions || []).includes(MANAGE);
+  ctx.mayPick = may && (me.actions || []).includes(VAULT_READ);
   const mayDns = (me.actions || []).includes(DNS_READ);
   const labels = Object.fromEntries(answer.settings.map((s) => [s.key, s.label]));
   const byKey = Object.fromEntries(answer.settings.map((s) => [s.key, s]));
@@ -549,7 +576,38 @@ export async function showSettings(ctx) {
     if (event.target.matches("form[data-save]")) saveCard(event.target);
   });
 
+  // ``toggle`` does not bubble, so it is caught on the way down.
+  root.addEventListener("toggle", (event) => {
+    const fold = event.target;
+    if (!fold.matches("[data-pick]") || !fold.open || fold.dataset.filled) return;
+    fold.dataset.filled = "yes";
+    fillPick(ctx, fold).catch((error) => {
+      delete fold.dataset.filled;
+      fold.open = false;
+      fail(fold, error);
+    });
+  }, true);
+
   root.addEventListener("click", async (event) => {
+    const pick = event.target.closest("button[data-pick-use]");
+    if (pick) {
+      const { key } = pick.closest("[data-key]").dataset;
+      const { folder, name } = pick.closest("[data-pick]").querySelector("select").selectedOptions[0].dataset;
+      hush(pick);
+      pick.disabled = true;
+      try {
+        const changed = await json(`${VAULT_API}/secrets/use`, { method: "POST", body: JSON.stringify({ folder, name, setting: key }) });
+        // It waits for a person: nothing is copied yet.
+        if (changed.status) throw Object.assign(new Error("waits"), { status: 202 });
+        await afterOne(key, "[data-pick] > summary", t("settings.pick.used", { name: t(labels[key]), item: `${folder} / ${name}` }), changed);
+        followStatus(ctx, byKey[key].topic, byKey);
+      } catch (error) {
+        pick.disabled = false;
+        const why = { 404: "vault.error.not_found", 429: "vault.error.too_many", 503: "vault.error.unavailable" }[error.status];
+        fail(pick, error, why);
+      }
+      return;
+    }
     const clear = event.target.closest("button[data-clear]");
     if (clear) {
       const key = clear.closest("[data-key]").dataset.key;
