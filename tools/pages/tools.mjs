@@ -77,6 +77,17 @@ try {
   await page.locator(".mvd-figure-page").waitFor();
   assert.equal(await updated.innerText(), "");
 
+  // The sign-in page of a local entrance (ADR 0013 A.5): the password, and nothing else.
+  const ways = { passkey: false, password: true, token: false, link: false, remember: false };
+  const home = await browser.newContext({ ...ANSWERED, locale: "en-GB", viewport: { width: 390, height: 844 } });
+  const local = await home.newPage();
+  local.on("pageerror", (error) => problems.push(error.message));
+  await local.route("**/api/core/session/methods", (route) => route.fulfill({ json: ways }));
+  await local.goto(`${base}/`);
+  await local.locator(".mvd-password-signin").waitFor();
+  assert.equal(await local.locator(".mvd-signin button").count(), 1, "one way to sign in");
+  assert.match(await local.locator(".mvd-signin").innerText(), /usual address/);
+
   assert.deepEqual(problems, []);
   console.log(`${name} page tools: 0 problems`);
 } finally {

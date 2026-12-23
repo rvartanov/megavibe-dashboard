@@ -158,6 +158,7 @@ CSP = (
     "connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; "
     "form-action 'self'"
 )
+HSTS = "Strict-Transport-Security"
 SECURITY_HEADERS = {
     "Content-Security-Policy": CSP,
     "X-Content-Type-Options": "nosniff",
@@ -165,7 +166,7 @@ SECURITY_HEADERS = {
     "Cross-Origin-Opener-Policy": "same-origin",
     "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
     # Browsers ignore this over plain http; behind the https proxy it pins https.
-    "Strict-Transport-Security": "max-age=31536000",
+    HSTS: "max-age=31536000",
 }
 
 
@@ -199,6 +200,7 @@ def build_core(
     origins: Sequence[str] = (),
     consent_origin: str | None = None,
     public_origins: Sequence[str] = (),
+    local_origins: Sequence[str] = (),
     monitoring_registry: Path | None = None,
     system_settings: system.Settings | None = None,
     oauth_fetch: oauth.Fetcher = oauth.fetch_metadata,
@@ -209,6 +211,7 @@ def build_core(
     passkeys work on; none means passkeys are off and tokens still work. ``consent_origin``,
     one of them, is where a person decides on an OAuth request that came in on another;
     ``public_origins``, also among them, are public entrances (ADR 0013 A).
+    ``local_origins`` are addresses on the home network, not among them (ADR 0013 A.5).
     ``monitoring_registry`` is the monitoring registry file (default: the environment);
     ``system_settings`` say where Caddy and Tailscale are (default: the environment);
     ``mail_sender`` sends MVD's own mail (default: the mail settings in force, from the
@@ -219,7 +222,7 @@ def build_core(
         domains = [monitoring.domain(settings) if d.name == "monitoring" else d for d in domains]
     if system_settings is not None:
         domains = [system.domain(system_settings) if d.name == "system" else d for d in domains]
-    allowed = Origins(origins, consent_origin, public_origins)
+    allowed = Origins(origins, consent_origin, public_origins, local_origins)
     store = Store(Path(data_dir) / DATABASE, database_schemas(domains))
     actions = ActionRegistry()
     for domain in domains:
@@ -811,10 +814,13 @@ def create_app(core: Core, public_listener: bool = False) -> FastAPI:
         # whatever the proxy in front of it passes on. On the public listener that holds for
         # every request; on the private one also for a public entrance's host.
         is_public = public_listener or core.origins.public_host(request.headers.get("host"))
-        public.mark(request.scope, is_public)
+        is_local = core.origins.on_local(request.headers.get("host"))
+        public.mark(request.scope, is_public, is_local)
         if is_public and public.refused(request.method, request.url.path, request.headers):
             return JSONResponse({"detail": "not on this address"}, status_code=403)
-        sid = request.cookies.get(COOKIE) if is_public else None
+        if is_local and public.closed_sign_in(request.method, request.url.path):
+            return JSONResponse({"detail": "not on this address"}, status_code=403)
+        sid = request.cookies.get(COOKIE) if is_public or is_local else None
         if sid:
             remembered = await run_in_threadpool(core.sessions.is_remembered, sid)
             if remembered:
@@ -838,6 +844,8 @@ def create_app(core: Core, public_listener: bool = False) -> FastAPI:
         ):
             response.headers["Permissions-Policy"] = WITH_MICROPHONE
         for name, value in SECURITY_HEADERS.items():
+            if name == HSTS and public.on_local(request.scope):
+                continue  # it holds for every port of that name, also of plain pages there
             response.headers.setdefault(name, value)
         if request.url.path.startswith("/api/") or request.url.path == public.API_DESCRIPTION:
             response.headers.setdefault("Cache-Control", "no-store")

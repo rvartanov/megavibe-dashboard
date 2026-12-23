@@ -80,7 +80,8 @@ const fromB64u = (text) => {
 const toB64u = (buffer) =>
   btoa(String.fromCharCode(...new Uint8Array(buffer))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 
-const passkeysSupported = () => Boolean(window.PublicKeyCredential && navigator.credentials);
+// Not on every address either: a passkey belongs to a name, so a local entrance has none.
+const passkeysSupported = () => methods.passkey && Boolean(window.PublicKeyCredential && navigator.credentials);
 
 // Asks the person to confirm with their passkey. True: done, and the session is new. A page
 // that hands over a function may ask to have this device remembered at the same time.
@@ -210,7 +211,7 @@ function showSignin(problem = "") {
   }[problem];
   main.innerHTML = `<section class="mvd-signin ds-card">${figure()}
     <h1>${esc(t("signin.title"))}</h1>
-    <p>${esc(t("signin.intro"))}</p>
+    <p>${esc(t(methods.passkey ? "signin.intro" : "signin.intro_local"))}</p>
     ${message ? `<p class="ds-callout ds-callout--danger" role="alert">${esc(t(message))}</p>` : ""}
     ${methods.remember ? `<label class="ds-check"><input type="checkbox" name="remember" aria-describedby="remember-hint"${remembered.get(REMEMBER_KEY) === "1" ? " checked" : ""}><span>${esc(t("signin.remember"))}</span></label>
     <p id="remember-hint" class="ds-hint">${esc(t("signin.remember_hint"))}</p>` : ""}
@@ -331,7 +332,8 @@ async function showPasskeys() {
     <p id="passkeys-status" role="status"></p>${list}
     <form class="mvd-passkey-add"><label class="ds-field"><span class="ds-label">${esc(t("passkeys.name"))}</span>
     <input class="ds-input" name="name" maxlength="60" autocomplete="off"><span class="ds-hint">${esc(t("passkeys.name_hint"))}</span></label>
-    <button class="ds-btn ds-btn--primary" type="submit"${passkeysSupported() ? "" : " disabled"}>${esc(t("passkeys.add"))}</button></form>
+    <button class="ds-btn ds-btn--primary" type="submit"${passkeysSupported() ? "" : " disabled"}${methods.passkey ? "" : ` aria-describedby="passkeys-local"`}>${esc(t("passkeys.add"))}</button>
+    ${methods.passkey ? "" : `<p id="passkeys-local" class="ds-hint">${esc(t("passkeys.local"))}</p>`}</form>
     <p class="ds-muted">${esc(t("passkeys.recovery"))}</p>
     <section class="mvd-password-methods" aria-labelledby="password-methods-title"></section>
     <div class="mvd-account-more"></div>`;

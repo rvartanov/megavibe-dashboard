@@ -104,6 +104,13 @@ def build_parser(lang: str) -> argparse.ArgumentParser:
         help=t("cli.help.public_origin"),
     )
     serve.add_argument(
+        "--local-origin",
+        action="append",
+        default=[],
+        metavar="URL",
+        help=t("cli.help.local_origin"),
+    )
+    serve.add_argument(
         "--public-listen",
         metavar="HOST:PORT",
         help=t("cli.help.public_listen"),
@@ -1103,6 +1110,7 @@ def _serve_until_stopped(args: argparse.Namespace, lang: str) -> int:
             origins=args.origin,
             consent_origin=args.consent_origin,
             public_origins=args.public_origin,
+            local_origins=args.local_origin,
             monitoring_registry=args.monitoring_registry,
             system_settings=system,
         )
