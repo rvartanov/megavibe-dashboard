@@ -558,7 +558,8 @@ def test_an_invalid_zone_list_on_the_server_reads_no_dns(
             [dns.ZONES],
         )
         assert client.get("/api/system/dns?fresh=true").status_code != 200
-        tools = {t.name: t for t in system_web.tools(core, dns.SharedDns(), SharedOrders())}
+        page = system_web.router(core)
+        tools = {t.name: t for t in system_web.tools(core, dns.SharedDns(), SharedOrders(), page)}
         with pytest.raises((ToolError, HTTPException)) as refused:
             tools["dns_records"].handler(who, {"fresh": True})
         assert "dns_settings_invalid" in str(getattr(refused.value, "detail", refused.value))

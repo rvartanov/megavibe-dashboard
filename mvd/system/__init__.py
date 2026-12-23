@@ -184,7 +184,7 @@ def domain(settings: Settings | None = None) -> Domain:
         return web.router(core, settings, shared, dns, orders)
 
     def tools(core: Core) -> list[Tool]:
-        return web.tools(core, dns, orders)
+        return web.tools(core, dns, orders, router(core))
 
     def health(core: Core) -> Health:
         try:

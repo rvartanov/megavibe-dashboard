@@ -453,6 +453,13 @@ def test_every_reading_tool_is_given_or_withheld_on_purpose(core: Core) -> None:
     assert "vault_read" in runner.WITHHELD
 
 
+def test_every_changing_tool_is_given_or_left_out_on_purpose(core: Core) -> None:
+    changing = {t.name for t in tools_of(core).values() if not t.read_only}
+    lists = (runner.CHANGES, runner.LATER, runner.STAYS)
+    assert changing == {name for found in lists for name in found}
+    assert len(changing) == sum(len(found) for found in lists)  # each in one of them
+
+
 def test_what_is_risky_waits_for_an_approval(core: Core, maintainer: Principal) -> None:
     assert not set(runner.CHANGES) & set(runner.LATER)
     assert set(runner.LATER) <= set(tools_of(core))

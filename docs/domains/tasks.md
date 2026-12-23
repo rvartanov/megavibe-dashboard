@@ -130,7 +130,7 @@ owns ([concierge](concierge.md)).
 `board_list`, `task_list` (`owner` is `me` by default: you, your roles and your groups;
 `anyone` for all you may read; at most `limit` tasks, `more` says there are others),
 `task_get`, `task_create`, `task_update` (with the `version` you read), `task_move`,
-`task_close`, `task_reopen`, `task_comment` and `task_undo`. Same rights, modes and audit as
+`task_close`, `task_reopen`, `task_comment`, `task_undo`, `board_create` and `board_change`. Same rights, modes and audit as
 the API.
 
 To let a role such as `concierge` work with tasks, give it the template `task-editor` with

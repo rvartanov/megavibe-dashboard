@@ -25,6 +25,7 @@ from mvd.core.context import Core
 from mvd.core.identity import Principal
 from mvd.core.mcp import RESERVED
 from mvd.core.paths import InsecurePathError
+from mvd.core.route_tools import route_tool
 from mvd.core.sessions import COOKIE
 from mvd.core.settings import READ as SETTINGS_READ
 from mvd.core.settings import SECRET_FOLDER
@@ -528,6 +529,15 @@ def tools(core: Core, settings: Settings | None = None) -> list[Tool]:
         "name": {"type": "string", "minLength": 1, "maxLength": 128},
     }
     return [
+        route_tool(
+            router(core, settings),
+            "create_folder",
+            "vault_folder_create",
+            "Make a folder in the vault, inside one you may do this in; one at the top needs the"
+            " right on every folder.",
+            action=actions.FOLDER_CREATE,
+            read_only=False,
+        ),
         Tool(
             "vault_folders",
             "The vault folders you may see. Item names and values need their own rights.",
