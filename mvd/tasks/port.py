@@ -162,6 +162,13 @@ class Port:
                 found.append(TaskTurn(task.id, task.scope, len(both), last, by))
         return found
 
+    def writers(self, who: Principal, task: str) -> tuple[tuple[str, str | None], ...]:
+        own = self._core.identities.party(who.id)
+        number = int(task.removeprefix("T-"))
+        wrote = [(author, role) for _, author, role, _ in self._store.changes(number)]
+        said = [(c["author"], c["role"]) for c in self._store.comments(number)]
+        return tuple(dict.fromkeys(w for w in wrote + said if w[0] not in own))
+
     def _put(self, who: Principal, task: Task, fields: dict[str, Any]) -> None:
         to = fields.get("status", task.status)
         name = "updated"
