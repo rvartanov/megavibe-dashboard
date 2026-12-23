@@ -11,6 +11,7 @@ grants authority.
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
@@ -88,6 +89,10 @@ ROLES = (
         (THREAD_READ, THREAD_REPLY, CASE_READ, CASE_NOTE, CASE_CLOSE, PUSH_SEND),
     ),
 )
+
+
+# The agent that did it, in an actor of the audit log.
+_AGENT = re.compile(r"\bagent:([a-z0-9._-]+)")
 
 
 class NewAgent(BaseModel):
@@ -729,10 +734,13 @@ def watching_roles(core: Core) -> list[str]:
     ]
 
 
-def wake_case_watchers(core: Core) -> None:
-    """A new, renewed or cleared case wakes the Concierge and every watching role."""
+def wake_case_watchers(core: Core, by: str = "") -> None:
+    """A new, renewed or cleared case wakes the Concierge and every watching role, but not the
+    agent ``by`` whose own work cleared it: that would wake it for what it just did."""
+    found = _AGENT.search(by)
+    own = core.identities.by_name(found[1]) if found else None
     for name in dict.fromkeys([CONCIERGE, *watching_roles(core)]):
-        core.wakes.wake_role(name)
+        core.wakes.wake(i for i in core.wakes.role_holders(name) if own is None or i != own.id)
 
 
 def links(core: Core) -> dict[str, LinkResolver]:
@@ -837,7 +845,7 @@ DOMAIN = Domain(
     listen=lambda core: case_signals.listen(
         Cases(
             core.store,
-            on_signal=lambda: wake_case_watchers(core),
+            on_signal=lambda by: wake_case_watchers(core, by),
             on_open=lambda kind: push_case_watchers(core, kind),
         ),
         core.events.subscribe,

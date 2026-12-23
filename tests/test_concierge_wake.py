@@ -107,6 +107,32 @@ def test_a_watching_role_is_woken_on_opened_and_resolved_incidents(core: Core) -
     assert sorted(inbox.entities) == sorted([concierge.id, watcher.id])
 
 
+def test_nobody_is_woken_for_a_case_that_its_own_work_cleared(core: Core) -> None:
+    person, concierge, _ = _setup(core)
+    watcher = _watcher(core, person, watch=True)
+    opened = {"check": "c1", "incident": 1, "severity": "high", "status": "down", "system": "s"}
+    core.events.publish("monitoring.incident.opened", "monitoring", opened)
+    core.wakes.deliver_due(Inbox(), now=T0)
+    inbox = Inbox()
+    by = f"role:concierge via agent:{concierge.name}"
+    closed = {"check": "c1", "incident": 1, "how": "manual"}
+    core.events.publish("monitoring.incident.closed", by, closed)
+    core.wakes.deliver_due(inbox, now=T0 + timedelta(minutes=2))
+    assert inbox.entities == [watcher.id]
+
+
+def test_who_only_ran_the_checks_still_hears_that_it_recovered(core: Core) -> None:
+    _, concierge, _ = _setup(core)
+    opened = {"check": "c1", "incident": 1, "severity": "high", "status": "down", "system": "s"}
+    core.events.publish("monitoring.incident.opened", "monitoring", opened)
+    core.wakes.deliver_due(Inbox(), now=T0)
+    inbox = Inbox()
+    closed = {"check": "c1", "incident": 1, "how": "recovered"}
+    core.events.publish("monitoring.incident.closed", f"agent:{concierge.name}", closed)
+    core.wakes.deliver_due(inbox, now=T0 + timedelta(minutes=2))
+    assert inbox.entities == [concierge.id]
+
+
 def test_a_wildcard_grant_does_not_make_a_role_watch(core: Core) -> None:
     from mvd.concierge import watching_roles
 
