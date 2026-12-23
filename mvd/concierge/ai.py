@@ -94,6 +94,7 @@ SETTINGS = (
         default=100,
         minimum=1,
         maximum=1000,
+        more=True,
         hint="settings.concierge.dollars_per_month.hint",
     ),
     Setting(
@@ -104,6 +105,7 @@ SETTINGS = (
         default=20,
         minimum=1,
         maximum=200,
+        more=True,
         hint="settings.concierge.answers_per_hour.hint",
     ),
     Setting(
@@ -113,6 +115,7 @@ SETTINGS = (
         TOPIC,
         default=OFF,
         choices=(OFF, ASKS, UNDOABLE),
+        more=True,
         hint="settings.concierge.alone.hint",
     ),
     Setting(
@@ -122,6 +125,7 @@ SETTINGS = (
         TOPIC,
         default=DEFAULT_LANGUAGE,
         choices=LANGUAGES,
+        more=True,
         hint="settings.concierge.note_language.hint",
     ),
 )
@@ -136,6 +140,8 @@ LOOKS_PER_DAY = 3  # at one subject, so a check that comes and goes costs little
 # It did not get to look, through no fault of the case: it looks again.
 AGAIN = ("stopped", "server stops", "left behind")
 WARN = 0.8  # of the limit
+KEY_CODES = ("key_refused", "model_missing")  # a person has to change something
+KEY_AGAIN = timedelta(minutes=5)
 
 
 _PLACE = "COALESCE(j.thread, j.case_id, j.task)"
@@ -201,6 +207,7 @@ class Ready:
     who: Principal  # the agent, acting as the role
     model: str
     key: str = field(repr=False)
+    about: str  # which key and model these are, for what the provider says about them
 
 
 def _iso(moment: datetime) -> str:
@@ -260,20 +267,25 @@ class Ai:
     def ready(self) -> Ready | None:
         if not self.on() or self.stopped() is not None:
             return None
+        about = self._about_key()  # first: a key that comes now is not blamed for this one
         who, key = self.agent(), self._core.settings.secret(KEY)
         if who is None or not key:
             return None
-        return Ready(who, self._core.settings.text(MODEL), key)
+        return Ready(who, self._core.settings.text(MODEL), key, about)
 
     def state(self) -> str:
-        """``off``, ``stopped``, ``not_set_up`` (no key), ``starting`` (the server makes its agent
-        within seconds), ``no_role`` (somebody took the role away), ``limit`` or ``ready``."""
+        """``off``, ``stopped``, ``not_set_up`` (no key), ``key_refused`` or ``model_missing``
+        (the provider does not take the key, or not for this model), ``starting`` (the server
+        makes its agent within seconds), ``no_role`` (somebody took the role away),
+        ``limit`` or ``ready``."""
         if not self.on():
             return "off"
         if self.stopped() is not None:
             return "stopped"
         if self.missing():
             return "not_set_up"
+        if (code := self.key_code()) in KEY_CODES:
+            return code
         if self.agent() is None:
             return "starting" if agent_id(self._core) is None else "no_role"
         # Not even the smallest request fits any more.
@@ -288,7 +300,7 @@ class Ai:
             return TopicStatus(
                 TOPIC, "not_set_up", "settings.status.concierge.missing", missing=self.missing()
             )
-        if state in ("starting", "no_role"):
+        if state in ("starting", "no_role", *KEY_CODES):
             how = "works" if state == "starting" else "problem"
             return TopicStatus(TOPIC, how, f"settings.status.concierge.{state}")
         values = {"spent": dollars(self.spent()), "limit": dollars(self.limit())}
@@ -299,6 +311,58 @@ class Ai:
         if state == "limit":
             return TopicStatus(TOPIC, "problem", "settings.status.concierge.limit", values=values)
         return TopicStatus(TOPIC, "problem", "settings.status.concierge.stopped")
+
+    # -- the key -----------------------------------------------------------------------
+
+    def _about_key(self) -> str:
+        saved = self._core.settings.resolved(KEY).set_at or "server"
+        return f"{saved} {self._core.settings.text(MODEL)}"
+
+    def key_code(self) -> str:
+        """What the provider said about this key and this model; empty when it takes them, or
+        when it was not asked."""
+        with self._core.store.reading() as conn:
+            row = conn.execute("SELECT about, code FROM concierge_ai_key").fetchone()
+        return str(row[1]) if row is not None and row[0] == self._about_key() else ""
+
+    def key_said(self, about: str, code: str) -> None:
+        """What a request says about the key it was made with (``Ready.about``), unless there is
+        another one by now. Only what changes is written."""
+        if about != self._about_key():
+            return
+        if code in KEY_CODES or self.key_code() in KEY_CODES:
+            self._keep_key(about, code)
+
+    def _keep_key(self, about: str, code: str) -> None:
+        with self._core.store.unit() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO concierge_ai_key (one, about, code, checked_at)"
+                " VALUES (1, ?, ?, ?)",
+                (about, code, _iso(self.now())),
+            )
+
+    def forget_key(self) -> None:
+        """Ask once more: a key in a file on the server can be another one after a restart."""
+        with self._core.store.unit() as conn:
+            conn.execute("DELETE FROM concierge_ai_key")
+
+    def check_key(self) -> None:
+        """Ask the provider whether it takes the key, once for each key and model; again after a
+        while when there was no clear answer. Several servers of one MVD ask it once."""
+        key = self._core.settings.secret(KEY)
+        if not self.on() or not key or self.stopped() is not None:
+            return
+        about = self._about_key()
+        with self._core.store.unit() as conn:
+            row = conn.execute("SELECT about, code, checked_at FROM concierge_ai_key").fetchone()
+            if row is not None and row[0] == about:
+                clear = row[1] in ("", *KEY_CODES)
+                if clear or str(row[2]) > _iso(self.now() - KEY_AGAIN):
+                    return
+            self._keep_key(about, "asking")
+        code = model.check(key, self._core.settings.text(MODEL))
+        if about == self._about_key():  # else another key came meanwhile, which is asked next
+            self._keep_key(about, code)
 
     # -- the emergency stop -----------------------------------------------------------
 

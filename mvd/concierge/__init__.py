@@ -22,9 +22,9 @@ from pydantic import BaseModel, Field
 
 from mvd.concierge import cases as case_signals
 from mvd.concierge.ai import ACTIONS as AI_ACTIONS
+from mvd.concierge.ai import KEY_CODES, SETTINGS, Ai
 from mvd.concierge.ai import READ as AI_READ
 from mvd.concierge.ai import RESUME as AI_RESUME
-from mvd.concierge.ai import SETTINGS, Ai
 from mvd.concierge.ai import STOP as AI_STOP
 from mvd.concierge.cases import (
     CASE_CLOSE,
@@ -181,7 +181,7 @@ def _answering(core: Core, ai: Ai, thread: Thread, messages: Sequence[Message]) 
         and datetime.now(UTC) - datetime.fromisoformat(messages[-1].created_at) < WAITS
         and person is not None
         and person.kind is Kind.PERSON
-        and ai.state() in ("ready", "limit")
+        and ai.state() in ("ready", "limit", *KEY_CODES)
     )
 
 

@@ -283,18 +283,21 @@ function jobsHtml(ctx, line) {
   }).join("")}</ul>`;
 }
 
-function cardHtml(ctx, topic, rows, line, byKey, may, secrets, mayDns, clearing, open) {
+function cardHtml(ctx, topic, rows, line, byKey, may, secrets, mayDns, clearing, open, more) {
   const { t } = ctx;
   const head = `<h2 id="settings-${topic}">${esc(t(`settings.topic.${topic}`))}</h2>`;
   const status = line ? statusLine(ctx, line, byKey) : "";
   const intro = `<p class="ds-muted">${esc(t(`settings.topic.${topic}.about`))}</p>`;
   const html = (list) => list.map((s) => fieldHtml(ctx, s, may, secrets, clearing.has(s.key))).join("");
-  // One Save for all that can be changed here, a password included.
-  const save = may && rows.some((s) => s.editable && (s.kind !== "secret" || secrets))
-    ? `<div class="mvd-settings__save"><button class="ds-btn ds-btn--primary" type="submit" aria-describedby="settings-${topic}">${esc(t("settings.save"))}</button>
-      <p class="mvd-settings__said" role="status" aria-live="polite"></p></div>`
-    : "";
-  const fields = save ? `<form class="mvd-settings__form" data-save>${html(rows)}${save}</form>` : html(rows);
+  // One Save for all that can be changed here, a password included. What nobody has to look at
+  // to get going is folded away below that, with a Save of its own.
+  const form = (list) => (may && list.some((s) => s.editable && (s.kind !== "secret" || secrets))
+    ? `<form class="mvd-settings__form" data-save>${html(list)}<div class="mvd-settings__save"><button class="ds-btn ds-btn--primary" type="submit" aria-describedby="settings-${topic}">${esc(t("settings.save"))}</button>
+      <p class="mvd-settings__said" role="status" aria-live="polite"></p></div></form>`
+    : html(list));
+  const rest = rows.filter((s) => s.more);
+  const fields = `${form(rows.filter((s) => !s.more))}${rest.length
+    ? `<details class="mvd-mon-more" data-more${more ? " open" : ""}><summary>${esc(t("settings.more"))}</summary>${form(rest)}</details>` : ""}`;
   let extra = "";
   if (topic === "mail" && may) {
     extra = `<div class="mvd-form-actions"><button class="ds-btn" type="button" data-mail-test>${esc(t("settings.mail.test"))}</button></div>`;
@@ -351,6 +354,32 @@ function saidFor(root, el) {
   return (card && card.querySelector(":scope > .mvd-settings__said")) || root.querySelector("#settings-status");
 }
 
+// What the server finds out after a save can take a moment (whether a provider takes a key): the
+// status line of its card follows that for a while, and what is wrong also comes next to Save.
+const FOLLOW = { every: 2000, times: 6 };
+function followStatus(ctx, topic, byKey, left = FOLLOW.times) {
+  const card = ctx.main.querySelector(`.mvd-settings [data-topic="${CSS.escape(topic)}"]`);
+  if (!left || !card) return;
+  setTimeout(async () => {
+    const summary = card.querySelector(":scope > details > summary");
+    let line = null;
+    try {
+      if (card.isConnected) line = (await ctx.json(`${API}/status`)).topics.find((l) => l.topic === topic);
+    } catch {
+      return; // the card keeps what it said; opening the page again reads it anew
+    }
+    if (!line || !card.isConnected) return;
+    const fresh = document.createElement("template");
+    fresh.innerHTML = statusLine(ctx, line, byKey);
+    const now = summary.querySelector(".mvd-settings__why")?.textContent;
+    if (fresh.content.querySelector(".mvd-settings__why")?.textContent !== now) {
+      summary.replaceChildren(summary.querySelector("h2"), fresh.content);
+      if (line.state === "problem" && line.reason) card.querySelector("form[data-save] .mvd-settings__save > .mvd-settings__said").textContent = ctx.t(line.reason, line.values || {});
+    }
+    followStatus(ctx, topic, byKey, left - 1);
+  }, FOLLOW.every);
+}
+
 export async function showSettings(ctx) {
   const { main, t, json } = ctx;
   const [answer, status, me] = await Promise.all([json(API), json(`${API}/status`), json("/api/core/me")]);
@@ -372,9 +401,10 @@ export async function showSettings(ctx) {
   // whatever was open before a redraw.
   const query = ctx.shownCard ? null : new URLSearchParams(location.hash.split("?")[1] || "").get("card");
   const wasOpen = new Set([...main.querySelectorAll(".mvd-settings__card:has(> details[open])")].map((el) => el.dataset.topic));
+  const moreOpen = new Set([...main.querySelectorAll(".mvd-settings__card:has([data-more][open])")].map((el) => el.dataset.topic));
   const isOpen = (topic) => wasOpen.has(topic) || topic === query || (!ctx.shownCard && lines[topic]?.state === "problem");
   const cards = topics
-    .map((topic) => cardHtml(ctx, topic, answer.settings.filter((s) => s.topic === topic), lines[topic], byKey, may, answer.secrets, mayDns, clearing, isOpen(topic)))
+    .map((topic) => cardHtml(ctx, topic, answer.settings.filter((s) => s.topic === topic), lines[topic], byKey, may, answer.secrets, mayDns, clearing, isOpen(topic), moreOpen.has(topic)))
     .join("");
   main.innerHTML = `<div class="mvd-settings"><h1>${esc(t("settings.title"))}</h1>
     <p>${esc(t("settings.intro"))} <a href="#/account">${esc(t("account.page"))}</a> · <a href="#/push">${esc(t("push.title"))}</a></p>
@@ -433,7 +463,8 @@ export async function showSettings(ctx) {
   // typed, on its own (the server keeps a secret apart). That order matters: a new server address
   // removes the saved password, and the one typed with it must come after.
   const saveCard = async (form) => {
-    const topic = form.closest("[data-topic]").dataset.topic;
+    const { topic } = form.closest("[data-topic]").dataset;
+    const part = form.closest("[data-more]") ? "[data-more] " : "";
     const fields = [...form.querySelectorAll("[data-kind]")];
     const changes = {};
     const passwords = {};
@@ -471,7 +502,7 @@ export async function showSettings(ctx) {
     const saved = [];
     let cleared = [];
     const again = (text) => redraw(saved, () => {
-      const near = main.querySelector(`[data-topic="${CSS.escape(topic)}"] form[data-save]`);
+      const near = main.querySelector(`[data-topic="${CSS.escape(topic)}"] ${part}form[data-save]`);
       return { near, focus: near?.querySelector('[type="submit"]') };
     }, text, cleared);
     const names = () => saved.map((key) => t(labels[key])).join(", ");
@@ -508,7 +539,9 @@ export async function showSettings(ctx) {
       // Part went through before this one failed: show the page as it now stands and say both.
       return shown(`${t("settings.saved", { name: names() })} ${t("settings.rest_failed", { why: t(problemKey(error)) })}`);
     }
-    return shown(t("settings.saved", { name: names() }));
+    await shown(t("settings.saved", { name: names() }));
+    followStatus(ctx, topic, byKey);
+    return null;
   };
 
   root.addEventListener("submit", (event) => {

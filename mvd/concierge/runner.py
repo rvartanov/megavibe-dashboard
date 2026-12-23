@@ -470,6 +470,12 @@ def begin(core: Core) -> None:
     """The server starts: what was running when it stopped has ended, and the role is there."""
     _tidy(core, Ai(core), Threads(core.store, core.audit, core.wakes), starting=True)
     own.make_role(core)
+    Ai(core).forget_key()
+
+
+def check_key(core: Core) -> None:
+    """Ask the provider whether it takes a new key, so a wrong one shows at once."""
+    Ai(core).check_key()
 
 
 def run_once(
@@ -1039,8 +1045,10 @@ class _Work:
         except model.ModelError as exc:
             if exc.free:
                 self.ai.settle(cost, 0)
+            self.ai.key_said(self.ready.about, exc.code)
             raise Ended("failed", f"concierge.ai.error.{exc.code}") from None
         self.ai.settle(cost, answer.cost, answer.input_tokens, answer.output_tokens)
+        self.ai.key_said(self.ready.about, "")
         return answer
 
     def _use(

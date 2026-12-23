@@ -75,7 +75,9 @@ machines and what the other pages do. It is off by default.
 
 1. Make a separate key at Anthropic, in a workspace of its own with a spending limit there too.
 2. Settings > Concierge: choose Anthropic, look at the model and the limit per month, save, and
-   enter the key. Within seconds the AI answers.
+   enter the key. MVD asks Anthropic at once whether it takes the key for this model (that costs
+   nothing), and the card says so when it does not. Within seconds the AI answers. The other
+   settings are under "More choices"; none is needed to begin.
 
 That is all: the role `concierge` and the agent that fills it come with MVD, with their rights
 (next section), also on an install that was set up halfway before. Two things stay a choice of
