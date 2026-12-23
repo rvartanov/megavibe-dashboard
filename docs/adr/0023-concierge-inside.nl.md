@@ -1,6 +1,6 @@
 # ADR 0023: De Concierge draait in MVD zelf
 
-- Status: voorgesteld, 22-12-2026. Stap 1 en het eerste deel van stap 2 (wijzigingen binnen MVD die terug te draaien zijn) zijn gebouwd en staan standaard uit ([concierge](../domains/concierge.md))
+- Status: voorgesteld, 22-12-2026. Stap 1 en stap 2, zonder opdrachten op machines, zijn gebouwd en staan standaard uit ([concierge](../domains/concierge.md))
 - Bouwt op: [ADR 0003](0003-roles-and-entities.nl.md) besluit 18, [ADR 0004](0004-concierge.nl.md),
   [ADR 0009](0009-concierge-watches.nl.md), [ADR 0011](0011-one-product.nl.md) besluiten 7 en 8
 - Wijzigt: ADR 0004 besluit 1 ("MVD draait zelf geen model") en besluit 8 (wat hij ziet); vanaf
@@ -49,7 +49,9 @@ code. De instructies aan het model maken het alleen nuttig; geen beveiliging rus
    | Definitief wissen, toegang en rechten, geld | vraagt | vraagt |
 
    "Vraagt" is de bestaande goedkeuring: een persoon bevestigt de exacte aanroep met een sterke
-   aanmelding. Hoeveel hij zelf mag beginnen is de keuze van de beheerder en staat nog open.
+   aanmelding. MVD bewaart die aanroep, voert hem na de goedkeuring één keer uit zonder het model
+   opnieuw te vragen, en vertelt het resultaat. Riskante acties vragen altijd, ook in de rijen
+   hierboven: een publiek DNS-record is er een. Hoeveel hij zelf mag beginnen is de keuze van de beheerder en staat nog open.
 6. **Wat nooit bij het model komt.** De waarde van een geheim (hij mag er een beheren en gebruiken
    zonder hem te zien), gesprekken tussen anderen en privéberichten, bestanden en hun namen,
    goedkeuringen, en de ruwe uitvoer van opdrachten op machines. Hij kan de eigen aanmeldmiddelen van een persoon niet gebruiken en
@@ -84,7 +86,9 @@ Elke stap staat uit tot de beheerder hem aanzet.
 
 1. **Praten.** Hij antwoordt in het paneel en op de pagina, en leest alleen. Instellingen, limiet,
    noodstop, logboek.
-2. **Doen wat een persoon vraagt**, volgens de tabel hierboven.
+2. **Doen wat een persoon vraagt**, volgens de tabel hierboven. Opdrachten op machines komen later:
+   een machine neemt die aan van een rol, en haar eigen beleid beslist, dus ze passen niet bij "met
+   de rechten van de persoon".
 3. **Zelf zaken, taken en verzoeken oppakken**, en doorgeven wat bij een andere rol hoort. De andere
    rollen volgen dan niet meer dezelfde zaken. Hij reageert nooit op zijn eigen gebeurtenissen.
 4. **Een tool voor elke functie** die er nog geen heeft.

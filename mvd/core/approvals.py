@@ -13,9 +13,8 @@ The request's digest and the text shown to the approver come from the transport 
 web layer hashes method, path, query and body), so the approver sees the real request,
 never an agent's description of it: the whole body, with values under secret-like keys
 masked (the digest still binds them). A body that cannot be shown whole (too long, not
-UTF-8, or JSON with a repeated key) cannot be approved. Without a digest (the command
-line, the Concierge and MCP until they carry one) an action in mode ``approve`` is
-refused.
+UTF-8, or JSON with a repeated key) cannot be approved. Without a digest (the
+command line, a tool call that may not wait) an action in mode ``approve`` is refused.
 
 The decider is checked again when the approval is used: still active, still holding
 the action in a mode looser than ``approve``.

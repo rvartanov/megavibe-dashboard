@@ -2,6 +2,7 @@
 // one filling the Concierge role the queue of open threads (unread first) and the proposals
 // waiting for a decision. Works without AI: a person filling the role answers from here.
 // Plain ES module, no build step. Every text goes through ctx.t, every interpolation through esc().
+import { conciergeText } from "/static/message_text.js";
 import { esc } from "/static/ds/js/nav.js";
 import { formatDay } from "/static/ds/js/i18n.js";
 import { aiBlock, bindAi, loadAi, lookForAnswer } from "/static/concierge_ai.js";
@@ -204,7 +205,7 @@ function messageRow(ctx, thread, m) {
     const who = m.from_concierge ? ctx.t("concierge.title") : m.author === thread.principal ? thread.principal_name : m.author;
   // A person's own instruction (written with a passkey): a quiet key icon with its name.
   const mark = m.instruction ? `${quietIcon(ctx, "key-round", ctx.t("concierge.page.instruction"))} ` : "";
-  return `<li class="${m.from_concierge ? "" : "mvd-mine"}"><span class="ds-muted">${mark}${esc(who)} · ${esc(formatDay(m.created_at))}</span><br><span class="mvd-conv-text"${m.from_concierge ? " data-aloud" : ""}>${esc(m.text)}</span></li>`;
+  return `<li class="${m.from_concierge ? "" : "mvd-mine"}"><span class="ds-muted">${mark}${esc(who)} · ${esc(formatDay(m.created_at))}</span><br><span class="mvd-conv-text"${m.from_concierge ? " data-aloud" : ""}>${m.from_concierge ? conciergeText(m.text) : esc(m.text)}</span></li>`;
 }
 
 // The AI works on it: once there is an answer, only the messages are drawn again, so what the

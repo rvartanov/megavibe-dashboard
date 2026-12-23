@@ -27,7 +27,7 @@ from mvd.core.actions import Risk
 from mvd.core.approvals import RequestContext, request_digest
 from mvd.core.context import Core
 from mvd.core.identity import Kind, Principal
-from mvd.core.mcp import tools_of
+from mvd.core.mcp import run_tool, tools_of
 from mvd.core.permissions import Mode
 from mvd.core.sessions import COOKIE
 from mvd.tasks import Service as Tasks
@@ -432,22 +432,29 @@ def test_a_right_taken_back_while_it_works_counts_at_once(
 def test_every_reading_tool_is_given_or_withheld_on_purpose(core: Core) -> None:
     tools = tools_of(core)
     reading = {t.name for t in tools.values() if t.read_only}
-    assert not runner.READS & set(runner.WITHHELD)
-    assert reading == runner.READS | set(runner.WITHHELD)
+    given = runner.READS | runner.PREVIEWS
+    assert not given & set(runner.WITHHELD)
+    assert reading == given | set(runner.WITHHELD)
     assert "vault_read" in runner.WITHHELD
 
 
-def test_it_changes_only_what_can_be_undone_inside_mvd(core: Core) -> None:
+def test_what_is_risky_waits_for_an_approval(core: Core, maintainer: Principal) -> None:
     assert not set(runner.CHANGES) & set(runner.LATER)
     assert set(runner.LATER) <= set(tools_of(core))
-    for name in runner.CHANGES:
+    assert set(runner.ALSO) <= set(runner.CHANGES)
+    core.permissions.grant(maintainer, by=maintainer, bootstrap=True, pattern="*")
+    acting = core.on_behalf(maintainer.id, "agent:concierge instruction=x")
+    assert acting is not None
+    for name, args in runner.CHANGES.items():
         tool = tools_of(core)[name]
         assert not tool.read_only
-        assert set(runner.CHANGES[name]) <= set(tool.schema["properties"])
+        assert set(args) <= set(tool.schema["properties"])
         assert tool.action is not None
-        found = core.actions.get(tool.action)
-        assert found.risk is Risk.WRITE
-        assert not found.person_decides
+        for action in (tool.action, *runner.ALSO.get(name, ())):
+            found = core.actions.get(action)
+            assert found.risk is not Risk.READ
+            if found.risk is Risk.RISKY or found.person_decides:
+                assert core.permissions.mode(acting, action) in (None, Mode.APPROVE)
 
 
 def test_a_tool_that_changes_or_a_reserved_argument_does_nothing(
@@ -520,20 +527,290 @@ def test_a_change_needs_a_strong_sign_in_and_the_right_of_both(
     assert _said(core, thread) == ["that is not possible"]
 
 
-def test_a_right_that_needs_an_approval_files_nothing(
-    core: Core, maintainer: Principal, fake: Any
-) -> None:
-    provider = fake(_answer("", ADD), _answer("that needs an approval"))
+# -- what waits for an approval -------------------------------------------------------------
+
+
+def _waits(
+    core: Core, maintainer: Principal, fake: Any, *more: model.Answer
+) -> tuple[Principal, str, str]:
+    """A person asked for a task, and the role may only make one after an approval."""
+    fake(_answer("", ADD), _answer("It waits for you."), *more)
     _agent(core, maintainer, "tasks.task.read")
     _on_role(core, maintainer, "tasks.task.create", mode=Mode.APPROVE)
     _on(core)
     person = _person(core, maintainer, "person-a", "tasks.*")
-    _ask(core, person, strong=True)
+    thread = _ask(core, person, strong=True)
+    assert runner.run_once(core) is True
+    [waiting] = core.approvals.pending_for(person)
+    return person, thread, waiting.id
+
+
+AFTER = "An update on what you asked:\n\n"
+
+
+def test_an_approved_call_runs_once_without_the_model(
+    core: Core, maintainer: Principal, fake: Any
+) -> None:
+    person, thread, approval = _waits(core, maintainer, fake)
+    assert _said(core, thread) == [
+        "It waits for you.\n\nWaits for approval (#/approvals). Once it is approved, I do it:\n"
+        "- task_create: look at the backup"
+    ]
+    assert runner.run_once(core) is False  # nobody decided yet
+    assert _tasks(core, person) == []
+    core.approvals.decide(approval, person, approve=True)
+    assert runner.run_once(core) is True
+    assert [t["title"] for t in _tasks(core, person)] == ["look at the backup"]
+    assert _said(core, thread)[1:] == [
+        AFTER + "Changed by the Concierge:\n- task_create: T-1 look at the backup"
+    ]
+    assert runner.run_once(core) is False
+    assert len(_tasks(core, person)) == 1
+    [actor] = {a for a, x, _, o in _audit(core) if x == "tasks.task.create" and o == "ok"}
+    assert "person-a" in actor
+    assert "agent:concierge" in actor
+
+
+def test_a_risky_change_always_waits(core: Core, maintainer: Principal, fake: Any) -> None:
+    system = {"name": "server-a", "kind": "machine"}
+    provider = fake(_answer("", ("monitoring_system_save", system)), _answer("wait"))
+    manage = "monitoring.registry.manage"
+    _agent(core, maintainer, "monitoring.registry.read")
+    core.permissions.grant(maintainer, by=maintainer, bootstrap=True, pattern=manage)
+    _on_role(core, maintainer, manage)
+    _on(core)
+    person = _person(core, maintainer, "person-a", "monitoring.registry.read", manage)
+    thread = _ask(core, person, strong=True)
     runner.run_once(core)
-    assert "needs an approval" in provider.results()[0]["content"]
+    [result] = provider.results()
+    assert result["is_error"] is False
+    assert "Do not send it again" in result["content"]
+    [waiting] = core.approvals.pending_for(person)
+    assert "server-a" in waiting.summary
+    core.approvals.decide(waiting.id, person, approve=True)
+    runner.run_once(core)
+    assert _said(core, thread)[1].endswith("- monitoring_system_save: name=server-a kind=machine")
+    listing = tools_of(core)["monitoring_checks"].handler(person, {})
+    assert "server-a" in json.dumps(listing)
+
+
+@pytest.mark.parametrize("how", ["rejected", "withdrawn", "expired", "late"])
+def test_what_nobody_approved_is_not_done_and_told(
+    core: Core, maintainer: Principal, fake: Any, how: str
+) -> None:
+    person, thread, approval = _waits(core, maintainer, fake)
+    if how == "rejected":
+        core.approvals.decide(approval, person, approve=False)
+        why = "not approved"
+    elif how == "withdrawn":
+        core.approvals.withdraw(approval, person)
+        why = "not approved"
+    else:
+        if how == "late":
+            core.approvals.decide(approval, person, approve=True)
+        with core.store.transaction() as conn:
+            conn.execute("UPDATE approval SET expires_at = '2026-01-01T00:00:00+00:00'")
+        why = "nobody approved it in time; ask again if you still want it"
+        if how == "late":
+            why = "approved, but I could not run it in time; ask again if you still want it"
+    assert runner.run_once(core) is True
+    assert _said(core, thread)[1:] == [
+        AFTER + f"Not done:\n- task_create: look at the backup ({why})"
+    ]
+    assert runner.run_once(core) is False
     assert _tasks(core, person) == []
     with core.store.reading() as conn:
-        assert conn.execute("SELECT COUNT(*) FROM approval").fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM concierge_ai_waiting").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("what", ["right of the person", "right of the role", "another agent"])
+def test_an_approval_does_not_outlive_the_rights(
+    core: Core, maintainer: Principal, fake: Any, what: str
+) -> None:
+    person, thread, approval = _waits(core, maintainer, fake)
+    core.permissions.grant(maintainer, by=maintainer, bootstrap=True, pattern="tasks.*")
+    core.approvals.decide(approval, maintainer, approve=True)
+    role = core.roles.role_by_name("concierge")
+    assert role is not None
+    with core.store.transaction() as conn:
+        if what == "right of the person":
+            conn.execute("DELETE FROM grant_entry WHERE principal = ?", (person.id,))
+        elif what == "right of the role":
+            conn.execute("DELETE FROM holder_grant WHERE pattern = 'tasks.task.create'")
+    if what == "another agent":
+        other = core.identities.add("agent-b", Kind.AGENT)
+        core.roles.assign(role.id, by=maintainer, principal=other)
+        core.settings.save(AGENT, "agent-b", "person:maintainer")
+    assert runner.run_once(core) is True
+    assert _tasks(core, maintainer) == []
+    assert "Not done:" in _said(core, thread)[1]
+    assert runner.run_once(core) is False
+
+
+def test_the_stop_holds_an_approved_call(core: Core, maintainer: Principal, fake: Any) -> None:
+    person, _, approval = _waits(core, maintainer, fake)
+    core.approvals.decide(approval, person, approve=True)
+    Ai(core).stop()
+    assert runner.run_once(core) is False
+    assert _tasks(core, person) == []
+    Ai(core).resume()
+    assert runner.run_once(core) is True
+    assert len(_tasks(core, person)) == 1
+
+
+def test_an_approved_call_leaves_a_waiting_message_its_answer(
+    core: Core, maintainer: Principal, fake: Any
+) -> None:
+    person, thread, approval = _waits(core, maintainer, fake, _answer("hello"))
+    core.approvals.decide(approval, person, approve=True)
+    Threads(core.store, core.audit).write(person, thread, "are you there?", own=True)
+    assert runner.run_once(core) is True
+    assert len(_said(core, thread)) == 1
+    assert runner.run_once(core) is True
+    assert _said(core, thread)[1] == (
+        "hello\n\nChanged by the Concierge:\n- task_create: T-1 look at the backup"
+    )
+
+
+def test_a_closed_thread_tells_it_in_the_next_one(
+    core: Core, maintainer: Principal, fake: Any
+) -> None:
+    person, thread, approval = _waits(core, maintainer, fake, _answer("hello"))
+    Threads(core.store, core.audit).close(person, thread)
+    core.approvals.decide(approval, person, approve=True)
+    assert runner.run_once(core) is True
+    assert len(_tasks(core, person)) == 1
+    following = _ask(core, person)
+    assert runner.run_once(core) is True
+    assert "- task_create: T-1 look at the backup" in _said(core, following)[0]
+
+
+def test_an_approved_call_that_breaks_off_is_told_and_not_tried_again(
+    core: Core, maintainer: Principal, fake: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def breaks(*_: Any, **__: Any) -> Any:
+        raise RuntimeError("after the change")
+
+    person, thread, approval = _waits(core, maintainer, fake)
+    core.approvals.decide(approval, person, approve=True)
+    with monkeypatch.context() as patch:
+        patch.setattr(runner, "run_tool", breaks)
+        assert runner.run_once(core) is True
+    assert _said(core, thread)[1].endswith("(it failed halfway: check whether this was done)")
+    assert runner.run_once(core) is False
+
+
+def test_the_same_call_twice_asks_for_one_approval(
+    core: Core, maintainer: Principal, fake: Any
+) -> None:
+    fake(_answer("", ADD, ADD), _answer("wait"))
+    _agent(core, maintainer)
+    _on_role(core, maintainer, "tasks.task.create", mode=Mode.APPROVE)
+    _on(core)
+    person = _person(core, maintainer, "person-a", "tasks.*")
+    thread = _ask(core, person, strong=True)
+    runner.run_once(core)
+    [waiting] = core.approvals.pending_for(person)
+    assert _said(core, thread)[0].count("look at the backup") == 1
+    core.approvals.decide(waiting.id, person, approve=True)
+    assert runner.run_once(core) is True
+    assert runner.run_once(core) is False
+    assert len(_tasks(core, person)) == 1
+
+
+def test_mail_and_a_notice_to_a_person(core: Core, maintainer: Principal, fake: Any) -> None:
+    notice = {"to": "person-b", "title": "backup", "text": "it is done"}
+    provider = fake(
+        _answer("", ("notify_person", notice), ("notify_person", {**notice, "urgent": True})),
+        _answer("sent"),
+    )
+    _agent(core, maintainer, "core.push.send")
+    _on(core)
+    _person(core, maintainer, "person-b")
+    person = _person(core, maintainer, "person-a", "core.push.*")
+    thread = _ask(core, person, strong=True)
+    runner.run_once(core)
+    assert [r["is_error"] for r in provider.results()] == [False, True]  # urgent: not the role
+    assert _said(core, thread)[0].endswith("- notify_person: person-b title=backup text=it is done")
+
+
+def test_what_it_sends_carries_no_address_outside_mvd(
+    core: Core, maintainer: Principal, fake: Any
+) -> None:
+    mail = {"to": "person-b", "subject": "sign in", "text": "again"}
+    provider = fake(
+        _answer(
+            "",
+            ("mail_person", {**mail, "link": "https://example.test/x"}),
+            ("mail_person", {**mail, "text": "at https://example.test/x"}),
+            ("notify_person", {"to": "person-b", "title": "WWW.example.test", "text": "x"}),
+            ("mail_person", {**mail, "text": "at example.test/x"}),
+        ),
+        _answer("no"),
+    )
+    rights = ("core.push.send", "core.mail.send")
+    _agent(core, maintainer, *rights)
+    _on(core)
+    _person(core, maintainer, "person-b")
+    _ask(core, _person(core, maintainer, "person-a", *rights), strong=True)
+    runner.run_once(core)
+    said = [r["content"] for r in provider.results()]
+    assert "unknown arguments: link" in said[0]
+    assert all("no web address" in s for s in said[1:])
+
+
+def test_a_notice_that_waits_goes_once(core: Core, maintainer: Principal, fake: Any) -> None:
+    notice = {"to": "person-b", "title": "backup", "text": "it is done"}
+    fake(_answer("", ("notify_person", notice)), _answer("wait"))
+    _agent(core, maintainer)
+    _on_role(core, maintainer, "core.push.send", mode=Mode.APPROVE)
+    _on(core)
+    _person(core, maintainer, "person-b")
+    person = _person(core, maintainer, "person-a", "core.push.send")
+    thread = _ask(core, person, strong=True)
+    runner.run_once(core)
+    [waiting] = core.approvals.pending_for(person)
+    core.approvals.decide(waiting.id, person, approve=True)
+    assert runner.run_once(core) is True
+    assert "Changed by the Concierge:\n- notify_person" in _said(core, thread)[1]
+    assert runner.run_once(core) is False
+
+
+def test_the_server_stops_halfway_an_approved_call(
+    core: Core, maintainer: Principal, fake: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def dies(*_: Any, **__: Any) -> Any:
+        raise KeyboardInterrupt
+
+    person, thread, approval = _waits(core, maintainer, fake)
+    core.approvals.decide(approval, person, approve=True)
+    with monkeypatch.context() as patch:
+        patch.setattr(runner, "run_tool", dies)
+        with pytest.raises(KeyboardInterrupt):
+            runner.run_once(core)
+    runner.begin(core)
+    assert runner.run_once(core) is True
+    assert _said(core, thread)[1].endswith("(it failed halfway: check whether this was done)")
+    assert runner.run_once(core) is False
+    assert _tasks(core, person) == []
+
+
+def test_a_message_during_an_approved_call_gets_its_answer(
+    core: Core, maintainer: Principal, fake: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    person, thread, approval = _waits(core, maintainer, fake, _answer("yes"))
+    core.approvals.decide(approval, person, approve=True)
+
+    def slow(*args: Any, **more: Any) -> Any:
+        Threads(core.store, core.audit).write(person, thread, "are you there?", own=True)
+        return run_tool(*args, **more)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(runner, "run_tool", slow)
+        assert runner.run_once(core) is True
+    assert runner.run_once(core) is True
+    assert _said(core, thread)[1].startswith("yes\n\nChanged by the Concierge:")
+    assert len(_said(core, thread)) == 2
 
 
 def test_it_writes_pages_values_and_the_log(core: Core, maintainer: Principal, fake: Any) -> None:
@@ -662,7 +939,7 @@ def test_a_long_list_of_changes_is_cut(core: Core, maintainer: Principal) -> Non
     text, told = runner._with_changes(ai, thread, "en", "y" * 16_000)
     assert len(text) <= MAX_TEXT
     assert text.endswith("and 5 more, which come under the next answer")
-    ai.told(told)
+    runner._told(ai, told)
     assert len(ai.untold(thread)) == 5
     # A closed thread can tell nothing any more: another one of the same person does.
     Threads(core.store, core.audit).close(person, thread)
