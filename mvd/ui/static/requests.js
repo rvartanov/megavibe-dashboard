@@ -19,13 +19,43 @@ const COVERED = ["work", "publish", "on_name"];
 
 export const loadRequest = async (json, id) => (await json(`${API}/requests/${encodeURIComponent(id)}`)).request;
 
+const CLOSED_TEXT = { elsewhere: "communication.request.closed.elsewhere", withdrawn: "communication.request.closed.withdrawn" };
+
+// How a request ended, in one line; of a question also what the person answered.
+export function outcomeText(ctx, r) {
+  const { t } = ctx;
+  if (r.status in CLOSED_TEXT) {
+    return t(CLOSED_TEXT[r.status], { who: r.asker_name, when: formatDateTime(r.closed_at), note: r.closed_note });
+  }
+  if (r.status === "expired") return t("communication.request.expired_on", { when: formatDateTime(r.expires_at) });
+  const status = r.status !== "answered" ? t(`communication.request.${r.status}`)
+    : r.choice === null ? t("communication.request.answered") : t("communication.request.chose", { label: r.options[r.choice].label });
+  return t("communication.request.decided", { status, who: r.person_name, when: formatDateTime(r.decided_at) });
+}
+
+// Where the question was asked as well. The server takes only https addresses.
+function sourceLink(ctx, r, main) {
+  if (!r.source?.startsWith("https://")) return "";
+  if (!URL.canParse(r.source)) return "";
+  const host = new URL(r.source).hostname;
+  return `<a class="ds-btn${main ? " ds-btn--primary" : ""}" href="${esc(r.source)}" target="_blank" rel="noopener noreferrer">${esc(ctx.t(main ? "communication.request.answer_at" : "communication.request.open_at", { host }))}</a>`;
+}
+
+function optionButtons(ctx, r) {
+  return `<div class="mvd-options">${r.options.map((o, i) => `<button class="mvd-option${i === r.recommended ? " mvd-option--advised" : ""}" type="button" data-choice="${i}">
+      <span><strong data-label>${esc(o.label)}</strong>${i === r.recommended ? ` <span class="ds-status ds-status--info">${esc(ctx.t("communication.request.advised"))}</span>` : ""}</span>
+      ${o.effect ? `<span class="ds-muted">${esc(o.effect)}</span>` : ""}</button>`).join("")}</div>`;
+}
+
+const optionList = (r) => `<ul>${r.options.map((o) => `<li><strong>${esc(o.label)}</strong>${o.effect ? ` <span class="ds-muted">${esc(o.effect)}</span>` : ""}</li>`).join("")}</ul>`;
+
 function stateLine(ctx, r) {
   const { t } = ctx;
   if (r.rule && !r.returned_at) {
     return `<p class="ds-muted mvd-request__line"><span class="mvd-state" aria-hidden="true">${ctx.icons.get("circle-check") || ""}</span> <span>${esc(t("communication.request.by_rule", { who: r.person_name, when: formatDateTime(r.decided_at) }))}</span></p>`;
   }
-  const icon = { pending: "clock", approved: "circle-check" }[r.status] || "octagon-alert";
-  const text = r.status === "pending"
+  const icon = { pending: "clock", approved: "circle-check", answered: "circle-check", elsewhere: "circle-check" }[r.status] || "octagon-alert";
+  const text = r.status in CLOSED_TEXT || r.status === "answered" ? outcomeText(ctx, r) : r.status === "pending"
     ? t("communication.request.pending", { who: r.person_name, when: formatDateTime(r.expires_at) })
     : r.status === "expired"
       ? t("communication.request.expired_on", { when: formatDateTime(r.expires_at) })
@@ -55,16 +85,26 @@ export function requestCard(ctx, r, { me, focus = "", open = false, level = 3 })
   const kind = esc(t(`communication.request.kind.${r.kind}`));
   const mark = r.kind === "work" ? "" : `<span class="mvd-state" aria-hidden="true">${ctx.icons.get("triangle-alert") || ""}</span> `;
   const title = `<h${level} id="${esc(r.id)}-title">${esc(t("communication.request.asks", { who: asker, summary: r.summary }))}</h${level}>`;
-  const link = open ? `<a class="ds-btn" href="#/conversations?c=${esc(r.conversation)}&amp;r=${esc(r.id)}">${esc(t("communication.request.open"))}</a>` : "";
-  const buttons = mine ? `${standingChoice(ctx, r)}<div class="mvd-form-actions">
-      <button class="ds-btn ds-btn--primary" type="button" data-approve="1" aria-describedby="${esc(r.id)}-title">${esc(t("communication.request.approve"))}</button>
-      <button class="ds-btn" type="button" data-approve="0" aria-describedby="${esc(r.id)}-title">${esc(t("communication.request.refuse"))}</button>${link}</div>
-    <details><summary>${esc(t("communication.request.note_add"))}</summary>
-      <label class="ds-field"><span class="ds-label">${esc(t("communication.request.note"))}</span>
+  const conversation = open ? `<a class="ds-btn" href="#/conversations?c=${esc(r.conversation)}&amp;r=${esc(r.id)}">${esc(t("communication.request.open"))}</a>` : "";
+  const link = `${r.answer_at_source ? "" : sourceLink(ctx, r, false)}${conversation}`;
+  const field = (label, hint) => `<label class="ds-field"><span class="ds-label">${esc(t(label))}</span>
       <textarea class="ds-textarea" name="note" rows="2" maxlength="2000" aria-describedby="${esc(r.id)}-hint"></textarea>
-      <span class="ds-hint" id="${esc(r.id)}-hint">${esc(t("communication.request.note_hint"))}</span></label></details>` : link;
+      <span class="ds-hint" id="${esc(r.id)}-hint">${esc(t(hint))}</span></label>`;
+  const row = (html) => (html ? `<div class="mvd-form-actions">${html}</div>` : "");
+  let buttons = row(link);
+  if (mine && r.answer_at_source) buttons = `${r.options ? optionList(r) : ""}<p>${esc(t("communication.request.only_there"))}</p>${row(`${sourceLink(ctx, r, true)}${link}`)}`;
+  else if (mine && r.options) {
+    buttons = `${optionButtons(ctx, r)}<details><summary>${esc(t("communication.request.own"))}</summary>${field("communication.request.own_label", "communication.request.own_hint")}
+      <button class="ds-btn" type="button" data-own>${esc(t("communication.request.own_send"))}</button></details>${row(link)}`;
+  } else if (mine) {
+    buttons = `${standingChoice(ctx, r)}${row(`
+      <button class="ds-btn ds-btn--primary" type="button" data-approve="1" aria-describedby="${esc(r.id)}-title">${esc(t("communication.request.approve"))}</button>
+      <button class="ds-btn" type="button" data-approve="0" aria-describedby="${esc(r.id)}-title">${esc(t("communication.request.refuse"))}</button>${link}`)}
+    <details><summary>${esc(t("communication.request.note_add"))}</summary>${field("communication.request.note", "communication.request.note_hint")}</details>`;
+  }
   return `<div class="ds-card mvd-request${r.id === focus ? " mvd-approval--focus" : ""}" role="group" aria-labelledby="${esc(r.id)}-title" data-request="${esc(r.id)}">
     ${title}
+    ${r.reason ? `<p>${esc(t("communication.request.reason", { why: r.reason }))}</p>` : ""}
     <p class="mvd-conv-text">${esc(r.action)}</p>
     <p class="mvd-request__line">${mark}<span>${kind} · ${esc(t("communication.request.done_by", { who: r.worker_name }))}</span></p>
     ${r.returned_at ? `<p class="mvd-request__line"><span class="mvd-state" aria-hidden="true">${ctx.icons.get("triangle-alert") || ""}</span> <span>${esc(t("communication.request.returned_by", { who: r.worker_name, why: r.returned_note }))}</span></p>` : ""}
@@ -72,51 +112,112 @@ export function requestCard(ctx, r, { me, focus = "", open = false, level = 3 })
     ${buttons}<p role="status" data-said></p></div>`;
 }
 
+// Answers that wait a moment before they go, so a slip can be taken back; ``send`` makes one go
+// now. Leaving the page or the app sends them.
+const held = new Set();
+const sendHeld = () => { for (const one of [...held]) one.send(); };
+window.addEventListener("pagehide", sendHeld);
+window.addEventListener("hashchange", sendHeld);
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") sendHeld(); });
+
+// Whether an answer on this card is on its way; then the card stays as it is.
+export const answering = (card) => Boolean(card.querySelector("[data-request][data-busy]") || card.matches("[data-busy]"));
+
+// Shows what was answered with Undo for ``ms``; resolves to false when it is taken back.
+function hold(ctx, card, said, ms) {
+  const { t } = ctx;
+  const line = card.querySelector("[data-said]");
+  return new Promise((resolve) => {
+    const one = { send: () => end(true) };
+    const timer = setTimeout(() => end(true), ms);
+    function end(goes) {
+      clearTimeout(timer);
+      if (!held.delete(one)) return;
+      line.textContent = goes ? t("communication.request.sending") : "";
+      resolve(goes);
+    }
+    held.add(one);
+    line.innerHTML = `${esc(said)} <button class="ds-btn" type="button" data-undo>${esc(t("communication.request.undo"))}</button>`;
+    line.querySelector("[data-undo]").addEventListener("click", () => end(false));
+    line.querySelector("[data-undo]").focus({ preventScroll: true });
+  });
+}
+
 // Binds the buttons of every card under ``root``; ``after(said, card)`` follows a decision.
-export function bindRequests(ctx, root, after) {
+// ``wait()``: how long an answer can be taken back before it goes, asked at the tap.
+export function bindRequests(ctx, root, after, { wait = () => 0 } = {}) {
   const { t, json } = ctx;
   for (const card of root.querySelectorAll("[data-request]")) {
-    const buttons = [...card.querySelectorAll("[data-approve]")];
+    const buttons = [...card.querySelectorAll("[data-approve], [data-choice], [data-own]")];
+    const note = () => card.querySelector("[name=note]")?.value.trim() || "";
     // The button says it too, so a tick in a closed section never goes along unseen.
     const tick = card.querySelector("[data-standing]");
     const yes = buttons.find((b) => b.dataset.approve === "1");
     tick?.addEventListener("change", () => {
       yes.textContent = t(tick.checked ? "communication.rule.approve" : "communication.request.approve");
     });
+    const answer = async (body, said, button) => {
+      const free = (on) => {
+        for (const b of buttons) b.disabled = !on;
+        if (on) delete card.dataset.busy;
+        else card.dataset.busy = "1";
+      };
+      free(false);
+      const ms = wait();
+      if (ms && !(await hold(ctx, card, said, ms))) {
+        free(true);
+        button.focus({ preventScroll: true });
+        return;
+      }
+      try {
+        await json(`${API}/requests/${encodeURIComponent(card.dataset.request)}/decision`, {
+          method: "POST",
+          body: JSON.stringify(body),
+          keepalive: true,
+        });
+      } catch (error) {
+        if (error.signin) return ctx.signin();
+        free(true);
+        button.focus({ preventScroll: true });
+        const code = error?.detail?.code;
+        card.querySelector("[data-said]").textContent = t(code === "strong_sign_in" ? "communication.request.strong"
+          : error?.status === 202 ? "communication.error.waits"
+            : error?.status === 409 ? "communication.request.done_already" : "communication.request.failed");
+        return;
+      }
+      // The answer is recorded; a page that does not redraw must not read as a failure.
+      card.querySelector("[data-said]").textContent = said;
+      await after(said, card).catch((error) => { if (error.signin) ctx.signin(); });
+    };
     for (const button of buttons) {
-      button.addEventListener("click", async () => {
+      button.addEventListener("click", () => {
+        if (button.dataset.choice !== undefined) {
+          const label = button.querySelector("[data-label]").textContent;
+          return answer({ choice: Number(button.dataset.choice), note: note() }, t("communication.request.chose", { label }), button);
+        }
+        if (button.dataset.own !== undefined) {
+          const field = card.querySelector("[name=note]");
+          field.required = true;
+          if (!note()) field.value = "";
+          if (!field.reportValidity()) return undefined;
+          return answer({ note: note() }, t("communication.request.answered"), button);
+        }
         const approve = button.dataset.approve === "1";
         const standing = approve && card.querySelector("[name=standing]")?.checked;
         const perDay = card.querySelector("[name=per_day]");
         if (standing) {
           // What goes with the yes is in view when the yes is given.
           perDay.closest("details").open = true;
-          if (!perDay.reportValidity()) return;
+          if (!perDay.reportValidity()) return undefined;
         }
-        const answer = { approve, note: card.querySelector("[name=note]").value.trim() };
+        const body = { approve, note: note() };
         if (standing) {
-          answer.standing = {
+          body.standing = {
             days: Number(card.querySelector("[name=days]").value),
             per_day: Number(perDay.value),
           };
         }
-        for (const b of buttons) b.disabled = true;
-        try {
-          await json(`${API}/requests/${encodeURIComponent(card.dataset.request)}/decision`, {
-            method: "POST",
-            body: JSON.stringify(answer),
-          });
-        } catch (error) {
-          if (error.signin) return ctx.signin();
-          for (const b of buttons) b.disabled = false;
-          card.querySelector("[data-said]").textContent = t(error?.detail?.code === "strong_sign_in" ? "communication.request.strong"
-            : error?.status === 202 ? "communication.error.waits" : "communication.request.failed");
-          return;
-        }
-        // The answer is recorded; a page that does not redraw must not read as a failure.
-        const said = t(standing ? "communication.rule.given" : approve ? "communication.request.approved" : "communication.request.refused");
-        card.querySelector("[data-said]").textContent = said;
-        await after(said, card).catch((error) => { if (error.signin) ctx.signin(); });
+        return answer(body, t(standing ? "communication.rule.given" : approve ? "communication.request.approved" : "communication.request.refused"), button);
       });
     }
   }

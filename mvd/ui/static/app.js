@@ -34,6 +34,7 @@ import { conciergeText } from "/static/message_text.js";
 import { showApprovals } from "/static/approvals.js";
 import { showReception } from "/static/reception.js";
 import { bindPageTools } from "/static/page_tools.js";
+import { inBackground, keepLive } from "/static/live.js";
 import { loadWaiting, waitingCount } from "/static/waiting.js";
 
 // Signed-in browsers hold an HttpOnly session cookie; script never sees a secret.
@@ -561,11 +562,19 @@ function showCount(count) {
   }
 }
 
-async function countWaiting() {
+// The list on the Reception, while that page is open.
+let waiting = null;
+const live = keepLive({
+  json,
+  // Before the sign-in there is nothing to keep up to date.
+  changed: () => (!me ? null : waiting?.connected() ? waiting.refresh(inBackground(json)) : countWaiting(inBackground(json))),
+  state: (name) => { if (waiting?.connected()) waiting.state(name); },
+});
+
+async function countWaiting(read = json) {
   counted += 1;
   const mine = counted;
-  const me = await json("/api/core/me");
-  const lists = await loadWaiting(json, me);
+  const lists = await loadWaiting(read, await read("/api/core/me"));
   if (mine === counted) showCount(waitingCount(lists));
 }
 
@@ -592,10 +601,11 @@ async function route() {
   }
   const page = pageNow();
   tools.leave();
+  live.wake();
   let read = true;
   markCurrent(document.querySelector(".ds-domains"), page);
   try {
-    if (page === "reception") await showReception({ main, t, i18n, json, icons, loadIcon, signin: () => showSignin() }, showCount);
+    if (page === "reception") waiting = await showReception({ main, t, i18n, json, icons, loadIcon, signin: () => showSignin() }, showCount);
     else if (page === "account" || page === "passkeys") await showPasskeys();
     else if (page === "approvals") await showApprovals({ main, t, i18n, json, signin: () => showSignin() });
     else if (page === "push") await showPush({ main, t, json });

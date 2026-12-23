@@ -655,6 +655,4 @@ export async function waitingTasks(json) {
   return sortMine(tasks).filter((task) => task.status === "todo" || isDue(task));
 }
 
-// The first few of them; the Tasks page has the rest.
-export const waitingTaskRows = (ctx, tasks) => `${rows(ctx, tasks.slice(0, 5).map((x) => named(ctx, x)))}
-  <p><a href="${PAGE}">${esc(ctx.t("tasks.all_mine"))}</a></p>`;
+export const waitingTaskCard = (ctx, task) => rows(ctx, [named(ctx, task)]);

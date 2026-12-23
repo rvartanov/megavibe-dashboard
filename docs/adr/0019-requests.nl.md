@@ -5,6 +5,7 @@
   [ADR 0003](0003-roles-and-entities.nl.md) (goedkeuringen, modi),
   [ADR 0013](0013-entrances-hub-and-wiki.nl.md) (gesprekken),
   [ADR 0014](0014-app-and-push.nl.md) (push), [vaste opdrachten](../standing-orders.md)
+- Uitgebreid door: [ADR 0025](0025-waiting-list.nl.md) (keuzes, terugnemen, één lijst)
 - English: [0019-requests.md](0019-requests.md)
 
 ## Context
@@ -52,7 +53,7 @@ Twee dingen lijken erop maar passen niet:
    `request_list`.
 8. **Rechten:** `communication.request.create` (vraagt ook `message.write`) en
    `communication.request.decide`, beide `write`, in beide rolsjablonen voor gesprekken. Aan
-   iemand die niet zou kunnen beslissen, kan niets gevraagd worden. Hooguit 20 open verzoeken
+   iemand die niet zou kunnen beslissen, kan niets gevraagd worden. Hooguit 50 open verzoeken
    per vrager. Het auditlogboek bevat id's, soort en lengtes, nooit de tekst.
 
 ### B. Vaste toestemming

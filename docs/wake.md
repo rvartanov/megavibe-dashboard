@@ -99,11 +99,16 @@ Over the API: `PUT /api/core/wake/<principal>` with `{"kind": "claude", "url": "
 
 ## What wakes whom
 
-- A new case, or a new signal on an open case, wakes whoever fills `concierge`. The same
-  state told again by a timer wakes nobody.
+- A new case, or a new signal on an open case, wakes whoever fills `concierge`, five minutes later
+  (severity 1 at once). The same state told again by a timer wakes nobody.
+- Right before a call, a reminder too, MVD looks whether the reason still stands: the case is open
+  and nobody (the built-in Concierge included) wrote a note on it since the signal, the message is unread, the answer was not fetched.
+  When nothing is left, nobody is called. Other reasons (a task, a proposal, a drop box) always call.
 - A message in a thread with the Concierge wakes whoever fills `concierge`; the Concierge's
   reply wakes the thread's own agent, when it has a webhook.
 - A filed proposal wakes whoever fills `concierge`.
+- A person's answer to a request wakes the asker and the one who does the work;
+  one call of `request_answers` then gives the new answers.
 - Something left in a drop box wakes the agents among its receivers that may read it.
 
 The page of an agent (Agents) shows how it is woken and whether that fails; whoever holds

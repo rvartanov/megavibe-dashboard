@@ -115,7 +115,7 @@ class Seed:
             raise SystemExit(f"{method} {path}: {answer.status_code} {answer.text}")
         return answer.json() if answer.content else None
 
-    def tool(self, headers: dict[str, str], name: str, arguments: dict[str, Any]) -> None:
+    def tool(self, headers: dict[str, str], name: str, arguments: dict[str, Any]) -> Any:
         call = {"name": name, "arguments": arguments}
         answer = self.client.post(
             "/mcp",
@@ -124,6 +124,7 @@ class Seed:
         )
         if answer.status_code >= 400 or answer.json()["result"].get("isError"):
             raise SystemExit(f"{name}: {answer.status_code} {answer.text}")
+        return answer.json()["result"].get("structuredContent")
 
     def at(self, **ahead: float) -> str:
         return (self.now + timedelta(**ahead)).isoformat()
@@ -278,6 +279,39 @@ class Seed:
         ask = {"conversation": made, "person": "robin", "summary": "Publish the new page"}
         ask |= {"action": "Put services/photos on the site.", "kind": "publish"}
         self.tool(writer, "request_create", ask)
+        self.questions(writer, made)
+
+    def questions(self, asker: dict[str, str], conversation: str) -> None:
+        """Questions with options: open, to answer where it was asked, and answered there."""
+
+        def ask(summary: str, **more: Any) -> str:
+            asked = self.tool(
+                asker,
+                "request_create",
+                {
+                    "conversation": conversation,
+                    "person": "robin",
+                    "kind": "work",
+                    "summary": summary,
+                    "action": "Move the photos to server-b. The site is away for two minutes.",
+                    "reason": "The disk of server-a is almost full.",
+                    "options": [
+                        {"label": "Tonight", "effect": "Done tomorrow morning."},
+                        {"label": "At the weekend", "effect": "Until then no new photos."},
+                    ],
+                    "recommended": 0,
+                    **more,
+                },
+            )
+            return str(asked["request"]["id"])
+
+        ask("When can the photos move?")
+        ask("Which day suits the restart?")
+        chat = "https://chat.example.test/thread/1"
+        ask("May the old copy go?", source=chat, answer_at_source=True)
+        closed = ask("Which album goes first?", source=chat)
+        how = {"request": closed, "outcome": "elsewhere", "note": "The oldest one."}
+        self.tool(asker, "request_close", how)
 
 
 def _certificate(folder: Path) -> tuple[Path, Path]:
