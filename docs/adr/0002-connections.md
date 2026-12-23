@@ -152,15 +152,17 @@ decisions 1, 2 and 7 are not needed for it.
    makes the request itself (decision 4 of this ADR), from a fixed table of operations with
    fixed paths and fields, with a token that holds only what that operation needs; MVD ends it
    right after, and GitHub does within the hour if that fails. Everything outside the table cannot be asked.
-   - Not in the table, and so for a person at GitHub: deleting, publishing, renaming or moving a
-     repository, who else gets access (collaborators, deploy keys, webhooks) and paying: plans, budgets and paid features. Starting workflows
-     does use the minutes a private repository has; the budget at GitHub is the limit.
+   - Not in the table, and so for a person at GitHub: moving a repository to another owner, which
+     GitHub lets no App do, and paying: plans, budgets and paid features. Starting workflows
+     does use the minutes a private repository has; the budget at GitHub is the limit. The big
+     steps are decision 9.
    - A secret arrives sealed with the repository's public key: MVD never sees its value, and
      GitHub never shows one. A code to register a runner does leave MVD, works an hour, and is
      never given for a public repository.
    - The App needs, only for this: write on `administration`, `secrets`, `actions_variables`,
-     `environments`, `actions`, `vulnerability_alerts` and `secret_scanning_alerts`. What it
-     lacks is refused and named. The levels and the watch get nothing more from it.
+     `environments`, `actions`, `vulnerability_alerts` and `secret_scanning_alerts`, on
+     `repository_hooks` for webhooks, and read on `contents`, `issues` and `pull_requests` for a
+     copy. What it lacks is refused and named. The levels and the watch get nothing more from it.
    - A runner sees what the jobs on it get: their token and their secrets. So whoever may do this
      can reach those, by registering a machine of their own. Give the action only to a role that
      may have them, or in mode `approve`. The standing token of workflows can only be held back
@@ -169,6 +171,22 @@ decisions 1, 2 and 7 are not needed for it.
      the server and is in no answer; decision 6 says what to do when it leaked. Without this
      action in use, take these permissions away from the App again.
    - The audit names the operation, its target and the fields, asked and done, never a value.
+9. **The big steps take a person's yes, each time** (added 23-12-2026). Deleting a repository,
+   making it public or private, giving it another name and letting others in (people, deploy keys,
+   webhooks) go through the same table, each kind with an action of its own.
+   - The yes is an approval in MVD (ADR 0003 decision 7), whatever the mode of the grant, or a yes
+     that the person gave elsewhere, typed or spoken, which the agent sends along with its words and
+     place. The second is allowed by a grant in mode `free` or `report` only, always counts as
+     `report`, and is written in the audit log.
+   - That second way is an agreement, not a check: MVD cannot see that the person said it. It departs
+     from "text grants nothing" (ADR 0001 decision 8) in this sense only: the right comes from
+     the grant, given by a person who chose this; the text is the record of when it was used. Mode
+     `approve` closes it.
+   - Deleting rests on a whole copy on the server that MVD made and checked itself, and that is
+     refused when the repository changed since. No grant and no yes goes around that.
+   - Not chosen: an approval by a message in a chat of MVD's own (a second way to approve next to
+     the button), a waiting time before a deletion (the copy and GitHub's 90 days do more), and a sign-in
+     per person at GitHub only to move a repository.
 
 Not part of it: working on code inside MVD (issues or pull requests as actions of their own),
 tokens for more than one repository, and per-person GitHub sign-in.

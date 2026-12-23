@@ -54,6 +54,7 @@ covers its items; a grant or an exception can also be for one item. `GET /places
 | `security.token.manage` | risky | issue and revoke vault tokens (compatibility API, later) |
 | `security.github.read`, `.write`, `.workflows` | risky | get a GitHub token for one repository, on the scope `github:<owner>/<repository>` ([below](#github-tokens-per-role)) |
 | `security.github.manage` | risky | let MVD manage a repository at GitHub, on the same scopes ([below](#managing-a-repository-at-github)) |
+| `security.github.delete`, `.visibility`, `.rename`, `.access` | risky | the big steps at GitHub: a person's yes for each one ([below](#big-steps-at-github)) |
 
 Values are `risky`, so only a grant that names the action exactly gives them: no wildcard,
 `admin` or `viewer` template does. The role template `security-viewer` gives the overview and
@@ -286,16 +287,17 @@ sign-in from the last five minutes.
 | Secrets and variables | `secret.list`, `secret.key`, `secret.set`, `secret.remove`, `variable.list`, `variable.add`, `variable.change`, `variable.remove` |
 | Environments | `environment.list`, `environment.set`, `environment.remove`, `environment.secret.list`, `environment.secret.key`, `environment.secret.set`, `environment.secret.remove`, `environment.variable.list`, `environment.variable.add`, `environment.variable.change`, `environment.variable.remove` |
 | Alerts | `alert.list`, `alert.set`, `leak.list`, `leak.set` |
+| Who gets in | `person.list`, `person.remove`, `invitation.list`, `invitation.remove`, `key.list`, `key.remove`, `hook.list`, `hook.remove` |
+| A whole copy | `repository.copy` |
 
 ```json
 {"repository": "acme/app", "operation": "checks.set", "name": "main",
  "body": {"strict": true, "contexts": ["tests"]}}
 ```
 
-- **Not possible, at any grant:** deleting, publishing, renaming or moving a repository, giving
-  others access (collaborators, deploy keys, webhooks), and plans, budgets and paid features. That stays with a person
-  at GitHub. So do making a repository and the bill: GitHub gives an App no right to see the bill
-  of a personal account.
+- **Not possible, at any grant:** moving a repository to another owner (GitHub lets no App do it),
+  making one, and plans, budgets, paid features and the bill of a personal account. That stays
+  with a person at GitHub.
 - **A secret** is sealed first: ask `secret.key`, seal the value with it (libsodium sealed box) and
   send `{"encrypted_value", "key_id"}` with `secret.set`. MVD never sees the value.
 - **`runner.code`** gives a code to register a runner, a secret for an hour; not for a public
@@ -305,14 +307,66 @@ sign-in from the last five minutes.
 - **Starting or repeating a workflow** in a private repository uses its Actions minutes.
 - **Branch rules on a private repository** need a paid plan at GitHub; it says so in its refusal.
 - **The App needs** at GitHub, under Permissions & events, read and write on Administration,
-  Secrets, Variables, Environments, Actions, Dependabot alerts and Secret scanning alerts. After
+  Secrets, Variables, Environments, Actions, Dependabot alerts and Secret scanning alerts, on
+  Webhooks for `hook.*`, and read on Contents, Issues and Pull requests for a copy. After
   saving, the account it is installed on approves them once. Whoever holds the App's key can then
   do everything these allow, also what MVD does not offer: keep it on the server only.
 
 Refusals are those of a token, and `github_no_permission` (names what the App lacks),
-`github_refused` (with GitHub's own reason), `github_public_runner`, and `github_unsure`: GitHub did
+`github_refused` (with GitHub's own reason), `github_public_runner`, `github_copy_first`,
+`github_copy_misses` and `github_copy_busy` (409), `github_copy_failed`, and `github_unsure`: GitHub did
 not answer a change, so look whether it was done before you retry. The audit log has each request
 twice, asked and the outcome, with the operation, its target and the names of the fields.
+
+### Big steps at GitHub
+
+Decision 9 of the same ADR. These go through the same address and tool, but each has an action
+of its own and takes a person's yes, every time:
+
+| Operation | Action | Takes |
+| --- | --- | --- |
+| `repository.delete` | `security.github.delete` | first `repository.copy`; `body.without` when the copy misses something |
+| `repository.visibility` | `security.github.visibility` | `body.visibility`: `public` or `private` |
+| `repository.rename` | `security.github.rename` | `body.name` |
+| `person.give` | `security.github.access` | `name` (the account), `body.permission` in an organization |
+| `key.give` | `security.github.access` | `body`: `title`, `key` (a public SSH key), `read_only` |
+| `hook.give`, `hook.change` | `security.github.access` | `body`: `config` (`url` with https, `content_type`, `secret`), `events`, `active` |
+
+**The yes, in one of two ways:**
+
+1. **In MVD.** The answer is `202` with the id of an approval. The person sees the step and the
+   repository under "Waiting for you" and taps Approve. Then the same request goes again with that id
+   (`MVD-Approval`, or `mvd_approval` over MCP). It counts for exactly this request, once, for 24 hours.
+2. **Given elsewhere:** typed in a chat or said in a call. Send it along as `said`:
+   `{"words": "yes, delete it", "where": "project chat, 23-12-2026 16:15"}`. The step goes at once.
+   The words and the place are in the audit log and under Reports.
+
+**What is a hard limit and what is an agreement.** The first way is hard: MVD does nothing until that
+person approved in their own strong sign-in. The second is an agreement: MVD cannot check that the
+person said it, so an agent that is wrong, misled or lying gets through. Whoever gives the grant
+chooses: mode `approve` allows only the first way, mode `report` or `free` both. The hard limits
+that stay in either case are the copy, the one repository and step, and the log.
+
+- **A copy before deleting.** `repository.copy` (with `security.github.manage`) writes
+  `repository-copies/<owner>__<name>__<time>/` in the data directory: `code.bundle` with every
+  branch, tag and pull request, `wiki.bundle`, the issues, pull requests, reviews, comments, labels,
+  milestones, releases and their files, and `about.json` with counts and checksums. Deleting is
+  refused (`github_copy_first`) without a whole copy of at most seven days old, or when there was a
+  push or a change to an issue after it. It can take minutes; asking again gives the copy that is there.
+- **Not in a copy:** the values of secrets, the settings around Actions, rules and access, logs of
+  runs, packages and stars. Git LFS files and discussions are named in `missing`; deleting then needs the same names in
+  `body.without`, so the person sees them in the question. `wiki_refs` 0 means GitHub gave no wiki.
+- **Getting it back.** Within 90 days a person can restore most deleted repositories at GitHub
+  (Settings, Repositories, Deleted repositories). From the copy: `git clone --mirror code.bundle`,
+  then `git push --mirror` to a new repository; issues are only there to read.
+- **MVD never removes a copy.** It holds private code in the clear, readable by MVD's user only.
+  Take the directory into the backup, and remove a copy by hand when it is no longer needed.
+- **Public is for good:** who copied it keeps it. Look through the code and its history for secrets
+  first. It is refused while the repository has runners of its own. Going private loses stars and
+  watchers, and a private repository uses Actions minutes.
+- **After a new name** GitHub sends the old address on, but MVD's grants and checks go by name:
+  change those too.
+- **Taking access away** needs no yes. In an approval the value of `key` and `secret` is masked.
 
 ## The Vault page
 

@@ -75,6 +75,13 @@ worden alleen geteld. De afsluitcode is 1 als een bestand ontbreekt of niet open
 
 De sleutel `files-master` hoort bij de kluissleutel, niet in deze back-up.
 
+## Kopieën van repositories
+
+`repository-copies/` in de datamap bevat de kopieën die MVD maakt voordat het een repository bij
+GitHub verwijdert ([domains/security.md](domains/security.md#big-steps-at-github)). Het zijn
+gewone bestanden met privécode: neem ze versleuteld mee, zoals de rest. MVD heeft ze niet nodig om
+te starten.
+
 ## Terugzetten
 
 1. Stop MVD. Zet `mvd.db` en `files/` uit dezelfde back-up in een lege privémap (0700, bestanden
