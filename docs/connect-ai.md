@@ -49,7 +49,8 @@ operator connection --data DIR --admin NAME --agent agent-a-2 --of agent-a` (`--
 ## Display names
 
 An agent and a role each have a technical name in lower case, which keys, scopes, machine policies
-and the log's record use. Give either a **display name** and people read that one instead. In the API:
+and the log's record use. Give either a **display name** on its page under Agents or Roles and people read that one in
+lists, tasks and the log; the exact text of a log entry keeps the name. In the API:
 `PUT /api/core/principals/{id}/display-name` and `PUT /api/core/estate/roles/{id}/display-name`
 with `{"display_name": text or null}`; `null` goes back to the name. It has at most 48 characters:
 Latin letters, digits, spaces and `. & -`. An agent never gets what another agent or a person is

@@ -2,15 +2,23 @@
 
 from __future__ import annotations
 
+import json
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
+import mvd.ui
 from mvd.app import build_core, create_app
 from mvd.core.context import Core
 from mvd.core.identity import IdentityError, Kind, Principal, clean_display_name
 from mvd.core.roles import RoleError
+
+NODE = shutil.which("node")
+ACTOR = Path(mvd.ui.__file__).parent / "static" / "actor.js"
+EN = Path(mvd.ui.__file__).parents[1] / "core" / "i18n" / "en.json"
 
 
 @pytest.fixture
@@ -141,3 +149,38 @@ def test_the_api_names_only_for_who_may_read_and_the_record_keeps_the_name(
             )
             assert answer.status_code == 403, answer.text
     assert core.identities.display_names() == {agent.id: "Agent A"}
+
+
+@pytest.mark.skipif(NODE is None, reason="needs node")
+def test_a_page_reads_an_actor_by_its_display_names() -> None:
+    names = {"agents": {"agent-a": "Agent A"}, "roles": {"role-a": "Finance"}}
+    actors = {
+        "role:role-a via agent:agent-a with role:role-b": "Agent A (role Finance, role-b)",
+        "agent:agent-a": "Agent A",
+        "role:role-a via agent:agent-a on behalf of person:person-a": None,
+        "agent:constructor": "constructor",
+    }
+    texts = {k: v for k, v in json.loads(EN.read_text("utf-8")).items() if k.startswith("actor.")}
+    script = f"""
+      import {{ actorName, loadDisplayNames }} from {json.dumps(ACTOR.as_uri())};
+      const texts = {json.dumps(texts)};
+      const t = (key, vars = {{}}) => texts[key].replace(/\\{{(\\w+)\\}}/g, (_, n) => vars[n]);
+      const read = () => {json.dumps(list(actors))}.map((a) => actorName({{ t }}, a));
+      await loadDisplayNames(async () => ({json.dumps(names)}));
+      const shown = read();
+      await loadDisplayNames(async () => {{ throw new Error("403"); }});
+      console.log(JSON.stringify([shown, read()]));
+    """
+    done = subprocess.run(
+        [str(NODE), "--input-type=module", "-e", script],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    shown, without = json.loads(done.stdout)
+    for actor, text, plain in zip(actors, shown, without, strict=True):
+        assert text == (actors[actor] or text)
+        assert "Agent A" not in plain
+    assert "Agent A (role Finance)" in shown[2]

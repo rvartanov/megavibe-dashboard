@@ -3,7 +3,7 @@
 // Plain ES module, no build step. Every text goes through ctx.t, every interpolation through
 // esc(); actors, actions and targets are data, shown as text only.
 import { esc } from "/static/ds/js/nav.js";
-import { actorName } from "/static/actor.js";
+import { actorName, agentShown, roleShown } from "/static/actor.js";
 import { aboutWords } from "/static/log_about.js";
 import { formatDateTime } from "/static/ds/js/i18n.js";
 
@@ -22,6 +22,10 @@ function label(t, key, raw) {
   const text = t(key);
   return text === key ? raw : text;
 }
+
+// The names of the ids in a target, as people read them.
+const shownNames = (names) =>
+  Object.fromEntries(Object.entries(names || {}).map(([id, name]) => [id, id.startsWith("r_") ? roleShown(name) : id.startsWith("p_") ? agentShown(name) : name]));
 
 const quietIcon = (ctx, name, text, tone) =>
   `<span class="mvd-state${tone ? ` mvd-state--${tone}` : ""}" role="img" aria-label="${esc(text)}" title="${esc(text)}">${ctx.icons.get(name) || ctx.icons.get("circle-help") || ""}</span>`;
@@ -59,7 +63,7 @@ function auditRow(ctx, e) {
     <td class="mvd-nowrap">${esc(formatDateTime(e.time))}</td>
     <td>${esc(actorName(ctx, e.actor))}</td>
     <td>${esc(label(t, `action.${e.action}`, e.action))}</td>
-    <td class="mvd-break">${esc(aboutWords(t, e.target, e.names))}${exact(ctx, e)}</td></tr>`;
+    <td class="mvd-break">${esc(aboutWords(t, e.target, shownNames(e.names)))}${exact(ctx, e)}</td></tr>`;
 }
 
 function chainLine(ctx, result) {
@@ -166,7 +170,7 @@ async function showReports(ctx) {
       <th scope="col">${esc(t("log.col.time"))}</th><th scope="col">${esc(t("log.col.actor"))}</th>
       <th scope="col">${esc(t("log.col.action"))}</th><th scope="col">${esc(t("log.col.target"))}</th></tr></thead><tbody>
       ${rows.map((r) => `<tr><td class="mvd-nowrap">${esc(formatDateTime(r.at))}</td><td>${esc(actorName(ctx, r.actor))}</td>
-        <td>${esc(label(t, `action.${r.action}`, r.action))}</td><td class="mvd-break">${esc(aboutWords(t, r.target, r.names))}${exact(ctx, r)}</td></tr>`).join("")}
+        <td>${esc(label(t, `action.${r.action}`, r.action))}</td><td class="mvd-break">${esc(aboutWords(t, r.target, shownNames(r.names)))}${exact(ctx, r)}</td></tr>`).join("")}
       </tbody></table></div>` : `<p>${esc(t("log.reports.none"))}</p>`}`;
 }
 
