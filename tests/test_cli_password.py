@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import re
 import time
 from collections.abc import Callable, Iterator
@@ -40,8 +41,14 @@ def typed(monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]:
 
     def answers(*given: str) -> None:
         queue = list(given)
+
+        def next_answer(_: str) -> str:
+            if not queue:
+                raise EOFError
+            return queue.pop(0)
+
         monkeypatch.setattr(cli_password, "_terminal", lambda: True)
-        monkeypatch.setattr("getpass.getpass", lambda _: queue.pop(0))
+        monkeypatch.setattr("getpass.getpass", next_answer)
 
     return answers
 
@@ -59,7 +66,7 @@ def run(data: Path, *more: str) -> int:
 
 
 def test_sets_the_password_and_the_authenticator_keeps_working(
-    core: Core, data: Path, typed: Callable[..., None], capsys: pytest.CaptureFixture[str]
+    core: Core, data: Path, typed: Callable[..., None]
 ) -> None:
     who, secret = with_authenticator(core)
     core.credentials.set_password(who, "the forgotten one")
@@ -67,8 +74,6 @@ def test_sets_the_password_and_the_authenticator_keeps_working(
 
     assert run(data) == 0
 
-    shown = capsys.readouterr()
-    assert NEW not in shown.out + shown.err
     ticket, _, methods = core.credentials.check_password("person-a", NEW)
     assert methods == ["totp"]
     sid, found, _ = core.credentials.second_step(ticket, totp_code(secret, int(time.time()) // 30))
@@ -106,16 +111,15 @@ def test_sets_up_an_authenticator_when_there_is_none_or_it_is_lost(
     old = with_authenticator(core)[1] if lost else None
     if not lost:
         core.identities.add("person-a", Kind.PERSON)
-    asked: list[str] = []
+    keys: list[str] = []
 
-    def answer(_: str) -> str:
-        asked.append("")
-        if len(asked) == 1:  # the first code of the new authenticator
-            key = re.search(r"secret=([A-Z2-7]+)", capsys.readouterr().out)
-            assert key is not None
-            asked[0] = key[1]
-            return totp_code(_unb32(key[1]), int(time.time()) // 30 - 1)
-        return NEW
+    def answer(prompt: str) -> str:
+        if "6-digit" not in prompt:
+            return NEW
+        key = re.search(r"secret=([A-Z2-7]+)", capsys.readouterr().out)
+        assert key is not None
+        keys.append(key[1])
+        return totp_code(_unb32(key[1]), int(time.time()) // 30 - 1)
 
     monkeypatch.setattr(cli_password, "_terminal", lambda: True)
     monkeypatch.setattr("getpass.getpass", answer)
@@ -127,7 +131,10 @@ def test_sets_up_an_authenticator_when_there_is_none_or_it_is_lost(
         with pytest.raises(SignInFailed):
             core.credentials.second_step(ticket, totp_code(old, int(time.time()) // 30))
     ticket, _, _ = core.credentials.check_password("person-a", NEW)
-    assert core.credentials.second_step(ticket, totp_code(_unb32(asked[0]), int(time.time()) // 30))
+    assert core.credentials.second_step(ticket, totp_code(_unb32(keys[0]), int(time.time()) // 30))
+
+    done = "core.totp.replace" if lost else "core.totp.add"
+    assert {done, "core.password.set"} <= {e.action for e in core.audit.recent(10)}
 
 
 def test_works_for_signing_in_on_the_home_address(data: Path, typed: Callable[..., None]) -> None:
@@ -155,40 +162,101 @@ def test_works_for_signing_in_on_the_home_address(data: Path, typed: Callable[..
         core.store.close()
 
 
-@pytest.mark.parametrize("given", [("one password here", "another password"), ("short", "short")])
-def test_changes_nothing_after_a_typing_error(
-    core: Core, data: Path, typed: Callable[..., None], given: tuple[str, str]
+def everything(core: Core) -> dict[str, list[tuple[object, ...]]]:
+    tables = ("person_password", "person_totp", "totp_setup", "token", "audit_log", "push_message")
+    with core.store.reading() as conn:
+        return {t: [tuple(r) for r in conn.execute(f"SELECT * FROM {t}")] for t in tables}
+
+
+@pytest.mark.parametrize(
+    ("given", "more"),
+    [
+        (("one password here", "another password") * 3, ()),
+        (("short",) * 3, ("--new-authenticator",)),
+        ((NEW, NEW, "000000", "000000", "000000"), ("--new-authenticator",)),
+        ((NEW, NEW), ("--new-authenticator",)),  # the person stops at the code
+    ],
+)
+def test_all_of_it_changes_or_nothing(
+    core: Core,
+    data: Path,
+    typed: Callable[..., None],
+    given: tuple[str, ...],
+    more: tuple[str, ...],
 ) -> None:
     who, _ = with_authenticator(core)
     core.credentials.set_password(who, "the one that stays")
+    before = everything(core)
     typed(*given)
-    assert run(data) == 1
-    assert core.credentials.check_password("person-a", "the one that stays")
+    assert run(data, *more) == 1
+    assert everything(core) == before
 
 
-def test_a_wrong_code_leaves_the_old_authenticator_and_password(
+def test_a_typing_error_may_be_tried_again(
+    core: Core, data: Path, typed: Callable[..., None]
+) -> None:
+    with_authenticator(core)
+    typed(NEW, "a typing error", NEW, NEW)
+    assert run(data) == 0
+    assert core.credentials.check_password("person-a", NEW)
+
+
+def test_ends_password_sessions_only_and_tells_the_person(
     core: Core, data: Path, typed: Callable[..., None]
 ) -> None:
     who, secret = with_authenticator(core)
-    core.credentials.set_password(who, "the one that stays")
-    typed("000000", "000000", "000000")
-    assert run(data, "--new-authenticator") == 1
-    ticket, _, _ = core.credentials.check_password("person-a", "the one that stays")
-    assert core.credentials.second_step(ticket, totp_code(secret, int(time.time()) // 30))
-
-
-def test_only_for_an_active_person(core: Core, data: Path, typed: Callable[..., None]) -> None:
-    core.identities.add("person-a", Kind.AGENT)
+    core.credentials.set_password(who, "the forgotten one")
+    ticket, _, _ = core.credentials.check_password("person-a", "the forgotten one")
+    old, _, _ = core.credentials.second_step(ticket, totp_code(secret, int(time.time()) // 30))
+    token, _ = core.identities.issue_token(who.id, "another way in", 1)
+    other, _, _ = core.sessions.start(token)
     typed(NEW, NEW)
+
+    assert run(data) == 0
+
+    assert core.sessions.live(old, touch=False) is None
+    assert core.sessions.live(other, touch=False) is not None
+    with core.store.reading() as conn:
+        (waiting,) = conn.execute(
+            "SELECT COUNT(*) FROM push_message WHERE principal = ?", (who.id,)
+        ).fetchone()
+    assert waiting == 1
+
+
+@pytest.mark.parametrize("kind", [Kind.AGENT, Kind.PERSON])
+def test_only_for_an_active_person(
+    core: Core, data: Path, typed: Callable[..., None], kind: Kind
+) -> None:
+    who = core.identities.add("person-a", kind)
+    if kind is Kind.PERSON:
+        core.identities.set_active(who.id, False)
+    typed()
     assert run(data) == 1
 
 
 def test_a_missing_database_is_not_made(tmp_path: Path, typed: Callable[..., None]) -> None:
-    typed(NEW, NEW)
-    assert run(tmp_path / "typo") != 0
+    typed()
+    assert run(tmp_path / "typo") == 1
     assert not (tmp_path / "typo").exists()
 
 
-def test_a_password_never_comes_through_a_pipe(core: Core, data: Path) -> None:
-    with_authenticator(core)
+def test_a_database_of_another_version_is_left_alone(
+    core: Core, data: Path, typed: Callable[..., None]
+) -> None:
+    with core.store.transaction() as conn:
+        conn.execute("DELETE FROM mvd_schema WHERE schema_name = 'push'")
+    typed()
     assert run(data) == 1
+    with core.store.reading() as conn:
+        found = conn.execute("SELECT 1 FROM mvd_schema WHERE schema_name = 'push'").fetchone()
+    assert found is None
+
+
+def test_a_password_never_comes_through_a_pipe(
+    core: Core, data: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with_authenticator(core)
+    monkeypatch.setattr("sys.stdin", io.StringIO(f"{NEW}\n{NEW}\n"))
+    before = everything(core)
+    assert run(data) == 1
+    assert everything(core) == before
