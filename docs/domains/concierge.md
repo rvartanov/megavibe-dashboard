@@ -66,8 +66,8 @@ MCP tools: `concierge_cases`, `concierge_case`, `concierge_case_note` and
 MVD can run the AI that answers as the Concierge itself
 ([ADR 0023](../adr/0023-concierge-inside.md)). Built so far are step 1, it answers what
 people ask and looks things up for it, step 2, it does what they ask, and what is risky waits
-for an approval, and of step 3 the cases: it looks at them by itself. Orders on machines are not
-part of it yet, nor are tasks that it owns. It is off by default.
+for an approval, and step 3: it looks at cases and does its own tasks by itself. Orders on
+machines are not part of it yet. It is off by default.
 
 ### Turning it on
 
@@ -131,9 +131,9 @@ Turning it off is choosing Off for the provider.
 - When something goes wrong, the person gets a fixed text and can ask again. MVD does not try again
   by itself.
 
-### Cases, by itself
+### Cases and tasks, by itself
 
-Settings > Concierge > "Look at cases by itself" is off until the maintainer chooses otherwise:
+Settings > Concierge > "Work on cases and tasks by itself" is off until the maintainer chooses otherwise. The task it works on changes only through MVD:
 
 | Choice | By itself | Waits for an approval |
 |---|---|---|
@@ -144,14 +144,14 @@ Settings > Concierge > "Look at cases by itself" is off until the maintainer cho
 - It looks at an open case about two minutes after its newest signal, so a case that clears by
   itself costs nothing. It looks once per signal, and at most three times a day at the same kind
   and subject.
-- Messages of people go first, and cases get at most half of the answers per hour and half of the limit
-  per month. No look starts with less than two dollars of that left. The emergency stop counts
+- Messages of people go first, then its own tasks, then cases. Tasks and cases together get at most half of the answers per hour and half of the limit
+  per month. Nothing starts with less than two dollars of that left. The emergency stop counts
   for both.
 - It works with the rights of the role alone, so give the role what it needs (`concierge.case.read`
   and `concierge.case.note` come with it; the note right must not be in mode `approve`). For the
   rest, a right of the role in mode `approve` always waits.
-- What it finds is a note on the case, in the language chosen in Settings, with MVD's list of
-  what was changed and what waits. **Everyone who may read cases reads that note.** So it does not
+- What it finds is a note on the case, or a comment on the task, in the language chosen in Settings, with MVD's list of
+  what was changed and what waits. **Everyone who may read the case or the board reads that.** So it does not
   get the names in the vault, the audit log or the named values here; a page, a task or a register
   that the role may read can end up in it.
 - It sends no mail or notice of its own and has no tool to close the case. What MVD always tells
@@ -159,6 +159,21 @@ Settings > Concierge > "Look at cases by itself" is off until the maintainer cho
 - An approved change still runs when the case closed meanwhile, or when this setting was turned off; the result goes on that case. After
   a stop or a restart it looks again. When something else goes wrong, a note says so and
   it waits for a new signal.
+- **Its own tasks:** give it a task by making it, or the role `concierge`, the owner. It starts about
+  two minutes after the last change or comment by someone else, and works on the task as it is
+  then; a change or comment meanwhile ends that work, and it reads the task anew. It ends with a
+  comment. MVD then closes the task when everything is done, else puts it on waiting, also while
+  an approval is open; after that approval someone looks and closes it. To go on, add a comment, change the task
+  or open it again. At most ten times a day at one task.
+- For a task it does only what **everyone who wrote on it** may do as well: made it, changed it or
+  commented. So a place on the board is not a way to the rights of the Concierge. It counts the
+  rights of their account or role, not a narrower limit of the key they used. When one of them has
+  no access any more, it leaves the task and says so.
+- Closing its own task or putting it on waiting waits for no approval, whatever is chosen above.
+- It leaves alone: a task that it gave itself, one that someone else put on waiting (until they
+  comment), one from a conversation (its words are there), and a board where the role may not
+  comment without an approval. It needs `tasks.task.read` and `tasks.task.comment`, and
+  `tasks.task.close` and `tasks.task.move` to change the status.
 - A role that follows the cases as well keeps being woken. End its `concierge.case.watch` when the
   Concierge should be the only one to look first.
 
@@ -178,7 +193,7 @@ Settings > Concierge > "Look at cases by itself" is off until the maintainer cho
   dollars gives no answers. Settings and the page show what is spent.
 - **Per hour:** above the number of answers in Settings a message waits.
 
-The audit log has the start and end of every answer and every look at a case (model, requests, changes,
+The audit log has the start and end of every answer and every look at a case or turn at a task (model, requests, changes,
 cost) and every tool that ran, never a text.
 
 | Action | Risk | What |

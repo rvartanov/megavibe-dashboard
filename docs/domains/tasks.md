@@ -101,6 +101,9 @@ per due date; the server's loop does it, or `mvd wake send` from a timer. The me
 A person who may not read the board of a task given to them in a conversation gets a link to
 that conversation instead.
 
+When the Concierge is an AI inside MVD that works by itself, it does the tasks that it or its role
+owns ([concierge](concierge.md)).
+
 ## Tasks from conversations and from `waiting`
 
 - **A message of kind `task`** makes a task, owned by its assignee, on the board named like the
