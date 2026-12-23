@@ -57,7 +57,7 @@ OTHER = Price(10, 50, 12.5, 1)
 
 class ModelError(Exception):
     """The provider gave no answer; ``code`` says why, never with its words or the key.
-    ``free``: the provider refused before it did any work, so it charges nothing."""
+    ``free``: the provider refused it, or it never got there, so nothing is charged."""
 
     def __init__(self, code: str, *, free: bool = False) -> None:
         super().__init__(code)
@@ -215,8 +215,11 @@ def _request(key: str, request: Mapping[str, Any], given_up: threading.Event) ->
             said = stream.get_final_message()
     except anthropic.APIStatusError as exc:
         raise ModelError(_code(exc), free=not begun) from None
-    except (anthropic.AnthropicError, httpx2.HTTPError):
-        raise ModelError("provider_unreachable") from None
+    except (anthropic.AnthropicError, httpx2.HTTPError) as exc:
+        # Without a connection nothing was sent. Once there was one, it may have been charged.
+        never = (httpx2.ConnectError, httpx2.ConnectTimeout)
+        unsent = isinstance(exc, never) or isinstance(exc.__cause__, never)
+        raise ModelError("provider_unreachable", free=unsent) from None
     except (ValueError, TypeError):
         # An answer that cannot be read, or a key that cannot be in a header.
         raise ModelError("provider_failed") from None
