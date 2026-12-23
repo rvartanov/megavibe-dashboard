@@ -252,12 +252,11 @@ a.mvd-mon-row:hover .mvd-mon-row__body strong{text-decoration:underline}
 /* Settings (#/settings): one card per topic, the status line first, fields stacked. */
 .mvd-settings{display:grid;gap:var(--space-3)}
 .mvd-settings__card{position:relative;display:grid;gap:var(--space-3);padding:var(--space-3) var(--space-4)}
-.mvd-settings__card>h2,.mvd-settings__card>p{margin:0}
+.mvd-settings__card>p{margin:0}
 .mvd-settings>h1,.mvd-settings>p{margin:0}
 #settings-status:empty{position:absolute}
 .mvd-settings__fold>summary{min-height:var(--target-min);cursor:pointer}
-.mvd-settings__fold>summary>h2{display:inline;margin:0;font-size:var(--type-h3)}
-.mvd-settings__fold>summary>h2{margin-right:var(--space-2)}
+.mvd-settings__fold>summary>h2{display:inline;margin:0 var(--space-2) 0 0;font-size:var(--type-h3)}
 .mvd-settings__why{display:block;margin-top:var(--space-1);color:var(--secondary);font-size:var(--type-secondary)}
 .mvd-settings__fold[open]>summary{margin-bottom:var(--space-3)}
 .mvd-settings__body>p{margin:0}
@@ -267,6 +266,7 @@ a.mvd-mon-row:hover .mvd-mon-row__body strong{text-decoration:underline}
 .mvd-settings__form{display:grid;gap:var(--space-3)}
 .mvd-settings__save{position:relative;display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2) var(--space-3)}
 .mvd-settings__clears{display:flex;align-items:center;gap:var(--space-1)}
+.mvd-settings__clears[hidden]{display:none}
 .mvd-settings__about{display:grid;grid-template-columns:max-content 1fr;gap:var(--space-1) var(--space-3);margin:0}
 .mvd-settings__about dd{margin:0}
 .mvd-settings__people{margin:0;padding:0;border:0}
@@ -407,7 +407,7 @@ a.mvd-mon-row:hover .mvd-mon-row__body strong{text-decoration:underline}
 .mvd-fold>summary{min-height:var(--target-min);align-content:center;cursor:pointer}
 .mvd-settings__card{scroll-margin-top:6rem}
 /* The first set-up on the Reception. */
-.mvd-setup ol{list-style:none;margin:var(--space-3) 0 0;padding:0;display:grid;gap:var(--space-3)}
+.mvd-setup ol,.mvd-setup ul{list-style:none;margin:var(--space-3) 0 0;padding:0;display:grid;gap:var(--space-3)}
 .mvd-setup li{display:flex;align-items:flex-start;gap:var(--space-2)}
 .mvd-setup li a{font-weight:600}
 .mvd-setup p{margin:0}

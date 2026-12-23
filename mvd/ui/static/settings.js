@@ -181,12 +181,15 @@ function fieldHtml(ctx, s, may, secrets, clears) {
       return `<div class="mvd-settings__field" data-key="${esc(s.key)}"><p><span class="ds-label">${esc(t(s.label))}</span><br>
         <strong>${esc(shownValue(ctx, s))}</strong> <span class="ds-muted">${esc(t("settings.secret.needs_vault"))}</span></p></div>`;
     }
-    // In the card's own form: type a new one and Save. Empty keeps what is there.
+    // In the card's own form: type a new one and Save. Empty keeps what is there (the server
+    // refuses one of only spaces). While something is typed over a saved one, the field says
+    // that Save replaces it: the old one cannot be read back.
     const state = s.present ? `${t("settings.secret.is_set")} ${from}`.trim() : t("settings.secret.not_set");
     return `<div class="mvd-settings__field" data-key="${esc(s.key)}" data-kind="secret">
       <label class="ds-field" for="${id}"><span class="ds-label" id="${id}-name">${esc(t(s.label))}</span>
-      <input class="ds-input" id="${id}" name="value" type="password" autocomplete="new-password" maxlength="16384" data-was="">
+      <input class="ds-input" id="${id}" name="value" type="password" autocomplete="new-password" data-1p-ignore data-lpignore="true" maxlength="16384" data-was=""${s.present ? ` aria-describedby="${id}-replaces"` : ""}>
       ${hint}<span class="ds-hint">${esc(state)}</span></label>
+      ${s.present ? `<p class="ds-hint mvd-settings__clears" id="${id}-replaces" data-replaces hidden>${iconSvg("triangle-alert", { size: 16 })}<span>${esc(t("settings.secret.replaces"))}</span></p>` : ""}
       ${s.present ? `<div class="mvd-form-actions"><button class="ds-btn" type="button" data-clear aria-describedby="${id}-name">${esc(t("settings.secret.remove"))}</button></div>` : ""}${said}</div>`;
   }
   // Back to the default is its own button: it takes effect at once, like removing a secret.
@@ -419,6 +422,8 @@ export async function showSettings(ctx) {
   // A new edit, or a value the browser refuses, makes an earlier result stale.
   root.addEventListener("input", (event) => {
     hush(event.target);
+    const replaces = event.target.closest('[data-kind="secret"]')?.querySelector("[data-replaces]");
+    if (replaces) replaces.hidden = event.target.value === "";
     const form = event.target.closest("form[data-save]");
     if (form) hush(form);
   });
@@ -450,7 +455,7 @@ export async function showSettings(ctx) {
         const code = why[field.dataset.key];
         if (!code) continue;
         const people = field.dataset.kind === "people";
-        const empty = people && !changes[field.dataset.key].length;
+        const empty = people && !changes[field.dataset.key]?.length;
         say(field, empty ? "settings.people.pick" : people && code === "invalid" ? "settings.people.refused" : REFUSED[code] || "settings.error.locked");
         const input = field.querySelector("input, select");
         input?.setAttribute("aria-invalid", "true");
@@ -459,7 +464,8 @@ export async function showSettings(ctx) {
       first?.focus();
     };
     const nobody = keys.filter((key) => Array.isArray(changes[key]) && !changes[key].length);
-    if (nobody.length) return refuse(Object.fromEntries(nobody.map((key) => [key, "invalid"])));
+    const blank = Object.keys(passwords).filter((key) => passwords[key].trim() === "");
+    if (nobody.length || blank.length) return refuse(Object.fromEntries([...nobody, ...blank].map((key) => [key, "invalid"])));
     const button = form.querySelector('[type="submit"]');
     button.disabled = true;
     const saved = [];
@@ -469,6 +475,17 @@ export async function showSettings(ctx) {
       return { near, focus: near?.querySelector('[type="submit"]') };
     }, text, cleared);
     const names = () => saved.map((key) => t(labels[key])).join(", ");
+    // The save is done; when the page cannot be read again, say what was saved where it stands.
+    const shown = async (text) => {
+      try {
+        await again(text);
+      } catch (error) {
+        if (error.signin) return ctx.signin();
+        button.disabled = false;
+        saidFor(root, form).textContent = text;
+      }
+      return null;
+    };
     try {
       if (keys.length) {
         const changed = await json(API, { method: "PATCH", body: JSON.stringify({ changes }) });
@@ -481,18 +498,17 @@ export async function showSettings(ctx) {
         // Entered again in this same save: nothing left to ask for.
         cleared = cleared.filter((gone) => gone !== key);
       }
-      await again(t("settings.saved", { name: names() }));
     } catch (error) {
-      button.disabled = false;
       if (error.signin) return ctx.signin();
       if (!saved.length) {
+        button.disabled = false;
         if (error.detail?.code === "refused") return refuse(error.detail.refused);
         return fail(form, error);
       }
       // Part went through before this one failed: show the page as it now stands and say both.
-      await again(`${t("settings.saved", { name: names() })} ${t("settings.rest_failed", { why: t(problemKey(error)) })}`);
+      return shown(`${t("settings.saved", { name: names() })} ${t("settings.rest_failed", { why: t(problemKey(error)) })}`);
     }
-    return null;
+    return shown(t("settings.saved", { name: names() }));
   };
 
   root.addEventListener("submit", (event) => {
@@ -506,7 +522,8 @@ export async function showSettings(ctx) {
       const key = clear.closest("[data-key]").dataset.key;
       try {
         const changed = await json(`${API}/${encodeURIComponent(key)}`, { method: "DELETE" });
-        await afterOne(key, "[data-clear]", t("settings.cleared", { name: t(labels[key]) }), changed);
+        const gone = byKey[key]?.kind === "secret" ? "settings.secret.removed" : "settings.cleared";
+        await afterOne(key, "[data-clear]", t(gone, { name: t(labels[key]) }), changed);
       } catch (error) {
         fail(clear, error);
       }

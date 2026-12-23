@@ -2223,6 +2223,8 @@
   "settings.secret.needs_vault": "Needs the vault, or a credential on the server.",
   "settings.secret.not_set": "Not set yet.",
   "settings.secret.remove": "Remove",
+  "settings.secret.removed": "{name} is removed.",
+  "settings.secret.replaces": "Save replaces the saved one. It cannot be read back.",
   "settings.server.caddy": "Own Caddy program",
   "settings.server.directory": "Folder for the own Caddy",
   "settings.server.proxy_port": "Proxy port",

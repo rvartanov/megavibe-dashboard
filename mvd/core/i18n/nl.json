@@ -2223,6 +2223,8 @@
   "settings.secret.needs_vault": "Heeft de kluis nodig, of een credential op de server.",
   "settings.secret.not_set": "Nog niet ingesteld.",
   "settings.secret.remove": "Weghalen",
+  "settings.secret.removed": "{name} is weggehaald.",
+  "settings.secret.replaces": "Opslaan vervangt wat er nu is opgeslagen. Dat is niet terug te lezen.",
   "settings.server.caddy": "Eigen Caddy-programma",
   "settings.server.directory": "Map voor de eigen Caddy",
   "settings.server.proxy_port": "Proxypoort",

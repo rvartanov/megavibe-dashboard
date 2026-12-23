@@ -133,7 +133,7 @@ function setupSection(ctx, steps) {
   return `<section class="ds-card mvd-setup" aria-labelledby="setup-title"><h2 id="setup-title">${esc(t("setup.title"))}</h2>
     <p class="ds-muted">${esc(t("setup.progress", { done, count: steps.length }))}</p>
     ${left.length ? `<ol>${left.map(row).join("")}</ol>` : ""}
-    ${ready.length ? `<details class="mvd-mon-more"><summary>${esc(t("setup.done_steps", { count: ready.length }))}</summary><ol>${ready.map(row).join("")}</ol></details>` : ""}
+    ${ready.length ? `<details class="mvd-mon-more"><summary>${esc(t("setup.done_steps", { count: ready.length }))}</summary><ul>${ready.map(row).join("")}</ul></details>` : ""}
     ${finished ? `<p class="mvd-form-actions"><button class="ds-btn" type="button" data-setup-hide>${esc(t("setup.hide"))}</button>
       <span class="ds-hint">${esc(t("setup.hide.hint"))}</span></p>` : ""}</section>`;
 }
@@ -200,7 +200,7 @@ export async function showReception(ctx, changed) {
   main.querySelector("[data-setup-hide]")?.addEventListener("click", () => {
     remembered.set(HIDDEN_KEY, "1");
     main.querySelector(".mvd-setup").remove();
-    main.querySelector("#waiting-title").focus();
+    main.querySelector("#waiting-title").focus({ preventScroll: true });
   });
   // Read when opened: most visits do not need it.
   main.querySelector("#reception-recent")?.addEventListener("toggle", async (event) => {
