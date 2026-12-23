@@ -12,12 +12,13 @@ takes the visitor totals of the public sites this machine serves (through ``Core
 
 from __future__ import annotations
 
+import re
 from datetime import date
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, HTTPException, Request, status
 from fastapi.concurrency import run_in_threadpool
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, model_validator
 
 from mvd.core.context import Core
 from mvd.core.identity import Principal
@@ -31,6 +32,15 @@ from mvd.system.machines import Machines, counts, machine_name, principal_name, 
 
 MAX_REPORT_BYTES = 256 * 1024
 MAX_ITEMS = 500
+MAX_AHEAD = 10
+# What may be announced: a name as the machine reports it, short enough that all of them fit in
+# the audit log. A port from 32768 up is known by its program only, so that would cover too much.
+AHEAD_NAMES = {
+    "service": re.compile(r"(?=.{1,64}\Z)[A-Za-z0-9][A-Za-z0-9:_.@\\-]*\.service"),
+    "timer": re.compile(r"(?=.{1,64}\Z)[A-Za-z0-9][A-Za-z0-9:_.@\\-]*\.timer"),
+    "container": re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}"),
+    "port": re.compile(r"[1-9][0-9]{0,4}"),
+}
 MAX_LATE_SECONDS = 7 * 24 * 3600
 MAX_TIME = 253_402_300_799  # the last second of the year 9999
 Text = Field(max_length=253)
@@ -126,8 +136,25 @@ class Seen(Strict):
     name: str = Field(min_length=1, max_length=253)
 
 
+def _may_announce(item: Seen) -> bool:
+    pattern = AHEAD_NAMES.get(item.kind)
+    if pattern is None or not pattern.fullmatch(item.name):
+        return False
+    return item.kind != "port" or int(item.name) < inventory.CHANCE_PORTS
+
+
 class Expected(Strict):
     items: list[Seen] = Field(min_length=1, max_length=MAX_ITEMS)
+    ahead: StrictBool = False  # they are not there yet, and may come within a day
+
+    @model_validator(mode="after")
+    def _announced(self) -> Expected:
+        """An announcement is short and exact: it is about what somebody is about to start."""
+        if self.ahead and (
+            len(self.items) > MAX_AHEAD or not all(_may_announce(i) for i in self.items)
+        ):
+            raise ValueError(f"ahead takes at most {MAX_AHEAD} exact names, and no errors")
+        return self
 
 
 class Report(Strict):
@@ -230,10 +257,16 @@ def mark_expected(
             core,
             who,
             actions.INVENTORY_EXPECT,
-            lambda: inventory.Inventory(core).expect(Machines(core).get(valid)["name"], items),
+            lambda: inventory.Inventory(core).expect(
+                Machines(core).get(valid)["name"], items, ahead=body.ahead
+            ),
             scope=scope(valid),
-            detail=f"machine={valid} items={len(items)}",
-            outcome_detail=lambda d: f"machine={valid} marked={d['marked']}",
+            detail=f"machine={valid} items={len(items)}" + (" ahead" if body.ahead else ""),
+            outcome_detail=lambda d: (
+                f"machine={valid} marked={d['marked']}"
+                # By name: what was announced shows nowhere else.
+                + (f" announced={', '.join(d['announced'])}" if d["announced"] else "")
+            ),
         )
     for topic in done.pop("settled"):
         core.events.publish(f"system.{topic}.settled", who.actor, {"machine": valid})

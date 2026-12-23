@@ -109,7 +109,11 @@ def test_something_new_opens_one_case_until_it_is_expected(world: World) -> None
 
     viewer = world.person({"role": "system-viewer"})
     assert expect(("port", "4444"), headers=viewer).status_code == 403
-    assert expect(("port", "4444"), headers=world.admin).json() == {"marked": 1, "left": 1}
+    assert expect(("port", "4444"), headers=world.admin).json() == {
+        "marked": 1,
+        "announced": [],
+        "left": 1,
+    }
     assert world.cases()
     assert expect(("service", "odd.service"), headers=world.admin).json()["left"] == 0
     assert world.cases() == []
@@ -134,6 +138,86 @@ def test_something_new_that_comes_and_goes_is_one_case(world: World) -> None:
     assert (world.new(), world.cases()) == ([], [])
     world.report(services=service("web.service", "odd.service"))
     assert len(world.cases()) == 1
+
+
+def announce(world: World, *items: tuple[str, str], **more: Any) -> Any:
+    body = {"items": [{"kind": k, "name": n} for k, n in items], "ahead": True} | more
+    url = f"{BASE}/machines/server-a/expected"
+    return world.client.post(url, json=body, headers=world.admin)
+
+
+def test_what_was_announced_gives_no_case_and_the_rest_does(world: World) -> None:
+    world.report()
+    done = announce(world, ("service", "job.service"), ("port", "4444"))
+    assert done.json() == {
+        "marked": 0,
+        "announced": ["service job.service", "port 4444"],
+        "left": 0,
+    }
+    (entry,) = [e for e in world.core.audit.entries() if e.action == "system.inventory.expect"]
+    assert "service job.service, port 4444" in entry.target
+    assert world.new() == []  # not there yet, and not shown as something that went away
+    world.report()
+    running = service("web.service", "job.service")
+    world.report(("0.0.0.0", 4444), services=running)  # noqa: S104
+    assert (world.new(), world.cases()) == ([], [])
+    world.report(services=[*running, *service("job2.service")])
+    assert world.new() == ["service job2.service"]
+    assert len(world.cases()) == 1
+
+
+@pytest.mark.parametrize("reports_between", [True, False])
+def test_an_announcement_ends_after_a_day(
+    world: World, monkeypatch: pytest.MonkeyPatch, *, reports_between: bool
+) -> None:
+    world.report()
+    announce(world, ("service", "job.service"))
+    monkeypatch.setattr("mvd.system.inventory.AHEAD", timedelta(0))
+    announce(world, ("service", "late.service"))
+    if reports_between:
+        world.report()
+    world.report(services=service("web.service", "job.service", "late.service"))
+    assert world.new() == ["service late.service"]
+
+
+def test_an_announcement_marks_what_came_just_before_it(world: World) -> None:
+    world.report()
+    world.report(services=service("web.service", "job.service"))
+    assert len(world.cases()) == 1
+    done = announce(world, ("service", "job.service")).json()
+    assert done == {"marked": 1, "announced": [], "left": 0}
+    assert world.cases() == []
+
+
+def test_an_announcement_does_not_shorten_what_was_expected(world: World) -> None:
+    world.report(services=service("web.service", "job.service"))
+    world.report()
+    assert announce(world, ("service", "job.service")).json()["announced"] == []
+    with world.core.store.reading() as conn:
+        (gone,) = conn.execute(
+            "SELECT gone_at FROM system_machine_seen WHERE name = 'job.service'"
+        ).fetchone()
+    assert datetime.now(UTC) - datetime.fromisoformat(gone) < timedelta(minutes=5)
+
+
+def test_an_announcement_is_short_and_exact(world: World) -> None:
+    world.report()
+    many = [("service", f"s{i}.service") for i in range(11)]
+    assert announce(world, *many).status_code == 422
+    assert announce(world, ("error", "web.service aaaaaaaaaaaa")).status_code == 422
+    for kind, name in (
+        ("service", "a\nb.service"),
+        ("service", "a.service, port 22"),
+        ("service", "job"),
+        ("timer", f"{'x' * 60}.timer"),
+        ("container", "a b"),
+        ("port", "40000"),  # such a port is known by its program
+        ("port", "? (32768+)"),
+    ):
+        assert announce(world, (kind, name)).status_code == 422, name
+    longest = [("container", f"{i}{'x' * 63}") for i in range(10)]
+    assert len(announce(world, *longest).json()["announced"]) == 10  # all fit in the audit log
+    assert announce(world, *many, ahead=False).json()["announced"] == []  # as before
 
 
 def gave_order(world: World, machine: str, number: int, *, days_ago: int = 0) -> None:
@@ -320,7 +404,7 @@ def test_a_new_kind_of_error_gives_a_case(world: World) -> None:
     assert world.cases() == []  # another topic
     body = {"items": [{"kind": "error", "name": f"web.service {B}"}]}
     done = world.client.post(f"{BASE}/machines/server-a/expected", json=body, headers=world.admin)
-    assert done.json() == {"marked": 1, "left": 0}
+    assert done.json() == {"marked": 1, "announced": [], "left": 0}
     assert log_cases(world) == []
 
 

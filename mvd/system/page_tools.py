@@ -15,7 +15,7 @@ from mvd.core.identity import Kind, Principal
 from mvd.core.route_tools import route_tool
 from mvd.core.tools import Tool, ToolError
 from mvd.system import actions
-from mvd.system.web_machines import Expected, mark_expected
+from mvd.system.web_machines import MAX_AHEAD, Expected, mark_expected
 
 _PLAN = " Answers what changes, whether it is public, and the plan_id to apply it with."
 _APPLY = (
@@ -34,9 +34,14 @@ def tools(core: Core, errors: Any, api: APIRouter) -> list[Tool]:
         if not isinstance(name, str):
             raise ToolError("machine is the name of a machine")
         try:
-            body = Expected.model_validate({"items": args.get("items")})
+            body = Expected.model_validate(
+                {"items": args.get("items"), "ahead": args.get("ahead", False)}
+            )
         except ValidationError:
-            raise ToolError("items is a list of kind and name, as machine_details shows") from None
+            raise ToolError(
+                "items is a list of kind and name, as machine_details shows; with ahead at most"
+                f" {MAX_AHEAD} exact names, no errors and no port from 32768 up"
+            ) from None
         return mark_expected(core, errors, who, name, body)
 
     machine = {"name": "machine"}
@@ -134,7 +139,8 @@ def tools(core: Core, errors: Any, api: APIRouter) -> list[Tool]:
         Tool(
             "machine_expect",
             "Say that something new on a machine belongs there (new in machine_details), so its"
-            " warning ends. Changes nothing on the machine.",
+            " warning ends. With ahead: before you install or start something yourself, so it gives"
+            " no warning when it comes within a day. Changes nothing on the machine.",
             expect,
             action=actions.INVENTORY_EXPECT,
             read_only=False,
@@ -159,6 +165,7 @@ def tools(core: Core, errors: Any, api: APIRouter) -> list[Tool]:
                             "additionalProperties": False,
                         },
                     },
+                    "ahead": {"type": "boolean", "default": False},
                 },
                 "required": ["machine", "items"],
                 "additionalProperties": False,
