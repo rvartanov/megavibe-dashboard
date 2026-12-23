@@ -19,7 +19,8 @@ without AI. It replaces Argos (see [How Argos maps to MVD](#how-argos-maps-to-mv
   as `unknown`, and `unknown` never counts as healthy. An observation dated more than five
   minutes in the future is refused.
 - **Calm incidents.** An incident opens after two bad runs in a row and closes after two good
-  runs in a row. An open incident is announced again at most once an hour. Between 23:00 and
+  runs in a row. An open incident is announced again at most once a day,
+  and once an hour at severity 1; the mail then says "Reminder". Between 23:00 and
   08:00 (the quiet hours and time zone of Settings > General, default `Europe/Amsterdam`;
   `MVD_MONITORING_TIMEZONE` still wins when set; an unknown zone is refused
 at start by `mvd serve` and the monitoring commands) only severity 1
@@ -133,7 +134,7 @@ Settings per type (`site` refuses a setting it does not know):
 | `domain` | `name`, `warn_days`, `fail_days`, `timeout_seconds` (20). Some registries publish no expiry date; then only the status counts. An answer that is not an RDAP domain object (empty, wrong shape, bad date) is `unknown`. |
 | `dns` | `host`, `expect` (a list of addresses; the answer must be exactly this set). |
 | `tcp` | `host`, `port` (required), `slow_ms` (1000), `timeout_seconds`. Opens and closes a connection, sends nothing: for a NAS, router, printer, file share or SSH. |
-| `github` | `repository` (`owner/name`), `stale_days` (14), `timeout_seconds` (30). At most every 300 seconds. See [Repositories](#repositories). |
+| `github` | `repository` (`owner/name`), `stale_days` (14), `accepted_alerts`, `timeout_seconds` (30). At most every 300 seconds. See [Repositories](#repositories). |
 | `usage` | `provider` (`openrouter`, `elevenlabs` or `deepseek`), `warn_percent` (80), or for `deepseek` `minimum` (5, in its currency), `timeout_seconds` (15). At most every 300 seconds. See [AI services](#ai-services). |
 | `usage_push` | `warn_percent` (80). Reported like `push`, with the metrics `used` and `limit`. |
 | `push` | none. Reported with `mvd monitoring record` or `monitoring.observation.record`. |
@@ -294,6 +295,14 @@ the check: per dependency the package, the severity, what is wrong, the version 
 a link to the alert at GitHub; of a leaked secret only its kind and the link. MVD asks GitHub at
 that moment, at most once a minute per check, and stores nothing of it; each look is in the log.
 No role template gives this right, except the administrator's: grant it on `check:<check-id>`.
+
+An alert that has no fix yet and does no harm here would keep the problem open, and hide the next
+one. `accepted_alerts` names such advisories, each with the day it counts again:
+`accepted_alerts = ["GHSA-xxxx-xxxx-xxxx 2027-02-01"]`. Until that day (UTC) only other alerts make
+the check degraded; the line still says that a known alert is accepted, and the page of a problem
+shows until when. An entry without a day is refused. Secret alerts cannot be accepted here. Who
+may see the settings of the check sees these names too.
+
 Alerts that are off at GitHub, or that the App may not read, are named
 and change nothing else.
 

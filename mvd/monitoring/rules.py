@@ -3,7 +3,8 @@
 - An incident opens after `open_after` non-healthy runs in a row (default 2), so one
   hiccup never wakes anyone.
 - It closes after `close_after` healthy runs in a row (default 2).
-- An open incident is mailed again at most every `remind_minutes` (default 60).
+- An open incident is mailed again at most once an hour at severity 1, and once a day at the
+  others: a mail an hour about what can wait teaches a person to look away.
 - Quiet hours (default 23:00-08:00 local time) hold back notices, except severity 1;
   held notices go out together when the quiet hours end.
 
@@ -24,7 +25,8 @@ from mvd.monitoring.model import Status, worst
 class Policy:
     open_after: int = 2
     close_after: int = 2
-    remind_minutes: int = 60
+    remind_minutes: int = 60  # severity 1
+    remind_calm_minutes: int = 24 * 60  # every other severity
     quiet_start: time = time(23, 0)
     quiet_end: time = time(8, 0)
     timezone: str = "Europe/Amsterdam"
@@ -32,8 +34,8 @@ class Policy:
     def __post_init__(self) -> None:
         if self.open_after < 1 or self.close_after < 1:
             raise ValueError("open_after and close_after must be at least 1")
-        if self.remind_minutes < 1:
-            raise ValueError("remind_minutes must be at least 1")
+        if self.remind_minutes < 1 or self.remind_calm_minutes < 1:
+            raise ValueError("remind_minutes and remind_calm_minutes must be at least 1")
         ZoneInfo(self.timezone)  # raises for an unknown zone
 
 
@@ -101,4 +103,5 @@ def should_notify(
         return False
     if state.last_notified is None:
         return True
-    return now - state.last_notified >= timedelta(minutes=policy.remind_minutes)
+    minutes = policy.remind_minutes if severity == 1 else policy.remind_calm_minutes
+    return now - state.last_notified >= timedelta(minutes=minutes)

@@ -7,7 +7,7 @@ import json
 import smtplib
 import ssl
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 from email.message import EmailMessage
 from pathlib import Path
 from typing import Any, ClassVar
@@ -154,13 +154,16 @@ def test_quiet_hours_are_local_time() -> None:
     assert not in_quiet_hours(datetime(2026, 12, 12, 7, 0, tzinfo=UTC), P)  # 08:00 local
 
 
-def test_notice_rules_quiet_hours_and_hourly_reminder() -> None:
+def test_notice_rules_quiet_hours_and_reminders() -> None:
     open_state = CheckState(incident_open=True, incident_status=Status.FAILED, last_notified=T0)
     assert should_notify(open_state, [Event.OPENED], T0, P, severity=2)
     assert not should_notify(open_state, [Event.OPENED], NIGHT, P, severity=2)
     assert should_notify(open_state, [Event.OPENED], NIGHT, P, severity=1)
-    assert not should_notify(open_state, [], T0 + timedelta(minutes=59), P, severity=2)
-    assert should_notify(open_state, [], T0 + timedelta(minutes=60), P, severity=2)
+    # Every hour only at the highest severity; the others once a day.
+    assert not should_notify(open_state, [], T0 + timedelta(minutes=59), P, severity=1)
+    assert should_notify(open_state, [], T0 + timedelta(minutes=60), P, severity=1)
+    assert not should_notify(open_state, [], T0 + timedelta(hours=23), P, severity=2)
+    assert should_notify(open_state, [], T0 + timedelta(hours=24), P, severity=2)
     assert not should_notify(CheckState(), [], T0, P, severity=2)
 
 
@@ -398,6 +401,19 @@ def test_the_mail_is_dutch_by_default_and_marks_worsening() -> None:
     assert mail.items[0].mark == "worse"
     assert mail.subject == "MVD: Probleem: Web <app>"
     assert "ERGER GEWORDEN" in notify.render_text(mail)
+
+
+def test_a_reminder_is_called_one_and_quiet_hours_are_named_only_when_there_are_any() -> None:
+    again = outcome(Status.DEGRADED, [])
+    mail = notify.build([again], REGISTRY, T0, P)
+    assert mail is not None
+    assert mail.subject == "MVD: Herinnering: Web <app>"
+    assert "Nog steeds een probleem" in notify.render_html(mail)
+    assert "Tussen 23:00 en 08:00" in mail.footer
+    none = replace(P, quiet_start=time(0, 0), quiet_end=time(0, 0))
+    mail = notify.build([again], REGISTRY, T0, none)
+    assert mail is not None
+    assert "00:00" not in mail.footer
 
 
 def mail_env(tmp_path: Path, **extra: str) -> dict[str, str]:
