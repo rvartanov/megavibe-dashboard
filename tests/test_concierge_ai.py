@@ -1,0 +1,959 @@
+"""The AI that answers as the Concierge inside MVD (ADR 0023, step 1): off until everything is
+there, with the asker's own rights, within the limit, and stopped at once when asked. No test
+reaches a provider."""
+
+from __future__ import annotations
+
+import json
+import logging
+import threading
+from collections.abc import Callable, Iterator
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import httpx2
+import pytest
+from fastapi.testclient import TestClient
+
+from mvd.app import build_core, create_app
+from mvd.cli import main
+from mvd.concierge import ai as ai_module
+from mvd.concierge import model, runner
+from mvd.concierge.ai import AGENT, KEY, MONTH, PER_HOUR, PROVIDER, READ, RESUME, STOP, Ai, Job
+from mvd.concierge.threads import ASK, THREAD_READ, THREAD_REPLY, Threads
+from mvd.core.approvals import RequestContext, request_digest
+from mvd.core.context import Core
+from mvd.core.identity import Kind, Principal
+from mvd.core.mcp import tools_of
+from mvd.core.permissions import Mode
+from mvd.core.sessions import COOKIE
+from mvd.tasks import Service as Tasks
+
+MVD = "https://mvd.example.test"
+ORIGIN = {"Origin": MVD}
+CASES = "concierge.case.read"
+PAGES = "docs.page.read"
+
+
+@pytest.fixture
+def core(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Core]:
+    key = tmp_path / "ai.key"
+    key.write_text("made-up-key", encoding="utf-8")
+    key.chmod(0o600)
+    monkeypatch.setenv("MVD_CONCIERGE_AI_ANTHROPIC_KEY_FILE", str(key))
+    built = build_core(tmp_path / "data", origins=[MVD])
+    yield built
+    built.store.close()
+
+
+@pytest.fixture
+def client(core: Core) -> TestClient:
+    # Not entered: the rounds of the running server stay off, each test runs its own.
+    return TestClient(create_app(core), base_url=MVD)
+
+
+@pytest.fixture
+def maintainer(core: Core) -> Principal:
+    who = core.identities.add("maintainer", Kind.PERSON)
+    core.permissions.grant(who, by=who, bootstrap=True, role="admin")
+    for action in (
+        "core.grant.manage",
+        "core.role.manage",
+        "core.principal.manage",
+        "core.token.issue",
+        RESUME,
+    ):
+        core.permissions.grant(who, by=who, bootstrap=True, pattern=action)
+    return who
+
+
+def _person(core: Core, maintainer: Principal, name: str, *actions: str) -> Principal:
+    who = core.identities.add(name, Kind.PERSON)
+    for action in (ASK, *actions):
+        core.permissions.grant(who, by=maintainer, pattern=action)
+    return who
+
+
+def _agent(core: Core, maintainer: Principal, *actions: str, reply: Mode = Mode.FREE) -> Principal:
+    role = core.roles.create_role("concierge", by=maintainer)
+    for pattern in (THREAD_READ, *actions):
+        core.permissions.grant_holder(role.holder, by=maintainer, pattern=pattern)
+    core.permissions.grant_holder(role.holder, by=maintainer, pattern=THREAD_REPLY, mode=reply)
+    agent = core.identities.add("concierge", Kind.AGENT)
+    core.roles.assign(role.id, by=maintainer, principal=agent)
+    return agent
+
+
+def _on(core: Core, **settings: Any) -> None:
+    core.settings.save(PROVIDER, "anthropic", "person:maintainer")
+    for key, value in settings.items():
+        core.settings.save(key, value, "person:maintainer")
+
+
+def _ask(core: Core, who: Principal, text: str = "what is wrong?", *, own: bool = True) -> str:
+    thread, _ = Threads(core.store, core.audit).open(who, text, own=own)
+    return thread.id
+
+
+def _said(core: Core, thread: str) -> list[str]:
+    return [m.body for m in Threads(core.store, core.audit).messages(thread) if m.concierge]
+
+
+def _on_role(core: Core, maintainer: Principal, pattern: str, **more: Any) -> None:
+    role = core.roles.role_by_name("concierge")
+    assert role is not None
+    core.permissions.grant_holder(role.holder, by=maintainer, pattern=pattern, **more)
+
+
+def _audit(core: Core) -> list[tuple[str, str, str, str]]:
+    with core.store.reading() as conn:
+        rows = conn.execute("SELECT actor, action, target, outcome FROM audit_log ORDER BY seq")
+        return [(str(r[0]), str(r[1]), str(r[2]), str(r[3])) for r in rows]
+
+
+def _answer(
+    text: str = "", *calls: tuple[str, Any], cost: int = 1000, stop: str = ""
+) -> model.Answer:
+    used = tuple((f"call_{i}", name, args) for i, (name, args) in enumerate(calls))
+    return model.Answer(
+        stop or ("tool_use" if calls else "end_turn"),
+        [{"type": "text", "text": text or "-"}],
+        text,
+        used,
+        cost,
+        10,
+        5,
+    )
+
+
+class Fake:
+    """Stands in for the provider: gives the answers in order and keeps what it was sent."""
+
+    def __init__(self, *answers: model.Answer | Exception | Callable[[], model.Answer]) -> None:
+        self.answers = list(answers)
+        self.sent: list[dict[str, Any]] = []
+
+    def __call__(self, key: str, name: str, **request: Any) -> model.Answer:
+        assert key == "made-up-key"
+        self.sent.append({**request, "messages": list(request["messages"]), "model": name})
+        answer = self.answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer if isinstance(answer, model.Answer) else answer()
+
+    def results(self) -> list[dict[str, Any]]:
+        found: list[dict[str, Any]] = self.sent[-1]["messages"][-1]["content"]
+        return found
+
+    def tools(self) -> set[str]:
+        return {t["name"] for t in self.sent[0]["tools"]}
+
+
+@pytest.fixture
+def fake(monkeypatch: pytest.MonkeyPatch) -> Callable[..., Fake]:
+    def make(*answers: Any) -> Fake:
+        made = Fake(*answers)
+        monkeypatch.setattr(model, "ask", made)
+        return made
+
+    return make
+
+
+# -- on and off --------------------------------------------------------------------------
+
+
+def test_off_by_default_and_nothing_leaves(core: Core, maintainer: Principal, fake: Any) -> None:
+    provider = fake()
+    _agent(core, maintainer)
+    thread = _ask(core, _person(core, maintainer, "person-a"))
+    assert Ai(core).state() == "off"
+    assert runner.run_once(core) is False
+    assert provider.sent == []
+    assert _said(core, thread) == []
+
+
+def test_not_set_up_without_an_agent_or_with_a_role_that_may_not_answer(
+    core: Core, maintainer: Principal, fake: Any
+) -> None:
+    provider = fake()
+    _on(core)
+    _ask(core, _person(core, maintainer, "person-a"))
+    assert Ai(core).missing() == (AGENT,)
+    assert runner.run_once(core) is False
+    _agent(core, maintainer, reply=Mode.APPROVE)
+    assert Ai(core).state() == "not_set_up"
+    assert runner.run_once(core) is False
+    assert provider.sent == []
+
+
+def test_not_set_up_without_a_key(
+    core: Core, maintainer: Principal, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("MVD_CONCIERGE_AI_ANTHROPIC_KEY_FILE")
+    _on(core)
+    _agent(core, maintainer)
+    assert Ai(core).missing() == (KEY,)
+    assert Ai(core).ready() is None
+
+
+def test_a_person_is_never_the_agent(core: Core, maintainer: Principal) -> None:
+    _on(core, **{AGENT: "person-a"})
+    _agent(core, maintainer)
+    person = _person(core, maintainer, "person-a")
+    role = core.roles.role_by_name("concierge")
+    assert role is not None
+    core.roles.assign(role.id, by=maintainer, principal=person)
+    assert Ai(core).agent() is None
+
+
+# -- an answer ---------------------------------------------------------------------------
+
+
+def test_it_answers_and_everything_is_in_the_log(
+    core: Core, maintainer: Principal, fake: Any
+) -> None:
+    provider = fake(_answer("", ("concierge_cases", {})), _answer("Nothing is wrong."))
+    _agent(core, maintainer, CASES)
+    _on(core)
+    person = _person(core, maintainer, "person-a", CASES)
+    thread = _ask(core, person)
+    assert runner.run_once(core) is True
+    assert _said(core, thread) == ["Nothing is wrong."]
+    assert provider.sent[0]["messages"] == [{"role": "user", "content": "what is wrong?"}]
+    assert provider.results()[0]["is_error"] is False
+    assert json.loads(provider.results()[0]["content"]) == {"cases": []}
+    assert Ai(core).spent() == 2000
+    ref = f"concierge:{thread}#1"
+    entries = _audit(core)
+    who = "role:concierge via agent:concierge"
+    assert (who, THREAD_REPLY, f"ai {ref} model={model.OPUS}", "started") in entries
+    assert (
+        f"{who} instruction={ref} on behalf of person:person-a",
+        CASES,
+        "tool=concierge_cases",
+        "ok",
+    ) in entries
+    done = f"ai {ref} model={model.OPUS} requests=2 tools=1 cost=$0.00"
+    assert (who, THREAD_REPLY, done, "ok") in entries
+    assert not any("what is wrong" in str(e) or "Nothing is wrong" in str(e) for e in entries)
+    assert runner.run_once(core) is False  # once
+
+
+def test_the_conversation_goes_along_and_only_that_one(
+    core: Core, maintainer: Principal, fake: Any
+) -> None:
+    provider = fake(_answer("first"), _answer("second"))
+    _agent(core, maintainer)
+    _on(core)
+    person = _person(core, maintainer, "person-a")
+    other = _person(core, maintainer, "person-b")
+    threads = Threads(core.store, core.audit)
+    thread = _ask(core, person, "one")
+    runner.run_once(core)
+    closed = _ask(core, other, "a secret of someone else")
+    threads.close(other, closed)
+    threads.write(person, thread, "two", own=True)
+    runner.run_once(core)
+    assert provider.sent[1]["messages"] == [
+        {"role": "user", "content": "one"},
+        {"role": "assistant", "content": "first"},
+        {"role": "user", "content": "two"},
+    ]
+    assert "someone else" not in str(provider.sent)
+
+
+def test_it_reads_no_more_than_the_person_may(core: Core, maintainer: Principal, fake: Any) -> None:
+    provider = fake(
+        _answer("", ("hb_list", {}), ("concierge_cases", {})), _answer("You may not see that.")
+    )
+    _agent(core, maintainer, CASES, PAGES)
+    _on(core)
+    _ask(core, _person(core, maintainer, "person-a", CASES))
+    runner.run_once(core)
+    assert provider.tools() == {"concierge_case", "concierge_cases"}
+    refused, allowed = provider.results()
+    assert refused["is_error"] is True
+    assert allowed["is_error"] is False
+
+
+def test_it_reads_no_more_than_the_role_may(core: Core, maintainer: Principal, fake: Any) -> None:
+    provider = fake(_answer("hello"))
+    _agent(core, maintainer, CASES)
+    _on(core)
+    _ask(core, _person(core, maintainer, "person-a", CASES, PAGES))
+    runner.run_once(core)
+    assert provider.tools() == {"concierge_case", "concierge_cases"}
+
+
+def test_an_exception_on_the_role_counts_for_what_the_ai_reads(
+    core: Core, maintainer: Principal, fake: Any
+) -> None:
+    person = _person(core, maintainer, "person-a", "tasks.*")
+    tools = tools_of(core)
+    Tasks(core, core.perform).store.add_board(maintainer, "kept-apart", "Kept apart", None)
+    for title, board in (("open work", "estate"), ("shut away", "kept-apart")):
+        tools["task_create"].handler(person, {"title": title, "board": board})
+    _agent(core, maintainer)
+    _on_role(core, maintainer, "tasks.*", excluded=["board:kept-apart"])
+    _on(core)
+    provider = fake(_answer("", ("task_list", {"owner": "anyone"})), _answer("ok"))
+    _ask(core, person)
+    runner.run_once(core)
+    said = provider.results()[0]
+    assert said["is_error"] is False
+    assert "open work" in said["content"]
+    assert "shut away" not in said["content"]
+
+
+def test_a_message_behind_a_task_stays_away_whatever_the_role_holds(
+    core: Core, maintainer: Principal, fake: Any
+) -> None:
+    everything = ("tasks.*", "communication.*")
+    person = _person(core, maintainer, "person-a", *everything)
+    tools = tools_of(core)
+    talk = tools["hub_start"].handler(person, {"title": "keys"})["conversation"]["id"]
+    made = tools["hub_post"].handler(
+        person, {"conversation": talk, "text": "the door code is made up"}
+    )["message"]["id"]
+    task = tools["task_create"].handler(
+        person, {"title": "look", "links": [{"kind": "message", "ref": made}]}
+    )["task"]["id"]
+    assert "door code" in json.dumps(tools["task_get"].handler(person, {"id": task}))
+    _agent(core, maintainer, *everything)
+    _on(core)
+    provider = fake(_answer("", ("task_get", {"id": task})), _answer("ok"))
+    _ask(core, person)
+    runner.run_once(core)
+    said = provider.results()[0]
+    assert said["is_error"] is False
+    assert "look" in said["content"]
+    assert "door code" not in said["content"]
+
+
+def test_an_approval_and_a_file_of_a_task_stay_in_mvd(
+    core: Core, maintainer: Principal, fake: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key = tmp_path / "files.key"
+    key.write_bytes(bytes(range(32)))
+    key.chmod(0o600)
+    monkeypatch.setenv("MVD_FILES_KEY_FILE", str(key))
+    person = _person(core, maintainer, "person-a", "tasks.*")
+    asked = core.approvals.file(
+        person,
+        "tasks.task.update",
+        "board:secret-name",
+        RequestContext(request_digest("POST", "/x", "", b""), "POST /x"),
+    )
+    tools = tools_of(core)
+    with core.files.upload(person, "a-private-name.txt") as upload:
+        upload.write(b"made up")
+        kept = upload.finish()["id"]
+    task = tools["task_create"].handler(
+        person,
+        {"title": "look", "links": [{"kind": "approval", "ref": asked}], "files": [kept]},
+    )["task"]["id"]
+    mine = json.dumps(tools["task_get"].handler(person, {"id": task}))
+    assert "secret-name" in mine
+    assert "a-private-name" in mine
+    _agent(core, maintainer, "tasks.*")
+    _on(core)
+    provider = fake(_answer("", ("task_get", {"id": task})), _answer("ok"))
+    _ask(core, person)
+    runner.run_once(core)
+    said = provider.results()[0]
+    assert said["is_error"] is False
+    assert "secret-name" not in said["content"]
+    assert "a-private-name" not in said["content"]
+
+
+def test_too_many_tools_in_one_answer_are_not_run(
+    core: Core, maintainer: Principal, fake: Any
+) -> None:
+    many: list[tuple[str, Any]] = [("concierge_cases", {})] * (runner.MAX_CALLS + 2)
+    provider = fake(_answer("", *many), _answer("ok"))
+    _agent(core, maintainer, CASES)
+    _on(core)
+    _ask(core, _person(core, maintainer, "person-a", CASES))
+    runner.run_once(core)
+    wrong = [r["is_error"] for r in provider.results()]
+    assert wrong == [False] * runner.MAX_CALLS + [True] * 2
+
+
+def test_the_server_stops_and_starts(core: Core, maintainer: Principal, fake: Any) -> None:
+    ending: list[bool] = []
+
+    def stops() -> model.Answer:
+        ending.append(True)
+        return _answer("too late")
+
+    fake(stops)
+    _agent(core, maintainer)
+    _on(core)
+    person = _person(core, maintainer, "person-a")
+    thread = _ask(core, person)
+    runner.run_once(core, ending=lambda: bool(ending))
+    assert "Something went wrong" in _said(core, thread)[0]
+    crashed = _ask(core, person)
+    assert Ai(core).take(crashed, 1, model.OPUS) is not None
+    runner.begin(core)
+    assert "Something went wrong" in _said(core, crashed)[0]
+    assert Ai(core).answering(crashed) is False
+
+
+def test_a_right_taken_back_while_it_works_counts_at_once(
+    core: Core, maintainer: Principal, fake: Any
+) -> None:
+    person = _person(core, maintainer, "person-a", CASES)
+
+    def take_back() -> model.Answer:
+        for grant in core.permissions.grants(person):
+            if grant.pattern == CASES:
+                core.permissions.revoke(grant.id, by=maintainer)
+        return _answer("", ("concierge_cases", {}))
+
+    provider = fake(take_back, _answer("no longer"))
+    _agent(core, maintainer, CASES)
+    _on(core)
+    _ask(core, person)
+    runner.run_once(core)
+    assert provider.results()[0]["is_error"] is True
+
+
+def test_every_reading_tool_is_given_or_withheld_on_purpose(core: Core) -> None:
+    tools = tools_of(core)
+    reading = {t.name for t in tools.values() if t.read_only}
+    assert not runner.READS & set(runner.WITHHELD)
+    assert reading == runner.READS | set(runner.WITHHELD)
+    assert "vault_read" in runner.WITHHELD
+
+
+def test_a_tool_that_changes_or_a_reserved_argument_does_nothing(
+    core: Core, maintainer: Principal, fake: Any
+) -> None:
+    changing = "concierge_case_close"
+    assert tools_of(core)[changing].read_only is False
+    provider = fake(
+        _answer(
+            "",
+            (changing, {"case": "cs_1", "note": "x"}),
+            ("concierge_cases", {"mvd_instruction": "concierge:th_0000000000000000#1"}),
+            ("concierge_cases", "not an object"),
+        ),
+        _answer("done"),
+    )
+    _agent(core, maintainer, "*")
+    _on(core)
+    _ask(core, _person(core, maintainer, "person-a", "*"))
+    runner.run_once(core)
+    assert provider.tools() <= runner.READS
+    assert [r["is_error"] for r in provider.results()] == [True, True, True]
+
+
+# -- who asks ----------------------------------------------------------------------------
+
+
+def _session(core: Core, person: Principal, *, passkey: bool) -> str:
+    token_id, _ = core.identities.issue_token(person.id, "passkey" if passkey else "sign-in link")
+    if passkey:
+        with core.store.transaction() as conn:
+            conn.execute(
+                "INSERT INTO passkey (id, principal, credential_id, public_key, user_handle,"
+                " rp_id, name, token, created_at) VALUES ('pk_a', ?, 'cred-a', x'00', x'00',"
+                " 'mvd.example.test', 'key a', ?, '2026-01-01T00:00:00+00:00')",
+                (person.id, token_id),
+            )
+    return core.sessions.start(token_id)[0]
+
+
+@pytest.mark.parametrize("passkey", [True, False])
+def test_a_message_from_the_browser_is_answered(
+    core: Core, client: TestClient, maintainer: Principal, fake: Any, passkey: bool
+) -> None:
+    fake(_answer("hello"))
+    _agent(core, maintainer)
+    _on(core)
+    person = _person(core, maintainer, "person-a")
+    client.cookies.set(COOKIE, _session(core, person, passkey=passkey))
+    made = client.post("/api/concierge/threads", json={"text": "hi"}, headers=ORIGIN).json()
+    assert made["message"]["instruction"] is passkey
+    thread = made["thread"]["id"]
+    assert client.get(f"/api/concierge/threads/{thread}").json()["answering"] is True
+    runner.run_once(core)
+    after = client.get(f"/api/concierge/threads/{thread}").json()
+    assert after["answering"] is False
+    assert after["messages"][-1]["text"] == "hello"
+
+
+def test_a_message_with_a_token_gets_a_fixed_text_and_no_model(
+    core: Core, client: TestClient, maintainer: Principal, fake: Any
+) -> None:
+    provider = fake()
+    _agent(core, maintainer)
+    _on(core)
+    person = _person(core, maintainer, "person-a")
+    token = core.identities.issue_token(person.id, "api")[1]
+    thread = client.post(
+        "/api/concierge/threads",
+        json={"text": "hi"},
+        headers={"Authorization": f"Bearer {token}"},
+    ).json()["thread"]["id"]
+    assert runner.run_once(core) is True
+    assert provider.sent == []
+    assert len(_said(core, thread)) == 1
+    assert runner.run_once(core) is False
+
+
+def test_an_agents_message_waits_for_whoever_fills_the_role(
+    core: Core, maintainer: Principal, fake: Any
+) -> None:
+    provider = fake()
+    _agent(core, maintainer)
+    _on(core)
+    asker = core.identities.add("agent-a", Kind.AGENT)
+    core.permissions.grant(asker, by=maintainer, pattern=ASK)
+    thread = _ask(core, asker)
+    assert runner.run_once(core) is False
+    assert provider.sent == []
+    assert _said(core, thread) == []
+
+
+def test_a_newer_message_or_a_closed_thread_ends_the_old_work(
+    core: Core, maintainer: Principal, fake: Any
+) -> None:
+    person = _person(core, maintainer, "person-a")
+    threads = Threads(core.store, core.audit)
+
+    def interrupt() -> model.Answer:
+        threads.write(person, thread, "no, this", own=True)
+        return _answer("too late")
+
+    def close() -> model.Answer:
+        threads.close(person, thread)
+        return _answer("too late as well")
+
+    fake(interrupt, close)
+    _agent(core, maintainer)
+    _on(core)
+    thread = _ask(core, person)
+    assert runner.run_once(core) is True
+    assert runner.run_once(core) is True
+    assert _said(core, thread) == []
+
+
+def test_a_message_of_more_than_a_day_ago_is_left(
+    core: Core, maintainer: Principal, fake: Any
+) -> None:
+    fake()
+    _agent(core, maintainer)
+    _on(core)
+    _ask(core, _person(core, maintainer, "person-a"))
+    later = Ai(core, now=lambda: datetime.now(UTC) + timedelta(hours=25))
+    assert runner.run_once(core, later) is False
+
+
+# -- the emergency stop ------------------------------------------------------------------
+
+
+def test_the_stop_ends_what_runs_and_holds_what_waits(
+    core: Core, maintainer: Principal, fake: Any
+) -> None:
+    ai = Ai(core)
+
+    def stopped() -> model.Answer:
+        core.perform(maintainer, STOP, ai.stop)
+        return _answer("", ("concierge_cases", {}))
+
+    provider = fake(stopped, _answer("again"))
+    _agent(core, maintainer, CASES)
+    _on(core)
+    person = _person(core, maintainer, "person-a", CASES)
+    thread = _ask(core, person)
+    assert runner.run_once(core) is True
+    assert len(provider.sent) == 1
+    assert _said(core, thread) == [
+        "I was stopped while I worked on this. Send your question again once I may go on."
+    ]
+    waiting = _ask(core, person, "and this?")
+    assert ai.state() == "stopped"
+    assert runner.run_once(core) is False
+    core.perform(maintainer, RESUME, ai.resume)
+    assert runner.run_once(core) is True
+    assert _said(core, waiting) == ["again"]
+
+
+def test_the_stop_breaks_off_an_answer_that_is_coming_in(
+    core: Core, maintainer: Principal, fake: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[bool] = []
+
+    def ask(*_: Any, may_go_on: Callable[[], bool], **__: Any) -> model.Answer:
+        seen.append(may_go_on())
+        core.perform(maintainer, STOP, Ai(core).stop)
+        seen.append(may_go_on())
+        raise model.Stopped
+
+    monkeypatch.setattr(model, "ask", ask)
+    _agent(core, maintainer)
+    _on(core)
+    _ask(core, _person(core, maintainer, "person-a"))
+    runner.run_once(core)
+    assert seen == [True, False]
+    assert Ai(core).spent() > 0  # nobody knows what it cost, so the most stays counted
+
+
+def test_who_may_stop_and_who_may_let_it_go_on(
+    core: Core, client: TestClient, maintainer: Principal
+) -> None:
+    person = _person(core, maintainer, "person-a", READ, STOP)
+    token = core.identities.issue_token(person.id, "api")[1]
+    as_person = {"Authorization": f"Bearer {token}"}
+    state = client.get("/api/concierge/ai", headers=as_person).json()
+    assert (state["may_stop"], state["may_resume"]) == (True, False)
+    stopped = client.post("/api/concierge/ai/stop", headers=as_person)
+    assert stopped.status_code == 200
+    assert stopped.json()["stopped_at"]
+    assert client.post("/api/concierge/ai/resume", headers=as_person).status_code == 403
+    # Also the maintainer only from a browser with a strong sign-in, never with a token.
+    own = core.identities.issue_token(maintainer.id, "api")[1]
+    refused = client.post("/api/concierge/ai/resume", headers={"Authorization": f"Bearer {own}"})
+    assert refused.status_code == 403
+    client.cookies.set(COOKIE, _session(core, maintainer, passkey=True))
+    assert client.post("/api/concierge/ai/resume", headers=ORIGIN).json()["stopped_at"] is None
+
+
+def test_an_agent_cannot_let_it_go_on_by_itself(core: Core, maintainer: Principal) -> None:
+    agent = core.identities.add("agent-a", Kind.AGENT)
+    core.permissions.grant(agent, by=maintainer, pattern=RESUME)
+    assert core.permissions.mode(agent, RESUME) is Mode.APPROVE
+
+
+def test_the_stop_on_the_server(
+    tmp_path: Path, core: Core, maintainer: Principal, capsys: pytest.CaptureFixture[str]
+) -> None:
+    command = ["operator", "concierge", "--data", str(tmp_path / "data"), "--admin", "maintainer"]
+    assert main([*command, "--stop"]) == 0
+    assert Ai(core).stopped() is not None
+    assert main([*command, "--resume"]) == 0
+    assert Ai(core).stopped() is None
+
+
+# -- money and limits --------------------------------------------------------------------
+
+
+def test_a_request_that_could_go_over_the_limit_is_not_made(
+    core: Core, maintainer: Principal, fake: Any
+) -> None:
+    provider = fake()
+    _agent(core, maintainer)
+    _on(core, **{MONTH: 1})
+    thread = _ask(core, _person(core, maintainer, "person-a"))
+    assert model.most(model.OPUS, 0) > 1_000_000
+    assert Ai(core).state() == "limit"
+    runner.run_once(core)
+    assert provider.sent == []
+    assert "spending limit" in _said(core, thread)[0]
+    assert Ai(core).spent() == 0
+
+
+def test_the_limit_counts_a_calendar_month_and_what_is_set_aside(
+    core: Core, maintainer: Principal
+) -> None:
+    _on(core, **{MONTH: 2})
+    thread = _ask(core, _person(core, maintainer, "person-a"))
+    december = Ai(core, now=lambda: datetime(2026, 12, 31, 23, 59, tzinfo=UTC))
+    job = december.take(thread, 1, model.OPUS)
+    assert job is not None
+    first = december.set_aside(job, 1_500_000)
+    with pytest.raises(ai_module.OverLimit):
+        december.set_aside(job, 1_500_000)
+    december.settle(first, 400_000, 10, 10)
+    december.set_aside(job, 1_500_000)
+    assert december.spent() == 1_900_000
+    january = Ai(core, now=lambda: datetime(2027, 1, 1, 0, 0, tzinfo=UTC))
+    assert january.spent() == 0
+
+
+def test_a_refused_request_costs_nothing_and_a_broken_one_the_most(
+    core: Core, maintainer: Principal, fake: Any
+) -> None:
+    fake(
+        model.ModelError("key_refused", free=True),
+        model.ModelError("provider_unreachable"),
+    )
+    _agent(core, maintainer)
+    _on(core)
+    person = _person(core, maintainer, "person-a")
+    first = _ask(core, person)
+    runner.run_once(core)
+    assert "does not accept the key" in _said(core, first)[0]
+    assert Ai(core).spent() == 0
+    _ask(core, person)
+    runner.run_once(core)
+    assert Ai(core).spent() > 1_000_000
+
+
+def test_above_the_hourly_number_a_message_waits(
+    core: Core, maintainer: Principal, fake: Any
+) -> None:
+    fake(_answer("one"), _answer("two"))
+    _agent(core, maintainer)
+    _on(core, **{PER_HOUR: 1})
+    person = _person(core, maintainer, "person-a")
+    _ask(core, person)
+    second = _ask(core, person)
+    assert runner.run_once(core) is True
+    assert runner.run_once(core) is False
+    later = Ai(core, now=lambda: datetime.now(UTC) + timedelta(minutes=61))
+    assert runner.run_once(core, later) is True
+    assert _said(core, second) == ["two"]
+
+
+def test_it_stops_asking_for_tools_after_a_fixed_number(
+    core: Core, maintainer: Principal, fake: Any
+) -> None:
+    again = [_answer("", ("concierge_cases", {})) for _ in range(runner.MAX_REQUESTS - 1)]
+    provider = fake(*again, _answer("that is all I found"))
+    _agent(core, maintainer, CASES)
+    _on(core)
+    thread = _ask(core, _person(core, maintainer, "person-a", CASES))
+    runner.run_once(core)
+    assert [s["last"] for s in provider.sent] == [False] * (runner.MAX_REQUESTS - 1) + [True]
+    assert _said(core, thread) == ["that is all I found"]
+
+
+def test_work_left_behind_ends_and_is_not_done_again(
+    core: Core, maintainer: Principal, fake: Any
+) -> None:
+    provider = fake()
+    _agent(core, maintainer)
+    _on(core)
+    thread = _ask(core, _person(core, maintainer, "person-a"))
+    job = Ai(core).take(thread, 1, model.OPUS)
+    assert isinstance(job, Job)
+    assert runner.run_once(core) is False  # it may still run, in another process
+    later = Ai(core, now=lambda: datetime.now(UTC) + timedelta(minutes=11))
+    runner.run_once(core, later)
+    assert provider.sent == []
+    assert "Something went wrong" in _said(core, thread)[0]
+
+
+@pytest.mark.parametrize(
+    ("answer", "said"),
+    [
+        (_answer("half", stop="refusal"), "declined"),
+        (_answer("half", stop="schema_enforcement_failed"), "Something went wrong"),
+        (_answer(""), "Something went wrong"),
+        (_answer("much text", stop="max_tokens"), "too long"),
+        (_answer("x" * 20_000), "too long"),
+    ],
+)
+def test_an_answer_that_did_not_end_well(
+    core: Core, maintainer: Principal, fake: Any, answer: model.Answer, said: str
+) -> None:
+    fake(answer)
+    _agent(core, maintainer)
+    _on(core)
+    thread = _ask(core, _person(core, maintainer, "person-a"))
+    runner.run_once(core)
+    assert said in _said(core, thread)[0]
+
+
+# -- the request itself ------------------------------------------------------------------
+
+
+def _events(*, stop: str = "end_turn", iterations: Any = None) -> bytes:
+    usage = {
+        "input_tokens": 100,
+        "cache_creation_input_tokens": 1000,
+        "cache_read_input_tokens": 10_000,
+        "output_tokens": 1,
+    }
+    start: dict[str, Any] = {
+        "id": "msg_1",
+        "type": "message",
+        "role": "assistant",
+        "model": model.OPUS,
+        "content": [],
+        "stop_reason": None,
+        "stop_sequence": None,
+        "usage": usage,
+    }
+    ended = {**usage, "output_tokens": 50, **({"iterations": iterations} if iterations else {})}
+    events: list[dict[str, Any]] = [
+        {"type": "message_start", "message": start},
+        {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}},
+        {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "Hi"}},
+        {"type": "content_block_stop", "index": 0},
+        {
+            "type": "message_delta",
+            "delta": {"stop_reason": stop, "stop_sequence": None},
+            "usage": ended,
+        },
+        {"type": "message_stop"},
+    ]
+    return b"".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n".encode() for e in events)
+
+
+def _send(monkeypatch: pytest.MonkeyPatch, handler: Any, **more: Any) -> model.Answer:
+    monkeypatch.setattr(model, "TRANSPORT", httpx2.MockTransport(handler))
+    return model.ask(
+        "made-up-key",
+        model.OPUS,
+        tools=[],
+        messages=[{"role": "user", "content": "hi"}],
+        **{
+            "system": [{"type": "text", "text": "s"}],
+            "last": False,
+            "may_go_on": lambda: True,
+            **more,
+        },
+    )
+
+
+def test_the_request_goes_to_the_fixed_address_with_the_own_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://elsewhere.example.test")
+    monkeypatch.setenv("ANTHROPIC_AUTH_TOKEN", "someone-elses")
+    monkeypatch.setenv("ANTHROPIC_CUSTOM_HEADERS", "x-api-key: someone-elses")
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.example.test:1")
+    seen: list[httpx2.Request] = []
+
+    def answer(request: httpx2.Request) -> httpx2.Response:
+        seen.append(request)
+        return httpx2.Response(
+            200, headers={"content-type": "text/event-stream"}, content=_events()
+        )
+
+    got = _send(monkeypatch, answer)
+    (request,) = seen
+    assert str(request.url).startswith("https://api.anthropic.com/v1/messages")
+    headers = " ".join(f"{k}={v}" for k, v in request.headers.items())
+    assert "made-up-key" in headers
+    assert "someone-elses" not in headers
+    body = json.loads(request.content)
+    assert body["fallbacks"] == "default"
+    assert body["max_tokens"] == model.MAX_TOKENS
+    assert (got.text, got.stop_reason, got.calls) == ("Hi", "end_turn", ())
+    # 100 in, 1000 written, 10 000 read, 50 out, at the price of this model.
+    assert got.cost == int(100 * 4 + 1000 * 5 + 10_000 * 0.2 + 50 * 20) + 1
+    assert got.cost < model.most(model.OPUS, 0)
+
+
+def test_every_attempt_of_a_request_counts() -> None:
+    part = {
+        "input_tokens": 100,
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 0,
+        "output_tokens": 10,
+    }
+    usage = SimpleNamespace(
+        iterations=[
+            SimpleNamespace(**part, model=None),
+            SimpleNamespace(**part, model="claude-something-else"),
+        ]
+    )
+    cost, tokens_in, tokens_out = model._cost(usage, model.OPUS)
+    assert cost == (400 + 200) + (1000 + 500) + 1
+    assert (tokens_in, tokens_out) == (200, 20)
+
+
+@pytest.mark.parametrize(
+    ("status", "code"),
+    [(401, "key_refused"), (400, "provider_failed"), (429, "provider_limit")],
+)
+def test_a_refusal_says_why_without_the_providers_words(
+    monkeypatch: pytest.MonkeyPatch, status: int, code: str
+) -> None:
+    def refuse(_: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(
+            status, json={"error": {"message": "made-up-key"}}, headers={"retry-after-ms": "1"}
+        )
+
+    with pytest.raises(model.ModelError) as caught:
+        _send(monkeypatch, refuse)
+    assert (caught.value.code, caught.value.free) == (code, True)
+    assert "made-up-key" not in str(caught.value)
+
+
+def test_no_connection_and_a_broken_answer(monkeypatch: pytest.MonkeyPatch) -> None:
+    def gone(_: httpx2.Request) -> httpx2.Response:
+        raise httpx2.ConnectError("no route")
+
+    with pytest.raises(model.ModelError) as caught:
+        _send(monkeypatch, gone)
+    assert (caught.value.code, caught.value.free) == ("provider_unreachable", False)
+
+
+def test_nobody_waits_for_a_silent_provider_that_may_not_go_on(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(model, "LOOK_AGAIN", 0.01)
+    let_go = threading.Event()
+
+    def silent(_: httpx2.Request) -> httpx2.Response:
+        let_go.wait(20)
+        raise httpx2.ReadTimeout("silent")
+
+    with pytest.raises(model.Stopped):
+        _send(monkeypatch, silent, may_go_on=lambda: False)
+    monkeypatch.setattr(model, "SECONDS", 0.05)
+    with pytest.raises(model.ModelError, match="provider_unreachable"):
+        _send(monkeypatch, silent)
+    let_go.set()
+
+
+def test_one_request_is_tried_once_and_never_logged(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    seen: list[int] = []
+
+    def busy(_: httpx2.Request) -> httpx2.Response:
+        seen.append(1)
+        return httpx2.Response(529, json={})
+
+    with caplog.at_level(logging.DEBUG), pytest.raises(model.ModelError):
+        _send(monkeypatch, busy, system=[{"type": "text", "text": "a private matter"}])
+    assert seen == [1]
+    assert "a private matter" not in caplog.text
+
+
+def test_making_the_agent_gives_it_the_role_and_no_key(
+    core: Core, client: TestClient, maintainer: Principal
+) -> None:
+    where, named = "/api/concierge/ai/agent", {"name": "concierge"}
+    plain = _person(core, maintainer, "person-a")
+    client.cookies.set(COOKIE, _session(core, plain, passkey=False))
+    core.roles.create_role("concierge", by=maintainer)
+    assert client.post(where, json=named, headers=ORIGIN).status_code == 403
+    client.cookies.set(COOKIE, _session(core, maintainer, passkey=True))
+    role = core.roles.role_by_name("concierge")
+    assert role is not None
+    core.permissions.grant_holder(role.holder, by=maintainer, pattern=THREAD_READ)
+    core.permissions.grant_holder(role.holder, by=maintainer, pattern=THREAD_REPLY)
+    assert Ai(core).agent() is None
+    for name, code in (("another", 409), ("not a name", 422)):
+        assert client.post(where, json={"name": name}, headers=ORIGIN).status_code == code
+    made = client.post(where, json=named, headers=ORIGIN)
+    assert made.status_code == 201
+    agent = Ai(core).agent()
+    assert agent is not None
+    assert agent.id == made.json()["id"]
+    with core.store.reading() as conn:
+        keys = conn.execute("SELECT COUNT(*) FROM token WHERE principal = ?", (agent.id,))
+        assert keys.fetchone()[0] == 0
+    assert client.post(where, json=named, headers=ORIGIN).status_code == 400  # it is there already
+
+
+def test_making_the_agent_needs_the_role(
+    core: Core, client: TestClient, maintainer: Principal
+) -> None:
+    client.cookies.set(COOKIE, _session(core, maintainer, passkey=True))
+    assert (
+        client.post(
+            "/api/concierge/ai/agent", json={"name": "concierge"}, headers=ORIGIN
+        ).status_code
+        == 404
+    )

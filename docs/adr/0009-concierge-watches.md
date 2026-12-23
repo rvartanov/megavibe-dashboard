@@ -5,6 +5,7 @@
   [ADR 0004](0004-concierge.md) (threads, the instruction route, waking),
   [ADR 0006](0006-central-routes-dns-certificates.md) (routes per machine, DNS on request),
   [ADR 0008](0008-focus.md) (MVD is the estate as seen and run by its Concierge)
+- Amended by: [ADR 0023](0023-concierge-inside.md) from its step 3: which changes wait for an approval
 - Nederlands: [0009-concierge-watches.nl.md](0009-concierge-watches.nl.md)
 
 ## Context

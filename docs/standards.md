@@ -54,6 +54,6 @@ and update the row (`sha256sum`) and the date in the same pull request.
 | Interface 14 | Only low, reversible acts apply at once; medium and high acts need a person. | Text and model output never grant authority. |
 | Interface 15 | One strong confirmation per sensitive act, and a fresh strong sign-in for access that lasts. | Protects against a stolen session. |
 | Interface 21 | Names of providers and models appear in the AI domain and in Settings. | There they are the things being managed. |
-| Shared 1j, AI providers | No list of model providers: MVD runs no language model of its own, agents connect to MVD. Speech has its own settings. | [ADR 0004](adr/0004-concierge.md), [ADR 0022](adr/0022-voice.md) |
+| Shared 1j, AI providers | One provider and two models for the AI that answers as the Concierge, off by default; other agents connect to MVD. Speech has its own settings. | [ADR 0023](adr/0023-concierge-inside.md), [ADR 0022](adr/0022-voice.md) |
 
 Gaps that are not a choice are issues with the label `standards`.

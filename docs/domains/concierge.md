@@ -61,6 +61,71 @@ with `{"note": "..."}` (409 when it is closed already).
 MCP tools: `concierge_cases`, `concierge_case`, `concierge_case_note` and
 `concierge_case_close`, each behind the action above.
 
+## The AI inside MVD
+
+MVD can run the AI that answers as the Concierge itself
+([ADR 0023](../adr/0023-concierge-inside.md)). Built so far is step 1: it answers what people ask,
+looks things up for it, and changes nothing. It is off by default.
+
+### Turning it on
+
+1. Make a separate key at Anthropic, in a workspace of its own with a spending limit there too.
+2. Make the role `concierge` if it is not there yet (next section). Give it the reading rights the
+   AI may use: `monitoring-watcher` and `system-viewer` come with the role; for the wiki, tasks,
+   the vault's names and the log add `docs.page.read`, `docs.register.read`, `docs.log.read`,
+   `docs.value.read`, `tasks.task.read`, `security.folder.read` and `core.audit.read`. A right
+   limited to some objects, or with an exception, counts just so for the AI.
+3. Settings > Concierge: enter the key, look at the model and the limit per month, and choose
+   Anthropic.
+4. Concierge: "Make the agent" makes the agent it works as, in the role, without a key. Is
+   there another agent in the role that answers threads, end that assignment first, or both answer.
+5. After an update of MVD, `mvd init --top-up` gives the first administrator the new risky right
+   `concierge.ai.resume`.
+
+Turning it off is choosing Off for the provider.
+
+### What it does
+
+- It answers a person's newest message in their own thread, when it was written in the browser. A
+  message sent with a token gets a fixed text; one from another agent waits, as before.
+- It looks things up with the rights of the person who asks, and only what the role may see too.
+  Which tools it gets is a list in `mvd/concierge/runner.py`; the same file names what stays away
+  from it, with the reason: values of secrets, conversations between others, files and their names,
+  approvals, the output of machine orders.
+- What it finds goes to Anthropic with the question, which keeps it for 30 days.
+- An answer is plain text. The page and the panel show that it is working and then the answer.
+- For one question it gets at most 12 rounds, 8 lookups per round and 200,000 characters.
+- When something goes wrong, the person gets a fixed text and can ask again. MVD does not try again
+  by itself.
+
+### Stop and limits
+
+- **Emergency stop:** "Stop the AI now" on the Concierge page, or on the server:
+
+  ```bash
+  mvd operator concierge --data DIR --admin NAME --stop     # and --resume
+  ```
+
+  What runs ends within a few seconds, and messages wait. Messages older than a day are not
+  answered afterwards.
+- **Per month:** before each request MVD counts the most it can cost, and does not make it when
+  that would go over the limit. So it stops a little before the limit, and a limit below two
+  dollars gives no answers. Settings and the page show what is spent.
+- **Per hour:** above the number of answers in Settings a message waits.
+
+The audit log has the start and end of every answer (model, requests, cost) and every tool with
+the message it was for, never a text.
+
+| Action | Risk | What |
+|---|---|---|
+| `concierge.ai.read` | read | See its state and costs |
+| `concierge.ai.stop` | write | Stop it |
+| `concierge.ai.resume` | risky | Let it go on; a person decides, after a strong sign-in |
+
+API: `GET /api/concierge/ai`, `POST /api/concierge/ai/stop`, `POST /api/concierge/ai/resume`,
+`POST /api/concierge/ai/agent` (makes the agent in the role, by a person in the browser). On the
+server the key can also come from a file named in `MVD_CONCIERGE_AI_ANTHROPIC_KEY_FILE`.
+
 ## Setting up the Concierge role
 
 The `concierge` role holds what it may read freely, and the estate's change actions in mode

@@ -1,0 +1,364 @@
+"""The AI that answers as the Concierge inside MVD (ADR 0023): whether it is on, the emergency
+stop, what it did and what it cost. The conversation with the model is in
+:mod:`mvd.concierge.runner`.
+
+- **Off by default.** Settings > Concierge names the provider; without a provider, a key and an
+  agent of its own that fills the ``concierge`` role, nothing leaves MVD.
+- **Emergency stop.** One row; while it is there nothing starts, and what runs ends. Whoever may
+  stop can always stop; going on is a risky action that a person decides.
+- **A real limit.** Before a request MVD sets aside the most it can cost, and refuses it when the
+  month would go over the limit. What it did cost replaces that afterwards; when nobody knows
+  (a broken connection), the whole amount stays counted.
+- **Nothing twice.** A message is taken once. Work whose process stopped ends as failed; it is
+  not done again by itself.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from mvd.concierge import model
+from mvd.concierge.threads import THREAD_READ, THREAD_REPLY
+from mvd.core.actions import Action, Risk
+from mvd.core.context import Core
+from mvd.core.identity import Kind as Who
+from mvd.core.identity import Principal
+from mvd.core.permissions import Mode
+from mvd.core.proposals import CONCIERGE
+from mvd.core.settings import Kind, Setting, TopicStatus
+
+READ = "concierge.ai.read"
+STOP = "concierge.ai.stop"
+RESUME = "concierge.ai.resume"
+ACTIONS = (
+    Action(READ, Risk.READ, "action.concierge.ai.read"),
+    Action(STOP, Risk.WRITE, "action.concierge.ai.stop", proposable=False),
+    Action(RESUME, Risk.RISKY, "action.concierge.ai.resume", person_decides=True, proposable=False),
+)
+
+TOPIC = "concierge"
+PROVIDER = "concierge.ai.provider"
+KEY = "concierge.ai.anthropic_key"
+AGENT = "concierge.ai.agent"
+MODEL = "concierge.ai.model"
+MONTH = "concierge.ai.dollars_per_month"
+PER_HOUR = "concierge.ai.answers_per_hour"
+OFF = "off"
+ANTHROPIC = "anthropic"
+
+SETTINGS = (
+    Setting(
+        PROVIDER,
+        Kind.CHOICE,
+        "settings.concierge.provider",
+        TOPIC,
+        default=OFF,
+        choices=(OFF, ANTHROPIC),
+        hint="settings.concierge.provider.hint",
+    ),
+    Setting(
+        KEY,
+        Kind.SECRET,
+        "settings.concierge.anthropic_key",
+        TOPIC,
+        env=("MVD_CONCIERGE_AI_ANTHROPIC_KEY_FILE",),
+        hint="settings.concierge.anthropic_key.hint",
+    ),
+    Setting(
+        AGENT,
+        Kind.TEXT,
+        "settings.concierge.agent",
+        TOPIC,
+        default=CONCIERGE,
+        hint="settings.concierge.agent.hint",
+    ),
+    Setting(
+        MODEL,
+        Kind.CHOICE,
+        "settings.concierge.model",
+        TOPIC,
+        default=model.OPUS,
+        choices=model.MODELS,
+        hint="settings.concierge.model.hint",
+    ),
+    Setting(
+        MONTH,
+        Kind.NUMBER,
+        "settings.concierge.dollars_per_month",
+        TOPIC,
+        default=100,
+        minimum=1,
+        maximum=1000,
+        hint="settings.concierge.dollars_per_month.hint",
+    ),
+    Setting(
+        PER_HOUR,
+        Kind.NUMBER,
+        "settings.concierge.answers_per_hour",
+        TOPIC,
+        default=20,
+        minimum=1,
+        maximum=200,
+        hint="settings.concierge.answers_per_hour.hint",
+    ),
+)
+
+LEASE = timedelta(minutes=10)  # above what one step takes; renewed with every step
+HOUR = timedelta(hours=1)
+WARN = 0.8  # of the limit
+
+
+class OverLimit(Exception):
+    """The next request could take the month over its limit."""
+
+
+@dataclass(frozen=True)
+class Job:
+    id: int
+    thread: str
+    seq: int
+
+
+@dataclass(frozen=True)
+class Ready:
+    """Everything a run needs, read fresh."""
+
+    who: Principal  # the agent, acting as the role
+    model: str
+    key: str = field(repr=False)
+
+
+def _iso(moment: datetime) -> str:
+    return moment.astimezone(UTC).isoformat(timespec="microseconds")
+
+
+class Ai:
+    def __init__(self, core: Core, now: Callable[[], datetime] = lambda: datetime.now(UTC)) -> None:
+        self._core = core
+        self.now = now
+
+    # -- whether it may work ----------------------------------------------------------
+
+    def agent(self) -> Principal | None:
+        """The agent of its own, acting as the ``concierge`` role, or None while it does not
+        fill the role or the role may not answer by itself. Read fresh, so ending its
+        assignment ends its work."""
+        found = self._core.identities.by_name(self._core.settings.text(AGENT))
+        if found is None or not found.active or found.kind is not Who.AGENT:
+            return None
+        role = self._core.roles.role_by_name(CONCIERGE)
+        if role is None or not role.active:
+            return None
+        assignment = self._core.roles.live_assignment_of(role.id, found)
+        if assignment is None:
+            return None
+        # As this role only: what else the agent may do does not count here.
+        who = replace(found, assignment=assignment.id, role=role.name, roles=(role.name,))
+        reply = self._core.permissions.mode(who, THREAD_REPLY)
+        if reply in (None, Mode.APPROVE) or not self._core.permissions.allowed(who, THREAD_READ):
+            return None  # it could not answer
+        return who
+
+    def on(self) -> bool:
+        return self._core.settings.text(PROVIDER) == ANTHROPIC
+
+    def missing(self) -> tuple[str, ...]:
+        """The settings that still need something before it can work."""
+        found = []
+        if not self._core.settings.resolved(KEY).present:
+            found.append(KEY)
+        if self.agent() is None:
+            found.append(AGENT)
+        return tuple(found)
+
+    def ready(self) -> Ready | None:
+        if not self.on() or self.stopped() is not None:
+            return None
+        who, key = self.agent(), self._core.settings.secret(KEY)
+        if who is None or not key:
+            return None
+        return Ready(who, self._core.settings.text(MODEL), key)
+
+    def state(self) -> str:
+        """``off``, ``stopped``, ``not_set_up``, ``limit`` or ``ready``."""
+        if not self.on():
+            return "off"
+        if self.stopped() is not None:
+            return "stopped"
+        if self.missing():
+            return "not_set_up"
+        # Not even the smallest request fits any more.
+        room = self.limit() - self.spent()
+        return "limit" if room < model.most(self._core.settings.text(MODEL), 0) else "ready"
+
+    def status(self) -> TopicStatus:
+        state = self.state()
+        if state == "off":
+            return TopicStatus(TOPIC, "not_used", "settings.status.concierge.off")
+        if state == "not_set_up":
+            return TopicStatus(
+                TOPIC, "not_set_up", "settings.status.concierge.missing", missing=self.missing()
+            )
+        values = {"spent": dollars(self.spent()), "limit": dollars(self.limit())}
+        if state == "ready" and self.spent() >= WARN * self.limit():
+            return TopicStatus(TOPIC, "works", "settings.status.concierge.nearly", values=values)
+        if state == "ready":
+            return TopicStatus(TOPIC, "works", "settings.status.concierge.ready", values=values)
+        if state == "limit":
+            return TopicStatus(TOPIC, "problem", "settings.status.concierge.limit", values=values)
+        return TopicStatus(TOPIC, "problem", "settings.status.concierge.stopped")
+
+    # -- the emergency stop -----------------------------------------------------------
+
+    def stopped(self) -> str | None:
+        """Since when it is stopped, or None."""
+        with self._core.store.reading() as conn:
+            row = conn.execute("SELECT stopped_at FROM concierge_ai_stop").fetchone()
+        return None if row is None else str(row[0])
+
+    def stop(self) -> None:
+        """Runs inside :meth:`Core.perform` with :data:`STOP`; the audit log says who."""
+        with self._core.store.transaction() as conn:
+            conn.execute(
+                "INSERT OR IGNORE INTO concierge_ai_stop (id, stopped_at) VALUES (1, ?)",
+                (_iso(self.now()),),
+            )
+
+    def resume(self) -> None:
+        """Runs inside :meth:`Core.perform` with :data:`RESUME`."""
+        with self._core.store.transaction() as conn:
+            conn.execute("DELETE FROM concierge_ai_stop")
+
+    # -- money ------------------------------------------------------------------------
+
+    def limit(self) -> int:
+        return int(self._core.settings.value(MONTH)) * 1_000_000
+
+    def spent(self) -> int:
+        """This calendar month (UTC), in millionths of a dollar, with what is set aside."""
+        month = self.now().astimezone(UTC).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        with self._core.store.reading() as conn:
+            (total,) = conn.execute(
+                "SELECT COALESCE(SUM(millionths), 0) FROM concierge_ai_cost WHERE at >= ?",
+                (_iso(month),),
+            ).fetchone()
+        return int(total)
+
+    def set_aside(self, job: Job, millionths: int) -> int:
+        """Count the most the next request can cost; :class:`OverLimit` when that is too much."""
+        now = self.now()
+        with self._core.store.unit() as conn:
+            if self.spent() + millionths > self.limit():
+                raise OverLimit
+            conn.execute(
+                "UPDATE concierge_ai_job SET busy_until = ? WHERE id = ?",
+                (_iso(now + LEASE), job.id),
+            )
+            made = conn.execute(
+                "INSERT INTO concierge_ai_cost (job, at, millionths) VALUES (?, ?, ?)",
+                (job.id, _iso(now), millionths),
+            ).lastrowid
+        return int(made or 0)
+
+    def settle(self, cost: int, millionths: int, tokens_in: int = 0, tokens_out: int = 0) -> None:
+        with self._core.store.transaction() as conn:
+            conn.execute(
+                "UPDATE concierge_ai_cost SET millionths = ?, settled = 1, input_tokens = ?,"
+                " output_tokens = ? WHERE id = ?",
+                (millionths, tokens_in, tokens_out, cost),
+            )
+
+    def cost_of(self, job: Job) -> int:
+        with self._core.store.reading() as conn:
+            (total,) = conn.execute(
+                "SELECT COALESCE(SUM(millionths), 0) FROM concierge_ai_cost WHERE job = ?",
+                (job.id,),
+            ).fetchone()
+        return int(total)
+
+    # -- work -------------------------------------------------------------------------
+
+    def take(self, thread: str, seq: int, name: str) -> Job | None:
+        """Take one message, once; None when it was taken, when something else runs, or when the
+        hour is full (it then waits)."""
+        now = self.now()
+        with self._core.store.unit() as conn:
+            (busy,) = conn.execute(
+                "SELECT COUNT(*) FROM concierge_ai_job WHERE ended_at IS NULL"
+            ).fetchone()
+            (hour,) = conn.execute(
+                # Only what reached the provider: each request there has its cost set aside.
+                "SELECT COUNT(*) FROM concierge_ai_job j WHERE started_at > ?"
+                " AND EXISTS (SELECT 1 FROM concierge_ai_cost c WHERE c.job = j.id)",
+                (_iso(now - HOUR),),
+            ).fetchone()
+            if busy or hour >= int(self._core.settings.value(PER_HOUR)):
+                return None
+            made = conn.execute(
+                "INSERT OR IGNORE INTO concierge_ai_job (thread, seq, model, started_at,"
+                " busy_until) VALUES (?, ?, ?, ?, ?)",
+                (thread, seq, name, _iso(now), _iso(now + LEASE)),
+            )
+            if made.rowcount != 1:
+                return None
+        return Job(int(made.lastrowid or 0), thread, seq)
+
+    def end(self, job: Job, outcome: str) -> bool:
+        """End a job; False when it had ended already."""
+        with self._core.store.transaction() as conn:
+            done = conn.execute(
+                "UPDATE concierge_ai_job SET ended_at = ?, outcome = ? WHERE id = ?"
+                " AND ended_at IS NULL",
+                (_iso(self.now()), outcome, job.id),
+            )
+        return done.rowcount == 1
+
+    def open(self, job: Job) -> bool:
+        """Whether nobody ended this job yet."""
+        with self._core.store.reading() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM concierge_ai_job WHERE id = ? AND ended_at IS NULL", (job.id,)
+            ).fetchone()
+        return row is not None
+
+    def left_behind(self, *, starting: bool = False) -> list[Job]:
+        """Work that nobody does any more: its process stopped. ``starting``: the one process
+        that does this work has just started, so nothing can be running."""
+        with self._core.store.reading() as conn:
+            rows = conn.execute(
+                "SELECT id, thread, seq FROM concierge_ai_job WHERE ended_at IS NULL"
+                " AND (? OR busy_until < ?)",
+                (int(starting), _iso(self.now())),
+            ).fetchall()
+        return [Job(int(r[0]), str(r[1]), int(r[2])) for r in rows]
+
+    def answering(self, thread: str) -> bool:
+        """Whether it works on this thread now."""
+        with self._core.store.reading() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM concierge_ai_job WHERE thread = ? AND ended_at IS NULL", (thread,)
+            ).fetchone()
+        return row is not None
+
+    def to_json(self, who: Principal) -> dict[str, Any]:
+        """For the Concierge page. Amounts in whole cents, never a key."""
+        allowed = self._core.permissions.allowed
+        return {
+            "state": self.state(),
+            "missing": list(self.missing()) if self.on() else [],
+            "stopped_at": self.stopped(),
+            "model": self._core.settings.text(MODEL),
+            "agent": self._core.settings.text(AGENT),
+            "spent": dollars(self.spent()),
+            "limit": dollars(self.limit()),
+            "nearly": self.spent() >= WARN * self.limit(),
+            "may_stop": allowed(who, STOP),
+            "may_resume": allowed(who, RESUME),
+        }
+
+
+def dollars(millionths: int) -> str:
+    return f"${millionths / 1_000_000:.2f}"

@@ -470,7 +470,10 @@ class Service:
     # -- files (ADR 0020) -----------------------------------------------------
 
     def files(self, who: Principal, task: Task) -> list[dict[str, Any]]:
-        """The files of a task that the caller may read."""
+        """The files of a task that the caller may read. Files, their names as well, are not for
+        work done within another one's rights: that is the AI inside MVD (ADR 0023)."""
+        if who.within is not None:
+            return []
         return self._core.files.of(who, FILE_KIND, [task.id]).get(task.id, [])
 
     def add_files(self, who: Principal, task_id: object, ids: object) -> list[dict[str, Any]]:

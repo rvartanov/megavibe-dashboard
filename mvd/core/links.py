@@ -87,7 +87,10 @@ class Links:
         }
 
     def _approval(self, who: Principal, ref: str) -> Target | None:
-        """For who asked for it and who may decide it, like the approvals page."""
+        """For who asked for it and who may decide it, like the approvals page. That goes by who
+        somebody is and not by a right, so not for work done within another one's rights."""
+        if who.within is not None:
+            return None
         found = self._approvals.get(ref)
         if found is None:
             return None

@@ -5,6 +5,7 @@
   [ADR 0004](0004-concierge.nl.md) (gesprekken, de opdrachtroute, wekken),
   [ADR 0006](0006-central-routes-dns-certificates.nl.md) (routes per machine, DNS op verzoek),
   [ADR 0008](0008-focus.nl.md) (MVD is de estate zoals de Concierge die ziet en beheert)
+- Gewijzigd door: [ADR 0023](0023-concierge-inside.nl.md) vanaf stap 3: welke wijzigingen op een goedkeuring wachten
 - English: [0009-concierge-watches.md](0009-concierge-watches.md)
 
 ## Context

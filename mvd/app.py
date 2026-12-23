@@ -12,6 +12,7 @@ import logging
 import os
 import re
 import sqlite3
+import threading
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -42,6 +43,8 @@ from mvd import files as files_domain
 from mvd.communication import hub_compat as communication_hub_compat
 from mvd.communication import hub_import as communication_hub
 from mvd.communication.conversations import Conversations
+from mvd.concierge import ai as concierge_ai_module
+from mvd.concierge import runner as concierge_runner
 from mvd.core import (
     audit,
     backup,
@@ -437,6 +440,16 @@ def wake_send(core: Core) -> int:
     return sent
 
 
+def concierge_ai(core: Core) -> tuple[concierge_ai_module.Ai, str, str]:
+    """The AI that answers as the Concierge, and the actions that stop it and let it go on
+    (``mvd operator concierge``)."""
+    return (
+        concierge_ai_module.Ai(core),
+        concierge_ai_module.STOP,
+        concierge_ai_module.RESUME,
+    )
+
+
 def send_sign_outs(core: Core) -> int:
     """Tell services which sign-ins ended (ADR 0005 decision 5), once."""
     return core.signouts.run()
@@ -648,6 +661,7 @@ log = logging.getLogger(__name__)
 WAKE_INTERVAL = 20.0  # seconds between looks for wakes that are due
 FILES_INTERVAL = 3600.0  # and between clean-ups of files
 SIGN_OUT_INTERVAL = 20.0  # seconds between looks for sign-ins that ended
+CONCIERGE_INTERVAL = 3.0  # seconds between looks for a message to the Concierge
 
 
 async def _send_wakes(core: Core) -> None:
@@ -700,6 +714,26 @@ async def _send_sign_outs(core: Core) -> None:
         await anyio.sleep(SIGN_OUT_INTERVAL)
 
 
+async def _answer_as_concierge(core: Core, ending: threading.Event) -> None:
+    """The AI inside MVD answers what waits for the Concierge (ADR 0023), one message at a
+    time. A task of its own, because an answer can take minutes. Off, it is one small look.
+    ``ending`` ends an answer that runs, so stopping MVD waits for a moment only."""
+    try:
+        await anyio.to_thread.run_sync(concierge_runner.begin, core)
+    except Exception:  # a store hiccup: the same work ends later by itself
+        log.exception("ending old work of the Concierge failed")
+    while True:
+        busy = False
+        try:
+            busy = await anyio.to_thread.run_sync(
+                lambda: concierge_runner.run_once(core, ending=ending.is_set)
+            )
+        except Exception:  # a store hiccup must not stop the loop
+            log.exception("answering as the Concierge failed")
+        if not busy:
+            await anyio.sleep(CONCIERGE_INTERVAL)
+
+
 def create_app(core: Core, public_listener: bool = False) -> FastAPI:
     """The web app. ``public_listener``: this app serves a public entrance's own listener
     (ADR 0013 A), where every request follows the public rules; the background rounds run
@@ -708,13 +742,16 @@ def create_app(core: Core, public_listener: bool = False) -> FastAPI:
 
     @contextlib.asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        ending = threading.Event()
         async with mcp.running(), anyio.create_task_group() as tasks:
             if not public_listener:
                 tasks.start_soon(_send_wakes, core)
                 tasks.start_soon(_send_sign_outs, core)
+                tasks.start_soon(_answer_as_concierge, core, ending)
             try:
                 yield
             finally:
+                ending.set()
                 tasks.cancel_scope.cancel()
 
     app = FastAPI(

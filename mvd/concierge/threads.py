@@ -18,7 +18,9 @@ import secrets
 import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from typing import Literal
 
+from mvd.concierge.ai_schema import MIGRATION as AI_MIGRATION
 from mvd.concierge.cases import MIGRATION as CASES_MIGRATION
 from mvd.core.audit import AuditChain
 from mvd.core.identity import Principal
@@ -86,6 +88,7 @@ SCHEMA = Schema(
                 " FROM concierge_message m WHERE m.thread = concierge_thread.id)",
             ),
         ),
+        AI_MIGRATION,
     ),
 )
 
@@ -117,6 +120,9 @@ class Message:
     body: str
     # The person's own instruction (ADR 0004 decision 6); see ``Threads.instruction``.
     instruction: bool = False
+    # Written by the person in their own browser session, also one that is only remembered on
+    # the device: enough to look something up for them (ADR 0023), not to act for them.
+    own: bool = False
 
     def ref(self, thread_id: str) -> str:
         return f"concierge:{thread_id}#{self.seq}"
@@ -232,7 +238,7 @@ class Threads:
     def messages(self, thread_id: str, *, after: int = 0) -> list[Message]:
         with self._store.reading() as conn:
             rows = conn.execute(
-                "SELECT seq, author, role, concierge, created_at, body, instruction"
+                "SELECT seq, author, role, concierge, created_at, body, instruction, own"
                 " FROM concierge_message WHERE thread = ? AND seq > ? ORDER BY seq",
                 (thread_id, after),
             ).fetchall()
@@ -245,6 +251,38 @@ class Threads:
                 str(r[4]),
                 str(r[5]),
                 bool(r[6]),
+                bool(r[7]),
+            )
+            for r in rows
+        ]
+
+    def unanswered(self, since: str) -> list[tuple[str, Message]]:
+        """``(thread, message)`` for every open thread of a person whose newest message is their
+        own and from after ``since``; the one that waits longest first."""
+        with self._store.reading() as conn:
+            rows = conn.execute(
+                "SELECT m.thread, m.seq, m.author, m.role, m.created_at, m.body, m.instruction,"
+                " m.own FROM concierge_message m JOIN concierge_thread t ON t.id = m.thread"
+                " JOIN principal p ON p.id = t.principal"
+                " WHERE t.closed_at IS NULL AND p.kind = 'person' AND p.active = 1"
+                " AND m.concierge = 0 AND m.author = t.principal AND m.created_at > ?"
+                " AND m.seq = (SELECT MAX(n.seq) FROM concierge_message n WHERE n.thread = t.id)"
+                " ORDER BY m.created_at, m.thread",
+                (since,),
+            ).fetchall()
+        return [
+            (
+                str(r[0]),
+                Message(
+                    int(r[1]),
+                    str(r[2]),
+                    None if r[3] is None else str(r[3]),
+                    False,
+                    str(r[4]),
+                    str(r[5]),
+                    bool(r[6]),
+                    bool(r[7]),
+                ),
             )
             for r in rows
         ]
@@ -275,6 +313,7 @@ class Threads:
         text: str,
         concierge: bool,
         instruction: bool = False,
+        own: bool = False,
     ) -> Message:
         now = utc_now()
         seq = conn.execute(
@@ -283,18 +322,30 @@ class Threads:
         ).fetchone()[0]
         conn.execute(
             "INSERT INTO concierge_message (thread, seq, author, role, concierge, created_at,"
-            " body, instruction) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (thread_id, seq, who.id, who.role, int(concierge), now, text, int(instruction)),
+            " body, instruction, own) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                thread_id,
+                seq,
+                who.id,
+                who.role,
+                int(concierge),
+                now,
+                text,
+                int(instruction),
+                int(own or instruction),
+            ),
         )
         # A reply leaves the read mark alone: only a read moves it, to what was returned.
         conn.execute("UPDATE concierge_thread SET updated_at = ? WHERE id = ?", (now, thread_id))
-        return Message(int(seq), who.id, who.role, concierge, now, text, instruction)
+        own = own or instruction
+        return Message(int(seq), who.id, who.role, concierge, now, text, instruction, own)
 
     def open(
-        self, who: Principal, text: str, *, instruction: bool = False
+        self, who: Principal, text: str, *, instruction: bool = False, own: bool = False
     ) -> tuple[Thread, Message]:
         """A new thread of ``who`` with its first message. ``instruction``: the caller (the
-        web route) has checked that a person wrote it in a passkey session."""
+        web route) has checked that a person wrote it in a passkey session; ``own``: that they
+        wrote it in their own browser session at all."""
         check_text(text)
         thread_id = "th_" + secrets.token_hex(8)
         # ``concierge.chat.ask`` is a read action, so core does not audit it; a new
@@ -314,7 +365,7 @@ class Threads:
                 (thread_id, who.id, now, now),
             )
             message = self._append(
-                conn, thread_id, who, text, concierge=False, instruction=instruction
+                conn, thread_id, who, text, concierge=False, instruction=instruction, own=own
             )
             self._record(who, thread_id, message, "thread open")
         if self._wakes is not None:
@@ -322,9 +373,15 @@ class Threads:
         return self.get(thread_id), message
 
     def write(
-        self, who: Principal, thread_id: str, text: str, *, instruction: bool = False
+        self,
+        who: Principal,
+        thread_id: str,
+        text: str,
+        *,
+        instruction: bool = False,
+        own: bool = False,
     ) -> Message:
-        """A message by the thread's own principal (``instruction``: as for ``open``)."""
+        """A message by the thread's own principal (``instruction``, ``own``: as for ``open``)."""
         check_text(text)
         with self._store.atomic() as conn:
             row = conn.execute(
@@ -336,7 +393,7 @@ class Threads:
                 raise ThreadError("the thread is closed")
             self._rate(conn, who)
             message = self._append(
-                conn, thread_id, who, text, concierge=False, instruction=instruction
+                conn, thread_id, who, text, concierge=False, instruction=instruction, own=own
             )
             self._record(who, thread_id, message, "message")
         if self._wakes is not None:
@@ -357,15 +414,23 @@ class Threads:
         may be carried out: a message MVD marked as an instruction, by the thread's own
         principal, in a thread that is open, still that principal's newest message there,
         and at most ``INSTRUCTION_LIFETIME`` old. Otherwise None."""
+        return self._standing(ref, "instruction")
+
+    def asked(self, ref: str) -> str | None:
+        """As :meth:`instruction`, for a message its person wrote in their own browser session,
+        with or without a strong sign-in: whose question it is, while it still stands."""
+        return self._standing(ref, "own")
+
+    def _standing(self, ref: str, mark: Literal["instruction", "own"]) -> str | None:
         found = INSTRUCTION_REF.fullmatch(ref)
         if found is None:
             return None
         thread_id, seq = found.group(1), int(found.group(2))
         with self._store.reading() as conn:
             row = conn.execute(
-                "SELECT m.author, m.created_at FROM concierge_message m"
+                "SELECT m.author, m.created_at FROM concierge_message m"  # noqa: S608 (constant)
                 " JOIN concierge_thread t ON t.id = m.thread"
-                " WHERE m.thread = ? AND m.seq = ? AND m.instruction = 1 AND m.concierge = 0"
+                f" WHERE m.thread = ? AND m.seq = ? AND m.{mark} = 1 AND m.concierge = 0"
                 " AND m.author = t.principal AND t.closed_at IS NULL",
                 (thread_id, seq),
             ).fetchone()

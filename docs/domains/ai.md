@@ -3,7 +3,8 @@
 The `ai` domain does speech only ([ADR 0022](../adr/0022-voice.md)). Built so far: the button
 "Speak" at the Concierge and in Conversations with speech to text by OpenAI, and reading an answer
 of the Concierge aloud with a voice on the device or with ElevenLabs. A local speech model comes
-later. Agents, models, providers and budgets are not in this domain yet.
+later. Agents, models, providers and budgets are not in this domain yet; the AI that answers as the
+Concierge is in the [concierge](concierge.md) domain.
 
 ## Turning it on
 
