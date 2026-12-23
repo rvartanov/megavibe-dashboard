@@ -65,8 +65,9 @@ MCP tools: `concierge_cases`, `concierge_case`, `concierge_case_note` and
 
 MVD can run the AI that answers as the Concierge itself
 ([ADR 0023](../adr/0023-concierge-inside.md)). Built so far are step 1, it answers what
-people ask and looks things up for it, and step 2: it does what they ask, and what is risky waits
-for an approval. Orders on machines are not part of it yet. It is off by default.
+people ask and looks things up for it, step 2, it does what they ask, and what is risky waits
+for an approval, and of step 3 the cases: it looks at them by itself. Orders on machines are not
+part of it yet, nor are tasks that it owns. It is off by default.
 
 ### Turning it on
 
@@ -130,6 +131,37 @@ Turning it off is choosing Off for the provider.
 - When something goes wrong, the person gets a fixed text and can ask again. MVD does not try again
   by itself.
 
+### Cases, by itself
+
+Settings > Concierge > "Look at cases by itself" is off until the maintainer chooses otherwise:
+
+| Choice | By itself | Waits for an approval |
+|---|---|---|
+| Off | nothing | |
+| Every change waits for approval | makes a task, or a comment on one | every other change |
+| It does what can be undone | also closes, moves and changes tasks, and writes wiki pages, registers, values and the decision log | DNS records, and what is watched |
+
+- It looks at an open case about two minutes after its newest signal, so a case that clears by
+  itself costs nothing. It looks once per signal, and at most three times a day at the same kind
+  and subject.
+- Messages of people go first, and cases get at most half of the answers per hour and half of the limit
+  per month. No look starts with less than two dollars of that left. The emergency stop counts
+  for both.
+- It works with the rights of the role alone, so give the role what it needs (`concierge.case.read`
+  and `concierge.case.note` come with it; the note right must not be in mode `approve`). For the
+  rest, a right of the role in mode `approve` always waits.
+- What it finds is a note on the case, in the language chosen in Settings, with MVD's list of
+  what was changed and what waits. **Everyone who may read cases reads that note.** So it does not
+  get the names in the vault, the audit log or the named values here; a page, a task or a register
+  that the role may read can end up in it.
+- It sends no mail or notice of its own and has no tool to close the case. What MVD always tells
+  still goes out: who gets a task hears about it, and who may approve something hears that it waits.
+- An approved change still runs when the case closed meanwhile, or when this setting was turned off; the result goes on that case. After
+  a stop or a restart it looks again. When something else goes wrong, a note says so and
+  it waits for a new signal.
+- A role that follows the cases as well keeps being woken. End its `concierge.case.watch` when the
+  Concierge should be the only one to look first.
+
 ### Stop and limits
 
 - **Emergency stop:** "Stop the AI now" on the Concierge page, or on the server:
@@ -146,8 +178,8 @@ Turning it off is choosing Off for the provider.
   dollars gives no answers. Settings and the page show what is spent.
 - **Per hour:** above the number of answers in Settings a message waits.
 
-The audit log has the start and end of every answer (model, requests, changes, cost) and every tool with
-the message it was for, never a text.
+The audit log has the start and end of every answer and every look at a case (model, requests, changes,
+cost) and every tool that ran, never a text.
 
 | Action | Risk | What |
 |---|---|---|
@@ -183,7 +215,8 @@ A new case, news on one and a cleared case (an incident that recovered, a machin
 back) wake whoever fills the `concierge` role. Another role can follow the cases too, for
 example the role an operations agent fills: grant it `concierge.case.watch` by name (a
 wildcard such as `concierge.*` does not count) and its holders are woken the same way, through
-their own wake setting. To read and answer the cases it also needs `concierge.case.read` and
+their own wake setting. Nobody is woken for a case that cleared through their own work: an agent
+that resumes a machine does not hear that the machine resumed, while the others do. To read and answer the cases it also needs `concierge.case.read` and
 `concierge.case.note`; over MCP that is `concierge_cases`, `concierge_case` and
 `concierge_case_note`.
 

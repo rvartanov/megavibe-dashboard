@@ -1,6 +1,6 @@
 # ADR 0023: De Concierge draait in MVD zelf
 
-- Status: voorgesteld, 22-12-2026. Stap 1 en stap 2, zonder opdrachten op machines, zijn gebouwd en staan standaard uit ([concierge](../domains/concierge.md))
+- Status: voorgesteld, 22-12-2026. Stap 1, stap 2 zonder opdrachten op machines, en de zaken van stap 3 zijn gebouwd en staan standaard uit ([concierge](../domains/concierge.md))
 - Bouwt op: [ADR 0003](0003-roles-and-entities.nl.md) besluit 18, [ADR 0004](0004-concierge.nl.md),
   [ADR 0009](0009-concierge-watches.nl.md), [ADR 0011](0011-one-product.nl.md) besluiten 7 en 8
 - Wijzigt: ADR 0004 besluit 1 ("MVD draait zelf geen model") en besluit 8 (wat hij ziet); vanaf
@@ -51,7 +51,9 @@ code. De instructies aan het model maken het alleen nuttig; geen beveiliging rus
    "Vraagt" is de bestaande goedkeuring: een persoon bevestigt de exacte aanroep met een sterke
    aanmelding. MVD bewaart die aanroep, voert hem na de goedkeuring één keer uit zonder het model
    opnieuw te vragen, en vertelt het resultaat. Riskante acties vragen altijd, ook in de rijen
-   hierboven: een publiek DNS-record is er een. Hoeveel hij zelf mag beginnen is de keuze van de beheerder en staat nog open.
+   hierboven: een publiek DNS-record is er een. Hoeveel hij zelf mag
+   beginnen is een instelling, standaard uit: niets, alleen taken (elke andere wijziging vraagt), of
+   deze tabel. Uit zichzelf stuurt hij nog geen mail of melding.
 6. **Wat nooit bij het model komt.** De waarde van een geheim (hij mag er een beheren en gebruiken
    zonder hem te zien), gesprekken tussen anderen en privéberichten, bestanden en hun namen,
    goedkeuringen, en de ruwe uitvoer van opdrachten op machines. Hij kan de eigen aanmeldmiddelen van een persoon niet gebruiken en
@@ -79,6 +81,7 @@ code. De instructies aan het model maken het alleen nuttig; geen beveiliging rus
     een andere bij kan.
 12. **Niets dubbel.** Een bericht wordt één keer opgepakt. Na een crash krijgt de persoon een tekst
     en vraagt het opnieuw; MVD herhaalt het werk nooit uit zichzelf.
+    Naar een zaak kijkt hij wel opnieuw; wat hij al wijzigde staat vast.
 
 ## Stappen
 
@@ -90,7 +93,10 @@ Elke stap staat uit tot de beheerder hem aanzet.
    een machine neemt die aan van een rol, en haar eigen beleid beslist, dus ze passen niet bij "met
    de rechten van de persoon".
 3. **Zelf zaken, taken en verzoeken oppakken**, en doorgeven wat bij een andere rol hoort. De andere
-   rollen volgen dan niet meer dezelfde zaken. Hij reageert nooit op zijn eigen gebeurtenissen.
+   rollen volgen dan niet meer dezelfde zaken. Hij wordt niet gewekt voor een zaak die door zijn
+   eigen werk is afgehandeld, en kijkt hooguit drie keer per dag naar hetzelfde onderwerp, dus hij
+   kan zichzelf niet bezig houden. Wat hij vindt is een notitie bij de zaak voor iedereen die zaken
+   mag lezen, dus hij leest minder dan voor een persoon.
 4. **Een tool voor elke functie** die er nog geen heeft.
 
 ## Alternatieven

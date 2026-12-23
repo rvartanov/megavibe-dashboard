@@ -3,6 +3,7 @@
 // Works without AI. Plain ES module, no build step. Every text goes through ctx.t, every
 // interpolation through esc(); signal texts are data, shown as text only.
 import { esc } from "/static/ds/js/nav.js";
+import { conciergeText } from "/static/message_text.js";
 import { formatDateTime, formatDay } from "/static/ds/js/i18n.js";
 
 const API = "/api/concierge/cases";
@@ -40,11 +41,12 @@ export function signalVars(data) {
   return vars;
 }
 
+// As HTML. A note can be of several lines and name a page of MVD.
 function lastText(ctx, entry) {
   if (!entry) return "";
-  if (entry.note) return entry.note;
+  if (entry.note) return `<span class="mvd-conv-text">${conciergeText(entry.note)}</span>`;
   const own = entry.text && (entry.text[ctx.i18n?.locale] || entry.text.en);
-  return own || ctx.t(entry.key, signalVars(entry.data));
+  return esc(own || ctx.t(entry.key, signalVars(entry.data)));
 }
 
 const quietIcon = (ctx, name, label) =>
@@ -71,7 +73,7 @@ export function caseRow(ctx, c, { closable, taskable = false }) {
     ? `<br><a href="#/tasks?case=${esc(c.id)}" aria-label="${esc(ctx.t("cases.make_task_named", { name: caseTitle(ctx, c) }))}">${esc(ctx.t("cases.make_task"))}</a>`
     : "";
   return `<li class="mvd-route">${state}<span class="mvd-route__body"><strong>${esc(ctx.t(`case.kind.${c.kind}`))}</strong>
-    <code>${esc(c.subject)}</code><br>${esc(lastText(ctx, c.last))}
+    <code>${esc(c.subject)}</code><br>${lastText(ctx, c.last)}
     <span class="ds-muted">${esc(ctx.t("cases.since", { date: formatDay(c.opened_at) }))}</span>${problem}${task}${close}</span></li>`;
 }
 

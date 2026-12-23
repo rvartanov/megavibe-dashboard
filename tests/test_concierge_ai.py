@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import logging
+import sqlite3
 import threading
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
@@ -21,7 +22,20 @@ from mvd.app import build_core, create_app
 from mvd.cli import main
 from mvd.concierge import ai as ai_module
 from mvd.concierge import model, runner
-from mvd.concierge.ai import AGENT, KEY, MONTH, PER_HOUR, PROVIDER, READ, RESUME, STOP, Ai, Job
+from mvd.concierge.ai import (
+    AGENT,
+    ALONE,
+    KEY,
+    MONTH,
+    PER_HOUR,
+    PROVIDER,
+    READ,
+    RESUME,
+    STOP,
+    Ai,
+    Job,
+)
+from mvd.concierge.cases import Cases
 from mvd.concierge.threads import ASK, MAX_TEXT, THREAD_READ, THREAD_REPLY, Threads
 from mvd.core.actions import Risk
 from mvd.core.approvals import RequestContext, request_digest
@@ -1474,3 +1488,310 @@ def test_making_the_agent_needs_the_role(
         ).status_code
         == 404
     )
+
+
+# -- cases, by itself (step 3) --------------------------------------------------------------
+
+
+def _case(core: Core, check: str = "web-a") -> str:
+    data = {"check": check, "incident": 1, "severity": 1, "status": "down", "system": "s"}
+    core.events.publish("monitoring.incident.opened", "monitoring", data)
+    [found] = [c for c in Cases(core.store).all(open_only=True) if c.subject == f"check:{check}"]
+    return found.id
+
+
+def _later(core: Core, **more: float) -> Ai:
+    """The AI some time later, so that a new case has settled."""
+    return Ai(core, lambda: datetime.now(UTC) + timedelta(**(more or {"minutes": 5})))
+
+
+def _alone(core: Core, maintainer: Principal, level: str, *rights: str) -> None:
+    _agent(core, maintainer, CASES, "concierge.case.note", *rights)
+    _on(core, **{ALONE: level})
+
+
+def _spent(core: Core, case: str, amount: int) -> None:
+    """Earlier work on this case, that cost this many dollars this month."""
+    with core.store.transaction() as conn:
+        conn.execute(
+            "INSERT INTO concierge_ai_job (id, case_id, seq, model, started_at, busy_until,"
+            " ended_at) VALUES (99, ?, 0, 'm', '2026-01-01T00:00:00+00:00', 'x', 'x')",
+            (case,),
+        )
+        conn.execute(
+            "INSERT INTO concierge_ai_cost (job, at, millionths) VALUES (99, ?, ?)",
+            (datetime.now(UTC).isoformat(), amount * 1_000_000),
+        )
+
+
+def _notes(core: Core, case: str) -> list[str]:
+    return [e.body["note"] for e in Cases(core.store).entries(case) if e.source == "note"]
+
+
+def test_it_leaves_cases_alone_until_a_setting_says_so(
+    core: Core, maintainer: Principal, fake: Any
+) -> None:
+    provider = fake(_answer("It is down."))
+    _agent(core, maintainer, CASES, "concierge.case.note")
+    _on(core)
+    case = _case(core)
+    assert runner.run_once(core, _later(core)) is False
+    core.settings.save(ALONE, "asks", "person:maintainer")
+    assert runner.run_once(core) is False  # it may clear by itself
+    assert provider.sent == []
+    assert runner.run_once(core, _later(core)) is True
+    assert _notes(core, case) == ["It is down."]
+    [first] = provider.sent[0]["messages"]
+    assert "web-a" in first["content"]
+    assert "Nobody asked you" in provider.sent[0]["system"][0]["text"]
+    assert runner.run_once(core, _later(core)) is False  # once per signal
+
+
+def test_it_does_not_look_without_the_right_to_write_what_it_found(
+    core: Core, maintainer: Principal, fake: Any
+) -> None:
+    provider = fake()
+    _agent(core, maintainer, CASES)
+    _on(core, **{ALONE: "undoable"})
+    _case(core)
+    assert runner.run_once(core, _later(core)) is False
+    assert provider.sent == []
+
+
+def test_a_note_is_for_everyone_so_it_reads_less(
+    core: Core, maintainer: Principal, fake: Any
+) -> None:
+    provider = fake(_answer("", ("core_audit_read", {})), _answer("Nothing."))
+    _alone(core, maintainer, "undoable", "*")
+    _case(core)
+    runner.run_once(core, _later(core))
+    given = provider.tools()
+    assert given <= runner.LOOK_READS | runner.PREVIEWS | runner.LOOK_CHANGES
+    assert not given & {"vault_items", "core_audit_read", "hb_values", "mail_person"}
+    assert provider.results()[0]["is_error"] is True
+
+
+def test_every_change_it_makes_by_itself_is_free_on_purpose(core: Core) -> None:
+    assert runner.LOOK_FREE < runner.LOOK_UNDOABLE < runner.LOOK_CHANGES
+    tools = tools_of(core)
+    free = {tools[n].action for n in runner.LOOK_UNDOABLE}
+    asks = {tools[n].action for n in runner.LOOK_CHANGES - runner.LOOK_UNDOABLE}
+    assert not free & asks
+    assert all(core.actions.get(a).risk is Risk.WRITE for a in free if a)
+
+
+VALUE = ("hb_value", {"key": "backup.hour", "value": "3", "reason": "seen"})
+
+
+def test_what_can_be_undone_it_does_and_the_note_lists_it(
+    core: Core, maintainer: Principal, fake: Any
+) -> None:
+    fake(_answer("", ADD, VALUE), _answer("Done."))
+    _alone(core, maintainer, "undoable", "tasks.*", "docs.*")
+    case = _case(core)
+    runner.run_once(core, _later(core))
+    assert _notes(core, case) == [
+        "Done.\n\nChanged by the Concierge:\n- task_create: T-1 look at the backup\n"
+        "- hb_value: backup.hour"
+    ]
+    [actor] = {a for a, x, _, _ in _audit(core) if x == "tasks.task.create"}
+    assert actor == "role:concierge via agent:concierge"
+
+
+def test_what_it_may_not_do_by_itself_runs_after_an_approval(
+    core: Core, maintainer: Principal, fake: Any
+) -> None:
+    fake(_answer("", ADD, VALUE), _answer("It waits."))
+    _alone(core, maintainer, "asks", "tasks.*", "docs.*")
+    core.permissions.grant(maintainer, by=maintainer, bootstrap=True, pattern="docs.*")
+    case = _case(core)
+    runner.run_once(core, _later(core))
+    assert len(_tasks(core, _person(core, maintainer, "person-a", "tasks.*"))) == 1
+    [waiting] = core.approvals.pending_for(maintainer)
+    assert waiting.action == "docs.value.write"
+    assert "Waits for approval" in _notes(core, case)[0]
+    # The problem is over, and the approval still counts: the note goes on the closed case.
+    data = {"check": "web-a", "incident": 1, "how": "recovered"}
+    core.events.publish("monitoring.incident.closed", "monitoring", data)
+    core.approvals.decide(waiting.id, maintainer, approve=True)
+    assert runner.run_once(core) is True
+    assert _notes(core, case)[1] == (
+        "An update on this case:\n\nChanged by the Concierge:\n- hb_value: backup.hour"
+    )
+    assert runner.run_once(core) is False
+
+
+def test_a_new_signal_gets_a_new_look_a_few_times_a_day(
+    core: Core, maintainer: Principal, fake: Any
+) -> None:
+    provider = fake(*[_answer("down")] * 9)
+    _alone(core, maintainer, "asks")
+    for _ in range(5):
+        _case(core)
+        runner.run_once(core, _later(core))
+        data = {"check": "web-a", "incident": 1, "how": "recovered"}
+        core.events.publish("monitoring.incident.closed", "monitoring", data)
+    assert len(provider.sent) == ai_module.LOOKS_PER_DAY
+
+
+def test_people_go_first_and_cases_get_half_of_the_hour(
+    core: Core, maintainer: Principal, fake: Any
+) -> None:
+    provider = fake(*[_answer("well")] * 9)
+    _alone(core, maintainer, "asks")
+    core.settings.save(PER_HOUR, 4, "person:maintainer")
+    for name in ("web-a", "web-b", "web-c"):
+        _case(core, name)
+    thread = _ask(core, _person(core, maintainer, "person-a"))
+    ai = _later(core)
+    assert runner.run_once(core, ai) is True
+    assert _said(core, thread) == ["well"]
+    while runner.run_once(core, ai):
+        pass
+    assert len(provider.sent) == 3  # the answer and two cases
+
+
+@pytest.mark.parametrize("how", ["stopped", "closed", "failed", "limit"])
+def test_a_look_that_did_not_end_well(
+    core: Core, maintainer: Principal, fake: Any, how: str
+) -> None:
+    _alone(core, maintainer, "asks")
+    case = _case(core)
+
+    def breaks() -> model.Answer:
+        if how == "stopped":
+            Ai(core).stop()
+        elif how == "closed":
+            data = {"check": "web-a", "incident": 1, "how": "recovered"}
+            core.events.publish("monitoring.incident.closed", "monitoring", data)
+        elif how == "limit":
+            _spent(core, case, 50)
+        else:
+            raise RuntimeError("x")
+        return _answer("", ADD)
+
+    fake(breaks, _answer("now I see"))
+    assert runner.run_once(core, _later(core)) is True
+    if how == "failed":
+        assert "could not finish" in _notes(core, case)[0]
+    elif how == "limit":
+        assert "spending limit" in _notes(core, case)[0]
+    else:
+        assert _notes(core, case) == []
+    Ai(core).resume()
+    assert runner.run_once(core, _later(core)) is (how == "stopped")
+    if how == "stopped":
+        assert _notes(core, case) == ["now I see"]
+
+
+def test_the_language_of_notes_is_a_setting(core: Core, maintainer: Principal, fake: Any) -> None:
+    provider = fake(RuntimeError("x"))
+    _alone(core, maintainer, "asks")
+    core.settings.save("concierge.ai.note_language", "nl", "person:maintainer")
+    case = _case(core)
+    runner.run_once(core, _later(core))
+    assert "Write the note in: nl" in provider.sent[0]["system"][1]["text"]
+    assert "kon het niet afmaken" in _notes(core, case)[0]
+
+
+def test_work_from_before_step_3_is_kept(tmp_path: Path) -> None:
+    from mvd.concierge.ai_schema import MIGRATIONS
+
+    conn = sqlite3.connect(tmp_path / "old.db")
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("CREATE TABLE principal (id TEXT PRIMARY KEY)")
+    conn.execute("CREATE TABLE concierge_thread (id TEXT PRIMARY KEY)")
+    conn.execute("CREATE TABLE concierge_case (id TEXT PRIMARY KEY)")
+    conn.execute("CREATE TABLE concierge_message (instruction INTEGER)")
+    *before, last = MIGRATIONS
+    for migration in before:
+        for statement in migration.statements:
+            conn.execute(statement)
+    conn.execute("INSERT INTO principal VALUES ('p')")
+    conn.execute("INSERT INTO concierge_thread VALUES ('t')")
+    conn.execute("INSERT INTO concierge_ai_job VALUES (7, 't', 1, 'm', 'a', 'b', NULL, NULL)")
+    conn.execute("INSERT INTO concierge_ai_cost VALUES (1, 7, 'a', 5, 1, 2, 3)")
+    conn.execute("INSERT INTO concierge_ai_change VALUES (1, 7, 'x', 1)")
+    conn.execute(
+        "INSERT INTO concierge_ai_waiting VALUES (1, 7, 'ap', 'p', 'x', '{}', 'x', 'waits', 0)"
+    )
+    conn.commit()
+    conn.execute("BEGIN")
+    for statement in last.statements:
+        conn.execute(statement)
+    conn.commit()
+    assert conn.execute("SELECT id, thread, case_id FROM concierge_ai_job").fetchall() == [
+        (7, "t", None)
+    ]
+    for table in ("cost", "change", "waiting"):
+        assert conn.execute(f"SELECT job FROM concierge_ai_{table}").fetchone() == (7,)
+        [target] = {
+            r[2]
+            for r in conn.execute(f"PRAGMA foreign_key_list(concierge_ai_{table})")
+            if r[3] == "job"
+        }
+        assert target == "concierge_ai_job"
+    assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+    conn.close()
+
+
+def test_half_of_the_month_stays_for_people(core: Core, maintainer: Principal, fake: Any) -> None:
+    provider = fake(_answer("well"))
+    _alone(core, maintainer, "asks")
+    case = _case(core)
+    _spent(core, case, 49)
+    assert runner.run_once(core, _later(core)) is False
+    assert provider.sent == []
+    thread = _ask(core, _person(core, maintainer, "person-a"))
+    assert runner.run_once(core, _later(core)) is True
+    assert _said(core, thread) == ["well"]
+
+
+def test_a_note_that_needs_an_approval_is_no_use(
+    core: Core, maintainer: Principal, fake: Any
+) -> None:
+    provider = fake(_answer("", ADD), _answer("Done."))
+    _alone(core, maintainer, "asks", "tasks.*")
+    case = _case(core)
+
+    def refuses(who: Principal) -> bool:
+        return False
+
+    ai = _later(core)
+    allowed = ai.may_note
+    ai.may_note = refuses  # type: ignore[method-assign]
+    assert runner.run_once(core, ai) is False
+    assert provider.sent == []
+    # Lost halfway: what was changed waits, without asking for it every round.
+    job = ai.take_case("m")
+    assert job is not None
+    ai.changed(ai.changing(job, "x"), "task_create: x")
+    ai.end(job, "failed")
+    before = len(_audit(core))
+    assert runner.run_once(core, ai) is False
+    assert len(_audit(core)) == before
+    ai.may_note = allowed  # type: ignore[method-assign]
+    assert runner.run_once(core, ai) is True
+    assert "task_create: x" in _notes(core, case)[0]
+
+
+def test_a_note_lists_what_fits_and_the_next_one_the_rest(
+    core: Core, maintainer: Principal, fake: Any
+) -> None:
+    fake(_answer("y" * 5000))
+    _alone(core, maintainer, "asks")
+    case = _case(core)
+    ai = _later(core)
+    job = ai.take_case("m")
+    assert job is not None
+    for n in range(12):
+        ai.changed(ai.changing(job, "x"), f"change-{n:02}: {'x' * 420}")
+    ai.end(job, "stopped")
+    while runner.run_once(core, ai):
+        pass
+    notes = _notes(core, case)
+    told = [line for note in notes for line in note.splitlines() if line.startswith("- change-")]
+    assert [line[9:11] for line in told] == [f"{n:02}" for n in range(12)]
+    assert all(line.endswith("x" * 420) for line in told)
+    assert all(len(note) < 4000 for note in notes[:-1])
+    assert "cut off" in notes[-1] or "too long" in notes[-1]

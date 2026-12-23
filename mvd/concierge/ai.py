@@ -23,9 +23,11 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from mvd.concierge import model
+from mvd.concierge.cases import CASE_ID, CASE_NOTE, CASE_READ
 from mvd.concierge.threads import THREAD_READ, THREAD_REPLY
 from mvd.core.actions import Action, Risk
 from mvd.core.context import Core
+from mvd.core.i18n import DEFAULT_LANGUAGE, LANGUAGES
 from mvd.core.identity import Kind as Who
 from mvd.core.identity import Principal
 from mvd.core.permissions import Mode
@@ -48,7 +50,10 @@ AGENT = "concierge.ai.agent"
 MODEL = "concierge.ai.model"
 MONTH = "concierge.ai.dollars_per_month"
 PER_HOUR = "concierge.ai.answers_per_hour"
+ALONE = "concierge.ai.alone"
+LANGUAGE = "concierge.ai.note_language"
 OFF = "off"
+ASKS, UNDOABLE = "asks", "undoable"  # what it does by itself (ADR 0023 decision 5)
 ANTHROPIC = "anthropic"
 
 SETTINGS = (
@@ -106,11 +111,41 @@ SETTINGS = (
         maximum=200,
         hint="settings.concierge.answers_per_hour.hint",
     ),
+    Setting(
+        ALONE,
+        Kind.CHOICE,
+        "settings.concierge.alone",
+        TOPIC,
+        default=OFF,
+        choices=(OFF, ASKS, UNDOABLE),
+        hint="settings.concierge.alone.hint",
+    ),
+    Setting(
+        LANGUAGE,
+        Kind.CHOICE,
+        "settings.concierge.note_language",
+        TOPIC,
+        default=DEFAULT_LANGUAGE,
+        choices=LANGUAGES,
+        hint="settings.concierge.note_language.hint",
+    ),
 )
 
 LEASE = timedelta(minutes=10)  # above what one step takes; renewed with every step
 HOUR = timedelta(hours=1)
+SETTLE = timedelta(minutes=2)  # a case may clear by itself, and more signals may come
+LOOK_ROOM = 2_000_000  # two dollars: with less a look would only stop halfway
+LOOKS_PER_DAY = 3  # at one subject, so a check that comes and goes costs little
+# It did not get to look, through no fault of the case: it looks again.
+AGAIN = ("stopped", "server stops", "left behind")
 WARN = 0.8  # of the limit
+
+
+# Three times the id of the case or thread. A closed thread tells its person in the next one.
+_HERE = (
+    "(j.thread = ? OR j.case_id = ? OR (t.closed_at IS NOT NULL AND t.principal ="
+    " (SELECT principal FROM concierge_thread WHERE id = ?)))"
+)
 
 
 class OverLimit(Exception):
@@ -119,9 +154,19 @@ class OverLimit(Exception):
 
 @dataclass(frozen=True)
 class Job:
+    """Work on a message (``seq``) in a thread, or on the newest signal (``seq``) of a case."""
+
     id: int
-    thread: str
+    place: str  # the id of the thread or the case
     seq: int
+
+    @property
+    def on_case(self) -> bool:
+        return is_case(self.place)
+
+
+def is_case(place: str) -> bool:
+    return CASE_ID.fullmatch(place) is not None
 
 
 @dataclass(frozen=True)
@@ -187,6 +232,21 @@ class Ai:
 
     def on(self) -> bool:
         return self._core.settings.text(PROVIDER) == ANTHROPIC
+
+    def alone(self) -> str:
+        """What it does with cases by itself: ``off``, ``asks`` or ``undoable``."""
+        return self._core.settings.text(ALONE)
+
+    def may_note(self, who: Principal) -> bool:
+        """Whether it can put a note on a case at once. After an approval is no use: MVD would ask
+        again every few seconds."""
+        return self._core.permissions.mode(who, CASE_NOTE) not in (None, Mode.APPROVE)
+
+    def may_look(self, who: Principal) -> bool:
+        """Whether it works on cases, and the role may read them and add what it found."""
+        if self.alone() == OFF or not self.may_note(who):
+            return False
+        return self._core.permissions.allowed(who, CASE_READ)
 
     def missing(self) -> tuple[str, ...]:
         """The settings that still need something before it can work."""
@@ -260,13 +320,20 @@ class Ai:
     def limit(self) -> int:
         return int(self._core.settings.value(MONTH)) * 1_000_000
 
-    def spent(self) -> int:
-        """This calendar month (UTC), in millionths of a dollar, with what is set aside."""
+    def room_for_cases(self) -> int:
+        """What cases may still cost this month: half of the limit is for people."""
+        return min(self.limit() // 2 - self.spent(cases=True), self.limit() - self.spent())
+
+    def spent(self, *, cases: bool = False) -> int:
+        """This calendar month (UTC), in millionths of a dollar, with what is set aside.
+        ``cases``: only what went to cases."""
         month = self.now().astimezone(UTC).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
         with self._core.store.reading() as conn:
             (total,) = conn.execute(
-                "SELECT COALESCE(SUM(millionths), 0) FROM concierge_ai_cost WHERE at >= ?",
-                (_iso(month),),
+                "SELECT COALESCE(SUM(c.millionths), 0) FROM concierge_ai_cost c"
+                " JOIN concierge_ai_job j ON j.id = c.job WHERE c.at >= ?"
+                " AND (? = 0 OR j.case_id IS NOT NULL)",
+                (_iso(month), int(cases)),
             ).fetchone()
         return int(total)
 
@@ -274,7 +341,8 @@ class Ai:
         """Count the most the next request can cost; :class:`OverLimit` when that is too much."""
         now = self.now()
         with self._core.store.unit() as conn:
-            if self.spent() + millionths > self.limit():
+            room = self.room_for_cases() if job.on_case else self.limit() - self.spent()
+            if millionths > room:
                 raise OverLimit
             conn.execute(
                 "UPDATE concierge_ai_job SET busy_until = ? WHERE id = ?",
@@ -329,6 +397,54 @@ class Ai:
                 return None
         return Job(int(made.lastrowid or 0), thread, seq)
 
+    def take_case(self, name: str) -> Job | None:
+        """Take the open case whose newest signal waits longest for a look; None when there is
+        none, when something else runs, or when its share of the hour or the month is used: half,
+        so people keep getting answers."""
+        now = self.now()
+        with self._core.store.unit() as conn:
+            (busy,) = conn.execute(
+                "SELECT COUNT(*) FROM concierge_ai_job WHERE ended_at IS NULL"
+            ).fetchone()
+            (hour,) = conn.execute(
+                "SELECT COUNT(*) FROM concierge_ai_job WHERE started_at > ?"
+                " AND case_id IS NOT NULL",
+                (_iso(now - HOUR),),
+            ).fetchone()
+            if (
+                busy
+                or hour >= int(self._core.settings.value(PER_HOUR)) // 2
+                or self.room_for_cases() < LOOK_ROOM
+            ):
+                return None
+            again = ", ".join("?" for _ in AGAIN)
+            row = conn.execute(
+                "SELECT c.id, MAX(e.seq) AS newest, MAX(e.at) AS last FROM concierge_case c"  # noqa: S608 (constant)
+                " JOIN concierge_case_entry e ON e.case_id = c.id AND e.source = 'signal'"
+                " WHERE c.closed_at IS NULL"
+                " AND (SELECT COUNT(*) FROM concierge_ai_job j"
+                " JOIN concierge_case o ON o.id = j.case_id"
+                " WHERE o.kind = c.kind AND o.subject = c.subject AND j.started_at > ?) < ?"
+                " GROUP BY c.id HAVING last <= ? AND NOT EXISTS (SELECT 1 FROM concierge_ai_job j"
+                " WHERE j.case_id = c.id AND j.seq >= newest"
+                f" AND COALESCE(j.outcome, '') NOT IN ({again}))"
+                " ORDER BY last, c.id LIMIT 1",
+                (
+                    _iso(now - timedelta(days=1)),
+                    LOOKS_PER_DAY,
+                    (now - SETTLE).astimezone(UTC).isoformat(timespec="seconds"),
+                    *AGAIN,
+                ),
+            ).fetchone()
+            if row is None:
+                return None
+            made = conn.execute(
+                "INSERT INTO concierge_ai_job (case_id, seq, model, started_at, busy_until)"
+                " VALUES (?, ?, ?, ?, ?)",
+                (str(row[0]), int(row[1]), name, _iso(now), _iso(now + LEASE)),
+            )
+        return Job(int(made.lastrowid or 0), str(row[0]), int(row[1]))
+
     def end(self, job: Job, outcome: str) -> bool:
         """End a job; False when it had ended already."""
         with self._core.store.transaction() as conn:
@@ -358,18 +474,15 @@ class Ai:
     def not_changed(self, change: int) -> None:
         self.told([change])
 
-    def untold(self, thread: str) -> list[Change]:
-        """What a thread still has to tell, with that of closed threads of the same person."""
+    def untold(self, place: str) -> list[Change]:
+        """What a case or a thread still has to tell, the thread with that of closed threads of
+        the same person."""
         with self._core.store.reading() as conn:
             rows = conn.execute(
-                "SELECT c.id, c.line, c.done FROM concierge_ai_change c"
+                "SELECT c.id, c.line, c.done FROM concierge_ai_change c"  # noqa: S608 (constant)
                 " JOIN concierge_ai_job j ON j.id = c.job"
-                " JOIN concierge_thread t ON t.id = j.thread"
-                " JOIN concierge_thread here ON here.id = ?"
-                " WHERE t.id = here.id"
-                " OR (t.closed_at IS NOT NULL AND t.principal = here.principal)"
-                " ORDER BY c.id",
-                (thread,),
+                f" LEFT JOIN concierge_thread t ON t.id = j.thread WHERE {_HERE} ORDER BY c.id",
+                (place,) * 3,
             ).fetchall()
         return [Change(int(r[0]), str(r[1]), bool(r[2])) for r in rows]
 
@@ -406,21 +519,17 @@ class Ai:
         """Every call that still waits, oldest first."""
         return self._waiting("w.state = 'waits'", ())
 
-    def untold_waiting(self, thread: str) -> list[Waiting]:
+    def untold_waiting(self, place: str) -> list[Waiting]:
         """As :meth:`untold`, for calls that wait or ended without being done."""
-        return self._waiting(
-            "w.told = 0 AND (t.id = ? OR (t.closed_at IS NOT NULL AND t.principal ="
-            " (SELECT principal FROM concierge_thread WHERE id = ?)))",
-            (thread, thread),
-        )
+        return self._waiting(f"w.told = 0 AND {_HERE}", (place,) * 3)
 
     def _waiting(self, where: str, values: tuple[str, ...]) -> list[Waiting]:
         with self._core.store.reading() as conn:
             rows = conn.execute(
-                "SELECT w.id, w.job, j.thread, j.seq, w.approval, w.person, w.tool,"  # noqa: S608 (constant)
-                " w.arguments, w.line, w.state FROM concierge_ai_waiting w"
+                "SELECT w.id, w.job, COALESCE(j.thread, j.case_id), j.seq, w.approval,"  # noqa: S608 (constant)
+                " w.person, w.tool, w.arguments, w.line, w.state FROM concierge_ai_waiting w"
                 " JOIN concierge_ai_job j ON j.id = w.job"
-                f" JOIN concierge_thread t ON t.id = j.thread WHERE {where} ORDER BY w.id",
+                f" LEFT JOIN concierge_thread t ON t.id = j.thread WHERE {where} ORDER BY w.id",
                 values,
             ).fetchall()
         return [
@@ -438,14 +547,14 @@ class Ai:
         ]
 
     def left_to_tell(self) -> list[str]:
-        """Open threads whose person was not told yet what became of something."""
+        """Cases, and open threads, where it was not told yet what became of something."""
         with self._core.store.reading() as conn:
             rows = conn.execute(
-                "SELECT DISTINCT t.id FROM concierge_ai_job j"
-                " JOIN concierge_thread t ON t.id = j.thread WHERE t.closed_at IS NULL"
+                "SELECT DISTINCT COALESCE(j.thread, j.case_id) AS place FROM concierge_ai_job j"
+                " LEFT JOIN concierge_thread t ON t.id = j.thread WHERE t.closed_at IS NULL"
                 " AND (EXISTS (SELECT 1 FROM concierge_ai_change c WHERE c.job = j.id)"
                 " OR EXISTS (SELECT 1 FROM concierge_ai_waiting w WHERE w.job = j.id"
-                " AND w.told = 0)) ORDER BY t.id"
+                " AND w.told = 0)) ORDER BY place"
             ).fetchall()
         return [str(r[0]) for r in rows]
 
@@ -499,17 +608,20 @@ class Ai:
         that does this work has just started, so nothing can be running."""
         with self._core.store.reading() as conn:
             rows = conn.execute(
-                "SELECT id, thread, seq FROM concierge_ai_job WHERE ended_at IS NULL"
+                "SELECT id, COALESCE(thread, case_id), seq FROM concierge_ai_job"
+                " WHERE ended_at IS NULL"
                 " AND (? OR busy_until < ?)",
                 (int(starting), _iso(self.now())),
             ).fetchall()
         return [Job(int(r[0]), str(r[1]), int(r[2])) for r in rows]
 
-    def answering(self, thread: str) -> bool:
-        """Whether it works on this thread now."""
+    def answering(self, place: str) -> bool:
+        """Whether it works on this thread or case now."""
         with self._core.store.reading() as conn:
             row = conn.execute(
-                "SELECT 1 FROM concierge_ai_job WHERE thread = ? AND ended_at IS NULL", (thread,)
+                "SELECT 1 FROM concierge_ai_job WHERE COALESCE(thread, case_id) = ?"
+                " AND ended_at IS NULL",
+                (place,),
             ).fetchone()
         return row is not None
 
