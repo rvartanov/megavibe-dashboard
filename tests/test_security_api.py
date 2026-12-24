@@ -235,6 +235,11 @@ def test_names_are_listed_only_where_allowed(core: Core, client: TestClient) -> 
         "folders": ["demo", "demo/child"],
         "reserved": [],
     }
+    counted = client.get("/api/security/folders", params={"counts": True}, headers=auth).json()
+    assert counted["folders"] == ["demo", "demo/child"]
+    for folder, count in counted["counts"].items():
+        items = client.get(f"/api/security/folders/{folder}/items", headers=auth).json()["items"]
+        assert count == len(items)
     assert client.get("/api/security/folders/demo/child/items", headers=auth).json() == {
         "folder": "demo/child",
         "items": ["nested"],
