@@ -168,6 +168,7 @@
   "action.core.push.device": "Een eigen pushapparaat toevoegen of weghalen",
   "action.core.push.send": "Een pushbericht aan een persoon sturen",
   "action.core.push.urgent": "Een dringend pushbericht of dringende mail sturen (door stille uren heen)",
+  "action.core.role.brief": "Schrijven wat een rol te horen krijgt",
   "action.core.role.manage": "Rollen, groepen en toewijzingen beheren",
   "action.core.role.read": "Rollen en groepen lezen",
   "action.core.service.manage": "Diensten die de MVD-aanmelding gebruiken registreren en beheren",

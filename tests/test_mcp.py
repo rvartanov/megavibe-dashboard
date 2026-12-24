@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 
 from mvd.app import build_core, create_app
 from mvd.core.context import Core
-from mvd.core.identity import Kind, Principal
+from mvd.core.identity import Kind, Principal, Restriction
 from mvd.core.mcp import run_tool, tools_of
 from mvd.core.permissions import Mode
 from mvd.core.tools import Tool
@@ -142,6 +142,111 @@ def test_whoami_briefs_a_connection_on_its_roles(core: Core, client: TestClient)
         },
     ).json()
     assert "mvd_whoami" in hello["result"]["instructions"]
+
+
+def test_a_connection_writes_what_a_role_is_told_when_its_role_may(
+    core: Core, client: TestClient
+) -> None:
+    admin = _admin(core)
+    agent, _ = _agent(core, admin)
+    core.permissions.grant(admin, by=admin, bootstrap=True, pattern="core.role.brief")
+    role = core.roles.create_role("watcher", by=admin)
+    other = core.roles.create_role("writer", by=admin)
+    assignment = core.roles.assign(role.id, by=admin, principal=agent)
+    token = core.identities.issue_token(agent.id, "r", assignment=assignment.id)[1]
+
+    def tell(role_id: str, text: str) -> dict[str, Any]:
+        call = {"name": "core_role_tell", "arguments": {"role_id": role_id, "briefing": text}}
+        found: dict[str, Any] = _rpc(client, token, "tools/call", call).json()["result"]
+        return found
+
+    # Not without the right, which the right to manage roles does not bring along.
+    core.permissions.grant_holder(role.holder, by=admin, pattern="core.role.manage")
+    assert tell(other.id, "x")["isError"] is True
+    # A wildcard does not bring it, and a grant that waits for an approval writes nothing
+    # and leaves no text in a request.
+    core.permissions.grant_holder(role.holder, by=admin, pattern="core.*")
+    assert tell(other.id, "x")["isError"] is True
+    waiting = core.permissions.grant_holder(
+        role.holder, by=admin, pattern="core.role.brief", mode=Mode.APPROVE
+    )
+    assert tell(other.id, "Kept out of requests.")["isError"] is True
+    assert "Kept out of requests" not in str(core.approvals.history(20))
+    core.permissions.revoke_holder(waiting.id)
+    core.permissions.grant_holder(role.holder, by=admin, pattern="core.role.brief")
+    # Without the text nothing is cleared by accident.
+    bare = {"name": "core_role_tell", "arguments": {"role_id": other.id}}
+    assert _rpc(client, token, "tools/call", bare).json()["result"]["isError"] is True
+    assert tell("r" * 1500, "x")["isError"] is True
+    # Then at once, for another role and for the one it fills: setting up, no approval.
+    assert tell(other.id, "Write in the general room.")["structuredContent"]["briefing"]
+    assert tell(role.id, "Report once a day.")["structuredContent"]["briefing"]
+    assert core.roles.role(role.id).briefing == "Report once a day."  # type: ignore[union-attr]
+    whoami = {"name": "mvd_whoami", "arguments": {}}
+    me = _rpc(client, token, "tools/call", whoami).json()["result"]["structuredContent"]
+    assert me["roles"][0]["briefing"] == "Report once a day."
+    entry = core.audit.recent(1)[0]
+    assert entry.action == "core.role.brief"
+    assert "Report once" not in str(entry)
+    # A person hears of it afterwards, without the text.
+    with core.store.reading() as conn:
+        reports = conn.execute("SELECT * FROM report_entry").fetchall()
+    assert any("core.role.brief" in str(tuple(r)) for r in reports)
+    assert "Report once" not in str([tuple(r) for r in reports])
+    # The built-in role is told by MVD itself, and too long a text is refused.
+    fixed = next(r for r in core.roles.roles() if r.name == "concierge")
+    assert tell(fixed.id, "x")["isError"] is True
+    assert tell(other.id, "x" * 8001)["isError"] is True
+
+
+def test_the_right_to_brief_for_one_role_reads_and_writes_that_role(
+    core: Core, client: TestClient
+) -> None:
+    admin = _admin(core)
+    core.permissions.grant(admin, by=admin, bootstrap=True, pattern="core.role.brief")
+    one, other = (core.roles.create_role(name, by=admin) for name in ("watcher", "writer"))
+    for role in (one, other):
+        core.roles.brief_role(role.id, by=admin, briefing=f"For {role.name}.")
+    agent, token = _agent(core, admin, "core.role.read")
+    core.permissions.grant(agent, by=admin, pattern="core.role.brief", scope=f"role:{one.id}")
+    narrow = core.identities.issue_token(
+        agent.id, "n", restriction=Restriction(("core.role.read", "core.role.brief"))
+    )[1]
+
+    def post(key: str, role_id: str, body: dict[str, str]) -> int:
+        return client.post(
+            f"/api/core/estate/roles/{role_id}/briefing",
+            json=body,
+            headers={"Authorization": f"Bearer {key}"},
+        ).status_code
+
+    def read(key: str) -> dict[str, str]:
+        found = client.get(
+            "/api/core/estate/roles", headers={"Authorization": f"Bearer {key}"}
+        ).json()
+        return {r["name"]: r["briefing"] for r in found if "briefing" in r}
+
+    assert read(token) == {"watcher": "For watcher."}
+    assert post(token, one.id, {"briefing": "New."}) == 200
+    assert post(token, other.id, {"briefing": "New."}) == 403
+    call = {"name": "core_role_tell", "arguments": {"role_id": one.id, "briefing": "New."}}
+    answer = _rpc(client, token, "tools/call", call).json()["result"]["structuredContent"]
+    assert set(answer) == {"id", "name", "briefing"}
+    # What is no id of a role is not looked up and does not reach the log.
+    assert post(token, f"{one.id} approval=x", {"briefing": "New."}) == 404
+    assert "approval=x" not in str(core.audit.recent(5))
+    # A forgotten or misspelt field clears nothing.
+    assert post(token, one.id, {}) == 422
+    assert post(token, one.id, {"briefing": "x", "text": "y"}) == 422
+    # A narrowed key writes nothing, reads no briefing and is not shown the tool.
+    assert post(narrow, one.id, {"briefing": "Narrow."}) == 400
+    assert read(narrow) == {}
+    assert "core_role_tell" in _names(_rpc(client, token, "tools/list"))
+    assert "core_role_tell" not in _names(_rpc(client, narrow, "tools/list"))
+    assert core.roles.role(one.id).briefing == "New."  # type: ignore[union-attr]
+    # Nor is a person: that one has the page.
+    person = core.identities.issue_token(admin.id, "p")[1]
+    assert "core_role_tell" not in _names(_rpc(client, person, "tools/list"))
 
 
 def test_every_call_is_checked_not_only_the_list(core: Core, client: TestClient) -> None:

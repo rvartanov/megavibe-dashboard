@@ -684,6 +684,20 @@ def test_an_agent_becomes_a_connection_and_a_role_gets_a_name(
     assert told["briefing"] in [r["briefing"] for r in listed]
     # The log says which text, never the text.
     assert told["briefing"] not in str(core.audit.recent(5))
+    # A person who fills the role writes it too, in that sign-in. With a right that waits for an
+    # approval nobody does: the text would be kept in the request.
+    giver = core.identities.add("person-b", Kind.PERSON)
+    for pattern in ("core.role.manage", "core.grant.manage"):
+        core.permissions.grant(giver, by=giver, bootstrap=True, pattern=pattern)
+    core.roles.assign(role.id, by=giver, principal=admin)
+    assert client.put(f"{path}/briefing", json=told, headers=ORIGIN).status_code == 200
+    waits_too = core.permissions.grant(
+        admin, by=admin, bootstrap=True, pattern="core.role.manage", mode=Mode.APPROVE
+    )
+    held = client.put(f"{path}/briefing", json={"briefing": "Not kept."}, headers=ORIGIN)
+    assert held.status_code == 403, held.text
+    assert "Not kept." not in str(core.approvals.history(20))
+    core.permissions.revoke(waits_too.id)
     # A reader of the roles does not get it: it can say where things are.
     reader = core.identities.add("agent-r", Kind.AGENT)
     core.permissions.grant(reader, by=admin, pattern="core.role.read")
@@ -691,12 +705,32 @@ def test_an_agent_becomes_a_connection_and_a_role_gets_a_name(
     seen = client.get("/api/core/estate/roles", headers=_bearer(core, reader))
     assert seen.status_code == 200
     assert all("briefing" not in r for r in seen.json())
-    # An agent that may manage roles still does not write it, and a person's own token does
-    # not either: it takes the strong sign-in.
+    # The page is for a person in a strong sign-in: not for an agent, not for a person's token.
     core.permissions.grant(agent, by=admin, pattern="core.role.manage")
     by_agent = client.put(f"{path}/briefing", json=told, headers=_bearer(core, agent))
     assert by_agent.status_code == 403, by_agent.text
     assert client.put(f"{path}/briefing", json=told, headers=me).status_code == 403
+    # An agent with the right to write briefings does so through its own route (the tool
+    # core_role_tell), without waiting for a person: a briefing grants nothing. The right to
+    # manage roles alone is not enough there.
+    again = {"briefing": "Report to the maintainer in the general room."}
+    waits = client.post(f"{path}/briefing", json=again, headers=_bearer(core, agent))
+    assert waits.status_code == 403, waits.text
+    core.permissions.grant(admin, by=admin, bootstrap=True, pattern="core.role.brief")
+    core.permissions.grant(agent, by=admin, pattern="core.role.brief")
+    by_tool = client.post(f"{path}/briefing", json=again, headers=_bearer(core, agent))
+    assert by_tool.status_code == 200, by_tool.text
+    assert by_tool.json()["briefing"] == again["briefing"]
+    entry = core.audit.recent(1)[0]
+    assert (entry.action, entry.outcome) == ("core.role.brief", "ok")
+    assert "briefing length=" in entry.target
+    assert again["briefing"] not in str(entry)
+    # Without the right an agent does not, and a person uses the page.
+    assert (
+        client.post(f"{path}/briefing", json=again, headers=_bearer(core, reader)).status_code
+        == 403
+    )
+    assert client.post(f"{path}/briefing", json=again, headers=me).status_code == 403
 
 
 def test_a_display_name_is_set_in_a_strong_sign_in(core: Core, client: TestClient) -> None:
