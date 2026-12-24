@@ -103,6 +103,10 @@ BIG = {
     "key.give": "access",
     "hook.give": "access",
     "hook.change": "access",
+    "person.remove": "access",
+    "invitation.remove": "access",
+    "key.remove": "access",
+    "hook.remove": "access",
 }
 
 
@@ -122,10 +126,10 @@ def test_what_cannot_be_undone_or_lets_others_in_takes_a_yes() -> None:
         if not operation.path:
             assert operation.method in ("GET", "PATCH")
             assert "name" not in operation.fields
-        # Of who gets in, only looking and taking away.
+        # Of who gets in, only looking.
         for word in ("collaborators", "/keys", "hooks", "invitations"):
             if word in operation.path:
-                assert operation.method in ("GET", "DELETE"), name
+                assert operation.method == "GET", name
         assert set(operation.needs.values()) <= (
             {"read"} if operation.method == "GET" else {"write"}
         ), name
