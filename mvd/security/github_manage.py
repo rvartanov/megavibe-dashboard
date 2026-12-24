@@ -482,6 +482,22 @@ def _clean(answer: Any) -> Any:
     return answer
 
 
+def _where(answer: Any) -> Any:
+    """Webhooks without the rest of their address: its path or query is often the secret itself."""
+    if isinstance(answer, list):
+        return [_where(one) for one in answer]
+    if not isinstance(answer, dict) or not isinstance(answer.get("config"), dict):
+        return answer
+    config = dict(answer["config"])
+    if "url" in config:
+        try:
+            parts = urlsplit(str(config["url"]))
+            config["url"] = f"{parts.scheme}://{parts.hostname or '?'}/…"
+        except ValueError:
+            config["url"] = "…"
+    return {**answer, "config": config}
+
+
 def _copy(data: Path, owner: str, name: str, wanted: Asked) -> tuple[Path, dict[str, Any]]:
     body = wanted.body or {}
     return github_copy.ready(data, owner, name, str(body.get("copy")), body.get("without"))
@@ -544,8 +560,9 @@ def run(hub: Github, data: Path, owner: str, name: str, wanted: Asked) -> dict[s
         if code >= 500 and known.method != "GET":
             raise GithubError("github_unsure", f"GitHub answered {code}; look whether it was done")
         raise GithubError("github_refused", f"GitHub refused ({code}): {_said(answer)}")
+    answer = _clean(answer)
     return {
         "repository": f"{owner}/{name}",
         "operation": wanted.operation,
-        "answer": _clean(answer),
+        "answer": _where(answer) if wanted.operation.startswith("hook.") else answer,
     }

@@ -1,6 +1,8 @@
 # Changelog / Wijzigingen
 
 ## Unreleased / Niet uitgebracht
+- The webhooks of a repository at GitHub are listed with the host of their address only, because the rest is often a secret.
+- De webhooks van een repository bij GitHub staan in de lijst met alleen de host van hun adres, omdat de rest vaak geheim is.
 - Taking a person, an invitation, a deploy key or a webhook away from a repository at GitHub now takes a person's yes too, under the right `security.github.access` instead of `security.github.manage`.
 - Een persoon, uitnodiging, deploy key of webhook weghalen bij een repository op GitHub vraagt nu ook het ja van een persoon, onder het recht `security.github.access` in plaats van `security.github.manage`.
 - `mvd password` sets a new password for a person on the server itself, with a new authenticator app if the old one is lost: the way back in without mail or internet, also at home.

@@ -404,6 +404,33 @@ def test_taking_access_away_takes_a_yes(
     assert hub.done == [("DELETE", path, None)]
 
 
+@pytest.mark.parametrize(
+    ("address", "shown"),
+    [
+        (
+            "https://hooks.example.test/T1/made-up-part?x=made-up-part",
+            "https://hooks.example.test/…",
+        ),
+        ("https://made-up-part@example.test:8443/", "https://example.test/…"),
+        ("https://[made-up-part", "…"),
+    ],
+)
+def test_the_address_of_a_webhook_stays_short(
+    core: Core, client: TestClient, hub: Hub, address: str, shown: str
+) -> None:
+    config = {"url": address, "content_type": "json", "secret": "********"}
+    hub.lists["/hooks"] = [{"id": 5, "events": ["push"], "config": config}, {"id": 6}]
+    answer = do(client, agent(core, "a", may("manage")), "hook.list")
+    assert "made-up-part" not in answer.text
+    first, second = answer.json()["answer"]
+    assert first == {
+        "id": 5,
+        "events": ["push"],
+        "config": {"url": shown, "content_type": "json"},
+    }
+    assert second == {"id": 6}
+
+
 def test_not_public_with_a_runner(core: Core, client: TestClient, hub: Hub) -> None:
     hub.lists["/actions/runners"] = {"total_count": 1}
     auth = agent(core, "a", may("visibility"))
