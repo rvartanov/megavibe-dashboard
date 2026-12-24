@@ -1,4 +1,5 @@
-"""Lets the tests import the helper module they share with MVD's tests (``snmp_device``)."""
+"""Lets the tests import the helper modules they share with MVD's tests (``listening``,
+``snmp_device``)."""
 
 from __future__ import annotations
 
