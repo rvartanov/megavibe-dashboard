@@ -381,8 +381,27 @@ def test_each_big_step_has_a_right_of_its_own(core: Core, client: TestClient, hu
         assert do(client, auth, operation, **more).status_code == 403, operation
     assert do(client, agent(core, "b", may("rename")), "person.list").status_code == 403
     assert hub.calls == []
-    # Taking access away is ordinary work.
-    assert do(client, auth, "person.remove", name="someone").status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("operation", "target", "path"),
+    [
+        ("person.remove", {"name": "someone"}, "/collaborators/someone"),
+        ("invitation.remove", {"number": 3}, "/invitations/3"),
+        ("key.remove", {"number": 4}, "/keys/4"),
+        ("hook.remove", {"number": 5}, "/hooks/5"),
+    ],
+)
+def test_taking_access_away_takes_a_yes(
+    core: Core, client: TestClient, hub: Hub, operation: str, target: dict[str, Any], path: str
+) -> None:
+    ordinary = agent(core, "a", may("manage"))
+    assert do(client, ordinary, operation, **target).status_code == 403
+    auth = agent(core, "b", may("access"))
+    assert do(client, auth, operation, **target).status_code == 202
+    assert hub.done == []
+    assert yes(core, client, auth, operation, **target).status_code == 200
+    assert hub.done == [("DELETE", path, None)]
 
 
 def test_not_public_with_a_runner(core: Core, client: TestClient, hub: Hub) -> None:

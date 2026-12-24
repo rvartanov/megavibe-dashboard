@@ -287,7 +287,7 @@ sign-in from the last five minutes.
 | Secrets and variables | `secret.list`, `secret.key`, `secret.set`, `secret.remove`, `variable.list`, `variable.add`, `variable.change`, `variable.remove` |
 | Environments | `environment.list`, `environment.set`, `environment.remove`, `environment.secret.list`, `environment.secret.key`, `environment.secret.set`, `environment.secret.remove`, `environment.variable.list`, `environment.variable.add`, `environment.variable.change`, `environment.variable.remove` |
 | Alerts | `alert.list`, `alert.set`, `leak.list`, `leak.set` |
-| Who gets in | `person.list`, `person.remove`, `invitation.list`, `invitation.remove`, `key.list`, `key.remove`, `hook.list`, `hook.remove` |
+| Who gets in | `person.list`, `invitation.list`, `key.list`, `hook.list` |
 | A whole copy | `repository.copy` |
 
 ```json
@@ -331,6 +331,7 @@ of its own and takes a person's yes, every time:
 | `person.give` | `security.github.access` | `name` (the account), `body.permission` in an organization |
 | `key.give` | `security.github.access` | `body`: `title`, `public` (the public SSH key), `read_only` |
 | `hook.give`, `hook.change` | `security.github.access` | `body`: `config` (`url` with https, `content_type`, `secret`), `events`, `active` |
+| `person.remove`, `invitation.remove`, `key.remove`, `hook.remove` | `security.github.access` | `name` (the account), or `number` from the list |
 
 **The yes, in one of two ways:**
 
@@ -376,8 +377,9 @@ both. A new grant has mode `free` unless you choose another. The hard limits tha
   watchers, and a private repository uses Actions minutes.
 - **After a new name** GitHub sends the old address on, but MVD's grants and checks go by name:
   change those too.
-- **Taking access away** needs no yes. In an approval the `secret` of a webhook is masked; a public
-  SSH key is shown.
+- **Taking access away** takes a yes as well: it can lock someone out or stop a deployment. A key, a
+  webhook or an invitation goes by its number from the list, and that number is what the person sees.
+- **In an approval** the `secret` of a webhook is masked; a public SSH key is shown.
 
 ## The Vault page
 

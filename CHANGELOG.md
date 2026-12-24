@@ -1,6 +1,8 @@
 # Changelog / Wijzigingen
 
 ## Unreleased / Niet uitgebracht
+- Taking a person, an invitation, a deploy key or a webhook away from a repository at GitHub now takes a person's yes too, under the right `security.github.access` instead of `security.github.manage`.
+- Een persoon, uitnodiging, deploy key of webhook weghalen bij een repository op GitHub vraagt nu ook het ja van een persoon, onder het recht `security.github.access` in plaats van `security.github.manage`.
 - `mvd password` sets a new password for a person on the server itself, with a new authenticator app if the old one is lost: the way back in without mail or internet, also at home.
 - `mvd password` zet op de server zelf een nieuw wachtwoord voor een persoon, met een nieuwe authenticator-app als de oude kwijt is: zo kom je weer binnen zonder mail of internet, ook thuis.
 - A role can also delete a repository at GitHub through MVD, make it public or private, rename it and give others access, each with a right of its own and a person's yes every time: one tap under "Waiting for you", for exactly that step, or, when the grant allows it, a yes from a chat or a call that is written down with its words and place. Before a repository can be deleted MVD makes a whole copy of it on the server (`repository.copy`) and checks it. Moving one to another owner stays at GitHub, which lets no App do it. An approval that fits on a few lines shows the whole request at once.
