@@ -95,8 +95,23 @@ def do(client: TestClient, auth: dict[str, str], operation: str, **more: Any) ->
 # -- what is possible --------------------------------------------------------------------------
 
 
-def test_the_table_has_no_way_to_delete_publish_or_let_others_in() -> None:
+BIG = {
+    "repository.delete": "delete",
+    "repository.visibility": "visibility",
+    "repository.rename": "rename",
+    "person.give": "access",
+    "key.give": "access",
+    "hook.give": "access",
+    "hook.change": "access",
+}
+
+
+def test_what_cannot_be_undone_or_lets_others_in_takes_a_yes() -> None:
     for name, operation in github_manage.OPERATIONS.items():
+        if name in BIG:
+            assert operation.asks == f"security.github.{BIG[name]}"
+            continue
+        assert operation.asks is None, name
         assert not operation.fields & {
             "private",
             "visibility",
@@ -107,14 +122,17 @@ def test_the_table_has_no_way_to_delete_publish_or_let_others_in() -> None:
         if not operation.path:
             assert operation.method in ("GET", "PATCH")
             assert "name" not in operation.fields
-        assert operation.path == "" or operation.path.startswith("/")
-        for word in ("collaborators", "/keys", "hooks", "transfer", "invitations", "forks"):
-            assert word not in operation.path, name
-        assert operation.must <= operation.fields
-        # What changes something asks for write, and only that.
-        assert set(operation.needs.values()) == (
+        # Of who gets in, only looking and taking away.
+        for word in ("collaborators", "/keys", "hooks", "invitations"):
+            if word in operation.path:
+                assert operation.method in ("GET", "DELETE"), name
+        assert set(operation.needs.values()) <= (
             {"read"} if operation.method == "GET" else {"write"}
         ), name
+    for name, operation in github_manage.OPERATIONS.items():
+        assert operation.path == "" or operation.path.startswith("/")
+        assert "transfer" not in operation.path  # GitHub lets no App do it
+        assert operation.must <= operation.fields, name
 
 
 def test_the_docs_name_every_permission_and_operation() -> None:
@@ -129,7 +147,22 @@ def test_the_docs_name_every_permission_and_operation() -> None:
 @pytest.mark.parametrize(
     ("operation", "more", "why"),
     [
-        ("repository.delete", {}, "operation is one of"),
+        ("repository.transfer", {}, "operation is one of"),
+        ("repository.delete", {}, "needs copy"),
+        ("repository.delete", {"body": {"copy": "../x"}}, "name of a copy"),
+        ("runner.list", {"said": {"words": "yes", "where": "a chat"}}, "said is only for"),
+        ("hook.give", {"body": {"config": {"url": "https://a.test@b.test"}}}, "hides where"),
+        ("hook.change", {"number": 1, "body": {"events": "push"}}, "a list of names"),
+        ("person.give", {"name": "a", "body": {"permission": 1}}, "a short text"),
+        ("repository.delete", {"body": {"copy": "x", "without": "lfs"}}, "a list of names"),
+        ("hook.give", {"body": {"config": {"url": "https://a.test/\u202e"}}}, "visible"),
+        ("key.give", {"body": {"title": "x", "public": "y", "read_only": True}}, "public SSH key"),
+        ("repository.visibility", {"body": {"visibility": "internal"}}, "public or private"),
+        ("repository.rename", {"body": {"name": "a/b"}}, "owner/name"),
+        ("person.give", {"name": "a/../b"}, "an account"),
+        ("key.give", {"body": {"title": "x", "public": "y", "read_only": "no"}}, "true or false"),
+        ("hook.give", {"body": {"config": {"url": "http://example.test"}}}, "https"),
+        ("hook.give", {"body": {"config": {"insecure_ssl": "1"}}}, "content_type"),
         ("settings.change", {"body": {"private": False}}, "private cannot be set"),
         ("settings.change", {"body": {"visibility": "public"}}, "visibility cannot be set"),
         ("settings.change", {"body": {"description": "x", "name": "y"}}, "name cannot be set"),
