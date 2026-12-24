@@ -3,26 +3,31 @@ before a repository goes. GitHub is a stand-in, git is real; every name is synth
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import subprocess
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from test_security_github import ORIGIN, PEM, TOKEN, FakeGithub, agent, build, may, trail
 
 from mvd.app import create_app
 from mvd.core.approvals import ApprovalError
 from mvd.core.context import Core
-from mvd.core.identity import Kind, Principal
+from mvd.core.identity import Kind, Principal, Restriction
 from mvd.core.permissions import Mode
 from mvd.security import github, github_copy, github_manage
+from mvd.security.web import ManageRequest, github_manage_one
 
 URL = "/api/security/github/manage"
+SAID = {"words": "yes, delete it", "where": "project chat, 23-12-2026 16:15"}
 PUBLIC = "ssh-ed25519 " + "A" * 68 + " person-a"
 STORAGE = "https://release-assets.githubusercontent.com/one?sig=x"
 
@@ -40,25 +45,30 @@ class Hub(FakeGithub):
             "pushed_at": "2026-12-01T00:00:00Z",
             "size": 1,
             "has_wiki": True,
+            "has_issues": True,
+            "forks_count": 0,
             "temp_clone_token": "never-kept",
         }
         self.lists: dict[str, Any] = {
             "/issues": [
                 {"id": 11, "number": 1, "updated_at": "2026-12-02T00:00:00Z", "body": "text"}
             ],
-            "/pulls": [{"number": 2}],
+            "/pulls": [{"id": 12, "number": 2, "updated_at": "2026-12-02T00:00:00Z"}],
             "/pulls/2/reviews": [{"id": 5}],
             "/releases": [{"id": 3}],
             "/releases/3/assets": [{"id": 4, "size": 5}],
             "/actions/runners": {"total_count": 0},
         }
         self.file = b"files"
+        self.redirects = False
         self.where = STORAGE
         self.done: list[tuple[str, str, Any]] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         if request.url.host.endswith(".githubusercontent.com"):
             assert "authorization" not in request.headers
+            if self.redirects:
+                return httpx.Response(302, headers={"location": STORAGE})
             return httpx.Response(200, content=self.file)
         base = "/repos/acme/app"
         path = request.url.path
@@ -201,22 +211,112 @@ def test_without_a_yes_it_waits_in_mvd_whatever_the_mode(
     assert len(hub.done) == 1
 
 
-@pytest.mark.parametrize("mode", list(Mode))
-def test_what_an_agent_says_is_no_yes(core: Core, client: TestClient, hub: Hub, mode: Mode) -> None:
-    auth = agent(core, "a", may("rename", mode=mode))
-    said = {"words": "yes, do it", "where": "a chat"}
+def test_the_one_who_asks_cannot_say_yes_in_mvd(core: Core, client: TestClient, hub: Hub) -> None:
+    auth = agent(core, "a", may("rename"))
     asked = {"body": {"name": "new"}}
-    assert do(client, auth, "repository.rename", **asked, said=said).status_code == 422
-    # The one who asked cannot give the yes either.
     ident = do(client, auth, "repository.rename", **asked).json()["detail"]["approval"]
     itself = core.identities.by_name("a")
     assert itself is not None
     with pytest.raises(ApprovalError):
         core.approvals.decide(ident, itself, approve=True)
+    ahead = {**auth, "MVD-Approval": ident}
+    assert do(client, ahead, "repository.rename", **asked).status_code == 403
+    assert hub.done == []
+
+
+@pytest.mark.parametrize("mode", [Mode.FREE, Mode.REPORT])
+def test_a_yes_from_elsewhere_is_written_down(
+    core: Core, client: TestClient, hub: Hub, mode: Mode
+) -> None:
+    auth = agent(core, "a", may("rename", mode=mode))
+    assert do(client, auth, "repository.rename", body={"name": "new"}, said=SAID).status_code == 200
+    assert hub.done == [("PATCH", "", {"name": "new"})]
+    first, last = trail(core)
+    assert first[0] == "security.github.rename"
+    for part in ("to=new", SAID["words"], SAID["where"]):
+        assert part in first[1]
+    assert last[1:] == ("github:acme/app done repository.rename to=new", "ok")
+    [report] = core.approvals.reports()
+    assert SAID["where"] in str(report["target"])
+
+
+def test_a_grant_can_leave_it_to_mvd_only(core: Core, client: TestClient, hub: Hub) -> None:
+    auth = agent(core, "a", may("access", mode=Mode.APPROVE))
+    assert do(client, auth, "person.give", name="someone", said=SAID).status_code == 202
+    assert hub.calls == []
+
+
+def test_a_yes_from_elsewhere_goes_around_nothing_else(
+    core: Core, client: TestClient, hub: Hub, code: Path
+) -> None:
+    auth = agent(core, "a", may("delete"), may("manage"))
+    asked = {"said": SAID, "body": {"copy": "x"}}
+    assert why(do(client, auth, "repository.delete", **asked)) == (409, "github_copy_first")
+    body = copied(client, auth)
+    less = {**body, "without": []}
+    answer = do(client, auth, "repository.delete", said=SAID, body=less)
+    assert why(answer) == (409, "github_copy_misses")
+    hub.about["pushed_at"] = "2026-12-03T00:00:00Z"
+    answer = do(client, auth, "repository.delete", said=SAID, body=body)
+    assert why(answer) == (409, "github_copy_first")
     assert (
-        do(client, {**auth, "MVD-Approval": ident}, "repository.rename", **asked).status_code == 403
+        do(client, agent(core, "b"), "repository.delete", said=SAID, body=body).status_code == 403
     )
     assert hub.done == []
+
+
+def test_never_on_an_instruction_or_with_a_narrowed_token(core: Core, hub: Hub) -> None:
+    agent(core, "a", may("rename"))
+    who = core.identities.by_name("a")
+    assert who is not None
+    wanted = ManageRequest.model_validate(
+        {
+            "repository": "acme/app",
+            "operation": "repository.rename",
+            "body": {"name": "new"},
+            "said": SAID,
+        }
+    )
+    for one in (
+        replace(who, via="person:person-a instruction=x"),
+        replace(who, restriction=Restriction(("security.github.manage",))),
+    ):
+        with pytest.raises(HTTPException) as refused:
+            github_manage_one(core, one, wanted)
+        assert refused.value.status_code == 403
+    assert hub.calls == []
+
+
+def test_over_mcp_the_same_yes(core: Core, client: TestClient, hub: Hub) -> None:
+    auth = {
+        **agent(core, "a", may("rename")),
+        "Accept": "application/json, text/event-stream",
+    }
+
+    def rpc(method: str, **params: Any) -> Any:
+        body = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
+        return client.post("/mcp", json=body, headers=auth).json()["result"]
+
+    # A role with only this right finds the tool too.
+    assert "github_manage" in [t["name"] for t in rpc("tools/list")["tools"]]
+    step = {"repository": "acme/app", "operation": "repository.rename", "body": {"name": "new"}}
+
+    def call(**more: Any) -> Any:
+        return rpc("tools/call", name="github_manage", arguments={**step, **more})
+
+    call()
+    [filed] = core.approvals.requested_by(core.identities.by_name("a"))  # type: ignore[arg-type]
+    call(mvd_approval=filed.id)
+    assert hub.done == []
+    core.approvals.decide(filed.id, approver(core), approve=True)
+    call(mvd_approval=filed.id, body={"name": "other"})
+    # Over the API it is another request.
+    ahead = {**auth, "MVD-Approval": filed.id}
+    assert do(client, ahead, "repository.rename", body={"name": "new"}).status_code == 403
+    assert hub.done == []
+    call(mvd_approval=filed.id)
+    call(mvd_approval=filed.id)
+    assert hub.done == [("PATCH", "", {"name": "new"})]
 
 
 def test_a_refusal_is_final(core: Core, client: TestClient, hub: Hub) -> None:
@@ -309,7 +409,7 @@ def test_deleting_needs_a_copy_before_anyone_is_asked(
     core: Core, client: TestClient, hub: Hub, code: Path
 ) -> None:
     auth = agent(core, "a", may("delete"), may("manage"))
-    for name in ("x", "../x", "*", ""):
+    for name in ("x", "..", "acme__app"):
         answer = do(client, auth, "repository.delete", body={"copy": name})
         assert why(answer) == (409, "github_copy_first")
     assert core.approvals.requested_by(core.identities.by_name("a")) == []  # type: ignore[arg-type]
@@ -346,7 +446,23 @@ def test_a_yes_does_not_move_to_a_newer_copy(
 
 
 @pytest.mark.parametrize(
-    "what", ["push", "ref", "wiki", "issue", "comment", "release", "asset", "file", "old", "other"]
+    "what",
+    [
+        "push",
+        "ref",
+        "wiki",
+        "issue",
+        "comment",
+        "release",
+        "asset",
+        "review",
+        "discussions",
+        "issues off",
+        "fork",
+        "file",
+        "old",
+        "other",
+    ],
 )
 def test_a_copy_that_does_not_hold_any_more(
     core: Core,
@@ -369,6 +485,14 @@ def test_a_copy_that_does_not_hold_any_more(
         hub.lists["/issues/comments"] = [{"id": 1, "updated_at": "2026-12-03T00:00:00Z"}]
     elif what == "release":
         hub.lists["/releases"][0]["body"] = "other words"
+    elif what == "review":
+        hub.lists["/pulls"][0]["updated_at"] = "2026-12-03T00:00:00Z"
+    elif what == "discussions":
+        hub.about["has_discussions"] = True
+    elif what == "issues off":
+        hub.about["has_issues"] = False
+    elif what == "fork":
+        hub.about["forks_count"] = 1
     elif what == "asset":
         hub.lists["/releases"][0]["assets"] = [{"id": 9, "size": 1}]
     elif what == "push":
@@ -407,6 +531,61 @@ def test_what_a_copy_misses_is_named_in_the_question(
     assert hub.done == [("DELETE", "", None)]
 
 
+def test_what_is_switched_off_or_goes_along_is_named(
+    core: Core, client: TestClient, hub: Hub, code: Path
+) -> None:
+    hub.about |= {"has_issues": False, "forks_count": 2}
+    auth = agent(core, "a", may("manage"))
+    assert copied(client, auth)["without"] == ["wiki", "issues", "forks"]
+    hub.about |= {"has_issues": True, "private": False}  # public forks stay
+    assert copied(client, auth)["without"] == ["wiki"]
+
+
+def test_a_push_while_the_copy_is_checked_is_seen(
+    core: Core, client: TestClient, hub: Hub, code: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    auth = agent(core, "a", may("delete"), may("manage"))
+    body = copied(client, auth)
+    files, marks = github_copy._files, github_copy.marks
+
+    def slow(folder: Path) -> dict[str, str]:
+        git(code, "branch", "meanwhile")
+        return files(folder)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(github_copy, "_files", slow)
+        answer = do(client, auth, "repository.delete", said=SAID, body=body)
+        assert why(answer) == (409, "github_copy_first")
+    git(code, "branch", "-D", "meanwhile")
+
+    def late(*args: Any) -> dict[str, Any]:
+        found = marks(*args)
+        hub.about["pushed_at"] = "2026-12-03T00:00:00Z"
+        return found
+
+    monkeypatch.setattr(github_copy, "marks", late)
+    answer = do(client, auth, "repository.delete", said=SAID, body=body)
+    assert why(answer) == (409, "github_copy_first")
+    assert hub.done == []
+
+
+def test_the_token_is_not_on_the_command_line(
+    core: Core, client: TestClient, hub: Hub, code: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[str] = []
+    real = subprocess.run
+
+    def watched(args: list[str], **more: Any) -> Any:
+        seen.extend(args)
+        return real(args, **more)
+
+    monkeypatch.setattr(subprocess, "run", watched)
+    copied(client, agent(core, "a", may("manage")))
+    login = base64.b64encode(f"x-access-token:{TOKEN}".encode()).decode()
+    assert seen
+    assert not [one for one in seen if TOKEN in one or login in one]
+
+
 def test_a_wiki_goes_along(core: Core, client: TestClient, hub: Hub, code: Path) -> None:
     git(code.parent, "clone", "--quiet", "--bare", str(code), "app.wiki.git")
     made = do(client, agent(core, "a", may("manage")), "repository.copy").json()["answer"]
@@ -415,7 +594,7 @@ def test_a_wiki_goes_along(core: Core, client: TestClient, hub: Hub, code: Path)
     assert (copies(core)[0] / "wiki.bundle").exists()
 
 
-@pytest.mark.parametrize("what", ["size", "elsewhere", "list", "git", "room"])
+@pytest.mark.parametrize("what", ["size", "elsewhere", "again", "list", "git", "room"])
 def test_half_a_copy_is_no_copy(
     core: Core,
     client: TestClient,
@@ -428,6 +607,8 @@ def test_half_a_copy_is_no_copy(
         hub.file = b"file"
     elif what == "elsewhere":
         hub.where = "https://example.test/x"
+    elif what == "again":
+        hub.redirects = True
     elif what == "list":
         hub.lists["/labels"] = {"not": "a list"}
     elif what == "git":

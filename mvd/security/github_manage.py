@@ -345,6 +345,7 @@ def _segment(text: str, what: str) -> str:
     return quote(text, safe="")
 
 
+_COPY = re.compile(r"[A-Za-z0-9._-]{1,255}")
 _MAY_BE_EMPTY = ("environment.set", "person.give")
 _PUBLIC_KEY = re.compile(
     r"(?:ssh|ecdsa|sk)-[a-z0-9@.-]{1,60} [A-Za-z0-9+/]{16,8000}={0,2}(?: .{1,200})?"
@@ -356,7 +357,9 @@ def _check_step(operation: str, sent: Mapping[str, Any]) -> None:
     if OPERATIONS[operation].asks and not json.dumps(sent, ensure_ascii=False).isprintable():
         # A person reads this before the yes: nothing in it may hide or turn the text around.
         raise ValueError("only visible characters here")
-    if operation == DELETE and not isinstance(sent["copy"], str):
+    if operation == DELETE and not (
+        isinstance(sent["copy"], str) and _COPY.fullmatch(sent["copy"])
+    ):
         raise ValueError("copy is the name of a copy, from repository.copy")
     if operation == VISIBILITY and sent["visibility"] not in ("public", "private"):
         raise ValueError("visibility is public or private")
@@ -378,6 +381,14 @@ def _check_step(operation: str, sent: Mapping[str, Any]) -> None:
         url = config.get("url")
         if not isinstance(url, str) or urlsplit(url).scheme != "https":
             raise ValueError("config needs a url that starts with https")
+        if "@" in urlsplit(url).netloc:
+            raise ValueError("no name in the url: it hides where it goes")
+    events = sent.get("events", [])
+    if not isinstance(events, list) or not all(isinstance(one, str) for one in events):
+        raise ValueError("events is a list of names")
+    for key in ("permission", "title"):
+        if not isinstance(sent.get(key, ""), str) or len(sent.get(key, "")) > 200:
+            raise ValueError(f"{key} is a short text")
 
 
 def asked(
@@ -496,6 +507,15 @@ def run(hub: Github, data: Path, owner: str, name: str, wanted: Asked) -> dict[s
                 raise GithubError(
                     "github_public_runner",
                     "no own runner for a public repository: anyone could run code on it",
+                )
+        if wanted.operation == DELETE:
+            # Once more with this token: the same repository, and no push meanwhile.
+            code, about = call("GET", "", None)
+            if code != 200 or not isinstance(about, dict):
+                raise GithubError("github_unavailable", f"GitHub answered {code}")
+            if any(about.get(key) != copy[1]["marks"][key] for key in ("id", "pushed_at")):
+                raise GithubError(
+                    "github_copy_first", "the repository changed after the copy: make a new one"
                 )
         if wanted.operation == VISIBILITY and body == {"visibility": "public"}:
             code, own = call("GET", "/actions/runners?per_page=1", None)

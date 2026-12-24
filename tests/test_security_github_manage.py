@@ -149,6 +149,11 @@ def test_the_docs_name_every_permission_and_operation() -> None:
     [
         ("repository.transfer", {}, "operation is one of"),
         ("repository.delete", {}, "needs copy"),
+        ("repository.delete", {"body": {"copy": "../x"}}, "name of a copy"),
+        ("runner.list", {"said": {"words": "yes", "where": "a chat"}}, "said is only for"),
+        ("hook.give", {"body": {"config": {"url": "https://a.test@b.test"}}}, "hides where"),
+        ("hook.change", {"number": 1, "body": {"events": "push"}}, "a list of names"),
+        ("person.give", {"name": "a", "body": {"permission": 1}}, "a short text"),
         ("repository.delete", {"body": {"copy": "x", "without": "lfs"}}, "a list of names"),
         ("hook.give", {"body": {"config": {"url": "https://a.test/\u202e"}}}, "visible"),
         ("key.give", {"body": {"title": "x", "public": "y", "read_only": True}}, "public SSH key"),

@@ -174,10 +174,14 @@ decisions 1, 2 and 7 are not needed for it.
 9. **The big steps take a person's yes, each time** (added 23-12-2026). Deleting a repository,
    making it public or private, giving it another name and letting others in (people, deploy keys,
    webhooks) go through the same table, each kind with an action of its own.
-   - The yes is an approval in MVD (ADR 0003 decision 7), whatever the mode of the grant: for exactly
-     that request, on that repository, once. MVD does nothing until then. A yes that an agent says
-     a person gave in a chat or a call does not count: MVD cannot see who said it, and text grants
-     nothing (ADR 0001 decision 8).
+   - The yes is an approval in MVD (ADR 0003 decision 7) for exactly that request, on that repository,
+     once; or a yes that the person gave elsewhere, typed or spoken, which the agent sends along with
+     its words and place. The second is allowed by a grant in mode `free` or `report` only, always
+     counts as `report`, and is written in the audit log.
+   - That second way is an agreement, not a check: MVD cannot see that the person said it, so an agent
+     that is wrong or misled gets through. The maintainer chose this for its ease. It departs from
+     "text grants nothing" (ADR 0001 decision 8) in this sense only: the right comes from the grant,
+     given by a person; the text records when it was used. Mode `approve` closes it.
    - Deleting rests on a whole copy on the server that MVD made and checked itself. The request
      names that copy, so the yes is for the repository as it was then; when it changed since, MVD
      refuses, and a new copy takes a new yes. No grant and no yes goes around that.

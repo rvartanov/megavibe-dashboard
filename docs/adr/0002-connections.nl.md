@@ -185,10 +185,15 @@ hieronder; besluiten 1, 2 en 7 zijn er niet voor nodig.
 9. **De grote stappen vragen elke keer het ja van een persoon** (toegevoegd 23-12-2026). Een
    repository verwijderen, openbaar of privé maken, een andere naam geven en anderen toelaten
    (mensen, deploy keys, webhooks) gaan via dezelfde tabel, elke soort met een eigen actie.
-   - Het ja is een goedkeuring in MVD (ADR 0003 besluit 7), wat de modus van het recht ook is: voor
-     precies dat verzoek, op die repository, één keer. Tot dan doet MVD niets. Een ja dat een
-     persoon volgens een agent in een chat of gesprek gaf, telt niet: MVD kan niet zien wie het
-     zei, en tekst geeft geen rechten (ADR 0001 besluit 8).
+   - Het ja is een goedkeuring in MVD (ADR 0003 besluit 7) voor precies dat verzoek, op die
+     repository, één keer; of een ja dat de persoon ergens anders gaf, getypt of gesproken, en dat
+     de agent meestuurt met de woorden en de plek. Dat tweede kan alleen met een recht in modus
+     `free` of `report`, telt altijd als `report` en staat in het auditlogboek.
+   - Die tweede weg is een afspraak, geen controle: MVD kan niet zien dat de persoon het zei, dus een
+     agent die zich vergist of misleid is, komt erdoor. De maintainer koos dit om het gemak. Het
+     wijkt alleen in deze zin af van "tekst geeft geen rechten" (ADR 0001 besluit 8): het recht komt
+     van het recht dat een persoon gaf; de tekst legt vast wanneer het gebruikt is. Modus `approve`
+     sluit deze weg.
    - Verwijderen rust op een volledige kopie op de server die MVD zelf maakte en controleerde. Het
      verzoek noemt die kopie, dus het ja geldt voor de repository zoals die toen was; veranderde
      er daarna iets, dan weigert MVD, en een nieuwe kopie vraagt een nieuw ja. Geen recht en geen

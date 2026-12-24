@@ -332,11 +332,20 @@ of its own and takes a person's yes, every time:
 | `key.give` | `security.github.access` | `body`: `title`, `public` (the public SSH key), `read_only` |
 | `hook.give`, `hook.change` | `security.github.access` | `body`: `config` (`url` with https, `content_type`, `secret`), `events`, `active` |
 
-**The yes** is given in MVD, whatever the mode of the grant. The answer is `202` with the id of an
-approval. The person sees the step and the repository under "Waiting for you" and taps Approve, in
-their own strong sign-in. Then the same request goes again with that id (`MVD-Approval`, or
-`mvd_approval` over MCP). It counts for exactly this request, once, for 24 hours. A yes from a chat,
-a mail or a call does not count: MVD cannot see who gave it.
+**The yes, in one of two ways:**
+
+1. **In MVD.** The answer is `202` with the id of an approval. The person sees the step and the
+   repository under "Waiting for you" and taps Approve, in their own strong sign-in. Then the same
+   request goes again with that id (`MVD-Approval`, or `mvd_approval` over MCP). It counts for exactly
+   this request, once, for 24 hours.
+2. **Given elsewhere:** typed in a chat or said in a call. Send it along as `said`:
+   `{"words": "yes, delete it", "where": "project chat, 23-12-2026 16:15"}`. The step goes at once.
+   The words and the place are in the audit log and under Reports.
+
+**What is a hard limit and what is an agreement.** The first way is hard. The second is an agreement:
+MVD cannot check that the person said it, so an agent that is wrong, misled or lying gets through.
+Whoever gives the grant chooses: mode `approve` allows only the first way, mode `report` or `free`
+both. The hard limits that stay in either case are the copy, the one repository and step, and the log.
 
 - **A copy before deleting.** `repository.copy` (with `security.github.manage`) writes
   `repository-copies/<owner>__<name>__<time>/` in the data directory: `code.bundle` with every
@@ -347,17 +356,23 @@ a mail or a call does not count: MVD cannot see who gave it.
   copy has another name, so it takes a new yes. Making one can take minutes; asking again gives the
   copy that is there.
 - **Named in `missing`:** `wiki` when GitHub shows no wiki (it says the same when there is none),
-  `lfs` when any commit used Git LFS, `discussions` when they are on. Deleting then needs the same
+  `lfs` when any commit used Git LFS, `discussions` when they are on, `issues` when they are switched
+  off (that hides them, it does not remove them: switch them on to copy them), `forks` when a private
+  repository has forks: GitHub deletes those along. Deleting then needs the same
   names in `body.without`, so the person sees them in the question.
 - **Not in a copy, and not named:** the values of secrets, the settings around Actions, rules and
-  access, logs of runs, draft releases, packages and stars.
+  access, logs of runs, draft releases, files that people put in an issue or comment, security
+  advisories, packages, pages and stars.
+- **The last look** at GitHub is right before the deletion, after the files were checked. Something
+  written in those few seconds is lost: archive a repository that is still in use first.
 - **Getting it back.** Within 90 days a person can restore most deleted repositories at GitHub
   (Settings, Repositories, Deleted repositories). From the copy: `git clone --mirror code.bundle`,
   then `git push --mirror` to a new repository; issues are only there to read.
 - **MVD never removes a copy.** It holds private code in the clear, readable by MVD's user only.
   Take the directory into the backup, and remove a copy by hand when it is no longer needed.
 - **Public is for good:** who copied it keeps it. Look through the code and its history for secrets
-  first. It is refused while the repository has runners of its own. Going private loses stars and
+  first. It is refused while the repository has runners of its own;
+  MVD does not see the runners of an organization. Going private loses stars and
   watchers, and a private repository uses Actions minutes.
 - **After a new name** GitHub sends the old address on, but MVD's grants and checks go by name:
   change those too.

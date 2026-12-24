@@ -4,8 +4,9 @@ first connection, decision 9).
 ``code.bundle`` holds every branch, tag and pull request with their history (a git bundle:
 ``git clone code.bundle`` gives it back), ``wiki.bundle`` the wiki, the JSON files what people
 wrote, ``assets/`` the files of releases, and ``about.json``, written last, what is in it, with a
-SHA-256 of each file. What GitHub shows nobody (the values of secrets) or what this does not read is
-named under ``missing``.
+SHA-256 of each file. What this
+repository has or may have and the copy does not hold is named under ``missing``; what no copy ever
+holds (the values of secrets, for one) is in ``docs/domains/security.md``.
 """
 
 from __future__ import annotations
@@ -55,8 +56,9 @@ _TELLS = {
     "/milestones?state=all": ("id", "updated_at"),
     "/comments?": ("id", "updated_at"),
 }
+_ITSELF = ("id", "pushed_at", "private", "has_issues", "has_wiki", "has_discussions")
 # Lists that can be long: their last change says enough.
-_LAST = ("/issues?state=all&", "/issues/comments?", "/pulls/comments?")
+_LAST = ("/issues?state=all&", "/pulls?state=all&", "/issues/comments?", "/pulls/comments?")
 # A path below the repository: GitHub's code and its answer.
 Get = Callable[[str], tuple[int, Any]]
 
@@ -98,7 +100,9 @@ def marks(read: Reader, name: str) -> dict[str, Any]:
     about = _get(read.get, "")
     if not isinstance(about, dict) or not about.get("id"):
         raise GithubError("github_unavailable", "GitHub's answer cannot be read")
-    found: dict[str, Any] = {"id": about["id"], "pushed_at": about.get("pushed_at")}
+    found: dict[str, Any] = {key: about.get(key) for key in _ITSELF}
+    # Private forks go with a private repository, so a new one counts.
+    found["forks"] = about.get("forks_count") if about.get("private") else None
     try:
         for path in _LAST:
             last = _get(read.get, f"{path}sort=updated&direction=desc&per_page=1")
@@ -272,6 +276,11 @@ def _fill(read: Reader, folder: Path, work: Path, name: str) -> dict[str, Any]:
         missing.append("wiki")
     if settings.get("has_discussions"):
         missing.append("discussions")
+    if not settings.get("has_issues"):
+        # Switched off hides what was written; it is still there and goes with the repository.
+        missing.append("issues")
+    if settings.get("private") and settings.get("forks_count"):
+        missing.append("forks")
     counts["assets"] = 0
     for release in lists["releases.json"]:
         for asset in _all(read.get, f"/releases/{int(release['id'])}/assets?"):
@@ -334,16 +343,17 @@ def ready(
 def still_good(read: Reader, copy: tuple[Path, dict[str, Any]]) -> None:
     """Right before deleting: the files are as they were written, the repository as copied."""
     folder, about = copy
-    if marks(read, about["repository"]) != about["marks"]:
-        raise GithubError(
-            "github_copy_first", "the repository changed after the copy: make a new one"
-        )
     try:
         whole = _files(folder) == about["files"]
     except OSError:
         whole = False
     if not whole:
         raise GithubError("github_copy_first", "the copy is damaged: make a new one")
+    # Last, because reading a large copy takes minutes.
+    if marks(read, about["repository"]) != about["marks"]:
+        raise GithubError(
+            "github_copy_first", "the repository changed after the copy: make a new one"
+        )
 
 
 def make(hub: Github, data: Path, owner: str, name: str) -> dict[str, Any]:
