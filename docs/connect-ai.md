@@ -80,9 +80,9 @@ This is the normal way. Add MVD's address (`https://<mvd address>/mcp`) as a con
 AI service. The service sends you to MVD, where you sign in with your passkey (or your password
 and second step) and choose what the connection gets:
 
-- **One or more existing roles**: the service fills those roles and may do what they may
+- **One to five existing roles**: the service fills those roles and may do what they may
   do together.
-- **Separate rights**: you tick the actions the service may do and how (freely, reported
+- **Separate rights** (at most 30): you tick the actions the service may do and how (freely, reported
   afterwards, or only after your approval each time). MVD makes a role for this connection
   alone, named after it, with exactly those rights, and the service fills it. You can change
   that role later under Roles. You can only give rights you hold yourself.

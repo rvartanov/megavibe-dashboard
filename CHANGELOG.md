@@ -1,6 +1,8 @@
 # Changelog / Wijzigingen
 
 ## Unreleased / Niet uitgebracht
+- Connecting an AI service: when you pick more than 5 roles, or nothing, the reason now stands next to "Allow". It stood at the top of the page, out of sight on a phone, so the button seemed to do nothing. The page also says beforehand how many you can pick.
+- Een AI-dienst koppelen: kies je meer dan 5 rollen, of niets, dan staat de reden nu naast "Toestaan". Die stond bovenaan de pagina, op een telefoon uit beeld, waardoor de knop niets leek te doen. De pagina zegt nu ook vooraf hoeveel je er kunt kiezen.
 - `mvd password` sets a new password for a person on the server itself, with a new authenticator app if the old one is lost: the way back in without mail or internet, also at home.
 - `mvd password` zet op de server zelf een nieuw wachtwoord voor een persoon, met een nieuwe authenticator-app als de oude kwijt is: zo kom je weer binnen zonder mail of internet, ook thuis.
 - The Vault shows after each folder how many items it holds, or that it is empty, counting only what you may see. In the API: `GET /api/security/folders?counts=true` (#301).

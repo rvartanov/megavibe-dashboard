@@ -103,7 +103,6 @@ export async function showOAuth(ctx) {
       ${client.registered ? `<p class="ds-callout ds-callout--warning">${esc(t("oauth.registered_warning"))}</p>` : ""}
       <p class="ds-muted">${esc(t("oauth.goes_back_to", { host: request.redirect_host || t("oauth.this_computer") }))}</p>
     </section>
-    <p id="oauth-status" role="status"></p>
     <form class="mvd-route-form">
       <fieldset class="ds-field"><legend class="ds-label">${esc(t("oauth.gets"))}</legend>
       <label class="ds-check"><input type="radio" name="kind" value="role" ${roles.length ? "checked" : "disabled"}> ${esc(t("oauth.gets_role"))}</label>
@@ -111,9 +110,9 @@ export async function showOAuth(ctx) {
       <div data-kind="role" ${roles.length ? "" : "hidden"}>
       <fieldset class="ds-field"><legend class="ds-label">${esc(t("oauth.roles"))}</legend>
       ${roles.map((r, i) => `<label class="ds-check"><input type="checkbox" name="role" value="${esc(r.id)}" ${i === 0 ? "checked" : ""}> ${esc(r.name)}</label>`).join("")}
-      <span class="ds-hint">${esc(t("oauth.roles_hint"))}</span></fieldset></div>
+      <span class="ds-hint">${esc(t("oauth.roles_hint", { max: String(MAX_ALSO + 1) }))}</span></fieldset></div>
       <div data-kind="rights" ${roles.length ? "hidden" : ""}>
-      <p class="ds-hint">${esc(t("oauth.rights_hint"))}</p>
+      <p class="ds-hint">${esc(t("oauth.rights_hint", { max: String(MAX_RIGHTS) }))}</p>
       ${rightsPicker(ctx, actions)}
       <label class="ds-field"><span class="ds-label">${esc(t("oauth.mode"))}</span>
       <select class="ds-select" name="mode">
@@ -128,11 +127,13 @@ export async function showOAuth(ctx) {
       <label class="ds-field"><span class="ds-label">${esc(t("oauth.days"))}</span>
       <input class="ds-input" name="days" type="number" min="1" max="365" value="90" required>
       <span class="ds-hint">${esc(t("oauth.days_hint", { minutes: request.access_minutes }))}</span></label>
+      <p id="oauth-status" role="status"></p>
       <div class="mvd-form-actions">
         <button class="ds-btn ds-btn--primary" type="submit">${esc(t("oauth.allow"))}</button>
         <button class="ds-btn" type="button" data-deny>${esc(t("oauth.deny"))}</button>
       </div></form>`;
 
+  // Right above the buttons: on a phone the top of this page is far out of sight.
   const say = (text) => { document.getElementById("oauth-status").textContent = text; };
   const decide = async (body) => {
     for (const button of main.querySelectorAll("button")) button.disabled = true;
