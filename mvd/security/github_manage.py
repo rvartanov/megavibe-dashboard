@@ -328,6 +328,7 @@ _KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,99}")
 _LINE = re.compile(r"[^\x00-\x1f\x7f]{1,255}")
 # Values GitHub puts in an answer that nobody asked for: a leaked key in an alert, and a token to
 # clone a private repository in its settings.
+_HOOK_SHOWN = ("url", "content_type", "insecure_ssl")
 _HIDDEN = ("secret", "temp_clone_token")
 
 
@@ -488,7 +489,7 @@ def _where(answer: Any) -> Any:
         return [_where(one) for one in answer]
     if not isinstance(answer, dict) or not isinstance(answer.get("config"), dict):
         return answer
-    config = dict(answer["config"])
+    config = {k: v for k, v in answer["config"].items() if k in _HOOK_SHOWN}
     if "url" in config:
         try:
             parts = urlsplit(str(config["url"]))
