@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from listening import answering
 from mvd_agent import client, courier
 from mvd_agent.client import AgentError
 from mvd_agent.runner import Refused, actions, policy, service, work
@@ -279,14 +280,26 @@ def running(tmp_path: Path) -> Iterator[tuple[Machine, Place, Path]]:
     listener.listen()
     runner = Runner(machine.gate, place.work, place.state)
     users = frozenset({os.getuid()})
-    threading.Thread(target=service.serve, args=(listener, runner, users), daemon=True).start()
-    yield machine, place, path
-    listener.close()
+    with answering(listener, lambda: service.serve(listener, runner, users)):
+        yield machine, place, path
     os.umask(mask)
 
 
 def signed(machine: Machine, /, **changes: Any) -> dict[str, Any]:
     return dict(json.loads(machine.sign(json.dumps(machine.order(**changes)).encode())))
+
+
+def test_no_server_outlives_its_test(tmp_path: Path) -> None:
+    """One that does can take a connection of the next test, whose socket gets the same number."""
+    listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    listener.bind(str(tmp_path / "s"))
+    listener.listen()
+    place = Place(tmp_path)
+    runner = Runner(Machine(tmp_path / "machine").gate, place.work, place.state)
+    users = frozenset({os.getuid()})
+    with answering(listener, lambda: service.serve(listener, runner, users)) as server:
+        assert courier.ask(tmp_path / "s", {"do": "full"}) == {"full": False}
+    assert not server.is_alive()
 
 
 def test_an_order_over_the_socket(running: tuple[Machine, Place, Path]) -> None:

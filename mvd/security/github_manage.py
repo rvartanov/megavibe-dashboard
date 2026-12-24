@@ -4,7 +4,7 @@ rules, secrets, variables, environments, settings, workflow runs and alerts.
 MVD does each operation itself and hands out no token for it, because GitHub's permission for
 this ("administration") also covers deleting a repository and making it public. What is possible
 is the table :data:`OPERATIONS`: its paths and fields are fixed here, so what is not in it cannot
-be asked. The big steps (deleting, public or private, another name, letting others in) name in
+be asked. The big steps (deleting, public or private, another name, who gets in) name in
 ``asks`` the action that takes a person's yes for each one. Left out: moving a repository to
 another owner, which GitHub lets no App do, and paying: plans, budgets and paid features.
 """
@@ -144,9 +144,13 @@ OPERATIONS: Mapping[str, Operation] = {
         frozenset({"permission"}),
         asks=actions.GITHUB_ACCESS,
     ),
-    "person.remove": Operation("DELETE", "/collaborators/{name}", _ADMIN),
+    "person.remove": Operation(
+        "DELETE", "/collaborators/{name}", _ADMIN, asks=actions.GITHUB_ACCESS
+    ),
     "invitation.list": Operation("GET", "/invitations" + _LIST, _ADMIN_READ),
-    "invitation.remove": Operation("DELETE", "/invitations/{number}", _ADMIN),
+    "invitation.remove": Operation(
+        "DELETE", "/invitations/{number}", _ADMIN, asks=actions.GITHUB_ACCESS
+    ),
     "key.list": Operation("GET", "/keys" + _LIST, _ADMIN_READ),
     "key.give": Operation(
         "POST",
@@ -158,7 +162,7 @@ OPERATIONS: Mapping[str, Operation] = {
         must=frozenset({"title", "public", "read_only"}),
         asks=actions.GITHUB_ACCESS,
     ),
-    "key.remove": Operation("DELETE", "/keys/{number}", _ADMIN),
+    "key.remove": Operation("DELETE", "/keys/{number}", _ADMIN, asks=actions.GITHUB_ACCESS),
     "hook.list": Operation("GET", "/hooks" + _LIST, _HOOKS_READ),
     "hook.give": Operation(
         "POST",
@@ -169,7 +173,7 @@ OPERATIONS: Mapping[str, Operation] = {
         asks=actions.GITHUB_ACCESS,
     ),
     "hook.change": Operation("PATCH", "/hooks/{number}", _HOOKS, _HOOK, asks=actions.GITHUB_ACCESS),
-    "hook.remove": Operation("DELETE", "/hooks/{number}", _HOOKS),
+    "hook.remove": Operation("DELETE", "/hooks/{number}", _HOOKS, asks=actions.GITHUB_ACCESS),
     # settings of the repository
     "settings.read": Operation("GET", "", _ADMIN_READ),
     "settings.change": Operation("PATCH", "", _ADMIN, _SETTINGS),
@@ -324,6 +328,7 @@ _KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,99}")
 _LINE = re.compile(r"[^\x00-\x1f\x7f]{1,255}")
 # Values GitHub puts in an answer that nobody asked for: a leaked key in an alert, and a token to
 # clone a private repository in its settings.
+_HOOK_SHOWN = ("url", "content_type", "insecure_ssl")
 _HIDDEN = ("secret", "temp_clone_token")
 
 
@@ -478,6 +483,22 @@ def _clean(answer: Any) -> Any:
     return answer
 
 
+def _where(answer: Any) -> Any:
+    """Webhooks without the rest of their address: its path or query is often the secret itself."""
+    if isinstance(answer, list):
+        return [_where(one) for one in answer]
+    if not isinstance(answer, dict) or not isinstance(answer.get("config"), dict):
+        return answer
+    config = {k: v for k, v in answer["config"].items() if k in _HOOK_SHOWN}
+    if "url" in config:
+        try:
+            parts = urlsplit(str(config["url"]))
+            config["url"] = f"{parts.scheme}://{parts.hostname or '?'}/…"
+        except ValueError:
+            config["url"] = "…"
+    return {**answer, "config": config}
+
+
 def _copy(data: Path, owner: str, name: str, wanted: Asked) -> tuple[Path, dict[str, Any]]:
     body = wanted.body or {}
     return github_copy.ready(data, owner, name, str(body.get("copy")), body.get("without"))
@@ -540,8 +561,9 @@ def run(hub: Github, data: Path, owner: str, name: str, wanted: Asked) -> dict[s
         if code >= 500 and known.method != "GET":
             raise GithubError("github_unsure", f"GitHub answered {code}; look whether it was done")
         raise GithubError("github_refused", f"GitHub refused ({code}): {_said(answer)}")
+    answer = _clean(answer)
     return {
         "repository": f"{owner}/{name}",
         "operation": wanted.operation,
-        "answer": _clean(answer),
+        "answer": _where(answer) if wanted.operation.startswith("hook.") else answer,
     }

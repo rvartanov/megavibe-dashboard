@@ -172,8 +172,8 @@ decisions 1, 2 and 7 are not needed for it.
      action in use, take these permissions away from the App again.
    - The audit names the operation, its target and the fields, asked and done, never a value.
 9. **The big steps take a person's yes, each time** (added 23-12-2026). Deleting a repository,
-   making it public or private, giving it another name and letting others in (people, deploy keys,
-   webhooks) go through the same table, each kind with an action of its own.
+   making it public or private, giving it another name and changing who gets in (people, deploy keys,
+   webhooks; giving and taking away) go through the same table, each kind with an action of its own.
    - The yes is an approval in MVD (ADR 0003 decision 7) for exactly that request, on that repository,
      once; or a yes that the person gave elsewhere, typed or spoken, which the agent sends along with
      its words and place. The second is allowed by a grant in mode `free` or `report` only, always

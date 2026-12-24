@@ -34,7 +34,7 @@ check() {
   timeout "$1" node "tools/pages/$2" "https://localhost:$port" "$work/mvd/state.json"
 }
 # release.mjs last: it leaves another release in place.
-if ! { check 600 walk.mjs && check 120 voice.mjs && check 120 tools.mjs && check 120 waiting.mjs && check 120 release.mjs; }; then
+if ! { check 60 oauth.mjs && check 600 walk.mjs && check 120 voice.mjs && check 120 tools.mjs && check 120 waiting.mjs && check 120 release.mjs; }; then
   echo "The end of the server's log (made-up data only):" >&2
   tail -n 20 "$work/server.log" >&2
   exit 1

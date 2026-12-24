@@ -21,6 +21,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from mvd.core.events import Event
+from mvd.core.i18n import DEFAULT_LANGUAGE, LANGUAGES, translate
 from mvd.core.identity import Principal
 from mvd.core.storage import Migration, Store, utc_now
 
@@ -73,9 +74,25 @@ _OPEN_CASE = "SELECT id FROM concierge_case WHERE kind = ? AND subject = ? AND c
 
 
 def subject_name(subject: str) -> str:
-    """What a case is about as people read it: ``server-a`` for ``machine:server-a``. The same
-    as ``subjectName`` of the page."""
-    return re.sub(r"^[a-z_]+:(?=.)", "", subject)
+    """What a case is about as people read it: ``server-a`` for ``machine:server-a``, and
+    nothing for a case about everything. The same as ``subjectName`` of the page."""
+    kind, _, name = subject.partition(":")
+    if not name:
+        return subject
+    if subject == OVERFLOW[1]:
+        return ""
+    if kind == "host":  # a certificate: the name and the machine it is on
+        host, at, machine = name.rpartition("@")
+        return f"{host} ({machine})" if at else name
+    if kind == "register":  # a date: the register, the entry and the field
+        return name.replace(".", " / ")
+    return name
+
+
+def case_title(kind: str, about: str, language: str = DEFAULT_LANGUAGE) -> str:
+    """The name of a case: what is wrong, with what (``about``, from :func:`subject_name`)."""
+    wrong = translate(f"case.kind.{kind}", language)
+    return f"{wrong}: {about}" if about else wrong
 
 
 class CaseError(ValueError):
@@ -126,6 +143,7 @@ class Case:
             "id": self.id,
             "kind": self.kind,
             "subject": self.subject,
+            "title": case_title(self.kind, subject_name(self.subject)),
             "opened_at": self.opened_at,
             "updated_at": self.updated_at,
             "closed": self.closed_at is not None,
@@ -168,10 +186,10 @@ class Cases:
         self,
         store: Store,
         on_signal: Callable[[str], None] | None = None,
-        on_open: Callable[[str], None] | None = None,
+        on_open: Callable[[str, str], None] | None = None,
     ) -> None:
         self._store = store
-        # Called with the kind of a new case, not on news: pushes to people (ADR 0014).
+        # Called with the kind and subject of a new case, not on news: pushes to people (ADR 0014).
         self._on_open = on_open
         # Called after a new signal (a new case, or news on an open one): wakes the
         # Concierge (ADR 0009 decision 5). The same state told again calls nothing. It gets the
@@ -211,8 +229,16 @@ class Cases:
                     "SELECT count(*) FROM concierge_case WHERE closed_at IS NULL"
                 ).fetchone()[0]
                 if count >= MAX_OPEN and (kind, subject) != OVERFLOW:
-                    body["data"] = {"kind": kind, "subject": subject}
-                    return self.signal(*OVERFLOW, key="case.signal.overflow", data=body["data"])
+                    key = "case.signal.overflow"
+                    about = subject_name(subject)
+                    told = {
+                        lang: translate(
+                            key, lang, kind=translate(f"case.kind.{kind}", lang), subject=about
+                        )
+                        for lang in LANGUAGES
+                    }
+                    names = {"kind": kind, "subject": subject}
+                    return self.signal(*OVERFLOW, key=key, text=told, data=names)
                 case_id = f"cs_{secrets.token_hex(8)}"
                 now = utc_now()
                 conn.execute(
@@ -233,7 +259,7 @@ class Cases:
         if self._on_signal is not None:
             self._on_signal(case_id)
         if row is None and self._on_open is not None:
-            self._on_open(kind)
+            self._on_open(kind, subject)
         return case_id
 
     @staticmethod
