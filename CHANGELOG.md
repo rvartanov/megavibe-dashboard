@@ -1,6 +1,8 @@
 # Changelog / Wijzigingen
 
 ## Unreleased / Niet uitgebracht
+- A role can make a new repository at GitHub through MVD (`repository.create`), always private, with a right of its own: `security.github.create`. A name that rights exist on already is refused. The GitHub App needs Repository creation for it.
+- Een rol kan via MVD een nieuwe repository maken bij GitHub (`repository.create`), altijd privé, met een eigen recht: `security.github.create`. Een naam waar al rechten op staan wordt geweigerd. De GitHub App heeft er Repository creation voor nodig.
 - Copies that MVD made of repositories at GitHub go by themselves after 90 days; the audit log says which. Give its directory another name to keep it longer.
 - Kopieën die MVD maakte van repositories bij GitHub verdwijnen na 90 dagen vanzelf; het auditlogboek zegt welke. Geef de map een andere naam om een kopie langer te houden.
 - A yes for a big step at GitHub is for the repository itself, not for its name: the request names GitHub's number of it (`repository_id`). What can go wrong is checked before an approval is used up; after that it counts as used, also when GitHub fails.

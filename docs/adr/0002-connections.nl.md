@@ -171,8 +171,8 @@ hieronder; besluiten 1, 2 en 7 zijn er niet voor nodig.
      wel, werkt een uur en wordt nooit gegeven voor een openbare repository.
    - De App heeft alleen hiervoor nodig: schrijven op `administration`, `secrets`,
      `actions_variables`, `environments`, `actions`, `vulnerability_alerts` en
-     `secret_scanning_alerts`, op `repository_hooks` voor webhooks, en lezen op `contents`,
-     `issues` en `pull_requests` voor een kopie. Wat ontbreekt wordt geweigerd en genoemd. De niveaus en de
+     `secret_scanning_alerts`, op `repository_hooks` voor webhooks, op `repository_creation` voor
+     een nieuwe repository, en lezen op `contents`, `issues` en `pull_requests` voor een kopie. Wat ontbreekt wordt geweigerd en genoemd. De niveaus en de
      bewaking krijgen er niets bij.
    - Een runner ziet wat de taken erop krijgen: hun token en hun geheimen. Wie dit mag, kan daar
      dus bij door een eigen machine aan te melden. Geef de actie alleen aan een rol die ze mag
@@ -182,6 +182,11 @@ hieronder; besluiten 1, 2 en 7 zijn er niet voor nodig.
      blijft op de server en staat in geen enkel antwoord; besluit 6 zegt wat te doen als hij
      gelekt is. Is deze actie niet in gebruik, neem de App deze rechten dan weer af.
    - De audit noemt de handeling, het doel en de velden, gevraagd en gedaan, nooit een waarde.
+   - Een repository maken (toegevoegd 24-12-2026) heeft een eigen actie, `security.github.create`, en
+     vraagt uit zichzelf geen ja: hij is altijd privé en het is terug te draaien, dus het recht is de
+     toestemming. GitHub kan dat token niet aan één repository binden; daarom bevat het alleen
+     `repository_creation` (GitHub voegt metadata lezen toe) en beëindigt MVD het meteen. MVD weigert een naam die al in een recht
+     staat: een recht gaat op naam en was gegeven voor een eerdere repository.
 9. **De grote stappen vragen elke keer het ja van een persoon** (toegevoegd 23-12-2026). Een
    repository verwijderen, openbaar of privé maken, een andere naam geven en wijzigen wie erbij kan
    (mensen, deploy keys, webhooks; geven en weghalen) gaan via dezelfde tabel, elke soort met een
