@@ -39,7 +39,7 @@ same as `GET /api/core/me/rights`) lists the caller's own rights, never someone 
 | `role`, `group` | what the right comes through; both empty for a right of the agent itself |
 | `patterns`, `template` | the actions it covers, and the template they come from |
 | `scope`, `except`, `mode` | on which object (empty: every one), except where, and whether it is free, reported or waits for an approval |
-| `given_at`, `given_by`, `how` | the last decision on this right: when, under whose name, and how |
+| `given_at`, `given_by`, `how` | the last recorded decision on this right: when, under whose name, and how. A change of its mode counts only when a person had decided to give it |
 | `confirmed_at` | when the person confirmed a right that was given on the server |
 | `decided_by_person` | whether MVD can show that a person decided that this agent has this right |
 
@@ -106,7 +106,8 @@ one you are on. The agent's own page renews it (the old one
 keeps working for 24 hours, or stops at once), revokes it, ends or adds roles, and pauses the
 agent. Renewing is `POST /api/core/estate/assignments/{id}/token` with `days` and
 `grace_hours` in a fresh strong sign-in, for the person who connected the agent and may still hand out every role it has:
-its key acts as all of them. Anyone else revokes the key and connects the service again.
+its key acts as all of them. Anyone else revokes the key and connects the service again. When a yes also covered an agent that someone else, or MVD itself, put in the role, a later
+change of mode ends that part of it: the right then reads as not decided until it is given again.
 
 ## Several connections of one agent
 
