@@ -54,6 +54,7 @@ covers its items; a grant or an exception can also be for one item. `GET /places
 | `security.token.manage` | risky | issue and revoke vault tokens (compatibility API, later) |
 | `security.github.read`, `.write`, `.workflows` | risky | get a GitHub token for one repository, on the scope `github:<owner>/<repository>` ([below](#github-tokens-per-role)) |
 | `security.github.manage` | risky | let MVD manage a repository at GitHub, on the same scopes ([below](#managing-a-repository-at-github)) |
+| `security.github.create` | risky | let MVD make a new private repository at GitHub ([below](#a-new-repository)) |
 | `security.github.delete`, `.visibility`, `.rename`, `.access` | risky | the big steps at GitHub: a person's yes for each one ([below](#big-steps-at-github)) |
 
 Values are `risky`, so only a grant that names the action exactly gives them: no wildcard,
@@ -290,6 +291,7 @@ sign-in from the last five minutes.
 | Alerts | `alert.list`, `alert.set`, `leak.list`, `leak.set` |
 | Who gets in | `person.list`, `invitation.list`, `key.list`, `hook.list` |
 | A whole copy | `repository.copy` |
+| A new repository | `repository.create`, with a right of its own: see below |
 
 ```json
 {"repository": "acme/app", "operation": "checks.set", "name": "main",
@@ -297,7 +299,7 @@ sign-in from the last five minutes.
 ```
 
 - **Not possible, at any grant:** moving a repository to another owner (GitHub lets no App do it),
-  making one, and plans, budgets, paid features and the bill of a personal account. That stays
+  and plans, budgets, paid features and the bill of a personal account. That stays
   with a person at GitHub.
 - **A secret** is sealed first: ask `secret.key`, seal the value with it (libsodium sealed box) and
   send `{"encrypted_value", "key_id"}` with `secret.set`. MVD never sees the value.
@@ -309,15 +311,34 @@ sign-in from the last five minutes.
 - **Branch rules on a private repository** need a paid plan at GitHub; it says so in its refusal.
 - **The App needs** at GitHub, under Permissions & events, read and write on Administration,
   Secrets, Variables, Environments, Actions, Dependabot alerts and Secret scanning alerts, on
-  Webhooks for `hook.*`, and read on Contents, Issues and Pull requests for a copy. After
+  Webhooks for `hook.*`, on Repository creation for `repository.create`, and read on Contents, Issues and Pull requests for a copy. After
   saving, the account it is installed on approves them once. Whoever holds the App's key can then
   do everything these allow, also what MVD does not offer: keep it on the server only.
 
 Refusals are those of a token, and `github_no_permission` (names what the App lacks),
 `github_refused` (with GitHub's own reason), `github_public_runner`, `github_id_first`, `github_copy_first`,
-`github_copy_misses` and `github_copy_busy` (409), `github_copy_failed`, and `github_unsure`: GitHub did
+`github_copy_misses`, `github_copy_busy`, `github_exists` and `github_name_granted` (409), `github_copy_failed`, and `github_unsure`: GitHub did
 not answer a change, so look whether it was done before you retry. The audit log has each request
 twice, asked and the outcome, with the operation, its target and the names of the fields.
+
+### A new repository
+
+`repository.create` with `security.github.create` on `github:acme/new`, or on `github:acme` for any name.
+`repository` is the new name, in lower case; `body` may have `description` and `auto_init` (`true`
+gives it a first commit). It takes no yes of its own, because nobody else gets in and it can be
+undone; a grant in mode `approve` asks a person each time anyway.
+
+- **Always private.** Making it public is `repository.visibility`, with its yes. When GitHub made
+  something else, the answer is `github_not_as_asked`: look at GitHub at once.
+- **For a personal account** that the App is on (`github_not_personal` for an organization).
+- **A name with rights on it is refused** (`github_name_granted`): a grant on exactly this name was
+  given for an earlier repository, and the new one must not fall under it. End it first, and give new
+  rights after the repository is there. A grant on the owner (`github:acme`) covers new ones too, also
+  through a token that is limited to this name: that limit gives nothing by itself.
+- **The answer** has GitHub's number (`id`), which the big steps ask for as `repository_id`. When the App is on
+  chosen repositories only and does not reach the new one, a person adds it at GitHub.
+- The token for this can make repositories for that account and read the names
+  of those the App reaches; it stays in MVD, which ends it right after.
 
 ### Big steps at GitHub
 
