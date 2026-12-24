@@ -712,7 +712,7 @@
   "cli.password.new": "New password (you do not see what you type):",
   "cli.password.no_authenticator": "The authenticator app was removed in the meantime; run this again to set up a new one. Nothing changed.",
   "cli.password.no_database": "There is no MVD database in {path}; nothing changed.",
-  "cli.password.other_version": "The database belongs to another version of MVD; use the program of the MVD that runs. Nothing changed.",
+  "cli.password.other_version": "The database belongs to another version of MVD; use the program of the MVD that runs, or restart MVD first after an update. Nothing changed.",
   "cli.password.stopped": "Stopped; nothing changed.",
   "cli.password.terminal": "Run this in a terminal: the password is typed there, never passed on.",
   "cli.password.unknown": "There is no active person called {name}; nothing changed.",

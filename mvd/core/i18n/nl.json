@@ -712,7 +712,7 @@
   "cli.password.new": "Nieuw wachtwoord (je ziet niet wat je typt):",
   "cli.password.no_authenticator": "De authenticator-app is intussen verwijderd; doe dit opnieuw om een nieuwe in te stellen. Er is niets veranderd.",
   "cli.password.no_database": "Er is geen MVD-database in {path}; er is niets veranderd.",
-  "cli.password.other_version": "De database hoort bij een andere versie van MVD; gebruik het programma van de MVD die draait. Er is niets veranderd.",
+  "cli.password.other_version": "De database hoort bij een andere versie van MVD; gebruik het programma van de MVD die draait, of herstart MVD eerst na een update. Er is niets veranderd.",
   "cli.password.stopped": "Gestopt; er is niets veranderd.",
   "cli.password.terminal": "Doe dit in een terminal: daar typ je het wachtwoord, het gaat nergens anders langs.",
   "cli.password.unknown": "Er is geen actieve persoon met de naam {name}; er is niets veranderd.",

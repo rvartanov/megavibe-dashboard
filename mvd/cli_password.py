@@ -56,7 +56,7 @@ def _password(args: argparse.Namespace, lang: str) -> int:
         _check_database(args.data, lang)
         core = build_core(args.data)
         try:
-            _change(core, args.name, args.new_authenticator, lang)
+            name = _change(core, args.name, args.new_authenticator, lang)
         finally:
             core.store.close()
     except Refused as exc:
@@ -73,6 +73,8 @@ def _password(args: argparse.Namespace, lang: str) -> int:
     ) as exc:
         print(i18n.translate("cli.password.failed", lang, reason=exc), file=sys.stderr)
     else:
+        with contextlib.suppress(OSError):  # the terminal is gone; the change stands
+            print(i18n.translate("cli.password.done", lang, name=name))
         return EXIT_OK
     return EXIT_PROBLEMS
 
@@ -95,7 +97,8 @@ def _check_database(data: Path, lang: str) -> None:
         raise Refused(i18n.translate("cli.password.other_version", lang))
 
 
-def _change(core: Any, name: str, new_authenticator: bool, lang: str) -> None:
+def _change(core: Any, name: str, new_authenticator: bool, lang: str) -> str:
+    """Ask and save; returns whose password it was."""
     from mvd.core.identity import Kind
 
     who = core.identities.by_name(name)
@@ -107,7 +110,7 @@ def _change(core: Any, name: str, new_authenticator: bool, lang: str) -> None:
         _save(core, who, password, lang)
     else:
         _with_authenticator(core, who, password, lang)
-    print(i18n.translate("cli.password.done", lang, name=who.name))
+    return str(who.name)
 
 
 def _unknown(name: str, lang: str) -> Refused:

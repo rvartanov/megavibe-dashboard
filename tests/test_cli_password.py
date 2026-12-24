@@ -420,6 +420,24 @@ def test_a_folder_of_another_user_is_a_plain_message(
     assert "nothing changed" in capsys.readouterr().err
 
 
+def test_a_terminal_that_is_gone_after_the_change_does_not_deny_it(
+    core: Core,
+    data: Path,
+    typed: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def gone(*_: object, **__: object) -> None:
+        raise OSError(5, "Input/output error")
+
+    with_authenticator(core)
+    typed(NEW, NEW)
+    monkeypatch.setattr(cli_password, "print", gone, raising=False)
+    assert run(data) == 0
+    assert capsys.readouterr().err == ""
+    assert core.credentials.check_password("person-a", NEW)
+
+
 def test_a_password_never_comes_through_a_pipe(
     core: Core, data: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
