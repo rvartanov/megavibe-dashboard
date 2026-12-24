@@ -380,6 +380,9 @@ both. A new grant has mode `free` unless you choose another. The hard limits tha
   change those too.
 - **Taking access away** takes a yes as well: it can lock someone out or stop a deployment. A key, a
   webhook or an invitation goes by its number from the list, and that number is what the person sees.
+- **The address of a webhook** is shown as its host only (`https://example.test/…`), because the rest is
+  often a secret. In an approval it is whole: the person has to see where it goes,
+  and who may read the audit log still finds it in the history of approvals.
 - **In an approval** the `secret` of a webhook is masked; a public SSH key is shown.
 
 ## The Vault page

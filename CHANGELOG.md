@@ -1,6 +1,8 @@
 # Changelog / Wijzigingen
 
 ## Unreleased / Niet uitgebracht
+- The webhooks of a repository at GitHub are listed with the host of their address only, because the rest is often a secret.
+- De webhooks van een repository bij GitHub staan in de lijst met alleen de host van hun adres, omdat de rest vaak geheim is.
 - Taking a person, an invitation, a deploy key or a webhook away from a repository at GitHub now takes a person's yes too, under the right `security.github.access` instead of `security.github.manage`.
 - Een persoon, uitnodiging, deploy key of webhook weghalen bij een repository op GitHub vraagt nu ook het ja van een persoon, onder het recht `security.github.access` in plaats van `security.github.manage`.
 - Connecting an AI service: when you pick more than 5 roles, or nothing, the reason now stands next to "Allow". It stood at the top of the page, out of sight on a phone, so the button seemed to do nothing. The page also says beforehand how many you can pick.

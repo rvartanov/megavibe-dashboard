@@ -61,6 +61,7 @@ class Hub(FakeGithub):
         }
         self.file = b"files"
         self.redirects = False
+        self.answers: Any = None
         self.issues_gone: tuple[str, ...] = ()
         self.where = STORAGE
         self.done: list[tuple[str, str, Any]] = []
@@ -80,6 +81,8 @@ class Hub(FakeGithub):
         if request.method != "GET":
             body = json.loads(request.content) if request.content else None
             self.done.append((request.method, below, body))
+            if self.answers is not None:
+                return httpx.Response(201, json=self.answers)
             return httpx.Response(204)
         if not below:
             return httpx.Response(200, json=self.about)
@@ -403,6 +406,44 @@ def test_taking_access_away_takes_a_yes(
     assert yes(core, client, auth, operation, **target).status_code == 200
     assert hub.done == [("DELETE", path, None)]
     assert do(client, auth, operation, **target, said=SAID).status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("address", "shown"),
+    [
+        (
+            "https://hooks.example.test/T1/made-up-part?x=made-up-part",
+            "https://hooks.example.test/…",
+        ),
+        ("https://made-up-part@example.test:8443/", "https://example.test/…"),
+        ("https://[made-up-part", "…"),
+    ],
+)
+def test_the_address_of_a_webhook_stays_short(
+    core: Core, client: TestClient, hub: Hub, address: str, shown: str
+) -> None:
+    config = {"url": address, "content_type": "json", "secret": "********"}
+    hub.lists["/hooks"] = [{"id": 5, "events": ["push"], "config": config}, {"id": 6}]
+    answer = do(client, agent(core, "a", may("manage")), "hook.list")
+    assert "made-up-part" not in answer.text
+    first, second = answer.json()["answer"]
+    assert first == {
+        "id": 5,
+        "events": ["push"],
+        "config": {"url": shown, "content_type": "json"},
+    }
+    assert second == {"id": 6}
+
+
+def test_the_answer_to_a_new_webhook_is_short_too(core: Core, client: TestClient, hub: Hub) -> None:
+    config = {"url": "https://example.test/made-up-part", "content_type": "json"}
+    hub.answers = {"id": 5, "config": {**config, "token": "made-up-part"}}
+    auth = agent(core, "a", may("access"))
+    answer = yes(core, client, auth, "hook.give", body={"config": config})
+    assert answer.json()["answer"] == {
+        "id": 5,
+        "config": {"url": "https://example.test/…", "content_type": "json"},
+    }
 
 
 def test_not_public_with_a_runner(core: Core, client: TestClient, hub: Hub) -> None:
