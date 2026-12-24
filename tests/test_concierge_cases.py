@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import json
+import re
+import shutil
+import subprocess
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -10,13 +14,16 @@ import pytest
 from fastapi.testclient import TestClient
 from strong import strong_headers
 
+import mvd.ui
 from mvd.app import build_core, create_app
-from mvd.concierge.cases import ACTOR, MAX_OPEN, Cases
+from mvd.concierge import attention_items
+from mvd.concierge.cases import ACTOR, MAX_OPEN, Cases, subject_name
 from mvd.core.context import Core
 from mvd.core.identity import Kind
 
 SYSTEM = "/api/system"
 CASES = "/api/concierge/cases"
+NODE = shutil.which("node")
 
 
 @pytest.fixture
@@ -65,6 +72,7 @@ def test_an_incident_opens_one_case_and_its_recovery_closes_it(
     assert case["kind"] == "monitoring.incident"
     assert case["incident"] == 7  # the page of the problem
     assert case["subject"] == "check:web-a"
+    assert case["title"] == "Check down: web-a"
     assert case["entries"] == 2
     assert case["last"]["text"] == {"en": "No answer", "nl": "Geen antwoord"}
     incident(core, opened=False)
@@ -154,6 +162,12 @@ def test_past_the_limit_new_kinds_go_into_one_overflow_case(
     assert sorted(c.subject for c in open_cases) == ["check:a", "check:b", "estate:all"]
     overflow = next(c for c in open_cases if c.subject == "estate:all")
     assert overflow.entries == 2
+    assert overflow.to_json()["title"] == "Too many signals"
+    assert overflow.last is not None
+    assert overflow.last.body["text"] == {
+        "en": "More than 200 open cases; also: Check down: d.",
+        "nl": "Meer dan 200 open zaken; ook: Controle faalt: d.",
+    }
     assert MAX_OPEN == 200
 
 
@@ -240,3 +254,46 @@ def test_a_note_through_the_web_needs_its_action(world: tuple[Core, TestClient])
     assert refused.status_code == 403
     made = client.post(f"{CASES}/{case_id}/notes", json={"note": "seen"}, headers=watcher(core))
     assert made.status_code == 201, made.text
+
+
+SUBJECTS = {
+    "check:web-a": "web-a",
+    "machine:server-a": "server-a",
+    "agent:agent-a": "agent-a",
+    "host:app.example.test@server-a": "app.example.test (server-a)",
+    "register:contracts.example.ends": "contracts / example / ends",
+    "estate:all": "",
+}
+
+
+def test_what_a_case_is_about_reads_as_a_name() -> None:
+    assert {s: subject_name(s) for s in SUBJECTS} == SUBJECTS
+
+
+@pytest.mark.skipif(NODE is None, reason="needs node")
+def test_the_page_and_the_server_say_the_same(tmp_path: Path) -> None:
+    source = (Path(mvd.ui.__file__).parent / "static" / "cases.js").read_text(encoding="utf-8")
+    found = re.search(r"export function subjectName.*?^}", source, re.S | re.M)
+    assert found is not None
+    page = tmp_path / "subject.mjs"
+    page.write_text(
+        f"const agentShown = (name) => name;\n{found[0]}\n"
+        f"console.log(JSON.stringify({json.dumps(list(SUBJECTS))}.map(subjectName)));",
+        encoding="utf-8",
+    )
+    done = subprocess.run(
+        [str(NODE), str(page)], capture_output=True, text=True, timeout=30, check=True
+    )
+    assert json.loads(done.stdout) == list(SUBJECTS.values())
+
+
+def test_a_title_has_the_display_name_of_an_agent(world: tuple[Core, TestClient]) -> None:
+    core, _ = world
+    agent = core.identities.add("agent-a", Kind.AGENT)
+    core.identities.set_display_name(agent.id, "Helper")
+    core.events.publish("core.token.ending", "operator:cli", {"agent": "agent-a", "days": 3})
+    reader = core.identities.add("person-a", Kind.PERSON)
+    core.permissions.grant(reader, by=reader, bootstrap=True, pattern="concierge.case.read")
+    assert [i["title"] for i in attention_items(core, reader)] == [
+        "Agent token runs out soon: Helper"
+    ]

@@ -28,6 +28,11 @@ again with a note, unless a newer one about the same is open.
 | `security.vault_reads` | `agent:<name>` or `person:<name>` | `security.vault.reads_unusual` (a credential reaches the read limit, reads far more secrets than before, or makes many vault tokens) | by hand |
 | `concierge.overflow` | `estate:all` | a new case while 200 are open | by hand |
 
+Over the API and MCP a case has both: `kind` and `subject` as in the table, and `title`, the name
+to use towards people ("Check down: web-a"), in English and with an agent's technical name. The push
+or mail about a new case says it in both languages, without the subject to someone who may not read
+cases. The pages, notifications and the hub's list show an agent under its display name.
+
 A signal keeps the catalogue key of its text, our own text in both languages where the
 publishing domain gives one (a monitoring summary), and short plain values from the event.
 Signals and notes are data: they grant nothing. A `monitoring.incident` case gives the number of
