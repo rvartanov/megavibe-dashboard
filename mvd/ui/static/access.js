@@ -133,7 +133,7 @@ export function onceBoxes(ctx, me) {
   return [...unseen].map(([key, entry]) => `<div class="ds-callout ds-callout--success" data-once="${esc(key)}" tabindex="-1"><div class="ds-callout__body">
     <p><strong>${esc(entry.title)}</strong></p><p>${esc(entry.text)}</p>
     ${entry.fields.map(field).join("")}
-    ${entry.more ? `<details class="mvd-mon-more"><summary>${esc(entry.more.label)}</summary>${entry.more.fields.map(field).join("")}</details>` : ""}
+    ${(entry.more || []).map((m) => `<details class="mvd-mon-more"><summary>${esc(m.label)}</summary>${m.text ? `<p>${esc(m.text)}</p>` : ""}${m.fields.map(field).join("")}</details>`).join("")}
     <p class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="button" data-once-done="${esc(key)}">${esc(ctx.t("access.copied_all"))}</button></p></div></div>`).join("");
 }
 
@@ -171,23 +171,42 @@ export function bindOnce(ctx, box) {
 // /api/core/me), else the address this page is on.
 export const agentsOrigin = (me) => me?.agents_origin || location.origin;
 
-// The entry for a new connection's key: a token with the MCP address, or a secret address. A
-// service that asks for a host, a header and its value gets those three ready to copy, so nobody
-// has to work out where "Bearer" goes.
+// Claude Code on a computer takes MVD with one command. A key has letters, digits, "_" and "-"
+// only, so it needs no escaping in a shell.
+export const claudeCommand = (origin, token) =>
+  `claude mcp add --scope user --transport http mvd ${origin}/mcp --header "Authorization: Bearer ${token}"`;
+
+// The entry for a new connection's key: a token with the MCP address, or a secret address. What
+// Claude asks for stands ready to copy: its form for a network secret fills in the header and
+// "Bearer" itself, so the key goes in without them. A service that asks for a host, a header and
+// its value gets those three, so nobody has to work out where "Bearer" goes.
 export function credentialEntry(ctx, answer, name, role, me) {
   const origin = agentsOrigin(me);
   const url = answer.via === "url";
   const fields = url
     ? [{ label: ctx.t("agents.credential.url"), value: origin + answer.path }]
     : [{ label: ctx.t("agents.credential.address"), value: `${origin}/mcp` }, { label: ctx.t("agents.credential.token"), value: answer.token }];
-  const more = url ? null : {
-    label: ctx.t("agents.credential.parts"),
-    fields: [
-      { label: ctx.t("agents.credential.host"), value: new URL(origin).host },
-      { label: ctx.t("agents.credential.header"), value: "Authorization" },
-      { label: ctx.t("agents.credential.value"), value: `Bearer ${answer.token}` },
-    ],
-  };
+  const host = { label: ctx.t("agents.credential.host"), value: new URL(origin).host };
+  const more = url ? [] : [
+    {
+      label: ctx.t("agents.credential.claude_cloud"),
+      text: ctx.t("agents.credential.claude_cloud_text"),
+      fields: [host, { label: ctx.t("agents.credential.token"), value: answer.token }],
+    },
+    {
+      label: ctx.t("agents.credential.claude_code"),
+      text: ctx.t("agents.credential.claude_code_text"),
+      fields: [{ label: ctx.t("agents.credential.command"), value: claudeCommand(origin, answer.token) }],
+    },
+    {
+      label: ctx.t("agents.credential.parts"),
+      fields: [
+        host,
+        { label: ctx.t("agents.credential.header"), value: "Authorization" },
+        { label: ctx.t("agents.credential.value"), value: `Bearer ${answer.token}` },
+      ],
+    },
+  ];
   return { by: me.id, title: ctx.t("agents.credential.for", { name, role }), text: ctx.t(url ? "agents.credential.once_url" : "agents.credential.once"), fields, more };
 }
 

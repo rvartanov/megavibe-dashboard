@@ -77,6 +77,22 @@ try {
   await page.locator(".mvd-figure-page").waitFor();
   assert.equal(await updated.innerText(), "");
 
+  // A new key for an agent: what each place asks for, ready to copy, and the key once.
+  const token = `mvd_${"A-b_".repeat(10)}`;
+  const principal = await page.evaluate(async () => (await (await fetch("/api/core/principals")).json()).find((p) => p.kind === "agent").id);
+  await page.route("**/api/core/estate/roles/*/connections", (route) => route.fulfill({ json: { via: "bearer", assignment: "as_made-up", principal, token } }));
+  await go("#/agents/connect");
+  await page.locator("details:has(form[data-connect]) > summary").first().click();
+  await page.locator("form[data-connect] input[name=name]").fill("agent-a");
+  await page.locator("form[data-connect] button[type=submit]").click();
+  const once = page.locator("[data-once]");
+  await once.waitFor();
+  const values = (n) => once.locator("details").nth(n).locator("input").evaluateAll((all) => all.map((i) => i.value));
+  const { host } = new URL(base);
+  assert.deepEqual(await values(0), [host, token], "Claude in the cloud: its form adds Bearer itself");
+  assert.deepEqual(await values(1), [`claude mcp add --scope user --transport http mvd ${base}/mcp --header "Authorization: Bearer ${token}"`]);
+  assert.deepEqual(await values(2), [host, "Authorization", `Bearer ${token}`]);
+
   // The sign-in page of a local entrance (ADR 0013 A.5): the password, and nothing else.
   const ways = { passkey: false, password: true, token: false, link: false, remember: false };
   const home = await browser.newContext({ ...ANSWERED, locale: "en-GB", viewport: { width: 390, height: 844 } });
