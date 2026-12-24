@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from listening import answering
 from mvd_agent import client, courier
 from mvd_agent.client import AgentError
 from mvd_agent.runner import Refused, actions, policy, service, work
@@ -25,7 +26,6 @@ from mvd_agent.runner.gate import Command
 from mvd_agent.runner.service import Runner
 from mvd_agent.runner.work import Work
 
-from .listening import answering
 from .test_agent_runner import Machine
 
 ME = getpass.getuser()

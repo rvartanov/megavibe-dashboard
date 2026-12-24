@@ -16,10 +16,9 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
+from listening import answering
 from mvd_agent import collect, messages
 from mvd_agent.client import AgentError, call, check_url, read_token, write_token
-
-from .listening import answering
 
 CONFIG = {
     "apps": {
