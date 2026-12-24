@@ -710,6 +710,7 @@
   "cli.password.failed": "De database van MVD is nu niet te gebruiken ({reason}); er is niets veranderd.",
   "cli.password.length": "Een wachtwoord heeft {least} tot {most} tekens.",
   "cli.password.new": "Nieuw wachtwoord (je ziet niet wat je typt):",
+  "cli.password.no_authenticator": "De authenticator-app is intussen verwijderd; doe dit opnieuw om een nieuwe in te stellen. Er is niets veranderd.",
   "cli.password.no_database": "Er is geen MVD-database in {path}; er is niets veranderd.",
   "cli.password.other_version": "De database hoort bij een andere versie van MVD; gebruik het programma van de MVD die draait. Er is niets veranderd.",
   "cli.password.stopped": "Gestopt; er is niets veranderd.",

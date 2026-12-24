@@ -63,7 +63,14 @@ def _password(args: argparse.Namespace, lang: str) -> int:
         print(exc, file=sys.stderr)
     except (EOFError, KeyboardInterrupt):
         print("\n" + i18n.translate("cli.password.stopped", lang), file=sys.stderr)
-    except (StorageError, InsecurePathError, KeyFileError, CredentialError, sqlite3.Error) as exc:
+    except (
+        StorageError,
+        InsecurePathError,
+        KeyFileError,
+        CredentialError,
+        sqlite3.Error,
+        OSError,  # also: this user may not read MVD's folder
+    ) as exc:
         print(i18n.translate("cli.password.failed", lang, reason=exc), file=sys.stderr)
     else:
         return EXIT_OK
@@ -83,7 +90,8 @@ def _check_database(data: Path, lang: str) -> None:
         sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
     ) as conn:
         found = recorded_versions(conn)
-    if any(found.get(schema.name, 0) != schema.version for schema in database_schemas()):
+    # Also one that this program does not know: then the server is newer.
+    if found != {schema.name: schema.version for schema in database_schemas()}:
         raise Refused(i18n.translate("cli.password.other_version", lang))
 
 
@@ -92,14 +100,18 @@ def _change(core: Any, name: str, new_authenticator: bool, lang: str) -> None:
 
     who = core.identities.by_name(name)
     if who is None or who.kind is not Kind.PERSON or not who.active:
-        raise Refused(i18n.translate("cli.password.unknown", lang, name=name))
+        raise _unknown(name, lang)
     # Everything is asked first; then all of it changes, or nothing.
     password = _new_password(lang)
     if not new_authenticator and core.credentials.status(who).totp:
-        _save(core, who, password)
+        _save(core, who, password, lang)
     else:
         _with_authenticator(core, who, password, lang)
     print(i18n.translate("cli.password.done", lang, name=who.name))
+
+
+def _unknown(name: str, lang: str) -> Refused:
+    return Refused(i18n.translate("cli.password.unknown", lang, name=name))
 
 
 def _ask(key: str, lang: str) -> str:
@@ -136,7 +148,7 @@ def _with_authenticator(core: Any, who: Any, password: str, lang: str) -> None:
     for _ in range(TRIES):
         code = _ask("cli.password.code", lang)
         try:
-            _save(core, who, password, (secret, code))
+            _save(core, who, password, lang, (secret, code))
         except CredentialError:
             print(i18n.translate("cli.password.wrong_code", lang), file=sys.stderr)
         else:
@@ -144,11 +156,22 @@ def _with_authenticator(core: Any, who: Any, password: str, lang: str) -> None:
     raise Refused(i18n.translate("cli.password.stopped", lang))
 
 
-def _save(core: Any, who: Any, password: str, fresh: tuple[bytes, str] | None = None) -> None:
-    """The change, its audit entries and the notice to the person, in one transaction."""
+def _save(
+    core: Any, who: Any, password: str, lang: str, fresh: tuple[bytes, str] | None = None
+) -> None:
+    """The change, its audit entries and the notice to the person, in one transaction.
+
+    The server goes on while the person types, so what was looked up before is checked again."""
     with core.store.atomic():
+        now = core.identities.get(who.id)
+        if now is None or not now.active:
+            raise _unknown(who.name, lang)
         actions = []
-        if fresh is not None:
+        if fresh is None:
+            # A mail address would do for ``set_password``, and not for signing in at home.
+            if not core.credentials.status(who).totp:
+                raise Refused(i18n.translate("cli.password.no_authenticator", lang))
+        else:
             replaced = core.credentials.totp_set(who, *fresh)
             actions.append("core.totp.replace" if replaced else "core.totp.add")
         core.credentials.set_password(who, password)

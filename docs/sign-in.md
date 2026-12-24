@@ -23,11 +23,13 @@ People sign in to MVD in one of these ways (ADR 0001, ADR 0010):
   prints a link that works once within 15 minutes. It is the way back in when nothing else
   works; afterwards add a passkey or set up a password.
 - **A new password on the server.** `mvd password --data DIR <name>` asks for a new password twice
-  and sets it. Without an authenticator app, or with `--new-authenticator` when it is lost, it sets up a new
-  one too. Other password sign-ins end; passkeys stay, so remove the one of a lost device under Account.
-  It needs no mail, link or internet, so it is the way back in for the addresses at home too. Run it as MVD's own
-  user, in a terminal. Where `sudo` records what is typed or shown (`log_input`, `log_output`), the password
-  or the authenticator key ends up in that recording: start it there from a shell that is not recorded.
+  and sets it. Without an authenticator app, or with `--new-authenticator` when it is lost, it sets up
+  a new one too. Other password sign-ins end. Passkeys, sign-ins made with a passkey, token or link, and
+  the mail address for recovery stay: after a lost device or a break-in, check those under Account.
+  It needs no mail, link or internet, so it is the way back in for the addresses at home too. Run it as
+  MVD's own user, in a terminal. Where `sudo` records what is typed or shown (`log_input`,
+  `log_output`), the password or the authenticator key ends up in that recording: start it there from a
+  shell that is not recorded.
 - **A first link from a maintainer.** `POST /api/core/principals/{id}/link` makes the same
   kind of one-time link, as People › Add person and the page of a person do, for another
   person who cannot sign in yet (no passkey, password,

@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import io
 import re
+import sqlite3
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -15,7 +17,7 @@ from mvd import cli_password
 from mvd.app import build_core, create_app
 from mvd.cli import main
 from mvd.core.context import Core
-from mvd.core.credentials import LOCK_FAILURES, SignInFailed, _unb32, totp_code
+from mvd.core.credentials import LOCK_FAILURES, Credentials, SignInFailed, _unb32, totp_code
 from mvd.core.identity import Kind, Principal
 
 MVD = "https://mvd.example.test"
@@ -163,7 +165,17 @@ def test_works_for_signing_in_on_the_home_address(data: Path, typed: Callable[..
 
 
 def everything(core: Core) -> dict[str, list[tuple[object, ...]]]:
-    tables = ("person_password", "person_totp", "totp_setup", "token", "audit_log", "push_message")
+    tables = (
+        "person_password",
+        "person_totp",
+        "totp_setup",
+        "password_ticket",
+        "signin_failure",
+        "token",
+        "web_session",
+        "audit_log",
+        "push_message",
+    )
     with core.store.reading() as conn:
         return {t: [tuple(r) for r in conn.execute(f"SELECT * FROM {t}")] for t in tables}
 
@@ -192,6 +204,76 @@ def test_all_of_it_changes_or_nothing(
     assert everything(core) == before
 
 
+def app_code(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    meanwhile: Callable[[], object] = lambda: None,
+) -> None:
+    """Types the new password, and the right code of the key on the screen; ``meanwhile``
+    happens at the first question."""
+    asked: list[str] = []
+
+    def answer(prompt: str) -> str:
+        if not asked:
+            meanwhile()
+        asked.append(prompt)
+        if "6-digit" not in prompt:
+            return NEW
+        key = re.search(r"secret=([A-Z2-7]+)", capsys.readouterr().out)
+        assert key is not None
+        return totp_code(_unb32(key[1]), int(time.time()) // 30)
+
+    monkeypatch.setattr(cli_password, "_terminal", lambda: True)
+    monkeypatch.setattr("getpass.getpass", answer)
+
+
+@pytest.mark.parametrize("trouble", [KeyboardInterrupt(), sqlite3.OperationalError("locked")])
+def test_a_failure_after_the_first_change_undoes_all_of_it(
+    core: Core,
+    data: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    trouble: BaseException,
+) -> None:
+    who, _ = with_authenticator(core)
+    core.credentials.set_password(who, "the one that stays")
+    with pytest.raises(SignInFailed):
+        core.credentials.check_password("person-a", "a wrong password")
+    before = everything(core)
+    reached: list[bool] = []
+
+    def fails(*_: object) -> None:
+        reached.append(True)
+        raise trouble
+
+    app_code(monkeypatch, capsys)
+    monkeypatch.setattr(cli_password, "_tell", fails)
+    assert run(data, "--new-authenticator") == 1
+    assert reached
+    assert everything(core) == before
+
+
+@pytest.mark.parametrize("more", [(), ("--new-authenticator",)])
+def test_a_person_switched_off_meanwhile_gets_nothing(
+    core: Core,
+    data: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    more: tuple[str, ...],
+) -> None:
+    who, _ = with_authenticator(core)
+    before: list[object] = []
+
+    def switched_off() -> None:
+        core.identities.set_active(who.id, False)
+        before.append(everything(core))
+
+    app_code(monkeypatch, capsys, switched_off)
+    assert run(data, *more) == 1
+    assert [everything(core)] == before
+    assert "no active person" in capsys.readouterr().err
+
+
 def test_nobody_else_can_read_the_new_key_and_an_open_setup_stays(
     core: Core, data: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -218,24 +300,23 @@ def test_nobody_else_can_read_the_new_key_and_an_open_setup_stays(
     assert everything(core) == before
 
 
-def test_an_authenticator_removed_meanwhile_is_a_plain_message(
-    core: Core,
-    data: Path,
-    typed: Callable[..., None],
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
+def test_an_authenticator_removed_meanwhile_changes_nothing(
+    core: Core, data: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    """Also when a mail address would do as the second step: that needs the internet."""
     who, _ = with_authenticator(core)
+    monkeypatch.setattr(Credentials, "_usable", lambda *_: ["mail"])
     save = cli_password._save
 
-    def removed_just_before(*args: object) -> None:
+    def removed_just_before(*args: Any) -> None:
         core.credentials.totp_remove(who)
         save(*args)
 
     monkeypatch.setattr(cli_password, "_save", removed_just_before)
-    typed(NEW, NEW)
+    app_code(monkeypatch, capsys)
     assert run(data) == 1
-    assert "nothing changed" in capsys.readouterr().err.lower()
+    assert "was removed in the meantime" in capsys.readouterr().err
+    assert not core.credentials.status(who).password
 
 
 def test_the_key_never_goes_into_a_file(
@@ -300,16 +381,43 @@ def test_a_missing_database_is_not_made(tmp_path: Path, typed: Callable[..., Non
     assert not (tmp_path / "typo").exists()
 
 
+@pytest.mark.parametrize(
+    "change",
+    [
+        "DELETE FROM mvd_schema WHERE schema_name = 'push'",
+        "INSERT INTO mvd_schema VALUES ('a_new_part', 1, 'made up', '2026-01-01T00:00:00+00:00')",
+    ],
+)
 def test_a_database_of_another_version_is_left_alone(
-    core: Core, data: Path, typed: Callable[..., None]
+    core: Core,
+    data: Path,
+    typed: Callable[..., None],
+    capsys: pytest.CaptureFixture[str],
+    change: str,
 ) -> None:
+    with_authenticator(core)
     with core.store.transaction() as conn:
-        conn.execute("DELETE FROM mvd_schema WHERE schema_name = 'push'")
-    typed()
+        conn.execute(change)
+    before = everything(core)
+    typed(NEW, NEW)
     assert run(data) == 1
-    with core.store.reading() as conn:
-        found = conn.execute("SELECT 1 FROM mvd_schema WHERE schema_name = 'push'").fetchone()
-    assert found is None
+    assert "another version" in capsys.readouterr().err
+    assert everything(core) == before
+
+
+def test_a_folder_of_another_user_is_a_plain_message(
+    data: Path,
+    typed: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def refused(_: Path) -> bool:
+        raise PermissionError(13, "Permission denied")
+
+    typed()
+    monkeypatch.setattr(Path, "is_file", refused)
+    assert run(data) == 1
+    assert "nothing changed" in capsys.readouterr().err
 
 
 def test_a_password_never_comes_through_a_pipe(
