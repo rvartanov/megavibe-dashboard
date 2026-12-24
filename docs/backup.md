@@ -71,6 +71,12 @@ only counted. The exit code is 1 when a file is missing or does not open.
 
 The key `files-master` belongs with the vault key, not in this backup.
 
+## Copies of repositories
+
+`repository-copies/` in the data directory holds the copies that MVD makes before it deletes a
+repository at GitHub ([domains/security.md](domains/security.md#big-steps-at-github)). They are
+plain files with private code: copy them along, encrypted like the rest. MVD does not need them to start.
+
 ## Restore
 
 1. Stop MVD. Put `mvd.db` and `files/` from the same backup in an empty private directory (0700,

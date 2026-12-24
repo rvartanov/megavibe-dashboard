@@ -17,13 +17,17 @@ function wanted() {
 
 const when = (ctx, iso) => formatDateTime(iso);
 
+// A request that fits on a few lines is open at once, and one for GitHub always: nobody should say yes to what they did not see.
+const SHORT = 600;
+const opened = (a, focus) => a.id === focus || a.summary.length <= SHORT || a.action.startsWith("security.github.");
+
 // ``level``: the heading level; the Reception puts the cards one deeper.
 export function approvalCard(ctx, a, { focus = "", level = 3, tag = "li" } = {}) {
   const { t } = ctx;
   return `<${tag} class="ds-card mvd-approval${a.id === focus ? " mvd-approval--focus" : ""}" id="${esc(a.id)}" data-approval="${esc(a.id)}">
     <h${level}>${esc(t("approvals.asks", { who: actorName(ctx, a.actor) }))}</h${level}>
     <p><strong>${esc(t(`action.${a.action}`))}</strong>${a.scope ? ` <span class="ds-muted">${esc(a.scope)}</span>` : ""}</p>
-    <details ${a.id === focus ? "open" : ""}><summary>${esc(t("approvals.request"))}</summary><pre class="mvd-approval__request">${esc(a.summary)}</pre></details>
+    <details ${opened(a, focus) ? "open" : ""}><summary>${esc(t("approvals.request"))}</summary><pre class="mvd-approval__request">${esc(a.summary)}</pre></details>
     <p class="ds-muted">${esc(t("approvals.times", { asked: when(ctx, a.created_at), ends: when(ctx, a.expires_at) }))}</p>
     <label class="ds-field"><span class="ds-label">${esc(t("approvals.reason"))}</span>
     <input class="ds-input" name="reason" maxlength="500" autocomplete="off"></label>
