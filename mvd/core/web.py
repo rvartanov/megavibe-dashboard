@@ -987,26 +987,27 @@ def router(core: Core) -> APIRouter:
             audit_refusal(core, who, "core.grant.manage", f"{body.holder} confirm")
             raise HTTPException(status.HTTP_403_FORBIDDEN, "only the person confirms this")
 
-        def run() -> int:
+        def run() -> list[str]:
             with core.store.unit() as conn:
-                count = given.confirm(conn, who.id, body.holder, body.state)
-            if not count:
+                covered = given.confirm(conn, who.id, body.holder, body.state)
+            if not covered:
                 raise HTTPException(
                     status.HTTP_409_CONFLICT,
                     {"code": "given_changed", "message": "this changed; look at it again"},
                 )
-            return count
+            return covered
 
-        count = perform(
+        covered = perform(
             core,
             who,
             "core.grant.manage",
             run,
             scope=body.holder,
             detail="confirm given on the server",
-            outcome_detail=lambda n: f"count={n}",
+            # Which grants and assignments the yes covers; bounded, as the log is.
+            outcome_detail=lambda ids: f"count={len(ids)} {' '.join(ids[:20])}",
         )
-        return {"confirmed": count}
+        return {"confirmed": len(covered)}
 
     @api.get("/changed")
     def changed(who: CallerDep) -> dict[str, str]:

@@ -2,9 +2,10 @@
 
 Only the caller's own. A right counts as decided by a person (``decided_by_person``) when a person
 decided the grant and, for a right that comes with a role, also that this caller has the role:
-either in a decision of its own, or because the caller filled the role already when the person
-gave the role that right. Anything MVD cannot show reads as not decided: a right through a group
-(who joins a group is not recorded this way) or one from before this was recorded.
+in a decision of its own, in the yes that showed who fills the role, or because the caller filled
+the role already when it got that right, before MVD recorded how. Anything MVD cannot show reads
+as not decided: a right through a group (who joins a group is not recorded this way) or one from
+before this was recorded.
 """
 
 from __future__ import annotations
@@ -38,13 +39,21 @@ def _assignment(conn: sqlite3.Connection, assignment: str) -> tuple[Any, ...]:
     return tuple(row)
 
 
-def _role_decided(conn: sqlite3.Connection, assignment: str, grant_decided: str) -> bool:
-    """Whether a person also decided that this caller has the role."""
+def _role_decided(
+    conn: sqlite3.Connection, assignment: str, grant: given.Given, granted_at: str
+) -> bool:
+    """Whether a person also decided that this caller has the role, for a grant a person decided."""
     _, since, direct = _assignment(conn, assignment)
     if not direct:
         return False  # through a group
     found = given.of(conn, assignment)
-    return (found is not None and found.decided_at is not None) or str(since) <= grant_decided
+    if found is not None and found.decided_at is not None:
+        return True
+    if grant.confirmed_at is not None:
+        return str(since) <= grant.confirmed_at  # the yes showed who fills the role
+    # From before this was recorded, and there when the right was given. Never by the time of a
+    # later change of its mode: that says nothing about who fills the role by then.
+    return found is None and str(since) <= granted_at
 
 
 def _roles(conn: sqlite3.Connection, who: Principal) -> dict[str, tuple[str, list[str]]]:
@@ -63,61 +72,77 @@ def _roles(conn: sqlite3.Connection, who: Principal) -> dict[str, tuple[str, lis
 
 
 def rights(permissions: Permissions, who: Principal) -> dict[str, Any]:
-    """``rights``: every grant the caller acts with. ``limit``: what its key leaves of them, or
-    None. Nothing for who acts for somebody else: those are that person's rights."""
+    """``rights``: every grant the caller acts with, as far as its key reaches them. ``limit``:
+    what that key allows, or None. Nothing for who acts for somebody else: those are that
+    person's rights."""
     if who.standing is not None or who.via is not None or who.within is not None:
         return {"rights": [], "limit": None}
-    found: list[dict[str, Any]] = []
-    with permissions.store.unit() as conn:  # one state, for the reads of ``permissions`` too
-
-        def add(
-            grant: Grant | HolderGrant, assignments: list[str] | None = None, **through: str
-        ) -> None:
-            table = "holder_grant" if isinstance(grant, HolderGrant) else "grant_entry"
-            by, at = conn.execute(
-                f"SELECT granted_by, granted_at FROM {table} WHERE id = ?",  # noqa: S608 (fixed)
-                (grant.id,),
-            ).fetchone()
-            one = given.of(conn, grant.id)
-            decided = one.decided_at if one is not None else None
-            found.append(
-                {
-                    "role": through.get("role"),
-                    "group": through.get("group"),
-                    "template": grant.role,
-                    "patterns": list(permissions.patterns(grant)),
-                    "scope": grant.scope,
-                    "except": list(grant.excluded),
-                    "mode": grant.mode.value,
-                    **_told(conn, one, str(by), str(at)),
-                    "decided_by_person": decided is not None
-                    and "group" not in through
-                    and (
-                        assignments is None
-                        or any(_role_decided(conn, a, decided) for a in assignments)
-                    ),
-                }
-            )
-
-        if who.assignment is not None:
-            for role, (name, assignments) in _roles(conn, who).items():
-                for grant in permissions.holder_grants(Holder("role", role)):
-                    add(grant, assignments, role=name)
-        else:
-            for own in permissions.grants(who):
-                add(own)
-            for group in principal_groups(conn, who.id):
-                row = conn.execute(
-                    "SELECT name FROM principal_group WHERE id = ?", (group,)
-                ).fetchone()
-                for grant in permissions.holder_grants(Holder("group", group)):
-                    add(grant, group=str(row[0]))
+    held: list[tuple[Grant | HolderGrant, dict[str, str], list[str] | None]] = []
+    if who.assignment is not None:
+        with permissions.store.reading() as conn:
+            roles = _roles(conn, who)
+        for role, (name, assignments) in roles.items():
+            for grant in permissions.holder_grants(Holder("role", role)):
+                held.append((grant, {"role": name}, assignments))
+    else:
+        held += [(own, {}, None) for own in permissions.grants(who)]
+        with permissions.store.reading() as conn:
+            groups = [
+                (g, str(conn.execute(_GROUP_NAME, (g,)).fetchone()[0]))
+                for g in principal_groups(conn, who.id)
+            ]
+        for group, name in groups:
+            for grant in permissions.holder_grants(Holder("group", group)):
+                held.append((grant, {"group": name}, None))
     limit = who.restriction
+    if limit is not None:
+        held = [h for h in held if permissions.reaches_limit(h[0], limit)]
+    with permissions.store.reading() as conn:
+        found = [one for h in held if (one := _one(conn, permissions, *h)) is not None]
     return {
         "rights": found,
         "limit": None
         if limit is None
         else {"patterns": list(limit.patterns), "scope": limit.scope, "also": list(limit.also)},
+    }
+
+
+_GROUP_NAME = "SELECT name FROM principal_group WHERE id = ?"
+
+
+def _one(
+    conn: sqlite3.Connection,
+    permissions: Permissions,
+    grant: Grant | HolderGrant,
+    through: dict[str, str],
+    assignments: list[str] | None,
+) -> dict[str, Any] | None:
+    """One right as the caller reads it; None when it was taken away just now."""
+    table = "holder_grant" if isinstance(grant, HolderGrant) else "grant_entry"
+    row = conn.execute(
+        f"SELECT granted_by, granted_at FROM {table} WHERE id = ?",  # noqa: S608 (fixed)
+        (grant.id,),
+    ).fetchone()
+    if row is None:
+        return None
+    by, at = str(row[0]), str(row[1])
+    one = given.of(conn, grant.id)
+    decided = (
+        one is not None
+        and one.decided_at is not None
+        and "group" not in through
+        and (assignments is None or any(_role_decided(conn, a, one, at) for a in assignments))
+    )
+    return {
+        "role": through.get("role"),
+        "group": through.get("group"),
+        "template": grant.role,
+        "patterns": list(permissions.patterns(grant)),
+        "scope": grant.scope,
+        "except": list(grant.excluded),
+        "mode": grant.mode.value,
+        **_told(conn, one, by, at),
+        "decided_by_person": decided,
     }
 
 

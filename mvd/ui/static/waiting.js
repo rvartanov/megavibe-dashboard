@@ -5,7 +5,7 @@
 import { esc } from "/static/ds/js/nav.js";
 import { formatDateTime, formatClock } from "/static/ds/js/i18n.js";
 import { approvalCard, bindApprovals, refusal } from "/static/approvals.js";
-import { bindGiven, givenCard, givenRefusal } from "/static/given.js";
+import { bindGiven, givenCard } from "/static/given.js";
 import { bindProposals, proposalRow } from "/static/proposals.js";
 import { REQUEST_ICONS, answering, bindRequests, loadRequest, outcomeText, requestCard, requestFromHash } from "/static/requests.js";
 import { CASE_ICONS, caseRow } from "/static/cases.js";
@@ -55,7 +55,6 @@ function bindMessages(ctx, root, after, failed) {
 // skipped (a refused read is recorded). load: the items. key and at: of one item, its id and
 // since when it waits. waits: false when it does not need this person now. card: its HTML.
 // bind: the buttons; after(said) once one is decided. refused: what a 403 on a decision means.
-// says: the text for an error that only this source knows.
 const SOURCES = [
   {
     id: "requests",
@@ -100,7 +99,6 @@ const SOURCES = [
     at: (g) => g.at,
     card: givenCard,
     bind: bindGiven,
-    says: givenRefusal,
     refused: "waiting.given.forbidden",
   },
   {
@@ -221,7 +219,7 @@ export function bindWaiting(ctx, root, lists, me, changed) {
   const shown = { waits: new Map(), running: new Map(), handled: new Map() };
   const last = new Map();
   const find = (key) => box.querySelector(`[data-item="${CSS.escape(key)}"]`);
-  const refused = (source) => (error) => { said.textContent = t(source.says?.(error) || refusal(error, source.refused)); };
+  const refused = (source) => (error) => { said.textContent = t(refusal(error, source.refused)); };
   // Reads everything again after a step of the person here.
   const again = async (json = ctx.json) => {
     me = await json("/api/core/me");

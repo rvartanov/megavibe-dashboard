@@ -187,14 +187,14 @@ def _right(conn: sqlite3.Connection, grant: str) -> dict[str, Any] | None:
     }
 
 
-def confirm(conn: sqlite3.Connection, person: str, holder: str, state: str) -> int:
-    """The person's yes to what :func:`waiting` showed for ``holder``: how many decisions it
-    covered, 0 when that is no longer what they saw. In the caller's write transaction."""
+def confirm(conn: sqlite3.Connection, person: str, holder: str, state: str) -> list[str]:
+    """The person's yes to what :func:`waiting` showed for ``holder``: the grants and assignments it
+    covers, none when that is no longer what they saw. In the caller's write transaction."""
     if not any(i["holder"] == holder and i["state"] == state for i in waiting(conn, person)):
-        return 0
+        return []
     rows = conn.execute(_WAITING, {"person": person}).fetchall()
     subjects = [str(r[1]) for r in rows if r[0] == holder]
     now = utc_now()
     for subject in subjects:
         conn.execute("UPDATE given SET confirmed_at = ? WHERE subject = ?", (now, subject))
-    return len(subjects)
+    return subjects

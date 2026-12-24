@@ -23,9 +23,6 @@ export function givenCard(ctx, g) {
     <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="button" data-given-yes>${esc(t("waiting.given.yes"))}</button></div></div>`;
 }
 
-export const givenRefusal = (error) =>
-  error?.detail?.code === "given_changed" ? "waiting.given.changed" : "";
-
 export function bindGiven(ctx, root, after, failed) {
   for (const card of root.querySelectorAll("[data-given]")) {
     const button = card.querySelector("[data-given-yes]");
@@ -39,6 +36,8 @@ export function bindGiven(ctx, root, after, failed) {
         await after(ctx.t("waiting.given.done"));
       } catch (error) {
         if (error.signin) return ctx.signin();
+        // What it says now is another thing to say yes to: read it again.
+        if (error?.detail?.code === "given_changed") return after(ctx.t("waiting.given.changed"));
         button.disabled = false;
         failed(error);
       }

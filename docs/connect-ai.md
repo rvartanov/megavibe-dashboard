@@ -50,12 +50,15 @@ same as `GET /api/core/me/rights`) lists the caller's own rights, never someone 
 - `standing_order`: an agent, under a standing order of the person.
 - `server`: a command on the server (`mvd operator`, `mvd init`). It carries the name after
   `--admin`, whoever typed it, so it is not that person's own decision until they confirm it.
-- `mvd`: MVD itself, for a built-in role or a right that moved along with its object.
+- `mvd`: MVD itself, for a built-in role, or to keep a right on an object that moved. A right on
+  the object itself moves along and keeps its decision, with the new place as its scope.
 - `not_recorded`: from before MVD recorded this, or by another path.
 
 A right that comes with a role counts as decided by a person only when a person also decided that
-the agent has that role, or gave the role that right while the agent already filled it. A right
-through a group never does. `limit` says what a narrowed key leaves of the rights. The entries under
+the agent has that role: when they gave it, in the "Yes, I gave this" below, or, for an agent that
+got the role before MVD recorded this, when the role got the right after that. Changing the mode of
+a right says nothing about who fills the role. A right
+through a group never counts. A narrowed key sees only the rights it reaches; `limit` says what it allows. The entries under
 `roles` say in the same way who gave the agent the role.
 
 What was given on the server under someone's name waits in that person's list on the Reception

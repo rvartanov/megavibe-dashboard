@@ -937,6 +937,17 @@ class Permissions:
             _scope_covers(s, scope) for s in (limit.scope, *limit.also)
         )
 
+    def reaches_limit(self, grant: Grant | HolderGrant, limit: Restriction) -> bool:
+        """Whether a token with this limit can use anything of the grant."""
+        return any(
+            _scope_covers(grant.scope, s) or _scope_covers(s, grant.scope)
+            for s in (limit.scope, *limit.also)
+        ) and any(
+            any(_covers(p, a.name, a.risk) for p in self._patterns(grant))
+            and any(_covers(p, a.name, a.risk) for p in limit.patterns)
+            for a in self._actions
+        )
+
     # -- the check --------------------------------------------------------
 
     def allowed(self, principal: Principal, action: str, scope: str | None = None) -> bool:

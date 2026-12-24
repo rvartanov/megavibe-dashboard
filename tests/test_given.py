@@ -208,6 +208,14 @@ def test_the_role_itself_must_be_given_by_a_person_too(core: Core, client: TestC
     assert rights(client, before)[0]["decided_by_person"] is True
     assert rights(client, after)[0]["how"] == "session"
     assert rights(client, after)[0]["decided_by_person"] is False
+    # Another right, or another mode, is no decision on who fills the role either.
+    give(client, me, role, "core.audit.read")
+    for grant in core.permissions.holder_grants(Holder("role", role)):
+        path = f"/api/core/grants/{grant.id}/mode"
+        ok(client.put(path, json={"mode": "report"}, headers=me))
+    assert [r["how"] for r in rights(client, after)] == ["session", "session"]
+    assert not any(r["decided_by_person"] for r in rights(client, after))
+    assert all(r["decided_by_person"] for r in rights(client, before))
     [item] = ok(client.get("/api/core/given", headers=me))["to_confirm"]
     assert item["rights"] == []
     yes = {"holder": item["holder"], "state": item["state"]}
@@ -257,6 +265,8 @@ def test_what_mvd_cannot_show_is_nobodys_decision(core: Core, client: TestClient
     # Nobody reads another one's rights as their own.
     narrowed = Principal(agent.id, agent.name, agent.kind, True, Restriction((READ,), "check:a"))
     assert own_rights.rights(core.permissions, narrowed)["limit"]["scope"] == "check:a"
+    elsewhere = Principal(agent.id, agent.name, agent.kind, True, Restriction(("tasks.*",)))
+    assert own_rights.rights(core.permissions, elsewhere)["rights"] == []
     for_person = core.on_behalf(who.id, "agent:agent-a")
     assert for_person is not None
     assert own_rights.rights(core.permissions, for_person)["rights"] == []
@@ -279,3 +289,18 @@ def test_an_agent_under_an_order_does_not_decide_for_the_person(core: Core) -> N
     # A person who came without a strong sign-in, or runs on somebody's proposal.
     assert _decided(who, RequestContext("d", "POST /x"), None, "") == (None, None)
     assert _decided(who, context, None, "person:person-b") == (None, None)
+
+
+def test_a_mode_change_does_not_decide_who_fills_an_unrecorded_role(
+    core: Core, client: TestClient
+) -> None:
+    who, me = person(core, "person-a")
+    role = core.roles.create_role("watcher", by=who).id
+    grant = give(client, me, role, READ)
+    agent = core.identities.add("agent-a", Kind.AGENT)
+    held = core.roles.assign(role, by=who, principal=agent).id
+    token = core.identities.issue_token(agent.id, "r", assignment=held)[1]
+    reads = {"Authorization": f"Bearer {token}"}
+    assert rights(client, reads)[0]["decided_by_person"] is False
+    ok(client.put(f"/api/core/grants/{grant}/mode", json={"mode": "report"}, headers=me))
+    assert rights(client, reads)[0]["decided_by_person"] is False
