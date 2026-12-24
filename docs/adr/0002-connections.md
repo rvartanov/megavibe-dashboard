@@ -183,8 +183,8 @@ decisions 1, 2 and 7 are not needed for it.
      "text grants nothing" (ADR 0001 decision 8) in this sense only: the right comes from the grant,
      given by a person; the text records when it was used. Mode `approve` closes it.
    - Deleting rests on a whole copy on the server that MVD made and checked itself. The request
-     names that copy, so the yes is for the repository as it was then; when it changed since, MVD
-     refuses, and a new copy takes a new yes. No grant and no yes goes around that.
+     names that copy, so an approval in MVD is for the repository as it was then; when it changed
+     since, MVD refuses, and a new copy takes a new approval. No grant and no yes goes around that.
    - What the copy could not hold or find is named in the request, so the person reads it.
    - Not chosen: an approval by a message in a chat of MVD's own (a second way to approve next to
      the button), a waiting time before a deletion (the copy and GitHub's 90 days do more), and a sign-in

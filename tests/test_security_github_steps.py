@@ -61,6 +61,7 @@ class Hub(FakeGithub):
         }
         self.file = b"files"
         self.redirects = False
+        self.issues_gone = False
         self.where = STORAGE
         self.done: list[tuple[str, str, Any]] = []
 
@@ -84,6 +85,8 @@ class Hub(FakeGithub):
             return httpx.Response(200, json=self.about)
         if below == "/releases/assets/4":
             return httpx.Response(302, headers={"location": self.where})
+        if self.issues_gone and below.startswith("/issues"):
+            return httpx.Response(410, json={"message": "Issues are disabled for this repo"})
         found = self.lists.get(below, [])
         if isinstance(found, list) and request.url.params.get("page", "1") != "1":
             found = []
@@ -246,6 +249,19 @@ def test_a_grant_can_leave_it_to_mvd_only(core: Core, client: TestClient, hub: H
     assert hub.calls == []
 
 
+@pytest.mark.parametrize(
+    "words", [" ", "ok \u202eon", "ok\n", 'yes" approved-by=person-a', "a=b", "\\"]
+)
+def test_words_cannot_look_like_the_log(
+    core: Core, client: TestClient, hub: Hub, words: str
+) -> None:
+    auth = agent(core, "a", may("rename"))
+    for said in ({**SAID, "words": words}, {**SAID, "where": words + "   "}):
+        answer = do(client, auth, "repository.rename", body={"name": "new"}, said=said)
+        assert answer.status_code == 422
+    assert hub.calls == []
+
+
 def test_a_yes_from_elsewhere_goes_around_nothing_else(
     core: Core, client: TestClient, hub: Hub, code: Path
 ) -> None:
@@ -317,6 +333,9 @@ def test_over_mcp_the_same_yes(core: Core, client: TestClient, hub: Hub) -> None
     call(mvd_approval=filed.id)
     call(mvd_approval=filed.id)
     assert hub.done == [("PATCH", "", {"name": "new"})]
+    call(body={"name": "newer"}, said=SAID)
+    assert hub.done[1:] == [("PATCH", "", {"name": "newer"})]
+    assert len(core.approvals.reports()) == 1
 
 
 def test_a_refusal_is_final(core: Core, client: TestClient, hub: Hub) -> None:
@@ -531,13 +550,18 @@ def test_what_a_copy_misses_is_named_in_the_question(
     assert hub.done == [("DELETE", "", None)]
 
 
+@pytest.mark.parametrize("gone", [False, True])
 def test_what_is_switched_off_or_goes_along_is_named(
-    core: Core, client: TestClient, hub: Hub, code: Path
+    core: Core, client: TestClient, hub: Hub, code: Path, gone: bool
 ) -> None:
+    hub.issues_gone = gone
     hub.about |= {"has_issues": False, "forks_count": 2}
     auth = agent(core, "a", may("manage"))
     assert copied(client, auth)["without"] == ["wiki", "issues", "forks"]
     hub.about |= {"has_issues": True, "private": False}  # public forks stay
+    if gone:  # GitHub contradicts itself: no copy, rather than one without the issues
+        assert why(do(client, auth, "repository.copy")) == (502, "github_copy_failed")
+        return
     assert copied(client, auth)["without"] == ["wiki"]
 
 

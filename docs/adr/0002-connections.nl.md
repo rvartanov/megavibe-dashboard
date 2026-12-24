@@ -195,8 +195,8 @@ hieronder; besluiten 1, 2 en 7 zijn er niet voor nodig.
      van het recht dat een persoon gaf; de tekst legt vast wanneer het gebruikt is. Modus `approve`
      sluit deze weg.
    - Verwijderen rust op een volledige kopie op de server die MVD zelf maakte en controleerde. Het
-     verzoek noemt die kopie, dus het ja geldt voor de repository zoals die toen was; veranderde
-     er daarna iets, dan weigert MVD, en een nieuwe kopie vraagt een nieuw ja. Geen recht en geen
+     verzoek noemt die kopie, dus een goedkeuring in MVD geldt voor de repository zoals die toen was; veranderde
+     er daarna iets, dan weigert MVD, en een nieuwe kopie vraagt een nieuwe goedkeuring. Geen recht en geen
      ja gaat daaromheen.
    - Wat de kopie niet kon bevatten of vinden, staat in het verzoek, zodat de persoon het leest.
    - Niet gekozen: goedkeuren met een bericht in een gesprek van MVD zelf (een tweede manier naast

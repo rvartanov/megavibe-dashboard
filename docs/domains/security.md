@@ -345,7 +345,7 @@ of its own and takes a person's yes, every time:
 **What is a hard limit and what is an agreement.** The first way is hard. The second is an agreement:
 MVD cannot check that the person said it, so an agent that is wrong, misled or lying gets through.
 Whoever gives the grant chooses: mode `approve` allows only the first way, mode `report` or `free`
-both. The hard limits that stay in either case are the copy, the one repository and step, and the log.
+both. A new grant has mode `free` unless you choose another. The hard limits that stay in either case are the copy, the one repository and step, and the log.
 
 - **A copy before deleting.** `repository.copy` (with `security.github.manage`) writes
   `repository-copies/<owner>__<name>__<time>/` in the data directory: `code.bundle` with every
@@ -353,7 +353,7 @@ both. The hard limits that stay in either case are the copy, the one repository 
   milestones, releases and their files, and `about.json` with counts and checksums. Deleting is
   refused (`github_copy_first`) without a whole copy of at most seven days old, or when something
   changed after it: a push, the wiki, an issue, a comment, a label, a milestone or a release. A new
-  copy has another name, so it takes a new yes. Making one can take minutes; asking again gives the
+  copy has another name, so it takes a new approval. Making one can take minutes; asking again gives the
   copy that is there.
 - **Named in `missing`:** `wiki` when GitHub shows no wiki (it says the same when there is none),
   `lfs` when any commit used Git LFS, `discussions` when they are on, `issues` when they are switched

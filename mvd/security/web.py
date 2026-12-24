@@ -20,7 +20,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request, status
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from mvd.core.context import Core
 from mvd.core.identity import Principal
@@ -80,6 +80,14 @@ class Said(BaseModel):
     where: str = Field(
         min_length=3, max_length=200, description="the chat, message or call, and when"
     )
+
+    @field_validator("words", "where")
+    @classmethod
+    def _plain(cls, text: str) -> str:
+        """It stands in the log next to what MVD itself wrote and may not look like that."""
+        if not text.strip() or not text.isprintable() or set(text) & set('"=\\'):
+            raise ValueError("plain visible text, without double quotes, = or backslash")
+        return text
 
 
 class ManageRequest(BaseModel):
@@ -189,7 +197,7 @@ def github_manage_one(core: Core, who: Principal, body: ManageRequest) -> dict[s
         at_least = Mode.APPROVE
         if body.said is not None:
             at_least = Mode.REPORT
-            detail += f" yes={body.said.words!r} where={body.said.where!r}"
+            detail += f' yes="{body.said.words}" where="{body.said.where}"'
     data = core.store.path.parent
     with _github_errors():
         if core.permissions.allowed(who, action, scope):

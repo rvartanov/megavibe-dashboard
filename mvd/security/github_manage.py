@@ -364,6 +364,8 @@ def _check_step(operation: str, sent: Mapping[str, Any]) -> None:
     if operation == VISIBILITY and sent["visibility"] not in ("public", "private"):
         raise ValueError("visibility is public or private")
     if operation == "repository.rename":
+        if not isinstance(sent["name"], str):
+            raise ValueError("name is a text")
         repository(f"x/{sent['name']}")
     if operation == DELETE and "without" in sent:
         without = sent["without"]
@@ -378,6 +380,8 @@ def _check_step(operation: str, sent: Mapping[str, Any]) -> None:
         config = sent["config"]
         if not isinstance(config, dict) or set(config) - {"url", "content_type", "secret"}:
             raise ValueError("config has url, content_type and secret")
+        if not all(isinstance(one, str) for one in config.values()):
+            raise ValueError("config holds texts")
         url = config.get("url")
         if not isinstance(url, str) or urlsplit(url).scheme != "https":
             raise ValueError("config needs a url that starts with https")

@@ -90,6 +90,19 @@ def _all(get: Get, path: str) -> list[Any]:
     raise _incomplete("a list is too long")
 
 
+def _allowing(get: Get, about: Mapping[str, Any]) -> Get:
+    """``get``, but a list of issues that GitHub calls gone is empty when they are switched off;
+    the copy names them as missing."""
+
+    def ask(path: str) -> tuple[int, Any]:
+        code, answer = get(path)
+        if code == 410 and path.startswith("/issues") and about.get("has_issues") is False:
+            return 200, []
+        return code, answer
+
+    return ask
+
+
 def _digest(what: Any) -> str:
     return hashlib.sha256(json.dumps(what, sort_keys=True).encode()).hexdigest()
 
@@ -100,12 +113,13 @@ def marks(read: Reader, name: str) -> dict[str, Any]:
     about = _get(read.get, "")
     if not isinstance(about, dict) or not about.get("id"):
         raise GithubError("github_unavailable", "GitHub's answer cannot be read")
+    get = _allowing(read.get, about)
     found: dict[str, Any] = {key: about.get(key) for key in _ITSELF}
     # Private forks go with a private repository, so a new one counts.
     found["forks"] = about.get("forks_count") if about.get("private") else None
     try:
         for path in _LAST:
-            last = _get(read.get, f"{path}sort=updated&direction=desc&per_page=1")
+            last = _get(get, f"{path}sort=updated&direction=desc&per_page=1")
             found[path] = [[one["id"], one["updated_at"]] for one in last]
         for path, keys in _TELLS.items():
             seen = [
@@ -113,7 +127,7 @@ def marks(read: Reader, name: str) -> dict[str, Any]:
                     [one.get(key) for key in keys],
                     [[a["id"], a["size"], a.get("updated_at")] for a in one.get("assets", [])],
                 ]
-                for one in _all(read.get, path)
+                for one in _all(get, path)
             ]
             found[path] = _digest(seen)
     except (AttributeError, KeyError, TypeError):
@@ -253,7 +267,8 @@ def _fill(read: Reader, folder: Path, work: Path, name: str) -> dict[str, Any]:
 
     settings.pop("temp_clone_token", None)
     write("settings.json", settings)
-    lists = {file: _all(read.get, path) for file, path in _LISTS.items()}
+    get = _allowing(read.get, settings)
+    lists = {file: _all(get, path) for file, path in _LISTS.items()}
     lists["reviews.json"] = [
         {"pull": pull["number"], "reviews": found}
         for pull in lists["pulls.json"]
