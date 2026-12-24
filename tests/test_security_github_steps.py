@@ -63,6 +63,7 @@ class Hub(FakeGithub):
         self.redirects = False
         self.ids: list[int] = []
         self.fails: int | str | None = None
+        self.answers: Any = None
         self.issues_gone: tuple[str, ...] = ()
         self.where = STORAGE
         self.done: list[tuple[str, str, Any]] = []
@@ -86,6 +87,8 @@ class Hub(FakeGithub):
                 raise httpx.ReadTimeout("made up")
             if self.fails:
                 return httpx.Response(int(self.fails))
+            if self.answers is not None:
+                return httpx.Response(201, json=self.answers)
             return httpx.Response(204)
         if not below:
             ident = self.ids.pop(0) if self.ids else self.about["id"]
@@ -297,11 +300,38 @@ def test_what_can_be_seen_before_does_not_use_up_the_yes(
     holds, hub.holds = hub.holds, {"metadata": "read"}
     assert why(do(client, ahead, "repository.rename", **asked)) == (502, "github_no_permission")
     assert trail(core)[-1][1:] == (
-        "github:acme/app repository.rename to=new github_no_permission",
+        "github:acme/app asked repository.rename to=new github_no_permission",
         "failed",
     )
     hub.holds = holds
     assert do(client, ahead, "repository.rename", **asked).status_code == 200
+
+
+def test_a_deletion_that_nobody_checked_is_not_done(
+    core: Core, client: TestClient, hub: Hub, code: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    auth = agent(core, "a", may("delete"), may("manage"))
+    body = copied(client, auth)
+    # The right arrives between the check and the step.
+    monkeypatch.setattr(core.permissions, "allowed", lambda *_: False)
+    assert do(client, auth, "repository.delete", said=SAID, body=body).status_code == 409
+    assert hub.done == []
+
+
+def test_an_approval_to_delete_outlives_a_look_that_fails(
+    core: Core, client: TestClient, hub: Hub, code: Path
+) -> None:
+    auth = agent(core, "a", may("delete"), may("manage"))
+    body = copied(client, auth)
+    ident = do(client, auth, "repository.delete", body=body).json()["detail"]["approval"]
+    core.approvals.decide(ident, approver(core), approve=True)
+    ahead = {**auth, "MVD-Approval": ident}
+    holds, hub.holds = hub.holds, {"metadata": "read"}
+    assert do(client, ahead, "repository.delete", body=body).status_code == 502
+    hub.holds = holds
+    assert do(client, ahead, "repository.delete", body=body).status_code == 200
+    assert do(client, ahead, "repository.delete", body=body).status_code == 403
+    assert hub.done == [("DELETE", "", None)]
 
 
 def test_the_one_who_asks_cannot_say_yes_in_mvd(core: Core, client: TestClient, hub: Hub) -> None:
@@ -497,6 +527,7 @@ def test_taking_access_away_takes_a_yes(
     assert hub.done == []
     assert yes(core, client, auth, operation, **target).status_code == 200
     assert hub.done == [("DELETE", path, None)]
+    assert do(client, auth, operation, **target, said=SAID).status_code == 200
 
 
 @pytest.mark.parametrize(
@@ -524,6 +555,17 @@ def test_the_address_of_a_webhook_stays_short(
         "config": {"url": shown, "content_type": "json"},
     }
     assert second == {"id": 6}
+
+
+def test_the_answer_to_a_new_webhook_is_short_too(core: Core, client: TestClient, hub: Hub) -> None:
+    config = {"url": "https://example.test/made-up-part", "content_type": "json"}
+    hub.answers = {"id": 5, "config": {**config, "token": "made-up-part"}}
+    auth = agent(core, "a", may("access"))
+    answer = yes(core, client, auth, "hook.give", body={"config": config})
+    assert answer.json()["answer"] == {
+        "id": 5,
+        "config": {"url": "https://example.test/…", "content_type": "json"},
+    }
 
 
 def test_not_public_with_a_runner(core: Core, client: TestClient, hub: Hub) -> None:

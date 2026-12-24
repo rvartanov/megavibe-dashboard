@@ -348,10 +348,11 @@ person and again right before the step.
    `{"words": "yes, delete it", "where": "project chat, 23-12-2026 16:15"}`. The step goes at once.
    The words and the place are in the audit log and under Reports.
 
-**A yes is used once, also when GitHub fails.** MVD checks what it can (the repository, the copy, the
-App's permissions, own runners) before it uses the yes up, and leaves the yes alone when that fails. After
+**An approval is used once, also when GitHub fails.** MVD checks what it can (the repository, the copy, the
+App's permissions, own runners) before it uses the approval up, and leaves it alone when that fails. After
 that it counts as used, whatever GitHub answers: GitHub may have done the step without saying so, and
-one yes never leads to two runs. Look at GitHub first, then ask again.
+one approval never leads to two runs. Look at GitHub first, then ask again. MVD cannot count a yes given
+elsewhere (`said`): whoever sends it along does so once, and asks the person again after a failure.
 
 **What is a hard limit and what is an agreement.** The first way is hard. The second is an agreement:
 MVD cannot check that the person said it, so an agent that is wrong, misled or lying gets through.
@@ -390,7 +391,8 @@ both. A new grant has mode `free` unless you choose another. The hard limits tha
 - **Taking access away** takes a yes as well: it can lock someone out or stop a deployment. A key, a
   webhook or an invitation goes by its number from the list, and that number is what the person sees.
 - **The address of a webhook** is shown as its host only (`https://example.test/…`), because the rest is
-  often a secret. In an approval it is whole: the person has to see where it goes.
+  often a secret. In an approval it is whole: the person has to see where it goes,
+  and who may read the audit log still finds it in the history of approvals.
 - **In an approval** the `secret` of a webhook is masked; a public SSH key is shown.
 
 ## The Vault page

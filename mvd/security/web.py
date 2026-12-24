@@ -101,7 +101,9 @@ class ManageRequest(BaseModel):
     name: str | None = Field(None, max_length=255, description="the branch, secret or variable")
     environment: str | None = Field(None, max_length=255)
     number: int | None = Field(
-        None, description="the ruleset, runner, workflow, run or alert, from its list"
+        None,
+        description="the ruleset, runner, workflow, run, alert, key, hook or invitation,"
+        " from its list",
     )
     body: dict[str, Any] | None = Field(None, description="the fields, as in GitHub's REST API")
     repository_id: int | None = Field(
@@ -208,13 +210,13 @@ def github_manage_one(core: Core, who: Principal, body: ManageRequest) -> dict[s
             detail += f' yes="{body.said.words}" where="{body.said.where}"'
     data = core.store.path.parent
     with _github_errors():
-        if step is not None and core.permissions.allowed(who, action, scope):
+        looked = step is not None and core.permissions.allowed(who, action, scope)
+        if looked:
             asking = github.Github(github.app_from(core.settings), transport=github.TRANSPORT)
             try:
                 github_manage.ready(asking, data, owner, name, wanted, body.repository_id)
             except github.GithubError as exc:
-                target = f"{scope} {wanted.summary} {exc.code}"
-                core.audit.append(who.actor, action, target, "failed")
+                core.audit.append(who.actor, action, f"{scope} {detail} {exc.code}", "failed")
                 raise
         app = perform(
             core,
@@ -225,6 +227,10 @@ def github_manage_one(core: Core, who: Principal, body: ManageRequest) -> dict[s
             detail=detail,
             at_least=at_least,
         )
+        if step is not None and not looked:
+            # The right came between the two: nothing was checked, so nothing is done.
+            core.audit.append(who.actor, action, f"{scope} {wanted.summary} not checked", "failed")
+            raise HTTPException(status.HTTP_409_CONFLICT, "the right is new: ask again")
         try:
             done = github_manage.run(
                 github.Github(app, transport=github.TRANSPORT),
