@@ -506,7 +506,7 @@ class Permissions:
                 f"UPDATE {table} SET mode = ? WHERE id = ?",  # noqa: S608 (fixed table name)
                 (mode.value, grant_id),
             )
-            # In this mode it is a new decision, by whoever changed it.
+            # A new decision on how it works; not on whether it was given.
             given.record(conn, grant_id, changed=True)
         return True
 

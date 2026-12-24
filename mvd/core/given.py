@@ -64,8 +64,8 @@ TABLES = (
 @dataclass(frozen=True)
 class Given:
     """The last decision on a grant or an assignment. ``person`` is a principal id.
-    ``first_at``: when a person decided to give it at all; a later change of its mode keeps
-    that as it was, also when nobody had decided it."""
+    ``first_at``: when a person decided to give it at all, kept through later changes of its
+    mode; None while no person did."""
 
     way: Way
     person: str | None
@@ -96,16 +96,19 @@ def giving(way: Way | None, person: str | None = None) -> Iterator[None]:
 
 def record(conn: sqlite3.Connection, subject: str, *, changed: bool = False) -> None:
     """Record how the grant or assignment ``subject`` came about, or how it was changed: the
-    last decision counts. An unknown way leaves nothing of an earlier one. ``changed``: it was
-    there already, so this decides how it works and not that it was given."""
+    last decision counts. An unknown way leaves nothing of an earlier one.
+
+    ``changed``: it was there already, so this decides how it works and not that it was given.
+    While no person decided that, a change leaves the record alone: what came from the server
+    goes on waiting for the yes, and what was not recorded stays so."""
     now = _giving.get()
     before = of(conn, subject) if changed else None
+    if changed and (before is None or before.first_at is None):
+        return
     conn.execute("DELETE FROM given WHERE subject = ?", (subject,))
     if now is not None:
         made = Given(now[0], now[1], utc_now())
-        first = made.decided_at
-        if changed:
-            first = before.first_at if before is not None else None
+        first = before.first_at if before is not None else made.decided_at
         conn.execute(
             "INSERT INTO given (subject, way, person, at, first_at) VALUES (?, ?, ?, ?, ?)",
             (subject, made.way.value, made.person, made.at, first),

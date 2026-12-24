@@ -128,6 +128,7 @@ def _one(
     decided = (
         one is not None
         and one.decided_at is not None
+        and one.first_at is not None
         and "group" not in through
         and (assignments is None or any(_role_decided(conn, a, one) for a in assignments))
     )

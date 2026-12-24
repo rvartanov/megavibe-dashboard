@@ -247,7 +247,15 @@ def test_an_approval_names_who_approved_and_a_mode_is_a_new_decision(
     [one] = rights(client, reads)
     assert (one["how"], one["decided_by_person"]) == ("not_recorded", False)
     ok(client.put(f"/api/core/grants/{grant}/mode", json={"mode": "free"}, headers=me))
-    assert rights(client, reads)[0]["how"] == "session"
+    [one] = rights(client, reads)
+    assert (one["how"], one["decided_by_person"]) == ("not_recorded", False)
+    # A change the person makes to what they gave is theirs too.
+    ok(client.delete(f"/api/core/grants/{grant}", headers=me))
+    path = f"/api/core/principals/{agent.id}/grants"
+    grant = ok(client.post(path, json=body, headers=me))["id"]
+    ok(client.put(f"/api/core/grants/{grant}/mode", json={"mode": "report"}, headers=me))
+    [one] = rights(client, reads)
+    assert (one["how"], one["mode"], one["decided_by_person"]) == ("session", "report", True)
 
 
 def test_what_mvd_cannot_show_is_nobodys_decision(core: Core, client: TestClient) -> None:
@@ -316,6 +324,7 @@ def test_a_mode_change_does_not_make_the_giving_a_persons_decision(
     held = core.roles.assign(role, by=who, principal=agent).id  # not recorded, and first
     token = core.identities.issue_token(agent.id, "r", assignment=held)[1]
     reads = {"Authorization": f"Bearer {token}"}
+    how = "server" if server else "not_recorded"
     if server:
         grant = on_server(core, who, role, READ)
     else:
@@ -323,7 +332,21 @@ def test_a_mode_change_does_not_make_the_giving_a_persons_decision(
     for mode in ("report", "free"):
         ok(client.put(f"/api/core/grants/{grant}/mode", json={"mode": mode}, headers=me))
         [one] = rights(client, reads)
-        assert (one["how"], one["decided_by_person"]) == ("session", False)
+        assert (one["how"], one["decided_by_person"]) == (how, False)
+    # The same for a right of the agent itself, and for a role the person put it in.
+    with given.giving(given.Way.SERVER if server else None, who.id):
+        own = core.permissions.grant(agent, by=who, pattern=READ).id
+    ok(client.put(f"/api/core/grants/{own}/mode", json={"mode": "report"}, headers=me))
+    itself = {"Authorization": f"Bearer {core.identities.issue_token(agent.id, 't')[1]}"}
+    [one] = rights(client, itself)
+    assert (one["how"], one["decided_by_person"]) == (how, False)
+    joined = connect(client, me, role, "agent-b")
+    ok(client.put(f"/api/core/grants/{grant}/mode", json={"mode": "report"}, headers=me))
+    [one] = rights(client, joined)
+    assert (one["how"], one["decided_by_person"]) == (how, False)
+    # What came from the server still waits for the yes.
+    waits = ok(client.get("/api/core/given", headers=me))["to_confirm"]
+    assert len(waits) == (2 if server else 0)
 
 
 def test_a_yes_still_holds_after_a_mode_change(core: Core, client: TestClient) -> None:
