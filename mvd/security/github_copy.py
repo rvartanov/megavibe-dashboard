@@ -466,7 +466,7 @@ def _tidy_one(core: Core, folder: Path) -> None:
     # One that a person gave another name is theirs and stays.
     if old and ours:
         leaving = folder.with_name(LEAVING + folder.name)
-        if leaving.exists():
+        if os.path.lexists(leaving):
             raise FileExistsError(leaving.name)  # the log must not say that this one went
         # Written down first: nothing goes without it.
         target = f"{scope} copy={folder.name} goes after {KEEP.days} days"
