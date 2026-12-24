@@ -16,7 +16,6 @@ import hashlib
 import json
 import logging
 import os
-import re
 import shutil
 import subprocess
 import tempfile
@@ -38,8 +37,6 @@ FRESH = timedelta(days=7)
 # After this a copy goes by itself: the maintainer chose it, as long as GitHub can bring a deleted
 # repository back.
 KEEP = timedelta(days=90)
-# The name MVD gives a copy; one that a person renamed is theirs and stays.
-_NAMED = re.compile(r".+__.+__\d{8}T\d{12}")
 # In front of the name of a copy on its way out; what a stopped round left goes at the next.
 LEAVING = ".leaving-mvd-"
 GIT_SECONDS = 900
@@ -389,6 +386,11 @@ def still_good(read: Reader, copy: tuple[Path, dict[str, Any]]) -> None:
         )
 
 
+def _name(repository: str, made: datetime) -> str:
+    """The name MVD gives the directory of a copy."""
+    return f"{repository.replace('/', '__')}__{made:%Y%m%dT%H%M%S%f}"
+
+
 def make(hub: Github, data: Path, owner: str, name: str) -> dict[str, Any]:
     """Copy a repository, or answer with the copy there is when nothing changed since."""
     full = f"{owner}/{name}"
@@ -408,7 +410,7 @@ def make(hub: Github, data: Path, owner: str, name: str) -> dict[str, Any]:
             # ``.part`` until it is whole; what a stopped server left of one goes.
             for old in root.glob("*.part"):
                 shutil.rmtree(old, ignore_errors=True)
-            folder = root / f"{owner}__{name}__{now:%Y%m%dT%H%M%S%f}"
+            folder = root / _name(full, now)
             part = ensure_private_dir(root / f"{folder.name}.part")
             try:
                 with tempfile.TemporaryDirectory(dir=part) as work:
@@ -450,17 +452,23 @@ def _tidy_one(core: Core, folder: Path) -> None:
     if folder.name.startswith(LEAVING):
         shutil.rmtree(folder)
         return
-    if not _NAMED.fullmatch(folder.name):
+    if folder.suffix == ".part":  # being made, or for the next copy to clear
         return
     try:
         about = json.loads((folder / ABOUT).read_text("utf-8"))
-        old = datetime.fromisoformat(about["made_at"]) < datetime.now(UTC) - KEEP
+        made = datetime.fromisoformat(about["made_at"])
+        old = made < datetime.now(UTC) - KEEP
+        ours = folder.name == _name(about["repository"], made)
         scope = scope_of(*about["repository"].split("/"))
     except (AttributeError, OSError, ValueError, KeyError, TypeError):
         log.warning("a copy of a repository cannot be read, so it stays: %s", folder.name)
         return
-    if old:
+    # One that a person gave another name is theirs and stays.
+    if old and ours:
+        leaving = folder.with_name(LEAVING + folder.name)
+        if leaving.exists():
+            raise FileExistsError(leaving.name)  # the log must not say that this one went
         # Written down first: nothing goes without it.
         target = f"{scope} copy={folder.name} goes after {KEEP.days} days"
         core.audit.append("system:mvd", GITHUB_MANAGE, target, "ok")
-        shutil.rmtree(folder.rename(folder.with_name(LEAVING + folder.name)))
+        shutil.rmtree(folder.rename(leaving))

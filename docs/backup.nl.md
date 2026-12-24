@@ -81,7 +81,6 @@ De sleutel `files-master` hoort bij de kluissleutel, niet in deze back-up.
 GitHub verwijdert ([domains/security.md](domains/security.md#big-steps-at-github)). Het zijn
 gewone bestanden met privécode: neem ze versleuteld mee, zoals de rest. MVD heeft ze niet nodig om
 te starten. MVD verwijdert een kopie na 90 dagen; in een back-up blijft die zo lang als de back-up zelf.
-Geef een oudere kopie die je terugzet eerst een andere naam, anders verwijdert MVD die binnen het uur.
 
 ## Terugzetten
 
@@ -89,7 +88,9 @@ Geef een oudere kopie die je terugzet eerst een andere naam, anders verwijdert M
    0600, van de gebruiker waaronder MVD draait).
 2. Controleer allebei: `mvd backup verify --database NIEUW/mvd.db` en
    `mvd files check --data NIEUW --decrypt 20`, met de sleutel zoals MVD die krijgt.
-3. Zet de map op zijn plaats, start MVD en kijk bij Instellingen > Bestanden.
+3. Geef een kopie in `repository-copies/` die ouder is dan 90 dagen en die je wilt houden een andere
+   naam, anders verwijdert MVD die binnen het uur.
+4. Zet de map op zijn plaats, start MVD en kijk bij Instellingen > Bestanden.
 
 Na een echt herstel is een apparaat dat ná de back-up is uitgelogd weer ingelogd: gebruik
 **Alle andere apparaten uitloggen** onder Account.

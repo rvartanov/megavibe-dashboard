@@ -77,7 +77,6 @@ The key `files-master` belongs with the vault key, not in this backup.
 repository at GitHub ([domains/security.md](domains/security.md#big-steps-at-github)). They are
 plain files with private code: copy them along, encrypted like the rest. MVD does not need them to start.
 MVD removes a copy after 90 days; a backup keeps it as long as the backup itself.
-Give an older copy that you put back another name first, or MVD removes it within the hour.
 
 ## Restore
 
@@ -85,7 +84,9 @@ Give an older copy that you put back another name first, or MVD removes it withi
    files 0600, of the user MVD runs as).
 2. Check both: `mvd backup verify --database NEW/mvd.db` and
    `mvd files check --data NEW --decrypt 20`, with the key as MVD gets it.
-3. Move the directory into place, start MVD and look at Settings > Files.
+3. Give a copy in `repository-copies/` that is older than 90 days and that you want to keep another
+   name, or MVD removes it within the hour.
+4. Move the directory into place, start MVD and look at Settings > Files.
 
 After a real restore, a device that was signed out after the backup was made is signed in
 again: use **Sign out all other devices** under Account.

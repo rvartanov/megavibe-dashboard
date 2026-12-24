@@ -385,6 +385,7 @@ both. A new grant has mode `free` unless you choose another. The hard limits tha
   into the backup. To keep one longer, or to work from
   one that came back from a backup, give its directory another name: MVD only removes what still has the
   name it gave. A copy whose `about.json` cannot be read stays.
+  Names that start with `.leaving-mvd-` are for copies on their way out: what has one goes.
 - **Public is for good:** who copied it keeps it. Look through the code and its history for secrets
   first. It is refused while the repository has runners of its own;
   MVD does not see the runners of an organization. Going private loses stars and
