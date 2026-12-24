@@ -80,7 +80,7 @@ De sleutel `files-master` hoort bij de kluissleutel, niet in deze back-up.
 `repository-copies/` in de datamap bevat de kopieën die MVD maakt voordat het een repository bij
 GitHub verwijdert ([domains/security.md](domains/security.md#big-steps-at-github)). Het zijn
 gewone bestanden met privécode: neem ze versleuteld mee, zoals de rest. MVD heeft ze niet nodig om
-te starten.
+te starten. MVD verwijdert een kopie na 90 dagen; in een back-up blijft die zo lang als de back-up zelf.
 
 ## Terugzetten
 

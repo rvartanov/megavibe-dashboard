@@ -14,6 +14,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import logging
 import os
 import shutil
 import subprocess
@@ -24,13 +25,19 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from mvd.core.context import Core
 from mvd.core.paths import ensure_private_dir
-from mvd.security.github import Github, GithubError, Reader
+from mvd.security.actions import GITHUB_DELETE
+from mvd.security.github import Github, GithubError, Reader, scope_of
 
 DIRECTORY = "repository-copies"
 ABOUT = "about.json"
 # A copy this old no longer counts for deleting; one that is not up to date never does.
 FRESH = timedelta(days=7)
+# After this a copy goes by itself: the maintainer chose it, as long as GitHub can bring a deleted
+# repository back.
+KEEP = timedelta(days=90)
+OLD = ".old"  # a copy on its way out: no longer one, and gone at the next round if this one stops
 GIT_SECONDS = 900
 MAX_PAGES = 1000
 SPARE = 2 * 1024**3  # stays free on the disk
@@ -63,6 +70,7 @@ _LAST = ("/issues?state=all&", "/pulls?state=all&", "/issues/comments?", "/pulls
 Get = Callable[[str], tuple[int, Any]]
 
 _one_at_a_time = threading.Lock()
+log = logging.getLogger(__name__)
 
 
 def _incomplete(why: str) -> GithubError:
@@ -314,7 +322,7 @@ def _found(root: Path, name: str, copy: object = None) -> tuple[Path, dict[str, 
     """The newest copy of a repository that is whole and not too old, or the one named."""
     best: tuple[Path, dict[str, Any]] | None = None
     for file in root.glob(f"*/{ABOUT}"):
-        if file.parent.suffix == ".part" or copy not in (None, file.parent.name):
+        if file.parent.suffix in (".part", OLD) or copy not in (None, file.parent.name):
             continue
         try:
             about = json.loads(file.read_text("utf-8"))
@@ -408,5 +416,35 @@ def make(hub: Github, data: Path, owner: str, name: str) -> dict[str, Any]:
                     raise _incomplete("it could not be written or read") from None
                 raise
             return _shown(folder, about)
+    finally:
+        _one_at_a_time.release()
+
+
+def tidy(core: Core) -> None:
+    """The round of the server, hourly: copies older than :data:`KEEP` go. What does not say how
+    old it is stays, for a person to look at."""
+    root = core.store.path.parent / DIRECTORY
+    if not root.is_dir() or not _one_at_a_time.acquire(blocking=False):
+        return
+    try:
+        for left in root.glob(f"*{OLD}"):
+            shutil.rmtree(left)
+        for file in root.glob(f"*/{ABOUT}"):
+            folder = file.parent
+            if folder.suffix == ".part" or folder.is_symlink():
+                continue
+            try:
+                about = json.loads(file.read_text("utf-8"))
+                made = datetime.fromisoformat(about["made_at"])
+                scope = scope_of(*about["repository"].split("/"))
+                if made >= datetime.now(UTC) - KEEP:
+                    continue
+            except (AttributeError, OSError, ValueError, KeyError, TypeError):
+                log.warning("a copy of a repository cannot be read, so it stays: %s", folder.name)
+                continue
+            going = folder.rename(folder.with_name(folder.name + OLD))
+            target = f"{scope} copy={folder.name} removed after {KEEP.days} days"
+            core.audit.append("system:mvd", GITHUB_DELETE, target, "ok")
+            shutil.rmtree(going)
     finally:
         _one_at_a_time.release()

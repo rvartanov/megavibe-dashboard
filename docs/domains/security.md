@@ -380,8 +380,9 @@ both. A new grant has mode `free` unless you choose another. The hard limits tha
 - **Getting it back.** Within 90 days a person can restore most deleted repositories at GitHub
   (Settings, Repositories, Deleted repositories). From the copy: `git clone --mirror code.bundle`,
   then `git push --mirror` to a new repository; issues are only there to read.
-- **MVD never removes a copy.** It holds private code in the clear, readable by MVD's user only.
-  Take the directory into the backup, and remove a copy by hand when it is no longer needed.
+- **MVD removes a copy after 90 days**, by itself, and writes that in the audit log. It looks every hour.
+  Until then a copy holds private code in the clear, readable by MVD's user only: take the directory
+  into the backup. To keep one longer, copy it elsewhere. A copy whose `about.json` cannot be read stays.
 - **Public is for good:** who copied it keeps it. Look through the code and its history for secrets
   first. It is refused while the repository has runners of its own;
   MVD does not see the runners of an organization. Going private loses stars and

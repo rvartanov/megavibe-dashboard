@@ -191,6 +191,8 @@ decisions 1, 2 and 7 are not needed for it.
      GitHub can have done a step without a clear answer, and one approval may never lead to two runs.
      So MVD checks what it can first, and a failure after that takes a new
      approval. A yes given elsewhere cannot be counted; that is part of the agreement above.
+   - A copy goes by itself after 90 days (added 24-12-2026), as long as GitHub can bring a deleted
+     repository back. The maintainer chose this over asking each time and over keeping everything.
    - What the copy could not hold or find is named in the request, so the person reads it.
    - Not chosen: an approval by a message in a chat of MVD's own (a second way to approve next to
      the button), a waiting time before a deletion (the copy and GitHub's 90 days do more), and a sign-in

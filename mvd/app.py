@@ -104,6 +104,7 @@ from mvd.monitoring import registry as monitoring_registry_file
 from mvd.security import backup as security_backup
 from mvd.security import compat as security_compat
 from mvd.security import github as security_github
+from mvd.security import github_copy as security_github_copy
 from mvd.security import importer as security_importer
 from mvd.security import reads as security_reads
 from mvd.security import service as security_service
@@ -703,6 +704,11 @@ async def _send_wakes(core: Core) -> None:
                 await anyio.to_thread.run_sync(files_domain.tidy, core)
             except Exception:  # a store hiccup must not stop the loop
                 log.exception("tidying the drop boxes failed")
+            try:
+                # Copies of repositories from before a deletion, after 90 days.
+                await anyio.to_thread.run_sync(security_github_copy.tidy, core)
+            except Exception:  # a full or missing disk must not stop the loop
+                log.exception("cleaning up copies of repositories failed")
         await anyio.sleep(WAKE_INTERVAL)
 
 
