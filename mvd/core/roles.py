@@ -27,6 +27,7 @@ import sqlite3
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 
+from mvd.core import given
 from mvd.core.identity import (
     NAME,
     Identities,
@@ -508,6 +509,7 @@ class Roles:
                 assignment.ends_at,
             ),
         )
+        given.record(conn, assignment.id)
         return assignment
 
     def connect(
@@ -565,6 +567,7 @@ class Roles:
                 " VALUES (?, ?, ?, NULL, ?, ?)",
                 (assignment.id, role.id, entity.id, by.actor, utc_now()),
             )
+            given.record(conn, assignment.id)
             if via is None:
                 return entity, assignment, None
             try:

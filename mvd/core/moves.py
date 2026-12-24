@@ -29,6 +29,7 @@ import sqlite3
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 
+from mvd.core.given import Way, giving, record
 from mvd.core.identity import Restriction, principal_groups
 from mvd.core.permissions import (
     MAX_EXCLUDED,
@@ -290,15 +291,17 @@ def _give(
         conn.execute(
             "INSERT INTO grant_entry (id, pattern, scope, mode, granted_by, granted_at, principal)"
             " VALUES (?, ?, ?, ?, ?, ?, ?)",
-            ("g_" + secrets.token_hex(8), *values),
+            (grant := "g_" + secrets.token_hex(8), *values),
         )
     else:
         column = "role" if kind == "role" else "grp"
         conn.execute(
             "INSERT INTO holder_grant (id, pattern, scope, mode, granted_by, granted_at,"  # noqa: S608
             f" {column}) VALUES (?, ?, ?, ?, ?, ?, ?)",
-            ("hg_" + secrets.token_hex(8), *values),
+            (grant := "hg_" + secrets.token_hex(8), *values),
         )
+    with giving(Way.MVD):
+        record(conn, grant)
 
 
 def left(perms: Permissions, scope: str) -> None:

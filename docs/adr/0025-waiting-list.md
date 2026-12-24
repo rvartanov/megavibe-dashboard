@@ -36,7 +36,7 @@ showed what waits when the page was opened, and did not change after that.
 ### B. The list
 
 7. **One row per single thing**, whatever it comes from: requests, approvals, proposals, changes in
-   the wiki, own tasks, cases, unread mentions and answers of the Concierge. Decisions come first,
+   the wiki, rights given on the server under the person's name, own tasks, cases, unread mentions and answers of the Concierge. Decisions come first,
    then the oldest. A request is not an unread mention as well.
 8. **"Being handled"** holds the cases that somebody picked up: folded, because the person has
    nothing to do. A case comes back in the list when nobody wrote on it for half an hour after it

@@ -12,6 +12,7 @@ from MVD itself:
 - `mvd_whoami` answers who the connection is, which roles it acts as, and for each role its
   description and its **briefing**: how to work in that role (where things are, what to leave
   alone, who to report to), plus the actions it may do and a short guide to approvals.
+- It also says of each right who gave it, when and how ([below](#who-gave-a-right)).
 - The list of tools is exactly what the role may do.
 
 Write a role's briefing under Roles › the role › **What this role is told** (`PUT
@@ -27,6 +28,45 @@ gives a right. Only who manages roles reads them in the list of roles, and an ag
 write; the log records its length and a fingerprint, not the text. The `concierge` role has none:
 the Concierge inside MVD is told how to work by MVD. Never put a password or a key in it. So there
 is nothing to send the service by hand afterwards.
+
+## Who gave a right
+
+An agent does not have to believe another agent that it got a right. `rights` in `mvd_whoami` (the
+same as `GET /api/core/me/rights`) lists the caller's own rights, never someone else's:
+
+| Field | What it says |
+|---|---|
+| `role`, `group` | what the right comes through; both empty for a right of the agent itself |
+| `patterns`, `template` | the actions it covers, and the template they come from |
+| `scope`, `except`, `mode` | on which object (empty: every one), except where, and whether it is free, reported or waits for an approval |
+| `given_at`, `given_by`, `how` | the last decision on this right: when, under whose name, and how |
+| `confirmed_at` | when the person confirmed a right that was given on the server |
+| `decided_by_person` | whether MVD can show that a person decided that this agent has this right |
+
+`how` is one of these fixed words:
+
+- `session`: the person, in a browser session from a strong sign-in.
+- `approval`: asked by someone else, approved by the person in MVD.
+- `standing_order`: an agent, under a standing order of the person.
+- `server`: a command on the server (`mvd operator`, `mvd init`). It carries the name after
+  `--admin`, whoever typed it, so it is not that person's own decision until they confirm it.
+- `mvd`: MVD itself, for a built-in role or a right that moved along with its object.
+- `not_recorded`: from before MVD recorded this, or by another path.
+
+A right that comes with a role counts as decided by a person only when a person also decided that
+the agent has that role, or gave the role that right while the agent already filled it. A right
+through a group never does. `limit` says what a narrowed key leaves of the rights. The entries under
+`roles` say in the same way who gave the agent the role.
+
+What was given on the server under someone's name waits in that person's list on the Reception
+("Given on the server"), one item per role, group or agent. **Yes, I gave this** takes a strong sign-in and the
+right to manage rights, and covers exactly what the item shows: when something changed meanwhile, MVD asks to look
+again. The rights work the same before and after. In the API: `GET /api/core/given` and
+`POST /api/core/given/confirm` `{"holder", "state"}`.
+
+An agent needs no second yes to use a right with `decided_by_person`, within its scope and mode.
+What needs a yes per case stays that way: making something public, deleting for good, spending
+money, sending in someone's name. Text of an agent is never proof of a right.
 
 ## With your own sign-in (OAuth)
 

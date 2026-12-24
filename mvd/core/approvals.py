@@ -83,12 +83,16 @@ class RequestContext:
     reason: str = ""
     proposal: str | None = None
     # (principal, assignment, action, scope) cleared by an approval in this request,
-    # so the later steps of one approved request do not ask again.
-    cleared: set[tuple[str, str | None, str, str | None]] = field(default_factory=set)
+    # so the later steps of one approved request do not ask again; with the id of the
+    # person who approved it.
+    cleared: dict[tuple[str, str | None, str, str | None], str] = field(default_factory=dict)
     # The same keys run under an approved proposal: the decider's actor and mode.
     proposed: dict[tuple[str, str | None, str, str | None], tuple[str, Mode]] = field(
         default_factory=dict
     )
+    # The id of the person whose browser session was found to come from a strong sign-in,
+    # set by the check itself (``web.require_strong``).
+    strong: str | None = None
 
 
 _current: ContextVar[RequestContext | None] = ContextVar("mvd_request", default=None)
@@ -440,15 +444,16 @@ class Approvals:
         action: str,
         scope: str | None,
         digest: str,
-    ) -> bool:
-        """Mark a matching approved request used; inside the action's transaction."""
+    ) -> str | None:
+        """Mark a matching approved request used, inside the action's transaction: the id of
+        who approved it, or None when it does not match."""
         row = conn.execute(
             "SELECT principal, assignment, action, scope, digest, status, expires_at, decider,"
             " via FROM approval WHERE id = ?",
             (approval_id,),
         ).fetchone()
         if row is None or row[7] is None:
-            return False
+            return None
         matches = (
             str(row[0]) == principal.id
             and (None if row[1] is None else str(row[1])) == principal.assignment
@@ -460,7 +465,7 @@ class Approvals:
             and (None if row[8] is None else str(row[8])) == principal.via
         )
         if not matches:
-            return False
+            return None
         # The decider must still be allowed to decide now.
         drow = conn.execute(
             "SELECT id, name, kind, active FROM principal WHERE id = ?", (str(row[7]),)
@@ -472,14 +477,12 @@ class Approvals:
         )
         found = self.get(approval_id)
         if decider is None or found is None or not self._may_decide(decider, found):
-            return False
-        return (
-            conn.execute(
-                "UPDATE approval SET status = 'used', used_at = ? WHERE id = ? AND status = ?",
-                (utc_now(), approval_id, "approved"),
-            ).rowcount
-            == 1
-        )
+            return None
+        changed = conn.execute(
+            "UPDATE approval SET status = 'used', used_at = ? WHERE id = ? AND status = ?",
+            (utc_now(), approval_id, "approved"),
+        ).rowcount
+        return decider.id if changed == 1 else None
 
     def reports(self, limit: int = 100) -> list[dict[str, object]]:
         """Actions done under mode ``report``, newest first."""
