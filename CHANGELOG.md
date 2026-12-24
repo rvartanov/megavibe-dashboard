@@ -3,6 +3,8 @@
 ## Unreleased / Niet uitgebracht
 - The menu group and the block on the Reception called "Estate" are now called "Systems", and the explanations on the pages say in plain words what they mean. Addresses, the API and the task board keep their names (#300).
 - De menugroep en het blok op de Receptie met de naam "Estate" heten nu "Systemen", en de uitleg op de pagina's zegt in gewone woorden wat er bedoeld wordt. Adressen, de API en het takenbord houden hun naam (#300).
+- Copies that MVD made of repositories at GitHub go by themselves after 90 days; the audit log says which. Give its directory another name to keep it longer.
+- Kopieën die MVD maakte van repositories bij GitHub verdwijnen na 90 dagen vanzelf; het auditlogboek zegt welke. Geef de map een andere naam om een kopie langer te houden.
 - A yes for a big step at GitHub is for the repository itself, not for its name: the request names GitHub's number of it (`repository_id`). What can go wrong is checked before an approval is used up; after that it counts as used, also when GitHub fails.
 - Een ja voor een grote stap bij GitHub geldt voor de repository zelf, niet voor de naam: het verzoek noemt GitHubs nummer ervan (`repository_id`). Wat mis kan gaan is gecontroleerd voordat een goedkeuring verbruikt is; daarna telt die als gebruikt, ook als GitHub faalt.
 - The webhooks of a repository at GitHub are listed with the host of their address only, because the rest is often a secret.

@@ -6,9 +6,12 @@ from __future__ import annotations
 import base64
 import json
 import os
+import shutil
+import sqlite3
 import subprocess
 from collections.abc import Iterator
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -846,3 +849,135 @@ def test_one_copy_at_a_time(core: Core, client: TestClient, hub: Hub, code: Path
     with github_copy._one_at_a_time:
         assert why(do(client, auth, "repository.copy")) == (409, "github_copy_busy")
     assert do(client, auth, "repository.copy").status_code == 200
+
+
+def _aged(folder: Path, days: float) -> Path:
+    """The same copy, made earlier: its date and so its name."""
+    about = json.loads((folder / "about.json").read_text())
+    made = datetime.now(UTC) - timedelta(days=days)
+    about["made_at"] = made.isoformat()
+    (folder / "about.json").write_text(json.dumps(about))
+    return folder.rename(folder.with_name(github_copy._name(about["repository"], made)))
+
+
+def test_a_copy_goes_after_ninety_days(
+    core: Core, client: TestClient, hub: Hub, code: Path
+) -> None:
+    github_copy.tidy(core)  # nothing there yet
+    auth = agent(core, "a", may("manage"))
+    copied(client, auth)
+    hub.about["pushed_at"] = "2026-12-03T00:00:00Z"
+    copied(client, auth)
+    old, new = copies(core)
+    old, new = _aged(old, 90.01), _aged(new, 89.99)
+    before = len(trail(core))
+    github_copy.tidy(core)
+    assert copies(core) == [new]
+    [entry] = trail(core)[before:]
+    assert entry == (
+        "security.github.manage",
+        f"github:acme/app copy={old.name} goes after 90 days",
+        "ok",
+    )
+
+
+@pytest.mark.parametrize("about", ["", "[]", "{}", '{"made_at": "2020-01-01"}', None])
+def test_what_does_not_say_its_age_stays(core: Core, about: str | None) -> None:
+    folder = core.store.path.parent / github_copy.DIRECTORY / "acme__app__20200101T000000000000"
+    folder.mkdir(parents=True, mode=0o700)
+    if about is not None:
+        (folder / "about.json").write_text(about)
+    (folder / "code.bundle").write_text("x")
+    github_copy.tidy(core)
+    assert (folder / "code.bundle").exists()
+
+
+def test_a_link_among_the_copies_is_not_followed(
+    core: Core, client: TestClient, hub: Hub, code: Path, tmp_path: Path
+) -> None:
+    copied(client, agent(core, "a", may("manage")))
+    folder = _aged(copies(core)[0], 100)
+    outside = folder.rename(tmp_path / "outside")
+    folder.symlink_to(outside)
+    github_copy.tidy(core)
+    assert (outside / "about.json").exists()
+
+
+def test_what_a_stopped_round_left_goes_at_the_next(
+    core: Core, client: TestClient, hub: Hub, code: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    copied(client, agent(core, "a", may("manage")))
+    folder = _aged(copies(core)[0], 100)
+
+    def stops(_: Path) -> None:
+        raise OSError("made up")
+
+    with monkeypatch.context() as patch:
+        patch.setattr("mvd.security.github_copy.shutil.rmtree", stops)
+        github_copy.tidy(core)
+    assert [f.name for f in copies(core)] == [f".leaving-mvd-{folder.name}"]
+    assert trail(core)[-1][1].startswith("github:acme/app copy=")
+    github_copy.tidy(core)
+    assert copies(core) == []
+
+
+def test_no_line_says_that_a_copy_went_while_its_place_is_taken(
+    core: Core, client: TestClient, hub: Hub, code: Path
+) -> None:
+    copied(client, agent(core, "a", may("manage")))
+    folder = _aged(copies(core)[0], 100)
+    # A file: a round does not clear it, as a directory that cannot be removed.
+    folder.with_name(github_copy.LEAVING + folder.name).write_text("x")
+    before = trail(core)
+    github_copy.tidy(core)
+    assert folder.is_dir()
+    assert trail(core) == before
+
+
+def test_not_while_a_copy_is_being_made(
+    core: Core, client: TestClient, hub: Hub, code: Path
+) -> None:
+    copied(client, agent(core, "a", may("manage")))
+    folder = _aged(copies(core)[0], 100)
+    with github_copy._one_at_a_time:
+        github_copy.tidy(core)
+    assert copies(core) == [folder]
+
+
+def test_what_a_person_keeps_or_put_there_stays(
+    core: Core, client: TestClient, hub: Hub, code: Path
+) -> None:
+    copied(client, agent(core, "a", may("manage")))
+    folder = _aged(copies(core)[0], 100)
+    names = (f"{folder.name}.old", f"{folder.name}-keep", f"keep-{folder.name}")
+    kept = [folder.with_name(name) for name in names]
+    for one in kept:
+        shutil.copytree(folder, one)
+    note = folder.with_name("notes.old")
+    note.write_text("x")
+    github_copy.tidy(core)
+    assert copies(core) == sorted([*kept, note])
+
+
+def test_no_copy_goes_without_a_line_and_one_does_not_stop_the_rest(
+    core: Core, client: TestClient, hub: Hub, code: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    auth = agent(core, "a", may("manage"))
+    copied(client, auth)
+    hub.about["pushed_at"] = "2026-12-03T00:00:00Z"
+    copied(client, auth)
+    first, second = copies(core)
+    first, second = _aged(first, 100), _aged(second, 100)
+    append = core.audit.append
+
+    def once(actor: str, action: str, target: str, outcome: str) -> Any:
+        if first.name in target:
+            raise sqlite3.OperationalError("database is locked")
+        return append(actor, action, target, outcome)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(core.audit, "append", once)
+        github_copy.tidy(core)
+    assert copies(core) == [first]
+    github_copy.tidy(core)
+    assert copies(core) == []
