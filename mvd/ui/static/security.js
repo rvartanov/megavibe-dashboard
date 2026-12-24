@@ -99,9 +99,12 @@ function folderName(folder) {
   return at < 0 ? `<strong>${esc(folder)}</strong>` : `<span><span class="ds-muted">${esc(folder.slice(0, at).split("/").join(" / "))} /</span> <strong>${esc(folder.slice(at + 1))}</strong></span>`;
 }
 
-function folderCard(ctx, folder, reserved) {
+const countText = (ctx, count) =>
+  ctx.t(count === 0 ? "vault.count_none" : count === 1 ? "vault.count_one" : "vault.count", { count });
+
+function folderCard(ctx, folder, reserved, count) {
   const lock = reserved ? ` ${quietIcon(ctx, "shield", ctx.t("vault.reserved"))}<span class="ds-muted">${esc(ctx.t("vault.reserved"))}</span>` : "";
-  return `<li><details class="mvd-folder" ${groupAttr("vault-folders", "vault")} data-folder="${esc(folder)}"${reserved ? " data-reserved" : ""}><summary><span class="mvd-folder__mark" aria-hidden="true"></span>${quietIcon(ctx, "layout-grid", ctx.t("vault.folder"))}${folderName(folder)}${lock}</summary>
+  return `<li><details class="mvd-folder" ${groupAttr("vault-folders", "vault")} data-folder="${esc(folder)}"${reserved ? " data-reserved" : ""}><summary><span class="mvd-folder__mark" aria-hidden="true"></span>${quietIcon(ctx, "layout-grid", ctx.t("vault.folder"))}${folderName(folder)}${lock} <span class="ds-muted" data-count>${esc(countText(ctx, count))}</span></summary>
     <div class="mvd-folder__body" aria-live="polite"></div></details></li>`;
 }
 
@@ -109,9 +112,11 @@ export async function showSecurity(ctx) {
   await Promise.all(ICONS.map(ctx.loadIcon));
   let folders;
   let reserved = [];
+  let counts = {};
   try {
-    const answer = await ctx.json(`${API}/folders`);
+    const answer = await ctx.json(`${API}/folders?counts=true`);
     folders = answer.folders;
+    counts = answer.counts;
     reserved = answer.reserved || [];
   } catch (error) {
     if (error.signin) throw error;
@@ -134,7 +139,7 @@ export async function showSecurity(ctx) {
       <button class="ds-btn" type="submit">${ctx.icons.get("search") || ""} ${esc(ctx.t("vault.search.submit"))}</button></form>
     <div class="mvd-vault-found" aria-live="polite"></div>
     <h2>${esc(ctx.t("vault.folders"))}</h2>
-    ${folders.length ? `<ul class="mvd-tree mvd-folders">${folders.map((f) => folderCard(ctx, f, reserved.includes(f))).join("")}</ul>` : `<p class="ds-muted">${esc(ctx.t("vault.folders.empty"))}</p>`}
+    ${folders.length ? `<ul class="mvd-tree mvd-folders">${folders.map((f) => folderCard(ctx, f, reserved.includes(f), counts[f])).join("")}</ul>` : `<p class="ds-muted">${esc(ctx.t("vault.folders.empty"))}</p>`}
     ${addPanel({ id: "vault-folder-new", label: ctx.t("vault.folder.new"), quiet: true, body: `<form class="mvd-route-form ds-card" data-new-folder>
       <label class="ds-field"><span class="ds-label">${esc(ctx.t("vault.folder.name"))}</span>
       <input class="ds-input" name="name" required maxlength="128" autocomplete="off" spellcheck="false"><span class="ds-hint">${esc(ctx.t("vault.folder.name_hint"))}</span></label>
@@ -222,6 +227,8 @@ export async function showSecurity(ctx) {
       const answer = await ctx.json(`${API}/folders/${encodePath(details.dataset.folder)}/items`);
       replace(answer.reserved ? reservedBody(ctx, answer.items) : folderBody(ctx, details.dataset.folder, answer.items, extra, folderDetails.indexOf(details)));
       bindAddPanels(body);
+      // The count above the list follows what was just added.
+      details.querySelector("[data-count]").textContent = countText(ctx, answer.items.length);
     } catch (error) {
       if (error.signin) return location.reload();  // in a handler: the sign-in page
       replace(`<p class="ds-callout ds-callout--danger" role="alert">${esc(errorText(ctx, error))}</p>`);
