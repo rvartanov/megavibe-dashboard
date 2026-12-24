@@ -22,6 +22,14 @@ People sign in to MVD in one of these ways (ADR 0001, ADR 0010):
 - **A one-time link.** `mvd link --data DIR --origin https://<address> <name>` on the server
   prints a link that works once within 15 minutes. It is the way back in when nothing else
   works; afterwards add a passkey or set up a password.
+- **A new password on the server.** `mvd password --data DIR <name>` asks for a new password twice
+  and sets it. Without an authenticator app, or with `--new-authenticator` when it is lost, it sets up
+  a new one too. Other password sign-ins end. Passkeys, sign-ins made with a passkey, token or link, and
+  the mail address for recovery stay: after a lost device or a break-in, check those under Account.
+  It needs no mail, link or internet, so it is the way back in for the addresses at home too. Run it as
+  MVD's own user, in a terminal. Where `sudo` records what is typed or shown (`log_input`,
+  `log_output`), the password or the authenticator key ends up in that recording: start it there from a
+  shell that is not recorded.
 - **A first link from a maintainer.** `POST /api/core/principals/{id}/link` makes the same
   kind of one-time link, as People › Add person and the page of a person do, for another
   person who cannot sign in yet (no passkey, password,
@@ -59,8 +67,10 @@ mvd serve --origin https://mvd.example.test \
 
 A local address is https with a private IP address or a `.local` name, next to at least one
 `--origin`. You sign in there with name, password and the code of your authenticator app; set
-those up beforehand under Account. A code by mail needs the internet. A passkey belongs to the
-name it was made on, so it works on the usual address only. Pasted tokens, one-time links and
+those up beforehand under Account, or on the server with `mvd password`. A code by mail needs the internet. A passkey belongs to the
+name it was made on, so it works on the usual address only. A local address cannot get
+a passkey of its own: browsers allow none on an IP address, and on a `.local` name only with a certificate
+that you first install on every device. Pasted tokens, one-time links and
 "Remember this device" are closed there, and a remembered session does not count. The audit
 marks these sign-ins with `entrance=local` ([ADR 0013](adr/0013-entrances-hub-and-wiki.md)).
 
