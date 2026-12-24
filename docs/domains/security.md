@@ -66,7 +66,8 @@ the names, never values. A grant can leave folders out with exceptions (read eve
 Under `/api/security`, JSON:
 
 - `GET /folders`: the folders whose names the caller may see, and `reserved`: those kept for
-  MVD itself (below).
+  MVD itself (below). With `?counts=true` also `counts`: per folder how many items the caller may
+  see in it, without those in its subfolders.
 - `GET /folders/<folder>/items`: the item names in a folder, and `reserved` (true or false).
 - `POST /folders` `{"name"}`: create a folder (201).
 - `POST /secrets/read` `{"folder","name"}`: `{"value"}`.
@@ -386,7 +387,7 @@ both. A new grant has mode `free` unless you choose another. The hard limits tha
 
 ## The Vault page
 
-`#/vault` in the dashboard (menu Vault; the old `#/security` goes there) shows the folders a person may see and, when a folder opens, its
+`#/vault` in the dashboard (menu Vault; the old `#/security` goes there) shows the folders a person may see, each with how many items they may see in it, and, when a folder opens, its
 item names. A value appears only after a tap on Show, in a read-only field with Copy (the exact stored value) and Hide,
 and hides itself after a minute; it is never kept when the page changes. Change and Add an
 item use an explicit Save; values keep their line breaks (a key file, for example). When the passkey sign-in is older than five minutes, the page asks
