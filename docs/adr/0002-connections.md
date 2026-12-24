@@ -161,7 +161,7 @@ decisions 1, 2 and 7 are not needed for it.
      never given for a public repository.
    - The App needs, only for this: write on `administration`, `secrets`, `actions_variables`,
      `environments`, `actions`, `vulnerability_alerts` and `secret_scanning_alerts`, on
-     `repository_hooks` for webhooks, and read on `contents`, `issues` and `pull_requests` for a
+     `repository_hooks` for webhooks, on `repository_creation` for a new repository, and read on `contents`, `issues` and `pull_requests` for a
      copy. What it lacks is refused and named. The levels and the watch get nothing more from it.
    - A runner sees what the jobs on it get: their token and their secrets. So whoever may do this
      can reach those, by registering a machine of their own. Give the action only to a role that
@@ -171,6 +171,11 @@ decisions 1, 2 and 7 are not needed for it.
      the server and is in no answer; decision 6 says what to do when it leaked. Without this
      action in use, take these permissions away from the App again.
    - The audit names the operation, its target and the fields, asked and done, never a value.
+   - Making a repository (added 24-12-2026) has an action of its own, `security.github.create`, and
+     takes no yes by itself: it is always private and can be undone, so the grant is the consent.
+     GitHub cannot tie that token to one repository, so it holds only `repository_creation` and MVD
+     ends it at once. MVD refuses a name that a grant names already: a grant goes by name and was
+     given for an earlier repository.
 9. **The big steps take a person's yes, each time** (added 23-12-2026). Deleting a repository,
    making it public or private, giving it another name and changing who gets in (people, deploy keys,
    webhooks; giving and taking away) go through the same table, each kind with an action of its own.

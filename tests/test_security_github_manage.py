@@ -115,6 +115,10 @@ def test_what_cannot_be_undone_or_lets_others_in_takes_a_yes() -> None:
         if name in BIG:
             assert operation.asks == f"security.github.{BIG[name]}"
             continue
+        if name == "repository.create":  # tests/test_security_github_create.py
+            assert operation.own == "security.github.create"
+            continue
+        assert operation.own is None, name
         assert operation.asks is None, name
         assert not operation.fields & {
             "private",
@@ -153,6 +157,12 @@ def test_the_docs_name_every_permission_and_operation() -> None:
     [
         ("repository.transfer", {}, "operation is one of"),
         ("runner.list", {"repository_id": 7}, "repository_id is not for"),
+        ("repository.create", {"repository_id": 7}, "repository_id is not for"),
+        ("repository.create", {"said": {"words": "yes", "where": "a chat"}}, "said is only for"),
+        ("repository.create", {"body": {"private": False}}, "private cannot be set"),
+        ("repository.create", {"body": {"visibility": "public"}}, "visibility cannot be set"),
+        ("repository.create", {"body": {"description": "a\nb"}}, "description is one line"),
+        ("repository.create", {"body": {"auto_init": 1}}, "true or false"),
         ("repository.delete", {"body": {"copy": "x"}, "repository_id": 7}, "is not for"),
         ("repository.delete", {}, "needs copy"),
         ("repository.delete", {"body": {"copy": "../x"}}, "name of a copy"),

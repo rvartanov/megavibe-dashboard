@@ -91,8 +91,14 @@ class Operation:
     needs: Mapping[str, str]
     fields: frozenset[str] = field(default_factory=frozenset)
     must: frozenset[str] = field(default_factory=frozenset)
-    # The action of a big step; None: ``security.github.manage``.
+    # The action of a big step, which takes a person's yes each time.
     asks: str | None = None
+    # The action of what has one of its own without that yes.
+    own: str | None = None
+
+    @property
+    def action(self) -> str:
+        return self.asks or self.own or actions.GITHUB_MANAGE
 
     @property
     def takes(self) -> tuple[str, ...]:
@@ -104,12 +110,21 @@ _BRANCH = "/branches/{name}/protection"
 _ENV = "/environments/{environment}"
 
 _HOOK = frozenset({"config", "events", "active"})
+CREATE = "repository.create"
 COPY = "repository.copy"
 DELETE = "repository.delete"
 VISIBILITY = "repository.visibility"
 
 OPERATIONS: Mapping[str, Operation] = {
     # the repository as a whole
+    # A new one has no address yet: :meth:`mvd.security.github.Github.create` asks for it.
+    CREATE: Operation(
+        "POST",
+        "",
+        {"repository_creation": "write"},
+        frozenset({"description", "auto_init"}),
+        own=actions.GITHUB_CREATE,
+    ),
     COPY: Operation("GET", "", {"contents": "read", "issues": "read", "pull_requests": "read"}),
     DELETE: Operation(
         "DELETE",
@@ -351,7 +366,7 @@ def _segment(text: str, what: str) -> str:
 
 
 _COPY = re.compile(r"[A-Za-z0-9._-]{1,255}")
-_MAY_BE_EMPTY = ("environment.set", "person.give")
+_MAY_BE_EMPTY = ("environment.set", "person.give", CREATE)
 _PUBLIC_KEY = re.compile(
     r"(?:ssh|ecdsa|sk)-[a-z0-9@.-]{1,60} [A-Za-z0-9+/]{16,8000}={0,2}(?: .{1,200})?"
 )
@@ -362,6 +377,12 @@ def _check_step(operation: str, sent: Mapping[str, Any]) -> None:
     if OPERATIONS[operation].asks and not json.dumps(sent, ensure_ascii=False).isprintable():
         # A person reads this before the yes: nothing in it may hide or turn the text around.
         raise ValueError("only visible characters here")
+    if operation == CREATE:
+        about = sent.get("description", "")
+        if not isinstance(about, str) or len(about) > 350 or not about.isprintable():
+            raise ValueError("description is one line of at most 350 characters")
+        if not isinstance(sent.get("auto_init", False), bool):
+            raise ValueError("auto_init is true or false")
     if operation == DELETE and not (
         isinstance(sent["copy"], str) and _COPY.fullmatch(sent["copy"])
     ):
@@ -541,6 +562,34 @@ def ready(hub: Github, data: Path, owner: str, name: str, wanted: Asked, ident: 
         _still(call, wanted, ident, marks)
 
 
+def _create(hub: Github, owner: str, name: str, wanted: Asked) -> dict[str, Any]:
+    """A new repository, private whatever the request says; what it is, not all GitHub tells."""
+    code, answer = hub.create(owner, name, {**(wanted.body or {}), "private": True})
+    if code >= 500:
+        raise GithubError("github_unsure", f"GitHub answered {code}; look whether it was done")
+    if code == 403:
+        # GitHub calls a missing permission a rate limit here.
+        raise GithubError(
+            "github_no_permission",
+            "GitHub refuses: most likely the App lacks repository_creation (write);"
+            f" it says: {_said(answer)}",
+        )
+    if code == 422 and "already exists" in json.dumps(answer):
+        raise GithubError("github_exists", "a repository with this name exists already")
+    if code != 201:
+        raise GithubError("github_refused", f"GitHub refused ({code}): {_said(answer)}")
+    if (
+        not isinstance(answer, dict)
+        or answer.get("private") is not True
+        or str(answer.get("full_name")).lower() != f"{owner}/{name}"
+    ):
+        raise GithubError(
+            "github_not_as_asked",
+            "GitHub made something else than a private repository with this name: look there now",
+        )
+    return {key: answer.get(key) for key in ("id", "full_name", "private", "default_branch")}
+
+
 def run(
     hub: Github, data: Path, owner: str, name: str, wanted: Asked, ident: int | None = None
 ) -> dict[str, Any]:
@@ -550,6 +599,9 @@ def run(
     if wanted.operation == COPY:
         made = github_copy.make(hub, data, owner, name)
         return {"repository": f"{owner}/{name}", "operation": COPY, "answer": made}
+    if wanted.operation == CREATE:
+        new = _create(hub, owner, name, wanted)
+        return {"repository": f"{owner}/{name}", "operation": CREATE, "answer": new}
     body, marks = wanted.body, {}
     if wanted.operation == DELETE:
         marks, body = _copy(data, owner, name, wanted)[1]["marks"], None
