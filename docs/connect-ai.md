@@ -59,8 +59,9 @@ the agent has that role: when they gave it, in the "Yes, I gave this" below, or,
 got the role before MVD recorded this (`not_recorded`), when a person gave the role the right after
 that. Changing the mode of a right decides neither that it was given nor who fills the role: a right
 that waits for a yes goes on waiting, and one that was not recorded stays so until someone gives it
-again. A right through a group
-never counts. A narrowed key sees only the rights it reaches; `limit` says what it allows. The
+again. When a yes also covered an agent that someone else, or MVD itself, put in the role, a later
+change of mode ends that part of it: the right then reads as not decided until it is given again.
+A right through a group never counts. A narrowed key sees only the rights it reaches; `limit` says what it allows. The
 entries under `roles` say in the same way who gave the agent the role.
 
 What was given on the server under someone's name waits in that person's list on the Reception
@@ -106,8 +107,7 @@ one you are on. The agent's own page renews it (the old one
 keeps working for 24 hours, or stops at once), revokes it, ends or adds roles, and pauses the
 agent. Renewing is `POST /api/core/estate/assignments/{id}/token` with `days` and
 `grace_hours` in a fresh strong sign-in, for the person who connected the agent and may still hand out every role it has:
-its key acts as all of them. Anyone else revokes the key and connects the service again. When a yes also covered an agent that someone else, or MVD itself, put in the role, a later
-change of mode ends that part of it: the right then reads as not decided until it is given again.
+its key acts as all of them. Anyone else revokes the key and connects the service again.
 
 ## Several connections of one agent
 
