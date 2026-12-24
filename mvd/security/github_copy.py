@@ -14,6 +14,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import logging
 import os
 import shutil
 import subprocess
@@ -24,13 +25,20 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from mvd.core.context import Core
 from mvd.core.paths import ensure_private_dir
-from mvd.security.github import Github, GithubError, Reader
+from mvd.security.actions import GITHUB_MANAGE
+from mvd.security.github import Github, GithubError, Reader, scope_of
 
 DIRECTORY = "repository-copies"
 ABOUT = "about.json"
 # A copy this old no longer counts for deleting; one that is not up to date never does.
 FRESH = timedelta(days=7)
+# After this a copy goes by itself: the maintainer chose it, as long as GitHub can bring a deleted
+# repository back.
+KEEP = timedelta(days=90)
+# In front of the name of a copy on its way out; what a stopped round left goes at the next.
+LEAVING = ".leaving-mvd-"
 GIT_SECONDS = 900
 MAX_PAGES = 1000
 SPARE = 2 * 1024**3  # stays free on the disk
@@ -63,6 +71,7 @@ _LAST = ("/issues?state=all&", "/pulls?state=all&", "/issues/comments?", "/pulls
 Get = Callable[[str], tuple[int, Any]]
 
 _one_at_a_time = threading.Lock()
+log = logging.getLogger(__name__)
 
 
 def _incomplete(why: str) -> GithubError:
@@ -314,7 +323,11 @@ def _found(root: Path, name: str, copy: object = None) -> tuple[Path, dict[str, 
     """The newest copy of a repository that is whole and not too old, or the one named."""
     best: tuple[Path, dict[str, Any]] | None = None
     for file in root.glob(f"*/{ABOUT}"):
-        if file.parent.suffix == ".part" or copy not in (None, file.parent.name):
+        if (
+            file.parent.name.startswith(LEAVING)
+            or file.parent.suffix == ".part"
+            or copy not in (None, file.parent.name)
+        ):
             continue
         try:
             about = json.loads(file.read_text("utf-8"))
@@ -373,6 +386,11 @@ def still_good(read: Reader, copy: tuple[Path, dict[str, Any]]) -> None:
         )
 
 
+def _name(repository: str, made: datetime) -> str:
+    """The name MVD gives the directory of a copy."""
+    return f"{repository.replace('/', '__')}__{made:%Y%m%dT%H%M%S%f}"
+
+
 def make(hub: Github, data: Path, owner: str, name: str) -> dict[str, Any]:
     """Copy a repository, or answer with the copy there is when nothing changed since."""
     full = f"{owner}/{name}"
@@ -392,7 +410,7 @@ def make(hub: Github, data: Path, owner: str, name: str) -> dict[str, Any]:
             # ``.part`` until it is whole; what a stopped server left of one goes.
             for old in root.glob("*.part"):
                 shutil.rmtree(old, ignore_errors=True)
-            folder = root / f"{owner}__{name}__{now:%Y%m%dT%H%M%S%f}"
+            folder = root / _name(full, now)
             part = ensure_private_dir(root / f"{folder.name}.part")
             try:
                 with tempfile.TemporaryDirectory(dir=part) as work:
@@ -410,3 +428,47 @@ def make(hub: Github, data: Path, owner: str, name: str) -> dict[str, Any]:
             return _shown(folder, about)
     finally:
         _one_at_a_time.release()
+
+
+def tidy(core: Core) -> None:
+    """The round of the server, hourly: copies older than :data:`KEEP` go. What does not say how
+    old it is stays, for a person to look at."""
+    root = core.store.path.parent / DIRECTORY
+    if not root.is_dir() or not _one_at_a_time.acquire(blocking=False):
+        return
+    try:
+        for folder in sorted(root.iterdir()):
+            try:
+                _tidy_one(core, folder)
+            except Exception:  # one copy must not stop the others
+                log.exception("a copy of a repository could not be removed: %s", folder.name)
+    finally:
+        _one_at_a_time.release()
+
+
+def _tidy_one(core: Core, folder: Path) -> None:
+    if folder.is_symlink() or not folder.is_dir():
+        return
+    if folder.name.startswith(LEAVING):
+        shutil.rmtree(folder)
+        return
+    if folder.suffix == ".part":  # being made, or for the next copy to clear
+        return
+    try:
+        about = json.loads((folder / ABOUT).read_text("utf-8"))
+        made = datetime.fromisoformat(about["made_at"])
+        old = made < datetime.now(UTC) - KEEP
+        ours = folder.name == _name(about["repository"], made)
+        scope = scope_of(*about["repository"].split("/"))
+    except (AttributeError, OSError, ValueError, KeyError, TypeError):
+        log.warning("a copy of a repository cannot be read, so it stays: %s", folder.name)
+        return
+    # One that a person gave another name is theirs and stays.
+    if old and ours:
+        leaving = folder.with_name(LEAVING + folder.name)
+        if os.path.lexists(leaving):
+            raise FileExistsError(leaving.name)  # the log must not say that this one went
+        # Written down first: nothing goes without it.
+        target = f"{scope} copy={folder.name} goes after {KEEP.days} days"
+        core.audit.append("system:mvd", GITHUB_MANAGE, target, "ok")
+        shutil.rmtree(folder.rename(leaving))
