@@ -206,6 +206,9 @@ hieronder; besluiten 1, 2 en 7 zijn er niet voor nodig.
      24-12-2026). GitHub kan een stap gedaan hebben zonder duidelijk antwoord, en één goedkeuring mag
      nooit tot twee uitvoeringen leiden. Daarom controleert MVD eerst wat het kan, en vraagt een fout daarna
      een nieuwe goedkeuring. Een ja van elders kan MVD niet tellen; dat hoort bij de afspraak hierboven.
+   - Een kopie verdwijnt na 90 dagen vanzelf (toegevoegd 24-12-2026), zo lang als GitHub een
+     verwijderde repository kan terugzetten. De maintainer koos dit boven elke keer vragen en boven
+     alles bewaren.
    - Wat de kopie niet kon bevatten of vinden, staat in het verzoek, zodat de persoon het leest.
    - Niet gekozen: goedkeuren met een bericht in een gesprek van MVD zelf (een tweede manier naast
      de knop), een wachttijd voor het verwijderen (de kopie en de 90 dagen van GitHub doen meer) en een
