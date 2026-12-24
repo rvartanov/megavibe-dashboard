@@ -18,6 +18,7 @@ import pytest
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
+from listening import answering
 
 from mvd.monitoring.model import Status
 from mvd.monitoring.monitors import dns, domain, http, net, tcp, tls
@@ -641,9 +642,8 @@ def _raw_server(answer: bytes) -> Iterator[str]:
                 conn.recv(4096)
                 conn.sendall(answer)
 
-    threading.Thread(target=serve, daemon=True).start()
-    yield f"http://127.0.0.1:{server.getsockname()[1]}/"
-    server.close()
+    with answering(server, serve):
+        yield f"http://127.0.0.1:{server.getsockname()[1]}/"
 
 
 def test_a_broken_http_answer_is_a_failure_not_a_crash() -> None:
