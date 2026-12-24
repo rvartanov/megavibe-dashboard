@@ -1,6 +1,8 @@
 # Changelog / Wijzigingen
 
 ## Unreleased / Niet uitgebracht
+- The menu group and the block on the Reception called "Estate" are now called "Systems", and the explanations on the pages say in plain words what they mean. Addresses, the API and the task board keep their names (#300).
+- De menugroep en het blok op de Receptie met de naam "Estate" heten nu "Systemen", en de uitleg op de pagina's zegt in gewone woorden wat er bedoeld wordt. Adressen, de API en het takenbord houden hun naam (#300).
 - The webhooks of a repository at GitHub are listed with the host of their address only, because the rest is often a secret.
 - De webhooks van een repository bij GitHub staan in de lijst met alleen de host van hun adres, omdat de rest vaak geheim is.
 - Taking a person, an invitation, a deploy key or a webhook away from a repository at GitHub now takes a person's yes too, under the right `security.github.access` instead of `security.github.manage`.
