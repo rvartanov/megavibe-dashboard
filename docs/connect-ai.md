@@ -56,10 +56,10 @@ same as `GET /api/core/me/rights`) lists the caller's own rights, never someone 
 
 A right that comes with a role counts as decided by a person only when a person also decided that
 the agent has that role: when they gave it, in the "Yes, I gave this" below, or, for an agent that
-got the role before MVD recorded this, when the role got the right after that. Changing the mode of
-a right says nothing about who fills the role. A right
-through a group never counts. A narrowed key sees only the rights it reaches; `limit` says what it allows. The entries under
-`roles` say in the same way who gave the agent the role.
+got the role before MVD recorded this (`not_recorded`), when a person gave the role the right after
+that. Changing the mode of a right says nothing about who fills the role. A right through a group
+never counts. A narrowed key sees only the rights it reaches; `limit` says what it allows. The
+entries under `roles` say in the same way who gave the agent the role.
 
 What was given on the server under someone's name waits in that person's list on the Reception
 ("Given on the server"), one item per role, group or agent. **Yes, I gave this** takes a strong sign-in and the

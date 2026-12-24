@@ -49,6 +49,7 @@ TABLES = (
         person       TEXT REFERENCES principal(id),
         at           TEXT NOT NULL,
         confirmed_at TEXT,
+        first_at     TEXT,
         CHECK (confirmed_at IS NULL OR way = 'server')
     ) STRICT""",
     "CREATE INDEX given_unconfirmed ON given (person) WHERE way = 'server'"
@@ -62,12 +63,15 @@ TABLES = (
 
 @dataclass(frozen=True)
 class Given:
-    """One decision. ``person`` is a principal id."""
+    """The last decision on a grant or an assignment. ``person`` is a principal id.
+    ``first_at``: when a person decided to give it at all; a later change of its mode keeps
+    that as it was, also when nobody had decided it."""
 
     way: Way
     person: str | None
     at: str
     confirmed_at: str | None = None
+    first_at: str | None = None
 
     @property
     def decided_at(self) -> str | None:
@@ -90,23 +94,29 @@ def giving(way: Way | None, person: str | None = None) -> Iterator[None]:
         _giving.reset(token)
 
 
-def record(conn: sqlite3.Connection, subject: str) -> None:
+def record(conn: sqlite3.Connection, subject: str, *, changed: bool = False) -> None:
     """Record how the grant or assignment ``subject`` came about, or how it was changed: the
-    last decision counts. An unknown way leaves nothing of an earlier one."""
+    last decision counts. An unknown way leaves nothing of an earlier one. ``changed``: it was
+    there already, so this decides how it works and not that it was given."""
     now = _giving.get()
+    before = of(conn, subject) if changed else None
     conn.execute("DELETE FROM given WHERE subject = ?", (subject,))
     if now is not None:
+        made = Given(now[0], now[1], utc_now())
+        first = made.decided_at
+        if changed:
+            first = before.first_at if before is not None else None
         conn.execute(
-            "INSERT INTO given (subject, way, person, at) VALUES (?, ?, ?, ?)",
-            (subject, now[0].value, now[1], utc_now()),
+            "INSERT INTO given (subject, way, person, at, first_at) VALUES (?, ?, ?, ?, ?)",
+            (subject, made.way.value, made.person, made.at, first),
         )
 
 
 def of(conn: sqlite3.Connection, subject: str) -> Given | None:
     row = conn.execute(
-        "SELECT way, person, at, confirmed_at FROM given WHERE subject = ?", (subject,)
+        "SELECT way, person, at, confirmed_at, first_at FROM given WHERE subject = ?", (subject,)
     ).fetchone()
-    return Given(Way(str(row[0])), row[1], str(row[2]), row[3]) if row else None
+    return Given(Way(str(row[0])), row[1], str(row[2]), row[3], row[4]) if row else None
 
 
 # -- what came from the server and waits for a yes ------------------------------
@@ -196,5 +206,7 @@ def confirm(conn: sqlite3.Connection, person: str, holder: str, state: str) -> l
     subjects = [str(r[1]) for r in rows if r[0] == holder]
     now = utc_now()
     for subject in subjects:
-        conn.execute("UPDATE given SET confirmed_at = ? WHERE subject = ?", (now, subject))
+        conn.execute(
+            "UPDATE given SET confirmed_at = ?, first_at = ? WHERE subject = ?", (now, now, subject)
+        )
     return subjects

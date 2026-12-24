@@ -39,9 +39,7 @@ def _assignment(conn: sqlite3.Connection, assignment: str) -> tuple[Any, ...]:
     return tuple(row)
 
 
-def _role_decided(
-    conn: sqlite3.Connection, assignment: str, grant: given.Given, granted_at: str
-) -> bool:
+def _role_decided(conn: sqlite3.Connection, assignment: str, grant: given.Given) -> bool:
     """Whether a person also decided that this caller has the role, for a grant a person decided."""
     _, since, direct = _assignment(conn, assignment)
     if not direct:
@@ -51,9 +49,9 @@ def _role_decided(
         return True
     if grant.confirmed_at is not None:
         return str(since) <= grant.confirmed_at  # the yes showed who fills the role
-    # From before this was recorded, and there when the right was given. Never by the time of a
-    # later change of its mode: that says nothing about who fills the role by then.
-    return found is None and str(since) <= granted_at
+    # From before this was recorded, and there when a person gave the role the right. A later
+    # change of its mode does not count: that says nothing about who fills the role.
+    return found is None and grant.first_at is not None and str(since) <= grant.first_at
 
 
 def _roles(conn: sqlite3.Connection, who: Principal) -> dict[str, tuple[str, list[str]]]:
@@ -120,7 +118,7 @@ def _one(
     """One right as the caller reads it; None when it was taken away just now."""
     table = "holder_grant" if isinstance(grant, HolderGrant) else "grant_entry"
     row = conn.execute(
-        f"SELECT granted_by, granted_at FROM {table} WHERE id = ?",  # noqa: S608 (fixed)
+        f"SELECT granted_by, granted_at, mode, scope FROM {table} WHERE id = ?",  # noqa: S608 (fixed)
         (grant.id,),
     ).fetchone()
     if row is None:
@@ -131,16 +129,16 @@ def _one(
         one is not None
         and one.decided_at is not None
         and "group" not in through
-        and (assignments is None or any(_role_decided(conn, a, one, at) for a in assignments))
+        and (assignments is None or any(_role_decided(conn, a, one) for a in assignments))
     )
     return {
         "role": through.get("role"),
         "group": through.get("group"),
         "template": grant.role,
         "patterns": list(permissions.patterns(grant)),
-        "scope": grant.scope,
+        "scope": row[3],
         "except": list(grant.excluded),
-        "mode": grant.mode.value,
+        "mode": str(row[2]),
         **_told(conn, one, by, at),
         "decided_by_person": decided,
     }

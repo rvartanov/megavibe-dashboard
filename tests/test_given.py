@@ -304,3 +304,38 @@ def test_a_mode_change_does_not_decide_who_fills_an_unrecorded_role(
     assert rights(client, reads)[0]["decided_by_person"] is False
     ok(client.put(f"/api/core/grants/{grant}/mode", json={"mode": "report"}, headers=me))
     assert rights(client, reads)[0]["decided_by_person"] is False
+
+
+@pytest.mark.parametrize("server", [True, False])
+def test_a_mode_change_does_not_make_the_giving_a_persons_decision(
+    core: Core, client: TestClient, server: bool
+) -> None:
+    who, me = person(core, "person-a")
+    role = core.roles.create_role("watcher", by=who).id
+    agent = core.identities.add("agent-a", Kind.AGENT)
+    held = core.roles.assign(role, by=who, principal=agent).id  # not recorded, and first
+    token = core.identities.issue_token(agent.id, "r", assignment=held)[1]
+    reads = {"Authorization": f"Bearer {token}"}
+    if server:
+        grant = on_server(core, who, role, READ)
+    else:
+        grant = core.permissions.grant_holder(Holder("role", role), by=who, pattern=READ).id
+    for mode in ("report", "free"):
+        ok(client.put(f"/api/core/grants/{grant}/mode", json={"mode": mode}, headers=me))
+        [one] = rights(client, reads)
+        assert (one["how"], one["decided_by_person"]) == ("session", False)
+
+
+def test_a_yes_still_holds_after_a_mode_change(core: Core, client: TestClient) -> None:
+    who, me = person(core, "person-a")
+    role = core.roles.create_role("watcher", by=who).id
+    agent = core.identities.add("agent-a", Kind.AGENT)
+    held = core.roles.assign(role, by=who, principal=agent).id
+    token = core.identities.issue_token(agent.id, "r", assignment=held)[1]
+    grant = on_server(core, who, role, READ)
+    [item] = ok(client.get("/api/core/given", headers=me))["to_confirm"]
+    yes = {"holder": item["holder"], "state": item["state"]}
+    ok(client.post("/api/core/given/confirm", json=yes, headers=me))
+    ok(client.put(f"/api/core/grants/{grant}/mode", json={"mode": "report"}, headers=me))
+    [one] = rights(client, {"Authorization": f"Bearer {token}"})
+    assert (one["how"], one["mode"], one["decided_by_person"]) == ("session", "report", True)

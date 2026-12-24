@@ -507,7 +507,7 @@ class Permissions:
                 (mode.value, grant_id),
             )
             # In this mode it is a new decision, by whoever changed it.
-            given.record(conn, grant_id)
+            given.record(conn, grant_id, changed=True)
         return True
 
     def revoke(self, grant_id: str, *, by: Principal | None = None) -> bool:
@@ -940,7 +940,7 @@ class Permissions:
     def reaches_limit(self, grant: Grant | HolderGrant, limit: Restriction) -> bool:
         """Whether a token with this limit can use anything of the grant."""
         return any(
-            _scope_covers(grant.scope, s) or _scope_covers(s, grant.scope)
+            _grant_covers(grant, s) or (_scope_covers(s, grant.scope) and s != grant.scope)
             for s in (limit.scope, *limit.also)
         ) and any(
             any(_covers(p, a.name, a.risk) for p in self._patterns(grant))
