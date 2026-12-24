@@ -229,6 +229,12 @@ def test_the_right_to_brief_for_one_role_reads_and_writes_that_role(
     assert read(token) == {"watcher": "For watcher."}
     assert post(token, one.id, {"briefing": "New."}) == 200
     assert post(token, other.id, {"briefing": "New."}) == 403
+    call = {"name": "core_role_tell", "arguments": {"role_id": one.id, "briefing": "New."}}
+    answer = _rpc(client, token, "tools/call", call).json()["result"]["structuredContent"]
+    assert set(answer) == {"id", "name", "briefing"}
+    # What is no id of a role is not looked up and does not reach the log.
+    assert post(token, f"{one.id} approval=x", {"briefing": "New."}) == 404
+    assert "approval=x" not in str(core.audit.recent(5))
     # A forgotten or misspelt field clears nothing.
     assert post(token, one.id, {}) == 422
     assert post(token, one.id, {"briefing": "x", "text": "y"}) == 422

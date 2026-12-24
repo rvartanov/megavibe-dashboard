@@ -14,6 +14,7 @@ credential is shown once.
 from __future__ import annotations
 
 import hashlib
+import re
 from datetime import datetime, timedelta
 from typing import Any, Literal
 
@@ -45,7 +46,7 @@ from mvd.core.web import (
 READ = "core.role.read"
 MANAGE = "core.role.manage"
 BRIEF = "core.role.brief"
-ID_LENGTH = 100  # longer is no id of a role
+ROLE_ID = re.compile(r"r_[0-9a-f]{16}")
 
 
 def writes_briefings(who: Principal) -> bool:
@@ -136,9 +137,9 @@ def _kind(core: Core, principal_id: str | None) -> str | None:
 
 
 def _role_json(core: Core, role: Role, *, told: bool = False) -> dict[str, Any]:
-    """``told``: with what the role is told. Only for who manages roles; whoever fills a role
-    reads its own in ``mvd_whoami``. It can say where things are, so a reader of the list
-    (and what the Concierge may pass to its model) does not get it."""
+    """``told``: with what the role is told. Only for who manages roles or writes this one;
+    whoever fills a role reads its own in ``mvd_whoami``. It can say where things are, so a reader
+    of the list (and what the Concierge may pass to its model) does not get it."""
     return {
         "id": role.id,
         "name": role.name,
@@ -317,7 +318,9 @@ def routes(api: APIRouter, core: Core) -> None:
                 status.HTTP_403_FORBIDDEN, "a person writes this on the page of the role"
             )
         # Told afterwards at least: a role acts on what it reads here, so a person hears of it.
-        return _tell(role_id, body.briefing, who, BRIEF, at_least=Mode.REPORT)
+        told = _tell(role_id, body.briefing, who, BRIEF, at_least=Mode.REPORT)
+        # Not who fills the role or what it may do: that takes the right to read roles.
+        return {key: told[key] for key in ("id", "name", "briefing")}
 
     def _tell(
         role_id: str, briefing: str, who: Principal, action: str, at_least: Mode = Mode.FREE
@@ -328,7 +331,7 @@ def routes(api: APIRouter, core: Core) -> None:
             raise HTTPException(
                 status.HTTP_403_FORBIDDEN, "a standing order does not write what a role is told"
             )
-        if len(role_id) > ID_LENGTH:
+        if not ROLE_ID.fullmatch(role_id):  # nothing else reaches the log
             raise HTTPException(status.HTTP_404_NOT_FOUND, "unknown role")
         if core.permissions.mode(who, action, f"role:{role_id}") is Mode.APPROVE:
             # A request for approval would keep the text where more people read than the
