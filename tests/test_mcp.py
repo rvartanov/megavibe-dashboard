@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 
 from mvd.app import build_core, create_app
 from mvd.core.context import Core
-from mvd.core.identity import Kind, Principal
+from mvd.core.identity import Kind, Principal, Restriction
 from mvd.core.mcp import run_tool, tools_of
 from mvd.core.permissions import Mode
 from mvd.core.tools import Tool
@@ -188,10 +188,59 @@ def test_a_connection_writes_what_a_role_is_told_when_its_role_may(
     entry = core.audit.recent(1)[0]
     assert entry.action == "core.role.brief"
     assert "Report once" not in str(entry)
+    # A person hears of it afterwards, without the text.
+    with core.store.reading() as conn:
+        reports = conn.execute("SELECT * FROM report_entry").fetchall()
+    assert any("core.role.brief" in str(tuple(r)) for r in reports)
+    assert "Report once" not in str([tuple(r) for r in reports])
     # The built-in role is told by MVD itself, and too long a text is refused.
     fixed = next(r for r in core.roles.roles() if r.name == "concierge")
     assert tell(fixed.id, "x")["isError"] is True
     assert tell(other.id, "x" * 8001)["isError"] is True
+
+
+def test_the_right_to_brief_for_one_role_reads_and_writes_that_role(
+    core: Core, client: TestClient
+) -> None:
+    admin = _admin(core)
+    core.permissions.grant(admin, by=admin, bootstrap=True, pattern="core.role.brief")
+    one, other = (core.roles.create_role(name, by=admin) for name in ("watcher", "writer"))
+    for role in (one, other):
+        core.roles.brief_role(role.id, by=admin, briefing=f"For {role.name}.")
+    agent, token = _agent(core, admin, "core.role.read")
+    core.permissions.grant(agent, by=admin, pattern="core.role.brief", scope=f"role:{one.id}")
+    narrow = core.identities.issue_token(
+        agent.id, "n", restriction=Restriction(("core.role.read", "core.role.brief"))
+    )[1]
+
+    def post(key: str, role_id: str, body: dict[str, str]) -> int:
+        return client.post(
+            f"/api/core/estate/roles/{role_id}/briefing",
+            json=body,
+            headers={"Authorization": f"Bearer {key}"},
+        ).status_code
+
+    def read(key: str) -> dict[str, str]:
+        found = client.get(
+            "/api/core/estate/roles", headers={"Authorization": f"Bearer {key}"}
+        ).json()
+        return {r["name"]: r["briefing"] for r in found if "briefing" in r}
+
+    assert read(token) == {"watcher": "For watcher."}
+    assert post(token, one.id, {"briefing": "New."}) == 200
+    assert post(token, other.id, {"briefing": "New."}) == 403
+    # A forgotten or misspelt field clears nothing.
+    assert post(token, one.id, {}) == 422
+    assert post(token, one.id, {"briefing": "x", "text": "y"}) == 422
+    # A narrowed key writes nothing, reads no briefing and is not shown the tool.
+    assert post(narrow, one.id, {"briefing": "Narrow."}) == 400
+    assert read(narrow) == {}
+    assert "core_role_tell" in _names(_rpc(client, token, "tools/list"))
+    assert "core_role_tell" not in _names(_rpc(client, narrow, "tools/list"))
+    assert core.roles.role(one.id).briefing == "New."  # type: ignore[union-attr]
+    # Nor is a person: that one has the page.
+    person = core.identities.issue_token(admin.id, "p")[1]
+    assert "core_role_tell" not in _names(_rpc(client, person, "tools/list"))
 
 
 def test_every_call_is_checked_not_only_the_list(core: Core, client: TestClient) -> None:

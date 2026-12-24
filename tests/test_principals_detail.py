@@ -684,6 +684,20 @@ def test_an_agent_becomes_a_connection_and_a_role_gets_a_name(
     assert told["briefing"] in [r["briefing"] for r in listed]
     # The log says which text, never the text.
     assert told["briefing"] not in str(core.audit.recent(5))
+    # A person who fills the role writes it too, in that sign-in. With a right that waits for an
+    # approval nobody does: the text would be kept in the request.
+    giver = core.identities.add("person-b", Kind.PERSON)
+    for pattern in ("core.role.manage", "core.grant.manage"):
+        core.permissions.grant(giver, by=giver, bootstrap=True, pattern=pattern)
+    core.roles.assign(role.id, by=giver, principal=admin)
+    assert client.put(f"{path}/briefing", json=told, headers=ORIGIN).status_code == 200
+    waits_too = core.permissions.grant(
+        admin, by=admin, bootstrap=True, pattern="core.role.manage", mode=Mode.APPROVE
+    )
+    held = client.put(f"{path}/briefing", json={"briefing": "Not kept."}, headers=ORIGIN)
+    assert held.status_code == 403, held.text
+    assert "Not kept." not in str(core.approvals.history(20))
+    core.permissions.revoke(waits_too.id)
     # A reader of the roles does not get it: it can say where things are.
     reader = core.identities.add("agent-r", Kind.AGENT)
     core.permissions.grant(reader, by=admin, pattern="core.role.read")

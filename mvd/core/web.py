@@ -24,7 +24,7 @@ import threading
 import time
 from collections import OrderedDict
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, NoReturn, TypeVar
 from zoneinfo import ZoneInfo
@@ -2088,16 +2088,19 @@ def _page_tools(core: Core) -> list[Tool]:
             "The roles, what each may do (its grants) and who fills it.",
             action="core.role.read",
         ),
-        route_tool(
-            api,
-            "tell_role",
-            "core_role_tell",
-            "Write what a role is told about how to work (its briefing), which whoever fills the"
-            " role reads in mvd_whoami. role_id: the id from core_roles. It explains and grants"
-            " nothing; never put a password or a key in it. An empty briefing clears it.",
-            action="core.role.brief",
-            read_only=False,
-            must=("briefing",),
+        replace(
+            route_tool(
+                api,
+                "tell_role",
+                "core_role_tell",
+                "Write what a role is told about how to work (its briefing), which whoever fills"
+                " the role reads in mvd_whoami. role_id: the id from core_roles. It explains and"
+                " grants nothing; never put a password or a key in it. An empty briefing"
+                " clears it.",
+                action="core.role.brief",
+                read_only=False,
+            ),
+            shown=web_roles.writes_briefings,
         ),
         route_tool(
             api,

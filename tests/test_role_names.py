@@ -12,7 +12,14 @@ import pytest
 from mvd.app import build_core
 from mvd.cli import main
 from mvd.core.context import Core
-from mvd.core.identity import IdentityError, Kind, Principal, live_assignment
+from mvd.core.identity import (
+    IdentityError,
+    Kind,
+    Principal,
+    Restriction,
+    Standing,
+    live_assignment,
+)
 from mvd.core.roles import Role, RoleError
 
 
@@ -197,7 +204,7 @@ def test_a_role_has_a_briefing_written_by_who_holds_the_right(core: Core, admin:
         core.roles.brief_role(role.id, by=admin, briefing="x" * 8001)
     with pytest.raises(RoleError, match="unknown role"):
         core.roles.brief_role("r_none", by=admin, briefing="")
-    # Whoever manages roles writes it, an agent too, also for a role it fills: setting up.
+    # The route checks the right; here an agent may write it too, also for a role it fills.
     agent, _, _ = core.roles.connect(role.id, "agent-x-one", by=admin, days=5)
     acting = core.identities.get(agent.id)
     assert acting is not None
@@ -206,6 +213,14 @@ def test_a_role_has_a_briefing_written_by_who_holds_the_right(core: Core, admin:
     assert core.roles.brief_role(role.id, by=acting, briefing="Own.").briefing == "Own."
     other = core.roles.create_role("writer", by=admin)
     assert core.roles.brief_role(other.id, by=acting, briefing="Other.").briefing == "Other."
+    # A narrowed key or a standing order does not.
+    order = Standing(order="o", agent=agent.id, agent_actor="agent-x", actions=("core.role.brief",))
+    with pytest.raises(RoleError, match="standing order"):
+        core.roles.brief_role(role.id, by=replace(admin, standing=order), briefing="x")
+    with pytest.raises(RoleError, match="narrowed key"):
+        core.roles.brief_role(
+            role.id, by=replace(acting, restriction=Restriction(("core.*",))), briefing="x"
+        )
     # The Concierge inside MVD is told by MVD itself.
     fixed = core.roles.create_role("concierge", by=admin)
     with pytest.raises(RoleError, match="no briefing"):

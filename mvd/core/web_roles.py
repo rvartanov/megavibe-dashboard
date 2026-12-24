@@ -18,7 +18,7 @@ from datetime import datetime, timedelta
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Request, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from mvd.core.context import Core
 from mvd.core.identity import (
@@ -48,6 +48,12 @@ BRIEF = "core.role.brief"
 ID_LENGTH = 100  # longer is no id of a role
 
 
+def writes_briefings(who: Principal) -> bool:
+    """Whether the tool ``core_role_tell`` is for this caller at all, apart from the right: a
+    person has the page, and a narrowed key or a standing order never writes a briefing."""
+    return who.kind is not Kind.PERSON and who.restriction is None and who.standing is None
+
+
 # What a preset gives a new role, as ``(template, mode)``.
 PRESETS: dict[str, tuple[tuple[str, Mode], ...]] = {
     "viewer": (("viewer", Mode.FREE),),
@@ -73,6 +79,13 @@ class DisplayName(BaseModel):
 
 class RoleBriefing(BaseModel):
     briefing: str = Field(default="", max_length=BRIEFING_LENGTH)
+
+
+class ToldBriefing(BaseModel):
+    """What an agent sends: a forgotten or misspelt field never clears a briefing."""
+
+    model_config = ConfigDict(extra="forbid")
+    briefing: str = Field(max_length=BRIEFING_LENGTH)
 
 
 class RoleActive(BaseModel):
@@ -170,9 +183,17 @@ def routes(api: APIRouter, core: Core) -> None:
 
     @api.get("/estate/roles")
     def estate_roles(who: CallerDep) -> list[dict[str, Any]]:
-        told = bool({MANAGE, BRIEF} & set(core.permissions.allowed_actions(who)))
+        manages = MANAGE in core.permissions.allowed_actions(who)
+
+        def told(role: Role) -> bool:
+            # Who writes briefings reads those it can write now, not all of them.
+            return manages or (
+                writes_briefings(who)
+                and core.permissions.mode(who, BRIEF, f"role:{role.id}") in (Mode.FREE, Mode.REPORT)
+            )
+
         return perform(
-            core, who, READ, lambda: [_role_json(core, r, told=told) for r in core.roles.roles()]
+            core, who, READ, lambda: [_role_json(core, r, told=told(r)) for r in core.roles.roles()]
         )
 
     @api.post("/estate/roles", status_code=201)
@@ -284,10 +305,10 @@ def routes(api: APIRouter, core: Core) -> None:
             audit_refusal(core, who, MANAGE, f"role:{role_id}")
             raise HTTPException(status.HTTP_403_FORBIDDEN, "an agent uses the tool core_role_tell")
         person_strong(request, who, MANAGE, f"role:{role_id}")
-        return _tell(role_id, body, who, MANAGE)
+        return _tell(role_id, body.briefing, who, MANAGE)
 
     @api.post("/estate/roles/{role_id}/briefing")
-    def tell_role(role_id: str, body: RoleBriefing, who: CallerDep) -> dict[str, Any]:
+    def tell_role(role_id: str, body: ToldBriefing, who: CallerDep) -> dict[str, Any]:
         """The same for an agent with the right to write briefings (the tool
         ``core_role_tell``). A person writes it on the page, where the strong sign-in is asked."""
         if who.kind is Kind.PERSON:
@@ -295,9 +316,12 @@ def routes(api: APIRouter, core: Core) -> None:
             raise HTTPException(
                 status.HTTP_403_FORBIDDEN, "a person writes this on the page of the role"
             )
-        return _tell(role_id, body, who, BRIEF)
+        # Told afterwards at least: a role acts on what it reads here, so a person hears of it.
+        return _tell(role_id, body.briefing, who, BRIEF, at_least=Mode.REPORT)
 
-    def _tell(role_id: str, body: RoleBriefing, who: Principal, action: str) -> dict[str, Any]:
+    def _tell(
+        role_id: str, briefing: str, who: Principal, action: str, at_least: Mode = Mode.FREE
+    ) -> dict[str, Any]:
         if who.standing is not None:
             # Refused here, before it can become a request for approval.
             audit_refusal(core, who, action, f"role:{role_id}")
@@ -308,13 +332,14 @@ def routes(api: APIRouter, core: Core) -> None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "unknown role")
         if core.permissions.mode(who, action, f"role:{role_id}") is Mode.APPROVE:
             # A request for approval would keep the text where more people read than the
-            # briefing itself; a person writes it on the page instead.
+            # briefing itself, so it takes someone who may do it without one.
             audit_refusal(core, who, action, f"role:{role_id}")
             raise HTTPException(
                 status.HTTP_403_FORBIDDEN,
-                "this right waits for an approval; a person writes the briefing on the page",
+                "your right waits for an approval, and a briefing is never kept in a request:"
+                " ask a person who may manage roles without one",
             )
-        text = body.briefing.strip()
+        text = briefing.strip()
         mark = hashlib.sha256(text.encode()).hexdigest()[:16]
         role = perform(
             core,
@@ -324,6 +349,7 @@ def routes(api: APIRouter, core: Core) -> None:
             scope=f"role:{role_id}",
             # Which text, without the text: the log is read more widely than a briefing.
             detail=f"briefing length={len(text)} sha256={mark}",
+            at_least=at_least,
         )
         return _role_json(core, role, told=True)
 
