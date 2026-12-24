@@ -168,6 +168,7 @@
   "action.core.push.device": "Add or remove an own push device",
   "action.core.push.send": "Send a push message to a person",
   "action.core.push.urgent": "Send an urgent push message or mail (past quiet hours)",
+  "action.core.role.brief": "Write what a role is told",
   "action.core.role.manage": "Manage roles, groups and assignments",
   "action.core.role.read": "Read roles and groups",
   "action.core.service.manage": "Register and manage services that use the MVD sign-in",

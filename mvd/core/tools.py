@@ -62,8 +62,8 @@ class Tool:
     )
     read_only: bool = True
     large: bool = False
-    # For a tool without one action of its own: whether it is shown to a caller (it is still
-    # the handler that checks).
+    # For a tool without one action of its own, or that is not for every kind of caller: whether
+    # it is shown to a caller (it is still the handler that checks).
     shown: Callable[[Principal], bool] | None = None
 
     def __post_init__(self) -> None:

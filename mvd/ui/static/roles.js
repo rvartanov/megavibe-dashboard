@@ -97,6 +97,9 @@ function namesPart(ctx, role) {
     <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("access.save"))}</button></div></form></details>`;
 }
 
+// MVD itself tells this role how to work (FIXED in mvd/core/roles.py).
+const FIXED = "concierge";
+
 // What the role is told: how to work in it. Whoever fills the role reads it when it connects.
 function briefingPart(ctx, role) {
   const { t } = ctx;
@@ -134,7 +137,7 @@ async function showRole(ctx, id) {
   main.innerHTML = `${back}<h1>${esc(roleShown(role.name))}</h1>${role.display_name ? `<p>${technicalName(ctx, role)}</p>` : ""}<p id="roles-status" role="status"></p>
     <p class="mvd-mon-head">${quietIcon(ctx, role.active ? "circle-check" : "clock", state, role.active ? "healthy" : "unknown")} ${esc(state)}</p>
     ${role.alias ? `<p>${esc(t("roles.also", { name: role.alias }))}</p>` : ""}${role.description ? `<p>${esc(role.description)}</p>` : ""}
-    ${may(MANAGE) && !mine ? `${displayNamePart(ctx, role)}${namesPart(ctx, role)}${briefingPart(ctx, role)}` : ""}
+    ${may(MANAGE) && !mine ? `${displayNamePart(ctx, role)}${namesPart(ctx, role)}` : ""}${may(MANAGE) && role.name !== FIXED ? briefingPart(ctx, role) : ""}
     ${rightsPart(ctx, { title: t("roles.grants"), grants: outsideVault(role.grants, vault), rights: choice, can, empty: t("roles.grants.empty") })}
     ${roleVaultPart(ctx, role, vault, can)}
     ${mine && may("core.grant.manage") ? `<p class="ds-muted">${esc(t("roles.own"))}</p>` : ""}
