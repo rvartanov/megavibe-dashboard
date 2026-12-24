@@ -91,6 +91,9 @@ _WATCH = {
 _WATCH_NEEDS = ("actions", "checks", "pull_requests")
 # What a copy of a repository reads (``mvd.security.github_copy``); not a level either.
 _COPY = {"metadata": "read", "contents": "read", "issues": "read", "pull_requests": "read"}
+# Making a repository. Unlike every other token this one cannot be tied to one repository, so it
+# holds nothing else; GitHub adds the reading of names itself.
+_CREATE = {"repository_creation": "write"}
 _RANK = {"read": 1, "write": 2, "admin": 3}
 
 _OWNER = re.compile(r"[a-z0-9][a-z0-9_-]{0,99}")
@@ -453,15 +456,20 @@ class Github:
         """Whether the token reaches this repository only, holds nothing beyond ``wanted``
         and ends within the hour. Anything unreadable is a no."""
         repositories = given.get("repositories")
-        permissions = given.get("permissions")
         if (
             given.get("repository_selection") != "selected"
             or not isinstance(repositories, list)
             or len(repositories) != 1
             or not isinstance(repositories[0], dict)
             or str(repositories[0].get("full_name")).lower() != f"{owner}/{name}"
-            or not isinstance(permissions, dict)
         ):
+            return False
+        return self._no_more(given, wanted)
+
+    def _no_more(self, given: Mapping[str, Any], wanted: Mapping[str, str]) -> bool:
+        """Whether the token holds nothing beyond ``wanted`` and ends within the hour."""
+        permissions = given.get("permissions")
+        if not isinstance(permissions, dict):
             return False
         for permission, value in permissions.items():
             if _RANK.get(str(value), 99) > _RANK.get(wanted.get(permission, ""), 0):
@@ -511,6 +519,60 @@ class Github:
                     yield call
                 finally:
                     self.revoke(issued.token)
+            finally:
+                self._http = None
+
+    def create(self, owner: str, name: str, body: Mapping[str, Any]) -> tuple[int, Any]:
+        """Ask GitHub for a new repository of a person's account: its code and its answer. The
+        token stays here and ends with it."""
+        bearer = assertion(self._app, self._clock())
+        with self._client() as self._http:
+            try:
+                code, found = self._call("GET", f"/users/{owner}/installation", bearer)
+                if code == 404:
+                    raise GithubError(
+                        "github_not_installed", "the App is not installed on this account"
+                    )
+                self._asked(code, 200, "the installation")
+                account = found.get("account") if isinstance(found, dict) else None
+                if not isinstance(account, dict) or type(found.get("id")) is not int:
+                    raise GithubError("github_unavailable", "GitHub's answer cannot be read")
+                if str(account.get("login")).lower() != owner or account.get("type") != "User":
+                    raise GithubError(
+                        "github_not_personal", "only for the personal account the App is on"
+                    )
+                if found.get("suspended_at"):
+                    raise GithubError("github_suspended", "the App is suspended at GitHub")
+                code, given = self._call(
+                    "POST",
+                    f"/app/installations/{found['id']}/access_tokens",
+                    bearer,
+                    {"permissions": _CREATE},
+                )
+                if code == 422:
+                    raise GithubError(
+                        "github_no_permission",
+                        "the App lacks at GitHub: repository_creation (write)",
+                    )
+                self._asked(code, 201, "the token")
+                token = given.get("token") if isinstance(given, dict) else None
+                if not isinstance(token, str) or not token:
+                    raise GithubError("github_unavailable", "GitHub's answer has no token")
+                try:
+                    if not self._no_more(given, {"metadata": "read", **_CREATE}):
+                        raise GithubError(
+                            "github_not_as_asked",
+                            "GitHub gave another token than asked; it is not used",
+                        )
+                    try:
+                        return self._call("POST", "/user/repos", token, {**body, "name": name})
+                    except GithubError:
+                        raise GithubError(
+                            "github_unsure",
+                            "GitHub did not answer; look whether it was done before you retry",
+                        ) from None
+                finally:
+                    self.revoke(token)
             finally:
                 self._http = None
 

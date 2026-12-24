@@ -215,6 +215,7 @@
   "action.security.folder.create": "Een kluismap maken",
   "action.security.folder.read": "Kluismappen en itemnamen zien",
   "action.security.github.access": "Wijzigen wie toegang heeft tot een repository bij GitHub",
+  "action.security.github.create": "Een nieuwe privérepository maken bij GitHub",
   "action.security.github.delete": "Een repository bij GitHub verwijderen",
   "action.security.github.manage": "Een repository bij GitHub beheren: runners, branchregels, geheimen, instellingen",
   "action.security.github.read": "Een GitHub-token krijgen dat een repository leest",
