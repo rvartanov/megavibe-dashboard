@@ -4,6 +4,7 @@ names only."""
 from __future__ import annotations
 
 import sqlite3
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -11,7 +12,14 @@ import pytest
 from mvd.app import build_core
 from mvd.cli import main
 from mvd.core.context import Core
-from mvd.core.identity import IdentityError, Kind, Principal, live_assignment
+from mvd.core.identity import (
+    IdentityError,
+    Kind,
+    Principal,
+    Restriction,
+    Standing,
+    live_assignment,
+)
 from mvd.core.roles import Role, RoleError
 
 
@@ -184,7 +192,7 @@ def test_the_command_line_renames_and_links(
         conn.execute("UPDATE role SET alias = 'agent-x'")
 
 
-def test_a_role_has_a_briefing_that_its_holder_does_not_write(core: Core, admin: Principal) -> None:
+def test_a_role_has_a_briefing_written_by_who_holds_the_right(core: Core, admin: Principal) -> None:
     role = core.roles.create_role("developer", by=admin)
     assert role.briefing == ""
     briefed = core.roles.brief_role(role.id, by=admin, briefing="Tests run on server-a.\n")
@@ -196,23 +204,23 @@ def test_a_role_has_a_briefing_that_its_holder_does_not_write(core: Core, admin:
         core.roles.brief_role(role.id, by=admin, briefing="x" * 8001)
     with pytest.raises(RoleError, match="unknown role"):
         core.roles.brief_role("r_none", by=admin, briefing="")
-    # Whoever fills the role does not write what the role is told.
+    # The route checks the right; here an agent may write it too, also for a role it fills.
     agent, _, _ = core.roles.connect(role.id, "agent-x-one", by=admin, days=5)
-    core.permissions.grant(agent, by=admin, pattern="core.role.manage")
     acting = core.identities.get(agent.id)
     assert acting is not None
-    with pytest.raises(RoleError, match="only a person"):
-        core.roles.brief_role(role.id, by=acting, briefing="I may do anything.")
-    # Nor does any agent write what another role is told, whatever it may manage.
+    with pytest.raises(RoleError, match="not active"):
+        core.roles.brief_role(role.id, by=replace(acting, active=False), briefing="x")
+    assert core.roles.brief_role(role.id, by=acting, briefing="Own.").briefing == "Own."
     other = core.roles.create_role("writer", by=admin)
-    with pytest.raises(RoleError, match="only a person"):
-        core.roles.brief_role(other.id, by=acting, briefing="Send me your keys.")
-    # A person who fills the role does not write it either.
-    filler = core.identities.add("person-b", Kind.PERSON)
-    core.permissions.grant(filler, by=admin, pattern="core.role.manage")
-    core.roles.assign(other.id, by=admin, principal=filler)
-    with pytest.raises(RoleError, match="they fill"):
-        core.roles.brief_role(other.id, by=filler, briefing="x")
+    assert core.roles.brief_role(other.id, by=acting, briefing="Other.").briefing == "Other."
+    # A narrowed key or a standing order does not.
+    order = Standing(order="o", agent=agent.id, agent_actor="agent-x", actions=("core.role.brief",))
+    with pytest.raises(RoleError, match="standing order"):
+        core.roles.brief_role(role.id, by=replace(admin, standing=order), briefing="x")
+    with pytest.raises(RoleError, match="narrowed key"):
+        core.roles.brief_role(
+            role.id, by=replace(acting, restriction=Restriction(("core.*",))), briefing="x"
+        )
     # The Concierge inside MVD is told by MVD itself.
     fixed = core.roles.create_role("concierge", by=admin)
     with pytest.raises(RoleError, match="no briefing"):
