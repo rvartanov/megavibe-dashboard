@@ -1,0 +1,54 @@
+// The page where a person connects an AI service, on the MVD of tools/pages/serve.py with the
+// request and the roles made up here: a choice MVD refuses says so next to the button, in sight,
+// because on a phone the top of this page is far away.
+//
+//   node tools/pages/oauth.mjs https://localhost:PORT STATE.json
+import assert from "node:assert/strict";
+import { ANSWERED, launch, name } from "./browser.mjs";
+
+const [base, state] = process.argv.slice(2);
+const request = `oar_${"0".repeat(24)}`;
+const browser = await launch();
+try {
+  const context = await browser.newContext({ ...ANSWERED, storageState: state, locale: "en-GB", viewport: { width: 390, height: 664 } });
+  const page = await context.newPage();
+  const problems = [];
+  page.on("pageerror", (error) => problems.push(error.message));
+  const sent = [];
+  await page.route(`**/api/core/oauth/requests/${request}`, (route) => route.fulfill({ json: {
+    id: request, client: { name: "Claude", host: "client.example", registered: false },
+    redirect_host: "client.example", access_minutes: 15,
+  } }));
+  await page.route("**/decision", (route) => { sent.push(route.request().postDataJSON()); return route.fulfill({ status: 400, json: { detail: "made up" } }); });
+  await page.route("**/api/core/estate/roles", (route) => route.fulfill({ json: Array.from({ length: 8 }, (_, n) => ({ id: `r_${n}`, name: `role-${n}`, active: true })) }));
+  await page.goto(`${base}/#/oauth?request=${request}`);
+
+  const roles = page.locator("input[name=role]");
+  const status = page.locator("#oauth-status");
+  const allow = page.locator("main button[type=submit]");
+  const refused = async (words) => {
+    await allow.click();
+    await status.filter({ hasText: words }).waitFor();
+    const inSight = await status.evaluate((el) => { const at = el.getBoundingClientRect(); return at.top >= 0 && at.bottom <= innerHeight; });
+    assert.equal(inSight, true, `"${words}" is out of sight`);
+  };
+
+  await roles.first().waitFor();
+  for (const role of await roles.all()) await role.check();
+  await refused("at most 5 roles");
+  for (const role of await roles.all()) await role.uncheck();
+  await refused("at least one role");
+  assert.equal(sent.length, 0, "nothing goes out for a choice that cannot be");
+
+  // What the server refuses shows in the same place.
+  await roles.first().check();
+  await refused("made up");
+  assert.equal(sent.length, 1);
+
+  await page.locator("input[name=kind][value=rights]").check();
+  await refused("at least one right");
+  assert.deepEqual(problems, []);
+  console.log(`${name}: what the connect page refuses is in sight.`);
+} finally {
+  await browser.close();
+}
