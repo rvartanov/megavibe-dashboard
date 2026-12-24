@@ -199,6 +199,13 @@ hieronder; besluiten 1, 2 en 7 zijn er niet voor nodig.
      verzoek noemt die kopie, dus een goedkeuring in MVD geldt voor de repository zoals die toen was; veranderde
      er daarna iets, dan weigert MVD, en een nieuwe kopie vraagt een nieuwe goedkeuring. Geen recht en geen
      ja gaat daaromheen.
+   - De andere stappen noemen GitHubs eigen nummer van de repository, zodat een ja niet geldt voor een
+     naam die later bij een andere repository kan horen. MVD vergelijkt het voor de vraag en vlak voor
+     de stap.
+   - Een goedkeuring is verbruikt voordat MVD GitHub aanroept, en blijft verbruikt als dat mislukt (toegevoegd
+     24-12-2026). GitHub kan een stap gedaan hebben zonder duidelijk antwoord, en één goedkeuring mag
+     nooit tot twee uitvoeringen leiden. Daarom controleert MVD eerst wat het kan, en vraagt een fout daarna
+     een nieuwe goedkeuring. Een ja van elders kan MVD niet tellen; dat hoort bij de afspraak hierboven.
    - Wat de kopie niet kon bevatten of vinden, staat in het verzoek, zodat de persoon het leest.
    - Niet gekozen: goedkeuren met een bericht in een gesprek van MVD zelf (een tweede manier naast
      de knop), een wachttijd voor het verwijderen (de kopie en de 90 dagen van GitHub doen meer) en een

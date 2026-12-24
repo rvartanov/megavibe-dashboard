@@ -162,7 +162,7 @@ class Seed:
         self.core.settings.save("concierge.ai.provider", "anthropic", "person:robin")
         self.machine(me)
         self.wiki_and_talk(me, agents["assistant-a"], agents["assistant-b"])
-        self.approval(me, admin, agents["assistant-b"])
+        self.approval(admin)
         for title, more in (("Look at the backup", {"due": self.at(days=-2)[:10]}), ("Plan", {})):
             self.call(me, "POST", "tasks/tasks", {"title": title, **more})
         service = {"name": "photos", "redirect_uris": ["https://photos.example.test/callback"]}
@@ -282,18 +282,22 @@ class Seed:
         self.tool(writer, "request_create", ask)
         self.questions(writer, made)
 
-    def approval(self, me: dict[str, str], admin: Any, asker: dict[str, str]) -> None:
-        """A big step at GitHub that waits for a yes; nothing here calls GitHub."""
-        right = {"pattern": "security.github.visibility", "scope": "github:acme/app"}
-        self.core.permissions.grant(admin, by=admin, bootstrap=True, **right)
-        writer = self.core.roles.role_by_name("writer").id
-        self.call(me, "POST", f"core/estate/roles/{writer}/grants", right)
+    def approval(self, admin: Any) -> None:
+        """A big step at GitHub that waits for a yes, filed as MVD does after its own look at
+        GitHub, which nothing here calls."""
+        from mvd.core.approvals import RequestContext
+
+        action, scope = "security.github.visibility", "github:acme/app"
+        self.core.permissions.grant(admin, by=admin, bootstrap=True, pattern=action, scope=scope)
         step = {
             "repository": "acme/app",
+            "repository_id": 7,
             "operation": "repository.visibility",
             "body": {"visibility": "public"},
         }
-        self.call(asker, "POST", "security/github/manage", step)
+        asked = RequestContext("made-up", "MCP github_manage", body=json.dumps(step).encode())
+        asker = self.core.identities.by_name("assistant-b")
+        self.core.approvals.file(asker, action, scope, asked)
 
     def questions(self, asker: dict[str, str], conversation: str) -> None:
         """Questions with options: open, to answer where it was asked, and answered there."""
