@@ -144,6 +144,8 @@ def test_a_right_on_one_item_gives_that_item_only(
     assert client.get(f"{API}/folders", headers=auth).json()["folders"] == ["demo"]
     listed = client.get(f"{API}/folders/demo/items", headers=auth).json()
     assert listed["items"] == ["example-service"]
+    counted = client.get(f"{API}/folders", params={"counts": True}, headers=auth).json()
+    assert counted["counts"] == {"demo": 1}  # the other item is not given away
     found = client.get(f"{API}/search", params={"q": "e"}, headers=auth).json()
     assert found["items"] == [{"folder": "demo", "name": "example-service"}]
     # A folder without anything to see and one that is not there answer the same.
