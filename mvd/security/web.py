@@ -450,12 +450,19 @@ def router(core: Core, settings: Settings | None = None) -> APIRouter:
         return Places(core, service().vault())
 
     @api.get("/folders")
-    def list_folders(who: CallerDep) -> dict[str, Any]:
-        """The folders the caller may see the names of; others stay invisible."""
+    def list_folders(who: CallerDep, counts: bool = Query(default=False)) -> dict[str, Any]:
+        """The folders the caller may see the names of; others stay invisible. With ``counts``
+        also how many items each holds, of those the caller may see."""
         with _errors():
             at = places()
             found = [f for f in at.vault.folders() if at.sees_folder(who, f)]
-            return {"folders": found, "reserved": [f for f in found if reserved(f)]}
+            answer: dict[str, Any] = {
+                "folders": found,
+                "reserved": [f for f in found if reserved(f)],
+            }
+            if counts:
+                answer["counts"] = {f: len(at.items(who, f)) for f in found}
+            return answer
 
     @api.get("/folders/{folder:path}/items")
     def items_in(folder: str, who: CallerDep) -> dict[str, Any]:
