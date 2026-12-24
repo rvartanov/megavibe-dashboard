@@ -31,6 +31,11 @@ GITHUB_WRITE = "security.github.write"
 GITHUB_WORKFLOWS = "security.github.workflows"
 # Runners, branch rules, secrets, settings and alerts: MVD does it, no token leaves.
 GITHUB_MANAGE = "security.github.manage"
+# The steps there that cannot be undone or that let others in: a person's yes for each one.
+GITHUB_DELETE = "security.github.delete"
+GITHUB_VISIBILITY = "security.github.visibility"
+GITHUB_RENAME = "security.github.rename"
+GITHUB_ACCESS = "security.github.access"
 
 ACTIONS = (
     Action(OVERVIEW_READ, Risk.READ, "action.security.overview.read"),
@@ -55,6 +60,10 @@ ACTIONS = (
     Action(GITHUB_WRITE, Risk.RISKY, "action.security.github.write", proposable=False),
     Action(GITHUB_WORKFLOWS, Risk.RISKY, "action.security.github.workflows", proposable=False),
     Action(GITHUB_MANAGE, Risk.RISKY, "action.security.github.manage", proposable=False),
+    Action(GITHUB_DELETE, Risk.RISKY, "action.security.github.delete", proposable=False),
+    Action(GITHUB_VISIBILITY, Risk.RISKY, "action.security.github.visibility", proposable=False),
+    Action(GITHUB_RENAME, Risk.RISKY, "action.security.github.rename", proposable=False),
+    Action(GITHUB_ACCESS, Risk.RISKY, "action.security.github.access", proposable=False),
 )
 
 ROLES = (RoleTemplate("security-viewer", "role.security_viewer", (OVERVIEW_READ, FOLDER_READ)),)

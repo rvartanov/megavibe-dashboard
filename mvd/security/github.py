@@ -21,6 +21,7 @@ from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 from urllib.parse import unquote
 
@@ -88,6 +89,8 @@ _WATCH = {
     "secret_scanning_alerts": "read",
 }
 _WATCH_NEEDS = ("actions", "checks", "pull_requests")
+# What a copy of a repository reads (``mvd.security.github_copy``); not a level either.
+_COPY = {"metadata": "read", "contents": "read", "issues": "read", "pull_requests": "read"}
 _RANK = {"read": 1, "write": 2, "admin": 3}
 
 _OWNER = re.compile(r"[a-z0-9][a-z0-9_-]{0,99}")
@@ -511,8 +514,81 @@ class Github:
             finally:
                 self._http = None
 
+    @contextmanager
+    def copying(self, owner: str, name: str) -> Iterator[Reader]:
+        """Read all of a repository for a copy (``mvd.security.github_copy``); the token stays
+        in MVD and ends with it."""
+        with self._client() as self._http:
+            try:
+                issued = self._issue(owner, name, "copy", _COPY, (), whole=True)
+                try:
+                    yield Reader(self, issued)
+                finally:
+                    self.revoke(issued.token)
+            finally:
+                self._http = None
+
+    def download(self, issued: Issued, path: str, to: Path, size: int) -> None:
+        """One file of a release. GitHub sends to its storage: that is followed once, to
+        GitHub's own names only, and without the token."""
+        wrong = GithubError("github_copy_failed", "no copy made: a file of a release is not whole")
+        headers = {
+            "Accept": "application/octet-stream",
+            "Authorization": f"Bearer {issued.token}",
+            "X-GitHub-Api-Version": API_VERSION,
+            "User-Agent": "megavibe-dashboard",
+        }
+        url = f"{API}/repos/{issued.repository}{path}"
+        try:
+            with self._client() as http:
+                for _ in range(2):
+                    with http.stream("GET", url, headers=headers, timeout=TIMEOUT) as answer:
+                        if answer.status_code == 302:
+                            there = httpx.URL(answer.headers.get("location", ""))
+                            if there.scheme != "https" or not there.host.endswith(
+                                ".githubusercontent.com"
+                            ):
+                                raise wrong
+                            url = str(there)
+                            headers = {"User-Agent": "megavibe-dashboard"}
+                            continue
+                        if answer.status_code != 200:
+                            raise wrong
+                        got = 0
+                        with to.open("xb") as file:
+                            for chunk in answer.iter_bytes():
+                                got += len(chunk)
+                                if got > size:
+                                    raise wrong
+                                file.write(chunk)
+                        if got != size:
+                            raise wrong
+                        return
+        except (httpx.HTTPError, httpx.InvalidURL):
+            raise wrong from None
+        raise wrong
+
     def read(self, issued: Issued, path: str) -> tuple[int, Any]:
         return self._call("GET", f"/repos/{issued.repository}{path}", issued.token, most=MAX_LIST)
+
+
+class Reader:
+    """Reads below one repository's own address for a copy of it."""
+
+    def __init__(self, hub: Github, issued: Issued) -> None:
+        self._hub = hub
+        self._issued = issued
+
+    @property
+    def token(self) -> str:
+        """For git, which fetches the code itself."""
+        return self._issued.token
+
+    def get(self, path: str) -> tuple[int, Any]:
+        return self._hub.read(self._issued, path)
+
+    def download(self, path: str, to: Path, size: int) -> None:
+        self._hub.download(self._issued, path, to, size)
 
 
 class Watcher:

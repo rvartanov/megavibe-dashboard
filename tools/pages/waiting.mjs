@@ -26,6 +26,11 @@ try {
   assert.equal(await card(here, "When can the photos move?").count(), 1);
   assert.equal(await card(here, "May the old copy go?").locator("[data-choice]").count(), 0, "answered at its source only");
 
+  // A step that waits for a yes shows the whole request, without a tap.
+  const step = card(here, "acme/app").locator(".mvd-approval__request");
+  assert.equal(await step.isVisible(), true, "the request of an approval is open");
+  assert.match(await step.innerText(), /repository\.visibility[^]*"public"|"public"[^]*repository\.visibility/);
+
   // Taken back: nothing went, and the card is as it was.
   const question = card(here, "When can the photos move?");
   await question.locator("[data-choice='1']").click();

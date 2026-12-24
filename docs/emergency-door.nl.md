@@ -15,6 +15,7 @@ De nooddeur is voor als MVD niet snel te herstellen is. Kijk eerst hiernaar:
 | Wat je ziet | Wat je doet |
 | --- | --- |
 | Je kunt je niet aanmelden, maar MVD werkt | Op de machine: `mvd link --data MAP --origin https://mvd.example.test NAAM` geeft een link die één keer werkt, 15 minuten lang ([manieren om weer binnen te komen](sign-in.md)). Een dienst die alleen een passkey accepteert, weigert deze aanmelding; voeg dan eerst een passkey toe |
+| Je kunt je thuis zonder internet niet aanmelden | Op de machine: `mvd password --data MAP NAAM` zet een nieuw wachtwoord ([manieren om weer binnen te komen](sign-in.md)) |
 | MVD antwoordt niet | `systemctl status mvd` en `journalctl -u mvd -n 50`, en herstart hem daarna |
 | MVD is stuk na een update | Ga terug naar de vorige versie **met de kopie van de database van vóór de update** |
 | Alleen één dienst weigert je | Op de pagina Diensten: staat hij aan, en heb je er `core.service.use` voor? |

@@ -162,6 +162,7 @@ class Seed:
         self.core.settings.save("concierge.ai.provider", "anthropic", "person:robin")
         self.machine(me)
         self.wiki_and_talk(me, agents["assistant-a"], agents["assistant-b"])
+        self.approval(me, admin, agents["assistant-b"])
         for title, more in (("Look at the backup", {"due": self.at(days=-2)[:10]}), ("Plan", {})):
             self.call(me, "POST", "tasks/tasks", {"title": title, **more})
         service = {"name": "photos", "redirect_uris": ["https://photos.example.test/callback"]}
@@ -280,6 +281,19 @@ class Seed:
         ask |= {"action": "Put services/photos on the site.", "kind": "publish"}
         self.tool(writer, "request_create", ask)
         self.questions(writer, made)
+
+    def approval(self, me: dict[str, str], admin: Any, asker: dict[str, str]) -> None:
+        """A big step at GitHub that waits for a yes; nothing here calls GitHub."""
+        right = {"pattern": "security.github.visibility", "scope": "github:acme/app"}
+        self.core.permissions.grant(admin, by=admin, bootstrap=True, **right)
+        writer = self.core.roles.role_by_name("writer").id
+        self.call(me, "POST", f"core/estate/roles/{writer}/grants", right)
+        step = {
+            "repository": "acme/app",
+            "operation": "repository.visibility",
+            "body": {"visibility": "public"},
+        }
+        self.call(asker, "POST", "security/github/manage", step)
 
     def questions(self, asker: dict[str, str], conversation: str) -> None:
         """Questions with options: open, to answer where it was asked, and answered there."""

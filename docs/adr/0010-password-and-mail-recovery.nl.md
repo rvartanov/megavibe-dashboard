@@ -68,7 +68,8 @@ passkeys en, bij een wachtwoord, een tweede factor; regel 47 beschrijft de tweed
   `tls`, gebruiker, afzender, wachtwoord als systemd-credential). Hetzelfde mailaccount als voor
   de bewakingsmeldingen kan dienen.
 - MVD blijft alleen bereikbaar op het privénetwerk; deze methoden maken het niet openbaar.
-- Een verloren authenticator zonder mailadres vraagt nog steeds `mvd link` op de server.
+- Een verloren authenticator zonder mailadres vraagt nog steeds de server: `mvd link`, of `mvd password
+  --new-authenticator`, dat ook zonder internet werkt.
 
 ## Bouwvolgorde
 

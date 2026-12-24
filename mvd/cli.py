@@ -28,7 +28,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from mvd import __version__, cli_operator
+from mvd import __version__, cli_operator, cli_password
 from mvd.core import audit, i18n
 from mvd.core.paths import InsecurePathError
 from mvd.core.storage import StorageError
@@ -184,6 +184,7 @@ def build_parser(lang: str) -> argparse.ArgumentParser:
     link.add_argument("--origin", metavar="URL", help=t("cli.help.link_origin"))
     link.add_argument("name", help=t("cli.help.link_name"))
     link.set_defaults(func=_link)
+    cli_password.add_parser(commands, t)
     return parser
 
 

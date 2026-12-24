@@ -1,12 +1,12 @@
-"""Managing a repository at GitHub (ADR 0002, first connection, decision 8): runners, branch
+"""Managing a repository at GitHub (ADR 0002, first connection, decisions 8 and 9): runners, branch
 rules, secrets, variables, environments, settings, workflow runs and alerts.
 
 MVD does each operation itself and hands out no token for it, because GitHub's permission for
 this ("administration") also covers deleting a repository and making it public. What is possible
 is the table :data:`OPERATIONS`: its paths and fields are fixed here, so what is not in it cannot
-be asked. Left out on purpose, for a person at GitHub: deleting, making public, renaming or moving
-a repository, who else gets access (collaborators, deploy keys, webhooks) and paying: plans,
-budgets and paid features.
+be asked. The big steps (deleting, public or private, another name, letting others in) name in
+``asks`` the action that takes a person's yes for each one. Left out: moving a repository to
+another owner, which GitHub lets no App do, and paying: plans, budgets and paid features.
 """
 
 from __future__ import annotations
@@ -15,10 +15,12 @@ import json
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
-from mvd.security.github import Github, GithubError
+from mvd.security import actions, github_copy
+from mvd.security.github import Github, GithubError, repository
 
 _ADMIN_READ = {"administration": "read"}
 _ADMIN = {"administration": "write"}
@@ -30,6 +32,9 @@ _VARIABLES_READ = {"actions_variables": "read"}
 _VARIABLES = {"actions_variables": "write"}
 _ENVIRONMENTS_READ = {"environments": "read"}
 _ENVIRONMENTS = {"environments": "write"}
+
+_HOOKS_READ = {"repository_hooks": "read"}
+_HOOKS = {"repository_hooks": "write"}
 
 _SEALED = frozenset({"encrypted_value", "key_id"})
 _PAIR = frozenset({"name", "value"})
@@ -86,6 +91,8 @@ class Operation:
     needs: Mapping[str, str]
     fields: frozenset[str] = field(default_factory=frozenset)
     must: frozenset[str] = field(default_factory=frozenset)
+    # The action of a big step; None: ``security.github.manage``.
+    asks: str | None = None
 
     @property
     def takes(self) -> tuple[str, ...]:
@@ -96,7 +103,73 @@ _LIST = "?per_page=100"
 _BRANCH = "/branches/{name}/protection"
 _ENV = "/environments/{environment}"
 
+_HOOK = frozenset({"config", "events", "active"})
+COPY = "repository.copy"
+DELETE = "repository.delete"
+VISIBILITY = "repository.visibility"
+
 OPERATIONS: Mapping[str, Operation] = {
+    # the repository as a whole
+    COPY: Operation("GET", "", {"contents": "read", "issues": "read", "pull_requests": "read"}),
+    DELETE: Operation(
+        "DELETE",
+        "",
+        _ADMIN,
+        frozenset({"copy", "without"}),
+        must=frozenset({"copy"}),
+        asks=actions.GITHUB_DELETE,
+    ),
+    VISIBILITY: Operation(
+        "PATCH",
+        "",
+        _ADMIN,
+        frozenset({"visibility"}),
+        must=frozenset({"visibility"}),
+        asks=actions.GITHUB_VISIBILITY,
+    ),
+    "repository.rename": Operation(
+        "PATCH",
+        "",
+        _ADMIN,
+        frozenset({"name"}),
+        must=frozenset({"name"}),
+        asks=actions.GITHUB_RENAME,
+    ),
+    # who else gets in: people, keys and addresses that hear what happens
+    "person.list": Operation("GET", "/collaborators" + _LIST, {}),
+    "person.give": Operation(
+        "PUT",
+        "/collaborators/{name}",
+        _ADMIN,
+        frozenset({"permission"}),
+        asks=actions.GITHUB_ACCESS,
+    ),
+    "person.remove": Operation("DELETE", "/collaborators/{name}", _ADMIN),
+    "invitation.list": Operation("GET", "/invitations" + _LIST, _ADMIN_READ),
+    "invitation.remove": Operation("DELETE", "/invitations/{number}", _ADMIN),
+    "key.list": Operation("GET", "/keys" + _LIST, _ADMIN_READ),
+    "key.give": Operation(
+        "POST",
+        "/keys",
+        _ADMIN,
+        # ``public`` goes to GitHub as ``key``: under that name MVD would hide it from the
+        # person who has to say yes to it.
+        frozenset({"title", "public", "read_only"}),
+        must=frozenset({"title", "public", "read_only"}),
+        asks=actions.GITHUB_ACCESS,
+    ),
+    "key.remove": Operation("DELETE", "/keys/{number}", _ADMIN),
+    "hook.list": Operation("GET", "/hooks" + _LIST, _HOOKS_READ),
+    "hook.give": Operation(
+        "POST",
+        "/hooks",
+        _HOOKS,
+        _HOOK,
+        must=frozenset({"config"}),
+        asks=actions.GITHUB_ACCESS,
+    ),
+    "hook.change": Operation("PATCH", "/hooks/{number}", _HOOKS, _HOOK, asks=actions.GITHUB_ACCESS),
+    "hook.remove": Operation("DELETE", "/hooks/{number}", _HOOKS),
     # settings of the repository
     "settings.read": Operation("GET", "", _ADMIN_READ),
     "settings.change": Operation("PATCH", "", _ADMIN, _SETTINGS),
@@ -246,6 +319,7 @@ NEEDS: Mapping[str, str] = {
 # asks for it in its own file, where a review sees it.
 _TIGHT = {"default_workflow_permissions": "read", "can_approve_pull_request_reviews": False}
 
+_LOGIN = re.compile(r"[A-Za-z0-9](?:-?[A-Za-z0-9]){0,38}")
 _KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,99}")
 _LINE = re.compile(r"[^\x00-\x1f\x7f]{1,255}")
 # Values GitHub puts in an answer that nobody asked for: a leaked key in an alert, and a token to
@@ -260,7 +334,8 @@ class Asked:
     operation: str
     path: str
     body: Mapping[str, Any] | None
-    # What the audit log says: the operation, its target and which fields, never a value.
+    # What the audit log says: the operation, its target and which fields, never a value, but
+    # for what a repository becomes (its new name, public or private).
     summary: str
 
 
@@ -268,6 +343,56 @@ def _segment(text: str, what: str) -> str:
     if not _LINE.fullmatch(text) or text in (".", ".."):
         raise ValueError(f"{what} is not a name GitHub knows")
     return quote(text, safe="")
+
+
+_COPY = re.compile(r"[A-Za-z0-9._-]{1,255}")
+_MAY_BE_EMPTY = ("environment.set", "person.give")
+_PUBLIC_KEY = re.compile(
+    r"(?:ssh|ecdsa|sk)-[a-z0-9@.-]{1,60} [A-Za-z0-9+/]{16,8000}={0,2}(?: .{1,200})?"
+)
+
+
+def _check_step(operation: str, sent: Mapping[str, Any]) -> None:
+    """The values of the big steps, where a wrong one does harm."""
+    if OPERATIONS[operation].asks and not json.dumps(sent, ensure_ascii=False).isprintable():
+        # A person reads this before the yes: nothing in it may hide or turn the text around.
+        raise ValueError("only visible characters here")
+    if operation == DELETE and not (
+        isinstance(sent["copy"], str) and _COPY.fullmatch(sent["copy"])
+    ):
+        raise ValueError("copy is the name of a copy, from repository.copy")
+    if operation == VISIBILITY and sent["visibility"] not in ("public", "private"):
+        raise ValueError("visibility is public or private")
+    if operation == "repository.rename":
+        if not isinstance(sent["name"], str):
+            raise ValueError("name is a text")
+        repository(f"x/{sent['name']}")
+    if operation == DELETE and "without" in sent:
+        without = sent["without"]
+        if not isinstance(without, list) or not all(isinstance(one, str) for one in without):
+            raise ValueError("without is a list of names")
+    if operation == "key.give":
+        if not isinstance(sent["read_only"], bool):
+            raise ValueError("read_only is true or false")
+        if not isinstance(sent["public"], str) or not _PUBLIC_KEY.fullmatch(sent["public"]):
+            raise ValueError("public is a public SSH key on one line")
+    if operation in ("hook.give", "hook.change") and "config" in sent:
+        config = sent["config"]
+        if not isinstance(config, dict) or set(config) - {"url", "content_type", "secret"}:
+            raise ValueError("config has url, content_type and secret")
+        if not all(isinstance(one, str) for one in config.values()):
+            raise ValueError("config holds texts")
+        url = config.get("url")
+        if not isinstance(url, str) or urlsplit(url).scheme != "https":
+            raise ValueError("config needs a url that starts with https")
+        if "@" in urlsplit(url).netloc:
+            raise ValueError("no name in the url: it hides where it goes")
+    events = sent.get("events", [])
+    if not isinstance(events, list) or not all(isinstance(one, str) for one in events):
+        raise ValueError("events is a list of names")
+    for key in ("permission", "title"):
+        if not isinstance(sent.get(key, ""), str) or len(sent.get(key, "")) > 200:
+            raise ValueError(f"{key} is a short text")
 
 
 def asked(
@@ -296,6 +421,10 @@ def asked(
         # A secret or a variable has a stricter name than a branch.
         if known.path.startswith(_BRANCH):
             parts["name"] = _segment(name, "name")
+        elif known.path.startswith("/collaborators"):
+            if not _LOGIN.fullmatch(name):
+                raise ValueError("name is an account at GitHub")
+            parts["name"] = name
         elif _KEY.fullmatch(name):
             parts["name"] = name
         else:
@@ -312,14 +441,21 @@ def asked(
         raise ValueError(f"{', '.join(extra)[:200]} cannot be set here; possible: {may}")
     if missing := sorted(known.must - set(sent)):
         raise ValueError(f"{operation} needs {', '.join(missing)}")
-    if known.fields and not sent and operation != "environment.set":
+    if known.fields and not sent and operation not in _MAY_BE_EMPTY:
         raise ValueError(f"{operation} needs one of: {', '.join(sorted(known.fields))}")
     if operation == "actions.token.set" and json.dumps(sent, sort_keys=True) != json.dumps(
         {k: _TIGHT[k] for k in sent}, sort_keys=True
     ):
         raise ValueError(f"only the safe values can be set here: {json.dumps(_TIGHT)}")
+    _check_step(operation, sent)
     target = "".join(f" {k}={parts[k]}" for k in ("environment", "name", "number") if k in parts)
     fields = f" fields={','.join(sorted(sent))}" if sent else ""
+    if operation in (VISIBILITY, "repository.rename"):
+        fields = " to=" + str(*sent.values())
+    if operation == DELETE:
+        fields = f" copy={sent['copy']}"
+    if operation == "key.give":
+        sent["key"] = sent.pop("public")
     return Asked(
         operation,
         known.path.format(**parts),
@@ -342,10 +478,30 @@ def _clean(answer: Any) -> Any:
     return answer
 
 
-def run(hub: Github, owner: str, name: str, wanted: Asked) -> dict[str, Any]:
+def _copy(data: Path, owner: str, name: str, wanted: Asked) -> tuple[Path, dict[str, Any]]:
+    body = wanted.body or {}
+    return github_copy.ready(data, owner, name, str(body.get("copy")), body.get("without"))
+
+
+def ready(data: Path, owner: str, name: str, wanted: Asked) -> None:
+    """Refuse what cannot be done anyway, before a person is asked for a yes."""
+    if wanted.operation == DELETE:
+        _copy(data, owner, name, wanted)
+
+
+def run(hub: Github, data: Path, owner: str, name: str, wanted: Asked) -> dict[str, Any]:
     """Do it, with a token for this repository that holds only what the operation needs and is
     ended right after; raises :class:`GithubError`."""
     known = OPERATIONS[wanted.operation]
+    if wanted.operation == COPY:
+        made = github_copy.make(hub, data, owner, name)
+        return {"repository": f"{owner}/{name}", "operation": COPY, "answer": made}
+    body = wanted.body
+    if wanted.operation == DELETE:
+        copy = _copy(data, owner, name, wanted)
+        with hub.copying(owner, name) as read:
+            github_copy.still_good(read, copy)
+        body = None
     with hub.managing(owner, name, known.needs) as call:
         if wanted.operation == "runner.code":
             code, about = call("GET", "", None)
@@ -356,8 +512,24 @@ def run(hub: Github, owner: str, name: str, wanted: Asked) -> dict[str, Any]:
                     "github_public_runner",
                     "no own runner for a public repository: anyone could run code on it",
                 )
+        if wanted.operation == DELETE:
+            # Once more with this token: the same repository, and no push meanwhile.
+            code, about = call("GET", "", None)
+            if code != 200 or not isinstance(about, dict):
+                raise GithubError("github_unavailable", f"GitHub answered {code}")
+            if any(about.get(key) != copy[1]["marks"][key] for key in ("id", "pushed_at")):
+                raise GithubError(
+                    "github_copy_first", "the repository changed after the copy: make a new one"
+                )
+        if wanted.operation == VISIBILITY and body == {"visibility": "public"}:
+            code, own = call("GET", "/actions/runners?per_page=1", None)
+            if code != 200 or not isinstance(own, dict) or own.get("total_count") != 0:
+                raise GithubError(
+                    "github_public_runner",
+                    "take its own runners away first: in public anyone could run code on them",
+                )
         try:
-            code, answer = call(known.method, wanted.path, wanted.body)
+            code, answer = call(known.method, wanted.path, body)
         except GithubError:
             if known.method == "GET":
                 raise

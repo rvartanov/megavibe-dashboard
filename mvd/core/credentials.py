@@ -195,6 +195,16 @@ def totp_code(secret: bytes, step: int) -> str:
     return str(value % 10**TOTP_DIGITS).zfill(TOTP_DIGITS)
 
 
+def _totp_text(who: Principal, secret: bytes) -> tuple[str, str]:
+    """The key as a person sees it: in base32, and as the URI an authenticator app reads."""
+    text = _b32(secret)
+    label = quote(f"{ISSUER}:{who.name}", safe=":")
+    return text, (
+        f"otpauth://totp/{label}?secret={text}&issuer={ISSUER}"
+        f"&algorithm=SHA1&digits={TOTP_DIGITS}&period={TOTP_STEP}"
+    )
+
+
 def _clean_code(code: str) -> str | None:
     text = "".join(code.split())
     if len(text) != TOTP_DIGITS or not (text.isascii() and text.isdigit()):
@@ -357,19 +367,27 @@ class Credentials:
                         iso(now + timedelta(minutes=SETUP_MINUTES)),
                     ),
                 )
-        text = _b32(secret)
-        label = quote(f"{ISSUER}:{who.name}", safe=":")
-        uri = (
-            f"otpauth://totp/{label}?secret={text}&issuer={ISSUER}"
-            f"&algorithm=SHA1&digits={TOTP_DIGITS}&period={TOTP_STEP}"
-        )
-        return text, uri
+        return _totp_text(who, secret)
+
+    @staticmethod
+    def totp_fresh(who: Principal) -> tuple[bytes, str, str]:
+        """A new key that is stored nowhere: ``(key, key in base32, otpauth URI)``. For
+        ``totp_set``, where nobody signed in as this person may read it before its first code."""
+        _person(who)
+        secret = secrets.token_bytes(20)
+        return secret, *_totp_text(who, secret)
+
+    def totp_set(self, who: Principal, secret: bytes, code: str) -> bool:
+        """Take a key of ``totp_fresh`` into use with its first code; also ends an open setup.
+        Returns whether it replaced an authenticator."""
+        _person(who)
+        with self._store.transaction() as conn:
+            return self._take_totp(conn, who, secret, code, None)
 
     def totp_confirm(self, who: Principal, code: str, keep_sid: str | None = None) -> bool:
         """Confirm the setup with its first code. It replaces an earlier authenticator, which
         keeps working until then; returns whether there was one."""
         _person(who)
-        clean = _clean_code(code)
         with self._store.transaction() as conn:
             row = conn.execute(
                 "SELECT secret FROM totp_setup WHERE principal = ? AND expires_at > ?",
@@ -377,22 +395,26 @@ class Credentials:
             ).fetchone()
             if row is None:
                 raise CredentialError("no authenticator setup in progress")
-            secret = self._open(who.id, str(row[0]))
-            step = self._matching_step(secret, clean, last_step=0)
-            if step is None:
-                raise CredentialError("the code does not match")
-            replaced = conn.execute(
-                "SELECT 1 FROM person_totp WHERE principal = ?", (who.id,)
-            ).fetchone()
-            conn.execute(
-                "INSERT INTO person_totp (principal, secret, confirmed_at, last_step)"
-                " VALUES (?, ?, ?, ?) ON CONFLICT (principal) DO UPDATE SET"
-                " secret = excluded.secret, confirmed_at = excluded.confirmed_at,"
-                " last_step = excluded.last_step",
-                (who.id, str(row[0]), utc_now(), step),
-            )
-            conn.execute("DELETE FROM totp_setup WHERE principal = ?", (who.id,))
-            self._end_password_sessions(conn, who.id, keep_sid)
+            return self._take_totp(conn, who, self._open(who.id, str(row[0])), code, keep_sid)
+
+    def _take_totp(
+        self, conn: sqlite3.Connection, who: Principal, secret: bytes, code: str, keep: str | None
+    ) -> bool:
+        step = self._matching_step(secret, _clean_code(code), last_step=0)
+        if step is None:
+            raise CredentialError("the code does not match")
+        replaced = conn.execute(
+            "SELECT 1 FROM person_totp WHERE principal = ?", (who.id,)
+        ).fetchone()
+        conn.execute(
+            "INSERT INTO person_totp (principal, secret, confirmed_at, last_step)"
+            " VALUES (?, ?, ?, ?) ON CONFLICT (principal) DO UPDATE SET"
+            " secret = excluded.secret, confirmed_at = excluded.confirmed_at,"
+            " last_step = excluded.last_step",
+            (who.id, self._seal(who.id, secret), utc_now(), step),
+        )
+        conn.execute("DELETE FROM totp_setup WHERE principal = ?", (who.id,))
+        self._end_password_sessions(conn, who.id, keep)
         return replaced is not None
 
     def totp_remove(self, who: Principal, keep_sid: str | None = None) -> None:
@@ -791,6 +813,11 @@ class Credentials:
                 (principal_id, since),
             ).fetchone()
         return int(count) >= LOCK_FAILURES
+
+    def forget_failures(self, who: Principal) -> None:
+        """End the wait after too many wrong passwords: the person has a new one."""
+        with self._store.transaction() as conn:
+            conn.execute("DELETE FROM signin_failure WHERE principal = ?", (who.id,))
 
     def _failed(self, principal_id: str) -> bool:
         """Count a failure; True when this one locks the person out."""

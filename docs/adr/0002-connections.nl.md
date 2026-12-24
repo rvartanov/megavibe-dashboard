@@ -162,16 +162,17 @@ hieronder; besluiten 1, 2 en 7 zijn er niet voor nodig.
    handeling nodig heeft; MVD beëindigt het meteen daarna, en lukt dat niet dan doet GitHub het
    binnen het uur. Wat niet in de tabel staat kan niet
    gevraagd worden.
-   - Niet in de tabel, en dus voor een persoon bij GitHub: een repository verwijderen, openbaar
-     maken, hernoemen of verhuizen, wie er nog meer toegang krijgt (medewerkers, deploy keys,
-     webhooks) en betalen: abonnementen, budgetten en betaalde functies. Workflows starten
-     gebruikt wel de minuten van een privé-repository; het budget bij GitHub is de grens.
+   - Niet in de tabel, en dus voor een persoon bij GitHub: een repository naar een andere
+     eigenaar verhuizen, wat GitHub geen enkele App toestaat, en betalen: abonnementen, budgetten
+     en betaalde functies. Workflows starten gebruikt wel de minuten van een privé-repository; het
+     budget bij GitHub is de grens. De grote stappen zijn besluit 9.
    - Een geheim komt verzegeld binnen met de publieke sleutel van de repository: MVD ziet de
      waarde nooit, en GitHub toont er nooit een. Een code om een runner aan te melden verlaat MVD
      wel, werkt een uur en wordt nooit gegeven voor een openbare repository.
    - De App heeft alleen hiervoor nodig: schrijven op `administration`, `secrets`,
      `actions_variables`, `environments`, `actions`, `vulnerability_alerts` en
-     `secret_scanning_alerts`. Wat ontbreekt wordt geweigerd en genoemd. De niveaus en de
+     `secret_scanning_alerts`, op `repository_hooks` voor webhooks, en lezen op `contents`,
+     `issues` en `pull_requests` voor een kopie. Wat ontbreekt wordt geweigerd en genoemd. De niveaus en de
      bewaking krijgen er niets bij.
    - Een runner ziet wat de taken erop krijgen: hun token en hun geheimen. Wie dit mag, kan daar
      dus bij door een eigen machine aan te melden. Geef de actie alleen aan een rol die ze mag
@@ -181,6 +182,26 @@ hieronder; besluiten 1, 2 en 7 zijn er niet voor nodig.
      blijft op de server en staat in geen enkel antwoord; besluit 6 zegt wat te doen als hij
      gelekt is. Is deze actie niet in gebruik, neem de App deze rechten dan weer af.
    - De audit noemt de handeling, het doel en de velden, gevraagd en gedaan, nooit een waarde.
+9. **De grote stappen vragen elke keer het ja van een persoon** (toegevoegd 23-12-2026). Een
+   repository verwijderen, openbaar of privé maken, een andere naam geven en anderen toelaten
+   (mensen, deploy keys, webhooks) gaan via dezelfde tabel, elke soort met een eigen actie.
+   - Het ja is een goedkeuring in MVD (ADR 0003 besluit 7) voor precies dat verzoek, op die
+     repository, één keer; of een ja dat de persoon ergens anders gaf, getypt of gesproken, en dat
+     de agent meestuurt met de woorden en de plek. Dat tweede kan alleen met een recht in modus
+     `free` of `report`, telt altijd als `report` en staat in het auditlogboek.
+   - Die tweede weg is een afspraak, geen controle: MVD kan niet zien dat de persoon het zei, dus een
+     agent die zich vergist of misleid is, komt erdoor. De maintainer koos dit om het gemak. Het
+     wijkt alleen in deze zin af van "tekst geeft geen rechten" (ADR 0001 besluit 8): het recht komt
+     van het recht dat een persoon gaf; de tekst legt vast wanneer het gebruikt is. Modus `approve`
+     sluit deze weg.
+   - Verwijderen rust op een volledige kopie op de server die MVD zelf maakte en controleerde. Het
+     verzoek noemt die kopie, dus een goedkeuring in MVD geldt voor de repository zoals die toen was; veranderde
+     er daarna iets, dan weigert MVD, en een nieuwe kopie vraagt een nieuwe goedkeuring. Geen recht en geen
+     ja gaat daaromheen.
+   - Wat de kopie niet kon bevatten of vinden, staat in het verzoek, zodat de persoon het leest.
+   - Niet gekozen: goedkeuren met een bericht in een gesprek van MVD zelf (een tweede manier naast
+     de knop), een wachttijd voor het verwijderen (de kopie en de 90 dagen van GitHub doen meer) en een
+     GitHub-inlog per persoon alleen om een repository te verhuizen.
 
 Hoort er niet bij: aan code werken binnen MVD (issues of pull requests als eigen acties),
 tokens voor meer dan één repository, en een GitHub-inlog per persoon.
