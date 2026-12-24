@@ -172,8 +172,8 @@ decisions 1, 2 and 7 are not needed for it.
      action in use, take these permissions away from the App again.
    - The audit names the operation, its target and the fields, asked and done, never a value.
 9. **The big steps take a person's yes, each time** (added 23-12-2026). Deleting a repository,
-   making it public or private, giving it another name and letting others in (people, deploy keys,
-   webhooks) go through the same table, each kind with an action of its own.
+   making it public or private, giving it another name and changing who gets in (people, deploy keys,
+   webhooks; giving and taking away) go through the same table, each kind with an action of its own.
    - The yes is an approval in MVD (ADR 0003 decision 7) for exactly that request, on that repository,
      once; or a yes that the person gave elsewhere, typed or spoken, which the agent sends along with
      its words and place. The second is allowed by a grant in mode `free` or `report` only, always
@@ -185,6 +185,12 @@ decisions 1, 2 and 7 are not needed for it.
    - Deleting rests on a whole copy on the server that MVD made and checked itself. The request
      names that copy, so an approval in MVD is for the repository as it was then; when it changed
      since, MVD refuses, and a new copy takes a new approval. No grant and no yes goes around that.
+   - The other steps name GitHub's own number of the repository, so a yes is not for a name that
+     another repository can have later. MVD compares it before it asks and right before the step.
+   - An approval is used up before GitHub is called, and stays used when that fails (added 24-12-2026).
+     GitHub can have done a step without a clear answer, and one approval may never lead to two runs.
+     So MVD checks what it can first, and a failure after that takes a new
+     approval. A yes given elsewhere cannot be counted; that is part of the agreement above.
    - What the copy could not hold or find is named in the request, so the person reads it.
    - Not chosen: an approval by a message in a chat of MVD's own (a second way to approve next to
      the button), a waiting time before a deletion (the copy and GitHub's 90 days do more), and a sign-in

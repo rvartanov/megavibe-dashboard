@@ -4,7 +4,7 @@ rules, secrets, variables, environments, settings, workflow runs and alerts.
 MVD does each operation itself and hands out no token for it, because GitHub's permission for
 this ("administration") also covers deleting a repository and making it public. What is possible
 is the table :data:`OPERATIONS`: its paths and fields are fixed here, so what is not in it cannot
-be asked. The big steps (deleting, public or private, another name, letting others in) name in
+be asked. The big steps (deleting, public or private, another name, who gets in) name in
 ``asks`` the action that takes a person's yes for each one. Left out: moving a repository to
 another owner, which GitHub lets no App do, and paying: plans, budgets and paid features.
 """
@@ -20,7 +20,7 @@ from typing import Any
 from urllib.parse import quote, urlsplit
 
 from mvd.security import actions, github_copy
-from mvd.security.github import Github, GithubError, repository
+from mvd.security.github import Github, GithubError, Manage, repository
 
 _ADMIN_READ = {"administration": "read"}
 _ADMIN = {"administration": "write"}
@@ -144,9 +144,13 @@ OPERATIONS: Mapping[str, Operation] = {
         frozenset({"permission"}),
         asks=actions.GITHUB_ACCESS,
     ),
-    "person.remove": Operation("DELETE", "/collaborators/{name}", _ADMIN),
+    "person.remove": Operation(
+        "DELETE", "/collaborators/{name}", _ADMIN, asks=actions.GITHUB_ACCESS
+    ),
     "invitation.list": Operation("GET", "/invitations" + _LIST, _ADMIN_READ),
-    "invitation.remove": Operation("DELETE", "/invitations/{number}", _ADMIN),
+    "invitation.remove": Operation(
+        "DELETE", "/invitations/{number}", _ADMIN, asks=actions.GITHUB_ACCESS
+    ),
     "key.list": Operation("GET", "/keys" + _LIST, _ADMIN_READ),
     "key.give": Operation(
         "POST",
@@ -158,7 +162,7 @@ OPERATIONS: Mapping[str, Operation] = {
         must=frozenset({"title", "public", "read_only"}),
         asks=actions.GITHUB_ACCESS,
     ),
-    "key.remove": Operation("DELETE", "/keys/{number}", _ADMIN),
+    "key.remove": Operation("DELETE", "/keys/{number}", _ADMIN, asks=actions.GITHUB_ACCESS),
     "hook.list": Operation("GET", "/hooks" + _LIST, _HOOKS_READ),
     "hook.give": Operation(
         "POST",
@@ -169,7 +173,7 @@ OPERATIONS: Mapping[str, Operation] = {
         asks=actions.GITHUB_ACCESS,
     ),
     "hook.change": Operation("PATCH", "/hooks/{number}", _HOOKS, _HOOK, asks=actions.GITHUB_ACCESS),
-    "hook.remove": Operation("DELETE", "/hooks/{number}", _HOOKS),
+    "hook.remove": Operation("DELETE", "/hooks/{number}", _HOOKS, asks=actions.GITHUB_ACCESS),
     # settings of the repository
     "settings.read": Operation("GET", "", _ADMIN_READ),
     "settings.change": Operation("PATCH", "", _ADMIN, _SETTINGS),
@@ -324,6 +328,7 @@ _KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,99}")
 _LINE = re.compile(r"[^\x00-\x1f\x7f]{1,255}")
 # Values GitHub puts in an answer that nobody asked for: a leaked key in an alert, and a token to
 # clone a private repository in its settings.
+_HOOK_SHOWN = ("url", "content_type", "insecure_ssl")
 _HIDDEN = ("secret", "temp_clone_token")
 
 
@@ -478,30 +483,76 @@ def _clean(answer: Any) -> Any:
     return answer
 
 
+def _where(answer: Any) -> Any:
+    """Webhooks without the rest of their address: its path or query is often the secret itself."""
+    if isinstance(answer, list):
+        return [_where(one) for one in answer]
+    if not isinstance(answer, dict) or not isinstance(answer.get("config"), dict):
+        return answer
+    config = {k: v for k, v in answer["config"].items() if k in _HOOK_SHOWN}
+    if "url" in config:
+        try:
+            parts = urlsplit(str(config["url"]))
+            config["url"] = f"{parts.scheme}://{parts.hostname or '?'}/…"
+        except ValueError:
+            config["url"] = "…"
+    return {**answer, "config": config}
+
+
 def _copy(data: Path, owner: str, name: str, wanted: Asked) -> tuple[Path, dict[str, Any]]:
     body = wanted.body or {}
     return github_copy.ready(data, owner, name, str(body.get("copy")), body.get("without"))
 
 
-def ready(data: Path, owner: str, name: str, wanted: Asked) -> None:
-    """Refuse what cannot be done anyway, before a person is asked for a yes."""
+def _still(call: Manage, wanted: Asked, ident: int | None, marks: Mapping[str, Any]) -> None:
+    """Whether a big step may go on: it is still the repository the person says yes to, and what
+    GitHub does not check itself."""
+    code, about = call("GET", "", None)
+    if code != 200 or not isinstance(about, dict) or type(about.get("id")) is not int:
+        raise GithubError("github_unavailable", f"GitHub answered {code}")
     if wanted.operation == DELETE:
-        _copy(data, owner, name, wanted)
+        if any(about.get(key) != marks[key] for key in ("id", "pushed_at")):
+            raise GithubError(
+                "github_copy_first", "the repository changed after the copy: make a new one"
+            )
+    elif ident is None:
+        raise GithubError("github_id_first", f"name it in repository_id as well: {about['id']}")
+    elif ident != about["id"]:
+        raise GithubError("github_id_first", "another repository has this name now")
+    if wanted.operation == VISIBILITY and (wanted.body or {}).get("visibility") == "public":
+        code, own = call("GET", "/actions/runners?per_page=1", None)
+        if code != 200 or not isinstance(own, dict) or own.get("total_count") != 0:
+            raise GithubError(
+                "github_public_runner",
+                "take its own runners away first: in public anyone could run code on them",
+            )
 
 
-def run(hub: Github, data: Path, owner: str, name: str, wanted: Asked) -> dict[str, Any]:
-    """Do it, with a token for this repository that holds only what the operation needs and is
-    ended right after; raises :class:`GithubError`."""
-    known = OPERATIONS[wanted.operation]
-    if wanted.operation == COPY:
-        made = github_copy.make(hub, data, owner, name)
-        return {"repository": f"{owner}/{name}", "operation": COPY, "answer": made}
-    body = wanted.body
+def ready(hub: Github, data: Path, owner: str, name: str, wanted: Asked, ident: int | None) -> None:
+    """Refuse a big step that cannot be done, before a person is asked for a yes and again before
+    that yes is used up: it counts once, whatever GitHub does with the step after that."""
+    marks: Mapping[str, Any] = {}
     if wanted.operation == DELETE:
         copy = _copy(data, owner, name, wanted)
         with hub.copying(owner, name) as read:
             github_copy.still_good(read, copy)
-        body = None
+        marks = copy[1]["marks"]
+    with hub.managing(owner, name, OPERATIONS[wanted.operation].needs) as call:
+        _still(call, wanted, ident, marks)
+
+
+def run(
+    hub: Github, data: Path, owner: str, name: str, wanted: Asked, ident: int | None = None
+) -> dict[str, Any]:
+    """Do it, a big step after :func:`ready`: with a token for this repository that holds only
+    what the operation needs and is ended right after; raises :class:`GithubError`."""
+    known = OPERATIONS[wanted.operation]
+    if wanted.operation == COPY:
+        made = github_copy.make(hub, data, owner, name)
+        return {"repository": f"{owner}/{name}", "operation": COPY, "answer": made}
+    body, marks = wanted.body, {}
+    if wanted.operation == DELETE:
+        marks, body = _copy(data, owner, name, wanted)[1]["marks"], None
     with hub.managing(owner, name, known.needs) as call:
         if wanted.operation == "runner.code":
             code, about = call("GET", "", None)
@@ -512,22 +563,9 @@ def run(hub: Github, data: Path, owner: str, name: str, wanted: Asked) -> dict[s
                     "github_public_runner",
                     "no own runner for a public repository: anyone could run code on it",
                 )
-        if wanted.operation == DELETE:
-            # Once more with this token: the same repository, and no push meanwhile.
-            code, about = call("GET", "", None)
-            if code != 200 or not isinstance(about, dict):
-                raise GithubError("github_unavailable", f"GitHub answered {code}")
-            if any(about.get(key) != copy[1]["marks"][key] for key in ("id", "pushed_at")):
-                raise GithubError(
-                    "github_copy_first", "the repository changed after the copy: make a new one"
-                )
-        if wanted.operation == VISIBILITY and body == {"visibility": "public"}:
-            code, own = call("GET", "/actions/runners?per_page=1", None)
-            if code != 200 or not isinstance(own, dict) or own.get("total_count") != 0:
-                raise GithubError(
-                    "github_public_runner",
-                    "take its own runners away first: in public anyone could run code on them",
-                )
+        if known.asks is not None:
+            # Once more with this token, right before the step.
+            _still(call, wanted, ident, marks)
         try:
             code, answer = call(known.method, wanted.path, body)
         except GithubError:
@@ -540,8 +578,9 @@ def run(hub: Github, data: Path, owner: str, name: str, wanted: Asked) -> dict[s
         if code >= 500 and known.method != "GET":
             raise GithubError("github_unsure", f"GitHub answered {code}; look whether it was done")
         raise GithubError("github_refused", f"GitHub refused ({code}): {_said(answer)}")
+    answer = _clean(answer)
     return {
         "repository": f"{owner}/{name}",
         "operation": wanted.operation,
-        "answer": _clean(answer),
+        "answer": _where(answer) if wanted.operation.startswith("hook.") else answer,
     }

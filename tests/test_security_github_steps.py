@@ -61,6 +61,9 @@ class Hub(FakeGithub):
         }
         self.file = b"files"
         self.redirects = False
+        self.ids: list[int] = []
+        self.fails: int | str | None = None
+        self.answers: Any = None
         self.issues_gone: tuple[str, ...] = ()
         self.where = STORAGE
         self.done: list[tuple[str, str, Any]] = []
@@ -80,9 +83,16 @@ class Hub(FakeGithub):
         if request.method != "GET":
             body = json.loads(request.content) if request.content else None
             self.done.append((request.method, below, body))
+            if self.fails == "no answer":
+                raise httpx.ReadTimeout("made up")
+            if self.fails:
+                return httpx.Response(int(self.fails))
+            if self.answers is not None:
+                return httpx.Response(201, json=self.answers)
             return httpx.Response(204)
         if not below:
-            return httpx.Response(200, json=self.about)
+            ident = self.ids.pop(0) if self.ids else self.about["id"]
+            return httpx.Response(200, json={**self.about, "id": ident})
         if below == "/releases/assets/4":
             return httpx.Response(302, headers={"location": self.where})
         if below in self.issues_gone:
@@ -143,6 +153,9 @@ def client(core: Core, hub: Hub) -> Iterator[TestClient]:
 
 def do(client: TestClient, auth: dict[str, str], operation: str, **more: Any) -> Any:
     body = {"repository": "acme/app", "operation": operation, **more}
+    asks = github_manage.OPERATIONS[operation].asks
+    if asks and operation != github_manage.DELETE:
+        body = {"repository_id": 7, **body}
     return client.post(URL, json=body, headers=auth)
 
 
@@ -192,7 +205,7 @@ def test_without_a_yes_it_waits_in_mvd_whatever_the_mode(
     asked = {"body": {"visibility": "public"}}
     waits = do(client, auth, "repository.visibility", **asked)
     assert waits.status_code == 202
-    assert hub.calls == []
+    assert hub.done == []
     ident = waits.json()["detail"]["approval"]
     [filed] = core.approvals.requested_by(core.identities.by_name("a"))  # type: ignore[arg-type]
     assert '"public"' in filed.summary
@@ -212,6 +225,113 @@ def test_without_a_yes_it_waits_in_mvd_whatever_the_mode(
     assert hub.done == [("PATCH", "", {"visibility": "public"})]
     assert do(client, ahead, "repository.visibility", **asked).status_code == 403
     assert len(hub.done) == 1
+
+
+@pytest.mark.parametrize(
+    ("operation", "more"),
+    [
+        ("repository.visibility", {"body": {"visibility": "public"}}),
+        ("repository.rename", {"body": {"name": "new"}}),
+        ("person.give", {"name": "someone"}),
+        ("person.remove", {"name": "someone"}),
+    ],
+)
+@pytest.mark.parametrize("said", [None, SAID])
+def test_a_yes_is_for_the_repository_not_for_its_name(
+    core: Core, client: TestClient, hub: Hub, operation: str, more: dict[str, Any], said: Any
+) -> None:
+    right = github_manage.OPERATIONS[operation].asks
+    assert right is not None
+    auth = agent(core, "a", may(right.rpartition(".")[2]))
+    # Without the number nobody is asked; the refusal says it.
+    unnamed = do(client, auth, operation, repository_id=None, said=said, **more)
+    assert why(unnamed) == (409, "github_id_first")
+    assert unnamed.json()["detail"]["message"].endswith(": 7")
+    who = core.identities.by_name("a")
+    assert who is not None
+    assert core.approvals.requested_by(who) == []
+    ident = do(client, auth, operation, **more).json()["detail"]["approval"]
+    core.approvals.decide(ident, approver(core), approve=True)
+    # Now another repository has the name.
+    hub.about["id"] = 8
+    ahead = {**auth, "MVD-Approval": ident}
+    assert why(do(client, ahead, operation, **more)) == (409, "github_id_first")
+    assert why(do(client, auth, operation, said=SAID, **more)) == (409, "github_id_first")
+    assert do(client, ahead, operation, repository_id=8, **more).status_code == 403
+    assert hub.done == []
+    # The yes was not used up, and still holds for the one it was for.
+    hub.about["id"] = 7
+    assert do(client, ahead, operation, **more).status_code == 200
+    assert len(hub.done) == 1
+
+
+def test_another_repository_at_the_last_moment(core: Core, client: TestClient, hub: Hub) -> None:
+    auth = agent(core, "a", may("rename"))
+    hub.ids = [7, 8]  # as asked before the yes is used, another one right before the step
+    answer = do(client, auth, "repository.rename", body={"name": "new"}, said=SAID)
+    assert why(answer) == (409, "github_id_first")
+    assert hub.done == []
+
+
+@pytest.mark.parametrize("code", [500, None])
+def test_one_yes_never_runs_twice(
+    core: Core, client: TestClient, hub: Hub, code: int | None
+) -> None:
+    auth = agent(core, "a", may("rename"))
+    asked = {"body": {"name": "new"}}
+    ident = do(client, auth, "repository.rename", **asked).json()["detail"]["approval"]
+    core.approvals.decide(ident, approver(core), approve=True)
+    ahead = {**auth, "MVD-Approval": ident}
+    hub.fails = code or "no answer"
+    assert why(do(client, ahead, "repository.rename", **asked)) == (502, "github_unsure")
+    hub.fails = None
+    assert do(client, ahead, "repository.rename", **asked).status_code == 403
+    assert hub.done == [("PATCH", "", {"name": "new"})]
+
+
+def test_what_can_be_seen_before_does_not_use_up_the_yes(
+    core: Core, client: TestClient, hub: Hub
+) -> None:
+    auth = agent(core, "a", may("rename"))
+    asked = {"body": {"name": "new"}}
+    ident = do(client, auth, "repository.rename", **asked).json()["detail"]["approval"]
+    core.approvals.decide(ident, approver(core), approve=True)
+    ahead = {**auth, "MVD-Approval": ident}
+    holds, hub.holds = hub.holds, {"metadata": "read"}
+    assert why(do(client, ahead, "repository.rename", **asked)) == (502, "github_no_permission")
+    assert trail(core)[-1][1:] == (
+        "github:acme/app asked repository.rename to=new github_no_permission",
+        "failed",
+    )
+    hub.holds = holds
+    assert do(client, ahead, "repository.rename", **asked).status_code == 200
+
+
+def test_a_deletion_that_nobody_checked_is_not_done(
+    core: Core, client: TestClient, hub: Hub, code: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    auth = agent(core, "a", may("delete"), may("manage"))
+    body = copied(client, auth)
+    # The right arrives between the check and the step.
+    monkeypatch.setattr(core.permissions, "allowed", lambda *_: False)
+    assert do(client, auth, "repository.delete", said=SAID, body=body).status_code == 409
+    assert hub.done == []
+
+
+def test_an_approval_to_delete_outlives_a_look_that_fails(
+    core: Core, client: TestClient, hub: Hub, code: Path
+) -> None:
+    auth = agent(core, "a", may("delete"), may("manage"))
+    body = copied(client, auth)
+    ident = do(client, auth, "repository.delete", body=body).json()["detail"]["approval"]
+    core.approvals.decide(ident, approver(core), approve=True)
+    ahead = {**auth, "MVD-Approval": ident}
+    holds, hub.holds = hub.holds, {"metadata": "read"}
+    assert do(client, ahead, "repository.delete", body=body).status_code == 502
+    hub.holds = holds
+    assert do(client, ahead, "repository.delete", body=body).status_code == 200
+    assert do(client, ahead, "repository.delete", body=body).status_code == 403
+    assert hub.done == [("DELETE", "", None)]
 
 
 def test_the_one_who_asks_cannot_say_yes_in_mvd(core: Core, client: TestClient, hub: Hub) -> None:
@@ -246,7 +366,7 @@ def test_a_yes_from_elsewhere_is_written_down(
 def test_a_grant_can_leave_it_to_mvd_only(core: Core, client: TestClient, hub: Hub) -> None:
     auth = agent(core, "a", may("access", mode=Mode.APPROVE))
     assert do(client, auth, "person.give", name="someone", said=SAID).status_code == 202
-    assert hub.calls == []
+    assert hub.done == []
 
 
 @pytest.mark.parametrize(
@@ -315,7 +435,12 @@ def test_over_mcp_the_same_yes(core: Core, client: TestClient, hub: Hub) -> None
 
     # A role with only this right finds the tool too.
     assert "github_manage" in [t["name"] for t in rpc("tools/list")["tools"]]
-    step = {"repository": "acme/app", "operation": "repository.rename", "body": {"name": "new"}}
+    step = {
+        "repository": "acme/app",
+        "repository_id": 7,
+        "operation": "repository.rename",
+        "body": {"name": "new"},
+    }
 
     def call(**more: Any) -> Any:
         return rpc("tools/call", name="github_manage", arguments={**step, **more})
@@ -381,8 +506,66 @@ def test_each_big_step_has_a_right_of_its_own(core: Core, client: TestClient, hu
         assert do(client, auth, operation, **more).status_code == 403, operation
     assert do(client, agent(core, "b", may("rename")), "person.list").status_code == 403
     assert hub.calls == []
-    # Taking access away is ordinary work.
-    assert do(client, auth, "person.remove", name="someone").status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("operation", "target", "path"),
+    [
+        ("person.remove", {"name": "someone"}, "/collaborators/someone"),
+        ("invitation.remove", {"number": 3}, "/invitations/3"),
+        ("key.remove", {"number": 4}, "/keys/4"),
+        ("hook.remove", {"number": 5}, "/hooks/5"),
+    ],
+)
+def test_taking_access_away_takes_a_yes(
+    core: Core, client: TestClient, hub: Hub, operation: str, target: dict[str, Any], path: str
+) -> None:
+    ordinary = agent(core, "a", may("manage"))
+    assert do(client, ordinary, operation, **target).status_code == 403
+    auth = agent(core, "b", may("access"))
+    assert do(client, auth, operation, **target).status_code == 202
+    assert hub.done == []
+    assert yes(core, client, auth, operation, **target).status_code == 200
+    assert hub.done == [("DELETE", path, None)]
+    assert do(client, auth, operation, **target, said=SAID).status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("address", "shown"),
+    [
+        (
+            "https://hooks.example.test/T1/made-up-part?x=made-up-part",
+            "https://hooks.example.test/…",
+        ),
+        ("https://made-up-part@example.test:8443/", "https://example.test/…"),
+        ("https://[made-up-part", "…"),
+    ],
+)
+def test_the_address_of_a_webhook_stays_short(
+    core: Core, client: TestClient, hub: Hub, address: str, shown: str
+) -> None:
+    config = {"url": address, "content_type": "json", "secret": "********"}
+    hub.lists["/hooks"] = [{"id": 5, "events": ["push"], "config": config}, {"id": 6}]
+    answer = do(client, agent(core, "a", may("manage")), "hook.list")
+    assert "made-up-part" not in answer.text
+    first, second = answer.json()["answer"]
+    assert first == {
+        "id": 5,
+        "events": ["push"],
+        "config": {"url": shown, "content_type": "json"},
+    }
+    assert second == {"id": 6}
+
+
+def test_the_answer_to_a_new_webhook_is_short_too(core: Core, client: TestClient, hub: Hub) -> None:
+    config = {"url": "https://example.test/made-up-part", "content_type": "json"}
+    hub.answers = {"id": 5, "config": {**config, "token": "made-up-part"}}
+    auth = agent(core, "a", may("access"))
+    answer = yes(core, client, auth, "hook.give", body={"config": config})
+    assert answer.json()["answer"] == {
+        "id": 5,
+        "config": {"url": "https://example.test/…", "content_type": "json"},
+    }
 
 
 def test_not_public_with_a_runner(core: Core, client: TestClient, hub: Hub) -> None:

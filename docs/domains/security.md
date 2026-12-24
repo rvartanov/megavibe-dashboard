@@ -66,7 +66,8 @@ the names, never values. A grant can leave folders out with exceptions (read eve
 Under `/api/security`, JSON:
 
 - `GET /folders`: the folders whose names the caller may see, and `reserved`: those kept for
-  MVD itself (below).
+  MVD itself (below). With `?counts=true` also `counts`: per folder how many items the caller may
+  see in it, without those in its subfolders.
 - `GET /folders/<folder>/items`: the item names in a folder, and `reserved` (true or false).
 - `POST /folders` `{"name"}`: create a folder (201).
 - `POST /secrets/read` `{"folder","name"}`: `{"value"}`.
@@ -287,7 +288,7 @@ sign-in from the last five minutes.
 | Secrets and variables | `secret.list`, `secret.key`, `secret.set`, `secret.remove`, `variable.list`, `variable.add`, `variable.change`, `variable.remove` |
 | Environments | `environment.list`, `environment.set`, `environment.remove`, `environment.secret.list`, `environment.secret.key`, `environment.secret.set`, `environment.secret.remove`, `environment.variable.list`, `environment.variable.add`, `environment.variable.change`, `environment.variable.remove` |
 | Alerts | `alert.list`, `alert.set`, `leak.list`, `leak.set` |
-| Who gets in | `person.list`, `person.remove`, `invitation.list`, `invitation.remove`, `key.list`, `key.remove`, `hook.list`, `hook.remove` |
+| Who gets in | `person.list`, `invitation.list`, `key.list`, `hook.list` |
 | A whole copy | `repository.copy` |
 
 ```json
@@ -313,7 +314,7 @@ sign-in from the last five minutes.
   do everything these allow, also what MVD does not offer: keep it on the server only.
 
 Refusals are those of a token, and `github_no_permission` (names what the App lacks),
-`github_refused` (with GitHub's own reason), `github_public_runner`, `github_copy_first`,
+`github_refused` (with GitHub's own reason), `github_public_runner`, `github_id_first`, `github_copy_first`,
 `github_copy_misses` and `github_copy_busy` (409), `github_copy_failed`, and `github_unsure`: GitHub did
 not answer a change, so look whether it was done before you retry. The audit log has each request
 twice, asked and the outcome, with the operation, its target and the names of the fields.
@@ -331,6 +332,12 @@ of its own and takes a person's yes, every time:
 | `person.give` | `security.github.access` | `name` (the account), `body.permission` in an organization |
 | `key.give` | `security.github.access` | `body`: `title`, `public` (the public SSH key), `read_only` |
 | `hook.give`, `hook.change` | `security.github.access` | `body`: `config` (`url` with https, `content_type`, `secret`), `events`, `active` |
+| `person.remove`, `invitation.remove`, `key.remove`, `hook.remove` | `security.github.access` | `name` (the account), or `number` from the list |
+
+**Which repository.** A deletion names its copy. The other steps name `repository_id` next to
+`repository`: GitHub's own number, which stays with a repository when its name goes to another one.
+Without it the answer is `github_id_first`, which says the number. MVD compares it before it asks the
+person and again right before the step.
 
 **The yes, in one of two ways:**
 
@@ -341,6 +348,12 @@ of its own and takes a person's yes, every time:
 2. **Given elsewhere:** typed in a chat or said in a call. Send it along as `said`:
    `{"words": "yes, delete it", "where": "project chat, 23-12-2026 16:15"}`. The step goes at once.
    The words and the place are in the audit log and under Reports.
+
+**An approval is used once, also when GitHub fails.** MVD checks what it can (the repository, the copy, the
+App's permissions, own runners) before it uses the approval up, and leaves it alone when that fails. After
+that it counts as used, whatever GitHub answers: GitHub may have done the step without saying so, and
+one approval never leads to two runs. Look at GitHub first, then ask again. MVD cannot count a yes given
+elsewhere (`said`): whoever sends it along does so once, and asks the person again after a failure.
 
 **What is a hard limit and what is an agreement.** The first way is hard. The second is an agreement:
 MVD cannot check that the person said it, so an agent that is wrong, misled or lying gets through.
@@ -376,12 +389,16 @@ both. A new grant has mode `free` unless you choose another. The hard limits tha
   watchers, and a private repository uses Actions minutes.
 - **After a new name** GitHub sends the old address on, but MVD's grants and checks go by name:
   change those too.
-- **Taking access away** needs no yes. In an approval the `secret` of a webhook is masked; a public
-  SSH key is shown.
+- **Taking access away** takes a yes as well: it can lock someone out or stop a deployment. A key, a
+  webhook or an invitation goes by its number from the list, and that number is what the person sees.
+- **The address of a webhook** is shown as its host only (`https://example.test/…`), because the rest is
+  often a secret. In an approval it is whole: the person has to see where it goes,
+  and who may read the audit log still finds it in the history of approvals.
+- **In an approval** the `secret` of a webhook is masked; a public SSH key is shown.
 
 ## The Vault page
 
-`#/vault` in the dashboard (menu Vault; the old `#/security` goes there) shows the folders a person may see and, when a folder opens, its
+`#/vault` in the dashboard (menu Vault; the old `#/security` goes there) shows the folders a person may see, each with how many items they may see in it, and, when a folder opens, its
 item names. A value appears only after a tap on Show, in a read-only field with Copy (the exact stored value) and Hide,
 and hides itself after a minute; it is never kept when the page changes. Change and Add an
 item use an explicit Save; values keep their line breaks (a key file, for example). When the passkey sign-in is older than five minutes, the page asks

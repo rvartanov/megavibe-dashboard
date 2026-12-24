@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 
+import mvd.core
 import mvd.ui
 
 NODE = shutil.which("node")
@@ -82,3 +83,15 @@ def test_someone_who_sees_nothing_gets_an_empty_menu(tmp_path: Path) -> None:
     model = _model(tmp_path)
     assert model["reception"] is None
     assert not any(_ids(model).values())
+
+
+def test_no_page_says_estate() -> None:
+    """A person does not know the word; the commands on the server still use it."""
+    i18n = Path(mvd.core.__file__).parent / "i18n"
+    for language in ("en", "nl"):
+        texts = json.loads((i18n / f"{language}.json").read_text(encoding="utf-8"))
+        assert [
+            key
+            for key, text in texts.items()
+            if "estate" in text.lower() and not key.startswith("cli.")
+        ] == []

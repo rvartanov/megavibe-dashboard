@@ -34,7 +34,7 @@ The detailed design behind [ADR 0011](../adr/0011-one-product.md). Route names a
 ```
 Reception                          (badge: number of things waiting on me)
 
-ESTATE
+SYSTEMS
   Monitoring                       status, incidents, checks
   Machines                         machines, their routes and certificates
   Domains and DNS                  domains, DNS (read only), all certificates
@@ -305,7 +305,7 @@ others); each block is fetched in parallel, shown only with its read action, and
    - "Being handled" (folded): cases somebody picked up. "Just handled" (folded): how the person's
      requests of the last 24 hours ended.
    - It brings itself up to date within a few seconds and says when it last did.
-2. **Estate** (three compact cards, each one line of state + the exceptions only)
+2. **Systems** (three compact cards, each one line of state + the exceptions only)
    - Monitoring: "31 checks healthy" or the failing ones by name (`GET /monitoring/status`)
    - Machines: "3 machines report" or the silent/paused ones (`GET /system/machines`)
    - Certificates and domains: "Next expiry: `app.example.test`, 12-02-2027"; anything inside
@@ -383,7 +383,7 @@ After PR 13 the product is one whole for daily use; 14–21 bring every setting 
 - **Hub move (#52):** returns as nav item "Conversations" in the AI group, unread messages
   join "Waits on you"; its Services row becomes an internal link. Wake settings already
   live on Agents.
-- **Estate wiki:** nav item "Wiki" in the Estate group; subject pages (machine, service)
+- **Wiki:** nav item "Wiki" in the Systems group; subject pages (machine, service)
   link to their wiki page; the Concierge's context (ADR 0004 d.8).
 - **Kanban (#20):** nav item "Tasks" in the AI group; cases and proposals show in their own
   block there, not as cards ([ADR 0015](../adr/0015-tasks.md)).
