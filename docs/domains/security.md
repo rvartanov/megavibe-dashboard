@@ -313,7 +313,7 @@ sign-in from the last five minutes.
   do everything these allow, also what MVD does not offer: keep it on the server only.
 
 Refusals are those of a token, and `github_no_permission` (names what the App lacks),
-`github_refused` (with GitHub's own reason), `github_public_runner`, `github_copy_first`,
+`github_refused` (with GitHub's own reason), `github_public_runner`, `github_id_first`, `github_copy_first`,
 `github_copy_misses` and `github_copy_busy` (409), `github_copy_failed`, and `github_unsure`: GitHub did
 not answer a change, so look whether it was done before you retry. The audit log has each request
 twice, asked and the outcome, with the operation, its target and the names of the fields.
@@ -333,6 +333,11 @@ of its own and takes a person's yes, every time:
 | `hook.give`, `hook.change` | `security.github.access` | `body`: `config` (`url` with https, `content_type`, `secret`), `events`, `active` |
 | `person.remove`, `invitation.remove`, `key.remove`, `hook.remove` | `security.github.access` | `name` (the account), or `number` from the list |
 
+**Which repository.** A deletion names its copy. The other steps name `repository_id` next to
+`repository`: GitHub's own number, which stays with a repository when its name goes to another one.
+Without it the answer is `github_id_first`, which says the number. MVD compares it before it asks the
+person and again right before the step.
+
 **The yes, in one of two ways:**
 
 1. **In MVD.** The answer is `202` with the id of an approval. The person sees the step and the
@@ -342,6 +347,11 @@ of its own and takes a person's yes, every time:
 2. **Given elsewhere:** typed in a chat or said in a call. Send it along as `said`:
    `{"words": "yes, delete it", "where": "project chat, 23-12-2026 16:15"}`. The step goes at once.
    The words and the place are in the audit log and under Reports.
+
+**A yes is used once, also when GitHub fails.** MVD checks what it can (the repository, the copy, the
+App's permissions, own runners) before it uses the yes up, and leaves the yes alone when that fails. After
+that it counts as used, whatever GitHub answers: GitHub may have done the step without saying so, and
+one yes never leads to two runs. Look at GitHub first, then ask again.
 
 **What is a hard limit and what is an agreement.** The first way is hard. The second is an agreement:
 MVD cannot check that the person said it, so an agent that is wrong, misled or lying gets through.

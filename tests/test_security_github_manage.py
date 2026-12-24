@@ -152,6 +152,8 @@ def test_the_docs_name_every_permission_and_operation() -> None:
     ("operation", "more", "why"),
     [
         ("repository.transfer", {}, "operation is one of"),
+        ("runner.list", {"repository_id": 7}, "repository_id is not for"),
+        ("repository.delete", {"body": {"copy": "x"}, "repository_id": 7}, "is not for"),
         ("repository.delete", {}, "needs copy"),
         ("repository.delete", {"body": {"copy": "../x"}}, "name of a copy"),
         ("runner.list", {"said": {"words": "yes", "where": "a chat"}}, "said is only for"),
