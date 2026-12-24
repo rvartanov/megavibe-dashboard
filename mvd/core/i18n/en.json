@@ -214,7 +214,7 @@
   "action.security.alias.remove": "End the old address of a moved secret",
   "action.security.folder.create": "Create a vault folder",
   "action.security.folder.read": "See vault folders and item names",
-  "action.security.github.access": "Give someone else access to a repository at GitHub",
+  "action.security.github.access": "Change who has access to a repository at GitHub",
   "action.security.github.delete": "Delete a repository at GitHub",
   "action.security.github.manage": "Manage a repository at GitHub: runners, branch rules, secrets, settings",
   "action.security.github.read": "Get a GitHub token that reads a repository",

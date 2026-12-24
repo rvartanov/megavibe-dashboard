@@ -183,8 +183,9 @@ hieronder; besluiten 1, 2 en 7 zijn er niet voor nodig.
      gelekt is. Is deze actie niet in gebruik, neem de App deze rechten dan weer af.
    - De audit noemt de handeling, het doel en de velden, gevraagd en gedaan, nooit een waarde.
 9. **De grote stappen vragen elke keer het ja van een persoon** (toegevoegd 23-12-2026). Een
-   repository verwijderen, openbaar of privé maken, een andere naam geven en anderen toelaten
-   (mensen, deploy keys, webhooks) gaan via dezelfde tabel, elke soort met een eigen actie.
+   repository verwijderen, openbaar of privé maken, een andere naam geven en wijzigen wie erbij kan
+   (mensen, deploy keys, webhooks; geven en weghalen) gaan via dezelfde tabel, elke soort met een
+   eigen actie.
    - Het ja is een goedkeuring in MVD (ADR 0003 besluit 7) voor precies dat verzoek, op die
      repository, één keer; of een ja dat de persoon ergens anders gaf, getypt of gesproken, en dat
      de agent meestuurt met de woorden en de plek. Dat tweede kan alleen met een recht in modus
