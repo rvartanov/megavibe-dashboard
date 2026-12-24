@@ -402,6 +402,7 @@ def test_taking_access_away_takes_a_yes(
     assert hub.done == []
     assert yes(core, client, auth, operation, **target).status_code == 200
     assert hub.done == [("DELETE", path, None)]
+    assert do(client, auth, operation, **target, said=SAID).status_code == 200
 
 
 @pytest.mark.parametrize(

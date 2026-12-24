@@ -101,7 +101,9 @@ class ManageRequest(BaseModel):
     name: str | None = Field(None, max_length=255, description="the branch, secret or variable")
     environment: str | None = Field(None, max_length=255)
     number: int | None = Field(
-        None, description="the ruleset, runner, workflow, run or alert, from its list"
+        None,
+        description="the ruleset, runner, workflow, run, alert, key, hook or invitation,"
+        " from its list",
     )
     body: dict[str, Any] | None = Field(None, description="the fields, as in GitHub's REST API")
     said: Said | None = Field(
