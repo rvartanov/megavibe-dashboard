@@ -98,10 +98,19 @@ keys stop at once and its role ends, as when the service disconnects itself.
 For a service that cannot sign in that way: Agents › Connect an AI service › "Use a key". Give
 the service a name and a role, and choose what it accepts: the address and a key (sent as
 `Authorization: Bearer`), or one secret address. MVD shows the key or the address once; it
-stays on the page until you say you saved it. For a service that asks for a host, a header
-and a value (a secret that its network adds to requests, so the agent itself never sees the
-key), the box has those three ready to copy: the host, `Authorization`, and `Bearer` with the
-key. When one address is plainly the agents' entrance (the only public entrance, or the only
+stays on the page until you say you saved it. Under the key the box has what each place asks for,
+ready to copy:
+
+- **Claude Code in the cloud**: the host and the key, for a [network
+  secret](https://code.claude.com/docs/en/cloud-environments#add-network-secrets) of the cloud
+  environment. Its form fills in the header and `Bearer` itself, so paste the key alone. Claude's
+  network adds the key to requests, so the agent itself never sees it (checked 24-12-2026).
+- **Claude Code on a computer**: one command. It holds the key, so run it on your own
+  computer only. After renewing a key, run `claude mcp remove --scope user mvd` first.
+- **Another service that asks for a host, a header and a value**: the host, `Authorization`, and
+  `Bearer` with the key.
+
+When one address is plainly the agents' entrance (the only public entrance, or the only
 address besides the consent address, both below), the pages show that address; otherwise the
 one you are on. The agent's own page renews it (the old one
 keeps working for 24 hours, or stops at once), revokes it, ends or adds roles, and pauses the
