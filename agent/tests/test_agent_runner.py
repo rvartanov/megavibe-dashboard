@@ -364,7 +364,9 @@ def test_an_action_is_named_not_pointed_at(machine: Machine, name: str) -> None:
 
 def test_a_changed_action_needs_a_new_order(machine: Machine) -> None:
     call = machine.call()
-    machine.write("actions.d/restart.toml", machine.restart().replace("60", "61"))
+    machine.write(
+        "actions.d/restart.toml", machine.restart().replace("seconds = 60", "seconds = 61")
+    )
     assert code(lambda: machine.ask(action=call)) == "action_changed"
 
 

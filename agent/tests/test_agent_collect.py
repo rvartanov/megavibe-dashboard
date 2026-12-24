@@ -7,7 +7,6 @@ import contextlib
 import os
 import socket
 import ssl
-import threading
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -17,6 +16,7 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
+from listening import answering
 from mvd_agent import collect, messages
 from mvd_agent.client import AgentError, call, check_url, read_token, write_token
 
@@ -161,8 +161,8 @@ def tls_server(pem: Path, start: datetime, end: datetime, names: list[str]) -> I
                     with raw, contextlib.suppress(OSError):
                         context.wrap_socket(raw, server_side=True).close()
 
-        threading.Thread(target=serve, daemon=True).start()
-        yield listening.getsockname()[1]
+        with answering(listening, serve):
+            yield listening.getsockname()[1]
 
 
 @pytest.mark.parametrize("age", [timedelta(hours=1), timedelta(days=2)], ids=["valid", "expired"])
