@@ -92,11 +92,11 @@ def _all(get: Get, path: str) -> list[Any]:
 
 def _allowing(get: Get, about: Mapping[str, Any]) -> Get:
     """``get``, but a list of issues that GitHub calls gone is empty when they are switched off;
-    the copy names them as missing."""
+    the copy names them as missing. Not so for comments: those of pull requests are among them."""
 
     def ask(path: str) -> tuple[int, Any]:
         code, answer = get(path)
-        if code == 410 and path.startswith("/issues") and about.get("has_issues") is False:
+        if code == 410 and path.startswith("/issues?") and about.get("has_issues") is False:
             return 200, []
         return code, answer
 
@@ -253,6 +253,8 @@ def _settle(*paths: Path) -> None:
 def _fill(read: Reader, folder: Path, work: Path, name: str) -> dict[str, Any]:
     """Write everything into ``folder``; what ``about.json`` says of it."""
     settings = _get(read.get, "")
+    if not isinstance(settings, dict):
+        raise _incomplete("GitHub's answer cannot be read")
     # From before the copy: what changes meanwhile makes it one that no longer counts.
     before = marks(read, name)
     size = settings.get("size")

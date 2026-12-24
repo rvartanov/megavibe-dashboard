@@ -61,7 +61,7 @@ class Hub(FakeGithub):
         }
         self.file = b"files"
         self.redirects = False
-        self.issues_gone = False
+        self.issues_gone: tuple[str, ...] = ()
         self.where = STORAGE
         self.done: list[tuple[str, str, Any]] = []
 
@@ -85,7 +85,7 @@ class Hub(FakeGithub):
             return httpx.Response(200, json=self.about)
         if below == "/releases/assets/4":
             return httpx.Response(302, headers={"location": self.where})
-        if self.issues_gone and below.startswith("/issues"):
+        if below in self.issues_gone:
             return httpx.Response(410, json={"message": "Issues are disabled for this repo"})
         found = self.lists.get(below, [])
         if isinstance(found, list) and request.url.params.get("page", "1") != "1":
@@ -554,7 +554,7 @@ def test_what_a_copy_misses_is_named_in_the_question(
 def test_what_is_switched_off_or_goes_along_is_named(
     core: Core, client: TestClient, hub: Hub, code: Path, gone: bool
 ) -> None:
-    hub.issues_gone = gone
+    hub.issues_gone = ("/issues",) if gone else ()
     hub.about |= {"has_issues": False, "forks_count": 2}
     auth = agent(core, "a", may("manage"))
     assert copied(client, auth)["without"] == ["wiki", "issues", "forks"]
@@ -563,6 +563,15 @@ def test_what_is_switched_off_or_goes_along_is_named(
         assert why(do(client, auth, "repository.copy")) == (502, "github_copy_failed")
         return
     assert copied(client, auth)["without"] == ["wiki"]
+
+
+def test_comments_that_cannot_be_read_make_no_copy(
+    core: Core, client: TestClient, hub: Hub, code: Path
+) -> None:
+    hub.about["has_issues"] = False
+    hub.issues_gone = ("/issues/comments",)  # those of pull requests are among them
+    copy = do(client, agent(core, "a", may("manage")), "repository.copy")
+    assert why(copy) == (502, "github_copy_failed")
 
 
 def test_a_push_while_the_copy_is_checked_is_seen(
