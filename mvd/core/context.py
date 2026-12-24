@@ -22,12 +22,13 @@ from dataclasses import dataclass, field, replace
 from typing import TypeVar
 
 from mvd.core.actions import ActionRegistry, Risk
-from mvd.core.approvals import ApprovalRequired, Approvals, current
+from mvd.core.approvals import ApprovalRequired, Approvals, RequestContext, current
 from mvd.core.audit import AuditChain
 from mvd.core.credentials import Credentials
 from mvd.core.domain import Domain
 from mvd.core.events import EventBus
 from mvd.core.files import Files
+from mvd.core.given import Way, giving
 from mvd.core.identity import Identities, Kind, Principal, Restriction
 from mvd.core.links import Links
 from mvd.core.machine_checks import MachineChecks
@@ -63,6 +64,28 @@ class Forbidden(Exception):
 
 class SignInAgain(Forbidden):
     """The action is risky and the person is only signed in because the device is remembered."""
+
+
+def _decided(
+    principal: Principal, context: RequestContext, approver: str | None, on_behalf: str
+) -> tuple[Way | None, str | None]:
+    """How a person decided what this request does (:mod:`mvd.core.given`), and who: only what
+    was checked here or by the strong sign-in itself. Anything else is nobody's decision."""
+    if approver is not None:
+        return Way.APPROVAL, approver
+    if principal.standing is not None:
+        return Way.ORDER, principal.id
+    if (
+        principal.kind is Kind.PERSON
+        and context.strong == principal.id
+        and principal.assignment is None
+        and principal.restriction is None
+        and principal.via is None
+        and principal.within is None
+        and not on_behalf
+    ):
+        return Way.SESSION, principal.id
+    return None, None
 
 
 @dataclass
@@ -231,6 +254,7 @@ class Core:
             )
             raise ApprovalRequired(action, scope, filed)
         used: tuple[str, Mode] | None = None
+        approver = context.cleared.get(key) if context is not None else None
         try:
             # The action and its audit entry commit together or not at all.
             with self.store.atomic() as conn:
@@ -247,18 +271,21 @@ class Core:
                 elif mode is None:
                     raise Forbidden(action, scope)
                 elif needs_approval:
-                    if (
-                        context is None
-                        or context.approval is None
-                        or not self.approvals.use(
-                            conn, context.approval, principal, action, scope, context.digest
-                        )
-                    ):
+                    if context is None or context.approval is None:
+                        raise Forbidden(action, scope)
+                    approver = self.approvals.use(
+                        conn, context.approval, principal, action, scope, context.digest
+                    )
+                    if approver is None:
                         raise Forbidden(action, scope)
                     target = f"{target} approval={context.approval}"
                 if on_behalf:
                     target = f"{target} approved-by={on_behalf}"
-                result = run()
+                if context is None:
+                    result = run()  # the command line says itself how it gives (``giving``)
+                else:
+                    with giving(*_decided(principal, context, approver, on_behalf)):
+                        result = run()
                 extra = outcome_detail(result) if outcome_detail else ""
                 done = f"{target} {extra}".strip()
                 if mode is Mode.REPORT:
@@ -274,9 +301,9 @@ class Core:
             self.audit.append(principal.actor, action, target, "failed")
             raise
         if context is not None:
-            if needs_approval and proposal is None:
+            if needs_approval and proposal is None and approver is not None:
                 # Later steps of the same approved request do not ask again.
-                context.cleared.add(key)
+                context.cleared[key] = approver
             if used is not None:
                 context.proposed[key] = used
         return result

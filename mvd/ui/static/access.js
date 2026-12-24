@@ -282,7 +282,7 @@ const areaText = (ctx, area) => area === "core"
 function rightText(ctx, grant, rights) {
   if (grant.role) {
     const template = rights.templates.find((r) => r.name === grant.role);
-    return template ? ctx.t(template.label) : grant.role;
+    return template ? ctx.t(template.label) : labelled(ctx, `role.${grant.role}`, grant.role);
   }
   if (grant.pattern === "*") return ctx.t("access.right.all");
   if (grant.pattern === "*.read") return ctx.t("access.right.all_read");
@@ -308,6 +308,9 @@ function rightRow(ctx, grant, rights, can) {
     : "";
   return `<li class="mvd-right"><span class="mvd-route__body"><strong>${esc(what)}</strong>${facts ? `<span class="ds-muted">${esc(facts)}</span>` : ""}</span>${mode}${remove}</li>`;
 }
+
+// Rights to read only, without the templates and actions to choose from.
+export const rightRows = (ctx, grants) => grants.map((g) => rightRow(ctx, g, { templates: [] }, false)).join("");
 
 function rightForm(ctx, rights) {
   const { t } = ctx;

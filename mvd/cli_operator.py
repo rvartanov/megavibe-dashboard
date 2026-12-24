@@ -464,6 +464,7 @@ def _concierge(args: argparse.Namespace, lang: str) -> int:
 
 def _run(args: argparse.Namespace, lang: str, step: Callable[[Any, Any], str]) -> int:
     from mvd.app import build_core
+    from mvd.core.given import Way, giving
     from mvd.core.identity import Kind
 
     core = build_core(args.data)
@@ -473,7 +474,11 @@ def _run(args: argparse.Namespace, lang: str, step: Callable[[Any, Any], str]) -
             print(i18n.translate("cli.operator.no_admin", lang, name=args.admin), file=sys.stderr)
             return EXIT_PROBLEMS
         try:
-            print(step(core, admin))
+            # Whoever typed this runs as ``--admin``: what it gives is not that person's own
+            # decision until they say so in MVD.
+            with giving(Way.SERVER, admin.id):
+                said = step(core, admin)
+            print(said)
         except Refused as exc:
             print(str(exc), file=sys.stderr)
             return EXIT_PROBLEMS

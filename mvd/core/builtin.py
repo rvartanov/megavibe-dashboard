@@ -12,6 +12,7 @@ from collections.abc import Collection
 from dataclasses import dataclass
 
 from mvd.core.context import Core
+from mvd.core.given import Way, giving, record
 from mvd.core.identity import IdentityError, Kind, Principal
 from mvd.core.permissions import GrantError, Mode
 from mvd.core.roles import Role
@@ -62,6 +63,8 @@ def give(core: Core, to: Role, right: Right) -> None:
             " granted_at) VALUES (?, ?, NULL, ?, ?, NULL, ?, ?, ?)",
             (grant, to.id, template, pattern, right.mode.value, ACTOR, utc_now()),
         )
+        with giving(Way.MVD):
+            record(conn, grant)
         what = f"role={template}" if template else f"pattern={pattern}"
         target = f"role:{to.id} {what} mode={right.mode.value} grant={grant}"
         core.audit.append(ACTOR, "core.grant.manage", target, "ok")
@@ -123,6 +126,8 @@ def agent(core: Core, fills: Role, name: str) -> Principal:
                 " VALUES (?, ?, ?, NULL, ?, ?)",
                 (assignment, fills.id, found.id, ACTOR, utc_now()),
             )
+            with giving(Way.MVD):
+                record(conn, assignment)
             target = f"role:{fills.id} assign principal:{found.id} assignment={assignment}"
             core.audit.append(ACTOR, "core.role.manage", target, "ok")
     return found

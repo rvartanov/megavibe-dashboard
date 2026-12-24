@@ -119,8 +119,14 @@ def test_whoami_briefs_a_connection_on_its_roles(core: Core, client: TestClient)
     token = core.identities.issue_token(agent.id, "r", assignment=assignment.id)[1]
     call = {"name": "mvd_whoami", "arguments": {}}
     me = _rpc(client, token, "tools/call", call).json()["result"]["structuredContent"]
+    # Given in the test itself, so MVD does not show it as anybody's decision.
+    [mine] = me["roles"]
+    assert mine.pop("given_at")
     assert me["roles"] == [
         {
+            "given_by": "person:admin",
+            "how": "not_recorded",
+            "confirmed_at": None,
             "name": "watcher",
             "description": "Watches the checks",
             "briefing": "Report to person-a once a day.",

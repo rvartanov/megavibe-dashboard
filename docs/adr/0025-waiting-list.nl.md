@@ -37,7 +37,7 @@ Receptie liet zien wat er wachtte toen de pagina openging, en veranderde daarna 
 ### B. De lijst
 
 7. **Eén regel per ding**, waar het ook vandaan komt: verzoeken, goedkeuringen, voorstellen,
-   wijzigingen in de wiki, eigen taken, zaken, ongelezen vermeldingen en antwoorden van de
+   wijzigingen in de wiki, rechten die op de server op naam van de persoon zijn gegeven, eigen taken, zaken, ongelezen vermeldingen en antwoorden van de
    Concierge. Beslissingen eerst, daarna het oudste. Een verzoek is niet ook nog een ongelezen
    vermelding.
 8. **"Loopt al"** bevat de zaken die iemand heeft opgepakt: ingeklapt, want de persoon hoeft niets

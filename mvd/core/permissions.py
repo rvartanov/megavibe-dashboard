@@ -42,6 +42,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
 from enum import StrEnum
 
+from mvd.core import given
 from mvd.core.actions import ActionRegistry, Risk, UnknownActionError, pattern_matches
 from mvd.core.identity import (
     Kind,
@@ -226,6 +227,7 @@ SCHEMA = Schema(
                 "CREATE INDEX standing_order_role ON standing_order (role, ended_at)",
             ),
         ),
+        Migration(9, "who gave a right or a role, and how", given.TABLES),
     ),
 )
 
@@ -482,6 +484,7 @@ class Permissions:
                     _encode_excluded(cut),
                 ),
             )
+            given.record(conn, grant.id)
         return grant
 
     def set_mode(self, grant_id: str, mode: Mode | str, *, by: Principal) -> bool:
@@ -503,6 +506,8 @@ class Permissions:
                 f"UPDATE {table} SET mode = ? WHERE id = ?",  # noqa: S608 (fixed table name)
                 (mode.value, grant_id),
             )
+            # A new decision on how it works; not on whether it was given.
+            given.record(conn, grant_id, changed=True)
         return True
 
     def revoke(self, grant_id: str, *, by: Principal | None = None) -> bool:
@@ -735,6 +740,7 @@ class Permissions:
                     _encode_excluded(cut),
                 ),
             )
+            given.record(conn, grant.id)
         return grant
 
     def revoke_holder(self, grant_id: str) -> bool:
@@ -931,6 +937,17 @@ class Permissions:
             _scope_covers(s, scope) for s in (limit.scope, *limit.also)
         )
 
+    def reaches_limit(self, grant: Grant | HolderGrant, limit: Restriction) -> bool:
+        """Whether a token with this limit can use anything of the grant."""
+        return any(
+            _grant_covers(grant, s) or (_scope_covers(s, grant.scope) and s != grant.scope)
+            for s in (limit.scope, *limit.also)
+        ) and any(
+            any(_covers(p, a.name, a.risk) for p in self._patterns(grant))
+            and any(_covers(p, a.name, a.risk) for p in limit.patterns)
+            for a in self._actions
+        )
+
     # -- the check --------------------------------------------------------
 
     def allowed(self, principal: Principal, action: str, scope: str | None = None) -> bool:
@@ -1018,6 +1035,10 @@ class Permissions:
             for h in holders
             for grant in self.holder_grants(h)
         )
+
+    def patterns(self, grant: Grant | HolderGrant) -> tuple[str, ...]:
+        """The action patterns a grant gives, its template written out."""
+        return self._patterns(grant)
 
     def _patterns(self, grant: Grant | HolderGrant) -> tuple[str, ...]:
         if grant.pattern is not None:

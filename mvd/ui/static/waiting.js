@@ -5,6 +5,7 @@
 import { esc } from "/static/ds/js/nav.js";
 import { formatDateTime, formatClock } from "/static/ds/js/i18n.js";
 import { approvalCard, bindApprovals, refusal } from "/static/approvals.js";
+import { bindGiven, givenCard } from "/static/given.js";
 import { bindProposals, proposalRow } from "/static/proposals.js";
 import { REQUEST_ICONS, answering, bindRequests, loadRequest, outcomeText, requestCard, requestFromHash } from "/static/requests.js";
 import { CASE_ICONS, caseRow } from "/static/cases.js";
@@ -87,6 +88,18 @@ const SOURCES = [
     card: (ctx, p) => proposalRow(ctx, p, "div"),
     bind: bindProposals,
     refused: "concierge.page.error.forbidden",
+  },
+  {
+    // Rights given on the server under this person's name: their own decision only after a yes.
+    id: "given",
+    rank: 1,
+    action: "core.grant.manage",
+    load: async (json) => (await json("/api/core/given")).to_confirm,
+    key: (g) => g.holder,
+    at: (g) => g.at,
+    card: givenCard,
+    bind: bindGiven,
+    refused: "waiting.given.forbidden",
   },
   {
     id: "wiki",

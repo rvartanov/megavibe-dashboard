@@ -123,7 +123,9 @@ for; never the token.
 Before the web interface is in use, for example on a fresh install, the operator sets up a
 service, a role and an agent with `mvd operator`. Each step runs as the named person
 (`--admin`) through the same permission check, approval rule and audit entry as the web
-interface, marked `via=cli`; it can do nothing that person could not do in the browser. A
+interface, marked `via=cli`; it can do nothing that person could not do in the browser. What it
+gives counts as that person's own decision only after they confirm it in MVD
+([connect-ai.md](connect-ai.md#who-gave-a-right)). A
 secret or token is written once to a new file that only the operator can read (`0600`) and is
 never shown. `service` and `role` can run again: they change nothing that is already there.
 

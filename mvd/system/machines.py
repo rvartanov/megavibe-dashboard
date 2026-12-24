@@ -24,6 +24,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from mvd.core.context import Core
+from mvd.core.given import Way, giving
 from mvd.core.identity import IdentityError, Kind, Principal, Restriction
 from mvd.core.machine_checks import PRINCIPAL_PREFIX
 from mvd.core.storage import utc_now
@@ -255,10 +256,11 @@ class Machines:
             )
         except IdentityError:
             raise StateError("machine_exists") from None
-        for action in (AGENT_POLL, AGENT_REPORT):
-            self._core.permissions.grant(
-                principal, by=principal, pattern=action, scope=scope(name), bootstrap=True
-            )
+        with giving(Way.MVD):
+            for action in (AGENT_POLL, AGENT_REPORT):
+                self._core.permissions.grant(
+                    principal, by=principal, pattern=action, scope=scope(name), bootstrap=True
+                )
         return principal.id
 
     def seen(self, name: str, version: str | None) -> None:

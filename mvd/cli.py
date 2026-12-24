@@ -943,6 +943,8 @@ def _top_up(core: Any, args: argparse.Namespace, lang: str) -> int:
     """Give the first administrator, by name, the risky actions added since ``init``
     (a new version can add one; a template or wildcard never covers it). Audited;
     idempotent; on the operator's command on the machine only."""
+    from mvd.core.given import Way, giving
+
     admin = _first_admin(core, args.admin)
     if admin is None:
         print(i18n.translate("cli.init.not_first_admin", lang, name=args.admin), file=sys.stderr)
@@ -953,7 +955,7 @@ def _top_up(core: Any, args: argparse.Namespace, lang: str) -> int:
     for name in _risky(core):
         if name in held:
             continue
-        with core.store.atomic():
+        with core.store.atomic(), giving(Way.SERVER, admin.id):
             grant = core.permissions.grant(admin, by=admin, pattern=name, bootstrap=True)
             core.audit.append(
                 "operator:cli",
@@ -972,6 +974,7 @@ def _init(args: argparse.Namespace, lang: str) -> int:
     """Create the first administrator and print its token once; with ``--top-up``, give
     the existing first administrator the risky actions added since."""
     from mvd.app import build_core
+    from mvd.core.given import Way, giving
     from mvd.core.identity import NAME, Kind
 
     if not NAME.fullmatch(args.admin):
@@ -987,11 +990,12 @@ def _init(args: argparse.Namespace, lang: str) -> int:
         admin = core.identities.add(args.admin, Kind.PERSON)
         # The first administrator is the one grant nobody else could give.
         # Risky actions are never in a template or wildcard: grant them by name.
-        grants = [core.permissions.grant(admin, by=admin, role="admin", bootstrap=True)]
-        grants += [
-            core.permissions.grant(admin, by=admin, pattern=name, bootstrap=True)
-            for name in _risky(core)
-        ]
+        with giving(Way.SERVER, admin.id):
+            grants = [core.permissions.grant(admin, by=admin, role="admin", bootstrap=True)]
+            grants += [
+                core.permissions.grant(admin, by=admin, pattern=name, bootstrap=True)
+                for name in _risky(core)
+            ]
         token_id, token = core.identities.issue_token(admin.id, "init")
         target = f"principal:{admin.id}"
         core.audit.append(admin.actor, "core.principal.manage", f"{target} bootstrap", "ok")
