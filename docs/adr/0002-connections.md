@@ -173,8 +173,8 @@ decisions 1, 2 and 7 are not needed for it.
    - The audit names the operation, its target and the fields, asked and done, never a value.
    - Making a repository (added 24-12-2026) has an action of its own, `security.github.create`, and
      takes no yes by itself: it is always private and can be undone, so the grant is the consent.
-     GitHub cannot tie that token to one repository, so it holds only `repository_creation` and MVD
-     ends it at once. MVD refuses a name that a grant names already: a grant goes by name and was
+     GitHub cannot tie that token to one repository, so it holds only `repository_creation` (GitHub
+     adds reading metadata), and MVD ends it at once. MVD refuses a name that a grant names already: a grant goes by name and was
      given for an earlier repository.
 9. **The big steps take a person's yes, each time** (added 23-12-2026). Deleting a repository,
    making it public or private, giving it another name and changing who gets in (people, deploy keys,

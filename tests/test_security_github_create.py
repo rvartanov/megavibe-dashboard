@@ -112,6 +112,7 @@ def test_a_new_repository_is_private_and_its_token_does_nothing_else(
         ("security.github.create", "ok"),
         ("security.github.create", "ok"),
     ]
+    assert trail(core)[-1][1].endswith(" id=99")
     assert "An example" not in str(trail(core))
 
 

@@ -54,6 +54,7 @@ covers its items; a grant or an exception can also be for one item. `GET /places
 | `security.token.manage` | risky | issue and revoke vault tokens (compatibility API, later) |
 | `security.github.read`, `.write`, `.workflows` | risky | get a GitHub token for one repository, on the scope `github:<owner>/<repository>` ([below](#github-tokens-per-role)) |
 | `security.github.manage` | risky | let MVD manage a repository at GitHub, on the same scopes ([below](#managing-a-repository-at-github)) |
+| `security.github.create` | risky | let MVD make a new private repository at GitHub ([below](#a-new-repository)) |
 | `security.github.delete`, `.visibility`, `.rename`, `.access` | risky | the big steps at GitHub: a person's yes for each one ([below](#big-steps-at-github)) |
 
 Values are `risky`, so only a grant that names the action exactly gives them: no wildcard,
@@ -331,10 +332,12 @@ undone; a grant in mode `approve` asks a person each time anyway.
 - **For a personal account** that the App is on (`github_not_personal` for an organization).
 - **A name with rights on it is refused** (`github_name_granted`): a grant on exactly this name was
   given for an earlier repository, and the new one must not fall under it. End it first, and give new
-  rights after the repository is there. A grant on the owner (`github:acme`) covers new ones too.
+  rights after the repository is there. A grant on the owner (`github:acme`) covers new ones too, also
+  through a token that is limited to this name: that limit gives nothing by itself.
 - **The answer** has GitHub's number (`id`), which the big steps ask for as `repository_id`. When the App is on
   chosen repositories only and does not reach the new one, a person adds it at GitHub.
-- The token for this holds nothing but making repositories, for that account, and MVD ends it right after.
+- The token for this can make repositories for that account and read the names
+  of those the App reaches; it stays in MVD, which ends it right after.
 
 ### Big steps at GitHub
 

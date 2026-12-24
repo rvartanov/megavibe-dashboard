@@ -185,7 +185,7 @@ hieronder; besluiten 1, 2 en 7 zijn er niet voor nodig.
    - Een repository maken (toegevoegd 24-12-2026) heeft een eigen actie, `security.github.create`, en
      vraagt uit zichzelf geen ja: hij is altijd privé en het is terug te draaien, dus het recht is de
      toestemming. GitHub kan dat token niet aan één repository binden; daarom bevat het alleen
-     `repository_creation` en beëindigt MVD het meteen. MVD weigert een naam die al in een recht
+     `repository_creation` (GitHub voegt metadata lezen toe) en beëindigt MVD het meteen. MVD weigert een naam die al in een recht
      staat: een recht gaat op naam en was gegeven voor een eerdere repository.
 9. **De grote stappen vragen elke keer het ja van een persoon** (toegevoegd 23-12-2026). Een
    repository verwijderen, openbaar of privé maken, een andere naam geven en wijzigen wie erbij kan
