@@ -382,7 +382,9 @@ both. A new grant has mode `free` unless you choose another. The hard limits tha
   then `git push --mirror` to a new repository; issues are only there to read.
 - **MVD removes a copy after 90 days**, by itself, and writes that in the audit log. It looks every hour.
   Until then a copy holds private code in the clear, readable by MVD's user only: take the directory
-  into the backup. To keep one longer, copy it elsewhere. A copy whose `about.json` cannot be read stays.
+  into the backup. To keep one longer, or to work from
+  one that came back from a backup, give its directory another name: MVD only removes what still has the
+  name it gave. A copy whose `about.json` cannot be read stays.
 - **Public is for good:** who copied it keeps it. Look through the code and its history for secrets
   first. It is refused while the repository has runners of its own;
   MVD does not see the runners of an organization. Going private loses stars and

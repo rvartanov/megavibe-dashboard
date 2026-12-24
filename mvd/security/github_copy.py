@@ -16,6 +16,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -27,7 +28,7 @@ from typing import Any
 
 from mvd.core.context import Core
 from mvd.core.paths import ensure_private_dir
-from mvd.security.actions import GITHUB_DELETE
+from mvd.security.actions import GITHUB_MANAGE
 from mvd.security.github import Github, GithubError, Reader, scope_of
 
 DIRECTORY = "repository-copies"
@@ -37,7 +38,10 @@ FRESH = timedelta(days=7)
 # After this a copy goes by itself: the maintainer chose it, as long as GitHub can bring a deleted
 # repository back.
 KEEP = timedelta(days=90)
-OLD = ".old"  # a copy on its way out: no longer one, and gone at the next round if this one stops
+# The name MVD gives a copy; one that a person renamed is theirs and stays.
+_NAMED = re.compile(r".+__.+__\d{8}T\d{12}")
+# In front of the name of a copy on its way out; what a stopped round left goes at the next.
+LEAVING = ".leaving-mvd-"
 GIT_SECONDS = 900
 MAX_PAGES = 1000
 SPARE = 2 * 1024**3  # stays free on the disk
@@ -322,7 +326,11 @@ def _found(root: Path, name: str, copy: object = None) -> tuple[Path, dict[str, 
     """The newest copy of a repository that is whole and not too old, or the one named."""
     best: tuple[Path, dict[str, Any]] | None = None
     for file in root.glob(f"*/{ABOUT}"):
-        if file.parent.suffix in (".part", OLD) or copy not in (None, file.parent.name):
+        if (
+            file.parent.name.startswith(LEAVING)
+            or file.parent.suffix == ".part"
+            or copy not in (None, file.parent.name)
+        ):
             continue
         try:
             about = json.loads(file.read_text("utf-8"))
@@ -427,24 +435,32 @@ def tidy(core: Core) -> None:
     if not root.is_dir() or not _one_at_a_time.acquire(blocking=False):
         return
     try:
-        for left in root.glob(f"*{OLD}"):
-            shutil.rmtree(left)
-        for file in root.glob(f"*/{ABOUT}"):
-            folder = file.parent
-            if folder.suffix == ".part" or folder.is_symlink():
-                continue
+        for folder in sorted(root.iterdir()):
             try:
-                about = json.loads(file.read_text("utf-8"))
-                made = datetime.fromisoformat(about["made_at"])
-                scope = scope_of(*about["repository"].split("/"))
-                if made >= datetime.now(UTC) - KEEP:
-                    continue
-            except (AttributeError, OSError, ValueError, KeyError, TypeError):
-                log.warning("a copy of a repository cannot be read, so it stays: %s", folder.name)
-                continue
-            going = folder.rename(folder.with_name(folder.name + OLD))
-            target = f"{scope} copy={folder.name} removed after {KEEP.days} days"
-            core.audit.append("system:mvd", GITHUB_DELETE, target, "ok")
-            shutil.rmtree(going)
+                _tidy_one(core, folder)
+            except Exception:  # one copy must not stop the others
+                log.exception("a copy of a repository could not be removed: %s", folder.name)
     finally:
         _one_at_a_time.release()
+
+
+def _tidy_one(core: Core, folder: Path) -> None:
+    if folder.is_symlink() or not folder.is_dir():
+        return
+    if folder.name.startswith(LEAVING):
+        shutil.rmtree(folder)
+        return
+    if not _NAMED.fullmatch(folder.name):
+        return
+    try:
+        about = json.loads((folder / ABOUT).read_text("utf-8"))
+        old = datetime.fromisoformat(about["made_at"]) < datetime.now(UTC) - KEEP
+        scope = scope_of(*about["repository"].split("/"))
+    except (AttributeError, OSError, ValueError, KeyError, TypeError):
+        log.warning("a copy of a repository cannot be read, so it stays: %s", folder.name)
+        return
+    if old:
+        # Written down first: nothing goes without it.
+        target = f"{scope} copy={folder.name} goes after {KEEP.days} days"
+        core.audit.append("system:mvd", GITHUB_MANAGE, target, "ok")
+        shutil.rmtree(folder.rename(folder.with_name(LEAVING + folder.name)))

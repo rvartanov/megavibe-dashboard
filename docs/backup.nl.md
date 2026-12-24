@@ -81,6 +81,7 @@ De sleutel `files-master` hoort bij de kluissleutel, niet in deze back-up.
 GitHub verwijdert ([domains/security.md](domains/security.md#big-steps-at-github)). Het zijn
 gewone bestanden met privécode: neem ze versleuteld mee, zoals de rest. MVD heeft ze niet nodig om
 te starten. MVD verwijdert een kopie na 90 dagen; in een back-up blijft die zo lang als de back-up zelf.
+Geef een oudere kopie die je terugzet eerst een andere naam, anders verwijdert MVD die binnen het uur.
 
 ## Terugzetten
 

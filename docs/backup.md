@@ -77,6 +77,7 @@ The key `files-master` belongs with the vault key, not in this backup.
 repository at GitHub ([domains/security.md](domains/security.md#big-steps-at-github)). They are
 plain files with private code: copy them along, encrypted like the rest. MVD does not need them to start.
 MVD removes a copy after 90 days; a backup keeps it as long as the backup itself.
+Give an older copy that you put back another name first, or MVD removes it within the hour.
 
 ## Restore
 
