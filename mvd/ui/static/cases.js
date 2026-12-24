@@ -3,6 +3,7 @@
 // Works without AI. Plain ES module, no build step. Every text goes through ctx.t, every
 // interpolation through esc(); signal texts are data, shown as text only.
 import { esc } from "/static/ds/js/nav.js";
+import { agentShown } from "/static/actor.js";
 import { conciergeText } from "/static/message_text.js";
 import { formatDateTime, formatDay } from "/static/ds/js/i18n.js";
 
@@ -53,11 +54,18 @@ const quietIcon = (ctx, name, label) =>
   `<span class="mvd-state" role="img" aria-label="${esc(label)}" title="${esc(label)}">${ctx.icons.get(name) || ""}</span>`;
 
 // What a case is about, as a name: the kind of case already says whether it is a check or a
-// machine, so the code in front of the name ("check:", "machine:") is left out.
-export const subjectName = (subject) => String(subject).replace(/^[a-z_]+:(?=.)/, "");
+// machine, so the code in front of the name ("check:", "machine:") is left out. Nothing for a
+// case about everything. The same as subject_name on the server.
+export function subjectName(subject) {
+  const [, kind, name] = /^([a-z_]+):(.+)$/.exec(subject) || [null, "", String(subject)];
+  if (subject === "estate:all") return "";
+  if (kind === "host") return name.replace(/^(.+)@([^@]*)$/, "$1 ($2)");
+  if (kind === "register") return name.replaceAll(".", " / ");
+  return kind === "agent" ? agentShown(name) : name;
+}
 
 // The name of a case as text: what is wrong with what.
-export const caseTitle = (ctx, c) => `${ctx.t(`case.kind.${c.kind}`)}: ${subjectName(c.subject)}`;
+export const caseTitle = (ctx, c) => [ctx.t(`case.kind.${c.kind}`), subjectName(c.subject)].filter(Boolean).join(": ");
 
 export function caseRow(ctx, c, { closable, taskable = false, tag = "li" }) {
   const state = c.closed

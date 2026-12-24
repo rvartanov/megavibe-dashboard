@@ -453,7 +453,7 @@
   "case.signal.orders_compared": "The orders were compared with the machine's journal again.",
   "case.signal.orders_differ": "Ran on the machine but unknown to MVD: {unknown}. Done according to MVD but not in the machine's journal: {missing}. Not to be checked, because the journal no longer goes back that far: {unchecked}. The first numbers: {numbers}. Look at the machine's journal and at its orders.",
   "case.signal.orders_not_compared": "For two days the machine did not send which orders ran there. Look whether mvd-agent-logs and mvd-agent orders run.",
-  "case.signal.overflow": "More than 200 open cases; also: {kind} {subject}.",
+  "case.signal.overflow": "More than 200 open cases; also: {kind}: {subject}.",
   "case.signal.resumed": "Changes to this machine were resumed.",
   "case.signal.silent": "The agent has not reported since {last_seen}.",
   "case.signal.token_ending": "The agent's token runs out in {days} days. The agent can renew it itself, or run mvd operator renew on the server.",

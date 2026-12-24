@@ -1303,6 +1303,7 @@ class _Look(_Alone):
             kept.append(shown)
         told = {
             "case": case.id,
+            "title": case.to_json()["title"],
             "kind": translate(f"case.kind.{case.kind}", DEFAULT_LANGUAGE),
             "subject": case.subject,
             "opened_at": case.opened_at,

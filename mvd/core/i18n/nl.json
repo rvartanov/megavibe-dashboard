@@ -453,7 +453,7 @@
   "case.signal.orders_compared": "De opdrachten zijn weer vergeleken met het logboek van de machine.",
   "case.signal.orders_differ": "Uitgevoerd op de machine maar onbekend in MVD: {unknown}. Klaar volgens MVD maar niet in het logboek van de machine: {missing}. Niet te controleren, omdat het logboek niet zo ver teruggaat: {unchecked}. De eerste nummers: {numbers}. Kijk in het logboek van de machine en bij de opdrachten.",
   "case.signal.orders_not_compared": "De machine heeft twee dagen niet gemeld welke opdrachten er zijn uitgevoerd. Kijk of mvd-agent-logs en mvd-agent orders lopen.",
-  "case.signal.overflow": "Meer dan 200 open zaken; ook: {kind} {subject}.",
+  "case.signal.overflow": "Meer dan 200 open zaken; ook: {kind}: {subject}.",
   "case.signal.resumed": "Wijzigingen aan deze machine zijn hervat.",
   "case.signal.silent": "De agent heeft zich niet gemeld sinds {last_seen}.",
   "case.signal.token_ending": "Het token van de agent verloopt over {days} dagen. De agent kan het zelf vernieuwen, of draai mvd operator renew op de server.",

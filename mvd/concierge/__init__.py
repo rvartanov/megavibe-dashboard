@@ -747,6 +747,14 @@ def wake_case_watchers(core: Core, case: str) -> None:
         core.wakes.wake(core.wakes.role_holders(name), "case", case)
 
 
+def _about(core: Core, subject: str) -> str:
+    """What a case is about, with an agent under the name people read."""
+    name = case_signals.subject_name(subject)
+    if subject.startswith("agent:") and (agent := core.identities.by_name(name)) is not None:
+        return core.identities.display_names().get(agent.id, name)
+    return name
+
+
 def links(core: Core) -> dict[str, LinkResolver]:
     """What a reference to a case shows, to who may read cases."""
     cases = Cases(core.store)
@@ -760,7 +768,7 @@ def links(core: Core) -> dict[str, LinkResolver]:
             return None
         state = "open" if found.closed_at is None else "closed"
         return Target(
-            case_signals.subject_name(found.subject),
+            _about(core, found.subject) or translate(f"case.kind.{found.kind}"),
             "#/concierge",
             f"case.kind.{found.kind}",
             state,
@@ -782,14 +790,13 @@ def attention_items(core: Core, who: Principal) -> list[dict[str, Any]]:
             signals = [e for e in cases.entries(case.id) if e.source == "signal"]
             body = signals[-1].body if signals else {}
             text = body.get("text")
-            about = case_signals.subject_name(case.subject)
             items.append(
                 {
                     "id": f"case:{case.id}",
                     "kind": "waiting",
                     "type": "case",
                     "ref": case.id,
-                    "title": f"{translate(f'case.kind.{case.kind}')}: {about}",
+                    "title": case_signals.case_title(case.kind, _about(core, case.subject)),
                     "detail": text.get("en") if isinstance(text, dict) else _signal_text(body),
                     # 1 is urgent; only a monitoring incident has one.
                     "severity": (body.get("data") or {}).get("severity"),
@@ -813,7 +820,7 @@ def _signal_text(body: Mapping[str, Any]) -> str | None:
     return text.format_map(data)  # not translate(): a text may have a placeholder {key}
 
 
-def push_case_watchers(core: Core, kind: str) -> None:
+def push_case_watchers(core: Core, kind: str, subject: str) -> None:
     """Push a new case to the people who watch: those in the Concierge role or a watching
     role, or the maintainer when no person does. Not for a monitoring incident or unusual
     vault reads: those tell their own people, and one problem is one push."""
@@ -831,9 +838,11 @@ def push_case_watchers(core: Core, kind: str) -> None:
         people = [found] if found else []
     for person in people:
         try:
-            core.push.event(
-                person, "case", "push.event.case", "#/concierge", both(f"case.kind.{kind}")
-            )
+            said = both(f"case.kind.{kind}")
+            # A role may be told of cases without reading them: then only what is wrong.
+            if core.permissions.allowed(person, CASE_READ) and (about := _about(core, subject)):
+                said = f"{said}: {about}"
+            core.push.event(person, "case", "push.event.case", "#/concierge", said)
         except Exception as exc:  # noqa: BLE001 (the next person still hears of it)
             log.warning("case not pushed: %s", type(exc).__name__)
 
@@ -842,7 +851,7 @@ def _listen(core: Core) -> None:
     cases = Cases(
         core.store,
         on_signal=lambda case: wake_case_watchers(core, case),
-        on_open=lambda kind: push_case_watchers(core, kind),
+        on_open=lambda kind, subject: push_case_watchers(core, kind, subject),
     )
     case_signals.listen(cases, core.events.subscribe)
     core.wakes.check("case", lambda _, case, now: cases.needs_somebody(case, now))

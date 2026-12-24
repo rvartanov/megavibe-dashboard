@@ -135,7 +135,7 @@ def test_a_new_case_pushes_the_maintainer_when_no_person_watches(core: Core) -> 
     _silent(core, seen="today")  # news on the same case is no new push
     (found,) = queued(core, boss)
     assert found["title"] == "Vraagt aandacht / Needs attention"
-    assert found["body"] == "Machine stil / Machine silent"
+    assert found["body"] == "Machine stil / Machine silent: server-a"
     assert (found["link"], found["counts"]) == ("#/concierge", {"case": 1})
 
 
@@ -148,7 +148,8 @@ def test_a_case_goes_to_the_people_in_a_watching_role(core: Core) -> None:
     guard = core.identities.add("person-g", Kind.PERSON)
     core.roles.assign(role.id, by=boss, principal=guard)
     _silent(core)
-    assert len(queued(core, guard)) == 1
+    (found,) = queued(core, guard)
+    assert found["body"] == "Machine stil / Machine silent"  # may not read cases: no name
     assert queued(core, boss) == []
 
 
