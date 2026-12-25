@@ -68,10 +68,26 @@ class Care:
     # What only a person can do.
     needs: Act | None = None
     acts: tuple[Act, ...] = ()
+    # The newest task about it that was closed as done with a word on what was done, and whether
+    # another one is still open.
+    done: Act | None = None
+    open_task: bool = False
+    # The newest signal of the problem itself.
+    signal_at: datetime | None = None
 
     @property
     def helped(self) -> bool:
         return any(a.did for a in self.acts)
+
+    @property
+    def work_done(self) -> Act | None:
+        """The word that ended the work, when all of it is done and nothing was said or seen
+        since: whoever did it is ready, also when the problem is not closed yet."""
+        if self.done is None or self.open_task:
+            return None
+        needs = self.needs.at if self.needs else None
+        later = _latest(needs, self.taken_at, self.signal_at)
+        return self.done if later is None or later <= self.done.at else None
 
 
 class End(enum.Enum):
@@ -113,6 +129,9 @@ def merge(cares: Iterable[Care]) -> Care:
         quiet_until=_latest(*(c.quiet_until for c in all_of)),
         needs=needs,
         acts=tuple(sorted((a for c in all_of for a in c.acts), key=lambda a: a.at)),
+        done=max((c.done for c in all_of if c.done), key=lambda a: a.at, default=None),
+        open_task=any(c.open_task for c in all_of),
+        signal_at=_latest(*(c.signal_at for c in all_of)),
     )
 
 
@@ -130,6 +149,9 @@ def since(care: Care, moment: datetime) -> Care:
         quiet_until=care.quiet_until if taken else None,
         needs=care.needs if care.needs and care.needs.at >= moment else None,
         acts=tuple(a for a in care.acts if a.at >= moment),
+        done=care.done if care.done and care.done.at >= moment else None,
+        open_task=care.open_task,
+        signal_at=fresh(care.signal_at),
     )
 
 

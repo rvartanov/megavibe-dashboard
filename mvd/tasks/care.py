@@ -35,15 +35,17 @@ def _one(tasks: Tasks, task: Task, fixed: Callable[[str], bool], words: bool) ->
         (last,) = tasks.versions(task.number, 1)
         closed = datetime.fromisoformat(task.closed_at)
         text = (task.note or task.title) if words else ""
-        acts.append(Act(closed, _by(last), text, did=task.outcome == "done", final=True))
-        return Care(left_at=closed, acts=tuple(acts))
+        word = Act(closed, _by(last), text, did=task.outcome == "done", final=True)
+        # Refused or dropped is not done, and without a word nobody can say what was.
+        done = word if word.did and task.note.strip() else None
+        return Care(left_at=closed, acts=(*acts, word), done=done)
     if task.owner is None:
-        return Care(acts=tuple(acts))
+        return Care(acts=tuple(acts), open_task=True)
     quiet = None
     if task.status == "waiting" and task.due is not None:
         quiet = datetime.fromisoformat(task.due).replace(tzinfo=UTC) + timedelta(days=1)
     seen = max([changed, *(a.at for a in acts)])
-    return Care(taken_at=seen, quiet_until=quiet, acts=tuple(acts))
+    return Care(taken_at=seen, quiet_until=quiet, acts=tuple(acts), open_task=True)
 
 
 def care(

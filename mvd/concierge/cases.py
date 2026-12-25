@@ -419,14 +419,15 @@ class Cases:
         """Who is on a case, by its notes (:mod:`mvd.core.care`). Only a note that says so counts
         as taking it up: a signal, a fixed text of MVD or a first look does not. ``words``: with
         what the notes say, for who may read cases."""
-        taken = left = None
+        taken = left = signal = None
         needs: Act | None = None
         acts: list[Act] = []
         for entry in self.entries(case_id):
-            body = entry.body
+            body, at = entry.body, datetime.fromisoformat(entry.at)
+            if entry.source == "signal":
+                signal = at
             if entry.source != "note" or body.get("automatic"):
                 continue
-            at = datetime.fromisoformat(entry.at)
             state, look, final = body.get("state"), body.get("look"), body.get("final") is True
             did = body.get("did") is True if look else state != PERSON
             text = str(body.get("note", "")) if words else ""
@@ -440,7 +441,7 @@ class Cases:
                 needs, taken, left = None, None, at
             elif taken is not None and not look:
                 taken = at
-        return Care(taken_at=taken, left_at=left, needs=needs, acts=tuple(acts))
+        return Care(taken_at=taken, left_at=left, needs=needs, acts=tuple(acts), signal_at=signal)
 
     def all(self, *, open_only: bool) -> list[Case]:
         where = "WHERE closed_at IS NULL" if open_only else ""
