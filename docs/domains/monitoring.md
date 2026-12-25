@@ -575,6 +575,43 @@ exits with 1. The retry touches only the outbox rows, never the state of a check
 incident, so a close that happens meanwhile is never undone. Two senders never mail the same
 notice.
 
+### The Concierge and the agents first
+
+Settings › Notices, **Who hears of a problem first**, has two choices. "The people below at once"
+(the default) is as above. With "The Concierge and the agents first" a problem goes to them
+through its [case](concierge.md), and people hear one thing:
+
+- **It is solved**: a mail with what was wrong, and what was written about it by whom: the notes on
+  the case, the comments on its tasks and the words a task or the incident was closed with. After a
+  recovery the mail waits at most half an hour for such a last word. Who closed the incident
+  themselves gets no mail.
+- **Only they can go on**: the note says what they have to do (`state` `person` on a note). It goes
+  out at once, once; at night it waits for the morning unless the severity is 1.
+- **Nobody is on it**: the net below. It is plain times, without AI.
+
+| Severity | Nobody took it up | Somebody did, and is silent since |
+|---|---|---|
+| 1 | 15 minutes, also at night | 1 hour |
+| 2 | 1 hour | 4 hours |
+| 3 | 24 hours | 48 hours |
+
+Severity 2 and 3 wait for the end of the quiet hours. After that the reminders go on as usual.
+Someone is on it when a note on the case says so (`state` `working`), or when an open task with an
+owner links to the incident or its case; every next note, comment or change starts the time anew.
+A task on waiting with a due date is quiet until that day has passed, at most 14 days and not at
+severity 1. A signal, a plain note, a first look and the fixed words of MVD itself do not count.
+When MVD cannot find out who is on it, nobody is.
+
+A problem that passes by itself, with nobody having done anything, is no mail at severity 2 and 3
+when nobody was told of it; the case stays in MVD. At severity 1, or when people had been told, one
+mail says that it passed. A paused check waits.
+
+The words of agents stand in the mail with their name, cut at 1500 characters and without web
+addresses, and only when everyone who gets the mail may read the case or the task; else the mail
+says that it is in MVD. When the scheduled run stands still for more than 10 minutes, the server
+itself sends the notices that are due, as long as mail is set up on Settings › Mail or in its own
+environment. Turning the choice off again loses nothing: what waits goes out at once.
+
 ## Commands
 
 ```bash

@@ -65,6 +65,13 @@ entries), `POST /api/concierge/cases/{id}/notes` and `POST /api/concierge/cases/
 with `{"note": "..."}` (409 when it is closed already). `POST /api/concierge/cases/{id}/reopen`
 takes the same (409 when it is open, a newer case about the same is, or 200 cases are).
 
+A note can carry a `state`: `working` says that whoever writes it is on it, `person` that only a
+person can go on, and then the note begins with what they have to do. With
+[the agents first](monitoring.md#the-concierge-and-the-agents-first) the first stops the clock
+after which people are told, and the second tells them at once. A case that closed because its
+signal cleared still takes a note without a state: what the cause was and what was done, for the
+mail about how it ended.
+
 MCP tools: `concierge_cases`, `concierge_case`, `concierge_case_note`,
 `concierge_case_close` and `concierge_case_reopen`, each behind the action above.
 
@@ -188,6 +195,8 @@ Settings > Concierge > "Work on cases and tasks by itself" is off until the main
   what was changed and what waits. **Everyone who may read the case or the board reads that.** So it does not
   get the names in the vault, the audit log, the named values, roles, people, services, settings or visitors here; a page, a task or a register
   that the role may read can end up in it.
+- A look alone does not count as being on it. When only a person can go on, its note says so (`state`
+  `person`), and when it makes a task for someone, it links that to the case and the incident.
 - It sends no mail or notice of its own and does not close the case or an incident: it says in its note that it is solved. What MVD always tells
   still goes out: who gets a task hears about it, and who may approve something hears that it waits.
 - An approved change still runs when the case closed meanwhile, or when this setting was turned off; the result goes on that case. After

@@ -59,7 +59,10 @@ Wie krijgt wat:
   geven. De mail met de details gaat naar wie mail of beide koos, of geen
   apparaat heeft. Ernst 1 gaat meteen, per push en per mail, ook in stille uren en naar wie alleen
   push of niets koos. Een adres dat
-  op de server staat (`MVD_MONITORING_*`) blijft elke mail krijgen.
+  op de server staat (`MVD_MONITORING_*`) blijft elke mail krijgen. Met
+  [de agents eerst](domains/monitoring.md#the-concierge-and-the-agents-first) hoor je pas van een
+  storing als niemand hem op tijd oppakt of als jij iets moet doen; hoe hij is opgelost komt alleen
+  per mail, of per push als er geen mail is ingesteld.
 
 ## Hoe het werkt
 

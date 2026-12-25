@@ -40,6 +40,7 @@ from mvd.concierge.threads import ASK, MAX_TEXT, THREAD_READ, THREAD_REPLY, Thre
 from mvd.core.actions import Risk
 from mvd.core.approvals import RequestContext, request_digest
 from mvd.core.context import Core
+from mvd.core.i18n import translate
 from mvd.core.identity import Kind, Principal
 from mvd.core.mcp import run_tool, tools_of
 from mvd.core.permissions import Mode
@@ -1515,6 +1516,36 @@ def test_it_leaves_cases_alone_until_a_setting_says_so(
     assert "web-a" in first["content"]
     assert "Nobody asked you" in provider.sent[0]["system"][0]["text"]
     assert runner.run_once(core, _later(core)) is False  # once per signal
+
+
+def test_a_look_says_when_only_a_person_can_go_on(
+    core: Core, maintainer: Principal, fake: Any
+) -> None:
+    fake(_answer("Pay the bill.\nSTATUS: person"))
+    _alone(core, maintainer, "asks")
+    case = _case(core)
+    assert runner.run_once(core, _later(core)) is True
+    assert _notes(core, case) == ["Pay the bill."]
+    needs = Cases(core.store).care(case).needs
+    assert needs is not None
+    assert needs.text == "Pay the bill."
+
+
+def test_a_look_alone_takes_nothing_up(core: Core, maintainer: Principal, fake: Any) -> None:
+    fake(_answer("It is down.\nSTATUS: looked"))
+    _alone(core, maintainer, "asks")
+    case = _case(core)
+    assert runner.run_once(core, _later(core)) is True
+    care = Cases(core.store).care(case)
+    assert _notes(core, case) == ["It is down."]
+    assert (care.taken_at, care.needs, care.helped) == (None, None, False)
+
+
+def test_the_fixed_words_of_mvd_are_known_as_such() -> None:
+    for language in ("nl", "en"):
+        for key in runner.FIXED:
+            assert runner.is_fixed(translate(key, language) + "\n\n- task_create: T-1")
+    assert not runner.is_fixed("I looked at it.")
 
 
 def test_it_does_not_look_without_the_right_to_write_what_it_found(

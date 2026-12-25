@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from mvd.core.care import Act, Care, due_at, merge, shortened, without_addresses
+from mvd.core.care import Act, Care, due_at, merge, shortened, since, without_addresses
 
 T0 = datetime(2026, 12, 11, 12, 0, tzinfo=UTC)
 HOUR = timedelta(hours=1)
@@ -42,6 +42,13 @@ def test_what_several_sources_know_is_put_together() -> None:
     assert both.acts == (first, second)
     assert (both.taken_at, both.needs, both.helped) == (T0, first, True)
     assert merge([]) == Care()
+
+
+def test_what_was_said_before_the_problem_does_not_count() -> None:
+    old, new = Act(T0, "a", "one"), Act(T0 + HOUR, "b", "two")
+    before = Care(T0, T0, T0 + 9 * HOUR, old, (old, new))
+    assert since(before, T0 + HOUR) == Care(acts=(new,))
+    assert since(before, T0) == before
 
 
 @pytest.mark.parametrize(

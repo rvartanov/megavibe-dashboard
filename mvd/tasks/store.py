@@ -493,6 +493,22 @@ class Tasks:
             ).fetchall()
         return [_task(r) for r in rows]
 
+    def linked(self, links: Collection[tuple[str, str]]) -> list[Task]:
+        """Every task, on any board, with a link to one of these (kind and ref)."""
+        if not links:
+            return []
+        one = (
+            "EXISTS (SELECT 1 FROM json_each(task.links) WHERE value ->> 'kind' = ?"
+            " AND value ->> 'ref' = ?)"
+        )
+        with self._store.reading() as conn:
+            rows = conn.execute(
+                f"SELECT {_COLUMNS} FROM task WHERE {' OR '.join([one] * len(links))}"  # noqa: S608 (placeholders only)
+                " ORDER BY number",
+                [v for link in links for v in link],
+            ).fetchall()
+        return [_task(r) for r in rows]
+
     def comments(self, number: int) -> list[dict[str, Any]]:
         with self._store.reading() as conn:
             rows = conn.execute(

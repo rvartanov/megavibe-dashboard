@@ -56,7 +56,10 @@ Who gets what:
   someone. The mail with the details goes to those who chose mail or
   both, or have no device. Severity 1 goes at once, by push and by mail, also in quiet hours and to
   who chose push only or nothing.
-  An address set on the server (`MVD_MONITORING_*`) keeps getting every mail.
+  An address set on the server (`MVD_MONITORING_*`) keeps getting every mail. With
+  [the agents first](domains/monitoring.md#the-concierge-and-the-agents-first) a problem is told
+  only when nobody is on it in time or when you have to do something; how it was solved comes by
+  mail alone, or by push when no mail is set up.
 
 ## How it works
 

@@ -57,7 +57,8 @@ neither built yet.
    Concierge's last note and any approval waiting for the maintainer; the Concierge page lists
    all cases. A case links to the page of its subject.
 7. **Without AI.** Cases open and close without AI; the maintainer sees them, can close them
-   with a note and can do the fix from the subject's page. Monitoring mail stays as it is. When
+   with a note and can do the fix from the subject's page. Monitoring notices need no AI
+   either: also with the agents first, plain times decide when people are told after all. When
    no AI fills the role, a case shows that nobody has looked at it yet, never a made-up
    analysis.
 8. **Data, not orders.** A signal's text is data: summaries from our own checks, names from

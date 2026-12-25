@@ -74,6 +74,23 @@ def merge(cares: Iterable[Care]) -> Care:
     )
 
 
+def since(care: Care, moment: datetime) -> Care:
+    """Only what was said since then: a case or a task can be older than the problem, and who was
+    on an earlier one is not on this one by that."""
+
+    def fresh(at: datetime | None) -> datetime | None:
+        return at if at is not None and at >= moment else None
+
+    taken = fresh(care.taken_at)
+    return Care(
+        taken_at=taken,
+        left_at=fresh(care.left_at),
+        quiet_until=care.quiet_until if taken else None,
+        needs=care.needs if care.needs and care.needs.at >= moment else None,
+        acts=tuple(a for a in care.acts if a.at >= moment),
+    )
+
+
 def due_at(care: Care, opened_at: datetime, severity: int) -> datetime:
     """When the people are told of a problem that is still there."""
     level = min(max(severity, 1), 3)

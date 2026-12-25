@@ -39,6 +39,8 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from mvd.core import i18n, mail
+from mvd.core.care import Act, shortened, without_addresses
+from mvd.monitoring.first import How, Story
 from mvd.monitoring.registry import Registry
 from mvd.monitoring.rules import Event, Policy
 from mvd.monitoring.runner import Outcome
@@ -51,13 +53,17 @@ MARK_TEXT = {
     "worse": "\N{BLACK UP-POINTING TRIANGLE} ",
     "still": "\N{BLACK CIRCLE} ",
     "ok": "\N{CHECK MARK} ",
+    "you": "\N{BLACK RIGHT-POINTING TRIANGLE} ",
 }
 TONE = {
     "bad": ("bad", "#fff0f1", "#a32632", "#a32632"),
     "worse": ("bad", "#fff0f1", "#a32632", "#a32632"),
     "still": ("bad", "#fff0f1", "#a32632", "#a32632"),
     "ok": ("ok", "#ecfbf1", "#169d43", "#117934"),
+    "you": ("bad", "#fff0f1", "#a32632", "#a32632"),
 }
+# Of what was written about a problem: the newest, each cut to this many characters.
+MOST_ACTS, MOST_WORDS = 5, 1500
 
 
 def problem_page(incident: int | None) -> str:
@@ -164,12 +170,46 @@ class Mail:
     language: str
 
 
-def _mark(outcome: Outcome) -> str:
+def _mark(outcome: Outcome, story: Story | None = None) -> str:
+    if story is not None and story.how is How.NEEDS_YOU:
+        return "you"
     if Event.RECOVERED in outcome.events:
         return "ok"
     if Event.WORSENED in outcome.events:
         return "worse"
     return "bad" if outcome.events else "still"
+
+
+def _said(act: Act, language: str) -> list[str]:
+    """What someone wrote, with who it was: their words, never as if MVD says it."""
+    about = i18n.translate("mail.story.link", language)
+    text = without_addresses(shortened(act, MOST_WORDS).text, about)
+    if not text:
+        return [i18n.translate("mail.story.elsewhere", language, who=act.by)]
+    head, *rest = [line.strip() for line in text.splitlines() if line.strip()]
+    return [f"{act.by}: {head}", *rest]
+
+
+def _tell(story: Story, now: str, language: str) -> list[str]:
+    """The story of a problem in lines; ``now`` is what the check says at this moment."""
+
+    def t(key: str, **params: object) -> str:
+        return i18n.translate(key, language, **params)
+
+    bad = story.bad[language == "nl"] if story.bad else ""
+    if story.how is How.NEEDS_YOU:
+        asked = _said(story.needs, language) if story.needs else []
+        return [t("mail.story.needs_you"), *asked, t("mail.story.problem", what=bad or now)]
+    acts = [line for act in story.acts[-MOST_ACTS:] for line in _said(act, language)]
+    if story.how in (How.SOLVED, How.PASSED):
+        lines = [t("mail.story.was", what=bad)] if bad else []
+        if story.how is How.PASSED:
+            lines.append(t("mail.story.passed"))
+        elif not acts:
+            lines.append(t("mail.story.no_words"))
+    else:
+        lines = [now, t(f"mail.story.{story.how}")]
+    return [*lines, *([t("mail.story.said")] if acts else []), *acts]
 
 
 def build(
@@ -179,7 +219,10 @@ def build(
     policy: Policy,
     link: str | None = None,
     language: str = DEFAULT_LANGUAGE,
+    stories: Mapping[int | None, Story] | None = None,
 ) -> Mail | None:
+    """``stories``, by incident: what people are told when agents look first."""
+
     def t(key: str, **params: object) -> str:
         return i18n.translate(key, language, **params)
 
@@ -191,11 +234,13 @@ def build(
         # A notice may be about something that was removed since.
         found = registry.systems.get(o.check.system)
         system = o.check.system if found is None else found.name
+        story = (stories or {}).get(o.incident.id) if o.incident else None
+        now_says = o.observation.summary(language)
         lines = [
-            o.observation.summary(language),
+            *(_tell(story, now_says, language) if story else [now_says]),
             t("mail.line.check", check=o.check.id, type=o.check.type),
         ]
-        mark = _mark(o)
+        mark = _mark(o, story)
         if mark != "ok":
             lines.append(t("mail.line.status", status=t(f"mail.status.{o.observation.status}")))
         # Only from MVD's own page: an address set on the server may be another one.
@@ -203,9 +248,12 @@ def build(
         if link and link.endswith("/" + PAGE) and o.incident is not None:
             page = link.removesuffix(PAGE) + problem_page(o.incident.id)
         items.append(Item(mark, system, lines, page))
+    only = next(iter((stories or {}).values()), None) if len(items) == 1 else None
     bad = sum(1 for i in items if i.mark != "ok")
     good = len(items) - bad
-    if bad and good:
+    if only is not None and only.how in (How.NEEDS_YOU, How.SOLVED):
+        head = t(f"mail.head.{only.how}", name=items[0].title)
+    elif bad and good:
         head = t("mail.head.mixed", bad=bad, good=good)
     elif bad:
         head = (
@@ -223,7 +271,7 @@ def build(
             else t("mail.head.ok", count=good)
         )
     local = now.astimezone(ZoneInfo(policy.timezone))
-    footer = t("mail.footer")
+    footer = t("mail.footer" if stories is None or not stories else "mail.footer.agents_first")
     if policy.quiet_start != policy.quiet_end:  # the same time twice: there are no quiet hours
         start, end = policy.quiet_start.strftime("%H:%M"), policy.quiet_end.strftime("%H:%M")
         footer += " " + t("mail.footer.quiet", start=start, end=end)
