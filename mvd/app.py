@@ -44,10 +44,12 @@ from mvd.communication import hub_compat as communication_hub_compat
 from mvd.communication import hub_import as communication_hub
 from mvd.communication.conversations import Conversations
 from mvd.concierge import ai as concierge_ai_module
+from mvd.concierge import cases as concierge_cases
 from mvd.concierge import runner as concierge_runner
 from mvd.core import (
     audit,
     backup,
+    care,
     credentials,
     file_store,
     files,
@@ -75,7 +77,7 @@ from mvd.core.audit import AuditChain
 from mvd.core.context import Core
 from mvd.core.domain import Domain, Health, Status
 from mvd.core.events import EventBus
-from mvd.core.identity import Identities
+from mvd.core.identity import Identities, Principal
 from mvd.core.last_method import WorkingMethods
 from mvd.core.links import Links
 from mvd.core.mcp import PATH as MCP_PATH
@@ -112,7 +114,9 @@ from mvd.security import vault as security_vault
 from mvd.system import export as system_export_module
 from mvd.system import model as system_model
 from mvd.system import watch as system_watch_module
+from mvd.tasks import care as tasks_care
 from mvd.tasks import importer as tasks_importer
+from mvd.tasks import store as tasks_store
 from mvd.ui.pages import Release, Static
 
 
@@ -127,7 +131,25 @@ def _watch_repository(core: Core, name: str, seconds: float) -> Iterator[monitor
         raise monitoring.NoConnection(exc.code) from None
 
 
-MONITORING = monitoring.Settings(github=_watch_repository)
+def _who_is_on(core: Core, incident: int, readers: Sequence[Principal]) -> care.Care:
+    """Who is on a monitoring problem, by its cases and the tasks that link to it. The words go
+    along only when everyone who gets them (``readers``) may read them there."""
+    cases = concierge_cases.Cases(core.store)
+    ids = cases.of_incident(incident)
+    allowed = core.permissions.allowed
+    may_read = all(allowed(p, concierge_cases.CASE_READ) for p in readers)
+    found = [cases.care(case, words=may_read) for case in ids]
+    links = [("incident", str(incident)), *(("case", case) for case in ids)]
+    of_tasks = tasks_care.care(
+        tasks_store.Tasks(core.store),
+        links,
+        concierge_runner.is_fixed,
+        lambda task: all(allowed(p, tasks.READ, task.scope) for p in readers),
+    )
+    return care.merge([*found, of_tasks])
+
+
+MONITORING = monitoring.Settings(github=_watch_repository, on_it=_who_is_on)
 
 DOMAINS: tuple[Domain, ...] = tuple(
     sorted(
@@ -668,6 +690,12 @@ SIGN_OUT_INTERVAL = 20.0  # seconds between looks for sign-ins that ended
 CONCIERGE_INTERVAL = 3.0  # seconds between looks for a message to the Concierge
 
 
+def monitoring_rescue(core: Core) -> None:
+    """Notices that are due while the scheduled run of monitoring stands still: people still
+    hear of a problem that nobody took up."""
+    monitoring_service(core).rescue()
+
+
 async def _send_wakes(core: Core) -> None:
     """Send due wakes while the server runs (ADR 0009 decision 5); ``mvd wake send`` does the
     same once from a timer. Claims are atomic, so both may run."""
@@ -692,6 +720,11 @@ async def _send_wakes(core: Core) -> None:
             await anyio.to_thread.run_sync(core.outbox.deliver_due)
         except Exception:  # a store hiccup must not stop the loop
             log.exception("sending mail to people failed")
+        try:
+            # Monitoring notices, only while its own scheduled run stands still.
+            await anyio.to_thread.run_sync(monitoring_rescue, core)
+        except Exception:  # a registry or mail hiccup must not stop the loop
+            log.exception("sending monitoring notices failed")
         if time.monotonic() - swept > FILES_INTERVAL:
             swept = time.monotonic()
             try:

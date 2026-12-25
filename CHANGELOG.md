@@ -1,6 +1,10 @@
 # Changelog / Wijzigingen
 
 ## Unreleased / Niet uitgebracht
+- New choice on Settings › Notices: a problem goes to the Concierge and the agents first. People then get one message: how it was solved and who did what, what only they can do, or that nobody took it up in time (after 15 minutes, 1 hour or 24 hours, by severity). That last part works without AI, also when the scheduled run stands still. Off until you choose it; nothing changes by the update.
+- Nieuwe keuze bij Instellingen › Meldingen: een probleem gaat eerst naar de Concierge en de agents. Mensen krijgen dan één bericht: hoe het is opgelost en wie wat deed, wat alleen zij kunnen doen, of dat niemand het op tijd oppakte (na 15 minuten, 1 uur of 24 uur, per ernst). Dat laatste werkt zonder AI, ook als de geplande controle stilstaat. Uit tot je het kiest; door de update verandert er niets.
+- A note on a case can say who is on it (`state`: `working`, or `person` when only a person can go on), and a case that closed by itself still takes a last note about the cause.
+- Een notitie bij een zaak kan zeggen wie ermee bezig is (`state`: `working`, of `person` als alleen een mens verder kan), en een zaak die vanzelf sloot neemt nog een laatste notitie over de oorzaak aan.
 - The menu group and the block on the Reception called "Estate" are now called "Systems", and the explanations on the pages say in plain words what they mean. Addresses, the API and the task board keep their names (#300).
 - De menugroep en het blok op de Receptie met de naam "Estate" heten nu "Systemen", en de uitleg op de pagina's zegt in gewone woorden wat er bedoeld wordt. Adressen, de API en het takenbord houden hun naam (#300).
 - A role can make a new repository at GitHub through MVD (`repository.create`), always private, with a right of its own: `security.github.create`. A name that rights exist on already is refused. The GitHub App needs Repository creation for it.

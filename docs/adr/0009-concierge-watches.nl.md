@@ -59,8 +59,9 @@ nog niet gebouwd.
    notitie van de Concierge en een goedkeuring die op de beheerder wacht; de Concierge-pagina
    toont alle zaken. Een zaak linkt naar de pagina van zijn onderwerp.
 7. **Zonder AI.** Zaken gaan open en dicht zonder AI; de beheerder ziet ze, kan ze sluiten met een
-   notitie en kan de oplossing doen vanaf de pagina van het onderwerp. De mail van de bewaking
-   blijft zoals hij is. Als geen AI de rol invult, toont een zaak dat nog niemand ernaar heeft
+   notitie en kan de oplossing doen vanaf de pagina van het onderwerp. Ook de meldingen van de
+   bewaking werken zonder AI: met de agents eerst bepalen vaste tijden wanneer mensen het toch
+   horen. Als geen AI de rol invult, toont een zaak dat nog niemand ernaar heeft
    gekeken, nooit een verzonnen analyse.
 8. **Gegevens, geen opdrachten.** De tekst van een signaal is gegevens: samenvattingen van onze
    eigen controles, namen uit onze eigen opslag, en wat een agent meldt wordt getoond als niet

@@ -26,6 +26,7 @@ from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 from mvd.core import mail as core_mail
+from mvd.core.care import Care, since
 from mvd.core.context import Core
 from mvd.core.domain import Health
 from mvd.core.domain import Status as Health_
@@ -42,7 +43,7 @@ from mvd.core.settings import (
     Source,
     TopicStatus,
 )
-from mvd.monitoring import engine, notify, runner
+from mvd.monitoring import engine, first, notify, runner
 from mvd.monitoring.catalog import AlreadyInDatabase, Catalog, ImportReport, OtherList
 from mvd.monitoring.editor import EditError, Editor, Merge
 from mvd.monitoring.model import Observation, ObservationError, Status, worst
@@ -80,6 +81,9 @@ ENV_TIMEZONE = "MVD_MONITORING_TIMEZONE"
 ENV_RECIPIENT = "MVD_MONITORING_MAIL_RECIPIENT"
 # Settings > Notices: the people who get the notices (default: the maintainer).
 RECIPIENTS = "monitoring.notices.recipients"
+# Who hears of a problem first: the people, or the agents with the people as their net.
+FIRST = "monitoring.notices.first"
+PEOPLE, AGENTS = "people", "agents"
 # Settings > AI services: a key per provider, only for reading the usage (type `usage`).
 USAGE_KEYS = {name: f"monitoring.ai.{name}_key" for name in usage.PROVIDERS}
 MAX_REASON = 500
@@ -169,6 +173,9 @@ class Settings:
     github: Callable[[Core, str, float], AbstractContextManager[repository.Connection]] | None = (
         None
     )
+    # Who is on a problem, with the words for who may read them; the app fills it in from the
+    # cases and the tasks. Without it nobody ever is.
+    on_it: Callable[[Core, int, list[Principal]], Care] | None = None
 
 
 @dataclass(frozen=True)
@@ -848,6 +855,7 @@ class Service:
             policy: Policy | None = self.policy()
         except BadTimezone:
             policy = None
+        agents_first = self.agents_first()
         for incident in incidents:
             row = incident.to_json()
             system = registry.systems.get(incident.system_id) if registry else None
@@ -890,6 +898,8 @@ class Service:
                 and bool(notices)
                 and all(s is not None and dropped for _, _, s, dropped in notices)
             )
+            # Not told yet, because the agents look first.
+            row["agents_first"] = agents_first and not sent
             row["held_until"] = None
             if (
                 waiting
@@ -1041,6 +1051,12 @@ class Service:
                 incident_status=Status.HEALTHY,
             ),
         )
+        last = self.ledger.latest(incident.check_id)
+        if self.agents_first() and last is not None:
+            # An agent that closes it by hand solved it: people hear how.
+            self.ledger.add_notice(
+                incident.check_id, incident.id, "recovered", incident.severity, last, now
+            )
         return closed
 
     # -- after the commit ---------------------------------------------------------
@@ -1101,17 +1117,22 @@ class Service:
         outbox through quiet hours and mail failures; only their own rows change here, never
         the state of a check or an incident."""
         now = self.now()
+        stories: dict[int, first.Story] = {}
         try:
             policy = self.policy()
-            due = [
-                n
-                for n in self.ledger.pending_notices()
-                if n.severity == 1 or not in_quiet_hours(now, policy)
-            ]
+            quiet = in_quiet_hours(now, policy)
+            if self.agents_first():
+                due, stories = self._agents_first(registry, now, quiet)
+            else:
+                due = [n for n in self.ledger.pending_notices() if n.severity == 1 or not quiet]
             if not due:
                 return Delivery()
-            pushed, no_mail = self._push(registry, due)
             configs = self.mail_configs()
+            # How it was solved is a story, so it goes by mail and not by push as well.
+            solved = {n.id for n in due if configs and n.id in stories and n.kind == "recovered"}
+            pushed, no_mail = self._push(registry, [n for n in due if n.id not in solved], stories)
+            if solved:
+                no_mail = set()
             if configs is not None and not self._address_on_server():
                 configs = [c for c in configs if c.recipient not in no_mail]
         except Exception as exc:  # noqa: BLE001 - the notices stay queued
@@ -1130,8 +1151,11 @@ class Service:
             # The list of now, not of when the run began: a check may be new or gone since.
             registry = self.registry() or registry
             outcomes = [o for n in claimed if (o := self._outcome(registry, n)) is not None]
-            first = configs[0]
-            mail = notify.build(outcomes, registry, now, policy, first.status_page, first.language)
+            about = {n.incident_id: stories[n.id] for n in claimed if n.id in stories}
+            to = configs[0]
+            mail = notify.build(
+                outcomes, registry, now, policy, to.status_page, to.language, stories=about
+            )
             if mail is not None:
                 # One mail per person, so nobody sees another's address. The notices count
                 # as sent when it reached anyone; only when every send failed do they wait.
@@ -1155,6 +1179,87 @@ class Service:
                 self.ledger.finish_notices(claimed_ids, now, sent=sent)
         return Delivery("sent" if mail is not None else "none")
 
+    def agents_first(self) -> bool:
+        return bool(self.core.settings.value(FIRST) == AGENTS)
+
+    def _on_it(self, incident: Incident) -> Care:
+        """Who is on an incident. When that cannot be found out nobody is, so people hear of it."""
+        look = self.settings.on_it
+        if look is None:
+            return Care()
+        try:
+            opened = datetime.fromisoformat(incident.opened_at)
+            return since(look(self.core, incident.id, self._people()), opened)
+        except Exception as exc:  # noqa: BLE001 - the net must not depend on it
+            log.warning("who is on incident %s is not known: %s", incident.id, type(exc).__name__)
+            return Care()
+
+    def _agents_first(
+        self, registry: Registry, now: datetime, quiet: bool
+    ) -> tuple[list[Notice], dict[int, first.Story]]:
+        """The notices that go to people now, with their stories (:mod:`mvd.monitoring.first`).
+        Those that are not needed any more are finished here."""
+        waiting: dict[int | None, list[Notice]] = {}
+        for notice in self.ledger.pending_notices():
+            waiting.setdefault(notice.incident_id, []).append(notice)
+        due = [n for n in waiting.pop(None, []) if n.severity == 1 or not quiet]
+        cares: dict[int, Care] = {}
+        for incident in self.ledger.open_incidents():
+            care = cares[incident.id] = self._on_it(incident)
+            told_at = self.ledger.told_at(incident.id)
+            if care.needs and incident.id not in waiting and told_at and told_at < care.needs.at:
+                waiting[incident.id] = self._ask(incident, now)
+        stories: dict[int, first.Story] = {}
+        dropped: list[Notice] = []
+        for number, notices in waiting.items():
+            found = None if number is None else self.ledger.incident(number)
+            if found is None:
+                due += notices
+                continue
+            check = registry.checks.get(found.check_id)
+            if found.closed_at is None and check is not None and check.paused(now):
+                continue
+            told_at = self.ledger.told_at(found.id)
+            care = cares.get(found.id) or self._on_it(found)
+            decision = first.decide(found, notices, care, told_at, now)
+            dropped += decision.drop
+            if decision.send is None or decision.story is None:
+                continue
+            # At night only what is urgent: not that a problem nobody heard of is over.
+            urgent = found.severity == 1 and (found.closed_at is None or told_at is not None)
+            if quiet and not urgent:
+                dropped = [n for n in dropped if n not in decision.drop]
+                continue
+            due.append(decision.send)
+            stories[decision.send.id] = replace(decision.story, bad=self.ledger.bad_text(found.id))
+        if dropped:
+            ids = self.ledger.claim_notices([n.id for n in dropped], now, CLAIM_STALE)
+            self.ledger.finish_notices(ids, now, sent=True, dropped=True)
+        return due, stories
+
+    def _ask(self, incident: Incident, now: datetime) -> list[Notice]:
+        """A notice for an incident that people heard of before and that now waits for them."""
+        last = self.ledger.latest(incident.check_id)
+        if last is None:
+            return []
+        self.ledger.add_notice(
+            incident.check_id, incident.id, "reminder", incident.severity, last, now
+        )
+        return [n for n in self.ledger.pending_notices() if n.incident_id == incident.id]
+
+    def rescue(self) -> Delivery:
+        """The net when the scheduled run stands still: the server sends what is due. Only with
+        agents first, and only with mail set up here, or the notices would count as done."""
+        if not self.agents_first():
+            return Delivery()
+        beat = self.ledger.last_beat()
+        if beat is None or self.now() - beat <= RUNNER_STOPPED:
+            return Delivery()
+        registry = self.registry()
+        if registry is None or self.mail_state() != "configured":
+            return Delivery()
+        return self._mail(registry)
+
     def _people(self) -> list[Principal]:
         """The active people the notices are for: those picked, and the maintainer when none
         of those has a mail address (the same fallback as :meth:`recipients`)."""
@@ -1166,7 +1271,9 @@ class Service:
         found = (self.core.identities.get(i) for i in ids)
         return [p for p in found if p and p.active and p.kind is PrincipalKind.PERSON]
 
-    def _push(self, registry: Registry, due: list[Notice]) -> tuple[bool, set[str]]:
+    def _push(
+        self, registry: Registry, due: list[Notice], stories: Mapping[int, first.Story]
+    ) -> tuple[bool, set[str]]:
         """Push the notices to the people who chose that (ADR 0014): what is wrong with which
         system, once per notice also when the mail is tried again. Severity 1 goes at once, to
         everyone and by mail as well: a push waits for the server, a mail does not. Returns
@@ -1183,7 +1290,9 @@ class Service:
                     check = registry.checks.get(notice.check_id)
                     if check is None:
                         continue
-                    outcome = self._push_one(person, notice, registry.systems[check.system].name)
+                    name = registry.systems[check.system].name
+                    asks = notice.id in stories and stories[notice.id].needs is not None
+                    outcome = self._push_one(person, notice, name, asks=asks)
                     told = told or outcome in ("queued", "told")
                     complete = complete and outcome != "failed"
                 mail = self.core.push.ways(person.id, "monitoring", always=urgent)[1]
@@ -1194,12 +1303,14 @@ class Service:
             return told, set()
         return told, {address for address, wanted in wants.items() if not wanted}
 
-    def _push_one(self, person: Principal, notice: Notice, system: str) -> str:
+    def _push_one(self, person: Principal, notice: Notice, system: str, *, asks: bool) -> str:
         try:
             return self.core.push.event(
                 person,
                 "monitoring",
-                PUSH_TITLES.get(notice.kind, "push.event.problem"),
+                "push.event.needs_you"
+                if asks
+                else PUSH_TITLES.get(notice.kind, "push.event.problem"),
                 notify.problem_page(notice.incident_id),
                 system,
                 # The number alone could come back after old notices are cleaned up.

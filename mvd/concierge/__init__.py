@@ -14,7 +14,7 @@ import logging
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
@@ -31,6 +31,7 @@ from mvd.concierge.cases import (
     CASE_READ,
     CASE_WATCH,
     MAX_NOTE,
+    STATES,
     CaseError,
     CaseNotFound,
     Cases,
@@ -92,6 +93,11 @@ ROLES = (
 
 class Note(BaseModel):
     note: str = Field(min_length=1, max_length=4000)
+
+
+class CaseNote(Note):
+    # ``working``: whoever writes it is on it. ``person``: only a person can go on.
+    state: Literal["working", "person"] | None = None
 
 
 class Question(BaseModel):
@@ -165,6 +171,10 @@ def instructions(core: Core) -> InstructionCheck:
     return check
 
 
+def _note_detail(case_id: str, note: str, state: str | None) -> str:
+    return f"case={case_id} note len={len(note)}" + (f" state={state}" if state else "")
+
+
 def _answering(core: Core, ai: Ai, thread: Thread, messages: Sequence[Message]) -> bool:
     if ai.answering(thread.id):
         return True
@@ -207,14 +217,14 @@ def router(core: Core) -> APIRouter:
         return result
 
     @api.post("/cases/{case_id}/notes", status_code=201)
-    def note_case(case_id: str, body: Note, who: CallerDep) -> dict[str, Any]:
+    def note_case(case_id: str, body: CaseNote, who: CallerDep) -> dict[str, Any]:
         try:
             entry = perform(
                 core,
                 who,
                 CASE_NOTE,
-                lambda: cases.note(who, case_id, body.note),
-                detail=f"case={case_id} note len={len(body.note)}",
+                lambda: cases.note(who, case_id, body.note, body.state),
+                detail=_note_detail(case_id, body.note, body.state),
             )
         except CaseNotFound:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "no such case") from None
@@ -559,13 +569,15 @@ def tools(core: Core) -> list[Tool]:
         return out
 
     def note_case(who: Principal, args: Mapping[str, Any]) -> dict[str, Any]:
-        case_id, note = case_arg(args), note_arg(args)
+        case_id, note, state = case_arg(args), note_arg(args), args.get("state")
+        if state is not None and state not in STATES:
+            raise ToolError(f"state is one of {', '.join(STATES)}")
         entry = on_case(
             lambda: core.perform(
                 who,
                 CASE_NOTE,
-                lambda: cases.note(who, case_id, note),
-                detail=f"case={case_id} note len={len(note)}",
+                lambda: cases.note(who, case_id, note, state),
+                detail=_note_detail(case_id, note, state),
             )
         )
         return {"entry": entry.to_json()}
@@ -595,7 +607,7 @@ def tools(core: Core) -> list[Tool]:
         return {"case": done.to_json()}
 
     note_schema = {"type": "string", "minLength": 1, "maxLength": MAX_NOTE}
-    case_note_schema = {
+    case_note_schema: dict[str, Any] = {
         "type": "object",
         "properties": {"case": {"type": "string"}, "note": note_schema},
         "required": ["case", "note"],
@@ -629,11 +641,22 @@ def tools(core: Core) -> list[Tool]:
         Tool(
             "concierge_case_note",
             "Add a note to an open case: what you looked at and what you propose. A note grants"
-            " nothing; to change something, call the action for it (it may wait for approval).",
+            " nothing; to change something, call the action for it (it may wait for approval)."
+            " With state=working you say that you are on it: write again before long, or the"
+            " people are told. With state=person only a person can go on: they get your note at"
+            " once, so begin with exactly what they have to do. A case that closed because its"
+            " signal cleared still takes a note: the cause and what you did, for the mail about"
+            " how it ended.",
             note_case,
             action=CASE_NOTE,
             read_only=False,
-            schema=case_note_schema,
+            schema={
+                **case_note_schema,
+                "properties": {
+                    **case_note_schema["properties"],
+                    "state": {"type": "string", "enum": list(STATES)},
+                },
+            },
         ),
         Tool(
             "concierge_case_close",

@@ -29,7 +29,10 @@ from mvd.monitoring.model import ObservationError
 from mvd.monitoring.monitors.repository import Connection, NoConnection
 from mvd.monitoring.registry import Registry, RegistryError
 from mvd.monitoring.service import (
+    AGENTS,
     ENV_RECIPIENT,
+    FIRST,
+    PEOPLE,
     RECIPIENTS,
     RUNNER_STOPPED,
     USAGE_KEYS,
@@ -74,6 +77,15 @@ SETTINGS = (
         "notices",
         legacy=(ENV_RECIPIENT,),
         hint="settings.notices.recipients.hint",
+    ),
+    Setting(
+        FIRST,
+        Kind.CHOICE,
+        "settings.notices.first",
+        "notices",
+        default=PEOPLE,
+        choices=(PEOPLE, AGENTS),
+        hint="settings.notices.first.hint",
     ),
     Setting(
         "monitoring.server.registry",

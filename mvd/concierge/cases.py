@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
+from mvd.core.care import Act, Care
 from mvd.core.events import Event
 from mvd.core.i18n import DEFAULT_LANGUAGE, LANGUAGES, translate
 from mvd.core.identity import Principal
@@ -38,6 +39,11 @@ MAX_OPEN = 200
 SETTLE = timedelta(minutes=5)
 MAX_NOTE = 4000
 OVERFLOW = ("concierge.overflow", "estate:all")
+# What a note may say about who is on it. WORKING: whoever writes it is. PERSON: only a person can
+# go on, and the note says what they have to do.
+WORKING, PERSON = "working", "person"
+STATES = (WORKING, PERSON)
+_ACTORS = (re.compile(r" via (?:person|agent):(\S+)"), re.compile(r"(?:role|person|agent):(\S+)"))
 CASE_ID = re.compile(r"cs_[0-9a-f]{16}")
 # kind:name, with host names up to 253 characters and "@machine" for one per machine
 _SUBJECT = re.compile(r"[a-z]+:[A-Za-z0-9._@-]{1,320}")
@@ -93,6 +99,12 @@ def case_title(kind: str, about: str, language: str = DEFAULT_LANGUAGE) -> str:
     """The name of a case: what is wrong, with what (``about``, from :func:`subject_name`)."""
     wrong = translate(f"case.kind.{kind}", language)
     return f"{wrong}: {about}" if about else wrong
+
+
+def _by(actor: str) -> str:
+    """Who wrote a note, as people know them: the name of the person or agent, not the role."""
+    found = next((m for p in _ACTORS if (m := p.search(actor))), None)
+    return found[1] if found else actor
 
 
 class CaseError(ValueError):
@@ -326,7 +338,7 @@ class Cases:
             found = self.get(case_id)
             if found.closed_at is not None:
                 raise CaseError("closed")
-            self._add(conn, case_id, "note", who.actor, {"note": note})
+            self._add(conn, case_id, "note", who.actor, {"note": note, "final": True})
             conn.execute(
                 "UPDATE concierge_case SET closed_at = updated_at, closed_by = ? WHERE id = ?",
                 (who.actor, case_id),
@@ -357,24 +369,85 @@ class Cases:
             )
         return self.get(case_id)
 
-    def report(self, who: Principal, case_id: str, note: str) -> Entry:
+    def report(
+        self,
+        who: Principal,
+        case_id: str,
+        note: str,
+        *,
+        state: str | None = None,
+        did: bool = False,
+        automatic: bool = False,
+    ) -> Entry:
         """As :meth:`note`, for what the AI of the Concierge did: also when the case closed
-        meanwhile, or nobody would read there what it changed."""
+        meanwhile, or nobody would read there what it changed. A look alone is no work on it:
+        ``did`` says that it changed something. ``automatic``: a fixed text of MVD."""
+        body: dict[str, Any] = {"note": note[:MAX_NOTE], "look": True}
+        body |= {"did": True} if did else {}
+        body |= {"automatic": True} if automatic else {}
+        body |= {"state": state} if state else {}
         with self._store.unit() as conn:
             self.get(case_id)
-            self._add(conn, case_id, "note", who.actor, {"note": note[:MAX_NOTE]})
+            self._add(conn, case_id, "note", who.actor, body)
         return self.entries(case_id)[-1]
 
-    def note(self, who: Principal, case_id: str, note: str) -> Entry:
-        """Add a note to an open case (what was looked at, what is proposed)."""
+    def note(self, who: Principal, case_id: str, note: str, state: str | None = None) -> Entry:
+        """Add a note to an open case (what was looked at, what is proposed), with one of
+        :data:`STATES` when it says who is on it. A case that closed because its signal cleared
+        takes a last note too: what the cause was is often written down right after."""
         note = note.strip()
         if not note or len(note) > MAX_NOTE:
             raise CaseError("note")
+        if state is not None and state not in STATES:
+            raise CaseError("state")
         with self._store.unit() as conn:
-            if self.get(case_id).closed_at is not None:
+            found = self.get(case_id)
+            over = found.closed_at is not None
+            if over and (found.closed_by != ACTOR or state is not None):
                 raise CaseError("closed")
-            self._add(conn, case_id, "note", who.actor, {"note": note})
+            body: dict[str, Any] = {"note": note}
+            body |= {"state": state} if state else {}
+            body |= {"final": True} if over else {}
+            self._add(conn, case_id, "note", who.actor, body)
         return self.entries(case_id)[-1]
+
+    def of_incident(self, incident: int) -> list[str]:
+        """The cases that have a signal of this monitoring problem, the oldest first."""
+        with self._store.reading() as conn:
+            rows = conn.execute(
+                "SELECT id FROM concierge_case c WHERE kind = ? AND EXISTS (SELECT 1 FROM"
+                " concierge_case_entry e WHERE e.case_id = c.id AND e.source = 'signal'"
+                " AND e.body ->> '$.data.incident' = ?) ORDER BY rowid",
+                (INCIDENT, incident),
+            ).fetchall()
+        return [str(r[0]) for r in rows]
+
+    def care(self, case_id: str, *, words: bool = True) -> Care:
+        """Who is on a case, by its notes (:mod:`mvd.core.care`). Only a note that says so counts
+        as taking it up: a signal, a fixed text of MVD or a first look does not. ``words``: with
+        what the notes say, for who may read cases."""
+        taken = left = None
+        needs: Act | None = None
+        acts: list[Act] = []
+        for entry in self.entries(case_id):
+            body = entry.body
+            if entry.source != "note" or body.get("automatic"):
+                continue
+            at = datetime.fromisoformat(entry.at)
+            state, look, final = body.get("state"), body.get("look"), body.get("final") is True
+            did = body.get("did") is True if look else state != PERSON
+            text = str(body.get("note", "")) if words else ""
+            act = Act(at, _by(entry.author), text, did=did, final=final)
+            acts.append(act)
+            if state == PERSON:
+                needs, taken, left = act, None, at
+            elif state == WORKING:
+                needs, taken = None, at
+            elif final:
+                needs, taken, left = None, None, at
+            elif taken is not None and not look:
+                taken = at
+        return Care(taken_at=taken, left_at=left, needs=needs, acts=tuple(acts))
 
     def all(self, *, open_only: bool) -> list[Case]:
         where = "WHERE closed_at IS NULL" if open_only else ""

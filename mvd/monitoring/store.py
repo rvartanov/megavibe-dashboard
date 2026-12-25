@@ -723,9 +723,15 @@ class Ledger:
             ).fetchone()
         return str(row[0]) if row and row[0] else None
 
+    def told_at(self, incident_id: int) -> datetime | None:
+        """When people last got a notice of this incident; None when they never did."""
+        sent = [s for _, _, s, dropped in self.notices_of(incident_id) if s and not dropped]
+        return max(map(datetime.fromisoformat, sent), default=None)
+
     def notices_of(self, incident_id: int) -> list[tuple[str, str, str | None, bool]]:
         """``(kind, created_at, sent_at, dropped)`` of an incident's notices, oldest first.
-        ``dropped`` notices were finished while no mail was set up: nobody was told."""
+        ``dropped`` notices were finished without telling anybody: no mail was set up, nobody
+        wanted it, or it was not needed (:mod:`mvd.monitoring.first`)."""
         with self._store.reading() as conn:
             rows = conn.execute(
                 "SELECT kind, created_at, sent_at, dropped FROM monitoring_notice"
