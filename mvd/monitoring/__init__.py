@@ -12,6 +12,7 @@ import re
 
 from fastapi import APIRouter
 
+from mvd.core.care import AGENTS, FIRST, PEOPLE
 from mvd.core.context import Core
 from mvd.core.domain import Domain, Health, NavItem
 from mvd.core.heartbeat import Job
@@ -29,10 +30,7 @@ from mvd.monitoring.model import ObservationError
 from mvd.monitoring.monitors.repository import Connection, NoConnection
 from mvd.monitoring.registry import Registry, RegistryError
 from mvd.monitoring.service import (
-    AGENTS,
     ENV_RECIPIENT,
-    FIRST,
-    PEOPLE,
     RECIPIENTS,
     RUNNER_STOPPED,
     USAGE_KEYS,

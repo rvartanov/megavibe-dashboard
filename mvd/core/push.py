@@ -497,6 +497,28 @@ class Push:
         push = way in ("push", "both") and self.has_devices(principal_id)
         return push, way in ("mail", "both") or (way == "push" and not push)
 
+    def told(self, ref: str, principal_id: str | None = None) -> bool:
+        """Whether this person, or anyone, was told of ``ref``."""
+        with self._store.reading() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM push_told WHERE ref = ? AND (? IS NULL OR principal = ?) LIMIT 1",
+                (ref, principal_id, principal_id),
+            ).fetchone()
+        return row is not None
+
+    def mark_told(self, principal_id: str, ref: str, now: datetime | None = None) -> None:
+        """For a caller that told the person itself, such as with a mail of its own."""
+        with self._store.unit() as conn:
+            conn.execute(
+                "INSERT INTO push_told (principal, ref, at) VALUES (?, ?, ?)"
+                " ON CONFLICT DO NOTHING",
+                (principal_id, ref, _iso(now or datetime.now(UTC))),
+            )
+
+    def quiet_now(self, principal_id: str, now: datetime) -> bool:
+        with self._store.reading() as conn:
+            return quiet_until(conn, principal_id, now) is not None
+
     # Sending --------------------------------------------------------------------------
 
     def recipient(self, name_or_id: str) -> Principal:

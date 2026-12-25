@@ -11,20 +11,11 @@ Everything here is pure: no clock, no database.
 from __future__ import annotations
 
 import enum
-import re
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime
 
-from mvd.core.care import Act, Care, due_at
+from mvd.core.care import Act, Care, End, by_person, due_at, ended, name_of
 from mvd.monitoring.store import RECOVERY_ACTOR, Incident, Notice
-
-# After a recovery whoever solved it writes down what it was; the mail waits this long for that,
-# and this long for a task that somebody still has to close.
-LAST_WORD = timedelta(minutes=30)
-OPEN_TASK = timedelta(hours=24)
-
-
-_NAME = re.compile(r"(?:agent|person):(\S+)")
 
 
 class How(enum.StrEnum):
@@ -75,37 +66,26 @@ def _open(
     return _choose(waiting, Story(how, care.acts))
 
 
-def _by_themselves(actor: str) -> bool:
-    """Whether a person did it, not an agent on their behalf."""
-    return actor.startswith("person:") or (" via person:" in actor and "agent:" not in actor)
-
-
 def _closed(
     incident: Incident, waiting: list[Notice], care: Care, told_at: datetime | None, now: datetime
 ) -> Decision:
     by = incident.closed_by or RECOVERY_ACTOR
-    ended = [n for n in waiting if n.kind == "recovered"]
-    if _by_themselves(by) or not ended:
+    if by_person(by) or not any(n.kind == "recovered" for n in waiting):
         return Decision(drop=waiting)  # whoever closed it knows
     closed_at = datetime.fromisoformat(incident.closed_at or incident.opened_at)
     by_hand = by != RECOVERY_ACTOR
-    over = now - closed_at
-    if care.helped or by_hand:
-        ready = by_hand or (care.taken_at is None and any(a.final for a in care.acts))
-        if not ready and over < LAST_WORD:
-            return Decision()
-        acts = care.acts
-        if by_hand and incident.close_reason:
-            found = _NAME.search(by)
-            name = found[1] if found else by
-            acts = (*acts, Act(closed_at, name, incident.close_reason, did=True, final=True))
-        return _choose(waiting, Story(How.SOLVED, acts))
-    wanted = told_at is not None or incident.severity == 1
-    if care.taken_at is not None and over < (LAST_WORD if wanted else OPEN_TASK):
-        return Decision()  # somebody has it: maybe they still say what they did
-    if wanted:
+    end = ended(care, closed_at, by_hand, told_at is not None or incident.severity == 1, now)
+    if end is End.WAIT:
+        return Decision()
+    if end is End.NOTHING:
+        return Decision(drop=waiting)
+    if end is End.PASSED:
         return _choose(waiting, Story(How.PASSED, care.acts))
-    return Decision(drop=waiting)
+    acts = care.acts
+    if by_hand and incident.close_reason:
+        reason = Act(closed_at, name_of(by), incident.close_reason, did=True, final=True)
+        acts = (*acts, reason)
+    return _choose(waiting, Story(How.SOLVED, acts))
 
 
 def decide(

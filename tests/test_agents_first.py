@@ -20,6 +20,7 @@ import mvd.tasks.store as tasks_module
 from mvd import app, monitoring
 from mvd.app import DOMAINS, build_core, create_app
 from mvd.concierge.cases import PERSON, WORKING, CaseError, Cases
+from mvd.core.care import AGENTS, FIRST
 from mvd.core.context import Core
 from mvd.core.i18n import translate
 from mvd.core.identity import Kind, Principal
@@ -27,7 +28,6 @@ from mvd.core.settings import LANGUAGE
 from mvd.monitoring import notify
 from mvd.monitoring.model import Status
 from mvd.monitoring.monitors import PullType
-from mvd.monitoring.service import AGENTS, FIRST
 from mvd.tasks import Service as Tasks
 
 MINUTE, HOUR = timedelta(minutes=1), timedelta(hours=1)

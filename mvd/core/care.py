@@ -11,10 +11,18 @@ Everything here is pure: what is known about a problem in, a decision out. The d
 
 from __future__ import annotations
 
+import enum
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
+
+from mvd.core.i18n import translate
+from mvd.core.settings import Settings, UnknownSetting
+
+# Who hears of a problem first: the people, or the agents with the people as their net.
+FIRST = "monitoring.notices.first"
+PEOPLE, AGENTS = "people", "agents"
 
 # Per severity (1 is the most urgent): how long a problem may wait for someone to take it up, and
 # how long whoever did may stay silent.
@@ -23,6 +31,15 @@ SILENT = {1: timedelta(hours=1), 2: timedelta(hours=4), 3: timedelta(hours=48)}
 # Work that waits until a date is quiet until then, but never longer than this after the last word.
 MOST_QUIET = timedelta(days=14)
 
+# After the end whoever solved it writes down what it was; the mail waits this long for that,
+# and this long for a task that somebody still has to close.
+LAST_WORD = timedelta(minutes=30)
+OPEN_TASK = timedelta(hours=24)
+
+# Of what was written about a problem: the newest, each cut to this many characters.
+MOST_ACTS, MOST_WORDS = 5, 1500
+
+_NAMES = (re.compile(r" via (?:person|agent):(\S+)"), re.compile(r"(?:role|person|agent):(\S+)"))
 # A web address, also without its scheme, as mail programs make a link of that.
 _ADDRESS = re.compile(r"(?i)\S*://\S+|\bwww\.\S+|\b[\w-]+(\.[\w-]+)*\.[a-z]{2,}(:\d+)?/\S*")
 
@@ -55,6 +72,31 @@ class Care:
     @property
     def helped(self) -> bool:
         return any(a.did for a in self.acts)
+
+
+class End(enum.Enum):
+    WAIT = 0  # somebody may still say what they did
+    SOLVED = 1
+    PASSED = 2  # over by itself
+    NOTHING = 3  # nobody has to hear of it
+
+
+def agents_first(settings: Settings) -> bool:
+    try:
+        return bool(settings.value(FIRST) == AGENTS)
+    except UnknownSetting:  # an app without monitoring
+        return False
+
+
+def name_of(actor: str) -> str:
+    """Whoever the audit calls this, as people know them: the name of the person or agent."""
+    found = next((m for p in _NAMES if (m := p.search(actor))), None)
+    return found[1] if found else actor
+
+
+def by_person(actor: str) -> bool:
+    """Whether a person did it, not an agent on their behalf."""
+    return actor.startswith("person:") or (" via person:" in actor and "agent:" not in actor)
 
 
 def _latest(*moments: datetime | None) -> datetime | None:
@@ -102,6 +144,17 @@ def due_at(care: Care, opened_at: datetime, severity: int) -> datetime:
     return due
 
 
+def ended(care: Care, closed_at: datetime, by_hand: bool, wanted: bool, now: datetime) -> End:
+    """What people hear of a problem that is over. ``wanted``: also when it passed by itself."""
+    over = now - closed_at
+    if care.helped or by_hand:
+        ready = by_hand or (care.taken_at is None and any(a.final for a in care.acts))
+        return End.SOLVED if ready or over >= LAST_WORD else End.WAIT
+    if care.taken_at is not None and over < (LAST_WORD if wanted else OPEN_TASK):
+        return End.WAIT
+    return End.PASSED if wanted else End.NOTHING
+
+
 def without_addresses(text: str, instead: str) -> str:
     """The text without web addresses: words an agent wrote go to a person in a mail from MVD, and
     what it read may have steered it."""
@@ -111,3 +164,13 @@ def without_addresses(text: str, instead: str) -> str:
 def shortened(act: Act, most: int) -> Act:
     text = act.text.strip()
     return replace(act, text=text if len(text) <= most else f"{text[: most - 1].rstrip()}…")
+
+
+def said(act: Act, language: str) -> list[str]:
+    """What someone wrote in lines, with who it was: their words, never as if MVD says it."""
+    link = translate("mail.story.link", language)
+    text = without_addresses(shortened(act, MOST_WORDS).text, link)
+    if not text:
+        return [translate("mail.story.elsewhere", language, who=act.by)]
+    head, *rest = [line.strip() for line in text.splitlines() if line.strip()]
+    return [f"{act.by}: {head}", *rest]

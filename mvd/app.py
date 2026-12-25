@@ -134,12 +134,18 @@ def _watch_repository(core: Core, name: str, seconds: float) -> Iterator[monitor
 def _who_is_on(core: Core, incident: int, readers: Sequence[Principal]) -> care.Care:
     """Who is on a monitoring problem, by its cases and the tasks that link to it. The words go
     along only when everyone who gets them (``readers``) may read them there."""
+    ids = concierge_cases.Cases(core.store).of_incident(incident)
+    links = [("incident", str(incident)), *(("case", case) for case in ids)]
+    return _care_of(core, ids, links, readers)
+
+
+def _care_of(
+    core: Core, ids: list[str], links: list[tuple[str, str]], readers: Sequence[Principal]
+) -> care.Care:
     cases = concierge_cases.Cases(core.store)
-    ids = cases.of_incident(incident)
     allowed = core.permissions.allowed
     may_read = all(allowed(p, concierge_cases.CASE_READ) for p in readers)
     found = [cases.care(case, words=may_read) for case in ids]
-    links = [("incident", str(incident)), *(("case", case) for case in ids)]
     of_tasks = tasks_care.care(
         tasks_store.Tasks(core.store),
         links,
@@ -147,6 +153,11 @@ def _who_is_on(core: Core, incident: int, readers: Sequence[Principal]) -> care.
         lambda task: all(allowed(p, tasks.READ, task.scope) for p in readers),
     )
     return care.merge([*found, of_tasks])
+
+
+def _who_is_on_case(core: Core, case: str, readers: Sequence[Principal]) -> care.Care:
+    """The same for another case than a monitoring problem."""
+    return _care_of(core, [case], [("case", case)], readers)
 
 
 MONITORING = monitoring.Settings(github=_watch_repository, on_it=_who_is_on)
@@ -725,6 +736,11 @@ async def _send_wakes(core: Core) -> None:
             await anyio.to_thread.run_sync(monitoring_rescue, core)
         except Exception:  # a registry or mail hiccup must not stop the loop
             log.exception("sending monitoring notices failed")
+        try:
+            # Cases that people have to hear of, with the agents first.
+            await anyio.to_thread.run_sync(concierge.tell_case_news, core, _who_is_on_case)
+        except Exception:  # a store hiccup must not stop the loop
+            log.exception("sending news of cases failed")
         if time.monotonic() - swept > FILES_INTERVAL:
             swept = time.monotonic()
             try:

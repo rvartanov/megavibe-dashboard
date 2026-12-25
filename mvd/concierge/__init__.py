@@ -20,6 +20,7 @@ from fastapi import APIRouter, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
 
 from mvd.concierge import cases as case_signals
+from mvd.concierge import net
 from mvd.concierge.ai import ACTIONS as AI_ACTIONS
 from mvd.concierge.ai import KEY_CODES, SETTINGS, Ai
 from mvd.concierge.ai import READ as AI_READ
@@ -52,6 +53,7 @@ from mvd.concierge.threads import (
 )
 from mvd.core.actions import Action, Risk
 from mvd.core.builtin import had_a_key
+from mvd.core.care import agents_first
 from mvd.core.context import Core
 from mvd.core.domain import Domain, NavItem
 from mvd.core.i18n import DEFAULT_LANGUAGE, catalogue, placeholders, translate
@@ -843,12 +845,9 @@ def _signal_text(body: Mapping[str, Any]) -> str | None:
     return text.format_map(data)  # not translate(): a text may have a placeholder {key}
 
 
-def push_case_watchers(core: Core, kind: str, subject: str) -> None:
-    """Push a new case to the people who watch: those in the Concierge role or a watching
-    role, or the maintainer when no person does. Not for a monitoring incident or unusual
-    vault reads: those tell their own people, and one problem is one push."""
-    if kind in (case_signals.INCIDENT, case_signals.VAULT_READS):
-        return
+def _case_people(core: Core) -> list[Principal]:
+    """The people who watch the cases: those in the Concierge role or a watching role, or the
+    maintainer when no person does."""
     ids = {i for name in [CONCIERGE, *watching_roles(core)] for i in core.wakes.role_holders(name)}
     people = [
         p
@@ -859,7 +858,21 @@ def push_case_watchers(core: Core, kind: str, subject: str) -> None:
         maintainer = core.permissions.first_administrator()
         found = core.identities.get(maintainer) if maintainer else None
         people = [found] if found else []
-    for person in people:
+    return people
+
+
+def tell_case_news(core: Core, on_it: net.OnIt, now: datetime | None = None) -> None:
+    """With the agents first: who has to hear of a case after all, and how it ended."""
+    net.tell(core, on_it, lambda: _case_people(core), lambda s: _about(core, s), now)
+
+
+def push_case_watchers(core: Core, kind: str, subject: str) -> None:
+    """Push a new case to the people who watch. Not for a monitoring incident or unusual vault
+    reads: those tell their own people, and one problem is one push. Not with the agents first
+    either: :func:`tell_case_news` tells people when they have to hear of it."""
+    if kind in net.OWN or agents_first(core.settings):
+        return
+    for person in _case_people(core):
         try:
             said = both(f"case.kind.{kind}")
             # A role may be told of cases without reading them: then only what is wrong.
