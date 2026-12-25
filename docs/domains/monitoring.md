@@ -581,8 +581,8 @@ Settings › Notices, **Who hears of a problem first**, has two choices. "The pe
 (the default) is as above. With "The Concierge and the agents first" a problem goes to them
 through its [case](concierge.md), and people hear one thing:
 
-- **It is solved**: a mail with what was wrong, and what was written about it by whom: the notes on
-  the case, the comments on its tasks and the words a task or the incident was closed with. After a
+- **It is solved**: a mail in blocks (see below), from the words the case, its tasks or the incident
+  were closed with; without those, from the last note about work on it. After a
   recovery the mail waits at most half an hour for such a last word. Who closed the incident
   themselves gets no mail.
 - **Only they can go on**: the note says what they have to do (`state` `person` on a note). It goes
@@ -606,9 +606,16 @@ A problem that passes by itself, with nobody having done anything, is no mail at
 when nobody was told of it; the case stays in MVD. At severity 1, or when people had been told, one
 mail says that it passed. A paused check waits.
 
-The words of agents stand in the mail with their name, cut at 1500 characters and without web
-addresses, and only when everyone who gets the mail may read the case or the task; else the mail
-says that it is in MVD. When the scheduled run stands still for more than 10 minutes, the server
+The mail starts with one sentence on how it stands, then short blocks with a heading: What you have
+to do (as steps, always first), What was wrong, Cause, Solution, Who and When. An empty block is
+left out. A note fills them when it names them, each on a line of its own (`Cause: ...`,
+`Solution: ...`, or in Dutch `Oorzaak:`, `Oplossing:`); a note without names goes under Solution, or
+under What you have to do when only a person can go on. Mails about cases and tasks look the same.
+
+The words of agents stand in the mail with who wrote them, as plain text, at most 400 characters a
+block and without web addresses; the rest is behind the button to MVD. They go along only when
+everyone who gets the mail may read the case or the task; else the mail says that it is in MVD.
+When the scheduled run stands still for more than 10 minutes, the server
 itself sends the notices that are due, as long as mail is set up on Settings › Mail or in its own
 environment. Turning the choice off again loses nothing: what waits goes out at once.
 

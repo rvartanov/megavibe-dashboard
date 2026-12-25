@@ -84,7 +84,7 @@ export function caseRow(ctx, c, { closable, taskable = false, tag = "li" }) {
   const task = taskable && !c.closed
     ? `<br><a href="#/tasks?case=${esc(c.id)}" aria-label="${esc(ctx.t("cases.make_task_named", { name: caseTitle(ctx, c) }))}">${esc(ctx.t("cases.make_task"))}</a>`
     : "";
-  return `<${tag} class="mvd-route">${state}<span class="mvd-route__body"><strong>${esc(ctx.t(`case.kind.${c.kind}`))}</strong>
+  return `<${tag} class="mvd-route" id="case-${esc(c.id)}" tabindex="-1">${state}<span class="mvd-route__body"><strong>${esc(ctx.t(`case.kind.${c.kind}`))}</strong>
     <span>${esc(subjectName(c.subject))}</span><br>${lastText(ctx, c.last)}
     <span class="ds-muted">${esc(ctx.t("cases.since", { date: formatDay(c.opened_at) }))}</span>${problem}${task}${close}</span></${tag}>`;
 }

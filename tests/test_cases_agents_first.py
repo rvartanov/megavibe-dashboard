@@ -42,10 +42,11 @@ class Night:
         self.core.settings.save(LANGUAGE, "en", "person:maintainer")
         self.cases = Cases(self.core.store)
 
-    def _send(self, to: str, subject: str, text: str) -> None:
+    def _send(self, to: str, subject: str, text: str, html: str) -> None:
         if self.refuse:
             raise OSError("no mail server")
         self.mails.append((subject, text))
+        self.html = html
 
     def first(self) -> None:
         self.core.settings.save(FIRST, AGENTS, "person:maintainer")
@@ -100,7 +101,7 @@ def test_who_is_on_it_holds_it_back(night: Night) -> None:
     night.round(4 * HOUR - MINUTE)
     assert night.mails == []
     night.round(2 * MINUTE)
-    assert "one: On it." in night.mails[0][1]
+    assert "\nOn it." in night.mails[0][1]
 
 
 def test_solved_says_who_did_what(night: Night) -> None:
@@ -113,7 +114,7 @@ def test_solved_says_who_did_what(night: Night) -> None:
     night.round(HOUR / 2)
     ((subject, text),) = night.mails
     assert subject == "MVD: Solved: Machine silent: server-a"
-    assert "one: Its plug was out; it is back in." in text
+    assert "\nIts plug was out; it is back in." in text
     assert queued(night.core, night.boss) == []
 
 
@@ -123,7 +124,7 @@ def test_closed_by_an_agent_is_told_and_by_a_person_is_not(night: Night) -> None
     assert night.mails == []
     night.cases.close(night.one, night.silent(), "It was the test of today.")
     night.round()
-    assert "one: It was the test of today." in night.mails[0][1]
+    assert "\nIt was the test of today." in night.mails[0][1]
 
 
 def test_over_by_itself_is_told_only_when_people_had_heard_of_it(night: Night) -> None:
@@ -148,7 +149,7 @@ def test_what_only_a_person_can_do_is_told_at_once(night: Night) -> None:
     night.round(24 * HOUR)
     ((subject, text),) = night.mails
     assert subject.startswith("MVD: You have to do something")
-    assert "one: Put the plug back in." in text
+    assert "\nPut the plug back in." in text
 
 
 def _task(night: Night, case: str, title: str = "Look at it") -> str:
@@ -169,7 +170,7 @@ def test_done_work_is_told_once_also_while_the_case_stays_open(night: Night) -> 
     night.round()
     ((subject, text),) = night.mails
     assert subject == "MVD: Solved: Machine silent: server-a"
-    assert "maint-a: The plug is back in." in text
+    assert "\nThe plug is back in." in text
     night.round(6 * HOUR)  # no word that nobody took it up
     night.cases.close(night.one, case, "It was a trial.")
     night.round()

@@ -12,6 +12,7 @@ import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from mvd.concierge.cases import (
     ACTOR,
@@ -25,7 +26,6 @@ from mvd.concierge.cases import (
 from mvd.core.care import (
     FIRST,
     LAST_WORD,
-    MOST_ACTS,
     Act,
     Care,
     End,
@@ -33,14 +33,14 @@ from mvd.core.care import (
     by_person,
     due_at,
     ended,
-    said,
     since,
 )
 from mvd.core.context import Core
 from mvd.core.i18n import translate
 from mvd.core.identity import Principal
+from mvd.core.letter import FIX, LAST, TODO, Item, Mail, Tale, blocks, render_html, render_text
 from mvd.core.push import both
-from mvd.core.settings import LANGUAGE
+from mvd.core.settings import LANGUAGE, TIMEZONE
 
 log = logging.getLogger(__name__)
 
@@ -48,6 +48,7 @@ SEVERITY = 2
 # A case that ended longer ago than this is no news.
 NEWS = timedelta(days=2)
 PAGE = "#/concierge"
+SOLVED = "mail.story.solved"
 OWN = (INCIDENT, VAULT_READS)  # these tell their own people
 
 # Who is on a case, with the words for who may read them.
@@ -63,6 +64,7 @@ class News:
     head: str  # of the mail
     line: str  # what it means, in the mail
     acts: tuple[Act, ...] = ()
+    ended: datetime | None = None
 
 
 def news_of(
@@ -78,7 +80,7 @@ def news_of(
     if (done := care.work_done) is not None and not older:
         # The case can stay open for a while, until its signal clears or somebody closes it.
         ref = f"case:{case.id}:done:{done.at.isoformat()}"
-        news = News(ref, "push.event.solved", "mail.head.solved", "mail.story.said", care.acts)
+        news = News(ref, "push.event.solved", "mail.head.solved", SOLVED, care.acts, done.at)
         if case.closed_at is None:
             return news if now - done.at >= LAST_WORD else None
         if told(ref):
@@ -95,29 +97,43 @@ def news_of(
     by = case.closed_by or ACTOR
     if older or by_person(by):
         return None
-    end = ended(care, datetime.fromisoformat(case.closed_at), by != ACTOR, told(late), now)
+    over = datetime.fromisoformat(case.closed_at)
+    end = ended(care, over, by != ACTOR, told(late), now)
     ref = f"case:{case.id}:over"
     if end is End.SOLVED:
-        line = "mail.story.said" if care.acts else "mail.story.no_words"
-        return News(ref, "push.event.solved", "mail.head.solved", line, care.acts)
+        return News(ref, "push.event.solved", "mail.head.solved", SOLVED, care.acts, over)
     if end is End.PASSED:
         line = "mail.story.passed"
-        return News(ref, "push.event.recovered", "mail.head.one_ok", line, care.acts)
+        return News(ref, "push.event.recovered", "mail.head.one_ok", line, care.acts, over)
     return None
 
 
-def _mail(core: Core, title: str, news: News) -> tuple[str, str]:
+def _mail(core: Core, case: Case, title: str, news: News, now: datetime) -> tuple[str, str, str]:
+    """The subject, and the mail as text and as HTML."""
     language = core.settings.text(LANGUAGE) or "nl"
-
-    def t(key: str, **params: object) -> str:
-        return translate(key, language, **params)
-
-    lines = [title, "", t(news.line)]
-    lines += [line for act in news.acts[-MOST_ACTS:] for line in said(act, language)]
+    zone = core.settings.text(TIMEZONE) or "UTC"
+    mark, rest = {
+        "mail.story.needs_you": ("you", TODO),
+        "mail.story.solved": ("ok", FIX),
+        "mail.story.passed": ("ok", LAST),
+    }.get(news.line, ("bad", LAST))
+    head = translate(news.head, language, name=title)
+    began = datetime.fromisoformat(case.opened_at)
+    told = blocks(Tale(news.acts, rest, "", began, news.ended, zone), language)
     base = core.origins.consent or next(iter(core.origins.all()), "")
-    lines += ["", f"{base}/{PAGE}"] if base else []
-    lines += ["", t("mail.footer.agents_first")]
-    return t("mail.subject", head=t(news.head, name=title)), "\n".join(lines)
+    mail = Mail(
+        translate("mail.subject", language, head=head),
+        head,
+        now.astimezone(ZoneInfo(zone)).strftime("%d-%m-%Y %H:%M"),
+        [Item(mark, translate(news.line, language), [], None, told)],
+        f"{base}/{PAGE}?case={case.id}" if base else None,
+        translate("mail.footer.agents_first", language),
+        language,
+        brand="mail.brand.mvd",
+        button="mail.link.case",
+        address="mail.text.case",
+    )
+    return mail.subject, render_text(mail), render_html(mail)
 
 
 def _tell(core: Core, person: Principal, case: Case, about: str, news: News, now: datetime) -> None:
@@ -127,11 +143,11 @@ def _tell(core: Core, person: Principal, case: Case, about: str, news: News, now
     push, mail = core.push.ways(person.id, "case")
     # What somebody did, or what to do, does not fit in a push: who wants any news gets that by
     # mail too.
-    mail = mail or (push and news.line in ("mail.story.said", "mail.story.needs_you"))
+    mail = mail or (push and news.line in (SOLVED, "mail.story.needs_you"))
     address = core.credentials.notice_address(person) if mail else None
     sender = core.credentials.sender
     if address is not None and sender is not None:
-        sender(address, *_mail(core, case_title(case.kind, name, language), news))
+        sender(address, *_mail(core, case, case_title(case.kind, name, language), news, now))
         core.push.mark_told(person.id, news.ref, now)
         push = push and news.title != "push.event.solved"  # that goes by mail alone
     if push:

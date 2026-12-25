@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from mvd.core.care import Act, Care, due_at, merge, shortened, since, without_addresses
+from mvd.core.care import Act, Care, due_at, merge, since, without_addresses
 
 T0 = datetime(2026, 12, 11, 12, 0, tzinfo=UTC)
 HOUR = timedelta(hours=1)
@@ -62,7 +62,3 @@ def test_a_web_address_does_not_go_along(address: str) -> None:
 def test_a_name_and_a_date_stay() -> None:
     text = "web-a.example.test was full on 11-12-2026; 3/4 is free now."
     assert without_addresses(text, "[link]") == text
-
-
-def test_a_long_text_is_cut() -> None:
-    assert shortened(Act(T0, "a", "x" * 20), 10).text == "x" * 9 + "…"

@@ -70,7 +70,10 @@ person can go on, and then the note begins with what they have to do. With
 [the agents first](monitoring.md#the-concierge-and-the-agents-first) the first stops the clock
 after which people are told, and the second tells them at once. A case that closed because its
 signal cleared still takes a note without a state: what the cause was and what was done, for the
-mail about how it ended.
+mail about how it ended. A closing note is short and names its parts (`What was wrong:`, `Cause:`,
+`Solution:`, `What you have to do:`), because
+[the mail is made of them](monitoring.md#the-concierge-and-the-agents-first). Its button opens the
+case itself.
 
 With the agents first a new case is no push any more. People hear of it when nobody took it up in an
 hour, when whoever did is silent for four hours, when only they can go on, and by mail how it was

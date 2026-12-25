@@ -14,10 +14,9 @@ from __future__ import annotations
 import enum
 import re
 from collections.abc import Iterable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from mvd.core.i18n import translate
 from mvd.core.settings import Settings, UnknownSetting
 
 # Who hears of a problem first: the people, or the agents with the people as their net.
@@ -35,9 +34,6 @@ MOST_QUIET = timedelta(days=14)
 # and this long for a task that somebody still has to close.
 LAST_WORD = timedelta(minutes=30)
 OPEN_TASK = timedelta(hours=24)
-
-# Of what was written about a problem: the newest, each cut to this many characters.
-MOST_ACTS, MOST_WORDS = 5, 1500
 
 _NAMES = (re.compile(r" via (?:person|agent):(\S+)"), re.compile(r"(?:role|person|agent):(\S+)"))
 # A web address, also without its scheme, as mail programs make a link of that.
@@ -181,18 +177,3 @@ def without_addresses(text: str, instead: str) -> str:
     """The text without web addresses: words an agent wrote go to a person in a mail from MVD, and
     what it read may have steered it."""
     return _ADDRESS.sub(instead, text)
-
-
-def shortened(act: Act, most: int) -> Act:
-    text = act.text.strip()
-    return replace(act, text=text if len(text) <= most else f"{text[: most - 1].rstrip()}…")
-
-
-def said(act: Act, language: str) -> list[str]:
-    """What someone wrote in lines, with who it was: their words, never as if MVD says it."""
-    link = translate("mail.story.link", language)
-    text = without_addresses(shortened(act, MOST_WORDS).text, link)
-    if not text:
-        return [translate("mail.story.elsewhere", language, who=act.by)]
-    head, *rest = [line.strip() for line in text.splitlines() if line.strip()]
-    return [f"{act.by}: {head}", *rest]

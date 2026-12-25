@@ -34,7 +34,7 @@ def _one(tasks: Tasks, task: Task, fixed: Callable[[str], bool], words: bool) ->
     if task.closed_at is not None:
         (last,) = tasks.versions(task.number, 1)
         closed = datetime.fromisoformat(task.closed_at)
-        text = (task.note or task.title) if words else ""
+        text = task.note if words else ""
         word = Act(closed, _by(last), text, did=task.outcome == "done", final=True)
         # Refused or dropped is not done, and without a word nobody can say what was.
         done = word if word.did and task.note.strip() else None
