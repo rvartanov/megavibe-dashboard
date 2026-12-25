@@ -26,7 +26,7 @@ from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 from mvd.core import mail as core_mail
-from mvd.core.care import Care, since
+from mvd.core.care import Care, agents_first, since
 from mvd.core.context import Core
 from mvd.core.domain import Health
 from mvd.core.domain import Status as Health_
@@ -81,9 +81,6 @@ ENV_TIMEZONE = "MVD_MONITORING_TIMEZONE"
 ENV_RECIPIENT = "MVD_MONITORING_MAIL_RECIPIENT"
 # Settings > Notices: the people who get the notices (default: the maintainer).
 RECIPIENTS = "monitoring.notices.recipients"
-# Who hears of a problem first: the people, or the agents with the people as their net.
-FIRST = "monitoring.notices.first"
-PEOPLE, AGENTS = "people", "agents"
 # Settings > AI services: a key per provider, only for reading the usage (type `usage`).
 USAGE_KEYS = {name: f"monitoring.ai.{name}_key" for name in usage.PROVIDERS}
 MAX_REASON = 500
@@ -855,7 +852,7 @@ class Service:
             policy: Policy | None = self.policy()
         except BadTimezone:
             policy = None
-        agents_first = self.agents_first()
+        first_agents = self.agents_first()
         for incident in incidents:
             row = incident.to_json()
             system = registry.systems.get(incident.system_id) if registry else None
@@ -899,7 +896,7 @@ class Service:
                 and all(s is not None and dropped for _, _, s, dropped in notices)
             )
             # Not told yet, because the agents look first.
-            row["agents_first"] = agents_first and not sent
+            row["agents_first"] = first_agents and not sent
             row["held_until"] = None
             if (
                 waiting
@@ -1180,7 +1177,7 @@ class Service:
         return Delivery("sent" if mail is not None else "none")
 
     def agents_first(self) -> bool:
-        return bool(self.core.settings.value(FIRST) == AGENTS)
+        return agents_first(self.core.settings)
 
     def _on_it(self, incident: Incident) -> Care:
         """Who is on an incident. When that cannot be found out nobody is, so people hear of it."""

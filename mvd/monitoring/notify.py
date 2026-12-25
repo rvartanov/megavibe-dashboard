@@ -39,7 +39,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from mvd.core import i18n, mail
-from mvd.core.care import Act, shortened, without_addresses
+from mvd.core.care import MOST_ACTS, said
 from mvd.monitoring.first import How, Story
 from mvd.monitoring.registry import Registry
 from mvd.monitoring.rules import Event, Policy
@@ -62,8 +62,6 @@ TONE = {
     "ok": ("ok", "#ecfbf1", "#169d43", "#117934"),
     "you": ("bad", "#fff0f1", "#a32632", "#a32632"),
 }
-# Of what was written about a problem: the newest, each cut to this many characters.
-MOST_ACTS, MOST_WORDS = 5, 1500
 
 
 def problem_page(incident: int | None) -> str:
@@ -180,16 +178,6 @@ def _mark(outcome: Outcome, story: Story | None = None) -> str:
     return "bad" if outcome.events else "still"
 
 
-def _said(act: Act, language: str) -> list[str]:
-    """What someone wrote, with who it was: their words, never as if MVD says it."""
-    about = i18n.translate("mail.story.link", language)
-    text = without_addresses(shortened(act, MOST_WORDS).text, about)
-    if not text:
-        return [i18n.translate("mail.story.elsewhere", language, who=act.by)]
-    head, *rest = [line.strip() for line in text.splitlines() if line.strip()]
-    return [f"{act.by}: {head}", *rest]
-
-
 def _tell(story: Story, now: str, language: str) -> list[str]:
     """The story of a problem in lines; ``now`` is what the check says at this moment."""
 
@@ -198,9 +186,9 @@ def _tell(story: Story, now: str, language: str) -> list[str]:
 
     bad = story.bad[language == "nl"] if story.bad else ""
     if story.how is How.NEEDS_YOU:
-        asked = _said(story.needs, language) if story.needs else []
+        asked = said(story.needs, language) if story.needs else []
         return [t("mail.story.needs_you"), *asked, t("mail.story.problem", what=bad or now)]
-    acts = [line for act in story.acts[-MOST_ACTS:] for line in _said(act, language)]
+    acts = [line for act in story.acts[-MOST_ACTS:] for line in said(act, language)]
     if story.how in (How.SOLVED, How.PASSED):
         lines = [t("mail.story.was", what=bad)] if bad else []
         if story.how is How.PASSED:

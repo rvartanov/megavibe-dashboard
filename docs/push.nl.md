@@ -53,7 +53,9 @@ Wie krijgt wat:
   uitvoerder noemt, is één melding.
 - **Zaken**: als een zaak opent, de mensen in de Concierge-rol of in een rol met
   `concierge.case.watch`; vult geen mens zo'n rol, dan de beheerder. Een storing uit de bewaking
-  geeft niet nog een melding via zijn zaak.
+  geeft niet nog een melding via zijn zaak. Met [de agents eerst](domains/concierge.md) alleen als
+  niemand hem op tijd oppakt of als jij iets moet doen; wat je moet doen en hoe het is opgelost komt
+  ook per mail, behalve als je voor niets koos.
 - **Bewaking**: de mensen op Instellingen › Meldingen (standaard de beheerder): een storing, dat
   die er nog is, en het herstel. Hij opent de pagina van die storing, waar je hem aan iemand kunt
   geven. De mail met de details gaat naar wie mail of beide koos, of geen

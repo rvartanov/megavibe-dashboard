@@ -50,7 +50,9 @@ Who gets what:
   one notice.
 - **Cases**: when a case opens, the people in the Concierge role or in a role with
   `concierge.case.watch`; when no person fills one, the maintainer. A monitoring incident is no
-  second notice through its case.
+  second notice through its case. With
+  [the agents first](domains/concierge.md) only when nobody is on it in time or you have to do
+  something; what to do and how it was solved also come by mail, unless you chose nothing.
 - **Monitoring**: the people on Settings › Notices (default the maintainer): a problem, that it
   is still there, and its recovery. It opens the page of that problem, where it can be given to
   someone. The mail with the details goes to those who chose mail or

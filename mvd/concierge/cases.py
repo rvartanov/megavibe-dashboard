@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from mvd.core.care import Act, Care
+from mvd.core.care import Act, Care, name_of
 from mvd.core.events import Event
 from mvd.core.i18n import DEFAULT_LANGUAGE, LANGUAGES, translate
 from mvd.core.identity import Principal
@@ -43,7 +43,6 @@ OVERFLOW = ("concierge.overflow", "estate:all")
 # go on, and the note says what they have to do.
 WORKING, PERSON = "working", "person"
 STATES = (WORKING, PERSON)
-_ACTORS = (re.compile(r" via (?:person|agent):(\S+)"), re.compile(r"(?:role|person|agent):(\S+)"))
 CASE_ID = re.compile(r"cs_[0-9a-f]{16}")
 # kind:name, with host names up to 253 characters and "@machine" for one per machine
 _SUBJECT = re.compile(r"[a-z]+:[A-Za-z0-9._@-]{1,320}")
@@ -99,12 +98,6 @@ def case_title(kind: str, about: str, language: str = DEFAULT_LANGUAGE) -> str:
     """The name of a case: what is wrong, with what (``about``, from :func:`subject_name`)."""
     wrong = translate(f"case.kind.{kind}", language)
     return f"{wrong}: {about}" if about else wrong
-
-
-def _by(actor: str) -> str:
-    """Who wrote a note, as people know them: the name of the person or agent, not the role."""
-    found = next((m for p in _ACTORS if (m := p.search(actor))), None)
-    return found[1] if found else actor
 
 
 class CaseError(ValueError):
@@ -437,7 +430,7 @@ class Cases:
             state, look, final = body.get("state"), body.get("look"), body.get("final") is True
             did = body.get("did") is True if look else state != PERSON
             text = str(body.get("note", "")) if words else ""
-            act = Act(at, _by(entry.author), text, did=did, final=final)
+            act = Act(at, name_of(entry.author), text, did=did, final=final)
             acts.append(act)
             if state == PERSON:
                 needs, taken, left = act, None, at
@@ -460,6 +453,14 @@ class Cases:
                 ).fetchall()
             ]
         return [self.get(i) for i in ids]
+
+    def closed_since(self, moment: datetime) -> list[Case]:
+        with self._store.reading() as conn:
+            ids = conn.execute(
+                "SELECT id FROM concierge_case WHERE closed_at >= ?",
+                (moment.isoformat(timespec="microseconds"),),
+            ).fetchall()
+        return [self.get(str(i[0])) for i in ids]
 
     def earlier(self, case: Case, most: int) -> list[dict[str, Any]]:
         """The newest closed cases on the same thing, each with its last note."""

@@ -72,6 +72,14 @@ after which people are told, and the second tells them at once. A case that clos
 signal cleared still takes a note without a state: what the cause was and what was done, for the
 mail about how it ended.
 
+With the agents first a new case is no push any more. People hear of it when nobody took it up in an
+hour, when whoever did is silent for four hours, when only they can go on, and by mail how it was
+solved and who did what. A case that closes by itself with nobody having done anything is told only
+when people had heard of it. These are plain rules of the server, without AI, and outside the quiet
+hours of the person. Problems of monitoring follow the times of their severity; unusual reads of the
+vault always go to a person at once. Cases from before the choice was made are not told again. When
+the choice is turned off, a case that still waited is on the Concierge page only.
+
 MCP tools: `concierge_cases`, `concierge_case`, `concierge_case_note`,
 `concierge_case_close` and `concierge_case_reopen`, each behind the action above.
 
