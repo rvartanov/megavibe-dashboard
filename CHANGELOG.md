@@ -7,6 +7,8 @@
 - Met de agents eerst gaan andere zaken (een stille machine, een certificaat dat afloopt, iets nieuws op een machine) net zo: mensen horen ervan na een uur zonder dat iemand ermee bezig is, als ze iets moeten doen, en hoe het is opgelost. Ongewoon lezen uit de kluis gaat nog steeds meteen naar een mens.
 - With the agents first, a case whose work is done but that is not closed yet is told as solved, instead of as a case that nobody took up.
 - Met de agents eerst wordt een zaak waarvan het werk klaar is maar die nog niet dicht is gemeld als opgelost, in plaats van als een zaak die niemand oppakte.
+- Mails about cases, problems and tasks start with one sentence on how it stands and then have short blocks with a heading: what you have to do, what was wrong, cause, solution, who and when. A long note of an agent is cut, with a button to the case in MVD.
+- Mails over zaken, storingen en taken beginnen met één zin over hoe het ervoor staat en hebben daarna korte blokken met een kop: wat jij moet doen, wat er was, oorzaak, oplossing, wie en wanneer. Een lange notitie van een agent wordt ingekort, met een knop naar de zaak in MVD.
 - A note on a case can say who is on it (`state`: `working`, or `person` when only a person can go on), and a case that closed by itself still takes a last note about the cause.
 - Een notitie bij een zaak kan zeggen wie ermee bezig is (`state`: `working`, of `person` als alleen een mens verder kan), en een zaak die vanzelf sloot neemt nog een laatste notitie over de oorzaak aan.
 - The menu group and the block on the Reception called "Estate" are now called "Systems", and the explanations on the pages say in plain words what they mean. Addresses, the API and the task board keep their names (#300).

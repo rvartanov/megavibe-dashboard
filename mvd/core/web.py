@@ -63,6 +63,7 @@ from mvd.core.identity import (
     Restriction,
 )
 from mvd.core.language import language_of
+from mvd.core.letter import Mail, render_html
 from mvd.core.outbox import MAX_LINK, MAX_SUBJECT, MAX_TEXT
 from mvd.core.outbox import SEND as MAIL_SEND
 from mvd.core.passkeys import (
@@ -83,7 +84,7 @@ from mvd.core.push import SEND as PUSH_SEND
 from mvd.core.push import URGENT as PUSH_URGENT
 from mvd.core.push import PushError, both
 from mvd.core.sessions import COOKIE, FRESH_MINUTES, SessionError
-from mvd.core.settings import GENERAL
+from mvd.core.settings import GENERAL, LANGUAGE
 from mvd.core.settings import MANAGE as SETTINGS_MANAGE
 from mvd.core.settings import READ as SETTINGS_READ
 from mvd.core.standing import HEADER as STANDING_HEADER
@@ -700,7 +701,12 @@ class Recovery(BaseModel):
 
 
 def send_mail(
-    core: Core, address: str, key: str, texts: dict[str, str] | None = None, **values: str
+    core: Core,
+    address: str,
+    key: str,
+    texts: dict[str, str] | None = None,
+    html: str = "",
+    **values: str,
 ) -> bool:
     """Send one of MVD's own mails, Dutch then English; a failure is logged, never raised
     (it runs after the answer went out), and the answer says whether it went. ``texts``
@@ -716,7 +722,7 @@ def send_mail(
 
     text = body("nl") + "\n\n---\n\n" + body("en")
     try:
-        sender(address, subject, text)
+        sender(address, subject, text, *([html] if html else []))
     except Exception as exc:  # noqa: BLE001 (logged; the person can ask again)
         log.warning("mail %s not sent: %s", key, type(exc).__name__)
         return False
@@ -759,7 +765,21 @@ def deliver_push(core: Core) -> int:
         address = core.credentials.notice_address(person) if person else None
         if not address or core.credentials.sender is None:
             return None  # no way to mail them: trying again does not help
-        return send_mail(core, address, "mail.push", title=title, text=text, link=link)
+        language = core.settings.text(LANGUAGE) or "nl"
+        letter = Mail(
+            "",
+            title,
+            "",
+            [],
+            link,
+            i18n.translate("mail.push.footer", language),
+            language,
+            tuple(line.strip() for line in text.splitlines() if line.strip()),
+            brand="mail.brand.mvd",
+            button="mail.link.open",
+        )
+        html = render_html(letter)
+        return send_mail(core, address, "mail.push", None, html, title=title, text=text, link=link)
 
     return core.push.deliver_due(mailer=mailer)
 

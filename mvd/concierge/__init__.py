@@ -51,6 +51,7 @@ from mvd.concierge.threads import (
     Threads,
     TooMany,
 )
+from mvd.core import letter
 from mvd.core.actions import Action, Risk
 from mvd.core.builtin import had_a_key
 from mvd.core.care import agents_first
@@ -647,8 +648,7 @@ def tools(core: Core) -> list[Tool]:
             " With state=working you say that you are on it: write again before long, or the"
             " people are told. With state=person only a person can go on: they get your note at"
             " once, so begin with exactly what they have to do. A case that closed because its"
-            " signal cleared still takes a note: the cause and what you did, for the mail about"
-            " how it ended.",
+            " signal cleared still takes a note, for the mail about how it ended. " + letter.FORM,
             note_case,
             action=CASE_NOTE,
             read_only=False,
@@ -662,7 +662,8 @@ def tools(core: Core) -> list[Tool]:
         ),
         Tool(
             "concierge_case_close",
-            "Close an open case with a note saying why (for example: handled, or not a problem).",
+            "Close an open case with a note saying why (for example: handled, or not a problem). "
+            + letter.FORM,
             close_case,
             action=CASE_CLOSE,
             read_only=False,

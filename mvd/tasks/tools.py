@@ -6,6 +6,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
+from mvd.core import letter
 from mvd.core.identity import Principal
 from mvd.core.tools import Tool, ToolError
 from mvd.core.web_files import tool_errors
@@ -222,7 +223,8 @@ def tools(service: Service, actions: Mapping[str, str], files: Mapping[str, Any]
         ),
         tool(
             "task_close",
-            "Close a task: done, refused or dropped, with an optional note.",
+            "Close a task: done, refused or dropped, with an optional note. For a task about a"
+            " problem: " + letter.FORM,
             close,
             "close",
             _schema(

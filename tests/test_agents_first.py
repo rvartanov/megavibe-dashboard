@@ -143,7 +143,7 @@ def test_a_concierge_that_fails_stops_no_clock(estate: Estate) -> None:
     estate.run(after=HOUR)
     assert len(estate.mails) == 1
     assert fixed not in estate.last
-    assert "one: It is down." in estate.last
+    assert "\nI saw this too." in estate.last  # the last word; the rest is in MVD
 
 
 def test_the_net_goes_off_when_nobody_can_say_who_is_on_it(
@@ -167,7 +167,7 @@ def test_who_took_it_up_and_falls_silent_is_told(estate: Estate) -> None:
     assert estate.mails == []
     estate.run()
     assert translate("mail.story.silent", "en") in estate.last
-    assert "one: Looking at the disk." in estate.last
+    assert "\nLooking at the disk." in estate.last
 
 
 def test_a_task_with_an_owner_counts_and_one_without_does_not(
@@ -235,7 +235,7 @@ def test_what_only_a_person_can_do_reaches_them_at_once_and_once(estate: Estate)
     estate.run()
     assert len(estate.mails) == 1
     assert estate.mails[0].subject.endswith("You have to do something: Example web app")
-    assert "one: Pay the bill of the host at [link, see MVD] today." in estate.last
+    assert "WHAT YOU HAVE TO DO\nPay the bill of the host at [link, see MVD] today." in estate.last
     assert "pay.example.test" not in estate.last
     (push,) = queued(estate.core, estate.boss)
     assert push["title"].endswith("You have to do something")
@@ -297,8 +297,8 @@ def test_solved_by_an_agent_says_who_did_what(estate: Estate) -> None:
     estate.run()
     assert len(estate.mails) == 1
     assert estate.mails[0].subject.endswith("Solved: Example web app")
-    assert "What was wrong: Answer is failed" in estate.last
-    assert "one: The disk was full; I removed old logs." in estate.last
+    assert "WHAT WAS WRONG\nAnswer is failed" in estate.last
+    assert "SOLUTION\nThe disk was full; I removed old logs." in estate.last
     assert queued(estate.core, estate.boss) == []
     estate.run(after=24 * HOUR)
     assert len(estate.mails) == 1
@@ -309,7 +309,7 @@ def test_without_a_last_word_the_mail_goes_after_half_an_hour(estate: Estate) ->
     estate.note("I restarted it.", WORKING)
     estate.recover()
     estate.run(after=HOUR / 2)
-    assert "one: I restarted it." in estate.last
+    assert "SOLUTION\nI restarted it." in estate.last
 
 
 def test_the_word_a_task_is_closed_with_is_in_the_mail(estate: Estate) -> None:
@@ -319,7 +319,7 @@ def test_the_word_a_task_is_closed_with_is_in_the_mail(estate: Estate) -> None:
     estate.recover()
     estate.tasks.close(estate.one, made["id"], "done", "The certificate had ended.")
     estate.run()
-    assert "one: The certificate had ended." in estate.last
+    assert "SOLUTION\nThe certificate had ended." in estate.last
 
 
 def test_closed_by_hand_by_an_agent_is_told_and_by_the_person_is_not(
@@ -342,7 +342,7 @@ def test_closed_by_hand_by_an_agent_is_told_and_by_the_person_is_not(
         estate.run()
         assert len(estate.mails) == mails, actor
         if mails:
-            assert "one: Moved to another host" in estate.last
+            assert "\nMoved to another host" in estate.last
 
 
 def test_an_earlier_problem_does_not_speak_for_this_one(estate: Estate) -> None:
@@ -400,7 +400,7 @@ def test_words_go_only_to_who_may_read_them(estate: Estate) -> None:
     estate.note("A private matter.", WORKING)
     estate.run(after=4 * HOUR)
     assert "A private matter." not in estate.last
-    assert "one wrote about it; that is in MVD." in estate.last
+    assert "WHO\none\nWhat was written about it is in MVD." in estate.last
 
 
 def test_the_page_says_that_the_agents_look_first(estate: Estate) -> None:

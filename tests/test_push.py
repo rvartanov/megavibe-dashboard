@@ -495,25 +495,27 @@ def test_the_app_is_installable_with_its_own_icon(core: Core) -> None:
 
 
 def test_the_mail_fallback_really_sends(tmp_path: Path) -> None:
-    sent: list[tuple[str, str, str]] = []
+    sent: list[tuple[str, ...]] = []
     built = build_core(
         tmp_path / "mail",
         origins=[MVD],
-        mail_sender=lambda to, subject, text: sent.append((to, subject, text)),
+        mail_sender=lambda *mail: sent.append(mail),
     )
     try:
         who = person(built)
         _, code = built.credentials.email_begin(who, "person-a@example.test")
         built.credentials.email_confirm(who, code)
         sent.clear()
-        built.push.send(sender(built), who, "agent-a", "@person-a look", "#/cases", urgent=True)
+        built.push.send(sender(built), who, "agent-a", "@person-a <b>look", "#/cases", urgent=True)
         assert core_web.deliver_push(built) == 1
         assert len(sent) == 1
-        to, subject, text = sent[0]
+        to, subject, text, html = sent[0]
         assert to == "person-a@example.test"
         assert subject.startswith("MVD: ")
-        assert "@person-a look" in text
+        assert "@person-a <b>look" in text
         assert MVD + "/#/cases" in text
+        assert "@person-a &lt;b&gt;look" in html
+        assert f'href="{MVD}/#/cases"' in html
     finally:
         built.store.close()
 

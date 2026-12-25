@@ -51,7 +51,9 @@ function threadRow(ctx, thread, { showWho }) {
 function viewFromHash() {
   const query = new URLSearchParams(location.hash.split("?")[1] || "");
   const view = query.get("view") || "";
-  return { view: ["conversations", "proposals"].includes(view) ? view : "", closed: query.get("closed") === "1" };
+  return { view: ["conversations", "proposals"].includes(view) ? view : "",
+    // A mail links to one case, which may be closed by now.
+    closed: query.get("closed") === "1" || query.has("case"), one: query.get("case") };
 }
 
 // A read that the caller may not do gives null; anything else that fails is thrown.
@@ -84,7 +86,7 @@ function tabsHtml(ctx, current, { unread, proposals, showProposals }) {
 
 async function showList(ctx) {
   const { main, t, json } = ctx;
-  const { view, closed } = viewFromHash();
+  const { view, closed, one } = viewFromHash();
   // Every block is optional: a caller sees the tabs and blocks its rights allow.
   const me = await json("/api/core/me");
   const [holders, mine, queue, proposals, cases, ai] = await Promise.all([
@@ -123,6 +125,7 @@ async function showList(ctx) {
     body = cases === null ? `<p>${esc(t("concierge.page.cases_forbidden"))}</p>` : `${casesSection(ctx, cases, { closable: true, taskable: me.actions.includes("tasks.task.create"), id: "concierge-cases" })}${toggle}`;
   }
   main.innerHTML = head + body;
+  if (one) document.getElementById(`case-${one}`)?.focus();
   keptDraft(main, ".mvd-concierge-new");
   bindVoice(ctx, main.querySelector(".mvd-concierge-new"));
   const status = (text) => { if (onView("")) main.querySelector("#concierge-status").textContent = text; };

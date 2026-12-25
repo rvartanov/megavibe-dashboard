@@ -169,8 +169,9 @@ class MailSettings:
         )
 
 
-# A sender takes (recipient, subject, plain text). Tests pass their own.
-Sender = Callable[[str, str, str], None]
+# A sender takes (recipient, subject, plain text) and, for a mail that has one, the same as HTML
+# (:mod:`mvd.core.letter`). Tests pass their own.
+Sender = Callable[..., None]
 
 
 def deliver(settings: MailSettings, msg: EmailMessage) -> None:
@@ -206,13 +207,15 @@ def deliver(settings: MailSettings, msg: EmailMessage) -> None:
 
 
 def smtp_sender(settings: MailSettings) -> Sender:
-    def send(recipient: str, subject: str, text: str) -> None:
+    def send(recipient: str, subject: str, text: str, html: str = "") -> None:
         msg = EmailMessage()
         msg["Subject"] = subject
         msg["From"] = settings.sender
         msg["To"] = recipient
         msg["Auto-Submitted"] = "auto-generated"  # no out-of-office replies (RFC 3834)
         msg.set_content(text)
+        if html:
+            msg.add_alternative(html, subtype="html")
         deliver(settings, msg)
 
     return send

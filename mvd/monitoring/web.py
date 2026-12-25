@@ -13,6 +13,7 @@ from typing import Annotated, Any, Literal, TypeVar
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StrictInt, ValidationError
 
+from mvd.core import letter
 from mvd.core.context import Core
 from mvd.core.identity import Kind, Principal
 from mvd.core.permissions import Mode
@@ -908,7 +909,7 @@ def tools(core: Core, settings: Settings | None = None) -> list[Tool]:
         ),
         Tool(
             "monitoring_incident_close",
-            "Close an open incident, with the reason.",
+            "Close an open incident, with the reason. " + letter.FORM,
             incident_close,
             action=actions.INCIDENT_CLOSE,
             read_only=False,
