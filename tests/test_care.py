@@ -1,0 +1,61 @@
+"""The net under "agents first": plain times, no AI. Synthetic data only."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from mvd.core.care import Act, Care, due_at, merge, shortened, without_addresses
+
+T0 = datetime(2026, 12, 11, 12, 0, tzinfo=UTC)
+HOUR = timedelta(hours=1)
+
+
+@pytest.mark.parametrize(
+    ("severity", "untaken", "silent"),
+    [(1, HOUR / 4, HOUR), (2, HOUR, 4 * HOUR), (3, 24 * HOUR, 48 * HOUR)],
+)
+def test_the_times_per_severity(severity: int, untaken: timedelta, silent: timedelta) -> None:
+    assert due_at(Care(), T0, severity) == T0 + untaken
+    taken = Care(taken_at=T0 + HOUR / 6)
+    assert due_at(taken, T0, severity) == T0 + HOUR / 6 + silent
+
+
+def test_who_stopped_starts_the_clock_for_the_next() -> None:
+    assert due_at(Care(left_at=T0 + 2 * HOUR), T0, 2) == T0 + 3 * HOUR
+
+
+def test_waiting_until_a_date_is_quiet_but_not_for_ever_and_not_at_severity_1() -> None:
+    week = Care(taken_at=T0, quiet_until=T0 + timedelta(days=7))
+    assert due_at(week, T0, 3) == T0 + timedelta(days=7)
+    assert due_at(week, T0, 1) == T0 + HOUR
+    year = Care(taken_at=T0, quiet_until=T0 + timedelta(days=365))
+    assert due_at(year, T0, 3) == T0 + timedelta(days=14)
+    nobody = Care(quiet_until=T0 + timedelta(days=7))
+    assert due_at(nobody, T0, 3) == T0 + timedelta(days=1)
+
+
+def test_what_several_sources_know_is_put_together() -> None:
+    first, second = Act(T0, "a", "one"), Act(T0 + HOUR, "b", "two", did=True)
+    both = merge([Care(acts=(second,), taken_at=T0), Care(acts=(first,), needs=first)])
+    assert both.acts == (first, second)
+    assert (both.taken_at, both.needs, both.helped) == (T0, first, True)
+    assert merge([]) == Care()
+
+
+@pytest.mark.parametrize(
+    "address",
+    ["https://example.test/x?y=1", "www.example.test", "example.test/path", "example.test:8443/a"],
+)
+def test_a_web_address_does_not_go_along(address: str) -> None:
+    assert without_addresses(f"look at {address} now", "[link]") == "look at [link] now"
+
+
+def test_a_name_and_a_date_stay() -> None:
+    text = "web-a.example.test was full on 11-12-2026; 3/4 is free now."
+    assert without_addresses(text, "[link]") == text
+
+
+def test_a_long_text_is_cut() -> None:
+    assert shortened(Act(T0, "a", "x" * 20), 10).text == "x" * 9 + "…"
