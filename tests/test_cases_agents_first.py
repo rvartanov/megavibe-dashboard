@@ -16,12 +16,13 @@ import mvd.core.settings as settings_module
 import mvd.tasks.store as tasks_module
 from mvd import app, concierge
 from mvd.app import build_core, create_app
-from mvd.concierge.cases import PERSON, WORKING, Cases
+from mvd.concierge.cases import PERSON, VAULT_READS, WORKING, Cases
 from mvd.core.care import AGENTS, FIRST
 from mvd.core.context import Core
 from mvd.core.i18n import translate
 from mvd.core.identity import Kind
 from mvd.core.settings import LANGUAGE
+from mvd.tasks import Service as Tasks
 
 
 class Night:
@@ -36,6 +37,8 @@ class Night:
         self.boss = maintainer(self.core)
         confirm(self.core, self.boss, "boss@example.test")
         self.one = self.core.identities.add("one", Kind.AGENT)
+        for right in ("tasks.task.*", "tasks.board.*"):
+            self.core.permissions.grant(self.one, by=self.boss, bootstrap=True, pattern=right)
         self.core.settings.save(LANGUAGE, "en", "person:maintainer")
         self.cases = Cases(self.core.store)
 
@@ -146,6 +149,96 @@ def test_what_only_a_person_can_do_is_told_at_once(night: Night) -> None:
     ((subject, text),) = night.mails
     assert subject.startswith("MVD: You have to do something")
     assert "one: Put the plug back in." in text
+
+
+def _task(night: Night, case: str, title: str = "Look at it") -> str:
+    links = [{"kind": "case", "ref": case}]
+    made = Tasks(night.core, night.core.perform).create(night.boss, title, owner="one", links=links)
+    return str(made["id"])
+
+
+def _close(night: Night, task: str, outcome: str = "done", note: str = "") -> None:
+    Tasks(night.core, night.core.perform).close(night.boss, task, outcome, note)
+
+
+def test_done_work_is_told_once_also_while_the_case_stays_open(night: Night) -> None:
+    case = night.silent()
+    _close(night, _task(night, case), note="The plug is back in.")
+    night.round(HOUR / 2 - MINUTE)
+    assert night.mails == []
+    night.round()
+    ((subject, text),) = night.mails
+    assert subject == "MVD: Solved: Machine silent: server-a"
+    assert "maint-a: The plug is back in." in text
+    night.round(6 * HOUR)  # no word that nobody took it up
+    night.cases.close(night.one, case, "It was a trial.")
+    night.round()
+    assert len(night.mails) == 1
+
+
+def test_done_work_after_which_the_signal_clears_is_solved_too(night: Night) -> None:
+    _close(night, _task(night, night.silent()), note="The plug is back in.")
+    night.now += MINUTE
+    night.back()
+    night.round(HOUR / 2)
+    night.round(HOUR)
+    ((subject, text),) = night.mails
+    assert subject == "MVD: Solved: Machine silent: server-a"
+    assert "The plug is back in." in text
+
+
+@pytest.mark.parametrize(
+    ("outcome", "note"), [("dropped", "Not needed."), ("refused", "Not ours."), ("done", "")]
+)
+def test_work_that_was_not_done_or_says_nothing_leaves_the_net(
+    night: Night, outcome: str, note: str
+) -> None:
+    _close(night, _task(night, night.silent()), outcome, note)
+    night.round(HOUR - MINUTE)
+    assert night.mails == []
+    night.round()
+    ((subject, _),) = night.mails
+    assert subject.startswith("MVD: Needs attention")
+
+
+def test_an_open_task_means_that_it_is_not_solved(night: Night) -> None:
+    case = night.silent()
+    first, second = _task(night, case), _task(night, case, "The other half")
+    _close(night, first, note="Half of it is done.")
+    night.round(3 * HOUR)
+    assert night.mails == []
+    _close(night, second, note="The rest too.")
+    night.round(HOUR / 2)
+    ((subject, text),) = night.mails
+    assert "Solved" in subject
+    assert "Half of it is done." in text
+    assert "The rest too." in text
+
+
+def test_a_new_signal_or_a_person_starts_it_again(night: Night) -> None:
+    case = night.silent()
+    _close(night, _task(night, case), note="The plug is back in.")
+    night.round(HOUR / 2)
+    night.now += 5 * HOUR
+    data = {"machine": "server-a", "last_seen": "today"}
+    night.core.events.publish("system.machine.silent", "operator:cli", data)
+    night.round(HOUR - MINUTE)
+    assert len(night.mails) == 1
+    night.round()
+    assert night.mails[-1][0].startswith("MVD: Needs attention")
+    assert "The plug is back in." not in night.mails[-1][1]
+    night.cases.note(night.one, case, "Buy a new cable.", PERSON)
+    night.round()
+    assert night.mails[-1][0].startswith("MVD: You have to do something")
+    assert len(night.mails) == 3
+
+
+def test_unusual_reads_of_the_vault_stay_out_of_it(night: Night) -> None:
+    case = night.cases.signal(VAULT_READS, "agent:one", key="case.signal.silent")
+    assert case is not None
+    _close(night, _task(night, case), note="It was a trial.")
+    night.round(HOUR)
+    assert night.mails == []
 
 
 def test_a_failing_mail_is_tried_again_and_the_quiet_hours_count(night: Night) -> None:

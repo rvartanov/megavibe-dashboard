@@ -24,6 +24,7 @@ from mvd.concierge.cases import (
 )
 from mvd.core.care import (
     FIRST,
+    LAST_WORD,
     MOST_ACTS,
     Act,
     Care,
@@ -70,6 +71,18 @@ def news_of(
     """``on_since``: when the agents came first. People heard of an older case when it opened."""
     late, opened = f"case:{case.id}:late", datetime.fromisoformat(case.opened_at)
     older = opened < on_since
+    if care.done and care.signal_at and care.signal_at > care.done.at:
+        # Seen again after the work was done: from here it is as a new case.
+        opened = care.signal_at
+        care, late = since(care, opened), f"{late}:{opened.isoformat()}"
+    if (done := care.work_done) is not None and not older:
+        # The case can stay open for a while, until its signal clears or somebody closes it.
+        ref = f"case:{case.id}:done:{done.at.isoformat()}"
+        news = News(ref, "push.event.solved", "mail.head.solved", "mail.story.said", care.acts)
+        if case.closed_at is None:
+            return news if now - done.at >= LAST_WORD else None
+        if told(ref):
+            return news  # for who did not hear it yet, and no second one about the end
     if case.closed_at is None:
         if care.needs is not None:
             ref = f"case:{case.id}:person:{care.needs.at.isoformat()}"
