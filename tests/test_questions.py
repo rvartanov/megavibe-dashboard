@@ -13,6 +13,7 @@ from test_requests import API, ORIGIN, Estate, _browser, core, estate
 
 from mvd.communication.requests import DECIDE
 from mvd.core import heartbeat
+from mvd.core.language import set_language
 
 __all__ = ["core", "estate"]  # the fixtures
 
@@ -76,6 +77,31 @@ def test_an_answer_that_does_not_fit_a_question(estate: Estate, body: dict[str, 
     asked = _question(estate)
     assert _post(estate, f"{asked['id']}/decision", body).status_code == 400
     assert estate.state(asked["id"]) == "pending"
+
+
+def test_a_page_from_before_an_update_is_told_so(estate: Estate) -> None:
+    asked = _question(estate)
+    browser = _browser(estate.core, estate.person.id)
+
+    def told(language: str) -> str:
+        headers = {**ORIGIN, "Accept-Language": language}
+        url = f"{API}/requests/{asked['id']}/decision"
+        detail = browser.post(url, json={"approve": True}, headers=headers).json()["detail"]
+        assert detail["code"] == "old_page"
+        return str(detail["message"])
+
+    assert "Open the page again" in told("en-GB,en")
+    assert "Open de pagina opnieuw" in told("nl-NL,nl;q=0.9")
+    set_language(estate.core.store, estate.person, "en")  # the language of their pages
+    assert "Open the page again" in told("nl-NL")
+
+
+def test_the_asker_does_not_get_its_question_back(estate: Estate) -> None:
+    args = {"conversation": estate.cid, "person": "person-a", "kind": "work"}
+    args |= {"summary": "Which day?", "action": "Restart it."}
+    made = estate.call(estate.asker, "request_create", **args, options=OPTIONS)["request"]
+    assert set(made) == {"id", "status", "expires_at"}
+    assert made["status"] == "pending"
 
 
 def test_a_plain_request_takes_no_option(estate: Estate) -> None:

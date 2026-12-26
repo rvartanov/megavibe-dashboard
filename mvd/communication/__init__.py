@@ -54,6 +54,7 @@ from mvd.communication.conversations import (
     Ended,
     Message,
     NotFound,
+    OldPage,
     TooMany,
     check_space,
     scope_of,
@@ -93,11 +94,13 @@ from mvd.communication.requests import (
 from mvd.communication.requests import KINDS as REQUEST_KINDS
 from mvd.communication.requests import SCHEMA as REQUEST_SCHEMA
 from mvd.communication.search import conversations_source
+from mvd.core import i18n
 from mvd.core.actions import Action, Risk
 from mvd.core.context import Core
 from mvd.core.domain import Domain, NavItem
 from mvd.core.files import FileHost, check_ids, in_audit
 from mvd.core.identity import Kind, Principal
+from mvd.core.language import language_of
 from mvd.core.links import LinkResolver, Target
 from mvd.core.mcp import credential_still_valid
 from mvd.core.permissions import Mode, RoleTemplate
@@ -864,6 +867,21 @@ def _errors() -> Iterator[None]:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from None
 
 
+@contextmanager
+def _old_page(core: Core, who: Principal, http: HttpRequest) -> Iterator[None]:
+    """A page of the release before knows no options: say so in the words of its reader."""
+    try:
+        yield
+    except OldPage:
+        browser = http.headers.get("accept-language", "").split(",")[0]
+        said = i18n.translate(
+            "communication.request.old_page", language_of(core.store, who) or browser
+        )
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST, {"code": "old_page", "message": said}
+        ) from None
+
+
 def router(core: Core) -> APIRouter:
     api = APIRouter()
     service = Service(core, functools.partial(web_perform, core))
@@ -977,7 +995,7 @@ def router(core: Core) -> APIRouter:
         exactly the same request is approved at once when it is asked again."""
         require_person(who, http, fresh=body.standing is not None)
         standing = Standing(**body.standing.model_dump()) if body.standing else None
-        with _errors():
+        with _errors(), _old_page(core, who, http):
             return {
                 "request": service.decide(
                     who,
@@ -1201,7 +1219,9 @@ def tools(core: Core) -> list[Tool]:
 
     def request_create(who: Principal, args: Mapping[str, Any]) -> dict[str, Any]:
         conversation = _string(args, "conversation") or ""
-        return {"request": call(lambda: service.ask(who, conversation, args))}
+        made = call(lambda: service.ask(who, conversation, args))
+        # The asker just wrote the rest.
+        return {"request": {name: made[name] for name in ("id", "status", "expires_at")}}
 
     def request_get(who: Principal, args: Mapping[str, Any]) -> dict[str, Any]:
         return {"request": call(lambda: service.request(who, _string(args, "request")))}
@@ -1399,8 +1419,8 @@ def tools(core: Core) -> list[Tool]:
             " never put a secret in either. kind says honestly what it touches: delete"
             " (permanent), access (rights, sign-in), money, publish (public or production),"
             " on_name (sending in the person's name), otherwise work. The person may have given"
-            " a standing permission for exactly this text: then status is approved at once and"
-            " rule is set. So for work that comes back use the same summary and action every"
+            " a standing permission for exactly this text: then status is approved at once."
+            " So for work that comes back use the same summary and action every"
             " time, and make them complete by themselves; one other letter asks the person."
             " A question with more than yes or no: give options (2 to 4, each with the effect"
             " of taking it), and recommended, the number from 0 of the one you advise; its"

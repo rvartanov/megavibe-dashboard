@@ -133,6 +133,9 @@ export async function bindVoice({ t, json }, form) {
   let clock = 0;
   const show = (now, text = "") => {
     step = now;
+    // Speaking and working it out: nothing may take the page away meanwhile.
+    if (now === "idle") delete button.dataset.busy;
+    else button.dataset.busy = "1";
     button.textContent = t(now === "recording" ? "voice.stop" : "voice.speak");
     // Not "disabled": that would take the focus away from who works with the keyboard.
     button.setAttribute("aria-disabled", String(now === "starting" || now === "working"));
