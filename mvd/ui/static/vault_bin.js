@@ -8,6 +8,9 @@ const API = "/api/security";
 export const REMOVE = "security.secret.remove";
 const MOVE = "security.secret.move";
 
+// How many items one question to the server may have (mvd/security/removing.py).
+const AT_ONCE = 200;
+
 const callout = (tone, html) => `<div class="ds-callout ds-callout--${tone}"><div class="ds-callout__body">${html}</div></div>`;
 const button = (text, attr, primary = false) => `<button class="ds-btn${primary ? " ds-btn--primary" : ""}" type="button" ${attr}>${esc(text)}</button>`;
 const placeOf = (one) => `${one.folder} / ${one.name}`;
@@ -81,9 +84,12 @@ export function bindPicking(ctx, body, folder, page) {
   const plan = bar.querySelector("[data-pick-plan]");
   const status = bar.querySelector(".mvd-item__status");
   const boxes = [...body.querySelectorAll("[data-pick]")];
+  // Raised by every other choice: an answer that comes late is for an old one.
+  let choice = 0;
   const picked = () => boxes.filter((b) => b.checked).map((b) => ({ folder, name: b.closest(".mvd-item").dataset.name }));
 
   const picking = (on) => {
+    choice += 1;
     tools.hidden = !on;
     start.hidden = on;
     for (const box of boxes) {
@@ -101,6 +107,7 @@ export function bindPicking(ctx, body, folder, page) {
   bar.querySelector("[data-pick-stop]").addEventListener("click", () => picking(false));
   // Another choice needs another look.
   const changed = () => {
+    choice += 1;
     page.clear();
     plan.innerHTML = "";
     status.textContent = "";
@@ -124,8 +131,16 @@ export function bindPicking(ctx, body, folder, page) {
   bar.querySelector("[data-pick-remove]")?.addEventListener("click", () => {
     const items = some();
     if (!items.length) return;
+    changed();
+    const mine = choice;
     page.run(async () => {
-      const found = await send(ctx, `${API}/secrets/uses`, "POST", { items });
+      const found = { items: [], days: 0 };
+      for (let i = 0; i < items.length; i += AT_ONCE) {
+        const part = await send(ctx, `${API}/secrets/uses`, "POST", { items: items.slice(i, i + AT_ONCE) });
+        found.items.push(...part.items);
+        found.days = part.days;
+      }
+      if (mine !== choice) return;
       plan.innerHTML = callout("warning", `<p>${esc(t("vault.select.remove_text", { days: found.days }))}</p>
         <ul class="mvd-role__list">${found.items.map((one) => useRow(ctx, one)).join("")}</ul>
         <div class="mvd-form-actions">${button(t("vault.select.remove_go", { count: items.length }), "data-go", true)}</div>`);
@@ -169,6 +184,7 @@ export function bindPicking(ctx, body, folder, page) {
   bar.querySelector("[data-pick-move]")?.addEventListener("click", () => {
     const items = some();
     if (!items.length) return;
+    changed();
     const others = page.folders.filter((f) => f !== folder);
     plan.innerHTML = callout("info", `<p>${esc(t("vault.select.move_text"))}</p>
       <label class="ds-field"><span class="ds-label">${esc(t("vault.move.folder"))}</span>
@@ -179,13 +195,13 @@ export function bindPicking(ctx, body, folder, page) {
     to.focus();
     go.disabled = !others.length;
     let round = null;
-    to.addEventListener("change", () => { round = null; });
+    to.addEventListener("change", () => { round = null; page.clear(); });
     go.addEventListener("click", () => {
       const target = to.value;
-      round ||= eachOf(items, (item) => send(ctx, `${API}/secrets/move`, "POST", { ...item, to_folder: target, keep_out: true }), page.stops);
+      const doing = round ||= eachOf(items, (item) => send(ctx, `${API}/secrets/move`, "POST", { ...item, to_folder: target, keep_out: true }), page.stops);
       go.disabled = true;
       page.run(async () => {
-        const result = await round();
+        const result = await doing();
         round = null;
         await page.redraw([result.done.length ? t("vault.select.moved", { count: result.done.length, folder: target }) : "", failedText(result)].filter(Boolean).join(" "));
       }, bar).finally(() => { go.disabled = false; });
@@ -222,8 +238,8 @@ export function bindBin(ctx, box, page) {
     const url = `${API}/bin/${encodeURIComponent(row.dataset.binned)}`;
     const { folder, name } = row.dataset;
     row.querySelector("[data-restore]")?.addEventListener("click", () => page.run(async () => {
-      await send(ctx, `${url}/restore`, "POST");
-      await page.redraw(t("vault.bin.restored", { name, folder }));
+      const { restored } = await send(ctx, `${url}/restore`, "POST");
+      await page.redraw(t(restored ? "vault.bin.restored" : "vault.bin.on_its_way", { name, folder }));
     }, row));
     row.querySelector("[data-erase]")?.addEventListener("click", () => page.run(async () => {
       await ctx.json(url, { method: "DELETE" });

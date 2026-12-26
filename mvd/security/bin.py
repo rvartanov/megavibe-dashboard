@@ -23,10 +23,10 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from mvd.core.context import Core
-from mvd.core.identity import Principal
+from mvd.core.identity import Kind, Principal
 from mvd.core.moves import forget
 from mvd.core.storage import Migration, utc_now
-from mvd.security.actions import SECRET_ERASE, item_scope
+from mvd.security.actions import SECRET_ERASE, SECRET_REMOVE, item_scope
 from mvd.security.service import NotConfigured, Service, Settings
 from mvd.security.vault import BIN_FOLDER, DuplicateEntry, Vault, VaultError, VaultNotFound
 
@@ -100,6 +100,10 @@ class Bin:
         """How the item that was at this address stands in the bin; None when it is not."""
         row = conn.execute("SELECT state FROM vault_bin WHERE mark = ?", (mark,)).fetchone()
         return None if row is None else str(row[0])
+
+    def known(self, mark: str) -> bool:
+        with self._core.store.reading() as conn:
+            return self.state(conn, mark) is not None
 
     def _one(self, row: Any) -> Binned:
         item, mark, place, removed_at, removed_by = row
@@ -192,21 +196,25 @@ class Bin:
         conn.execute("UPDATE vault_moves SET decided = decided + 1")
 
     def settle(self) -> None:
-        """Do in the vault what was decided. What cannot be done now stays noted, and until
-        then nobody reads or writes the item."""
+        """Do in the vault what was decided, and tell who waited for it. What cannot be done
+        now stays noted, and until then nobody reads or writes the item."""
         with self._core.store.reading() as conn:
             items = conn.execute("SELECT id FROM vault_bin WHERE state != 'in'").fetchall()
         for (item,) in items:
             try:
-                self._finish(item)
+                done = self._finish(item)
             except (VaultError, VaultNotFound, DuplicateEntry, OSError, sqlite3.Error) as exc:
                 log.warning(
                     "a step for the bin of the vault is not done yet (%s): %s",
                     item,
                     type(exc).__name__,
                 )
+            else:
+                if done is not None:
+                    self._answered(*done)
 
-    def _finish(self, item: str) -> None:
+    def _finish(self, item: str) -> tuple[str, list[str]] | None:
+        """One step. When the item left the bin: how, and who had asked for it."""
         with self._core.store.unit() as conn:
             row = conn.execute(
                 "SELECT id, mark, place, removed_at, removed_by, state FROM vault_bin"
@@ -214,23 +222,37 @@ class Bin:
                 (item,),
             ).fetchone()
             if row is None:
-                return
+                return None
             one, state = self._one(row[:5]), row[5]
-            if state == "going":
-                self._vault.ensure_folder(BIN_FOLDER)
-                self._vault.move((one.folder, one.name), (BIN_FOLDER, item))
-                conn.execute("UPDATE vault_bin SET state = 'in' WHERE id = ?", (item,))
-                return
-            if state == "back":
-                self._vault.ensure_folder(one.folder)  # it may have been removed since
-                self._vault.move((BIN_FOLDER, item), (one.folder, one.name))
-            else:
-                with suppress(VaultNotFound):
-                    self._vault.remove(BIN_FOLDER, item)
+            here, there = (one.folder, one.name), (BIN_FOLDER, item)
+            how = "erased"
+            try:
+                if state == "going":
+                    self._vault.ensure_folder(BIN_FOLDER)
+                    self._vault.move(here, there)
+                    conn.execute("UPDATE vault_bin SET state = 'in' WHERE id = ?", (item,))
+                    return None
+                if state == "back":
+                    self._vault.ensure_folder(one.folder)  # it may have been removed since
+                    self._vault.move(there, here)
+                    how = "restored"
+            except VaultNotFound:
+                # In neither place: the vault file is from another moment than the database.
+                log.error("the value of a removed vault item is gone (%s)", item)
+                target = f"{one.scope} bin={item}"
+                self._core.audit.append("system:mvd", SECRET_REMOVE, target, "value is gone")
+            if how == "erased":
+                # At its address too, for a vault file from before the removal: nothing else
+                # can be there while this row stands.
+                for place in (there, here):
+                    with suppress(VaultNotFound):
+                        self._vault.remove(*place)
                 self._forget(conn, one)
+            askers = self._askers(conn, item)
             conn.execute("DELETE FROM vault_bin_ask WHERE id = ?", (item,))
             conn.execute("DELETE FROM vault_bin WHERE id = ?", (item,))
             self._decide(conn)
+            return how, askers
 
     def _forget(self, conn: sqlite3.Connection, one: Binned) -> None:
         """Nothing of an erased item stays on its address or on its old ones, so whatever is
@@ -263,7 +285,8 @@ class Bin:
                     "SELECT told_at FROM vault_bin_ask WHERE id = ? AND principal = ?",
                     (one.id, who.id),
                 ).fetchone()
-                tell = (
+                # A person who looked sees it on the page; a program would go on failing.
+                tell = who.kind is not Kind.PERSON and (
                     told is None
                     or datetime.fromisoformat(now) - datetime.fromisoformat(told[0]) >= TELL_AGAIN
                 )
@@ -283,24 +306,34 @@ class Bin:
         except Exception:
             log.exception("could not note that a removed vault item was asked for")
 
-    def askers(self, item: str) -> list[str]:
+    @staticmethod
+    def _askers(conn: sqlite3.Connection, item: str) -> list[str]:
         """Who asked for this item and for no other that is still in the bin."""
-        with self._core.store.reading() as conn:
-            rows = conn.execute(
-                "SELECT principal FROM vault_bin_ask WHERE id = ? AND principal NOT IN"
-                " (SELECT principal FROM vault_bin_ask WHERE id != ?)",
-                (item, item),
-            ).fetchall()
+        rows = conn.execute(
+            "SELECT principal FROM vault_bin_ask WHERE id = ? AND principal NOT IN"
+            " (SELECT principal FROM vault_bin_ask WHERE id != ?)",
+            (item, item),
+        ).fetchall()
         return [str(r[0]) for r in rows]
 
-    def answered(self, by: Principal, askers: list[str]) -> None:
-        """After a restore: these get what they asked for again."""
+    def _answered(self, how: str, askers: list[str]) -> None:
         for key in askers:
             found = self._core.identities.get(key)
             if found is not None:
-                self._core.events.publish(
-                    SETTLED, by.actor, {"principal": f"{found.kind.value}:{found.name}"}
-                )
+                data = {"principal": f"{found.kind.value}:{found.name}", "how": how}
+                self._core.events.publish(SETTLED, "system:mvd", data)
+
+    def strays(self) -> int:
+        """Values in the hidden folder that nothing here knows: the vault file and the database
+        are from different moments."""
+        try:
+            held = set(self._vault.names(BIN_FOLDER))
+        except VaultNotFound:
+            return 0
+        with self._core.store.reading() as conn:
+            held -= {str(r[0]) for r in conn.execute("SELECT id FROM vault_bin")}
+        # Looked at twice: one can have been erased in between.
+        return len(held & set(self._vault.names(BIN_FOLDER))) if held else 0
 
 
 def tidy(core: Core, settings: Settings | None = None) -> int:
@@ -312,6 +345,8 @@ def tidy(core: Core, settings: Settings | None = None) -> int:
         return 0
     held = Bin(core, vault)
     held.settle()
+    if strays := held.strays():
+        log.warning("%d removed vault items are not known in the database", strays)
     gone = 0
     for one in held.all():
         if held.erase_at(one) > datetime.now(UTC):

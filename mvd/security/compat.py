@@ -383,6 +383,7 @@ def compat_app(
                 who, at, p, "write", lambda: vault.put(p.folder, p.name, form["value"])
             ),
             _Denied,
+            needs=False,
         )
         return _answer(200, {"saved": True})
 

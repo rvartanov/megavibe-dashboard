@@ -806,13 +806,14 @@ def listen(cases: Cases, subscribe: Any) -> None:
                 data={"folder": folder},
             )
 
-    def vault_restored(event: Event) -> None:
+    def vault_settled(event: Event) -> None:
         principal = event.data.get("principal")
         if isinstance(principal, str):
-            cases.clear(VAULT_REMOVED, principal, key="case.signal.vault_removed_back")
+            how = "erased" if event.data.get("how") == "erased" else "back"
+            cases.clear(VAULT_REMOVED, principal, key=f"case.signal.vault_removed_{how}")
 
     subscribe("security.vault.removed_asked", vault_removed)
-    subscribe("security.vault.removed_settled", vault_restored)
+    subscribe("security.vault.removed_settled", vault_settled)
     subscribe("core.token.ending", token_ending)
     subscribe("core.token.renewed", token_renewed)
     subscribe("system.machine.silent", machine_silent)

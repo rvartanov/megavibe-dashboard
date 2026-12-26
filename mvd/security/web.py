@@ -40,7 +40,14 @@ from mvd.security.places import InBin, Place, Places
 from mvd.security.reads import Reads, TooManyReads
 from mvd.security.secrets import RESERVED_MESSAGE, reserved
 from mvd.security.service import NotConfigured, Service, Settings
-from mvd.security.vault import MAX_VALUE, DuplicateEntry, VaultError, VaultNotFound, check_folder
+from mvd.security.vault import (
+    BIN_FOLDER,
+    MAX_VALUE,
+    DuplicateEntry,
+    VaultError,
+    VaultNotFound,
+    check_folder,
+)
 
 CONFIRM_MINUTES = 5
 REVEALS_PER_MINUTE = 12
@@ -445,7 +452,7 @@ def _write(
         )
 
     try:
-        places.at(*ref, step, HTTPException)
+        places.at(*ref, step, HTTPException, needs=False)
     except InBin:
         # A new item there would fall under the rights of the removed one.
         raise HTTPException(status.HTTP_409_CONFLICT, removing.IN_BIN) from None
@@ -459,6 +466,8 @@ def list_items(core: Core, who: Principal, places: Places, folder: str) -> list[
         names = places.items(who, folder)
         if names:
             return names
+    if folder == BIN_FOLDER:
+        raise VaultNotFound("folder")
     perform(core, who, actions.FOLDER_READ, lambda: places.vault.names(folder), scope)
     return places.items(who, folder)
 

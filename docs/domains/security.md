@@ -210,22 +210,26 @@ Nobody can read, change, move or search it meanwhile, and nothing else can take 
   the changes made to their rights since.
 - **Erasing** is for good: by a person with `security.secret.erase` and a recent passkey sign-in, or by MVD
   itself after the set number of days. The item, the rights and exceptions that name it, and its old addresses
-  go. Backups keep the value until they expire.
+  go. Backups keep the value until they expire. The counts of who read it stay for 30 days, for a leak that shows
+  later; a new item at the same address shows them too.
 - **Who sees the bin.** Whoever may see the name in its folder, with who removed it and who asked for it since.
 - **Still in use.** The first time an agent with the right to read asks for a removed item, a case opens at the
-  [Concierge](concierge.md); it closes when the items it asked for are restored or gone from the bin. The case names
+  [Concierge](concierge.md); it closes when the items it asked for are restored or erased. The case names
   the folder, the Vault page the item.
-- **An empty folder** goes at once (409 `folder_not_empty` when an item or a folder is in it). The folder `mvd/` cannot
+- **An empty folder** goes at once; rights and exceptions given on it stay, and count again when a folder with
+  that name is made (409 `folder_not_empty` when an item or a folder is in it). The folder `mvd/` cannot
   be removed, nor an item in it. An item is removed at the address where it is, not at an old one (409 `by_old_address`).
 
 On the Vault page several items of a folder can be chosen, to remove or to move. Each is a request of its own, with
 its own check and audit entry, so one that fails stops no other. The audit log has the folder and the item's mark,
 as for a read, and the id in the bin.
 
-Like a move, a removal first commits in MVD's database and then changes the vault; when it is cut off in between, the item is shut
-and the next request finishes it. In the vault file a removed item sits in a hidden folder under a random name. Security
-migration 4 came with this: an older MVD refuses the database, so going back means restoring the copy of the vault
-and of MVD's database from before the upgrade, together. An existing install gives nobody the two new actions by itself.
+Like a move, a removal first commits in MVD's database and then changes the vault; when it is cut off in
+between, the item is shut and the next request finishes it. When the vault file and the database are from
+different moments and the value is in neither place, the item leaves the bin, and the log says `value is
+gone`. In the vault file a removed item sits in a hidden folder under a random name. Security migration 4 came
+with this: an older MVD refuses the database, so going back means restoring the copy of the vault and of MVD's
+database from before the upgrade, together. An existing install gives nobody the two new actions by itself.
 
 ## MCP tools
 

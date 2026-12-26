@@ -31,6 +31,7 @@ from mvd.security.reads import HOUR
 from mvd.security.secrets import RESERVED_MESSAGE, reserved
 from mvd.security.vault import VaultNotFound, check_folder
 
+VALUE_GONE = {"code": "value_gone", "message": "the value is not in the vault any more"}
 IN_BIN = {"code": "in_bin", "message": "this item was removed: restore it from the bin first"}
 
 
@@ -118,7 +119,6 @@ def _held(who: Principal, places: Places, item: str) -> Binned:
 
 def restore_item(core: Core, who: Principal, places: Places, item: str) -> dict[str, Any]:
     one = _held(who, places, item)
-    askers = places.bin.askers(item)
     perform(
         core,
         who,
@@ -128,10 +128,11 @@ def restore_item(core: Core, who: Principal, places: Places, item: str) -> dict[
         detail=f"restore bin={item}",
     )
     places.settle()
-    if not places.arrived(Place(one.folder, one.name, one.mark)):
+    if places.bin.known(one.mark):
         # Decided, and done as soon as the vault can be written again.
         return {"restored": False, "folder": one.folder, "name": one.name}
-    places.bin.answered(who, askers)
+    if one.name not in places.vault.names(one.folder):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, VALUE_GONE)
     return {"restored": True, "folder": one.folder, "name": one.name}
 
 
@@ -189,8 +190,11 @@ def uses(core: Core, who: Principal, places: Places, items: list[Item]) -> dict[
     places.settle()
     old = _old_addresses(places)
     found = []
+    # Once per folder: its names are read and decrypted for it.
+    folders = {i.folder for i in items if not reserved(check_folder(i.folder))}
+    seen = {folder: set(places.items(who, folder)) for folder in folders}
     for item in items:
-        if reserved(check_folder(item.folder)) or item.name not in places.items(who, item.folder):
+        if item.name not in seen.get(item.folder, ()):
             continue
         mark = places.vault.item_mark(item.folder, item.name)
         with core.store.reading() as conn:

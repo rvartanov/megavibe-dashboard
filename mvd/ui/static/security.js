@@ -26,7 +26,7 @@ const MOVE_ERRORS = ["same_place", "no_such_folder", "old_address", "moved_meanw
 
 function errorText(ctx, error) {
   if (MOVE_ERRORS.includes(error?.detail?.code)) return ctx.t(`vault.move.error.${error.detail.code}`);
-  if (["in_bin", "by_old_address", "folder_not_empty"].includes(error?.detail?.code)) return ctx.t(`vault.error.${error.detail.code}`);
+  if (["in_bin", "by_old_address", "folder_not_empty", "value_gone"].includes(error?.detail?.code)) return ctx.t(`vault.error.${error.detail.code}`);
   if (error?.detail?.code === "reserved_folder") return ctx.t("vault.reserved.explain");
   if (error?.detail?.code === "approval_required") return ctx.t("vault.error.approval_required");
   if (needsPasskey(error)) return ctx.t("vault.confirm.needed");

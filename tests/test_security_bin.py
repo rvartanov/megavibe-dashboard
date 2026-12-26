@@ -104,6 +104,8 @@ def test_the_hidden_folder_is_on_no_list_and_refuses_everything(
     hidden = {"folder": BIN_FOLDER, "name": item}
     assert read(client, all_of_it, hidden).status_code == 409
     assert remove(client, all_of_it, hidden).status_code == 409
+    listed = client.get(f"{API}/folders/{BIN_FOLDER}/items", headers=all_of_it)
+    assert (listed.status_code, item in listed.text) == (404, False)
     assert vault.search(item) == ([], [], False)
     assert vault.search(".bin") == ([], [], False)
 
@@ -281,6 +283,29 @@ def test_a_program_that_still_asks_opens_one_case_and_a_restore_closes_it(
     assert cases(core) == [("security.vault_removed", "agent:program", "closed")]
 
 
+@pytest.mark.parametrize("by_itself", [True, False])
+def test_erasing_closes_the_case_too(
+    core: Core, client: TestClient, settings: Settings, by_itself: bool
+) -> None:
+    item = remove(client, cleaner(core)).json()["id"]
+    read(client, agent(core, "program", (READ, "vault:demo")))
+    if by_itself:
+        with core.store.transaction() as conn:
+            conn.execute("UPDATE vault_bin SET removed_at = '2026-01-01T00:00:00+00:00'")
+        assert tidy(core, settings) == 1
+    else:
+        client.delete(f"{API}/bin/{item}", headers=person(core, client, ERASE, LIST))
+    assert cases(core) == [("security.vault_removed", "agent:program", "closed")]
+
+
+def test_only_an_agent_that_wants_the_value_opens_a_case(core: Core, client: TestClient) -> None:
+    remove(client, cleaner(core))
+    writer = agent(core, "writer", (WRITE, None))
+    assert client.put(f"{API}/secrets", json={**ITEM, "secret": "x"}, headers=writer).status_code
+    assert read(client, person(core, client, READ, LIST)).status_code == 404
+    assert cases(core) == []
+
+
 def test_somebody_without_the_right_opens_no_case(core: Core, client: TestClient) -> None:
     remove(client, cleaner(core))
     assert read(client, agent(core, "stranger")).status_code == 403
@@ -346,6 +371,44 @@ def test_a_right_checked_before_the_removal_does_not_count_after_it(
     remove(client, cleaner(core))
     with pytest.raises(Moved):  # looks again, and then finds it in the bin
         places.arrive(who, before)
+
+
+# -- the vault file and the database from different moments (a backup) ----------------------------
+
+
+def test_erasing_reaches_a_value_that_is_back_at_its_address(
+    core: Core, client: TestClient, vault: Vault
+) -> None:
+    item = remove(client, cleaner(core)).json()["id"]
+    vault.move((BIN_FOLDER, item), ("demo", ITEM["name"]))  # the file from before the removal
+    him = person(core, client, ERASE, LIST)
+    assert client.delete(f"{API}/bin/{item}", headers=him).status_code == 200
+    assert ITEM["name"] not in vault.names("demo")
+
+
+def test_a_value_that_is_gone_blocks_nothing(core: Core, client: TestClient, vault: Vault) -> None:
+    boss = cleaner(core)
+    item = remove(client, boss).json()["id"]
+    vault.remove(BIN_FOLDER, item)  # the file from after an erase
+    told = restore(client, boss, item)
+    assert (told.status_code, told.json()["detail"]["code"]) == (404, "value_gone")
+    assert "value is gone" in log_of(core)
+    writer = agent(core, "writer", (WRITE, None), (READ, None))
+    body = {**ITEM, "secret": "new", "create_only": True}
+    assert client.put(f"{API}/secrets", json=body, headers=writer).status_code == 200
+    assert read(client, writer).json()["value"] == "new"
+
+
+def test_a_value_that_nobody_knows_is_told(
+    core: Core, client: TestClient, settings: Settings, caplog: pytest.LogCaptureFixture
+) -> None:
+    remove(client, cleaner(core))
+    tidy(core, settings)
+    assert "not known" not in caplog.text
+    with core.store.transaction() as conn:  # the database from before the removal
+        conn.execute("DELETE FROM vault_bin")
+    tidy(core, settings)
+    assert "1 removed vault items are not known" in caplog.text
 
 
 # -- folders ---------------------------------------------------------------------------------------
