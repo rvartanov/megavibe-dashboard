@@ -291,6 +291,34 @@ def test_a_new_name_with_rights_on_it_is_refused(
     assert core.approvals.requested_by(who) == []  # nobody was asked
 
 
+def test_an_exception_on_the_old_name_is_not_left_behind(
+    core: Core, client: TestClient, hub: Hub
+) -> None:
+    auth = agent(core, "a", may("rename"))
+    other = core.identities.add("b", Kind.AGENT)
+    given = {**may("write"), "scope": "github:acme"}
+    old = core.permissions.grant(
+        other, by=other, bootstrap=True, **given, excluded=("github:acme/app",)
+    )
+    asked = {"body": {"name": "new"}, "said": SAID}
+    answer = do(client, auth, "repository.rename", **asked)
+    assert why(answer) == (409, "github_name_excepted")
+    assert hub.done == []
+    core.permissions.revoke(old.id, by=approver(core))
+    both = ("github:acme/app", "github:acme/new")
+    core.permissions.grant(other, by=other, bootstrap=True, **given, excluded=both)
+    assert do(client, auth, "repository.rename", **asked).status_code == 200
+
+
+def test_a_letter_that_only_looks_plain_is_refused(
+    core: Core, client: TestClient, hub: Hub
+) -> None:
+    auth = agent(core, "a", may("rename"))
+    answer = do(client, auth, "repository.rename", body={"name": "boo\u212a"}, said=SAID)
+    assert answer.status_code == 400
+    assert not hub.done
+
+
 def test_rights_that_come_after_the_yes_stop_it_too(
     core: Core, client: TestClient, hub: Hub
 ) -> None:
