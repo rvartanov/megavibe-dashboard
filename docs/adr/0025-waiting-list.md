@@ -45,7 +45,7 @@ showed what waits when the page was opened, and did not change after that.
    so when nobody read the answer yet.
 10. **An option goes at one tap, with five seconds to undo it.** Leaving the page sends it;
     what then goes wrong shows as a question that is still open.
-11. **The page follows by itself.** Every three seconds it asks for one mark, which is another one
+11. **The page follows by itself.** Every three seconds it asks for one mark (and the running release), which is another one
     after a change (not for "was seen" and "did run"); only then does it read the lists. A card that did not change, or that
     the person is busy with, is not drawn again, so typed text stays. The page says when it was last up to date, and when it is not.
 12. **Reading by itself is no use of the session.** The page marks these reads
