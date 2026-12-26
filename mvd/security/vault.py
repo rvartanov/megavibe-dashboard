@@ -46,6 +46,9 @@ DB_NAME = "store.sqlite3"
 VERSION = 3
 MARKER = b"simple-ai-secrets-manager:store:v2"
 MAX_VALUE = 64 * 1024
+# Where removed items wait (mvd.security.bin), under an id instead of a name. Inside the folder
+# MVD keeps for itself, and left out of every list and search here.
+BIN_FOLDER = "mvd/.bin"
 SEARCH_LIMIT = 200
 MAX_QUERY = 128
 NEVER_EXPIRES = -1
@@ -99,6 +102,10 @@ class VaultNotFound(KeyError):
 
 class DuplicateEntry(ValueError):
     """``create_only`` and the item exists."""
+
+
+class FolderInUse(ValueError):
+    """The folder still holds items or folders."""
 
 
 class TokenLifetimeError(ValueError):
@@ -258,6 +265,7 @@ class Vault:
             conn.execute("PRAGMA foreign_keys=ON")
             conn.execute("PRAGMA trusted_schema=OFF")
             conn.execute("PRAGMA temp_store=MEMORY")
+            conn.execute("PRAGMA secure_delete=ON")  # an erased value leaves no trace in the file
             if write:
                 conn.execute("BEGIN IMMEDIATE")
             try:
@@ -312,7 +320,8 @@ class Vault:
     def folders(self) -> list[str]:
         with self._connection() as conn:
             rows = conn.execute("SELECT idx, name FROM folders").fetchall()
-        return sorted(self._open(b"folder-name", r[0], r[1]).decode("utf-8") for r in rows)
+        names = (self._open(b"folder-name", r[0], r[1]).decode("utf-8") for r in rows)
+        return sorted(n for n in names if n != BIN_FOLDER)
 
     def create_folder(self, name: str) -> None:
         index = self._folder_index(name)
@@ -324,6 +333,30 @@ class Vault:
                 )
             except sqlite3.IntegrityError:
                 raise ValueError("the folder exists") from None
+
+    def ensure_folder(self, name: str) -> None:
+        """Make the folder when it is not there."""
+        index = self._folder_index(name)
+        with self._connection(write=True) as conn:
+            conn.execute(
+                "INSERT INTO folders (idx, name) VALUES (?, ?) ON CONFLICT(idx) DO NOTHING",
+                (index, self._blob(b"folder-name", index, name.encode("utf-8"))),
+            )
+
+    def remove_folder(self, name: str) -> None:
+        """Take an empty folder away; :class:`FolderInUse` when something is in it."""
+        index = self._folder_index(name)
+        with self._connection(write=True) as conn:
+            self._existing(conn, index)
+            rows = conn.execute("SELECT idx, name FROM folders").fetchall()
+            inside = any(
+                self._open(b"folder-name", r[0], r[1]).decode("utf-8").startswith(name + "/")
+                for r in rows
+            )
+            held = conn.execute("SELECT 1 FROM entries WHERE folder_idx = ?", (index,)).fetchone()
+            if inside or held is not None:
+                raise FolderInUse("the folder is not empty")
+            conn.execute("DELETE FROM folders WHERE idx = ?", (index,))
 
     def names(self, folder: str) -> list[str]:
         scope = self._folder_index(folder)
@@ -449,7 +482,7 @@ class Vault:
             visible = []
             for idx, blob in conn.execute("SELECT idx, name FROM folders").fetchall():
                 name = self._open(b"folder-name", idx, blob).decode("utf-8")
-                if readable is None or readable(name):
+                if name != BIN_FOLDER and (readable is None or readable(name)):
                     visible.append((idx, name))
             found_items: list[tuple[str, str]] = []
             if items:

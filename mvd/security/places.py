@@ -30,8 +30,9 @@ from mvd.core.identity import Principal
 from mvd.core.moves import Carried, carry, forget, left
 from mvd.core.storage import Migration, utc_now
 from mvd.security.actions import FOLDER_READ, ITEM_ACTIONS, folder_scope, item_scope
+from mvd.security.bin import Bin, BinError
 from mvd.security.reads import Reads
-from mvd.security.vault import DuplicateEntry, Vault, VaultError, VaultNotFound
+from mvd.security.vault import DuplicateEntry, FolderInUse, Vault, VaultError, VaultNotFound
 
 log = logging.getLogger(__name__)
 
@@ -97,6 +98,15 @@ class Moved(Exception):
     """An item moved between the check and the step: look again, at the rights too."""
 
 
+class InBin(VaultNotFound):
+    """The item was removed and is in the bin. Raised after the right to it was checked."""
+
+    def __init__(self, who: Principal, place: Place) -> None:
+        super().__init__("item")
+        self.who = who
+        self.place = place
+
+
 class MoveError(ValueError):
     """A move that cannot be done; ``code`` says why."""
 
@@ -109,6 +119,7 @@ class Places:
     def __init__(self, core: Core, vault: Vault) -> None:
         self._core = core
         self.vault = vault
+        self.bin = Bin(core, vault)
 
     # -- finding -----------------------------------------------------------
 
@@ -138,8 +149,8 @@ class Places:
 
     @staticmethod
     def _shut(conn: sqlite3.Connection, mark: str) -> bool:
-        """Whether a move from or to this address is not done yet."""
-        return (
+        """Whether a move from or to this address, or a way back from the bin, is not done yet."""
+        return Bin.state(conn, mark) == "back" or (
             conn.execute(
                 "SELECT 1 FROM vault_alias WHERE moving = 1 AND (mark = ? OR now = ?)",
                 (mark, mark),
@@ -147,17 +158,30 @@ class Places:
             is not None
         )
 
-    def at(self, folder: str, name: str, step: Callable[[Place], T], refused: type[Exception]) -> T:
+    def at(
+        self,
+        folder: str,
+        name: str,
+        step: Callable[[Place], T],
+        refused: type[Exception],
+        *,
+        needs: bool = True,
+    ) -> T:
         """Run ``step`` with the place of the item. The step checks the right on that place and
         then calls :meth:`arrive` inside its transaction. When a move was decided in between,
         everything starts again: the item can be elsewhere, or have come here with an exception
-        for this caller. That goes for a refusal too (``refused``, a 403 when it has a status)."""
+        for this caller. That goes for a refusal too (``refused``, a 403 when it has a status).
+        ``needs``: the step uses the value, so asking for a removed item is noted."""
         for _ in range(LOOKS):
             place = self.find(folder, name)
             try:
                 return step(place)
             except Moved:
                 continue
+            except InBin as exc:
+                if needs:
+                    self.bin.asked(exc.who, exc.place.mark)
+                raise
             except refused as exc:
                 if getattr(exc, "status_code", 403) != 403:
                     raise
@@ -172,6 +196,9 @@ class Places:
         with self._core.store.unit() as conn:
             if self._decided(conn) != place.seen:
                 raise Moved
+            state = self.bin.state(conn, place.mark)
+            if state is not None and state != "back":
+                raise InBin(who, place)
             if self._shut(conn, place.mark):  # the look-up could not finish the move
                 raise VaultError("the item is on its way to another place")
             if (
@@ -227,13 +254,15 @@ class Places:
         vault = self.vault
         if source.mark == target.mark:
             raise MoveError("same_place", "the item is there already")
-        if source.name not in vault.names(source.folder):
-            raise VaultNotFound("item")
         if target.folder not in vault.folders():
             raise MoveError("no_such_folder", "there is no such folder: make it first")
         with self._core.store.unit() as conn:
             if self._shut(conn, source.mark) or self._shut(conn, target.mark):
                 raise MoveError("still_moving", "an earlier move there is not done yet")
+            if Bin.state(conn, source.mark) or source.name not in vault.names(source.folder):
+                raise VaultNotFound("item")
+            if Bin.state(conn, target.mark):
+                raise MoveError("in_bin", "an item with that name is in the bin")
             used = conn.execute(
                 "SELECT now FROM vault_alias WHERE mark = ?", (target.mark,)
             ).fetchone()
@@ -298,6 +327,7 @@ class Places:
                     mark,
                     type(exc).__name__,
                 )
+        self.bin.settle()
 
     def _finish(self, mark: str) -> None:
         with self._core.store.unit() as conn:
@@ -314,6 +344,26 @@ class Places:
                 log.warning("a vault item was gone before its move was done (%s)", mark)
             conn.execute("UPDATE vault_alias SET moving = 0 WHERE mark = ?", (mark,))
             left(self._core.permissions, item_scope(old[0], mark))
+
+    # -- removing ----------------------------------------------------------
+
+    def remove(self, who: Principal, place: Place) -> str:
+        """Put an item in the bin, inside the caller's transaction and after :meth:`arrive`;
+        :meth:`settle` takes the value there. Returns its id in the bin."""
+        if place.alias is not None:
+            raise BinError("by_old_address", "that is an old address: remove it where it is now")
+        return self.bin.put_in(place.folder, place.name, who)
+
+    def remove_folder(self, folder: str) -> None:
+        """Take an empty folder away, inside the caller's transaction, so that no move to it
+        can be decided at the same time."""
+        with self._core.store.unit() as conn:
+            if conn.execute("SELECT 1 FROM vault_alias WHERE moving = 1").fetchone():
+                raise BinError("still_moving", "a move in the vault is not done yet")
+            try:
+                self.vault.remove_folder(folder)
+            except FolderInUse as exc:
+                raise BinError("folder_not_empty", str(exc)) from None
 
     # -- old addresses -------------------------------------------------------
 

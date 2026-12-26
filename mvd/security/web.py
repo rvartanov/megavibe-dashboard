@@ -34,9 +34,9 @@ from mvd.core.settings import READ as SETTINGS_READ
 from mvd.core.tools import Tool, ToolError
 from mvd.core.web import CallerDep, bad_request, perform
 from mvd.core.web_settings import STRONG, locked, save_one, strong_session
-from mvd.security import actions, github, github_manage, moving
+from mvd.security import actions, github, github_manage, moving, removing
 from mvd.security.actions import folder_scope
-from mvd.security.places import Place, Places
+from mvd.security.places import InBin, Place, Places
 from mvd.security.reads import Reads, TooManyReads
 from mvd.security.secrets import RESERVED_MESSAGE, reserved
 from mvd.security.service import NotConfigured, Service, Settings
@@ -310,6 +310,8 @@ def _errors() -> Iterator[None]:
         raise HTTPException(
             status.HTTP_429_TOO_MANY_REQUESTS, str(exc), headers={"Retry-After": str(exc.wait)}
         ) from None
+    except InBin:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, removing.IN_BIN) from None
     except VaultNotFound:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "not found") from None
     except DuplicateEntry:
@@ -442,7 +444,11 @@ def _write(
             detail=_detail(place, "create" if create else "write"),
         )
 
-    places.at(*ref, step, HTTPException)
+    try:
+        places.at(*ref, step, HTTPException)
+    except InBin:
+        # A new item there would fall under the rights of the removed one.
+        raise HTTPException(status.HTTP_409_CONFLICT, removing.IN_BIN) from None
 
 
 def list_items(core: Core, who: Principal, places: Places, folder: str) -> list[str]:
@@ -610,6 +616,7 @@ def router(core: Core, settings: Settings | None = None) -> APIRouter:
         _person_check(core, request, who, None)
 
     moving.routes(api, core, places, confirm, _errors)
+    removing.routes(api, core, places, confirm, _errors)
 
     return api
 
@@ -708,6 +715,24 @@ def tools(core: Core, settings: Settings | None = None) -> list[Tool]:
             raise ToolError("folder, name, to_folder and to_name are texts") from None
         with _errors():
             return moving.move_item(core, who, places(), wanted)
+
+    def remove(who: Principal, args: Mapping[str, Any]) -> dict[str, Any]:
+        with _errors():
+            return removing.remove_item(
+                core, who, places(), _text(args, "folder"), _text(args, "name")
+            )
+
+    def in_bin(who: Principal, args: Mapping[str, Any]) -> dict[str, Any]:
+        with _errors():
+            return removing.bin_items(core, who, places())
+
+    def restore(who: Principal, args: Mapping[str, Any]) -> dict[str, Any]:
+        with _errors():
+            return removing.restore_item(core, who, places(), _text(args, "id"))
+
+    def remove_folder(who: Principal, args: Mapping[str, Any]) -> dict[str, bool]:
+        with _errors():
+            return removing.remove_folder(core, who, places(), _text(args, "folder"))
 
     def token_tool(access: str, action: str, what: str) -> Tool:
         return Tool(
@@ -839,6 +864,62 @@ def tools(core: Core, settings: Settings | None = None) -> list[Tool]:
                     },
                 },
                 "required": ["folder", "name", "to_folder"],
+                "additionalProperties": False,
+            },
+        ),
+        Tool(
+            "vault_remove",
+            "Put one vault item in the bin. From then on nobody can read or change it, and a"
+            " program that still asks for it opens a case. It can be restored with its id until"
+            " it is erased, after a number of days or by a person.",
+            remove,
+            action=actions.SECRET_REMOVE,
+            read_only=False,
+            schema={
+                "type": "object",
+                "properties": {**ref, "mvd_approval": dict(RESERVED["mvd_approval"])},
+                "required": ["folder", "name"],
+                "additionalProperties": False,
+            },
+        ),
+        Tool(
+            "vault_bin",
+            "The removed vault items you may see the names of: when each is erased for good and"
+            " who still asked for it. Never values.",
+            in_bin,
+            action=actions.FOLDER_READ,
+        ),
+        Tool(
+            "vault_restore",
+            "Put an item from the bin (vault_bin gives its id) back where it was, with the access"
+            " it had.",
+            restore,
+            action=actions.SECRET_REMOVE,
+            read_only=False,
+            schema={
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string", "minLength": 1, "maxLength": 128},
+                    "mvd_approval": dict(RESERVED["mvd_approval"]),
+                },
+                "required": ["id"],
+                "additionalProperties": False,
+            },
+        ),
+        Tool(
+            "vault_folder_remove",
+            "Take an empty vault folder away. A folder that still holds items or folders is"
+            " refused.",
+            remove_folder,
+            action=actions.SECRET_REMOVE,
+            read_only=False,
+            schema={
+                "type": "object",
+                "properties": {
+                    "folder": ref["folder"],
+                    "mvd_approval": dict(RESERVED["mvd_approval"]),
+                },
+                "required": ["folder"],
                 "additionalProperties": False,
             },
         ),

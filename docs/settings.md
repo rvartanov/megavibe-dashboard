@@ -133,6 +133,7 @@ the mail test:
 | `ai.voice.aloud`, `.elevenlabs_voice`, `.aloud_characters` | Voice | none | `off`, none, 2000; who reads answers aloud, with which voice, and the longest text |
 | `ai.voice.elevenlabs_key` (secret) | Voice | `MVD_AI_VOICE_ELEVENLABS_KEY_FILE` | none |
 | `ai.voice.openai_key` (secret) | Voice | `MVD_AI_VOICE_OPENAI_KEY_FILE` | none |
+| `security.vault.bin_days` | Vault | none | 30; days that a removed secret can be restored ([security](domains/security.md#removing-an-item)) |
 | `security.vault.directory`, `security.vault.key` | Vault | `MVD_VAULT_DIR`, `MVD_VAULT_KEY_FILE` | status only |
 | `system.server.*`, `monitoring.server.registry` | This server | `MVD_SYSTEM_*`, `MVD_MONITORING_REGISTRY` | status only |
 

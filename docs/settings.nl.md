@@ -132,7 +132,8 @@ vergrendelt de lijst.
 
 Op de kaart Kluis staan ook `security.vault.reads_per_minute` (standaard 60: hoeveel waarden
 een agent per minuut mag lezen) en `security.vault.items_per_day` (standaard 40: vanaf hoeveel
-verschillende geheimen per dag je een waarschuwing kunt krijgen). Zie
+verschillende geheimen per dag je een waarschuwing kunt krijgen), en `security.vault.bin_days`
+(standaard 30: hoeveel dagen een verwijderd geheim terug te zetten is). Zie
 [security](domains/security.md).
 
 Op de kaart Spraak kies je waar een gesproken beurt tekst wordt (`ai.voice.listen`, standaard uit)

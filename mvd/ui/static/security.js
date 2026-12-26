@@ -9,6 +9,7 @@ import { esc } from "/static/ds/js/nav.js";
 import { figurePage } from "/static/brand.js";
 import { rights } from "/static/access.js";
 import { aliasPart, bindMove, loadReach, moveForm, reachPart } from "/static/vault_reach.js";
+import { bindBin, bindPicking, binPart, emptyFolderPart, loadBin, pickBar, pickBox } from "/static/vault_bin.js";
 import { addPanel, bindAddPanels } from "/static/add_panel.js";
 
 const API = "/api/security";
@@ -19,12 +20,13 @@ const ICONS = ["bot", "layout-grid", "key-round", "search", "shield", "user-roun
 const CONFIRM_PREFIX = "seeing or changing a value needs a passkey sign-in";
 
 const needsPasskey = (error) =>
-  error?.status === 403 && typeof error.detail === "string" && error.detail.startsWith(CONFIRM_PREFIX);
+  error?.status === 403 && (error.detail?.code === "strong_sign_in" || (typeof error.detail === "string" && error.detail.startsWith(CONFIRM_PREFIX)));
 
 const MOVE_ERRORS = ["same_place", "no_such_folder", "old_address", "moved_meanwhile", "too_many_exceptions", "move_widens", "a_person_accepts", "not_yours_to_give", "still_moving"];
 
 function errorText(ctx, error) {
   if (MOVE_ERRORS.includes(error?.detail?.code)) return ctx.t(`vault.move.error.${error.detail.code}`);
+  if (["in_bin", "by_old_address", "folder_not_empty"].includes(error?.detail?.code)) return ctx.t(`vault.error.${error.detail.code}`);
   if (error?.detail?.code === "reserved_folder") return ctx.t("vault.reserved.explain");
   if (error?.detail?.code === "approval_required") return ctx.t("vault.error.approval_required");
   if (needsPasskey(error)) return ctx.t("vault.confirm.needed");
@@ -45,8 +47,8 @@ const quietIcon = (ctx, name, label) =>
 
 const encodePath = (folder) => folder.split("/").map(encodeURIComponent).join("/");
 
-function itemRow(ctx, folder, name, { withFolder = false, more = false } = {}) {
-  return `<li class="mvd-route mvd-item" data-folder="${esc(folder)}" data-name="${esc(name)}">
+function itemRow(ctx, folder, name, { withFolder = false, more = false, pick = false } = {}) {
+  return `<li class="mvd-route mvd-item" data-folder="${esc(folder)}" data-name="${esc(name)}">${pick ? pickBox(ctx, name) : ""}
     <span class="mvd-route__body"><span class="mvd-item__name">${quietIcon(ctx, "key-round", ctx.t("vault.item"))} ${withFolder ? `<span class="ds-muted">${esc(folder)} /</span> ` : ""}<strong>${esc(name)}</strong></span>
       <span class="mvd-item__status" role="status"></span>
       <span class="mvd-reveal" hidden><textarea class="ds-input mvd-reveal__value" readonly rows="2" autocomplete="off" spellcheck="false" aria-label="${esc(ctx.t("vault.value_of", { name }))}"></textarea>
@@ -79,10 +81,10 @@ function reservedBody(ctx, items) {
     ${items.length ? `<ul class="mvd-routes">${rows}</ul>` : `<p class="ds-muted">${esc(ctx.t("vault.folder.empty"))}</p>`}`;
 }
 
-function folderBody(ctx, folder, items, { more, reach }, index) {
+function folderBody(ctx, folder, items, { more, reach, may }, index, hasInside) {
   const list = items.length
-    ? `<ul class="mvd-routes">${items.map((n) => itemRow(ctx, folder, n, { more })).join("")}</ul>`
-    : `<p class="ds-muted">${esc(ctx.t("vault.folder.empty"))}</p>`;
+    ? `${pickBar(ctx, may)}<ul class="mvd-routes">${items.map((n) => itemRow(ctx, folder, n, { more, pick: true })).join("")}</ul>`
+    : `<p class="ds-muted">${esc(ctx.t("vault.folder.empty"))}</p>${hasInside ? "" : emptyFolderPart(ctx, folder, may)}`;
   const who = reach ? `<details class="mvd-mon-more" data-reach><summary>${esc(ctx.t("vault.reach.folder"))}</summary><div aria-live="polite"></div></details>` : "";
   // Adding comes before who can reach the folder: it is what people open a folder for, after reading.
   return `${list}${addPanel({ id: `vault-add-${index}`, label: ctx.t("vault.add.title"), quiet: true, body: `<form class="mvd-route-form ds-card" data-add="${esc(folder)}">
@@ -126,8 +128,8 @@ export async function showSecurity(ctx) {
     return;
   }
   const { may } = await rights(ctx);
-  const extra = { reach: may("core.role.read"), more: may("core.role.read") || may("security.secret.move") };
-  const old = await aliasPart(ctx, may);
+  const extra = { may, reach: may("core.role.read"), more: may("core.role.read") || may("security.secret.move") };
+  const [old, bin] = await Promise.all([aliasPart(ctx, may), loadBin(ctx)]);
   // Everything lives in one page-local root: a new render or another page replaces it, and its
   // listeners go with it, so no old handler ever sends a second request.
   ctx.main.innerHTML = `<div class="mvd-vault"><h1>${esc(ctx.t("vault.title"))}</h1><p>${esc(ctx.t("vault.intro"))}</p>
@@ -143,7 +145,7 @@ export async function showSecurity(ctx) {
     ${addPanel({ id: "vault-folder-new", label: ctx.t("vault.folder.new"), quiet: true, body: `<form class="mvd-route-form ds-card" data-new-folder>
       <label class="ds-field"><span class="ds-label">${esc(ctx.t("vault.folder.name"))}</span>
       <input class="ds-input" name="name" required maxlength="128" autocomplete="off" spellcheck="false"><span class="ds-hint">${esc(ctx.t("vault.folder.name_hint"))}</span></label>
-      <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(ctx.t("vault.folder.create"))}</button></div></form>` })}${old}</div>`;
+      <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(ctx.t("vault.folder.create"))}</button></div></form>` })}<div data-bin-box></div>${old}</div>`;
   const root = ctx.main.querySelector(".mvd-vault");
   bindAddPanels(root);
   const folderDetails = [...root.querySelectorAll(".mvd-folder")];
@@ -215,6 +217,31 @@ export async function showSecurity(ctx) {
     if (step && (!form || (form.isConnected && !form.hidden))) await guarded(step, form, row);
   });
 
+  // What removing, several at once, and the bin need from this page (vault_bin.js).
+  const cardOf = (folder) => folderDetails.find((d) => d.dataset.folder === folder);
+  const part = {
+    run: (step, row = null) => guarded(step, null, row),
+    stops: needsPasskey,
+    clear: dropRetry,
+    status,
+    errorText: (error) => errorText(ctx, error),
+    folders: folders.filter((f) => !reserved.includes(f)),
+    reload: (folder) => loadFolder(cardOf(folder)),
+    redraw: async (text) => {
+      await showSecurity(ctx);
+      document.getElementById("vault-status").textContent = text;
+    },
+    folderGone: (name) => part.redraw(ctx.t("vault.folder.removed", { name })),
+    refreshBin: async () => drawBin(await loadBin(ctx)),
+  };
+  const binBox = root.querySelector("[data-bin-box]");
+  function drawBin(found) {
+    if (binBox.contains(confirmBox)) dropRetry();
+    binBox.innerHTML = binPart(ctx, found, binBox.querySelector("details")?.open);
+    bindBin(ctx, binBox, part);
+  }
+  drawBin(bin);
+
   async function loadFolder(details) {
     const body = details.querySelector(".mvd-folder__body");
     // Park the callout right before the rows go, never earlier: a step may have moved it
@@ -225,8 +252,9 @@ export async function showSecurity(ctx) {
     };
     try {
       const answer = await ctx.json(`${API}/folders/${encodePath(details.dataset.folder)}/items`);
-      replace(answer.reserved ? reservedBody(ctx, answer.items) : folderBody(ctx, details.dataset.folder, answer.items, extra, folderDetails.indexOf(details)));
+      replace(answer.reserved ? reservedBody(ctx, answer.items) : folderBody(ctx, details.dataset.folder, answer.items, extra, folderDetails.indexOf(details), folders.some((f) => f.startsWith(`${details.dataset.folder}/`))));
       bindAddPanels(body);
+      bindPicking(ctx, body, details.dataset.folder, part);
       // The count above the list follows what was just added.
       details.querySelector("[data-count]").textContent = countText(ctx, answer.items.length);
     } catch (error) {

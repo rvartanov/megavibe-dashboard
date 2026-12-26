@@ -22,6 +22,9 @@ FOLDER_READ = "security.folder.read"
 FOLDER_CREATE = "security.folder.create"
 SECRET_READ = "security.secret.read"  # noqa: S105 (an action name)
 SECRET_WRITE = "security.secret.write"  # noqa: S105 (an action name)
+# To the bin and back; an empty folder too.
+SECRET_REMOVE = "security.secret.remove"  # noqa: S105 (an action name)
+SECRET_ERASE = "security.secret.erase"  # noqa: S105 (an action name)
 SECRET_MOVE = "security.secret.move"  # noqa: S105 (an action name)
 ALIAS_REMOVE = "security.alias.remove"
 TOKEN_MANAGE = "security.token.manage"  # noqa: S105 (an action name)
@@ -47,6 +50,16 @@ ACTIONS = (
     Action(SECRET_WRITE, Risk.RISKY, "action.security.secret.write"),
     # A move shows no value, but the plan behind it is what a person decides on: not proposed.
     Action(SECRET_MOVE, Risk.RISKY, "action.security.secret.move", proposable=False),
+    # As with a move, a proposal could not show which item it is about.
+    Action(SECRET_REMOVE, Risk.RISKY, "action.security.secret.remove", proposable=False),
+    # The value is gone for good: always a person's word.
+    Action(
+        SECRET_ERASE,
+        Risk.RISKY,
+        "action.security.secret.erase",
+        person_decides=True,
+        proposable=False,
+    ),
     # From then on whoever still uses the old address gets nothing: always a person's word.
     Action(
         ALIAS_REMOVE,
