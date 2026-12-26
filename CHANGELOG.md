@@ -114,6 +114,8 @@
 - Concierge-AI, stap 4 (eerste deel): op jouw vraag voert hij een actie uit de eigen lijst van een machine uit, altijd na een goedkeuring van precies die actie; hij krijgt de status en de exitcode, nooit wat de actie schreef. De rol heeft het recht op die machine nodig en het beleid van de machine moet de rol `concierge` noemen. Hij sluit ook zaken en storingen voor je, en een gesloten zaak kan weer open (pagina, API en MCP-tool `concierge_case_reopen`). Systeem-migratie 12. Zie `docs/domains/concierge.md`.
 - Concierge AI, step 4 (second part): it also reads and changes what the other pages do: routes and domains, what a machine reported and what belongs there, certificates, visitors, boards, registers and folders in the vault. It reads services, roles, people and settings, without secrets; changing those stays with a person. 26 new MCP tools, for other agents too, with the same rights as the pages. See `docs/domains/concierge.md`.
 - Concierge-AI, stap 4 (tweede deel): hij leest en wijzigt nu ook wat de andere pagina's doen: routes en domeinen, wat een machine meldde en wat daar hoort, certificaten, bezoekers, borden, registers en mappen in de kluis. Diensten, rollen, mensen en instellingen leest hij, zonder geheimen; die wijzigen blijft bij een persoon. 26 nieuwe MCP-tools, ook voor andere agents, met dezelfde rechten als de pagina's. Zie `docs/domains/concierge.md`.
+- An open page can hear which release of MVD runs (`release` in `/api/core/changed`) (#296).
+- Een open pagina kan horen welke uitgave van MVD draait (`release` in `/api/core/changed`) (#296).
 
 ## 0.0.1-alpha.1 - 23-12-2026
 - MVD has version numbers from now on, and release steps: `docs/releases.md` (#236). The first is 0.0.1-alpha.1, shown in Settings > About.

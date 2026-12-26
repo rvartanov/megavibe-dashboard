@@ -1030,10 +1030,14 @@ def router(core: Core) -> APIRouter:
         return {"confirmed": len(covered)}
 
     @api.get("/changed")
-    def changed(who: CallerDep) -> dict[str, str]:
+    def changed(who: CallerDep, http: Request) -> dict[str, str]:
         """A mark that is another one after any change in MVD; an open page asks for it every
-        few seconds and reads its lists again only then. It tells nothing about the change."""
-        return {"mark": core.store.change_mark()}
+        few seconds and reads its lists again only then. It tells nothing about the change.
+        ``release`` is the version of the page's files, so an open page sees that it is old."""
+        return {
+            "mark": core.store.change_mark(),
+            "release": getattr(http.app.state, "release", ""),
+        }
 
     @api.get("/nav")
     def nav(who: CallerDep) -> list[dict[str, Any]]:
