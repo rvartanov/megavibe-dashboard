@@ -59,7 +59,8 @@ shows the question and the link. The asker takes a question back with `request_c
 `elsewhere` when the person answered in another place, `withdrawn` when it no longer matters.
 That is never a yes, and the person can put it back.
 
-**For an agent that asks:** one `request_create` per question, then stop; do not poll. The answer
+**For an agent that asks:** one `request_create` per question, then stop; do not poll. It answers with
+the `id`, `status` and `expires_at` only. The answer
 wakes the asker and the one who does the work. After a wake one call of `request_answers` gives
 every new answer once: the chosen option, the note and the `source` to go on in.
 

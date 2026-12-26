@@ -182,7 +182,8 @@ export function bindRequests(ctx, root, after, { wait = () => 0 } = {}) {
         const code = error?.detail?.code;
         card.querySelector("[data-said]").textContent = t(code === "strong_sign_in" ? "communication.request.strong"
           : error?.status === 202 ? "communication.error.waits"
-            : error?.status === 409 ? "communication.request.done_already" : "communication.request.failed");
+            : code === "old_page" ? "communication.request.old_page"
+              : error?.status === 409 ? "communication.request.done_already" : "communication.request.failed");
         return;
       }
       // The answer is recorded; a page that does not redraw must not read as a failure.

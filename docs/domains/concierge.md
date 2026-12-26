@@ -26,6 +26,7 @@ again with a note, unless a newer one about the same is open.
 | `core.token` | `agent:<name>` | `core.token.ending` (the agent's last token runs out within 7 days) | `core.token.renewed` |
 | `docs.date` | `register:<name>.<key>.<field>` | `docs.date.due` (a due date in a register is 30, 7 or 1 days away, or the days in its `warn_days`) | `docs.dates.checked` without it (the date moved, the entry retired) |
 | `security.vault_reads` | `agent:<name>` or `person:<name>` | `security.vault.reads_unusual` (a credential reaches the read limit, reads far more secrets than before, or makes many vault tokens) | by hand |
+| `security.vault_removed` | `agent:<name>` | `security.vault.removed_asked` (an agent asks for a secret that is in the bin) | `security.vault.removed_settled` (it was restored or erased) |
 | `concierge.overflow` | `estate:all` | a new case while 200 are open | by hand |
 
 Over the API and MCP a case has both: `kind` and `subject` as in the table, and `title`, the name

@@ -163,6 +163,7 @@ class Seed:
         self.machine(me)
         self.wiki_and_talk(me, agents["assistant-a"], agents["assistant-b"])
         self.approval(admin)
+        self.old_secrets(admin)
         for title, more in (("Look at the backup", {"due": self.at(days=-2)[:10]}), ("Plan", {})):
             self.call(me, "POST", "tasks/tasks", {"title": title, **more})
         service = {"name": "photos", "redirect_uris": ["https://photos.example.test/callback"]}
@@ -298,6 +299,26 @@ class Seed:
         asked = RequestContext("made-up", "MCP github_manage", body=json.dumps(step).encode())
         asker = self.core.identities.by_name("assistant-b")
         self.core.approvals.file(asker, action, scope, asked)
+
+    def old_secrets(self, admin: Any) -> None:
+        """A folder of the vault to clear out (``vault.mjs``), one item of it still in use."""
+        from mvd.core.identity import Kind
+        from mvd.security.service import Service
+
+        vault = Service().vault()
+        vault.create_folder("old")
+        for name in ("mail-password", "test-key", "unused-token"):
+            vault.put("old", name, "made-up")
+        for right in ("remove", "erase", "move"):
+            pattern = f"security.secret.{right}"
+            self.core.permissions.grant(admin, by=admin, bootstrap=True, pattern=pattern)
+        program = self.core.identities.add("program-a", Kind.AGENT)
+        self.core.permissions.grant(
+            program, by=admin, bootstrap=True, pattern="security.secret.read", scope="vault:old"
+        )
+        token = self.core.identities.issue_token(program.id, "made up")[1]
+        read = {"folder": "old", "name": "mail-password"}
+        self.call({"Authorization": f"Bearer {token}"}, "POST", "security/secrets/read", read)
 
     def questions(self, asker: dict[str, str], conversation: str) -> None:
         """Questions with options: open, to answer where it was asked, and answered there."""
