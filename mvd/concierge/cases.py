@@ -605,6 +605,7 @@ TOKEN = "core.token"  # noqa: S105 (a case kind, not a secret)
 DATE = "docs.date"
 DROPBOX = "files.dropbox"
 VAULT_READS = "security.vault_reads"
+VAULT_REMOVED = "security.vault_removed"
 
 
 def _date_subject(data: object) -> str | None:
@@ -794,6 +795,25 @@ def listen(cases: Cases, subscribe: Any) -> None:
             )
 
     subscribe("security.vault.reads_unusual", vault_reads)
+
+    def vault_removed(event: Event) -> None:
+        principal, folder = event.data.get("principal"), event.data.get("folder")
+        if isinstance(principal, str) and isinstance(folder, str):
+            cases.signal(
+                VAULT_REMOVED,
+                principal,
+                key="case.signal.vault_removed_asked",
+                data={"folder": folder},
+            )
+
+    def vault_settled(event: Event) -> None:
+        principal = event.data.get("principal")
+        if isinstance(principal, str):
+            how = "erased" if event.data.get("how") == "erased" else "back"
+            cases.clear(VAULT_REMOVED, principal, key=f"case.signal.vault_removed_{how}")
+
+    subscribe("security.vault.removed_asked", vault_removed)
+    subscribe("security.vault.removed_settled", vault_settled)
     subscribe("core.token.ending", token_ending)
     subscribe("core.token.renewed", token_renewed)
     subscribe("system.machine.silent", machine_silent)

@@ -18,6 +18,7 @@ from mvd.core.settings import Kind, SecretStore, Setting, TopicStatus
 from mvd.core.tools import Tool
 from mvd.security import github, web
 from mvd.security.actions import ACTIONS, OVERVIEW_READ, ROLES, SCOPE_TYPE, scope_ok
+from mvd.security.bin import BIN_DAYS, DEFAULT_BIN_DAYS
 from mvd.security.importer import SCHEMA
 from mvd.security.reads import (
     DEFAULT_ITEMS_PER_DAY,
@@ -73,6 +74,17 @@ SETTINGS = (
         minimum=1,
         maximum=1000,
         hint="settings.vault.items_per_day.hint",
+    ),
+    # How long a removed item waits in the bin before it is erased (:mod:`mvd.security.bin`).
+    Setting(
+        BIN_DAYS,
+        Kind.NUMBER,
+        "settings.vault.bin_days",
+        "vault",
+        default=DEFAULT_BIN_DAYS,
+        minimum=1,
+        maximum=3650,
+        hint="settings.vault.bin_days.hint",
     ),
 )
 

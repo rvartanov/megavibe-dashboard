@@ -104,6 +104,7 @@ from mvd.monitoring import importer as monitoring_importer
 from mvd.monitoring import model as monitoring_model
 from mvd.monitoring import registry as monitoring_registry_file
 from mvd.security import backup as security_backup
+from mvd.security import bin as security_bin
 from mvd.security import compat as security_compat
 from mvd.security import github as security_github
 from mvd.security import github_copy as security_github_copy
@@ -758,6 +759,11 @@ async def _send_wakes(core: Core) -> None:
                 await anyio.to_thread.run_sync(security_github_copy.tidy, core)
             except Exception:  # a full or missing disk must not stop the loop
                 log.exception("cleaning up copies of repositories failed")
+            try:
+                # Vault items that were removed long enough ago are erased.
+                await anyio.to_thread.run_sync(security_bin.tidy, core)
+            except Exception:  # a vault that cannot be opened must not stop the loop
+                log.exception("clearing the bin of the vault failed")
         await anyio.sleep(WAKE_INTERVAL)
 
 

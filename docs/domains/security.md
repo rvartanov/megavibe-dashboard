@@ -50,6 +50,8 @@ covers its items; a grant or an exception can also be for one item. `GET /places
 | `security.secret.read` | risky | read a value |
 | `security.secret.write` | risky | store or change a value |
 | `security.secret.move` | risky | move an item to another place; needed at the old and the new one ([below](#moving-an-item)) |
+| `security.secret.remove` | risky | move an item to the bin, restore it, and remove an empty folder ([below](#removing-an-item)) |
+| `security.secret.erase` | risky | erase an item in the bin for good; only a person decides |
 | `security.alias.remove` | risky | let the old address of a moved item go; only a person decides |
 | `security.token.manage` | risky | issue and revoke vault tokens (compatibility API, later) |
 | `security.github.read`, `.write`, `.workflows` | risky | get a GitHub token for one repository, on the scope `github:<owner>/<repository>` ([below](#github-tokens-per-role)) |
@@ -77,6 +79,9 @@ Under `/api/security`, JSON:
   `create_only` and the item exists.
 - `POST /secrets/move/plan` `{"folder","name","to_folder","to_name"?,"keep_out"?}`: what a move
   would change; `POST /secrets/move` (the same, and `accept`) moves ([below](#moving-an-item)).
+- `POST /secrets/uses` `{"items":[{"folder","name"}]}`: who read these items last, and their old
+  addresses. `POST /secrets/remove` `{"folder","name"}`: `{"id","erase_at"}`; `GET /bin`,
+  `POST /bin/<id>/restore`, `DELETE /bin/<id>` and `DELETE /folders/<folder>` ([below](#removing-an-item)).
 - `GET /reach?folder=&name=`: which roles, groups, people and agents reach a folder or an item, and
   how. It needs `core.role.read`; without `core.principal.read` it only counts those that are not a role.
 - `GET /roles/<id>`: what one role reaches. `GET /places?folder=`: the scopes of a folder and its items.
@@ -194,13 +199,48 @@ Secrets Service does not know old addresses, so the first move ends the way back
 this: an older MVD refuses the database, so going back means restoring the copy from before the upgrade.
 An existing install gives its first administrator the two new risky actions with `mvd init --top-up`.
 
+## Removing an item
+
+A removed item goes to the bin and stays there for `security.vault.bin_days` (30, at Settings > Vault).
+Nobody can read, change, move or search it meanwhile, and nothing else can take its address (409
+`in_bin`; a read answers 404 `in_bin` to whoever may read there).
+
+- **Restoring** puts it back at the same address, also when its folder was removed. Its rights, exceptions,
+  limits and old addresses waited for it, so exactly the same people and programs reach it again, with
+  the changes made to their rights since.
+- **Erasing** is for good: by a person with `security.secret.erase` and a recent passkey sign-in, or by MVD
+  itself after the set number of days. The item, the rights and exceptions that name it, and its old addresses
+  go. Backups keep the value until they expire. The counts of who read it stay for 30 days, for a leak that shows
+  later; a new item at the same address shows them too.
+- **Who sees the bin.** Whoever may see the name in its folder, with who removed it and who asked for it since.
+- **Still in use.** The first time an agent with the right to read asks for a removed item, a case opens at the
+  [Concierge](concierge.md); it closes when the items it asked for are restored or erased. The case names
+  the folder, the Vault page the item.
+- **An empty folder** goes at once; rights and exceptions given on it stay, and count again when a folder with
+  that name is made (409 `folder_not_empty` when an item or a folder is in it). The folder `mvd/` cannot
+  be removed, nor an item in it. An item is removed at the address where it is, not at an old one (409 `by_old_address`).
+
+On the Vault page several items of a folder can be chosen, to remove or to move. Each is a request of its own, with
+its own check and audit entry, so one that fails stops no other. The audit log has the folder and the item's mark,
+as for a read, and the id in the bin.
+
+Like a move, a removal first commits in MVD's database and then changes the vault; when it is cut off in
+between, the item is shut and the next request finishes it. When the vault file and the database are from
+different moments and the value is in neither place, the item leaves the bin, and the log says `value is
+gone`. MVD erases nothing by itself
+whose value is back at its address; a person can. In the vault file a removed item sits in a hidden folder under a random name. Security migration 4 came
+with this: an older MVD refuses the database, so going back means restoring the copy of the vault and of MVD's
+database from before the upgrade, together. An existing install gives nobody the two new actions by itself.
+
 ## MCP tools
 
 An agent reaches the vault over the MCP server (`/mcp`) with the same actions, scopes, modes
 and audit as the API: `vault_folders`, `vault_items {folder}`, `vault_search {query}`,
 `vault_read {folder,name}`, `vault_write {folder,name,secret,create_only?}` and
 `vault_move {folder,name,to_folder,to_name?,keep_out?,plan_only?}`, which only shows the plan unless
-`plan_only` is false. `vault_folder_create {name}` makes a folder. A tool is listed
+`plan_only` is false. `vault_folder_create {name}` makes a folder, `vault_folder_remove {name}` removes an
+empty one. `vault_remove {folder,name}` moves an item to the bin, `vault_bin` lists the bin and `vault_restore {id}`
+puts an item back; there is no tool to erase one. A tool is listed
 only when the caller may do its action somewhere; reading or writing a value needs a grant
 that names the action exactly and covers the folder, so a role gets values per folder only.
 A grant in mode `approve` returns `approval_required`; the agent sends the same call again with
@@ -430,7 +470,8 @@ item use an explicit Save; values keep their line breaks (a key file, for exampl
 for a passkey confirmation in place and then repeats the step. Search looks in names only.
 The folder `mvd/` shows a shield and "Used by MVD itself": its item names without Show,
 Change or Add, and a link to Settings. Under each item stands who can reach it, with a form to
-move it; under a folder who can reach the folder; at the bottom the old addresses. The page of a role
+move it; under a folder who can reach the folder; at the bottom the bin and the old addresses. Items
+of a folder can be chosen together, to remove or to move; removing first shows who read them last, and can be undone at once. The page of a role
 has a card Vault: which folders and items the role reaches, reading only or also changing, and whether
 it is free, reports or asks first. The page uses the API above and holds no rights of its
 own.

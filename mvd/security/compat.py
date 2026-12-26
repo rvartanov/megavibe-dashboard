@@ -44,7 +44,7 @@ from mvd.security import actions
 from mvd.security.actions import folder_scope
 from mvd.security.importer import PREFIX as TOKEN_PREFIX
 from mvd.security.importer import SERVICE_PRINCIPAL, plan_for
-from mvd.security.places import Place, Places
+from mvd.security.places import InBin, Place, Places
 from mvd.security.reads import Reads, TooManyReads
 from mvd.security.secrets import reserved
 from mvd.security.service import NotConfigured, Service, Settings
@@ -276,6 +276,9 @@ def compat_app(
             return limited
         except (_Denied, PermissionError):
             return _error(403, "denied")
+        except InBin:
+            # A new item there would fall under the rights of the removed one.
+            return _error(409, "in_bin") if path == "put" else _error(404, "not_found")
         except (KeyError, VaultNotFound):
             return _error(404, "not_found")
         except NotConfigured:
@@ -380,6 +383,7 @@ def compat_app(
                 who, at, p, "write", lambda: vault.put(p.folder, p.name, form["value"])
             ),
             _Denied,
+            needs=False,
         )
         return _answer(200, {"saved": True})
 
