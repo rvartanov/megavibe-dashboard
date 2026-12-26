@@ -945,6 +945,7 @@ def create_app(core: Core, public_listener: bool = False) -> FastAPI:
     app.router.routes.append(Route(MCP_PATH, mcp, methods=["GET", "POST", "DELETE"]))
     app.router.routes.append(Route(MCP_URL_PATH, mcp, methods=["GET", "POST", "DELETE"]))
     release = Release(ui.STATIC)
+    app.state.release = release.version
     app.add_api_route("/", release.index, include_in_schema=False)
     app.add_api_route(
         "/static/v-{version}/{name:path}",

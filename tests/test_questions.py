@@ -281,6 +281,12 @@ def test_the_mark_changes_with_what_changed(estate: Estate) -> None:
     assert mark() != before
 
 
+def test_the_page_hears_which_release_runs(estate: Estate) -> None:
+    browser = _browser(estate.core, estate.person.id)
+    release = browser.get("/api/core/changed").json()["release"]
+    assert f"/static/v-{release}/app.js" in browser.get("/").text
+
+
 def test_an_agent_is_called_only_for_what_it_did_not_read(estate: Estate) -> None:
     wakes = estate.core.wakes
     for who in (estate.asker, estate.worker):
