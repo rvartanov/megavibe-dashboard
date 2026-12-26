@@ -35,6 +35,7 @@ import { showApprovals } from "/static/approvals.js";
 import { showReception } from "/static/reception.js";
 import { bindPageTools } from "/static/page_tools.js";
 import { inBackground, keepLive } from "/static/live.js";
+import { keepRelease, pageLeft, stepTaken } from "/static/new_release.js";
 import { loadWaiting, waitingCount } from "/static/waiting.js";
 
 // Signed-in browsers hold an HttpOnly session cookie; script never sees a secret.
@@ -44,6 +45,7 @@ const icons = new Map();
 applyStoredTheme();
 
 async function json(url, options = {}) {
+  if (options.method && options.method !== "GET") stepTaken();
   const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
   const response = await fetch(url, { ...options, headers });
   if (response.status === 401 && !options.keepOn401) throw Object.assign(new Error("signin"), { signin: true });
@@ -571,6 +573,7 @@ const live = keepLive({
   // Before the sign-in there is nothing to keep up to date.
   changed: () => (!me ? null : waiting?.connected() ? waiting.refresh(inBackground(json)) : countWaiting(inBackground(json))),
   state: (name) => { if (waiting?.connected()) waiting.state(name); },
+  released: keepRelease({ t, box: document.getElementById("new-release") }),
 });
 
 async function countWaiting(read = json) {
@@ -591,7 +594,10 @@ const pageNow = () => (pageFromHash(location.hash) === "dashboard" ? "reception"
 
 // True when the page could be read and drawn.
 async function route() {
-  if (location.hash !== drawn) window.scrollTo(0, 0);
+  if (location.hash !== drawn) {
+    window.scrollTo(0, 0);
+    pageLeft();
+  }
   const address = location.hash;
   drawn = location.hash;
   // Pages that got another address keep their old one working (docs/design/product.md 2.6).

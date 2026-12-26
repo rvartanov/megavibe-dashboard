@@ -100,7 +100,8 @@ class Estate:
             "action": "Copy build 12 to the public site.",
             **more,
         }
-        return dict(self.call(self.asker, "request_create", **args)["request"])
+        made = self.call(self.asker, "request_create", **args)["request"]
+        return dict(self.call(self.asker, "request_get", request=made["id"])["request"])
 
     def decide(self, rid: str, approve: bool = True, note: str = "") -> Any:
         return _browser(self.core, self.person.id).post(

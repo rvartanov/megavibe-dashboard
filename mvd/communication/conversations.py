@@ -185,6 +185,10 @@ class ConversationError(ValueError):
     """A request about a conversation that cannot be done as asked."""
 
 
+class OldPage(ConversationError):
+    """An answer from a page that does not know what the question takes."""
+
+
 class NotAssignee(ConversationError):
     """Only the member a task is given to moves it; the hub's ``/v0`` answers this 403."""
 
