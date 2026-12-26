@@ -70,6 +70,36 @@ try {
   await page.locator('main [role="alert"] [data-boot-again]').waitFor();
   assert.match(await page.locator("main").innerText(), /MVD did not start/);
   assert.ok(problems.length, "an old script next to new ones went unnoticed");
+
+  // A page that stays open takes the update by itself, but not while something is not saved.
+  await put("first");
+  const phone = await browser.newContext({ ...ANSWERED, storageState: state, locale: "en-GB", viewport: { width: 390, height: 844 } });
+  const open = await phone.newPage();
+  const wrong = [];
+  open.on("pageerror", (error) => wrong.push(error.message));
+  const runs = () => open.evaluate(() => document.querySelector('script[type="module"]').src.match(/v-([0-9a-f]+)/)[1]);
+  const becomes = (version) => open.waitForFunction((v) => document.querySelector('script[type="module"]')?.src.includes(v) && document.querySelector("main h1"), version, { timeout: 15_000 });
+  await open.goto(`${base}/#/reception`);
+  await open.locator("#waiting-fresh").filter({ hasText: /\d\d:\d\d/ }).waitFor();
+  assert.equal(await runs(), first);
+  await put("second");
+  await becomes([...now][0]);
+  assert.equal(await open.evaluate(() => location.hash), "#/reception");
+
+  await open.evaluate(() => { location.hash = "#/vault"; });
+  const field = open.locator("main input[type=search], main input").first();
+  await field.waitFor();
+  await field.fill("half a word");
+  await put("first");
+  const told = open.locator("#new-release");
+  await told.getByText("MVD has been updated.").waitFor({ timeout: 15_000 });
+  await open.waitForTimeout(3500); // one more look
+  assert.equal(await field.inputValue(), "half a word", "what was typed is gone");
+  assert.equal(await runs(), [...now][0]);
+  assert.equal(await open.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await told.locator("button").click();
+  await becomes(first);
+  assert.deepEqual(wrong, []);
   console.log(`${name} release: 0 problems`);
 } finally {
   await browser.close();

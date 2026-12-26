@@ -10,7 +10,8 @@ export const inBackground = (json) => (url) => json(url, { headers: { "MVD-Backg
 
 // ``changed()`` reads the lists again (a promise; false when one failed). ``state(name)`` hears "live", "offline" or
 // "signin" (the session ended). ``wake()`` starts it again after a sign-in.
-export function keepLive({ json, changed, state }) {
+// ``released(version)`` hears which release MVD runs.
+export function keepLive({ json, changed, state, released }) {
   const read = inBackground(json);
   let mark = null;
   let readAt = 0;
@@ -21,7 +22,8 @@ export function keepLive({ json, changed, state }) {
     if (busy || ended || !visible()) return;
     busy = true;
     try {
-      const { mark: now } = await read("/api/core/changed");
+      const { mark: now, release } = await read("/api/core/changed");
+      released(release);
       if (now !== mark || Date.now() - readAt >= AT_LEAST_MS) {
         // What could not be read is tried again at the next look.
         if ((await changed()) !== false) mark = now;

@@ -39,6 +39,7 @@ from mvd.communication.conversations import (
     Conversations,
     Message,
     NotFound,
+    OldPage,
     TooMany,
     clean_text,
 )
@@ -594,7 +595,7 @@ class Requests:
                 status = said = "approved" if approve else "refused"
             else:
                 if approve is not None or standing is not None:
-                    raise ConversationError("this question takes one of its options, or a note")
+                    raise OldPage("this question takes one of its options, or a note")
                 if choice is None and not extra:
                     raise ConversationError("choose an option or write an answer")
                 if choice is not None and not 0 <= choice < len(found.options):

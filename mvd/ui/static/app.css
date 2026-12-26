@@ -39,6 +39,8 @@
 .mvd-page{display:flex;flex-direction:column;min-width:0;width:100%}
 .mvd-page-tools{display:flex;flex-wrap:wrap;align-items:center;gap:0 var(--space-3);width:100%;max-width:calc(var(--content) + 32px);margin:0 auto;padding:var(--space-3) 16px 0}
 .mvd-page-tools[hidden]{display:none}
+.mvd-new-release{width:100%;max-width:calc(var(--content) + 32px);margin:0 auto;padding:0 16px}
+.mvd-new-release:not(:empty){padding-top:var(--space-3)}
 .mvd-page-tools .ds-page-tools{margin:0}
 .mvd-page-tools__warning{flex-basis:100%;margin:0}
 .mvd-signin{max-width:var(--entry-width);margin-inline:auto}
