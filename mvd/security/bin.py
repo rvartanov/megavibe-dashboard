@@ -239,8 +239,8 @@ class Bin:
             except VaultNotFound:
                 # In neither place: the vault file is from another moment than the database.
                 log.error("the value of a removed vault item is gone (%s)", item)
-                target = f"{one.scope} bin={item}"
-                self._core.audit.append("system:mvd", SECRET_REMOVE, target, "value is gone")
+                target = f"{one.scope} bin={item} value is gone"
+                self._core.audit.append("system:mvd", SECRET_REMOVE, target, "failed")
             if how == "erased":
                 # At its address too, for a vault file from before the removal: nothing else
                 # can be there while this row stands.
@@ -323,6 +323,12 @@ class Bin:
                 data = {"principal": f"{found.kind.value}:{found.name}", "how": how}
                 self._core.events.publish(SETTLED, "system:mvd", data)
 
+    def at_its_address(self, one: Binned) -> bool:
+        try:
+            return one.name in self._vault.names(one.folder)
+        except VaultNotFound:
+            return False
+
     def strays(self) -> int:
         """Values in the hidden folder that nothing here knows: the vault file and the database
         are from different moments."""
@@ -345,11 +351,13 @@ def tidy(core: Core, settings: Settings | None = None) -> int:
         return 0
     held = Bin(core, vault)
     held.settle()
-    if strays := held.strays():
-        log.warning("%d removed vault items are not known in the database", strays)
     gone = 0
     for one in held.all():
         if held.erase_at(one) > datetime.now(UTC):
+            continue
+        if held.at_its_address(one):
+            # The vault file is from another moment than the database: a person decides.
+            log.warning("a removed vault item is at its old address, not erased (%s)", one.id)
             continue
         with suppress(VaultNotFound):  # restored or erased just now
             with core.store.atomic():
@@ -359,4 +367,9 @@ def tidy(core: Core, settings: Settings | None = None) -> int:
             gone += 1
     if gone:
         held.settle()
+    try:
+        if strays := held.strays():
+            log.warning("%d removed vault items are not known in the database", strays)
+    except VaultError as exc:
+        log.warning("the bin of the vault cannot be compared: %s", type(exc).__name__)
     return gone

@@ -227,7 +227,8 @@ as for a read, and the id in the bin.
 Like a move, a removal first commits in MVD's database and then changes the vault; when it is cut off in
 between, the item is shut and the next request finishes it. When the vault file and the database are from
 different moments and the value is in neither place, the item leaves the bin, and the log says `value is
-gone`. In the vault file a removed item sits in a hidden folder under a random name. Security migration 4 came
+gone`. MVD erases nothing by itself
+whose value is back at its address; a person can. In the vault file a removed item sits in a hidden folder under a random name. Security migration 4 came
 with this: an older MVD refuses the database, so going back means restoring the copy of the vault and of MVD's
 database from before the upgrade, together. An existing install gives nobody the two new actions by itself.
 

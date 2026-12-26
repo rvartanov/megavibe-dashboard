@@ -386,6 +386,17 @@ def test_erasing_reaches_a_value_that_is_back_at_its_address(
     assert ITEM["name"] not in vault.names("demo")
 
 
+def test_only_a_person_erases_a_value_that_is_back_at_its_address(
+    core: Core, client: TestClient, settings: Settings, vault: Vault
+) -> None:
+    item = remove(client, cleaner(core)).json()["id"]
+    vault.move((BIN_FOLDER, item), ("demo", ITEM["name"]))
+    with core.store.transaction() as conn:
+        conn.execute("UPDATE vault_bin SET removed_at = '2026-01-01T00:00:00+00:00'")
+    assert tidy(core, settings) == 0
+    assert ITEM["name"] in vault.names("demo")
+
+
 def test_a_value_that_is_gone_blocks_nothing(core: Core, client: TestClient, vault: Vault) -> None:
     boss = cleaner(core)
     item = remove(client, boss).json()["id"]

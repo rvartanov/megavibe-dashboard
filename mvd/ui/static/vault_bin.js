@@ -169,14 +169,15 @@ export function bindPicking(ctx, body, folder, page) {
     const undo = box.querySelector("[data-undo]");
     if (!undo) return;
     undo.focus();
-    const back = eachOf(done, (one) => send(ctx, `${API}/bin/${encodeURIComponent(one.id)}/restore`, "POST"), page.stops);
+    const back = eachOf(done, async (one) => ({ ...one, ...(await send(ctx, `${API}/bin/${encodeURIComponent(one.id)}/restore`, "POST")) }), page.stops);
     undo.addEventListener("click", () => {
       undo.disabled = true;
       page.run(async () => {
         const result = await back();
         await page.reload(folder);
         await page.refreshBin();
-        page.status([t("vault.select.undone", { count: result.done.length }), failedText(result)].filter(Boolean).join(" "));
+        const waits = result.done.filter((one) => !one.restored).map((one) => t("vault.bin.on_its_way", one));
+        page.status([t("vault.select.undone", { count: result.done.length - waits.length }), ...waits, failedText(result)].filter(Boolean).join(" "));
       }, box).finally(() => { undo.disabled = false; });
     });
   }
@@ -238,7 +239,14 @@ export function bindBin(ctx, box, page) {
     const url = `${API}/bin/${encodeURIComponent(row.dataset.binned)}`;
     const { folder, name } = row.dataset;
     row.querySelector("[data-restore]")?.addEventListener("click", () => page.run(async () => {
-      const { restored } = await send(ctx, `${url}/restore`, "POST");
+      let restored;
+      try {
+        ({ restored } = await send(ctx, `${url}/restore`, "POST"));
+      } catch (error) {
+        if (error.detail?.code !== "value_gone") throw error;
+        await page.refreshBin(); // it left the bin, and its row with it
+        return page.status(page.errorText(error));
+      }
       await page.redraw(t(restored ? "vault.bin.restored" : "vault.bin.on_its_way", { name, folder }));
     }, row));
     row.querySelector("[data-erase]")?.addEventListener("click", () => page.run(async () => {
