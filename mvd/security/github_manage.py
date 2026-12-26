@@ -114,6 +114,7 @@ CREATE = "repository.create"
 COPY = "repository.copy"
 DELETE = "repository.delete"
 VISIBILITY = "repository.visibility"
+RENAME = "repository.rename"
 
 OPERATIONS: Mapping[str, Operation] = {
     # the repository as a whole
@@ -142,7 +143,7 @@ OPERATIONS: Mapping[str, Operation] = {
         must=frozenset({"visibility"}),
         asks=actions.GITHUB_VISIBILITY,
     ),
-    "repository.rename": Operation(
+    RENAME: Operation(
         "PATCH",
         "",
         _ADMIN,
@@ -389,7 +390,7 @@ def _check_step(operation: str, sent: Mapping[str, Any]) -> None:
         raise ValueError("copy is the name of a copy, from repository.copy")
     if operation == VISIBILITY and sent["visibility"] not in ("public", "private"):
         raise ValueError("visibility is public or private")
-    if operation == "repository.rename":
+    if operation == RENAME:
         if not isinstance(sent["name"], str):
             raise ValueError("name is a text")
         repository(f"x/{sent['name']}")
@@ -476,7 +477,7 @@ def asked(
     _check_step(operation, sent)
     target = "".join(f" {k}={parts[k]}" for k in ("environment", "name", "number") if k in parts)
     fields = f" fields={','.join(sorted(sent))}" if sent else ""
-    if operation in (VISIBILITY, "repository.rename"):
+    if operation in (VISIBILITY, RENAME):
         fields = " to=" + str(*sent.values())
     if operation == DELETE:
         fields = f" copy={sent['copy']}"

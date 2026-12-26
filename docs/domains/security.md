@@ -357,7 +357,7 @@ sign-in from the last five minutes.
 
 Refusals are those of a token, and `github_no_permission` (names what the App lacks),
 `github_refused` (with GitHub's own reason), `github_public_runner`, `github_id_first`, `github_copy_first`,
-`github_copy_misses`, `github_copy_busy`, `github_exists` and `github_name_granted` (409), `github_copy_failed`, and `github_unsure`: GitHub did
+`github_copy_misses`, `github_copy_busy`, `github_exists`, `github_name_granted` and `github_name_excepted` (409), `github_copy_failed`, and `github_unsure`: GitHub did
 not answer a change, so look whether it was done before you retry. The audit log has each request
 twice, asked and the outcome, with the operation, its target and the names of the fields.
 
@@ -399,6 +399,12 @@ of its own and takes a person's yes, every time:
 `repository`: GitHub's own number, which stays with a repository when its name goes to another one.
 Without it the answer is `github_id_first`, which says the number. MVD compares it before it asks the
 person and again right before the step.
+
+**A new name with rights on it is refused** (409 `github_name_granted`), as for [a new repository](#a-new-repository):
+end those rights first. The same goes when somebody has rights on all but this repository (`github_name_excepted`): make
+that exception for the new name first, or they would get in. MVD looks before it asks the person and again before the yes
+is used. The rights on the old name, also stricter ones that ask or report first, do not go along: give them on the new name after the change, and end the old ones,
+which also stand in the way of changing the name back.
 
 **The yes, in one of two ways:**
 

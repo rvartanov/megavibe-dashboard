@@ -276,6 +276,77 @@ def test_another_repository_at_the_last_moment(core: Core, client: TestClient, h
     assert hub.done == []
 
 
+@pytest.mark.parametrize("said", [None, SAID])
+@pytest.mark.parametrize("right", ["write", "manage", "rename"])
+def test_a_new_name_with_rights_on_it_is_refused(
+    core: Core, client: TestClient, hub: Hub, said: Any, right: str
+) -> None:
+    auth = agent(core, "a", may("rename"))
+    agent(core, "b", {**may(right), "scope": "github:acme/new"})
+    answer = do(client, auth, "repository.rename", body={"name": "New"}, said=said)
+    assert why(answer) == (409, "github_name_granted")
+    assert hub.done == []
+    who = core.identities.by_name("a")
+    assert who is not None
+    assert core.approvals.requested_by(who) == []  # nobody was asked
+
+
+def test_an_exception_on_the_old_name_is_not_left_behind(
+    core: Core, client: TestClient, hub: Hub
+) -> None:
+    auth = agent(core, "a", may("rename"))
+    other = core.identities.add("b", Kind.AGENT)
+    given = {**may("write"), "scope": "github:acme"}
+    old = core.permissions.grant(
+        other, by=other, bootstrap=True, **given, excluded=("github:acme/app",)
+    )
+    asked = {"body": {"name": "new"}, "said": SAID}
+    answer = do(client, auth, "repository.rename", **asked)
+    assert why(answer) == (409, "github_name_excepted")
+    assert hub.done == []
+    core.permissions.revoke(old.id, by=approver(core))
+    both = ("github:acme/app", "github:acme/new")
+    core.permissions.grant(other, by=other, bootstrap=True, **given, excluded=both)
+    assert do(client, auth, "repository.rename", **asked).status_code == 200
+
+
+def test_a_letter_that_only_looks_plain_is_refused(
+    core: Core, client: TestClient, hub: Hub
+) -> None:
+    auth = agent(core, "a", may("rename"))
+    answer = do(client, auth, "repository.rename", body={"name": "boo\u212a"}, said=SAID)
+    assert answer.status_code == 400
+    assert not hub.done
+
+
+def test_rights_that_come_after_the_yes_stop_it_too(
+    core: Core, client: TestClient, hub: Hub
+) -> None:
+    auth = agent(core, "a", may("rename"))
+    asked = {"body": {"name": "new"}}
+    ident = do(client, auth, "repository.rename", **asked).json()["detail"]["approval"]
+    core.approvals.decide(ident, approver(core), approve=True)
+    other = core.identities.add("b", Kind.AGENT)
+    given = {**may("write"), "scope": "github:acme/new"}
+    grant = core.permissions.grant(other, by=other, bootstrap=True, **given)
+    ahead = {**auth, "MVD-Approval": ident}
+    assert why(do(client, ahead, "repository.rename", **asked)) == (409, "github_name_granted")
+    assert hub.done == []
+    # The yes was not used up.
+    core.permissions.revoke(grant.id, by=approver(core))
+    assert do(client, ahead, "repository.rename", **asked).status_code == 200
+
+
+def test_a_name_may_change_its_capitals_and_a_right_for_all_is_no_hindrance(
+    core: Core, client: TestClient, hub: Hub
+) -> None:
+    auth = agent(core, "a", may("rename"))
+    agent(core, "b", {**may("write"), "scope": "github:acme"})
+    for name in ("App", "new"):
+        answer = do(client, auth, "repository.rename", body={"name": name}, said=SAID)
+        assert answer.status_code == 200, answer.text
+
+
 @pytest.mark.parametrize("code", [500, None])
 def test_one_yes_never_runs_twice(
     core: Core, client: TestClient, hub: Hub, code: int | None

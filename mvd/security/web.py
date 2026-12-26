@@ -135,6 +135,7 @@ _FIRST = (
     "github_copy_busy",
     "github_exists",
     "github_name_granted",
+    "github_name_excepted",
 )
 
 
@@ -192,10 +193,7 @@ def github_token(core: Core, who: Principal, repository: str, access: str) -> di
     return issued.to_json()
 
 
-def _nobody_waits(core: Core, scope: str) -> None:
-    """A new repository falls under no grant that names it already: that one was given for an
-    earlier repository of this name. A grant for all of the owner's is meant for new ones too, and
-    the limit of a token gives nothing by itself: it only leaves less of such a grant."""
+def _github_held(core: Core) -> list[Grant | HolderGrant]:
     held: list[Grant | HolderGrant] = []
     for one in core.identities.all():
         held += core.permissions.grants_of(one.id)
@@ -203,11 +201,30 @@ def _nobody_waits(core: Core, scope: str) -> None:
         held += core.permissions.holder_grants(Holder("role", role.id))
     for group in core.roles.groups():
         held += core.permissions.holder_grants(group.holder)
-    if any(g.scope == scope and g.pattern != actions.GITHUB_CREATE for g in held):
+    return held
+
+
+def _nobody_waits(core: Core, scope: str) -> None:
+    """A repository gets no name, new or by renaming, that a grant names already: that one was
+    given for an earlier repository of this name. A grant for all of the owner's is meant for new
+    ones too, and the limit of a token gives nothing by itself: it only leaves less of such a
+    grant."""
+    if any(g.scope == scope and g.pattern != actions.GITHUB_CREATE for g in _github_held(core)):
         raise github.GithubError(
             "github_name_granted",
             "there are rights on this name already, for an earlier repository: end those first"
             " or choose another name",
+        )
+
+
+def _nobody_gets_in(core: Core, scope: str, becomes: str) -> None:
+    """A repository leaves no exception behind with its name: whoever has all but this one would
+    get it under the new name."""
+    if any(scope in g.excluded and becomes not in g.excluded for g in _github_held(core)):
+        raise github.GithubError(
+            "github_name_excepted",
+            "somebody has rights on all but this repository, by its name: make the same exception"
+            " for the new name first",
         )
 
 
@@ -253,6 +270,13 @@ def github_manage_one(core: Core, who: Principal, body: ManageRequest) -> dict[s
                     _nobody_waits(core, scope)
                 else:
                     github_manage.ready(asking, data, owner, name, wanted, body.repository_id)
+                    if wanted.operation == github_manage.RENAME:
+                        # Other capitals are the same name here, with its own rights on it.
+                        new_name = (wanted.body or {})["name"]
+                        becomes = github.scope_of(*github.repository(f"{owner}/{new_name}"))
+                        if becomes != scope:
+                            _nobody_waits(core, becomes)
+                            _nobody_gets_in(core, scope, becomes)
             except github.GithubError as exc:
                 core.audit.append(who.actor, action, f"{scope} {detail} {exc.code}", "failed")
                 raise

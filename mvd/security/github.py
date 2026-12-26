@@ -122,7 +122,8 @@ UNUSABLE = ("github_settings_invalid", "the GitHub App settings do not work: Set
 
 def repository(text: object) -> tuple[str, str]:
     """``owner/name`` in lower case, or ``ValueError``."""
-    if not isinstance(text, str):
+    # Some other letters turn into a plain one in lower case (the Kelvin sign into k).
+    if not isinstance(text, str) or not text.isascii():
         raise ValueError("a repository is owner/name")
     owner, slash, name = text.lower().partition("/")
     if (
