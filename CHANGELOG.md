@@ -122,6 +122,8 @@
 - Een pagina die openstaat terwijl MVD wordt bijgewerkt, laadt zichzelf opnieuw. Is er iets getypt dat nog niet is opgeslagen, of is er net iets gedaan, dan zegt hij "MVD is bijgewerkt" met een knop. Een antwoord vanaf een te oude pagina zegt dat, in de taal van de lezer (#296).
 - `request_create` answers with the id, status and end date only, not with the whole question; `request_get` has the rest (#296).
 - `request_create` antwoordt alleen met het nummer, de status en de einddatum, niet met de hele vraag; `request_get` heeft de rest (#296).
+- Renaming a repository at GitHub through MVD is refused when rights exist on the new name already, as for a new repository: those were given for an earlier one (#316).
+- Een repository bij GitHub hernoemen via MVD wordt geweigerd als er al rechten op de nieuwe naam bestaan, net als bij een nieuwe repository: die zijn voor een eerdere gegeven (#316).
 
 ## 0.0.1-alpha.1 - 23-12-2026
 - MVD has version numbers from now on, and release steps: `docs/releases.md` (#236). The first is 0.0.1-alpha.1, shown in Settings > About.

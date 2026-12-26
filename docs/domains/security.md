@@ -400,6 +400,10 @@ of its own and takes a person's yes, every time:
 Without it the answer is `github_id_first`, which says the number. MVD compares it before it asks the
 person and again right before the step.
 
+**A new name with rights on it is refused** (409 `github_name_granted`), as for [a new repository](#a-new-repository):
+end those rights first. MVD looks before it asks the person and again before the yes is used. The rights on the old
+name do not go along: give them on the new name after the change.
+
 **The yes, in one of two ways:**
 
 1. **In MVD.** The answer is `202` with the id of an approval. The person sees the step and the

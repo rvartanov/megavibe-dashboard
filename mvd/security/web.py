@@ -193,9 +193,10 @@ def github_token(core: Core, who: Principal, repository: str, access: str) -> di
 
 
 def _nobody_waits(core: Core, scope: str) -> None:
-    """A new repository falls under no grant that names it already: that one was given for an
-    earlier repository of this name. A grant for all of the owner's is meant for new ones too, and
-    the limit of a token gives nothing by itself: it only leaves less of such a grant."""
+    """A repository gets no name, new or by renaming, that a grant names already: that one was
+    given for an earlier repository of this name. A grant for all of the owner's is meant for new
+    ones too, and the limit of a token gives nothing by itself: it only leaves less of such a
+    grant."""
     held: list[Grant | HolderGrant] = []
     for one in core.identities.all():
         held += core.permissions.grants_of(one.id)
@@ -252,6 +253,12 @@ def github_manage_one(core: Core, who: Principal, body: ManageRequest) -> dict[s
                 if step is None:
                     _nobody_waits(core, scope)
                 else:
+                    if wanted.operation == github_manage.RENAME:
+                        # Other capitals are the same name here, with its own rights on it.
+                        new_name = (wanted.body or {})["name"]
+                        becomes = github.scope_of(*github.repository(f"{owner}/{new_name}"))
+                        if becomes != scope:
+                            _nobody_waits(core, becomes)
                     github_manage.ready(asking, data, owner, name, wanted, body.repository_id)
             except github.GithubError as exc:
                 core.audit.append(who.actor, action, f"{scope} {detail} {exc.code}", "failed")
