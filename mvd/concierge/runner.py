@@ -121,7 +121,7 @@ READS = frozenset(
         "vault_folders",
         "vault_items",
         "vault_search",
-}
+    }
 )
 # Reads that are the first half of a change, so only for whoever may change something.
 PREVIEWS = frozenset({"dns_change_preview", "machine_route_preview", "system_route_preview"})
