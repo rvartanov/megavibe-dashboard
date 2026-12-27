@@ -8,7 +8,8 @@
 
 For a person in the browser. How old a value is comes from the audit log, which has every write and
 every move by the mark of the item; nothing extra is stored. Where the log says nothing about an
-item, its value is at least as old as the log: the answer says so (``exact`` is false).
+item, its value was there when the vault was first used here: the answer says so (``exact`` is
+false).
 """
 
 from __future__ import annotations
@@ -23,13 +24,15 @@ from fastapi import APIRouter, HTTPException, Request, status
 from mvd.core.context import Core
 from mvd.core.identity import Kind, Principal
 from mvd.core.permissions import Mode
+from mvd.core.storage import utc_now
 from mvd.core.web import CallerDep, audit_refusal
 from mvd.security import actions
 from mvd.security.actions import item_scope, split_scope
 from mvd.security.details import Facts
-from mvd.security.places import Places
+from mvd.security.places import LOOKS, Places
 from mvd.security.reads import HISTORY_DAYS, HOUR
 from mvd.security.secrets import reserved
+from mvd.security.vault import VaultError
 
 OLD_DAYS = 180
 SOON_DAYS = 30
@@ -43,9 +46,19 @@ class Ages:
 
     def __init__(self, core: Core) -> None:
         with core.store.reading() as conn:
-            row = conn.execute("SELECT time FROM audit_log ORDER BY seq LIMIT 1").fetchone()
-        # Nothing before this was recorded.
-        self.start = str(row[0]) if row else datetime.now(UTC).isoformat()
+            first = conn.execute(
+                "SELECT time FROM audit_log WHERE outcome = 'ok'"
+                " AND substr(target, 1, 6) = 'vault:' ORDER BY seq LIMIT 1"
+            ).fetchone()
+            brought = conn.execute(
+                "SELECT time FROM audit_log WHERE outcome = 'ok' AND action = ?"
+                " AND substr(target, 1, 20) = 'vault import tokens=' ORDER BY seq DESC LIMIT 1",
+                (actions.TOKEN_MANAGE,),
+            ).fetchone()
+        # Of what happened to the vault before this nothing is known: not before it was first
+        # used here, and not before it was brought over from the Secrets Service.
+        known = [str(row[0]) for row in (first, brought) if row]
+        self.start = max(known) if known else utc_now()
         self._changed: dict[str, tuple[str, bool]] = {}
         # A write that was recorded for a folder only: it can have been any item in it.
         self._folder: dict[str, str] = {}
@@ -64,10 +77,13 @@ class Ages:
     def _write(self, target: str, time: str) -> None:
         scope, _, what = target.partition(" ")
         place = split_scope(scope)
-        if place is None or what.startswith("details "):
-            return
+        if place is None or what.startswith(("details ", "folder create ")):
+            return  # not a value
         folder, mark = place
-        if mark is None:
+        if mark is not None and what.startswith("restore earlier value "):
+            # Older than the value it replaced.
+            self._changed[mark] = (self.of(folder, mark)[0], False)
+        elif mark is None:
             self._folder[folder] = time
         else:
             self._changed[mark] = (time, True)
@@ -102,16 +118,28 @@ def _visible(places: Places, who: Principal) -> list[tuple[str, str]]:
     return [(folder, name) for folder in folders for name in places.items(who, folder)]
 
 
+def _known(
+    core: Core, who: Principal, places: Places, since: datetime
+) -> tuple[list[tuple[str, str, str]], Ages, set[str]]:
+    """The items with their marks, their ages and what was read, all from between two moves: an
+    item that moves meanwhile would be one that the log knows nothing of."""
+    for _ in range(LOOKS):
+        before = places.moves()
+        marked = [(f, n, places.vault.item_mark(f, n)) for f, n in _visible(places, who)]
+        ages, used = Ages(core), _used(core, since)
+        if places.moves() == before:
+            return [one for one in marked if one[2] not in before[1]], ages, used
+    raise VaultError("items keep moving")
+
+
 def look(core: Core, who: Principal, places: Places, now: datetime) -> dict[str, Any]:
-    ages = Ages(core)
     since = now - timedelta(days=HISTORY_DAYS)
-    used = _used(core, since)
+    items, ages, used = _known(core, who, places, since)
     noted = places.vault.all_details()
     today, soon = now.date().isoformat(), (now + timedelta(days=SOON_DAYS)).date().isoformat()
     old = now - timedelta(days=OLD_DAYS)
     found = []
-    for folder, name in _visible(places, who):
-        mark = places.vault.item_mark(folder, name)
+    for folder, name, mark in items:
         facts = noted.get((folder, name), Facts())
         time, exact = ages.of(folder, mark)
         changed = datetime.fromisoformat(time)
@@ -138,12 +166,12 @@ def look(core: Core, who: Principal, places: Places, now: datetime) -> dict[str,
 
 
 def same(core: Core, who: Principal, places: Places) -> dict[str, Any]:
-    """The groups of items with one value, of those that ``who`` may read without asking."""
+    """The groups of items with one value, of those that ``who`` may read freely: not
+    where a read asks first or is reported."""
 
     def readable(folder: str, name: str) -> bool:
         scope = item_scope(folder, places.vault.item_mark(folder, name))
-        mode = core.permissions.mode(who, actions.SECRET_READ, scope)
-        return mode is not None and mode is not Mode.APPROVE
+        return core.permissions.mode(who, actions.SECRET_READ, scope) is Mode.FREE
 
     items = [one for one in _visible(places, who) if readable(*one)]
     groups = places.vault.alike(items)

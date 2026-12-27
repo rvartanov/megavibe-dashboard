@@ -9,7 +9,7 @@ const GROUPS = ["expired", "soon", "old", "unused"];
 
 export const lookPart = (ctx) => `<details class="mvd-mon-more" data-look><summary>${esc(ctx.t("vault.look.title"))}</summary><div aria-live="polite"></div>
   <div data-same><p>${esc(ctx.t("vault.look.same_text"))}</p><button class="ds-btn" type="button">${esc(ctx.t("vault.look.same"))}</button>
-  <span class="mvd-item__status" role="status"></span><div></div></div></details>`;
+  <span class="mvd-item__status" role="status"></span><div data-found></div></div></details>`;
 
 const link = ({ folder, name }) => `<a href="${esc(itemLink(folder, name))}"><span class="ds-muted">${esc(folder)} /</span> <strong>${esc(name)}</strong></a>`;
 
@@ -30,7 +30,7 @@ function listPart(ctx, { items, days, since }) {
 
 function samePart({ t }, { groups, compared }) {
   if (!groups.length) return `<p>${esc(t("vault.look.same_none", { count: compared }))}</p>`;
-  return `<p>${esc(t("vault.look.same_found", { count: compared }))}</p><ul class="mvd-routes">${groups.map((group) => `<li class="mvd-route"><ul class="mvd-route__body">${group.map((one) => `<li>${link(one)}</li>`).join("")}</ul></li>`).join("")}</ul>`;
+  return `<p>${esc(t("vault.look.same_found", { count: compared }))}</p><ul class="mvd-routes">${groups.map((group) => `<li class="mvd-route"><ul>${group.map((one) => `<li>${link(one)}</li>`).join("")}</ul></li>`).join("")}</ul>`;
 }
 
 /** ``run`` is the guarded step of the page, which asks for the passkey. */
@@ -38,18 +38,24 @@ export function bindLook(ctx, root, { run, errorText }) {
   const box = root.querySelector("[data-look]");
   const list = box.querySelector("div");
   const same = box.querySelector("[data-same]");
+  let asked = 0;  // opened again meanwhile: only the last answer counts
   box.addEventListener("toggle", async () => {
     if (!box.open) return;
+    const mine = ++asked;
     try {
-      list.innerHTML = listPart(ctx, await ctx.json(`${API}/look`));
+      const found = await ctx.json(`${API}/look`);
+      if (mine === asked) list.innerHTML = listPart(ctx, found);
     } catch (error) {
       if (error.signin) return location.reload();  // in a handler: the sign-in page
+      if (mine !== asked) return;
       list.innerHTML = `<p role="alert">${esc(errorText(error))}</p>`;
     }
   });
   same.querySelector("button").addEventListener("click", () => run(async () => {
+    const place = same.querySelector("[data-found]");
+    place.replaceChildren();  // never an older answer under a new error
     const found = await ctx.json(`${API}/look/same`, { method: "POST" });
-    same.querySelector("div").innerHTML = samePart(ctx, found);
+    place.innerHTML = samePart(ctx, found);
     same.querySelector("[role=status]").textContent = ctx.t("vault.look.same_done");
   }, same));
 }

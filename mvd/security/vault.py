@@ -884,13 +884,13 @@ class Vault:
         for scope, index, blob, folder, name in rows:
             try:
                 facts = self._facts(scope + index, blob)
+                place = (
+                    self._open(b"folder-name", scope, folder).decode("utf-8"),
+                    self._open(b"entry-name", scope + index, name).decode("utf-8"),
+                )
             except VaultError:
                 log.warning("damaged details of a vault item are left out of a list")
                 continue
-            place = (
-                self._open(b"folder-name", scope, folder).decode("utf-8"),
-                self._open(b"entry-name", scope + index, name).decode("utf-8"),
-            )
             found[place] = facts
         return found
 

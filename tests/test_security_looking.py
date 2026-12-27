@@ -108,7 +108,7 @@ def test_the_end_date(
 def test_the_age_follows_writes_and_moves_and_not_details(
     core: Core, client: TestClient, vault: Vault
 ) -> None:
-    core.audit.append("system:mvd", "made.up", "the log begins", "ok")
+    core.audit.append("agent:a", READ, "vault:demo read", "ok")
     start = Ages(core).start
     mark = vault.item_mark(**ITEM)
     assert Ages(core).of("demo", mark) == (start, False)
@@ -135,6 +135,61 @@ def test_a_write_recorded_for_the_folder_makes_no_item_older(core: Core, vault: 
     before = Ages(core).of("roles/concierge", mark)
     core.audit.append("agent:a", WRITE, "vault:roles/concierge write", "denied")
     assert Ages(core).of("roles/concierge", mark) == before
+
+
+def test_nothing_is_known_from_before_the_vault_was_here(core: Core, vault: Vault) -> None:
+    mark = vault.item_mark(**ITEM)
+    core.audit.append("system:mvd", "made.up", "long before the vault", "ok")
+    core.audit.append("agent:a", READ, "vault:demo read", "ok")
+    used = AuditChain(core.store).entries()[-1].time
+    assert Ages(core).of("demo", mark) == (used, False)
+    core.audit.append("system:mvd", "security.token.manage", "vault import tokens=2", "ok")
+    brought = AuditChain(core.store).entries()[-1].time
+    assert Ages(core).of("demo", mark) == (brought, False)
+
+
+def test_a_new_folder_changes_no_age(core: Core, client: TestClient, vault: Vault) -> None:
+    write(client, person(core, client, WRITE), "one")
+    mark = vault.item_mark(**ITEM)
+    before = Ages(core).of("demo", mark)
+    core.audit.append("agent:a", WRITE, "vault:demo folder create vault:demo/new", "ok")
+    assert Ages(core).of("demo", mark) == before
+
+
+def test_a_restored_value_is_older_than_the_one_it_replaced(
+    core: Core, client: TestClient, vault: Vault
+) -> None:
+    auth = person(core, client, LIST, READ, WRITE)
+    for value in ("one", "two"):
+        write(client, auth, value)
+    mark = vault.item_mark(**ITEM)
+    when, _ = Ages(core).of("demo", mark)
+    one = vault.versions(ITEM["folder"], ITEM["name"])[0].id
+    answer = client.post(f"{API}/secrets/versions/restore", json={**ITEM, "id": one}, headers=auth)
+    assert answer.status_code == 200
+    assert Ages(core).of("demo", mark) == (when, False)
+
+
+def test_an_item_that_moves_meanwhile_is_looked_at_again(
+    core: Core, client: TestClient, vault: Vault, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write(client, person(core, client, LIST, WRITE), "one")
+    client.cookies.clear()
+    bearer, real, rounds = mover(core), Places.items, []
+
+    def items(self: Places, who: Any, folder: str) -> list[str]:
+        found = real(self, who, folder)
+        if folder == "demo":
+            rounds.append(found)
+            if len(rounds) == 1:
+                assert move(client, bearer).status_code == 200
+        return found
+
+    monkeypatch.setattr(Places, "items", items)
+    found = later(core, vault, OLD_DAYS + 1)
+    assert "demo/example-service" not in found
+    assert found["roles/concierge/service"] == ["old", "unused"]
+    assert len(rounds) > 1
 
 
 def test_only_what_one_may_see_and_never_the_folder_of_mvd(
@@ -192,14 +247,15 @@ def test_the_same_value_only_of_what_one_may_read(
     assert last.target == f"compared {answer.json()['compared']} values with each other"
 
 
-def test_a_right_that_asks_first_does_not_compare(
-    core: Core, client: TestClient, vault: Vault
+@pytest.mark.parametrize("mode", [Mode.APPROVE, Mode.REPORT])
+def test_only_a_free_right_compares(
+    core: Core, client: TestClient, vault: Vault, mode: Mode
 ) -> None:
     for name in ("one", "two"):
         vault.put("demo", name, "x")
     boss = core.identities.add("boss", Kind.PERSON)
     core.permissions.grant(boss, by=boss, bootstrap=True, pattern=LIST)
-    core.permissions.grant(boss, by=boss, bootstrap=True, pattern=READ, mode=Mode.APPROVE)
+    core.permissions.grant(boss, by=boss, bootstrap=True, pattern=READ, mode=mode)
     assert same(client, person(core, client)).json() == {"groups": [], "compared": 0}
 
 

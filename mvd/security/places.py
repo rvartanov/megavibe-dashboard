@@ -308,6 +308,12 @@ class Places:
             Reads(self._core).renamed(source.mark, target.mark)
         return done
 
+    def moves(self) -> tuple[int, set[str]]:
+        """How many moves were decided, and the marks at both ends of those not done yet."""
+        with self._core.store.reading() as conn:
+            rows = conn.execute("SELECT mark, now FROM vault_alias WHERE moving = 1").fetchall()
+            return self._decided(conn), {str(mark) for row in rows for mark in row}
+
     def arrived(self, place: Place) -> bool:
         """Whether the item is really there: False while its move is not done."""
         with self._core.store.reading() as conn:
