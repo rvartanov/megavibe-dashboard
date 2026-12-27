@@ -8,13 +8,14 @@ from the same answer as the check at each call (:meth:`Permissions.answers`).
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import Any
 
 from mvd.core import packages, removal, rights_list
 from mvd.core.context import Core
-from mvd.core.identity import Principal
+from mvd.core.identity import Kind, Principal
 from mvd.core.permissions import NO, Answer, Grant, HolderGrant
+from mvd.core.roles import Role
 
 
 def _through(core: Core) -> Callable[[Grant | HolderGrant], dict[str, Any]]:
@@ -39,11 +40,13 @@ def _ways(core: Core, target: Principal) -> list[tuple[str, str, str, Principal]
     return outside or (found if removal.built_in(core, target.id) else [])
 
 
-def _named(core: Core, who: Principal, rights: dict[str, rights_list.Places]) -> None:
+def _named(
+    core: Core, grants: Iterable[Grant | HolderGrant], rights: dict[str, rights_list.Places]
+) -> None:
     """What asks for more than a right can differ between two places with the same right: keep
     every place a grant names in ``rights``, also when the right is the same around it."""
     also = {name for d in core.domains for name in d.also_asks} & rights.keys()
-    for grant in core.permissions.effective_grants(who) if also else ():
+    for grant in grants if also else ():
         if grant.scope is None:
             continue
         for name in also:
@@ -53,12 +56,14 @@ def _named(core: Core, who: Principal, rights: dict[str, rights_list.Places]) ->
 
 
 def _really(
-    core: Core, who: Principal, refused: dict[tuple[str, str | None], dict[str, Any]]
+    core: Core,
+    who: Principal,
+    answers: Callable[[str, str | None], Answer],
+    refused: dict[tuple[str, str | None], dict[str, Any]],
 ) -> Callable[[str, str | None], Answer]:
     """The answer of the permission check, and of what an action asks beyond a right. What has the
     right but not the rest goes in ``refused``."""
     also = {name: check for d in core.domains for name, check in d.also_asks.items()}
-    answers = core.permissions.answers(who)
 
     def answer(action: str, place: str | None) -> Answer:
         found = answers(action, place)
@@ -83,9 +88,15 @@ def overview(core: Core, target: Principal) -> dict[str, Any]:
     told: dict[str, dict[str, Any]] = {}
     for way_id, way, label, who in ways:
         rights = rights_list.of(core.permissions, core.actions, who)
-        _named(core, who, rights)
+        _named(core, core.permissions.effective_grants(who), rights)
         refused: dict[tuple[str, str | None], dict[str, Any]] = {}
-        lines = packages.lines(parts, core.actions, rights, _really(core, who, refused), through)
+        lines = packages.lines(
+            parts,
+            core.actions,
+            rights,
+            _really(core, who, core.permissions.answers(who), refused),
+            through,
+        )
         one = {"lines": lines, "refused": list(refused.values())}
         same = told.setdefault(json.dumps(one, sort_keys=True), {"ways": [], **one})
         same["ways"].append(
@@ -108,3 +119,53 @@ def overview(core: Core, target: Principal) -> dict[str, Any]:
         and not any(in_a_role)
         and bool(core.roles.live_roles(target)),
     }
+
+
+def of_role(core: Core, role: Role) -> dict[str, Any]:
+    """What a role gives whoever acts in it: ``lines`` and ``refused`` as in :func:`overview`."""
+    grants = core.permissions.holder_grants(role.holder)
+
+    def answers(action: str, place: str | None) -> Answer:
+        mode = core.permissions.grants_mode(grants, action, place)
+        return NO if mode is None else Answer(mode)
+
+    # Somebody in this role only. A role that is off opens nothing: the page says that once.
+    acting = Principal(role.id, role.name, Kind.AGENT, True, assignment=role.id, role=role.name)
+    refused: dict[tuple[str, str | None], dict[str, Any]] = {}
+    answer = _really(core, acting, answers, refused) if role.active else answers
+    rights = rights_list.places_of(core.permissions, core.actions, grants, answers)
+    _named(core, grants, rights)
+    parts = packages.Packages.collect(core.domains)
+    lines = packages.lines(parts, core.actions, rights, answer, _through(core))
+    return {"lines": lines, "refused": list(refused.values())}
+
+
+def reach(core: Core, place: str) -> list[dict[str, Any]] | None:
+    """Everybody who can do something on one place, such as ``machine:server-a``, with what and
+    through what; None for a kind of place no part knows. Who has ways in that may not do the same
+    comes once for each."""
+    parts = packages.Packages.collect(core.domains)
+    if not any(place.partition(":")[0] in kinds for kinds in parts.places.values()):
+        return None
+    through = _through(core)
+    shown = core.identities.display_names()
+    found = []
+    for target in core.identities.all():
+        told: list[list[dict[str, Any]]] = []
+        for *_, who in _ways(core, target):
+            answer = _really(core, who, core.permissions.answers(who), {})
+            lines = packages.here(parts, core.actions, place, answer, through)
+            if lines and lines not in told:
+                told.append(lines)
+        found += [
+            {
+                "id": target.id,
+                "name": target.name,
+                "display_name": shown.get(target.id),
+                "kind": target.kind.value,
+                "lines": lines,
+            }
+            for lines in told
+        ]
+    found.sort(key=lambda one: (one["kind"] != Kind.PERSON.value, one["name"]))
+    return found

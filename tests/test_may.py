@@ -228,3 +228,71 @@ def test_it_is_only_for_who_may_read_agents_and_roles(core: Core) -> None:
     assert found.status_code == 200, found.text
     assert found.json()["may"][0]["ways"][0]["way"] == "person"
     assert client.get("/api/core/principals/p_none/may", headers=headers).status_code == 404
+
+
+def test_a_role_says_what_it_gives(core: Core) -> None:
+    admin = _admin(core)
+    role = core.roles.create_role("reads-tasks", by=admin)
+    assert may.of_role(core, role) == {"lines": [], "refused": []}
+    core.permissions.grant_holder(role.holder, by=admin, pattern=READ)
+    core.permissions.grant_holder(role.holder, by=admin, pattern=WRITE, scope="board:home")
+    wide, home = may.of_role(core, role)["lines"]
+    assert (wide["part"], wide["place"], wide["level"]) == ("tasks", None, "look")
+    assert home["place"] == "board:home"
+    assert {a["name"] for a in home["actions"]} == {READ, WRITE}
+    # The page of whoever has the role says the same.
+    agent, _, _ = core.roles.connect(role.id, "agent-a", by=admin, days=1)
+    [one] = may.overview(core, agent)["may"]
+    without = [{k: v for k, v in line.items() if k != "through"} for line in one["lines"]]
+    assert without == [{k: v for k, v in line.items() if k != "through"} for line in (wide, home)]
+
+
+def test_who_can_reach_a_place(core: Core) -> None:
+    admin = _admin(core)
+    role = core.roles.create_role("keeps-home", by=admin)
+    core.permissions.grant_holder(role.holder, by=admin, pattern="tasks.*", scope="board:home")
+    core.roles.connect(role.id, "agent-a", by=admin, days=1)
+    reads = core.identities.add("agent-b", Kind.AGENT)
+    core.permissions.grant(reads, by=admin, pattern=READ, excluded=("board:closed",))
+    core.identities.issue_token(reads.id, "one")
+    core.identities.issue_token(reads.id, "two")
+    no_key = core.identities.add("agent-c", Kind.AGENT)
+    core.permissions.grant(no_key, by=admin, pattern=READ)
+
+    def told(place: str) -> dict[str, tuple[str, str]]:
+        found = may.reach(core, place) or []
+        assert len({one["name"] for one in found}) == len(found)
+        return {o["name"]: (o["lines"][0]["level"], o["lines"][0]["part"]) for o in found}
+
+    home = told("board:home")
+    assert next(iter(home)) == "person-a"
+    assert home["agent-a"] == ("manage", "tasks")
+    assert home["agent-b"] == ("look", "tasks")
+    assert "agent-c" not in home
+    assert set(told("board:closed")) == {"person-a"}
+    assert may.reach(core, "odd:x") is None
+
+
+def test_the_new_answers_ask_for_the_right_to_see_them(core: Core) -> None:
+    admin = _admin(core)
+    client = TestClient(create_app(core))
+    role = core.roles.create_role("empty", by=admin)
+    some = core.identities.add("agent-a", Kind.AGENT)
+    _, key = core.identities.issue_token(some.id, "one")
+    headers = {"Authorization": f"Bearer {key}"}
+    reach, of_role = "/api/core/reach?place=", f"/api/core/estate/roles/{role.id}/may"
+    core.permissions.grant(
+        some, by=admin, pattern="core.principal.read", scope=f"principal:{some.id}"
+    )
+    core.permissions.grant(some, by=admin, pattern="core.role.read", scope="role:x")
+    assert client.get(reach + "board:home", headers=headers).status_code == 403
+    assert client.get(of_role, headers=headers).status_code == 403
+    core.permissions.grant(some, by=admin, pattern="core.principal.read")
+    assert client.get(reach + "board:home", headers=headers).status_code == 403
+    core.permissions.grant(some, by=admin, pattern="core.role.read")
+    assert client.get(reach + "board:home", headers=headers).status_code == 200
+    assert client.get(of_role, headers=headers).json() == {"lines": [], "refused": []}
+    assert client.get(reach + "odd:x", headers=headers).status_code == 400
+    assert client.get(reach + "no place", headers=headers).status_code == 400
+    missing = "/api/core/estate/roles/r_0000000000000000/may"
+    assert client.get(missing, headers=headers).status_code == 404

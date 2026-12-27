@@ -115,30 +115,60 @@ def lines(
             told[place] = modes
             if modes == before:
                 continue
-            because = {g.id: g for a, one in answers.items() if a in modes for g in one.because}
-            found.append(
-                {
-                    "part": part,
-                    "place": place or None,
-                    # Where less is allowed than around it, also when that is nothing.
-                    "inside": around or None if before else None,
-                    "except": bool(before) and not modes,
-                    "level": packages.level(part, modes),
-                    "actions": [
-                        {
-                            "name": a,
-                            "label": actions.get(a).label,
-                            "risk": actions.get(a).risk.value,
-                            "level": packages.where[a][1],
-                            "mode": modes[a],
-                        }
-                        for a in mine
-                        if a in modes
-                    ],
-                    "through": _told(through(g) for g in because.values()),
-                }
-            )
+            line = _line(packages, actions, part, place, answers, through)
+            # Where less is allowed than around it, also when that is nothing.
+            line["inside"] = around or None if before else None
+            line["except"] = bool(before) and not modes
+            found.append(line)
     return found
+
+
+def here(
+    packages: Packages,
+    actions: ActionRegistry,
+    place: str,
+    answer: Callable[[str, str | None], Answer],
+    through: Callable[[Grant | HolderGrant], dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """One line per part that knows this kind of place, with what may be done on it."""
+    found = []
+    for part, kinds in packages.parts.items():
+        if place.partition(":")[0] not in packages.places[part]:
+            continue
+        answers = {a: answer(a, place) for some in kinds.values() for a in some}
+        if any(one.mode is not None for one in answers.values()):
+            found.append(_line(packages, actions, part, place, answers, through))
+    return found
+
+
+def _line(
+    packages: Packages,
+    actions: ActionRegistry,
+    part: str,
+    place: str,
+    answers: Mapping[str, Answer],
+    through: Callable[[Grant | HolderGrant], dict[str, Any]],
+) -> dict[str, Any]:
+    modes = {a: one.mode.value for a, one in answers.items() if one.mode is not None}
+    because = {g.id: g for a, one in answers.items() if a in modes for g in one.because}
+    return {
+        "part": part,
+        "place": place or None,
+        "inside": None,
+        "except": False,
+        "level": packages.level(part, modes),
+        "actions": [
+            {
+                "name": a,
+                "label": actions.get(a).label,
+                "risk": actions.get(a).risk.value,
+                "level": packages.where[a][1],
+                "mode": mode,
+            }
+            for a, mode in modes.items()
+        ],
+        "through": _told(through(g) for g in because.values()),
+    }
 
 
 def _told(some: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:

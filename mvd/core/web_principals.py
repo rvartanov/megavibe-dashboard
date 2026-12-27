@@ -16,14 +16,14 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, status
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
 
 from mvd.core import removal
 from mvd.core.context import Core
 from mvd.core.identity import IdentityError, Kind, Principal
-from mvd.core.may import overview
-from mvd.core.permissions import Mode
+from mvd.core.may import overview, reach
+from mvd.core.permissions import SCOPE, Mode
 from mvd.core.sessions import LINK_MINUTES, SessionError
 from mvd.core.web import (
     LINK_FOR,
@@ -203,6 +203,23 @@ def routes(api: APIRouter, core: Core) -> None:
             return overview(core, target_of(principal_id))
 
         return perform(core, who, READ, run, scope=f"principal:{principal_id}")
+
+    @api.get("/reach")
+    def reaches(
+        who: CallerDep, place: str = Query(min_length=3, max_length=400)
+    ) -> list[dict[str, Any]]:
+        """Who can do something on one place, what and through what. For whoever may read all
+        people and agents, and roles."""
+
+        def run() -> list[dict[str, Any]]:
+            if not core.permissions.allowed(who, ROLES):
+                raise HTTPException(status.HTTP_403_FORBIDDEN, "not allowed")
+            found = reach(core, place) if SCOPE.fullmatch(place) else None
+            if found is None:
+                raise HTTPException(status.HTTP_400_BAD_REQUEST, "unknown kind of place")
+            return found
+
+        return perform(core, who, READ, run)
 
     @api.put("/principals/{principal_id}/connection-of")
     def connection_of(
