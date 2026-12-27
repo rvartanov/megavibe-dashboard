@@ -1,7 +1,7 @@
 # ADR 0027: Losse tools als module van MVD
 
-- Status: aangenomen, 27-12-2026, met bij alle negen keuzes het advies. Het bouwen begint in januari 2027; er is nog niets gebouwd.
-  Deel G (besluit 32 tot en met 43) en keuze 10 tot en met 14 zijn een voorstel, 27-12-2026: ze wijzigen keuze 2 en 3 en wachten op de beheerder
+- Status: aangenomen, 27-12-2026, met bij alle veertien keuzes het advies. Het bouwen begint in januari 2027; er is nog niets gebouwd.
+  Deel G (besluit 32 tot en met 43) en keuze 10 tot en met 14 kwamen er later die dag bij en wijzigen keuze 2 en 3
 - Bouwt op: [ADR 0002](0002-connections.nl.md) (manifest, sleutels), [ADR 0005](0005-single-sign-on.nl.md) (inloggen),
   [ADR 0007](0007-agent-identity.nl.md) (korte tokens), [ADR 0012](0012-vault-by-role.nl.md) (kluis per rol),
   [ADR 0020](0020-files.nl.md) (bestanden), [ADR 0024](0024-vault-after-restart.nl.md) (een dichte kluis)
