@@ -227,7 +227,7 @@ The first option of each is the advice.
 
 | Decision | Stays | Changes |
 | --- | --- | --- |
-| ADR 0008 (what MVD is for) | "If a good product exists, connect it" | MVD grows from managing systems to systems and the maintainer's own data (direction chosen 27-12-2026). This ADR only leaves room for it; an ADR of its own follows |
+| ADR 0008 (what MVD is for) | Where a good product exists, MVD connects to it and does not copy it | MVD grows from managing systems to systems and the maintainer's own data (direction chosen 27-12-2026). This ADR only leaves room for it; an ADR of its own follows |
 | ADR 0008 (focus) | The core of MVD, the test for a new domain or page, and no copy of another product's screen | A tool that fails the test can join as a module: MVD then gives sign-in, secrets, actions over MCP and a link |
 | ADR 0018, 4 | MVD builds, hosts and versions no apps; no foreign code on its address | "No store for their data or media": a module can get a small workspace |
 | ADR 0018, 5 | Own address, system user, data and backup | It can also use the vault, MCP, the workspace and the wiki |

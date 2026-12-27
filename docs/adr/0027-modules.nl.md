@@ -227,7 +227,7 @@ De eerste mogelijkheid is steeds het advies.
 
 | Besluit | Blijft | Verandert |
 | --- | --- | --- |
-| ADR 0008 (waar MVD voor is) | "Bestaat er een goed product, sluit het dan aan" | MVD groeit van beheer van systemen naar systemen en de eigen gegevens van de beheerder (richting gekozen op 27-12-2026). Deze ADR laat er alleen ruimte voor; een eigen ADR volgt |
+| ADR 0008 (waar MVD voor is) | Bestaat er een goed product, dan sluit MVD daarop aan en maakt het niet na | MVD groeit van beheer van systemen naar systemen en de eigen gegevens van de beheerder (richting gekozen op 27-12-2026). Deze ADR laat er alleen ruimte voor; een eigen ADR volgt |
 | ADR 0008 (focus) | De kern van MVD, de toets voor een nieuw domein of nieuwe pagina, en geen kopie van het scherm van een ander product | Een tool die de toets niet haalt kan als module meedoen: MVD geeft dan inloggen, geheimen, acties via MCP en een link |
 | ADR 0018, 4 | MVD bouwt, host en beheert geen apps; geen vreemde code op zijn adres | "Geen opslag voor hun data of media": een module kan een kleine workspace krijgen |
 | ADR 0018, 5 | Eigen adres, systeemgebruiker, data en back-up | Hij kan ook de kluis, MCP, de workspace en de wiki gebruiken |
