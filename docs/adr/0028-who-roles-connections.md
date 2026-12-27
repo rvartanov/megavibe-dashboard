@@ -190,6 +190,7 @@ What somebody may do = all their roles together + their single rights. There is 
 
 21. **Nobody gets more, nobody is locked out unseen.** Before and after, a command that only reads writes down for every person, key and app sign-in: each action, each place and
     the mode. The change-over stops at anything wider. This comparison runs before and after each of steps 3, 4 and 5. Anything narrower or stricter is on a list that the maintainer sees first.
+    The comparison sees rights only. Rules on top of them that lean on "acts through a role" (handing on, orders to a machine, steps for a person as themselves) get tests of their own before step 4.
     There is one exception, chosen on purpose: talking (decision 14) becomes possible for everyone.
 22. **Everybody that exists keeps their name, their way in and exactly what they can do now.** A limit that is on a key today (actions, a place, moved things) stays on it. Single rights that
     sleep today stay asleep: they show as "does not count yet", to be removed or switched on. A role that a person has but does not act with today waits for a yes in the same way.
