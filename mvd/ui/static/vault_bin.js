@@ -201,6 +201,7 @@ export function bindPicking(ctx, body, folder, page) {
       const doing = round ||= eachOf(items, (item) => send(ctx, `${API}/secrets/move`, "POST", { ...item, to_folder: target, keep_out: true }), page.stops);
       go.disabled = true;
       page.run(async () => {
+        if (round !== doing) return; // another place was chosen since
         const result = await doing();
         round = null;
         await page.redraw([result.done.length ? t("vault.select.moved", { count: result.done.length, folder: target }) : "", failedText(result)].filter(Boolean).join(" "));

@@ -292,7 +292,12 @@ read it in the last 30 days (`GET /arrange`):
 It is for a person in the browser with `core.role.read`, and lists only items that person may move. The proposal changes nothing. A
 person confirms per group, at most ten items at a time; each is then moved as above, always with `keep_out`, so nobody gets more
 access, and with its own line in the audit log. A new folder is made first, with the right for that. It can stop at any moment and go on
-another day: what has its place is not proposed again. Two items of one name that come together get the name of their old folder in front.
+another day: what has its place is not proposed again. Where a name is taken at the
+proposed place, the proposal has another, with the old folder in front; the person can change it. What is refused stays in the list with
+its reason. `still_here` in the move refuses an item that somebody else moved meanwhile.
+
+A move with `keep_out` gives each wider right an exception per item, and a right has room for 50 of those. So where somebody may read
+all of `roles/` or `shared/`, narrow that right first.
 
 **Before the first group:** make a [backup](../backup.md) of the vault and the database together.
 

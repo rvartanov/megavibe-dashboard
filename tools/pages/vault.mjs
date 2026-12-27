@@ -262,6 +262,20 @@ try {
   await group.locator("[type=checkbox]").check();
   await group.locator("[name=to]").fill("shared/mail");
   await picture("arrange");
+  // Changed while the passkey is asked for: nothing moves until it is sent again.
+  const ask = { status: 403, json: { detail: "seeing or changing a value needs a passkey sign-in" } };
+  await page.route("**/api/security/secrets/move", (route) => route.fulfill(ask), { times: 1 });
+  await group.locator("[type=submit]").click();
+  await group.getByText("Confirm with your passkey").first().waitFor();
+  await group.locator("[name=to]").fill("shared/mails");
+  await page.locator("[data-confirm]").waitFor({ state: "hidden" });
+  // A name that is taken: it stays, with the name to change.
+  await page.route("**/api/security/secrets/move", (route) => route.fulfill({ status: 409, json: { detail: "the item exists" } }), { times: 1 });
+  await group.locator("[name=to]").fill("shared/mail");
+  await group.locator("[type=submit]").click();
+  await group.getByText("That name exists already.").waitFor();
+  await group.locator("[name=to_name]").fill("mail-login");
+  await picture("arrange-again");
   await group.locator("[type=submit]").click();
   await page.locator("#vault-status").filter({ hasText: "1 moved to shared/mail." }).waitFor();
   await arrange.getByText("In place already: 1").waitFor();

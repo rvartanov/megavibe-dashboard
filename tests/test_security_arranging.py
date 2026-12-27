@@ -71,7 +71,9 @@ def groups(client: TestClient, auth: dict[str, str]) -> dict[Any, list[str]]:
     answer = client.get(f"{API}/arrange", headers=auth)
     assert answer.status_code == 200, answer.text
     return {
-        g["to"] or tuple(g["readers"]): [i["name"] for i in g["items"] if i["folder"] == "tools/web"]
+        g["to"] or tuple(g["readers"]): [
+            i["name"] for i in g["items"] if i["folder"] == "tools/web"
+        ]
         for g in answer.json()["groups"]
     }
 
@@ -130,7 +132,9 @@ def test_what_has_its_place_is_left_alone(
     assert answer["arranged"] == 2
     (group,) = [g for g in answer["groups"] if g["to"]]
     # One of that name is there already.
-    assert group["items"] == [{"folder": "tools/web", "name": "one", "to_name": "web-one"}]
+    assert group["items"] == [
+        {"folder": "tools/web", "name": "one", "to_name": "web-one", "roles": ["web"]}
+    ]
     assert all(i["folder"] != "mvd" for g in answer["groups"] for i in g["items"])
 
 
@@ -147,6 +151,49 @@ def test_a_proposal_can_be_carried_out_and_is_gone(
     assert done.json()["done"] is True
     assert "roles/web" not in groups(client, boss)
     reads(client, auth, "one")  # at its old address
+
+
+def test_every_proposed_name_is_free(
+    core: Core, client: TestClient, vault: Vault, boss: dict[str, str]
+) -> None:
+    auth = reader(core, "agent-a", "web")
+    folders = [f"tools/{one}/api" for one in ("a", "b", "c")]
+    for folder in folders:
+        vault.ensure_folder(folder)
+        vault.put(folder, "token", "x")
+    cookies = dict(client.cookies)
+    client.cookies.clear()
+    for folder in folders:
+        assert read(client, auth, {"folder": folder, "name": "token"}).status_code == 200
+    client.cookies.update(cookies)
+
+    def proposed() -> list[str]:
+        found = client.get(f"{API}/arrange", headers=boss).json()["groups"]
+        return [i["to_name"] for g in found if g["to"] == "roles/web" for i in g["items"]]
+
+    assert proposed() == ["token", "api-token", "c-api-token"]
+    # An old address is taken too.
+    for folder in ("roles/web", "elsewhere"):
+        vault.ensure_folder(folder)
+    vault.put("roles/web", "token", "x")
+    away = {"folder": "roles/web", "name": "token", "to_folder": "elsewhere"}
+    assert client.post(f"{API}/secrets/move", json=away, headers=boss).json()["done"]
+    assert proposed() == ["api-token", "b-api-token", "c-api-token"]
+
+
+def test_an_item_that_was_moved_already_stays(
+    core: Core, client: TestClient, vault: Vault, boss: dict[str, str]
+) -> None:
+    for folder in ("roles/web", "roles/mail"):
+        vault.ensure_folder(folder)
+    body = {"folder": "tools/web", "name": "one", "to_folder": "roles/web", "still_here": True}
+    assert client.post(f"{API}/secrets/move", json=body, headers=boss).json()["done"]
+    again = client.post(
+        f"{API}/secrets/move", json={**body, "to_folder": "roles/mail"}, headers=boss
+    )
+    assert again.status_code == 409
+    assert again.json()["detail"]["code"] == "moved_meanwhile"
+    assert vault.names("roles/web") == ["one"]
 
 
 def test_only_what_one_may_see_and_move(core: Core, client: TestClient, vault: Vault) -> None:

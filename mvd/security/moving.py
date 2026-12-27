@@ -54,6 +54,8 @@ class MovePlan(BaseModel):
 class Move(MovePlan):
     # The ``id`` of everybody in the plan's ``changes`` who may.
     accept: list[str] = Field(default_factory=list, max_length=500)
+    # Only when it still is where the caller saw it, not through its old address.
+    still_here: bool = False
 
 
 # -- who --------------------------------------------------------------------------------------
@@ -136,6 +138,8 @@ def move_item(core: Core, who: Principal, places: Places, body: Move | MovePlan)
             "only a person, acting as themselves, accepts that others reach it",
         )
     source = places.find(body.folder, body.name)
+    if isinstance(body, Move) and body.still_here and source.alias is not None:
+        raise _refuse(status.HTTP_409_CONFLICT, "moved_meanwhile", "the item was moved already")
     name = body.to_name or source.name
     target = Place(body.to_folder, name, places.vault.item_mark(body.to_folder, name))
     run = _plan if type(body) is MovePlan else _move

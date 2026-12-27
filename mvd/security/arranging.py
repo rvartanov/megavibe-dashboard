@@ -34,6 +34,7 @@ from mvd.security.reads import HISTORY_DAYS, HOUR
 
 PLACES = ("roles", "shared", "people")
 LONGEST = 128  # of a folder or item name
+HIDDEN = ""
 
 
 def _slug(name: str) -> str:
@@ -74,13 +75,28 @@ def _readers(core: Core, now: datetime) -> dict[str, list[str]]:
     return found
 
 
-def _proposed(folder: str, readers: list[str], roles: _Roles, scope: str) -> str | None:
-    per_reader = [roles.of(key, scope) for key in readers]
-    if not per_reader or not all(per_reader):
+def _proposed(folder: str, read_for: list[list[Role]]) -> str | None:
+    """``read_for`` has the roles of each reader."""
+    if not read_for or not all(read_for):
         return None
-    names = {_slug(role.name) for found in per_reader for role in found}
-    place = f"roles/{names.pop()}" if len(names) == 1 else f"shared/{folder}"
+    found = {role.id: role for one in read_for for role in one}
+    place = f"shared/{folder}"
+    if len(found) == 1:
+        place = f"roles/{_slug(found.popitem()[1].name)}"
     return place if len(place) <= LONGEST and not place.endswith("/") else None
+
+
+def _free(folder: str, name: str, held: set[str]) -> str:
+    """Its own name, or when that is taken one with its old folder in front, or a number."""
+    parts = folder.split("/")
+    tries = [name, *("-".join([*parts[-n:], name]) for n in range(1, len(parts) + 1))]
+    for one in tries:
+        if len(one) <= LONGEST and one not in held:
+            return one
+    number = 2
+    while (one := f"{name[: LONGEST - 8].strip()}-{number}") in held:
+        number += 1
+    return one
 
 
 def arrange(core: Core, who: Principal, places: Places, now: datetime) -> dict[str, Any]:
@@ -88,10 +104,14 @@ def arrange(core: Core, who: Principal, places: Places, now: datetime) -> dict[s
     taken: dict[str, set[str]] = {}
     for folder, name in items:
         taken.setdefault(folder, set()).add(name)
+    for old in places.aliases():  # those still work, so nothing else can have them
+        if places.sees(who, old["now"]["folder"], old["now"]["name"]):
+            taken.setdefault(old["folder"], set()).add(old["name"])
     readers, roles = _readers(core, now), _Roles(core)
     named = core.permissions.allowed(who, PRINCIPAL_READ, None)
-    names: dict[str, str | None] = {}
-    groups: dict[tuple[str | None, tuple[str, ...]], list[dict[str, str]]] = {}
+    names: dict[str, str | None] = {HIDDEN: None}
+    apart: dict[tuple[str, ...], set[str]] = {}
+    groups: dict[tuple[str | None, tuple[str, ...]], list[dict[str, Any]]] = {}
     arranged = 0
     for folder, name in items:
         if folder.split("/")[0] in PLACES:
@@ -106,16 +126,22 @@ def arrange(core: Core, who: Principal, places: Places, now: datetime) -> dict[s
             if key not in names:
                 found = core.identities.get(key) if named else None
                 names[key] = found.name if found else None
-        to = _proposed(folder, by, roles, scope)
-        new = name
-        if to is not None:
-            held = taken.setdefault(to, set())
-            if new in held:  # two folders with an item of one name
-                new = f"{folder.split('/')[-1]}-{name}"[:LONGEST].strip()
-            held.add(new)
-        # With a place the items of one place stand together, without one those of one reader.
-        group = groups.setdefault((to, () if to else tuple(by)), [])
-        group.append({"folder": folder, "name": name, "to_name": new})
+        read_for = [roles.of(key, scope) for key in by]
+        to = _proposed(folder, read_for)
+        # With a place the items of one place stand together, without one those of one reader. Who
+        # may not see who reads, does not see either which items have a reader in common.
+        together = () if to else tuple(by if named else by[:1] and [HIDDEN])
+        held = taken.setdefault(to, set()) if to else apart.setdefault(together, set())
+        new = _free(folder, name, held)
+        held.add(new)
+        groups.setdefault((to, together), []).append(
+            {
+                "folder": folder,
+                "name": name,
+                "to_name": new,
+                "roles": sorted({role.name for one in read_for for role in one}),
+            }
+        )
     # Places first, then what somebody reads, last what nobody read; the largest first.
     order = sorted(
         groups.items(), key=lambda g: (g[0][0] is None, not g[0][1], g[0][0] or "", -len(g[1]))
