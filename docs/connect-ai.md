@@ -183,7 +183,7 @@ database up to date, and says so when both lists count rights by the same rules:
 changed in the rights, and not what an update changes in how they are counted.
 
 `list` writes down each action, each place and the mode (free, reports, asks first) for every
-person, key, secret address and connected app that works now, and for each role of an agent by
+person, key, secret address and connected app that works now, and for each role somebody has by
 itself, as MVD's own Concierge acts in one without a key. It also says what would hold if everybody
 who is paused, and then each role that is off, were switched on again. It reads a private copy of the database, also
 while MVD runs, and changes nothing in it; with MVD stopped, SQLite may leave two helper files

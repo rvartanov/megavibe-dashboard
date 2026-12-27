@@ -196,6 +196,19 @@ def test_an_agent_acts_in_its_role_with_and_without_a_key(core: Core) -> None:
     assert differences(keyed, bare) == []
 
 
+def test_a_person_with_two_roles_that_are_off(core: Core) -> None:
+    admin = _admin(core)
+    roles = [core.roles.create_role(name, by=admin) for name in ("one", "two")]
+    person = core.identities.add("person-b", Kind.PERSON)
+    first, _ = [core.roles.assign(role.id, by=admin, principal=person) for role in roles]
+    core.identities.issue_token(person.id, "key", assignment=first.id)
+    for role in roles:
+        core.roles.set_role_active(role.id, False, by=admin)
+    before = _everybody(core)
+    core.permissions.grant_holder(roles[1].holder, by=admin, pattern=WRITE)
+    assert any(d.wider for d in differences(before, _everybody(core)))
+
+
 def test_the_rules_have_a_mark(core: Core, monkeypatch: pytest.MonkeyPatch) -> None:
     """Two lists that a new version made cannot show what that version changes."""
     was = listing.rules(core.permissions, core.actions)

@@ -100,12 +100,11 @@ def _ways(
     for grant, who in oauth.working_grants():
         yield f"app:{grant}", "app", "", who
     for who in everyone:
-        if who.kind is not Kind.AGENT:
-            continue
         with store.reading() as conn:
             filled = direct_roles(conn, who.id)
         for assignment, _, role in filled:
-            # MVD's own agent acts in one role without a key, also when it has keys.
+            # MVD's own agent acts in one role without a key, also when it has keys. For anybody
+            # else this keeps each role in sight while another one of theirs is off.
             acting = replace(who, assignment=assignment, role=role, roles=(role,))
             yield f"role:{assignment}", "role", "", acting
 
