@@ -43,7 +43,7 @@ from dataclasses import dataclass, replace
 from enum import StrEnum
 
 from mvd.core import given
-from mvd.core.actions import ActionRegistry, Risk, UnknownActionError, pattern_matches
+from mvd.core.actions import Action, ActionRegistry, Risk, UnknownActionError, pattern_matches
 from mvd.core.identity import (
     Kind,
     Principal,
@@ -294,6 +294,22 @@ class HolderGrant:
     scope: str | None
     mode: Mode = Mode.FREE
     excluded: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Answer:
+    """Whether a principal may do an action on a place (ADR 0028 decision 13): the mode, or None
+    when it may not, and the grants that give it."""
+
+    mode: Mode | None
+    because: tuple[Grant | HolderGrant, ...] = ()
+
+
+NO = Answer(None)
+
+# Raise this with every change to how rights are counted (what :meth:`Permissions.answers` says for
+# the same grants): ``mvd rights compare`` then knows that two lists were made by other rules.
+COUNTING = 1
 
 
 class GrantError(ValueError):
@@ -960,61 +976,54 @@ class Permissions:
         return self.mode(principal, action, scope) is not None
 
     def mode(self, principal: Principal, action: str, scope: str | None = None) -> Mode | None:
-        """How ``principal`` may do ``action`` on ``scope``: the strictest mode of the
-        grants that cover it, or None when no grant does. Reads are always ``free``. For a
-        principal ``within`` another one both must have it, and the stricter mode counts."""
+        """How ``principal`` may do ``action`` on ``scope``, or None when it may not
+        (:meth:`answer`)."""
+        return self.answer(principal, action, scope).mode
+
+    def answer(self, principal: Principal, action: str, scope: str | None = None) -> Answer:
+        """The one answer to "may this one do that, there": the strictest mode of the grants
+        that cover it, and those grants. Reads are always ``free``. For a principal ``within``
+        another one both must have it, the stricter mode counts, and the grants are its own."""
+        return self.answers(principal)(action, scope)
+
+    def answers(self, principal: Principal) -> Callable[[str, str | None], Answer]:
+        """:meth:`answer` for one principal and many questions at one moment: its grants are
+        looked up once, at the first question that needs them."""
         if principal.within is not None:
-            both = [
-                self.mode(p, action, scope)
-                for p in (replace(principal, within=None), principal.within)
-            ]
-            modes = [m for m in both if m is not None]
-            return strictest(modes) if len(modes) == len(both) else None
-        if not principal.active:
-            return None
-        try:
-            registered = self._actions.get(action)
-        except UnknownActionError:
-            return None
-        limit = principal.restriction
-        if limit is not None and not self.within_limit(limit, action, scope):
-            return None
-        modes = [
-            grant.mode
-            for grant in self.effective_grants(principal)
-            if _grant_covers(grant, scope)
-            and any(_covers(p, registered.name, registered.risk) for p in self._patterns(grant))
-        ]
-        if not modes:
-            return None
-        if principal.standing is not None:
-            # A standing order: only its actions (and the reads it needs), each change
-            # reported afterwards; the order is the person's decision, so it never waits
-            # for an approval.
-            if registered.name not in principal.standing.actions:
-                return None
-            if registered.risk is Risk.READ:
-                return Mode.FREE
-            held = strictest(modes)
-            if held is Mode.APPROVE or registered.name in principal.asks:
-                # What the person may only do after an approval is outside any order.
-                return None
-            return strictest([held, Mode.REPORT])
-        if registered.risk is Risk.READ:
-            return Mode.FREE
-        if registered.name in principal.asks:
-            return Mode.APPROVE
-        found = strictest(modes)
-        if registered.person_decides and (
-            principal.kind is not Kind.PERSON or principal.assignment is not None
-        ):
-            return Mode.APPROVE
-        if principal.via is not None and (
-            registered.risk is Risk.RISKY or registered.person_decides
-        ):
-            # On a person's instruction, a risky change still waits for that person.
-            return Mode.APPROVE
-        return found
+            own = self.answers(replace(principal, within=None))
+            other = self.answers(principal.within)
+
+            def both(action: str, scope: str | None) -> Answer:
+                mine, theirs = own(action, scope), other(action, scope)
+                if mine.mode is None or theirs.mode is None:
+                    return NO
+                return Answer(strictest([mine.mode, theirs.mode]), mine.because)
+
+            return both
+        held: list[Grant | HolderGrant] | None = None
+
+        def one(action: str, scope: str | None) -> Answer:
+            nonlocal held
+            if not principal.active:
+                return NO
+            try:
+                registered = self._actions.get(action)
+            except UnknownActionError:
+                return NO
+            limit = principal.restriction
+            if limit is not None and not self.within_limit(limit, action, scope):
+                return NO
+            if held is None:
+                held = self.effective_grants(principal)
+            because = tuple(
+                grant
+                for grant in held
+                if _grant_covers(grant, scope) and self.gives(grant, registered)
+            )
+            mode = _mode(principal, registered, because)
+            return NO if mode is None else Answer(mode, because)
+
+        return one
 
     def holder_allowed(self, holder: Holder, action: str, scope: str | None = None) -> bool:
         """Whether an active role, or a group (with the umbrella groups over it), holds
@@ -1040,6 +1049,10 @@ class Permissions:
             for h in holders
             for grant in self.holder_grants(h)
         )
+
+    def gives(self, grant: Grant | HolderGrant, action: Action) -> bool:
+        """Whether a grant is for this action, at whatever place."""
+        return any(_covers(p, action.name, action.risk) for p in self._patterns(grant))
 
     def patterns(self, grant: Grant | HolderGrant) -> tuple[str, ...]:
         """The action patterns a grant gives, its template written out."""
@@ -1067,6 +1080,39 @@ class Permissions:
             if any(_covers(p, a.name, a.risk) for p in patterns)
             and (limit is None or any(_covers(p, a.name, a.risk) for p in limit.patterns))
         ]
+
+
+def _mode(
+    principal: Principal, registered: Action, because: tuple[Grant | HolderGrant, ...]
+) -> Mode | None:
+    """The mode in which ``principal`` may do an action that these grants cover."""
+    if not because:
+        return None
+    found = strictest(g.mode for g in because)
+    if principal.standing is not None:
+        # A standing order: only its actions (and the reads it needs), each change
+        # reported afterwards; the order is the person's decision, so it never waits
+        # for an approval.
+        if registered.name not in principal.standing.actions:
+            return None
+        if registered.risk is Risk.READ:
+            return Mode.FREE
+        if found is Mode.APPROVE or registered.name in principal.asks:
+            # What the person may only do after an approval is outside any order.
+            return None
+        return strictest([found, Mode.REPORT])
+    if registered.risk is Risk.READ:
+        return Mode.FREE
+    if registered.name in principal.asks:
+        return Mode.APPROVE
+    if registered.person_decides and (
+        principal.kind is not Kind.PERSON or principal.assignment is not None
+    ):
+        return Mode.APPROVE
+    if principal.via is not None and (registered.risk is Risk.RISKY or registered.person_decides):
+        # On a person's instruction, a risky change still waits for that person.
+        return Mode.APPROVE
+    return found
 
 
 def _created_by(conn: sqlite3.Connection, principal_id: str) -> str | None:

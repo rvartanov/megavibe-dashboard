@@ -16,7 +16,7 @@ import pytest
 from fastapi.testclient import TestClient
 from strong import make_strong
 
-from mvd.app import build_core, create_app
+from mvd.app import build_core, create_app, rights_list
 from mvd.core import oauth
 from mvd.core.context import Core
 from mvd.core.identity import Kind
@@ -965,3 +965,13 @@ def test_revoking_ends_the_more_roles_of_the_connection_too(core: Core, client: 
 )
 def test_the_resource_may_name_the_default_port(resource: str, same: bool) -> None:
     assert resource_matches(MVD, resource) is same
+
+
+def test_a_connected_app_is_in_the_list_of_rights(core: Core, client: TestClient) -> None:
+    _connected(core, client)
+    ways = rights_list(core.store.path.parent)["ways"].values()
+    [app] = [w for w in ways if w["way"] == "app"]
+    who = {p.name: p for p in core.identities.all()}[app["name"]]
+    assert who.kind.value == "agent"
+    assert "monitoring.status.read" in app["rights"]
+    assert "core.audit.read" not in app["rights"]

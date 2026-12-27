@@ -192,6 +192,7 @@ Wat iemand mag = al zijn rollen samen + zijn losse rechten. Daar staat geen twee
 
 21. **Niemand krijgt meer, niemand wordt ongezien buitengesloten.** Een opdracht die alleen leest, schrijft vooraf en achteraf voor elke persoon, sleutel en app-aanmelding op: elke actie, elke plek en
     de stand. De overgang stopt bij alles wat ruimer wordt. Deze vergelijking draait voor en na stap 3, 4 en 5. Alles wat smaller of strenger wordt, staat op een lijst die de beheerder eerst ziet.
+    De vergelijking ziet alleen rechten. Regels daarbovenop die leunen op "handelt via een rol" (doorgeven, opdrachten aan een machine, stappen voor een mens zelf) krijgen vóór stap 4 eigen tests.
     Er is één uitzondering, met opzet gekozen: praten (besluit 14) kan straks iedereen.
 22. **Iedereen die er is, houdt zijn naam, zijn ingang en precies wat hij nu kan.** Een beperking die nu op een sleutel zit (acties, een plek, verplaatste dingen) blijft erop zitten. Losse rechten die
     nu slapen, blijven slapen: ze staan er als "telt nog niet mee", om weg te halen of aan te zetten. Een rol die een mens heeft maar nu niet gebruikt, wacht op dezelfde manier op een ja.

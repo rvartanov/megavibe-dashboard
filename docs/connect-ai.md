@@ -168,6 +168,41 @@ The account `vault`, under which the keys of the Secrets Service were imported, 
 Existing keys keep working, the import still knows that it ran, and the old API then makes no new
 keys (`tokens/create` answers 503).
 
+## What everybody may do, before and after a change
+
+On the server, as the account that runs MVD:
+
+```bash
+mvd rights list --data DIR --out before.json
+mvd rights compare before.json after.json
+```
+
+Make the first list **with the version that runs, before the update**, and the second one after the
+updated MVD has started. `compare` refuses a first list from a version that first had to bring the
+database up to date, and says so when both lists count rights by the same rules: then they show what
+changed in the rights, and not what an update changes in how they are counted.
+
+`list` writes down each action, each place and the mode (free, reports, asks first) for every
+person, key, secret address and connected app that works now, and for each role somebody has by
+itself, as MVD's own Concierge acts in one without a key. It also says what would hold if everybody
+who is paused, and then each role that is off, were switched on again. It reads a private copy of the database, also
+while MVD runs, and changes nothing in it; with MVD stopped, SQLite may leave two helper files
+(`-wal`, `-shm`) beside it, so run it as the account that runs MVD. The file holds names of people,
+agents and folders, never a key: only you can read it; remove it when you are done.
+
+`compare` shows what is more or freer, and what is less or stricter. It ends with 1 when anything
+is more, and with 2 when it cannot compare. A new way in and an action that a new version brings
+count as more, and say so.
+
+The list is about rights. Not in it, so a change there does not show:
+
+- rules on top of a right: what comes through a role is never handed on, an order to a machine goes
+  by the name of a role, some steps want a person as themselves, and what a risky action asks in the
+  browser;
+- who takes part in a conversation, and the policy on a machine itself;
+- acting for somebody else: under a standing order, on a person's instruction, or with a short
+  signed token of an agent.
+
 ## Display names
 
 An agent and a role each have a technical name in lower case, which keys, scopes, machine policies

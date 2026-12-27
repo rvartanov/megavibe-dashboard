@@ -916,6 +916,22 @@ class Identities:
             found.setdefault(str(principal), set()).add(str(via))
         return found
 
+    def working_tokens(self) -> list[tuple[str, str, str, Principal]]:
+        """``(id, how it is presented, label, principal)`` of every token that works now, by the
+        rules of :meth:`lookup`."""
+        with self._store.reading() as conn:
+            rows = conn.execute(
+                "SELECT p.id, p.name, p.kind, p.active, t.hash, t.expires_at, t.revoked_at, t.id,"
+                " t.patterns, t.scope, t.assignment, t.also, t.via, t.label"
+                " FROM token t JOIN principal p ON p.id = t.principal"
+                " WHERE t.revoked_at IS NULL ORDER BY p.name, t.created_at, t.id"
+            ).fetchall()
+            return [
+                (live[0], str(row[12]), str(row[13]), live[1])
+                for row in rows
+                if (live := _live(conn, row, str(row[7]))) is not None
+            ]
+
     def token_owner(self, token_id: str) -> str | None:
         with self._store.reading() as conn:
             row = conn.execute("SELECT principal FROM token WHERE id = ?", (token_id,)).fetchone()

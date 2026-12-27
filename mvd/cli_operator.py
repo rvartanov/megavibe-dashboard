@@ -176,7 +176,7 @@ def _service(args: argparse.Namespace, lang: str) -> int:
         except ValueError as exc:
             raise Refused(str(exc)) from None
         # The file first: if it cannot be made, no secret exists that nobody holds.
-        with _new_private_file(args.secret_file, lang) as write:
+        with new_private_file(args.secret_file, lang) as write:
 
             def register() -> Any:
                 made = core.oidc.register(
@@ -394,7 +394,7 @@ def _connect(args: argparse.Namespace, lang: str) -> int:
         if core.identities.by_name(args.agent) is not None:
             # A second token for an existing agent is a separate, deliberate step.
             raise Refused(i18n.translate("cli.operator.agent_exists", lang, name=args.agent))
-        with _new_private_file(args.token_file, lang) as write:
+        with new_private_file(args.token_file, lang) as write:
 
             def connect() -> Any:
                 made = core.roles.connect(role.id, args.agent, by=admin, days=args.days)
@@ -451,7 +451,7 @@ def _renew(args: argparse.Namespace, lang: str) -> int:
         # tokens in their grace period are left (their successor revoked, say), a fresh
         # token is issued instead.
         current = core.identities.renewable_token(assignment.id)
-        with _new_private_file(args.token_file, lang) as write:
+        with new_private_file(args.token_file, lang) as write:
 
             def renew() -> Any:
                 try:
@@ -613,7 +613,7 @@ def _parse_grant(text: str, lang: str) -> tuple[str, str | None]:
 
 
 @contextlib.contextmanager
-def _new_private_file(path: Path | None, lang: str) -> Any:
+def new_private_file(path: Path | None, lang: str) -> Any:
     """Yield a writer for a new file only its owner can read; with ``path`` None, a writer
     that refuses. The file is made before the secret exists and written inside the step's
     transaction, and removed again when the step fails, so a secret is never kept that
