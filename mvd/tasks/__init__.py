@@ -29,6 +29,7 @@ from mvd.core.domain import Domain, Health, NavItem, Status
 from mvd.core.files import FileHost, check_ids, in_audit
 from mvd.core.i18n import LANGUAGES, translate
 from mvd.core.identity import Principal
+from mvd.core.packages import Part
 from mvd.core.permissions import Holder, Mode, RoleTemplate, strictest
 from mvd.core.removal import Leaving
 from mvd.core.route_tools import route_tool
@@ -963,11 +964,29 @@ def leaving(core: Core) -> Leaving:
     return Leaving(stays=stays)
 
 
+PACKAGES = (
+    Part(
+        "tasks",
+        places=("board",),
+        look=("tasks.task.read",),
+        work=(
+            "tasks.task.create",
+            "tasks.task.update",
+            "tasks.task.move",
+            "tasks.task.close",
+            "tasks.task.comment",
+        ),
+        manage=("tasks.board.manage",),
+    ),
+)
+
+
 DOMAIN = Domain(
     name="tasks",
     label="domain.tasks",
     icon="circle-check",
     actions=ACTIONS,
+    packages=PACKAGES,
     roles=ROLES,
     schemas=(SCHEMA,),
     nav=(NavItem("/tasks", "domain.tasks", "circle-check", READ, group="ai"),),

@@ -20,8 +20,10 @@ from fastapi import APIRouter
 from mvd.core.actions import Action
 from mvd.core.files import FileHost
 from mvd.core.heartbeat import Job
+from mvd.core.identity import Principal
 from mvd.core.links import LinkResolver
 from mvd.core.machine_checks import MachineChecks
+from mvd.core.packages import Part
 from mvd.core.permissions import RoleTemplate
 from mvd.core.removal import Leaving
 from mvd.core.search import Source
@@ -86,6 +88,13 @@ class Domain:
     label: str
     icon: str
     actions: Sequence[Action] = ()
+    # Where each action belongs on the pages about rights (:mod:`mvd.core.packages`).
+    packages: Sequence[Part] = ()
+    # Actions that ask for more than a right, with the check of that: whether this principal can do
+    # it on this place (a scope, or None for everywhere). Only the pages about rights ask it.
+    also_asks: Mapping[str, Callable[[Core, Principal, str, str | None], bool]] = field(
+        default_factory=dict
+    )
     roles: Sequence[RoleTemplate] = ()
     schemas: Sequence[Schema] = ()
     nav: Sequence[NavItem] = ()

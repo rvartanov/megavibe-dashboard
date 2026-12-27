@@ -37,7 +37,7 @@ from mvd.core.oidc import KeyFileError, read_or_make_wrap_key
 from mvd.core.permissions import Mode
 from mvd.system import actions
 from mvd.system.errors import RouteError, StateError
-from mvd.system.machines import machine_name, scope
+from mvd.system.machines import MACHINE, SCOPE_PREFIX, machine_name, scope
 
 KEY_FILE = "machine-order.key"
 # The same bytes as in the runner (``mvd_agent.runner.orders``); a test holds them together.
@@ -508,6 +508,17 @@ class Orders:
             for g in self._core.permissions.holder_grants(role.holder)
             if g.pattern == right and g.scope == scope(machine)
         ]
+
+    def really(self, who: Principal, right: str, on: str | None) -> bool:
+        """Whether ``who`` can use ``right`` on a scope: through a role, on a machine by name, and
+        when that machine's own policy lets the role."""
+        machine = (on or "").removeprefix(SCOPE_PREFIX)
+        if on != scope(machine) or not MACHINE.fullmatch(machine):
+            return False
+        role = self.role_for(who, right, machine)
+        access = self.access(machine) if role else None
+        there = access["roles"].get(role) if access else None
+        return there is not None and actions.ORDER_RIGHTS[right] in there["allow"]
 
     # -- following ------------------------------------------------------------------------
 
@@ -1042,3 +1053,6 @@ class SharedOrders:
             if self._held is None or self._held[0] is not core:
                 self._held = (core, Orders(core))
             return self._held[1]
+
+    def may(self, core: Core, who: Principal, right: str, on: str | None) -> bool:
+        return self.get(core).really(who, right, on)

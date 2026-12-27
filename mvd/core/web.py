@@ -66,6 +66,7 @@ from mvd.core.language import language_of
 from mvd.core.letter import Mail, render_html
 from mvd.core.outbox import MAX_LINK, MAX_SUBJECT, MAX_TEXT
 from mvd.core.outbox import SEND as MAIL_SEND
+from mvd.core.packages import Part
 from mvd.core.passkeys import (
     CHALLENGE_MINUTES,
     PasskeyError,
@@ -2403,11 +2404,61 @@ def tools(core: Core) -> list[Tool]:
     ]
 
 
+PACKAGES = (
+    Part(
+        "mvd",
+        places=("group", "principal", "role", "service"),
+        look=("core.principal.read", "core.role.read", "core.service.read", "core.wake.read"),
+        by_name=(
+            "core.audit.read",
+            "core.settings.read",
+            "core.settings.manage",
+            "core.approval.decide",
+            "core.proposal.decide",
+            "core.grant.manage",
+            "core.role.manage",
+            "core.role.brief",
+            "core.principal.manage",
+            "core.principal.link",
+            "core.token.issue",
+            "core.token.revoke",
+            "core.wake.manage",
+            "core.service.manage",
+            "core.service.use",
+            "core.push.send",
+            "core.push.urgent",
+            "core.mail.send",
+        ),
+    ),
+    Part(
+        "account",
+        own=(
+            "core.session.start",
+            "core.session.link",
+            "core.session.end",
+            "core.passkey.add",
+            "core.passkey.remove",
+            "core.password.set",
+            "core.password.remove",
+            "core.totp.add",
+            "core.totp.replace",
+            "core.totp.remove",
+            "core.email.set",
+            "core.email.remove",
+            "core.account.language",
+            "core.approval.withdraw",
+            "core.push.device",
+        ),
+    ),
+)
+
+
 DOMAIN = Domain(
     name="core",
     label="domain.core",
     icon="settings",
     actions=ACTIONS,
+    packages=PACKAGES,
     router=router,
     tools=tools,
     nav=(

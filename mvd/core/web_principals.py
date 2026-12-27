@@ -22,6 +22,7 @@ from pydantic import BaseModel, Field
 from mvd.core import removal
 from mvd.core.context import Core
 from mvd.core.identity import IdentityError, Kind, Principal
+from mvd.core.may import overview
 from mvd.core.permissions import Mode
 from mvd.core.sessions import LINK_MINUTES, SessionError
 from mvd.core.web import (
@@ -181,6 +182,18 @@ def routes(api: APIRouter, core: Core) -> None:
             if target.kind is Kind.PERSON:
                 answer |= _sign_in(core, target)
             return answer
+
+        return perform(core, who, READ, run, scope=f"principal:{principal_id}")
+
+    @api.get("/principals/{principal_id}/may")
+    def may(principal_id: str, who: CallerDep) -> dict[str, Any]:
+        """What one person or agent may do, in words, and through what (:mod:`mvd.core.may`).
+        For whoever may read people and agents, and roles."""
+
+        def run() -> dict[str, Any]:
+            if not core.permissions.allowed(who, ROLES):
+                raise HTTPException(status.HTTP_403_FORBIDDEN, "not allowed")
+            return overview(core, target_of(principal_id))
 
         return perform(core, who, READ, run, scope=f"principal:{principal_id}")
 

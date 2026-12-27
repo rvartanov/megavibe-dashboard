@@ -126,6 +126,41 @@ def test_the_machine_has_the_last_word(shell: World) -> None:
     assert opened(shell, minutes=61).status_code == 422
 
 
+def test_the_page_about_rights_asks_the_machine_too(world: World) -> None:
+    """ADR 0028 decision 13: only through a role, on this machine by name, and when it agrees."""
+    client = world.client
+    found = client.get("/api/core/principals", headers=world.admin).json()
+    agent = next(p["id"] for p in found if any(r["name"] == "director" for r in p["roles"]))
+
+    def told() -> tuple[set[str], set[tuple[str, str | None]]]:
+        answer = client.get(f"/api/core/principals/{agent}/may", headers=world.admin)
+        assert answer.status_code == 200, answer.text
+        [one] = answer.json()["may"]
+        can = {a["name"] for line in one["lines"] for a in line["actions"]}
+        refused = {(r["name"], r["place"]) for r in one["refused"] if r["name"] in (SSH, ROOT)}
+        return can & {SSH, ROOT}, refused
+
+    world.grant(SSH, ON)
+    world.grant(ROOT, ON)
+    allow(world, "ssh")
+    assert told() == ({SSH}, {(ROOT, ON)})
+    allow(world, "ssh", "root")
+    assert told() == ({SSH, ROOT}, set())
+    # The same right for every machine besides does nothing, and hides nothing.
+    world.core.permissions.grant(world.person, by=world.person, bootstrap=True, pattern=SSH)
+    world.grant(SSH, None)
+    assert told() == ({SSH, ROOT}, {(SSH, None)})
+    # A single right of one's own opens nothing on a machine.
+    single = world.core.identities.add("agent-single", Kind.AGENT)
+    world.core.permissions.grant(
+        single, by=world.person, bootstrap=True, pattern=SSH, scope="machine:a/b"
+    )
+    world.core.permissions.grant(single, by=world.person, bootstrap=True, pattern=SSH)
+    world.core.identities.issue_token(single.id, "one")
+    agent = single.id
+    assert told() == (set(), {(SSH, None), (SSH, "machine:a/b")})
+
+
 def test_one_root_session_at_a_time(shell: World) -> None:
     first = session(shell, "root")
     assert code(opened(shell, "root")) == "machine_session_busy"

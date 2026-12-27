@@ -104,6 +104,7 @@ from mvd.core.identity import Kind, Principal
 from mvd.core.language import language_of
 from mvd.core.links import LinkResolver, Target
 from mvd.core.mcp import credential_still_valid
+from mvd.core.packages import Part
 from mvd.core.permissions import Mode, RoleTemplate
 from mvd.core.push import PushError, both
 from mvd.core.search import Source
@@ -1579,11 +1580,33 @@ def _listen(core: Core) -> None:
     core.wakes.check("answer", lambda who, ref, _: requests.not_fetched(who, ref))
 
 
+PACKAGES = (
+    Part(
+        "conversations",
+        places=("conversation",),
+        look=(
+            "communication.conversation.read",
+            "communication.conversation.create",
+            "communication.message.write",
+            "communication.task.status",
+        ),
+        work=(
+            "communication.member.manage",
+            "communication.request.create",
+            "communication.request.decide",
+            "communication.task.assign",
+        ),
+        by_name=("communication.conversation.oversee",),
+    ),
+)
+
+
 DOMAIN = Domain(
     name="communication",
     label="domain.communication",
     icon="bell",
     actions=ACTIONS,
+    packages=PACKAGES,
     roles=ROLES,
     nav=(NavItem("/conversations", "communication.nav", "bell", READ, group="ai"),),
     schemas=(SCHEMA, REQUEST_SCHEMA),

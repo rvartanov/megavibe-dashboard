@@ -100,6 +100,11 @@ def _parts(core: Core) -> list[Leaving]:
     return [d.leaving(core) for d in core.domains if d.leaving is not None]
 
 
+def built_in(core: Core, agent: str) -> bool:
+    """Whether MVD itself works as this agent. It has no key and needs none."""
+    return any(d.refuses(agent) == BUILTIN for d in _parts(core))
+
+
 def _refusal(core: Core, agent: Principal | None) -> str | None:
     if agent is None:
         return UNKNOWN

@@ -15,6 +15,7 @@ from fastapi import APIRouter
 from mvd.core.context import Core
 from mvd.core.domain import Domain, Health, NavItem, Status
 from mvd.core.heartbeat import Job
+from mvd.core.packages import Part
 from mvd.core.removal import MACHINE, Leaving
 from mvd.core.settings import Kind, Setting, TopicStatus
 from mvd.core.tools import Tool
@@ -25,6 +26,7 @@ from mvd.system.actions import (
     DNS_READ,
     DOMAIN_READ,
     MACHINE_READ,
+    ORDER_RIGHTS,
     ROLES,
     ROUTE_READ,
 )
@@ -184,6 +186,45 @@ def leaving(core: Core) -> Leaving:
     return Leaving(refuses=refuses)
 
 
+PACKAGES = (
+    Part(
+        "machines",
+        places=("machine",),
+        look=("system.machine.read", "system.session.read"),
+        manage=("system.inventory.expect", "system.machine.stop"),
+        by_name=(
+            "system.machine.manage",
+            "system.machine.actions",
+            "system.machine.ssh",
+            "system.machine.sudo",
+            "system.machine.root",
+            "system.machine.resume",
+            "system.agent.poll",
+            "system.agent.report",
+        ),
+    ),
+    Part(
+        "addresses",
+        places=("machine",),
+        look=(
+            "system.route.read",
+            "system.domain.read",
+            "system.certificate.read",
+            "system.dns.read",
+        ),
+        work=("system.route.preview",),
+        manage=(
+            "system.route.apply",
+            "system.route.rollback",
+            "system.route.recheck",
+            "system.domain.manage",
+            "system.dns.manage",
+        ),
+        by_name=("system.route.publish", "system.intent.abandon", "system.dns.publish"),
+    ),
+)
+
+
 def domain(settings: Settings | None = None) -> Domain:
     """The domain; ``settings`` choose Caddy and Tailscale (tests replace the outside world)."""
 
@@ -237,6 +278,8 @@ def domain(settings: Settings | None = None) -> Domain:
         label="domain.system",
         icon="server",
         actions=ACTIONS,
+        packages=PACKAGES,
+        also_asks=dict.fromkeys(ORDER_RIGHTS, orders.may),
         roles=ROLES,
         schemas=(SCHEMA,),
         nav=(

@@ -18,6 +18,7 @@ from mvd.core.domain import Domain, Health, NavItem
 from mvd.core.heartbeat import Job
 from mvd.core.identity import Principal
 from mvd.core.links import LinkResolver, Target
+from mvd.core.packages import Part
 from mvd.core.settings import Kind, Setting, TopicStatus
 from mvd.core.tools import Tool
 from mvd.core.visits import Visits
@@ -125,6 +126,22 @@ __all__ = [
 ]
 
 
+PACKAGES = (
+    Part(
+        "monitoring",
+        places=("check",),
+        look=(
+            "monitoring.status.read",
+            "monitoring.incident.read",
+            "monitoring.registry.read",
+            "monitoring.visitors.view",
+        ),
+        work=("monitoring.check.run", "monitoring.observation.record", "monitoring.incident.close"),
+        by_name=("monitoring.alert.read", "monitoring.registry.manage"),
+    ),
+)
+
+
 def domain(settings: Settings | None = None) -> Domain:
     """The domain; ``settings`` choose the registry and replace the outside world in tests."""
 
@@ -195,6 +212,7 @@ def domain(settings: Settings | None = None) -> Domain:
         label="domain.monitoring",
         icon="activity",
         actions=ACTIONS,
+        packages=PACKAGES,
         roles=ROLES,
         schemas=(SCHEMA,),
         nav=(

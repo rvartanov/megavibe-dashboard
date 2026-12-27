@@ -43,6 +43,7 @@ from mvd.core.domain import Domain, Health, NavItem, Status
 from mvd.core.heartbeat import Job
 from mvd.core.identity import Principal
 from mvd.core.links import LinkResolver, Target
+from mvd.core.packages import Part
 from mvd.core.permissions import RoleTemplate
 from mvd.core.removal import Leaving
 from mvd.core.taskport import WAITING, TaskMirror, TaskPortError
@@ -165,11 +166,31 @@ def leaving(core: Core) -> Leaving:
     return Leaving(goes=goes, stays=stays, clear=clear)
 
 
+PACKAGES = (
+    Part(
+        "wiki",
+        places=("page", "register", "value"),
+        look=("docs.page.read", "docs.register.read", "docs.value.read", "docs.log.read"),
+        work=("docs.page.propose",),
+        manage=(
+            "docs.page.write",
+            "docs.page.meta",
+            "docs.register.write",
+            "docs.register.define",
+            "docs.value.write",
+            "docs.log.write",
+            "docs.log.decide",
+        ),
+    ),
+)
+
+
 DOMAIN = Domain(
     name="docs",
     label="domain.docs",
     icon="book-open",
     actions=ACTIONS,
+    packages=PACKAGES,
     roles=ROLES,
     schemas=(SCHEMA,),
     nav=(NavItem("/docs", "domain.docs", "book-open", PAGE_READ, group="estate"),),
