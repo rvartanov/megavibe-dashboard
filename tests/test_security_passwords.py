@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import time
 from collections.abc import Callable
 from typing import Any
 
@@ -69,6 +70,7 @@ def asked(monkeypatch: pytest.MonkeyPatch) -> list[httpx.Request]:
         ("1234567890123", "digits"),
         ("person-alpha-2026", "name"),
         ("Example-Mail-99", "name"),
+        ("mailX9$kQ2!vBz7", ""),
         (GOOD, ""),
         ("purple kettle walks north", ""),
         ("12345678901234567890", ""),
@@ -138,7 +140,15 @@ def flood(request: httpx.Request) -> httpx.Response:
     return httpx.Response(200, content=b"A" * (passwords.MAX_ANSWER + 1))
 
 
-@pytest.mark.parametrize("handle", [refuse, move_on, fall_away, flood])
+def empty(request: httpx.Request) -> httpx.Response:
+    return httpx.Response(200)
+
+
+def other_page(request: httpx.Request) -> httpx.Response:
+    return httpx.Response(200, text="<html>Sign in to the network</html>")
+
+
+@pytest.mark.parametrize("handle", [refuse, move_on, fall_away, flood, empty, other_page])
 def test_without_an_answer_nothing_is_called_safe(
     core: Core,
     client: TestClient,
@@ -152,6 +162,43 @@ def test_without_an_answer_nothing_is_called_safe(
     assert answer["items"] == []
     assert answer["checked"] == 0
     assert answer["missed"] >= 1
+
+
+def test_the_time_is_for_all_questions_together(monkeypatch: pytest.MonkeyPatch) -> None:
+    asked: list[str] = []
+
+    def slow(request: httpx.Request) -> httpx.Response:
+        asked.append(request.url.path)
+        time.sleep(0.05)
+        return httpx.Response(200, text=digest(GOOD)[5:] + ":0")
+
+    monkeypatch.setattr(passwords, "TRANSPORT", httpx.MockTransport(slow))
+    monkeypatch.setattr(passwords, "SECONDS", 0.12)
+    found = passwords._leaked([f"{n:05X}" for n in range(200)])
+    assert 0 < len(found) <= len(asked) < 40
+
+
+def test_what_is_no_password_is_counted(
+    core: Core, client: TestClient, vault: Vault, asked: list[httpx.Request]
+) -> None:
+    auth = person(core, client, READ, LIST)
+    before = ask(client, auth, "weak").json()["skipped"]
+    vault.put("demo", "from-a-file", LEAKED + "\n")
+    vault.put("demo", "two-lines", "made-up\nmade-up")
+    vault.put("demo", "long", "x" * 200)
+    vault.put("demo", "empty", "")
+    answer = ask(client, auth, "leaked")
+    assert names(answer) == ["from-a-file"]
+    assert answer.json()["skipped"] == before + 3
+
+
+def test_one_check_at_a_time(
+    core: Core, client: TestClient, vault: Vault, asked: list[httpx.Request]
+) -> None:
+    auth = person(core, client, READ, LIST)
+    with passwords._asking:
+        assert ask(client, auth, "leaked").json()["detail"]["code"] == "already_checking"
+    assert ask(client, auth, "leaked").status_code == 200
 
 
 @pytest.mark.parametrize("what", ["weak", "leaked"])
@@ -169,8 +216,9 @@ def test_who_may_ask(
     assert ask(client, auth, what).json()["checked"] == 0  # no right to read a value
     boss = core.identities.by_name("boss")
     assert boss is not None
-    core.permissions.grant(boss, by=boss, bootstrap=True, pattern=READ, mode=Mode.APPROVE)
-    assert ask(client, auth, what).json()["checked"] == 0
+    for mode in (Mode.REPORT, Mode.APPROVE):
+        core.permissions.grant(boss, by=boss, bootstrap=True, pattern=READ, mode=mode)
+        assert ask(client, auth, what).json()["checked"] == 0
     monkeypatch.setattr(web, "CONFIRM_MINUTES", 0)
     assert ask(client, auth, what).status_code == 403
     assert asked == []

@@ -36,12 +36,14 @@ function samePart({ t }, { groups, compared }) {
   return `<p>${esc(t("vault.look.same_found", { count: compared }))}</p><ul class="mvd-routes">${groups.map((group) => `<li class="mvd-route"><ul>${group.map((one) => `<li>${link(one)}</li>`).join("")}</ul></li>`).join("")}</ul>`;
 }
 
-function foundPart({ t }, one, { items, checked, missed = 0 }) {
+function foundPart({ t }, one, { items, checked, missed = 0, skipped = 0 }) {
   const list = items.map((item) => `<li class="mvd-route" data-name="${esc(item.name)}"><span class="mvd-route__body">${link(item)}${item.why ? `<span class="ds-muted">${esc(t(`vault.look.why.${item.why}`))}</span>` : ""}</span></li>`);
   // With no answer at all "none is in a leak" would be untrue.
-  return (checked || !missed ? `<p>${esc(t(`vault.look.${one}_${items.length ? "found" : "none"}`, { count: checked }))}</p>` : "")
+  const said = checked ? t(`vault.look.${one}_${items.length ? "found" : "none"}`, { count: checked }) : missed ? "" : t("vault.look.checked_none");
+  return (said ? `<p>${esc(said)}</p>` : "")
     + (list.length ? `<ul class="mvd-routes">${list.join("")}</ul>` : "")
-    + (missed ? `<p role="alert">${esc(t("vault.look.leaked_missed", { count: missed }))}</p>` : "");
+    + (missed ? `<p role="alert">${esc(t("vault.look.leaked_missed", { count: missed }))}</p>` : "")
+    + (skipped ? `<p class="ds-muted">${esc(t("vault.look.skipped", { count: skipped }))}</p>` : "");
 }
 
 /** ``run`` is the guarded step of the page, which asks for the passkey. */
@@ -73,10 +75,18 @@ export function bindLook(ctx, root, { run, errorText }) {
     const one = part.dataset.check;
     part.querySelector("button").addEventListener("click", () => run(async () => {
       const place = part.querySelector("[data-found]");
+      const status = part.querySelector("[role=status]");
       place.replaceChildren();
-      const found = await ctx.json(`${API}/look/${one}`, { method: "POST" });
-      place.innerHTML = foundPart(ctx, one, found);
-      part.querySelector("[role=status]").textContent = ctx.t(`vault.look.${one}_done`);
+      status.textContent = ctx.t(`vault.look.${one}_busy`);
+      try {
+        const found = await ctx.json(`${API}/look/${one}`, { method: "POST" });
+        place.innerHTML = foundPart(ctx, one, found);
+        status.textContent = found.checked ? ctx.t(`vault.look.${one}_done`) : "";
+      } catch (error) {
+        status.textContent = "";
+        if (error.detail?.code !== "already_checking") throw error;
+        status.textContent = ctx.t("vault.look.leaked_running");
+      }
     }, part));
   }
 }
