@@ -256,6 +256,37 @@ try {
 
   // Arranged by who reads it: the program has no role, so a person says where it goes.
   const arrange = page.locator("[data-arrange]");
+  // Twelve made-up items first: one is refused, and closing the block halfway changes nothing.
+  const many = Array.from({ length: 12 }, (_, i) => ({ folder: "made/up", name: `i${i}`, to_name: `i${i}`, roles: [] }));
+  await page.route("**/api/security/arrange", (route) => route.fulfill({ json: { groups: [{ to: "demo", readers: [], items: many }], arranged: 0, days: 30 } }));
+  const sent = [];
+  let letGo;
+  const held = new Promise((resolve) => { letGo = resolve; });
+  await page.route("**/api/security/secrets/move", async (route) => {
+    const { name } = route.request().postDataJSON();
+    sent.push(name);
+    await held;
+    await route.fulfill(name === "i3" ? { status: 409, json: { detail: "the item exists" } } : { json: { done: true } });
+  });
+  await arrange.locator("summary").first().click();
+  const twelve = arrange.locator("[data-group]");
+  await twelve.locator("summary").click();
+  await twelve.locator("[type=submit]").click();
+  await arrange.locator("summary").first().click();
+  await arrange.locator("summary").first().click();
+  assert.equal(await twelve.locator("[type=submit]").isDisabled(), true);
+  letGo();
+  await twelve.getByText("That name exists already.").waitFor();
+  assert.deepEqual(sent, many.slice(0, 10).map((one) => one.name));
+  assert.equal(await twelve.locator("li").count(), 1);
+  await twelve.getByRole("button", { name: "Show the next ten" }).click();
+  assert.deepEqual(await twelve.locator("li strong").allTextContents(), ["i10", "i11"]);
+  await twelve.getByRole("button", { name: "Show the next ten" }).click();
+  assert.deepEqual(await twelve.locator("li strong").allTextContents(), ["i3", "i10", "i11"]);
+  assert.equal(await twelve.locator("[name=to_name]").first().isVisible(), true);
+  await page.unroute("**/api/security/arrange");
+  await page.unroute("**/api/security/secrets/move");
+  await arrange.locator("summary").first().click();
   await arrange.locator("summary").first().click();
   const group = arrange.locator("[data-group]").filter({ hasText: "read by program-a (1)" });
   await group.locator("summary").click();

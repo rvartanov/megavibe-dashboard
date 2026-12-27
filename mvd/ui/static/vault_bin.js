@@ -149,6 +149,7 @@ export function bindPicking(ctx, body, folder, page) {
       go.addEventListener("click", () => {
         go.disabled = true;
         page.run(async () => {
+          if (mine !== choice) return; // the ticks changed since
           const result = await round();
           await page.reload(folder);
           await page.refreshBin();
@@ -185,6 +186,7 @@ export function bindPicking(ctx, body, folder, page) {
     const items = some();
     if (!items.length) return;
     changed();
+    const mine = choice;
     const others = page.folders.filter((f) => f !== folder);
     plan.innerHTML = callout("info", `<p>${esc(t("vault.select.move_text"))}</p>
       <label class="ds-field"><span class="ds-label">${esc(t("vault.move.folder"))}</span>
@@ -201,7 +203,7 @@ export function bindPicking(ctx, body, folder, page) {
       const doing = round ||= eachOf(items, (item) => send(ctx, `${API}/secrets/move`, "POST", { ...item, to_folder: target, keep_out: true }), page.stops);
       go.disabled = true;
       page.run(async () => {
-        if (round !== doing) return; // another place was chosen since
+        if (round !== doing || mine !== choice) return; // another place or other ticks since
         const result = await doing();
         round = null;
         await page.redraw([result.done.length ? t("vault.select.moved", { count: result.done.length, folder: target }) : "", failedText(result)].filter(Boolean).join(" "));

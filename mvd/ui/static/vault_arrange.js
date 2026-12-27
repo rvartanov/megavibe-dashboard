@@ -29,12 +29,12 @@ const groupPart = (ctx, group, index) => `<details class="mvd-mon-more" data-gro
     <div class="mvd-route__body"><span class="mvd-item__status" role="status"></span></div></form></details>`;
 
 // The name there can be changed where it has to: when it differs, and after a move that was refused.
-function itemRow(ctx, group, one, at) {
+function itemRow(ctx, group, one) {
   const { t } = ctx;
   const several = one.roles.length > 1 ? ` <span class="ds-muted">${esc(t("vault.arrange.for", { roles: one.roles.join(", ") }))}</span>` : "";
-  return `<li data-at="${at}"><label class="ds-check"><input type="checkbox"${group.to ? " checked" : ""}> <span><span class="ds-muted">${esc(one.folder)} /</span> <strong>${esc(one.name)}</strong>${several}</span></label>
+  return `<li><label class="ds-check"><input type="checkbox"${group.to ? " checked" : ""}> <span><span class="ds-muted">${esc(one.folder)} /</span> <strong>${esc(one.name)}</strong>${several}</span></label>
     <a href="${esc(itemLink(one.folder, one.name))}" aria-label="${esc(`${t("vault.arrange.open")}: ${one.name}`)}">${esc(t("vault.arrange.open"))}</a>
-    <label class="ds-field" data-rename${one.to_name === one.name ? " hidden" : ""}><span class="ds-label">${esc(t("vault.move.name"))}</span>
+    <label class="ds-field" data-rename${one.to_name === one.name && !one.refused ? " hidden" : ""}><span class="ds-label">${esc(t("vault.move.name"))}</span>
     <input class="ds-input" name="to_name" required maxlength="128" value="${esc(one.to_name)}" autocomplete="off" autocapitalize="none" spellcheck="false" aria-label="${esc(`${t("vault.move.name")}: ${one.name}`)}"></label></li>`;
 }
 
@@ -45,19 +45,20 @@ export function bindArrange(ctx, root, page) {
   if (!box) return;
   const body = box.querySelector("div");
   const fields = () => body.querySelectorAll(".mvd-arrange__fields");
+  let busy = false; // a round runs: the list stays as it is
   let asked = 0; // opened again meanwhile: only the last answer counts
   box.addEventListener("toggle", async (event) => {
-    if (!box.open || event.target !== box) return;
+    if (!box.open || event.target !== box || busy) return;
     const mine = ++asked;
     let found;
     try {
       found = await ctx.json(`${API}/arrange`);
     } catch (error) {
       if (error.signin) return location.reload();  // in a handler: the sign-in page
-      if (mine === asked) body.innerHTML = `<p role="alert">${esc(page.errorText(error))}</p>`;
+      if (mine === asked && !busy) body.innerHTML = `<p role="alert">${esc(page.errorText(error))}</p>`;
       return;
     }
-    if (mine !== asked) return;
+    if (mine !== asked || busy) return;
     page.clear(); // the passkey question may stand in what goes now
     const { groups, arranged, days } = found;
     body.innerHTML = groups.length
@@ -72,24 +73,34 @@ export function bindArrange(ctx, root, page) {
     const more = form.querySelector("[data-more]");
     const status = form.querySelector("[role=status]");
     const left = [...group.items];
+    const items = new Map(); // what each row shows
+    let shown = [];
     let from = 0;
     let round = null; // goes on where the passkey question stopped it
 
     const draw = () => {
       if (from >= left.length) from = 0;
-      list.innerHTML = left.slice(from, from + AT_ONCE).map((one, i) => itemRow(ctx, group, one, from + i)).join("");
-      more.hidden = left.length <= AT_ONCE;
-      more.querySelector("span").textContent = t("vault.arrange.shown", { from: from + 1, to: Math.min(left.length, from + AT_ONCE), count: left.length });
+      shown = left.slice(from, from + AT_ONCE);
+      list.innerHTML = shown.map((one) => itemRow(ctx, group, one)).join("");
+      [...list.children].forEach((row, i) => items.set(row, shown[i]));
+      count();
+    };
+    const count = () => {
+      more.hidden = left.length <= shown.length;
+      more.querySelector("span").textContent = t("vault.arrange.shown", { from: from + 1, to: from + shown.length, count: left.length });
     };
     const changed = () => { round = null; page.clear(); status.textContent = ""; };
     draw();
     more.querySelector("button").addEventListener("click", () => {
       changed();
-      from += AT_ONCE;
+      from += shown.length;
       draw();
       list.querySelector("input").focus();
     });
-    form.addEventListener("input", changed);
+    form.addEventListener("input", (event) => {
+      changed();
+      if (event.target.name === "to_name") items.get(event.target.closest("li")).to_name = event.target.value;
+    });
 
     form.addEventListener("submit", (event) => {
       event.preventDefault();
@@ -100,15 +111,20 @@ export function bindArrange(ctx, root, page) {
         status.textContent = t("vault.select.none");
         return;
       }
-      const chosen = rows.map((row) => ({ row, ...left[Number(row.dataset.at)], to_name: row.querySelector("[name=to_name]").value.trim() }));
+      const chosen = rows.map((row) => ({ row, ...items.get(row), to_name: items.get(row).to_name.trim() }));
       const doing = eachOf(chosen, async ({ row, folder, name, to_name }) => {
         await send(ctx, `${API}/secrets/move`, "POST", { folder, name, to_folder: to, to_name, keep_out: true, still_here: true });
-        row.remove(); // what moved is never sent again
+        // What moved is never shown or sent again.
+        left.splice(left.indexOf(items.get(row)), 1);
+        shown.splice(shown.indexOf(items.get(row)), 1);
+        row.remove();
+        count();
       }, page.stops);
       round = doing;
       page.run(async () => {
         if (round !== doing) return; // something else was chosen since
         // Nothing can be changed or started while this runs, so what moves is what is shown.
+        busy = true;
         for (const one of fields()) one.disabled = true;
         try {
           if (!page.folders.includes(to)) {
@@ -124,15 +140,20 @@ export function bindArrange(ctx, root, page) {
           const moved = done.length ? t("vault.select.moved", { count: done.length, folder: to }) : "";
           if (failed.length) {
             // These stay, with the name to change.
-            for (const { item } of failed) item.row.querySelector("[data-rename]").hidden = false;
+            for (const { item } of failed) {
+              items.get(item.row).refused = true;
+              item.row.querySelector("[data-rename]").hidden = false;
+            }
             status.textContent = [moved, t("vault.select.some_failed", { count: failed.length, names: failed.map((f) => f.item.name).join(", "), why: page.errorText(failed[0].error) })].filter(Boolean).join(" ");
             return;
           }
+          busy = false;
           await page.redraw(moved);
           // On to the next group.
           const again = document.querySelector("[data-arrange]");
           if (again) again.open = true;
         } finally {
+          busy = false;
           for (const one of fields()) one.disabled = false;
         }
       }, form);

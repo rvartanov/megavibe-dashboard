@@ -293,8 +293,8 @@ It is for a person in the browser with `core.role.read`, and lists only items th
 person confirms per group, at most ten items at a time; each is then moved as above, always with `keep_out`, so nobody gets more
 access, and with its own line in the audit log. A new folder is made first, with the right for that. It can stop at any moment and go on
 another day: what has its place is not proposed again. Where a name is taken at the
-proposed place, the proposal has another, with the old folder in front; the person can change it. What is refused stays in the list with
-its reason. `still_here` in the move refuses an item that somebody else moved meanwhile.
+proposed place, the proposal has another, with the old folder in front; the person can change it. What is refused stays in the
+list. `still_here` in the move refuses an item that somebody else moved meanwhile.
 
 A move with `keep_out` gives each wider right an exception per item, and a right has room for 50 of those. So where somebody may read
 all of `roles/` or `shared/`, narrow that right first.
