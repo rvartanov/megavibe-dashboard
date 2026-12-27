@@ -134,6 +134,8 @@
 - De kluispagina heeft een lijst "Kijk hiernaar": geheimen die verlopen zijn of binnen 30 dagen verlopen, die een half jaar niet zijn vervangen, of die 30 dagen door geen programma zijn gelezen. Op verzoek, met een passkey, zegt MVD welke geheimen dezelfde waarde hebben (#329).
 - Replacing a vault item goes step by step: see who uses it, make a new value, set it at the service, save it. "Used by" then shows which programs have read the new value and which have not yet (#329).
 - Een geheim vervangen gaat stap voor stap: kijk wie het gebruikt, maak een nieuwe waarde, stel hem in bij de dienst, sla hem op. "Gebruikt door" laat daarna zien welke programma's de nieuwe waarde hebben gelezen en welke nog niet (#329).
+- The Vault page has "Arrange by role": MVD proposes a place for each item from who read it in the last 30 days, and a person confirms per group, ten at a time. Old addresses keep working and nobody gets more access (#329).
+- De kluispagina heeft "Indelen per rol": MVD stelt voor elk geheim een plek voor op basis van wie het de laatste 30 dagen las, en een mens bevestigt per groepje, tien tegelijk. Oude adressen blijven werken en niemand krijgt meer toegang (#329).
 
 ## 0.0.1-alpha.1 - 23-12-2026
 - MVD has version numbers from now on, and release steps: `docs/releases.md` (#236). The first is 0.0.1-alpha.1, shown in Settings > About.

@@ -253,6 +253,19 @@ try {
   await plan.locator("[data-to]").selectOption("demo");
   await plan.locator("[data-go]").click();
   await page.locator("#vault-status").filter({ hasText: "1 moved to demo." }).waitFor();
+
+  // Arranged by who reads it: the program has no role, so a person says where it goes.
+  const arrange = page.locator("[data-arrange]");
+  await arrange.locator("summary").first().click();
+  const group = arrange.locator("[data-group]").filter({ hasText: "read by program-a (1)" });
+  await group.locator("summary").click();
+  await group.locator("[type=checkbox]").check();
+  await group.locator("[name=to]").fill("shared/mail");
+  await picture("arrange");
+  await group.locator("[type=submit]").click();
+  await page.locator("#vault-status").filter({ hasText: "1 moved to shared/mail." }).waitFor();
+  await arrange.getByText("In place already: 1").waitFor();
+  assert.equal(await arrange.locator("[data-group]").filter({ hasText: "program-a" }).count(), 0);
   assert.deepEqual(problems, []);
   console.log(`${name} vault: cleared out, undone, erased and moved`);
 } finally {

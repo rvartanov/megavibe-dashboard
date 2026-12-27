@@ -48,7 +48,7 @@ function useRow(ctx, one) {
 
 // One request per item, so each has its own right, approval and line in the log. A passkey that is
 // asked for halfway stops the round; the same call goes on where it was. What failed is told.
-function eachOf(items, one, stops) {
+export function eachOf(items, one, stops) {
   const todo = [...items];
   const done = [];
   const failed = [];

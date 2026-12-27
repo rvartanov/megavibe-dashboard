@@ -280,6 +280,22 @@ Secrets Service does not know old addresses, so the first move ends the way back
 this: an older MVD refuses the database, so going back means restoring the copy from before the upgrade.
 An existing install gives its first administrator the two new risky actions with `mvd init --top-up`.
 
+### Arranging the vault by role
+
+"Arrange by role" on the Vault page proposes a place for every item that is not in `roles/`, `shared/` or `people/` yet, from who
+read it in the last 30 days (`GET /arrange`):
+
+- read by one role: `roles/<role>`; by several: `shared/<the folder it is in now>`. A role counts when the reader fills it and the
+  role itself may read the item;
+- read by somebody without such a role, or by nobody: no proposal. Those stand together per reader, and a person says where they go.
+
+It is for a person in the browser with `core.role.read`, and lists only items that person may move. The proposal changes nothing. A
+person confirms per group, at most ten items at a time; each is then moved as above, always with `keep_out`, so nobody gets more
+access, and with its own line in the audit log. A new folder is made first, with the right for that. It can stop at any moment and go on
+another day: what has its place is not proposed again. Two items of one name that come together get the name of their old folder in front.
+
+**Before the first group:** make a [backup](../backup.md) of the vault and the database together.
+
 ## Removing an item
 
 A removed item goes to the bin and stays there for `security.vault.bin_days` (30, at Settings > Vault).
@@ -562,7 +578,7 @@ reach it, moving it, and removing it to the bin. When the passkey sign-in is old
 for a passkey confirmation in place and then repeats the step.
 
 The folder `mvd/` shows a shield and "Used by MVD itself": its item names without a page or Add,
-and a link to Settings. Under a folder stands who can reach it; at the bottom [what to look at](#what-to-look-at), the bin and the old addresses. Items
+and a link to Settings. Under a folder stands who can reach it; at the bottom [what to look at](#what-to-look-at), [arranging by role](#arranging-the-vault-by-role), the bin and the old addresses. Items
 of a folder can be chosen together, to remove or to move; removing first shows who read them last, and can be undone at once. The page of a role
 has a card Vault: which folders and items the role reaches, reading only or also changing, and whether
 it is free, reports or asks first. The page uses the API above and holds no rights of its
