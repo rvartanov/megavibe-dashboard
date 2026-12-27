@@ -34,7 +34,7 @@ from mvd.core.settings import READ as SETTINGS_READ
 from mvd.core.tools import Tool, ToolError
 from mvd.core.web import CallerDep, bad_request, perform
 from mvd.core.web_settings import STRONG, locked, save_one, strong_session
-from mvd.security import actions, describing, github, github_manage, moving, removing
+from mvd.security import actions, describing, github, github_manage, moving, removing, versions
 from mvd.security.actions import folder_scope
 from mvd.security.places import InBin, Place, Places
 from mvd.security.reads import Reads, TooManyReads
@@ -463,7 +463,14 @@ def read_with_credential(
 
 
 def _write(
-    core: Core, who: Principal, service: Service, ref: tuple[str, str], value: str, create: bool
+    core: Core,
+    who: Principal,
+    service: Service,
+    ref: tuple[str, str],
+    value: str,
+    create: bool,
+    *,
+    by_person: bool = False,
 ) -> None:
     """Store one value through ``perform``, wherever the item is now."""
     vault = service.vault()
@@ -472,7 +479,7 @@ def _write(
     def step(place: Place) -> None:
         def run() -> None:
             places.arrive(who, place)
-            vault.put(place.folder, place.name, value, create_only=create)
+            vault.put(place.folder, place.name, value, create_only=create, by_person=by_person)
 
         perform(
             core,
@@ -637,7 +644,15 @@ def router(core: Core, settings: Settings | None = None) -> APIRouter:
         _refuse_reserved(core, who, actions.SECRET_WRITE, body.folder)
         _person_check(core, request, who, None)
         with _errors():
-            _write(core, who, service(), (body.folder, body.name), body.secret, body.create_only)
+            _write(
+                core,
+                who,
+                service(),
+                (body.folder, body.name),
+                body.secret,
+                body.create_only,
+                by_person=request.headers.get("authorization") is None,
+            )
             return {"saved": True}
 
     @api.post("/github/token")
@@ -676,6 +691,11 @@ def router(core: Core, settings: Settings | None = None) -> APIRouter:
     moving.routes(api, core, places, confirm, _errors)
     removing.routes(api, core, places, confirm, _errors)
     describing.routes(api, core, places, confirm, _errors)
+
+    def reveal(request: Request, who: Principal) -> None:
+        _person_check(core, request, who, reveals)
+
+    versions.routes(api, core, places, confirm, reveal, _errors)
 
     return api
 

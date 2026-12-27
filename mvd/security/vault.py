@@ -17,6 +17,8 @@ vault the Secrets Service wrote.
   one that is saved makes the file schema 4, which the Secrets Service and an older MVD refuse:
   they would drop it without a word when they move or replace an item. Until then the file stays
   as it was.
+- Earlier values of an item are kept a while in a table next to it, schema 5 (:meth:`Vault.put`). A
+  program that writes never makes that change to a file of schema 3; a person does.
 
 Everything here is symmetric (AES-256-GCM, HMAC-SHA256, SHA-256): quantum-ready per
 rule 3f.
@@ -46,6 +48,7 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from mvd.core.paths import ensure_private_dir
+from mvd.core.settings import SECRET_FOLDER
 from mvd.security.details import Facts, check, check_notes
 
 log = logging.getLogger(__name__)
@@ -53,6 +56,10 @@ log = logging.getLogger(__name__)
 DB_NAME = "store.sqlite3"
 VERSION = 3
 DETAILED = 4  # with DETAILS_DDL
+VERSIONED = 5  # and with VERSIONS_DDL
+SCHEMAS = (VERSION, DETAILED, VERSIONED)
+KEPT_VERSIONS = 5
+VERSION_DAYS = 90  # after it was replaced
 MARKER = b"simple-ai-secrets-manager:store:v2"
 MAX_VALUE = 64 * 1024
 # Where removed items wait (mvd.security.bin), under an id instead of a name. Inside the folder
@@ -105,6 +112,24 @@ DETAILS_DDL = """CREATE TABLE details (
        PRIMARY KEY(folder_idx, idx),
        FOREIGN KEY(folder_idx, idx) REFERENCES entries(folder_idx, idx) ON DELETE CASCADE)"""
 
+# Earlier values, each bound to its id and to when it was replaced: nobody makes one last longer.
+VERSIONS_DDL = """CREATE TABLE versions (
+       id TEXT PRIMARY KEY NOT NULL, folder_idx BLOB NOT NULL, idx BLOB NOT NULL,
+       replaced_at INTEGER NOT NULL, value BLOB NOT NULL,
+       FOREIGN KEY(folder_idx, idx) REFERENCES entries(folder_idx, idx) ON DELETE CASCADE)"""
+
+
+@dataclass(frozen=True)
+class Earlier:
+    """An earlier value, without the value."""
+
+    id: str
+    replaced_at: int
+
+    @property
+    def until(self) -> int:
+        return self.replaced_at + VERSION_DAYS * 86400
+
 
 class VaultError(Exception):
     """The vault cannot be opened or a stored row fails its check."""
@@ -124,6 +149,22 @@ class FolderInUse(ValueError):
 
 class TokenLifetimeError(ValueError):
     """A token issued for an admin token must live 1 to 720 hours."""
+
+
+_VALUE = "SELECT value FROM entries WHERE folder_idx = ? AND idx = ?"
+EARLIER = b"mvd-entry-version"
+
+
+def _own(folder: str) -> bool:
+    return folder == SECRET_FOLDER or folder.startswith(SECRET_FOLDER + "/")
+
+
+def _oldest() -> int:
+    return int(time.time()) - VERSION_DAYS * 86400
+
+
+def version_scope(at: tuple[bytes, bytes], one: Earlier) -> bytes:
+    return at[0] + at[1] + one.id.encode("ascii") + struct.pack(">q", one.replaced_at)
 
 
 def _control(value: str) -> bool:
@@ -248,10 +289,10 @@ class Vault:
                     (self._blob(b"key-proof", b"", MARKER),),
                 )
                 conn.execute(f"PRAGMA user_version={VERSION}")
-            elif version not in (VERSION, DETAILED):
+            elif version not in SCHEMAS:
                 raise VaultError(
-                    f"vault schema {version} is not {VERSION} or {DETAILED}: an old one is upgraded"
-                    " with the Secrets Service first, a newer one needs a newer MVD"
+                    f"vault schema {version} is not {VERSION} to {VERSIONED}: an old one is"
+                    " upgraded with the Secrets Service first, a newer one needs a newer MVD"
                 )
             else:
                 row = conn.execute("SELECT proof FROM settings WHERE id = 1").fetchone()
@@ -381,7 +422,17 @@ class Vault:
             ).fetchall()
         return sorted(self._open(b"entry-name", scope + r[0], r[1]).decode("utf-8") for r in rows)
 
-    def put(self, folder: str, name: str, value: str, *, create_only: bool = False) -> None:
+    def put(
+        self,
+        folder: str,
+        name: str,
+        value: str,
+        *,
+        create_only: bool = False,
+        by_person: bool = False,
+    ) -> None:
+        """Save a value; the one it replaces is kept a while. In a file that is still as the
+        Secrets Service has it, only from the first value that a person replaces."""
         scope = self._folder_index(folder)
         index = self._entry_index(scope, name)
         if not isinstance(value, str) or len(value) > MAX_VALUE:
@@ -397,6 +448,7 @@ class Vault:
         )
         with self._connection(write=True) as conn:
             self._existing(conn, scope)
+            before = conn.execute(_VALUE, (scope, index)).fetchone()
             result = conn.execute(
                 "INSERT INTO entries (folder_idx, idx, name, value) VALUES (?, ?, ?, ?)"  # noqa: S608 (fixed text)
                 f" ON CONFLICT(folder_idx, idx) {conflict}",
@@ -409,6 +461,9 @@ class Vault:
             )
             if not result.rowcount:
                 raise DuplicateEntry("the item exists")
+            # What MVD keeps for itself has no page to see an earlier value on.
+            if before is not None and not _own(folder):
+                self._keep(conn, (scope, index), before[0], raw, start=by_person)
 
     def remove(self, folder: str, name: str) -> bool:
         """Delete one item; False when it was not there."""
@@ -426,9 +481,7 @@ class Vault:
         index = self._entry_index(scope, name)
         with self._connection() as conn:
             self._existing(conn, scope)
-            row = conn.execute(
-                "SELECT value FROM entries WHERE folder_idx = ? AND idx = ?", (scope, index)
-            ).fetchone()
+            row = conn.execute(_VALUE, (scope, index)).fetchone()
         if row is None:
             raise VaultNotFound("item")
         return self._open(b"entry-value", scope + index, row[0]).decode("utf-8")
@@ -440,10 +493,9 @@ class Vault:
         both are there: then nothing is touched."""
         old, new = self._folder_index(source[0]), self._folder_index(target[0])
         was, now = self._entry_index(old, source[1]), self._entry_index(new, target[1])
-        find = "SELECT value FROM entries WHERE folder_idx = ? AND idx = ?"
         with self._connection(write=True) as conn:
-            row = conn.execute(find, (old, was)).fetchone()
-            there = conn.execute(find, (new, now)).fetchone() is not None
+            row = conn.execute(_VALUE, (old, was)).fetchone()
+            there = conn.execute(_VALUE, (new, now)).fetchone() is not None
             if row is None:
                 if there:
                     return False
@@ -463,6 +515,7 @@ class Vault:
                 ),
             )
             self._carry(conn, (old, was), (new, now))
+            self._carry_versions(conn, (old, was), (new, now))
             conn.execute("DELETE FROM entries WHERE folder_idx = ? AND idx = ?", (old, was))
         return True
 
@@ -481,7 +534,7 @@ class Vault:
 
     @staticmethod
     def _detailed(conn: sqlite3.Connection) -> bool:
-        return bool(conn.execute("PRAGMA user_version").fetchone()[0] == DETAILED)
+        return bool(conn.execute("PRAGMA user_version").fetchone()[0] >= DETAILED)
 
     def _facts(self, at: bytes, blob: bytes) -> Facts:
         try:
@@ -585,6 +638,131 @@ class Vault:
                 except VaultError:
                     log.error("damaged details of a vault item were replaced")
             self._note(conn, scope, index, facts.changed(wanted), notes)
+
+    # -- earlier values (ADR 0026) ---------------------------------------------
+
+    @staticmethod
+    def _versioned(conn: sqlite3.Connection) -> bool:
+        return bool(conn.execute("PRAGMA user_version").fetchone()[0] == VERSIONED)
+
+    def _version(
+        self, conn: sqlite3.Connection, at: tuple[bytes, bytes], one: Earlier, raw: bytes
+    ) -> None:
+        conn.execute(
+            "INSERT INTO versions (id, folder_idx, idx, replaced_at, value) VALUES (?, ?, ?, ?, ?)",
+            (one.id, *at, one.replaced_at, self._blob(EARLIER, version_scope(at, one), raw)),
+        )
+
+    def _keep(
+        self,
+        conn: sqlite3.Connection,
+        at: tuple[bytes, bytes],
+        blob: bytes,
+        new: bytes,
+        *,
+        start: bool,
+    ) -> None:
+        """Keep the value that ``new`` replaces, and at most :data:`KEPT_VERSIONS` of them."""
+        version = conn.execute("PRAGMA user_version").fetchone()[0]
+        if version == VERSION and not start:
+            return
+        try:
+            old = self._open(b"entry-value", at[0] + at[1], blob)
+        except VaultError:
+            log.error("a damaged value of a vault item was replaced, not kept")
+            return
+        if hmac.compare_digest(old, new):
+            return
+        if version == VERSION:
+            conn.execute(DETAILS_DDL)
+        if version != VERSIONED:
+            conn.execute(VERSIONS_DDL)
+            conn.execute(f"PRAGMA user_version={VERSIONED}")
+        self._version(conn, at, Earlier(secrets.token_hex(16), int(time.time())), old)
+        # By rowid too: two can be replaced in one second.
+        conn.execute(
+            "DELETE FROM versions WHERE folder_idx = ? AND idx = ? AND id NOT IN ("
+            " SELECT id FROM versions WHERE folder_idx = ? AND idx = ?"
+            " ORDER BY replaced_at DESC, rowid DESC LIMIT ?)",
+            (*at, *at, KEPT_VERSIONS),
+        )
+
+    def _carry_versions(
+        self, conn: sqlite3.Connection, source: tuple[bytes, bytes], target: tuple[bytes, bytes]
+    ) -> None:
+        if not self._versioned(conn):
+            return
+        for item, replaced_at, blob in conn.execute(
+            "SELECT id, replaced_at, value FROM versions WHERE folder_idx = ? AND idx = ?"
+            " ORDER BY replaced_at, rowid",
+            source,
+        ).fetchall():
+            one = Earlier(item, replaced_at)
+            conn.execute("DELETE FROM versions WHERE id = ?", (item,))
+            try:
+                raw = self._open(EARLIER, version_scope(source, one), blob)
+            except VaultError:
+                log.error("a damaged earlier value of a vault item was dropped at its move")
+                continue
+            self._version(conn, target, one, raw)
+
+    def versions(self, folder: str, name: str) -> list[Earlier]:
+        """The earlier values of an item that are still kept, the last replaced first."""
+        with self._connection() as conn:
+            scope, index, _ = self._noted(conn, folder, name)
+            rows = (
+                conn.execute(
+                    "SELECT id, replaced_at FROM versions WHERE folder_idx = ? AND idx = ?"
+                    " AND replaced_at > ? ORDER BY replaced_at DESC, rowid DESC",
+                    (scope, index, _oldest()),
+                ).fetchall()
+                if self._versioned(conn)
+                else []
+            )
+        return [Earlier(*row) for row in rows]
+
+    def _earlier(self, conn: sqlite3.Connection, at: tuple[bytes, bytes], item: str) -> bytes:
+        row = (
+            conn.execute(
+                "SELECT replaced_at, value FROM versions"
+                " WHERE id = ? AND folder_idx = ? AND idx = ? AND replaced_at > ?",
+                (item, *at, _oldest()),
+            ).fetchone()
+            if self._versioned(conn)
+            else None
+        )
+        if row is None:
+            raise VaultNotFound("version")
+        return self._open(EARLIER, version_scope(at, Earlier(item, row[0])), row[1])
+
+    def version(self, folder: str, name: str, item: str) -> str:
+        with self._connection() as conn:
+            scope, index, _ = self._noted(conn, folder, name)
+            return self._earlier(conn, (scope, index), item).decode("utf-8")
+
+    def bring_back(self, folder: str, name: str, item: str) -> None:
+        """Make an earlier value the value again. The one it replaces is kept in turn."""
+        with self._connection(write=True) as conn:
+            scope, index, _ = self._noted(conn, folder, name)
+            at = (scope, index)
+            raw = self._earlier(conn, at, item)
+            before = conn.execute(_VALUE, at).fetchone()
+            conn.execute("DELETE FROM versions WHERE id = ?", (item,))
+            conn.execute(
+                "UPDATE entries SET value = ? WHERE folder_idx = ? AND idx = ?",
+                (self._blob(b"entry-value", scope + index, raw), *at),
+            )
+            self._keep(conn, at, before[0], raw, start=True)
+
+    def forget_versions(self) -> int:
+        """Erase the earlier values that are past their time; how many."""
+        with self._connection() as conn:
+            if not self._versioned(conn):
+                return 0
+        with self._connection(write=True) as conn:
+            return conn.execute(
+                "DELETE FROM versions WHERE replaced_at <= ?", (_oldest(),)
+            ).rowcount
 
     def search(
         self,

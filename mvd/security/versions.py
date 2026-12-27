@@ -1,0 +1,123 @@
+"""Earlier values of a vault item (ADR 0026), under ``/api/security``.
+
+- ``POST /secrets/versions`` lists them, for whoever may see the item's name: when each was
+  replaced and until when it is kept.
+- ``POST /secrets/versions/read`` gives one, with the right to read the value.
+- ``POST /secrets/versions/restore`` makes one the value again, with the right to write it.
+
+All of it only for a person in the browser, with a recent passkey sign-in to see or restore one: a
+program always gets the current value and does not hear that there was another.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from datetime import UTC, datetime
+from typing import Any
+
+from fastapi import APIRouter, HTTPException, Request, status
+from pydantic import Field
+
+from mvd.core.context import Core
+from mvd.core.identity import Kind, Principal
+from mvd.core.web import CallerDep, audit_refusal, perform
+from mvd.security import actions
+from mvd.security.places import Place, Places
+from mvd.security.removing import Item
+from mvd.security.secrets import RESERVED_MESSAGE, reserved
+from mvd.security.vault import check_folder
+
+
+class OneVersion(Item):
+    id: str = Field(pattern=r"^[0-9a-f]{32}$")
+
+
+def _open(core: Core, request: Request, who: Principal, action: str, folder: str) -> None:
+    if who.kind is not Kind.PERSON or request.headers.get("authorization") is not None:
+        audit_refusal(core, who, action, "earlier values")
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            {"code": "person_only", "message": "earlier values are for a person in the browser"},
+        )
+    check_folder(folder)
+    if reserved(folder):
+        core.audit.append(who.actor, action, "reserved folder", "denied")
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, {"code": "reserved_folder", "message": RESERVED_MESSAGE}
+        )
+
+
+def _iso(moment: int) -> str:
+    return datetime.fromtimestamp(moment, UTC).isoformat()
+
+
+def routes(
+    api: APIRouter,
+    core: Core,
+    places: Callable[[], Places],
+    confirm: Callable[[Request, Principal], None],
+    reveal: Callable[[Request, Principal], None],
+    errors: Callable[[], Any],
+) -> None:
+    """``confirm`` and ``errors`` as in :func:`mvd.security.moving.routes`; ``reveal`` is
+    ``confirm`` that also counts against the values a person may see in a minute."""
+
+    def at(
+        who: Principal, body: Item, action: str, detail: str, do: Callable[[Places, Place], Any]
+    ) -> Any:
+        found = places()
+
+        def step(place: Place) -> Any:
+            def run() -> Any:
+                found.arrive(who, place)
+                return do(found, place)
+
+            return perform(core, who, action, run, place.scope, detail=detail)
+
+        return found.at(body.folder, body.name, step, HTTPException, needs=False)
+
+    @api.post("/secrets/versions")
+    def versions(body: Item, who: CallerDep, request: Request) -> dict[str, Any]:
+        with errors():
+            _open(core, request, who, actions.FOLDER_READ, body.folder)
+            kept = at(
+                who,
+                body,
+                actions.FOLDER_READ,
+                "earlier values",
+                lambda p, one: p.vault.versions(*one.address),
+            )
+            return {
+                "versions": [
+                    {"id": v.id, "replaced_at": _iso(v.replaced_at), "until": _iso(v.until)}
+                    for v in kept
+                ]
+            }
+
+    @api.post("/secrets/versions/read")
+    def read_version(body: OneVersion, who: CallerDep, request: Request) -> dict[str, str]:
+        with errors():
+            _open(core, request, who, actions.SECRET_READ, body.folder)
+            reveal(request, who)
+            value = at(
+                who,
+                body,
+                actions.SECRET_READ,
+                f"read earlier value {body.id}",
+                lambda p, one: p.vault.version(*one.address, body.id),
+            )
+            return {"value": value}
+
+    @api.post("/secrets/versions/restore")
+    def restore_version(body: OneVersion, who: CallerDep, request: Request) -> dict[str, bool]:
+        with errors():
+            _open(core, request, who, actions.SECRET_WRITE, body.folder)
+            confirm(request, who)
+            at(
+                who,
+                body,
+                actions.SECRET_WRITE,
+                f"restore earlier value {body.id}",
+                lambda p, one: p.vault.bring_back(*one.address, body.id),
+            )
+            return {"restored": True}
