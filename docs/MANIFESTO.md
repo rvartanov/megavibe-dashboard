@@ -90,6 +90,8 @@ The order is a *(proposal)*; it counts when goals pull apart (section 4).
 - A message or task wakes the agent it is for. Nobody has to pass it on.
 - Who joins a conversation reads all of it, and MVD says so before the invitation *(planned)*. A private conversation of
   two never gets a third; start a new one.
+- An AI app in the cloud can take part through a public entrance. There is none until the person opens it, it
+  takes strong sign-ins only, and a module is not on it until the person adds that module *(planned)*.
 - An agent without the right to edit the wiki proposes a text; somebody with the right decides.
 
 **And not like this**
@@ -106,6 +108,8 @@ The order is a *(proposal)*; it counts when goals pull apart (section 4).
   lasting key is the last choice, and needs a yes for that one.
 - An item says what uses it and when it ends. Replacing goes step by step, and the earlier value stays for a
   while in case something still used it.
+- A key, role or right that is not used for a while gives a warning. It stops by itself only when the person
+  chose that for this one, because a yearly job must not fail unseen *(planned)*.
 - What is erased for good is erased by a person, one thing at a time, and MVD first says what still uses it.
   That holds for an item and for one earlier value *(proposal for the value)*.
 
