@@ -18,7 +18,8 @@ export function parseCsv(text) {
   const first = text.slice(0, text.search(/[\r\n]|$/));
   const separator = [",", ";", "\t"].map((s) => [s, first.split(s).length]).sort((a, b) => b[1] - a[1])[0][0];
   const rows = [];
-  let row = { cells: [], broken: false };
+  let line = 1;
+  let row = { cells: [], broken: false, line };
   let cell = "";
   let state = "plain"; // or "quoted", or "closed" after the last quote
   const endCell = () => {
@@ -29,16 +30,17 @@ export function parseCsv(text) {
   const endRow = () => {
     endCell();
     if (row.cells.length > 1 || row.cells[0]) rows.push(row);
-    row = { cells: [], broken: false };
+    row = { cells: [], broken: false, line };
   };
   for (let i = 0; i < text.length; i += 1) {
     const c = text[i];
+    if (c === "\n" || (c === "\r" && text[i + 1] !== "\n")) line += 1;
     if (state === "quoted") {
       if (c !== '"') cell += c;
       else if (text[i + 1] === '"') { cell += c; i += 1; }
       else state = "closed";
     } else if (c === separator) endCell();
-    else if (c === "\n" || c === "\r") { if (c === "\r" && text[i + 1] === "\n") i += 1; endRow(); }
+    else if (c === "\n" || c === "\r") { if (c === "\r" && text[i + 1] === "\n") { i += 1; line += 1; } endRow(); }
     else if (state === "closed") row.broken ||= c !== " ";
     else if (c === '"' && !cell.trim()) { cell = ""; state = "quoted"; }
     else cell += c;
@@ -49,15 +51,23 @@ export function parseCsv(text) {
 }
 
 const SCHEME = "[a-z][a-z0-9+.-]*:\\/\\/";
-// Without what the vault refuses in an address: a name or password, and what follows a question mark.
-const plainAddress = (text) => text.trim().replace(/[?#].*$/s, "")
-  .replace(new RegExp(`^(${SCHEME})[^/]*@`, "i"), "$1").replace(/^[^/@]*:[^/@]*@/, "");
+/** An address without a name or password and without what follows a question mark; ``null`` when it is
+    not certain where a password in it ends. */
+function plainAddress(text) {
+  const [, scheme, rest] = new RegExp(`^(${SCHEME}|mailto:)?(.*)$`, "is").exec(text.trim());
+  let place = rest;
+  if (/:.*@/s.test(rest)) {
+    if (!/^[^@/?#]*@[^@]*$/.test(rest)) return null;
+    place = rest.replace(/^.*@/, "");
+  } else if (scheme?.endsWith("/")) place = rest.replace(/^[^@/?#]*@/, "");
+  return ((scheme?.endsWith("/") ? scheme : "") + place).replace(/[?#].*$/s, "");
+}
 
 const oneLine = (text) => text.replace(/[\p{C}\s]+/gu, " ").trim();
 
-/** ``{ items, empty, broken, other }``: the items, how many rows held nothing, the numbers of the rows
-    that do not fit the first one, and the columns with something in them that are not brought over.
-    ``null`` when it is not such a file. */
+/** ``{ items, empty, broken, other, cut }``: the items, how many rows held nothing, the lines of the rows
+    that do not fit the first one, and the columns with something in them that are not brought over,
+    and whether the last password may have been cut off. ``null`` when it is not such a file. */
 export function itemsFrom(text) {
   const rows = parseCsv(text.replace(/^\uFEFF/, ""));
   if (!rows || rows.length < 2) return null;
@@ -71,26 +81,24 @@ export function itemsFrom(text) {
   const items = [];
   const broken = [];
   let empty = 0;
-  rows.slice(1).forEach(({ cells, broken: odd }, n) => {
+  rows.slice(1).forEach(({ cells, broken: odd, line }) => {
     // One separator too many or too few, and the password may be another cell.
     if (odd || cells.length !== heads.length) {
-      broken.push(n + 2);
+      broken.push(line);
       return;
     }
     cells.forEach((one, i) => { if (one.trim() && !known.has(i)) other.add(titles[i] || String(i + 1)); });
     // The first column of a kind that has something; what others of that kind add goes to the notes.
-    const all = (field) => [...new Set(at[field].map((i) => cells[i]).filter((one) => one.trim()))];
+    const all = (field) => [...new Set(at[field].map((i) => cells[i]).filter((one) => field === "value" ? one : one.trim()))];
     const [title = "", ...titles2] = all("name");
     const [password = "", ...passwords] = all("value");
     const [user = "", ...users] = all("user");
     // LastPass keeps a note as a login at this made-up address.
     const [first = "", ...addresses] = all("address").filter((one) => one !== "http://sn").flatMap((one) => one.trim().split(new RegExp(`[\\s,]+(?=${SCHEME})`, "i")));
     const codes = all("code");
-    let address = plainAddress(first);
-    if (/:[^@]*@/.test(address.replace(new RegExp(`^${SCHEME}`, "i"), ""))) {
-      addresses.unshift(first); // there may be a password in it: never shown
-      address = "";
-    }
+    const plain = plainAddress(first);
+    if (plain === null) addresses.unshift(first); // there may be a password in it: never shown
+    const address = plain || "";
     const notes = [...all("notes"), ...codes];
     const value = password || notes.shift() || "";
     if (!value) {
@@ -106,7 +114,8 @@ export function itemsFrom(text) {
       notes: [...notes, ...titles2, ...users, ...addresses, ...passwords].join("\n\n"),
     });
   });
-  return { items, empty, broken, other: [...other] };
+  const cut = at.value.includes(heads.length - 1) && !/[\r\n"]$/.test(text) && items.length > 0;
+  return { items, empty, broken, other: [...other], cut };
 }
 
 // The vault has one item of a name per folder: the next one gets its user name with it, or a number.

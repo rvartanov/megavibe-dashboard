@@ -111,7 +111,8 @@ function bindBring(ctx, box, page) {
     for (const one of [...items.values()]) if (one.made) drop(one);
     left = [];
     draw();
-    said.textContent = "";
+    const before = lostText(lost);
+    said.textContent = before;
     const chosen = file.files[0];
     if (!chosen) return;
     const bytes = chosen.size > LARGEST ? new ArrayBuffer(0) : await chosen.arrayBuffer().catch(() => new ArrayBuffer(0));
@@ -121,18 +122,20 @@ function bindBring(ctx, box, page) {
       // Strict: a letter that cannot be read would change a password without a word.
       found = itemsFrom(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
     } catch {
-      said.textContent = t("vault.bring.not_utf8");
+      said.textContent = `${before} ${t("vault.bring.not_utf8")}`.trim();
       return;
     }
     if (!found) {
-      said.textContent = t("vault.bring.not_known");
+      said.textContent = `${before} ${t("vault.bring.not_known")}`.trim();
       return;
     }
     left = found.items.map((one) => ({ ...one, folder: form.elements.all.value }));
     said.textContent = [
+      before,
       t("vault.bring.found", { count: left.length }),
       found.empty ? t("vault.bring.empty", { count: found.empty }) : "",
       found.broken.length ? t("vault.bring.broken", { rows: found.broken.join(", ") }) : "",
+      found.cut ? t("vault.bring.cut", { name: left.at(-1).name }) : "",
       found.other.length ? t("vault.bring.other", { names: found.other.join(", ") }) : "",
     ].filter(Boolean).join(" ");
     draw();

@@ -3115,6 +3115,7 @@
   "vault.bring.all_to": "Map voor allemaal",
   "vault.bring.broken": "Niet gelezen, omdat ze niet bij de eerste regel passen: regels {rows}.",
   "vault.bring.count": "{count} van de {total} die nog wachten",
+  "vault.bring.cut": "Controleer de laatste, {name}: het bestand stopt meteen na het wachtwoord en is misschien afgekapt.",
   "vault.bring.done": "Klaar met importeren, toegevoegd: {count}.",
   "vault.bring.empty": "Regels zonder waarde: {count}.",
   "vault.bring.file": "CSV-bestand",

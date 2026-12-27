@@ -18,10 +18,9 @@ import threading
 from collections.abc import Callable
 from datetime import UTC, datetime
 from functools import partial
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import APIRouter, HTTPException, Request, status
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, Body, HTTPException, Request, status
 
 from mvd.core.context import Core
 from mvd.core.identity import Kind, Principal
@@ -31,19 +30,14 @@ from mvd.security import actions, kdbx
 from mvd.security.actions import item_scope
 from mvd.security.looking import visible
 from mvd.security.places import Places
-from mvd.security.vault import VaultError
+from mvd.security.vault import VaultError, VaultNotFound
 
 SHORTEST = 16  # characters of the passphrase: the file can be guessed at for years
 LONGEST = 256
 
 
-class Export(BaseModel):
-    # Anything goes here and is looked at in the route: the answer to a body of another form
-    # repeats what was sent.
-    passphrase: Any = Field(default=None, repr=False)
-
-
-def usable(passphrase: object) -> str:
+def usable(body: object) -> str:
+    passphrase = body.get("passphrase") if isinstance(body, dict) else None
     if (
         not isinstance(passphrase, str)
         or not SHORTEST <= len(passphrase) <= LONGEST
@@ -89,7 +83,10 @@ def export(
         step = partial(entry, folder, name)
         try:
             entries.append(perform(core, who, actions.VAULT_EXPORT, step, scope, detail="export"))
-        except VaultError:  # damaged, or moved a moment ago: the others still come along
+        except (
+            VaultError,
+            VaultNotFound,
+        ):  # damaged, or moved a moment ago: the others still come along
             unreadable.append({"folder": folder, "name": name})
     if not entries:
         raise VaultError("no item can be read")
@@ -114,7 +111,12 @@ def routes(
     one_at_a_time = threading.Lock()  # sealing takes memory on purpose
 
     @api.post("/export")
-    def export_vault(body: Export, who: CallerDep, request: Request) -> dict[str, Any]:
+    def export_vault(
+        # Any form: the framework's own refusal of another one repeats what was sent.
+        body: Annotated[Any, Body()],
+        who: CallerDep,
+        request: Request,
+    ) -> dict[str, Any]:
         if who.kind is not Kind.PERSON or request.headers.get("authorization") is not None:
             audit_refusal(core, who, actions.VAULT_EXPORT, "the vault as a file")
             raise HTTPException(
@@ -122,7 +124,7 @@ def routes(
                 {"code": "person_only", "message": "this file is for a person in the browser"},
             )
         confirm(request, who)
-        passphrase = usable(body.passphrase)
+        passphrase = usable(body)
         if not one_at_a_time.acquire(blocking=False):
             raise HTTPException(
                 status.HTTP_429_TOO_MANY_REQUESTS,

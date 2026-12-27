@@ -3115,6 +3115,7 @@
   "vault.bring.all_to": "Folder for all of them",
   "vault.bring.broken": "Not read, because they do not fit the first line: rows {rows}.",
   "vault.bring.count": "{count} of {total} left",
+  "vault.bring.cut": "Check the last one, {name}: the file stops right after its password and may have been cut off.",
   "vault.bring.done": "Import finished, added: {count}.",
   "vault.bring.empty": "Rows without a value: {count}.",
   "vault.bring.file": "CSV file",

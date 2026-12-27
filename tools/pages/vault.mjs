@@ -338,6 +338,10 @@ try {
       both: one("a,,e@x.test,person-a,pw,,").items[0],
       note: one("a,,,person-a,,signs in elsewhere,").items[0],
       hidden: [one("a,me:pw@host.test,,,pw,,").items[0], one("a,https://me:p/w@host.test,,,pw,,").items[0]],
+      odd: ["https://me:p?w@h.test", "https://me:p#w@h.test/x", "me:p?w@h.test", "me:p@ss@h.test", "https://me:p@ss@h.test"].map((a) => one(`a,${a},,,pw,,`).items[0]).map((i) => [i.address, i.notes.includes("me:p")]),
+      plain: ["https://h.test/@me", "https://me@h.test/x?y", "https://h.test:8080/in", "mailto:a@b.test", "h.test/x#y"].map((a) => one(`a,${a},,,pw,,`).items[0].address),
+      blank: one("a,,,,  ,a note,").items[0], lines: itemsFrom(`${head}\r\na,,,,"x\r\ny",,\r\n\r\nshort,row\r\n`).broken,
+      ends: ["name,password\na,longp", "name,password\na,long\n", 'name,password\na,"long"'].map((x) => itemsFrom(x).cut),
       cut: itemsFrom(`${head}\na,,,,"cut`), names: new Set(many.map((i) => i.name)).size,
     };
   });
@@ -346,6 +350,9 @@ try {
   assert.deepEqual([parsed.two.address, parsed.two.user, parsed.two.notes], ["https://a.test", "e@x.test", "https://b.test/x"]);
   assert.deepEqual([parsed.both.user, parsed.both.notes], ["person-a", "e@x.test"]);
   assert.deepEqual([parsed.note.kind, parsed.note.value, parsed.note.user, parsed.note.notes], ["note", "signs in elsewhere", "", "person-a"]);
+  assert.deepEqual(parsed.odd, Array(5).fill(["", true]));
+  assert.deepEqual(parsed.plain, ["https://h.test/@me", "https://h.test/x", "https://h.test:8080/in", "a@b.test", "h.test/x"]);
+  assert.deepEqual([parsed.blank.value, parsed.blank.notes, parsed.lines, parsed.ends], ["  ", "a note", [5], [true, false, false]]);
   assert.deepEqual([parsed.hidden[0].address, parsed.hidden[1].address], ["host.test", ""]);
   await bring.locator("[data-file]").setInputFiles({ name: "items.csv", mimeType: "text/csv", buffer: Buffer.from(csv) });
   await bring.getByText("Found: 3.").waitFor();

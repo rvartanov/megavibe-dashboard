@@ -347,7 +347,8 @@ as with "Add an item": first the value, then its details, each with its own righ
   `notes`, `totp`, `folder`). What is in other columns does not come along; the page names those columns.
 - A row that does not fit the first line is not read, and the page gives its number. The file has to be UTF-8, or a password could change.
 - What there is more than one of, such as a second address, goes to the notes, and so does the code for one-time passwords. A row without a password but with notes becomes a note.
-- From an address, a user name, a password and what follows a question mark are left out.
+- From an address, a user name, a password and what follows a question mark are left out. Where it is not certain where a password
+  in it ends, the whole address goes to the notes.
 - Details that the vault refuses are named, to copy by hand. When something else goes wrong the item stays in the list, and only what is left is sent.
 - An item that is there already is never changed: it stays in the list, to give another name.
 
@@ -363,7 +364,7 @@ passphrase.
   right to nobody, and no template or wildcard has it. `mvd init` and `mvd init --top-up` give it to the first administrator, like every risky action.
 - In it are the items on which the person has both that right and `security.secret.read`, both free: not where a read asks first or
   is reported. `left_out` counts the other items they see, and `unreadable`
-  names those that are damaged. Folders become groups, and the details and notes come along.
+  names those that are damaged or left meanwhile. Folders become groups, and the details and notes come along.
 - Not in it: earlier values, the bin, and the folder `mvd/`. It is no [backup](../backup.md).
 - Control characters in a value are in the file as they are; some programs drop them.
 - One export at a time: another meanwhile gets a 429.

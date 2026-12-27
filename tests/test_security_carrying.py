@@ -35,7 +35,7 @@ from mvd.core.context import Core
 from mvd.security import kdbx
 from mvd.security.details import Facts
 from mvd.security.service import Settings
-from mvd.security.vault import Vault
+from mvd.security.vault import Vault, VaultNotFound
 
 __all__ = ["client", "core", "settings", "vault"]  # fixtures
 
@@ -144,6 +144,23 @@ def test_a_damaged_item_does_not_hold_up_the_others(
     assert found["items"] == before["items"]
 
 
+def test_an_item_that_left_meanwhile_does_not_either(
+    core: Core, client: TestClient, vault: Vault, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    auth = person(core, client, LIST, READ, EXPORT)
+    get = Vault.get
+
+    def gone(self: Vault, folder: str, name: str) -> str:
+        if name == "example-service":
+            raise VaultNotFound("item")
+        return get(self, folder, name)
+
+    monkeypatch.setattr(Vault, "get", gone)
+    answer = ask(client, auth)
+    assert answer.status_code == 200
+    assert [one["name"] for one in answer.json()["unreadable"]] == ["example-service"]
+
+
 @pytest.mark.parametrize("missing", [READ, EXPORT])
 def test_it_takes_both_rights(core: Core, client: TestClient, vault: Vault, missing: str) -> None:
     answer = ask(client, person(core, client, *({LIST, READ, EXPORT} - {missing})))
@@ -183,6 +200,12 @@ def test_it_is_for_a_person_with_a_fresh_passkey(
         assert set(answer.json()["detail"]) == {"code", "message"}
         assert "too short" not in answer.text
         assert "in-it" not in answer.text
+    for kind in ("application/json", "text/plain"):
+        for raw in ('"secret-in-it"', '["secret-in-it"]', '{"passphrase": "secret-in"'):
+            headers = {**auth, "Content-Type": kind}
+            answer = client.post(f"{API}/export", content=raw, headers=headers)
+            assert answer.status_code in (400, 422)
+            assert "secret" not in answer.text
     with core.store.transaction() as conn:
         conn.execute("UPDATE web_session SET created_at = '2020-01-01T00:00:00+00:00'")
     answer = ask(client, auth)
