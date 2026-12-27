@@ -484,6 +484,8 @@ def test_the_vault_pages_are_served_with_their_texts(client: TestClient) -> None
         "vault_reach.js",
         "vault_look.js",
         "vault_arrange.js",
+        "vault_carry.js",
+        "vault_csv.js",
     )
     pages = {name: client.get(f"/static/{name}").text for name in names}
     assert "export async function showSecurity" in pages["security.js"]
@@ -496,7 +498,9 @@ def test_the_vault_pages_are_served_with_their_texts(client: TestClient) -> None
         assert f'`${{t("vault.{word}")}}: ${{label}}`' in item
     source = "".join(pages.values())
     keys = set(re.findall(r'\bt\(\s*"(vault\.[a-z0-9_.]+)"', source))
-    keys |= set(re.findall(r'"(vault\.(?:error|item|look|replace|version)\.[a-z_]+)"', source))
+    keys |= set(
+        re.findall(r'"(vault\.(?:bring|error|item|look|replace|take|version)\.[a-z_]+)"', source)
+    )
     fields = ("kind", "user", "address", "address_hint", "about", "about_hint", "expires")
     keys |= {f"vault.detail.{name}" for name in fields}
     keys |= {f"vault.kind_of.{name}" for name in KINDS}

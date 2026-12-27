@@ -312,8 +312,8 @@ class Seed:
         facts = {"kind": "login", "user": "person-a", "address": "https://mail.example.test"}
         about = {"about": "Sends the invoices", "expires": "2026-01-31"}
         vault.describe("old", "mail-password", facts | about, "made-up note")
-        for right in ("remove", "erase", "move"):
-            pattern = f"security.secret.{right}"
+        for right in ("secret.remove", "secret.erase", "secret.move", "vault.export"):
+            pattern = f"security.{right}"
             self.core.permissions.grant(admin, by=admin, bootstrap=True, pattern=pattern)
         program = self.core.identities.add("program-a", Kind.AGENT)
         self.core.permissions.grant(

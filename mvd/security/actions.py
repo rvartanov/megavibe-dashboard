@@ -26,6 +26,8 @@ SECRET_WRITE = "security.secret.write"  # noqa: S105 (an action name)
 SECRET_REMOVE = "security.secret.remove"  # noqa: S105 (an action name)
 SECRET_ERASE = "security.secret.erase"  # noqa: S105 (an action name)
 SECRET_MOVE = "security.secret.move"  # noqa: S105 (an action name)
+# Every value one may read at once, in an encrypted file.
+VAULT_EXPORT = "security.vault.export"
 ALIAS_REMOVE = "security.alias.remove"
 TOKEN_MANAGE = "security.token.manage"  # noqa: S105 (an action name)
 # A GitHub token for one repository (ADR 0002, first connection), one action per level.
@@ -57,6 +59,14 @@ ACTIONS = (
         SECRET_ERASE,
         Risk.RISKY,
         "action.security.secret.erase",
+        person_decides=True,
+        proposable=False,
+    ),
+    # All of it at once, outside the vault: always a person's word.
+    Action(
+        VAULT_EXPORT,
+        Risk.RISKY,
+        "action.security.vault.export",
         person_decides=True,
         proposable=False,
     ),
