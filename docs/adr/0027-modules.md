@@ -6,6 +6,7 @@
   [ADR 0007](0007-agent-identity.md) (short tokens), [ADR 0012](0012-vault-by-role.md) (vault by role),
   [ADR 0020](0020-files.md) (files), [ADR 0024](0024-vault-after-restart.md) (a closed vault)
 - Changes: ADR 0002, 0007, 0008, 0013 and 0018, see [What changes in earlier decisions](#what-changes-in-earlier-decisions)
+- Changed by: [ADR 0028](0028-who-roles-connections.md), decision 34: a key that renews itself keeps its end
 - Nederlands: [0027-modules.nl.md](0027-modules.nl.md)
 
 ## Context
