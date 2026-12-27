@@ -504,12 +504,14 @@ def list_items(core: Core, who: Principal, places: Places, folder: str) -> list[
     return places.items(who, folder)
 
 
-def search_names(who: Principal, places: Places, query: str) -> dict[str, Any]:
+def search_names(
+    who: Principal, places: Places, query: str, *, details: bool = True
+) -> dict[str, Any]:
     found, items, more = places.vault.search(
         query,
         readable=lambda f: places.sees_folder(who, f),
         item_readable=lambda f, n: places.sees(who, f, n),
-        details=True,
+        details=details,
     )
     return {
         "folders": found,
@@ -759,9 +761,11 @@ def tools(core: Core, settings: Settings | None = None) -> list[Tool]:
         return {"saved": True}
 
     def search(who: Principal, args: Mapping[str, Any]) -> dict[str, Any]:
-        query = _text(args, "query", 200)
+        query, noted = _text(args, "query", 200), args.get("details", False)
+        if not isinstance(noted, bool):
+            raise ToolError("details is true or false")
         with _errors():
-            return search_names(who, places(), query)
+            return search_names(who, places(), query, details=noted)
 
     def details(who: Principal, args: Mapping[str, Any]) -> dict[str, Any]:
         with _errors():
@@ -877,13 +881,17 @@ def tools(core: Core, settings: Settings | None = None) -> list[Tool]:
         ),
         Tool(
             "vault_search",
-            "Folders by name, and items by name, user name, address or what they are for, that"
-            " contain a text, of what you may see. Values and notes are never searched.",
+            "Folder and item names that contain a text, of what you may see; with details=true also"
+            " items by their user name, address or what they are for. Values and notes are never"
+            " searched.",
             search,
             action=actions.FOLDER_READ,
             schema={
                 "type": "object",
-                "properties": {"query": {"type": "string", "minLength": 1, "maxLength": 200}},
+                "properties": {
+                    "query": {"type": "string", "minLength": 1, "maxLength": 200},
+                    "details": {"type": "boolean"},
+                },
                 "required": ["query"],
                 "additionalProperties": False,
             },

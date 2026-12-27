@@ -21,7 +21,7 @@ from mvd.core.context import Core
 from mvd.core.identity import Principal
 from mvd.core.web import CallerDep, perform
 from mvd.security import actions
-from mvd.security.details import MAX_ABOUT, MAX_ADDRESS, MAX_NOTES, MAX_USER
+from mvd.security.details import MAX_ABOUT, MAX_ADDRESS, MAX_NOTES, MAX_USER, check, check_notes
 from mvd.security.places import InBin, Place, Places
 from mvd.security.removing import IN_BIN, Item
 from mvd.security.secrets import RESERVED_MESSAGE, reserved
@@ -86,11 +86,15 @@ def describe(core: Core, who: Principal, places: Places, wanted: Details) -> dic
         raise ValueError("nothing to change")
     what = f"details {','.join(sorted(sent))}"
     notes = sent.pop("secret_notes", None)
+    # Before anything is asked: an approver never reads what is refused after the yes.
+    changes = check(sent)
+    if notes is not None:
+        check_notes(notes)
 
     def step(place: Place) -> None:
         def run() -> None:
             places.arrive(who, place)
-            places.vault.describe(place.folder, place.name, sent, notes)
+            places.vault.describe(place.folder, place.name, changes, notes)
 
         perform(core, who, actions.SECRET_WRITE, run, place.scope, detail=what)
 

@@ -98,7 +98,8 @@ class _Copy(Vault):
         return hmac.compare_digest(self._entry_index(folder, plain), idx)
 
     def _described(self, folder: bytes, idx: bytes, facts: bytes, notes: bytes | None) -> bool:
-        self._details(folder + idx, (facts, notes))
+        self._facts(folder + idx, facts)
+        self._notes(folder + idx, notes)
         return True
 
     def _token(self, row: sqlite3.Row, table: str) -> bool:

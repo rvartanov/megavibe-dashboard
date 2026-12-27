@@ -168,7 +168,7 @@ program gets stays the same one field.
 | --- | --- |
 | `kind` | `login`, `key` (a key or token), `file` (a key file or certificate) or `note` |
 | `user` | the user name; only for a login |
-| `address` | where it is used, without a user name or password in it |
+| `address` | where it is used, without a user name, a password or anything after a `?` |
 | `about` | what it is for |
 | `expires` | the day it ends, `YYYY-MM-DD` |
 | `secret_notes` | free text of at most 8000 characters |
@@ -176,11 +176,14 @@ program gets stays the same one field.
 - **Who sees them.** Whoever may see the item's name sees the fields, so no secret belongs in them. The notes
   are for that: they are read like the value, with the same right, passkey, limit and audit entry.
   `POST /secrets/details` only says whether there are any (`notes`).
-- **Changing** takes the right to write the value. A field that is not sent stays, an empty text clears it. An
-  approval shows the fields and hides the notes.
+- **Changing** takes the right to write the value. A field that is not sent stays, an empty text clears it. A user
+  name goes with `kind` = `login` in the same request; another kind clears it. An approval shows the fields and
+  hides the notes.
 - **They belong to the item:** a new value keeps them, a move and the bin take them along, erasing ends them.
 - **Encrypted** like the value and bound to its place. The audit log has which fields were changed, not what is in them.
-- **Over MCP:** `vault_details`, `vault_describe`, and `vault_read` with `part` = `notes`. The Concierge's AI gets none of them.
+- **Damaged details** never keep a value from being read or moved: a search leaves them out, a move or the bin drops
+  them with a line in the log, and saving starts afresh. `mvd backup verify` counts them.
+- **Over MCP:** `vault_search` with `details` = true, `vault_details`, `vault_describe`, and `vault_read` with `part` = `notes`. The Concierge's AI gets none of them.
 
 **The first details that are saved change the vault file** (schema 4). An older MVD and the Secrets Service refuse it
 from then on, because they would lose the details without a word. An update alone changes nothing in the file. So before

@@ -27,6 +27,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import logging
 import os
 import re
 import secrets
@@ -45,7 +46,9 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from mvd.core.paths import ensure_private_dir
-from mvd.security.details import Facts, check_notes
+from mvd.security.details import Facts, check, check_notes
+
+log = logging.getLogger(__name__)
 
 DB_NAME = "store.sqlite3"
 VERSION = 3
@@ -459,82 +462,9 @@ class Vault:
                     self._blob(b"entry-value", new + now, raw),
                 ),
             )
-            if self._detailed(conn):
-                noted = conn.execute(
-                    "SELECT facts, notes FROM details WHERE folder_idx = ? AND idx = ?", (old, was)
-                ).fetchone()
-                if noted is not None:
-                    facts, notes = self._details(old + was, noted)
-                    self._note(conn, new, now, facts, notes)
+            self._carry(conn, (old, was), (new, now))
             conn.execute("DELETE FROM entries WHERE folder_idx = ? AND idx = ?", (old, was))
         return True
-
-    # -- what people note with an item (ADR 0026) ------------------------------
-
-    @staticmethod
-    def _detailed(conn: sqlite3.Connection) -> bool:
-        return bool(conn.execute("PRAGMA user_version").fetchone()[0] == DETAILED)
-
-    def _details(self, at: bytes, row: Any) -> tuple[Facts, str]:
-        facts = Facts.unpack(self._open(b"mvd-entry-facts", at, row[0]))
-        notes = "" if row[1] is None else self._open(b"mvd-entry-notes", at, row[1]).decode("utf-8")
-        return facts, notes
-
-    def _note(
-        self, conn: sqlite3.Connection, folder: bytes, index: bytes, facts: Facts, notes: str
-    ) -> None:
-        at = folder + index
-        conn.execute(
-            "INSERT INTO details (folder_idx, idx, facts, notes) VALUES (?, ?, ?, ?)"
-            " ON CONFLICT(folder_idx, idx) DO UPDATE SET facts=excluded.facts,notes=excluded.notes",
-            (
-                folder,
-                index,
-                self._blob(b"mvd-entry-facts", at, facts.pack()),
-                self._blob(b"mvd-entry-notes", at, notes.encode("utf-8")) if notes else None,
-            ),
-        )
-
-    def _noted(self, conn: sqlite3.Connection, folder: str, name: str) -> tuple[Facts, str]:
-        scope = self._folder_index(folder)
-        index = self._entry_index(scope, name)
-        self._existing(conn, scope)
-        where = "WHERE folder_idx = ? AND idx = ?"
-        if conn.execute(f"SELECT 1 FROM entries {where}", (scope, index)).fetchone() is None:  # noqa: S608 (fixed text)
-            raise VaultNotFound("item")
-        row = None
-        if self._detailed(conn):
-            row = conn.execute(
-                f"SELECT facts, notes FROM details {where}",  # noqa: S608 (fixed text)
-                (scope, index),
-            ).fetchone()
-        return (Facts(), "") if row is None else self._details(scope + index, row)
-
-    def details(self, folder: str, name: str) -> tuple[Facts, bool]:
-        """What is noted with an item, and whether it has notes: those are read apart."""
-        with self._connection() as conn:
-            facts, notes = self._noted(conn, folder, name)
-        return facts, bool(notes)
-
-    def notes(self, folder: str, name: str) -> str:
-        with self._connection() as conn:
-            return self._noted(conn, folder, name)[1]
-
-    def describe(
-        self, folder: str, name: str, changes: Mapping[str, str], notes: str | None = None
-    ) -> None:
-        """Change these fields of an item, and its notes unless they are None. The rest, and the
-        value, stay as they are."""
-        new = None if notes is None else check_notes(notes)
-        with self._connection(write=True) as conn:
-            facts, old = self._noted(conn, folder, name)
-            facts = facts.changed(changes)
-            if not self._detailed(conn):
-                conn.execute(DETAILS_DDL)
-                conn.execute(f"PRAGMA user_version={DETAILED}")
-            scope = self._folder_index(folder)
-            index = self._entry_index(scope, name)
-            self._note(conn, scope, index, facts, old if new is None else new)
 
     def seal_place(self, mark: str, folder: str, name: str) -> bytes:
         """The address of an item, encrypted for MVD's own database, bound to ``mark``. So
@@ -546,6 +476,115 @@ class Vault:
     def open_place(self, mark: str, blob: bytes) -> tuple[str, str]:
         folder, name = json.loads(self._open(b"mvd-place", mark.encode("ascii"), blob))
         return str(folder), str(name)
+
+    # -- what people note with an item (ADR 0026) ------------------------------
+
+    @staticmethod
+    def _detailed(conn: sqlite3.Connection) -> bool:
+        return bool(conn.execute("PRAGMA user_version").fetchone()[0] == DETAILED)
+
+    def _facts(self, at: bytes, blob: bytes) -> Facts:
+        try:
+            return Facts.unpack(self._open(b"mvd-entry-facts", at, blob))
+        except ValueError:
+            raise VaultError("the details of an item are not readable") from None
+
+    def _notes(self, at: bytes, blob: bytes | None) -> str:
+        return "" if blob is None else self._open(b"mvd-entry-notes", at, blob).decode("utf-8")
+
+    def _note(
+        self, conn: sqlite3.Connection, folder: bytes, index: bytes, facts: Facts, notes: str | None
+    ) -> None:
+        """Save the details of an item. With None its notes stay as they are."""
+        at = folder + index
+        conn.execute(
+            "INSERT INTO details (folder_idx, idx, facts, notes) VALUES (?, ?, ?, ?)"
+            " ON CONFLICT(folder_idx, idx) DO UPDATE SET facts=excluded.facts,"
+            " notes=CASE WHEN ? THEN notes ELSE excluded.notes END",
+            (
+                folder,
+                index,
+                self._blob(b"mvd-entry-facts", at, facts.pack()),
+                self._blob(b"mvd-entry-notes", at, notes.encode("utf-8")) if notes else None,
+                notes is None,
+            ),
+        )
+
+    def _carry(
+        self, conn: sqlite3.Connection, source: tuple[bytes, bytes], target: tuple[bytes, bytes]
+    ) -> None:
+        """The details go along with a moved item. What is damaged stays behind: it cannot be
+        read anywhere, and it must never keep a good value from arriving."""
+        row = self._details_row(conn, *source)
+        if row is None:
+            return
+        at, facts, notes = source[0] + source[1], Facts(), ""
+        try:
+            facts = self._facts(at, row[0])
+        except VaultError:
+            log.error("damaged details of a vault item were dropped at its move")
+        try:
+            notes = self._notes(at, row[1])
+        except VaultError:
+            log.error("damaged notes of a vault item were dropped at its move")
+        self._note(conn, *target, facts, notes)
+
+    def _details_row(self, conn: sqlite3.Connection, folder: bytes, index: bytes) -> Any:
+        if not self._detailed(conn):
+            return None
+        return conn.execute(
+            "SELECT facts, notes FROM details WHERE folder_idx = ? AND idx = ?", (folder, index)
+        ).fetchone()
+
+    def _noted(
+        self, conn: sqlite3.Connection, folder: str, name: str
+    ) -> tuple[bytes, bytes, tuple[bytes, bytes | None] | None]:
+        """Where an item is, and what is stored of its details."""
+        scope = self._folder_index(folder)
+        index = self._entry_index(scope, name)
+        self._existing(conn, scope)
+        if (
+            conn.execute(
+                "SELECT 1 FROM entries WHERE folder_idx = ? AND idx = ?", (scope, index)
+            ).fetchone()
+            is None
+        ):
+            raise VaultNotFound("item")
+        return scope, index, self._details_row(conn, scope, index)
+
+    def details(self, folder: str, name: str) -> tuple[Facts, bool]:
+        """What is noted with an item, and whether it has notes: those are read apart."""
+        with self._connection() as conn:
+            scope, index, row = self._noted(conn, folder, name)
+        if row is None:
+            return Facts(), False
+        return self._facts(scope + index, row[0]), row[1] is not None
+
+    def notes(self, folder: str, name: str) -> str:
+        with self._connection() as conn:
+            scope, index, row = self._noted(conn, folder, name)
+        return "" if row is None else self._notes(scope + index, row[1])
+
+    def describe(
+        self, folder: str, name: str, changes: Mapping[str, str], notes: str | None = None
+    ) -> None:
+        """Change these fields of an item, and its notes unless they are None. The rest, and the
+        value, stay as they are; over damaged fields it starts afresh."""
+        wanted = check(changes)
+        if notes is not None:
+            check_notes(notes)
+        with self._connection(write=True) as conn:
+            scope, index, row = self._noted(conn, folder, name)
+            if not self._detailed(conn):
+                conn.execute(DETAILS_DDL)
+                conn.execute(f"PRAGMA user_version={DETAILED}")
+            facts = Facts()
+            if row is not None:
+                try:
+                    facts = self._facts(scope + index, row[0])
+                except VaultError:
+                    log.error("damaged details of a vault item were replaced")
+            self._note(conn, scope, index, facts.changed(wanted), notes)
 
     def search(
         self,
@@ -595,7 +634,12 @@ class Vault:
             return {}
         found = {}
         for folder, index, blob in conn.execute("SELECT folder_idx, idx, facts FROM details"):
-            facts = Facts.unpack(self._open(b"mvd-entry-facts", folder + index, blob))
+            try:
+                facts = self._facts(folder + index, blob)
+            except VaultError:
+                # Everybody searches: one damaged row must not stop that.
+                log.warning("damaged details of a vault item are left out of a search")
+                continue
             found[folder, index] = fold("\n".join((facts.user, facts.address, facts.about)))
         return found
 

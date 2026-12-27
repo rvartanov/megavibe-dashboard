@@ -129,7 +129,11 @@ def test_details_of_another_item_do_not_pass_for_its_own(vault: Vault) -> None:
     [
         {"kind": "Login"},
         {"kind": "key", "user": "person-a"},
-        {"user": "person-a"},  # no kind yet
+        {"user": "person-a"},  # only with its kind, so a refusal tells nothing
+        {"address": "person-a:hunter2@example.test"},
+        {"address": "//person-a:hunter2@example.test"},
+        {"address": "https:/person-a:hunter2@example.test"},
+        {"address": "https://example.test/?token=abc"},
         {"address": "https://person-a:hunter2@example.test"},
         {"address": "https://["},
         {"expires": "31-01-2030"},
@@ -145,6 +149,53 @@ def test_what_is_not_usable_is_refused_whole(vault: Vault, changes: dict[str, st
     with pytest.raises(ValueError, match=r"\w"):
         vault.describe(**ITEM, changes={"expires": "2030-01-31", **changes})
     assert vault.details(**ITEM) == (Facts(), False)
+
+
+def spoil(vault: Vault, what: str) -> None:
+    with sqlite3.connect(vault.path) as conn:
+        conn.execute(f"UPDATE details SET {what} = x'00'")
+    conn.close()
+
+
+@pytest.mark.parametrize("what", ["facts", "notes"])
+def test_damaged_details_never_shut_off_a_value(
+    core: Core, client: TestClient, vault: Vault, what: str
+) -> None:
+    auth = agent(core, "a", *((p, None) for p in (LIST, READ, WRITE, "security.secret.remove")))
+    value = read(client, auth).json()["value"]
+    describe(client, auth, **NOTED, secret_notes=CODES)
+    spoil(vault, what)
+    # Everybody still finds everything by name, and the other half is still there.
+    found = client.get(f"{API}/search", params={"q": ITEM["name"]}, headers=auth)
+    assert ITEM in found.json()["items"]
+    good, bad = (notes, details) if what == "facts" else (details, notes)
+    assert (good(client, auth).status_code, bad(client, auth).status_code) == (200, 503)
+    # To the bin and back, and to another place: the value arrives, the damage does not.
+    item = client.post(f"{API}/secrets/remove", json=ITEM, headers=auth).json()["id"]
+    assert client.post(f"{API}/bin/{item}/restore", headers=auth).json()["restored"] is True
+    assert read(client, auth).json()["value"] == value
+    assert bad(client, auth).status_code == 200
+    spoil(vault, what)
+    assert move(client, mover(core)).json()["done"] is True
+    assert read(client, auth, NEW).json()["value"] == value
+
+
+def test_damaged_details_can_be_replaced(core: Core, client: TestClient, vault: Vault) -> None:
+    auth = agent(core, "a", (LIST, None), (READ, None), (WRITE, None))
+    describe(client, auth, **NOTED, secret_notes=CODES)
+    spoil(vault, "facts")
+    assert describe(client, auth, **NOTED).status_code == 200
+    assert details(client, auth).json() == {**ITEM, **NOTED, "notes": True}
+    assert notes(client, auth).json() == {"notes": CODES}
+    spoil(vault, "notes")
+    assert describe(client, auth, secret_notes="new").status_code == 200
+    assert notes(client, auth).json() == {"notes": "new"}
+
+
+@pytest.mark.parametrize("raw", [b"[]", b"{}", b"x", b'{"kind": 1}', b"\xff"])
+def test_details_in_another_form_are_damage_and_no_crash(raw: bytes) -> None:
+    with pytest.raises(ValueError):  # noqa: PT011 (whatever json says)
+        Facts.unpack(raw)
 
 
 def test_a_backup_checks_them_too(vault: Vault, tmp_path: Path) -> None:
@@ -203,7 +254,8 @@ def test_what_is_not_sent_stays_and_an_empty_text_clears(core: Core, client: Tes
     assert (found["expires"], found["notes"]) == ("", False)
     assert describe(client, auth).status_code == 400
     assert describe(client, auth, secret="x").status_code == 422
-    assert describe(client, auth, kind="key").status_code == 400  # its user name stands
+    assert describe(client, auth, kind="key").status_code == 200
+    assert details(client, auth).json()["user"] == ""  # only a login has one
 
 
 def test_the_log_says_which_fields_and_not_what_is_in_them(core: Core, client: TestClient) -> None:
@@ -228,6 +280,10 @@ def test_an_approval_hides_the_notes(core: Core, client: TestClient) -> None:
     [asked] = core.approvals.requested_by(who)
     assert MASK in str(asked)
     assert "1234" not in str(asked)
+    # What is refused anyway is never put to a person.
+    assert describe(client, auth, about="turned \u202e around").status_code == 400
+    assert describe(client, auth, kind="other").status_code == 400
+    assert len(core.approvals.requested_by(who)) == 1
 
 
 def test_a_person_needs_a_fresh_passkey_for_the_notes_and_for_a_change(
@@ -341,6 +397,10 @@ def test_over_mcp(core: Core, settings: Settings) -> None:
     assert tools["vault_details"].handler(who, dict(ITEM)) == {**ITEM, **NOTED, "notes": True}
     assert tools["vault_read"].handler(who, {**ITEM, "part": "notes"})["notes"] == CODES
     assert "value" in tools["vault_read"].handler(who, dict(ITEM))
+    by_name = tools["vault_search"].handler(who, {"query": "invoices"})
+    assert by_name["items"] == []
+    noted = tools["vault_search"].handler(who, {"query": "invoices", "details": True})
+    assert noted["items"] == [ITEM]
     with pytest.raises(ToolError):
         tools["vault_read"].handler(who, {**ITEM, "part": "all"})
     with pytest.raises(ToolError, match="secret"):

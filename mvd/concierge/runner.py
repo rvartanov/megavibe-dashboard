@@ -297,6 +297,8 @@ NOT_OFFERED: Mapping[str, tuple[str, ...]] = {
     "machine_action_run": ("wait",),  # MVD decides, as it is part of the call that is approved
     "machine_stop": ("all", "session"),  # it opens no session; all is for a person
     "mail_person": ("link",),
+    # Asking for an address would tell whose account a secret is (vault_details).
+    "vault_search": ("details",),
 }
 # Also without the scheme (``example.test/x``), as mail programs make a link of that. Only the name
 # of a site may stand in it: that is what a message is about.
