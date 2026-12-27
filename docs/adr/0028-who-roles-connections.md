@@ -24,7 +24,7 @@ and its pages make it harder to see:
 
 | Word on the screen | What it is | Example |
 | --- | --- | --- |
-| **Who** | a person, an AI, a program or a machine, with a name | `person-a`, `assistant-a-phone`, `backup-script`, `server-a` |
+| **Who** | a person, an AI, a program or a machine, with a name | `person-a`, `assistant-a`, `backup-script`, `server-a` |
 | **Role** | a set of rights with a name and a description. It never signs in | "Keeps the wiki" |
 | **Way in** | how one of them gets in: signing in, a sign-in from an app, a key or a secret address. It belongs to exactly one who and has no rights of its own | the key of `backup-script` |
 
@@ -35,13 +35,13 @@ What somebody may do = all their roles together + their single rights. There is 
 | | Question | Advice | Other way |
 | --- | --- | --- | --- |
 | 1 | Do roles and single rights add up? | **Yes, always.** What does not count today starts counting only after a yes | As today: a role hides the single rights |
-| 2 | An AI app or program that is connected | **Is one who with a name of its own, and has its own rights.** What belongs together can stand under one heading; that gives no rights | One AI with several connections under it, each with a smaller choice |
-| 3 | Single rights | **An exception with a reason, and an end of 90 days filled in**; "no end" is a choice you make | No end asked |
+| 2 | A connection, in fact a token | **Is one who, with a name and rights.** On how many devices or in how many windows it is used is outside MVD | One AI with several connections under it |
+| 3 | Single rights | **Temporary or permanent, chosen when giving.** No end filled in, a note if you like | An exception with a reason and an end of 90 days |
 | 4 | How rights are shown | **Packages per part, in three levels**: look, work, manage. Risky ones are always ticked by name | Codes, as today |
-| 5 | Conversations | **One right to take part; being a member decides where.** No rights per conversation | A right per conversation, as today |
-| 6 | Groups | **Take no new ones, and drop them when there are still none after the change-over** | Give them a page |
+| 5 | Conversations | **Everyone can always talk with everyone**: start one, or take part when invited. In the conversations of a group you take part through a role or right | A right for taking part at all, as today |
+| 6 | Groups as a separate thing that holds rights | **Take no new ones, and drop them when there are still none after the change-over.** A role does this: a group is whoever has the role or right | Give them a page |
 | 7 | Not used for a while | **A warning after 90 days, and per key, role or right you can choose that it stops by itself** after a number of days you set | Everything stops by itself after 90 days |
-| 8 | What is filled in when connecting | **The key 90 days, a role no end of its own, a single right 90 days.** You can change each before saving. A secret address: 30 days | Nothing filled in: you choose each time |
+| 8 | What is filled in when connecting | **A key 90 days, a secret address 30 days, a role no end of its own.** You can change each before saving. For a single right you choose | Nothing filled in: you choose each time |
 | 9 | Which three ways in are meant | **An account that signs in, an app that signs in through MCP, and a key or a secret address given out beforehand** | Two: an account, and an MCP connection by sign-in, key or secret address. The model stays the same |
 
 ## Decision
@@ -54,8 +54,8 @@ What somebody may do = all their roles together + their single rights. There is 
    are used once over roles and everyone else together. Names that are double today keep working until the maintainer renames one.
 3. **Rights add up.** Roles and single rights count together, for a person and for an AI. Where several cover the same thing the strictest mode wins
    (ADR 0003 decision 6), so an added role can also make something ask for approval. The page says so before saving. There are no rights that forbid; what somebody should not have is not given.
-4. **A single right is an exception.** It has a reason, and an end unless the maintainer chooses none (part F). What comes with
-   a machine or with MVD itself is no exception and is shown as "comes with it". From five single rights on, the page offers to make a role of them.
+4. **A single right is temporary or permanent.** Whoever gives it chooses (part F) and can add a note. What comes with
+   a machine or with MVD itself is shown as "comes with it". From five single rights on, the page offers to make a role of them.
 5. **What came through a role is not handed on**, as now. Three checks lean today on "acts without a role", and each gets a name of its own, so that adding up opens nothing:
    - *A person in their own session.* An action that a person decides still asks for approval when the right comes through a role.
    - *A right of one's own.* Only single rights count for approving somebody else's proposal, for giving, and for changing a mode.
@@ -73,24 +73,23 @@ What somebody may do = all their roles together + their single rights. There is 
    | b | an app that signs in through MCP: the maintainer signs in and says yes (OAuth) | an AI app that can do that |
    | c | a key or a secret address given out beforehand | a program, or an app that cannot sign in |
 
-   With b and c the app or program is the who. **The name is asked while connecting**: MVD fills in a proposal, such as the name of the app and the device, and it can be
+   With b and c the app or program is the who. **The name is asked while connecting**: MVD fills in a proposal, such as the name of the app, and it can be
    changed later. A name that is in use is refused. The log names this who, and by which role or single right.
 7. **One screen for all three**: the name, one or more roles, single rights, the services of ADR 0027, and how long (part F). Rights are checked in core at every entrance: MCP, the
    API and the exchange for a signed token. The choice of services belongs to the same who, narrows and never gives a right, and works as ADR 0027 says. For a person's account
    the screen leaves out the services.
 8. **Replacing a key, address or sign-in keeps the who**: the same name, rights, tasks and conversations. The old one stops at once, or after 24 hours at most when you choose that. When an app
-   connects again, the screen first asks whether it is one that exists; the new sign-in then takes the place of the old. So an AI or program has one way in at a time.
-   A person can have several passkeys, as now.
+   connects again, the screen first asks whether it is one that exists; the new sign-in then takes the place of the old. A person can have several passkeys, as now.
+   Where an app or key is used, on one device or on five, MVD does not ask or show; ending it ends it everywhere.
 9. **A secret address is a key itself.** It is shown once, never in the log or in an error, and can be replaced or revoked at any time. MVD offers it only for a client that
    takes nothing else. Nothing is ticked beforehand, risky rights are not offered with it, and it always has an end: 30 days filled in, a year at most. What works today keeps working (decision 22).
-10. **Belongs together** is what is left of "connection of" (ADR 0003 decision 19). It puts, for example, the phone and the laptop of one AI under one heading. **It never gives, widens or passes
-    on a right**, and an end of the one does not touch the others. Today it does more than show, and that stays:
-    - a task for one counts for all of them, each as far as it may read the board;
-    - pausing the first on its page pauses the others.
+10. **"Connection of" (ADR 0003 decision 19) goes.** Two tokens are two, also when the same AI is behind them. What it does today changes with it, and the page lists that beforehand:
+    - a task counts only for the one it is given to; open tasks that are now shared are shown, to give them to one;
+    - each is paused and removed by itself.
 
-    One thing is new, and it only narrows: **they are one party** wherever a rule says "not yourself", "not what you made" or "not a role you fill". One never approves what another
-    asked; MVD compares single accounts there today. Taking somebody out of the group therefore takes a strong sign-in, as now.
-11. **Conversations stay with the one that has them.** Putting names under one heading does not show one what another reads.
+    MVD then does not know that two belong to one AI. That is why deciding on what another one asked never comes with a role or package: it is a single right, given by name (decision 5), and a risky
+    action still waits for a person.
+11. **A conversation stays with whoever is in it.** A new token does not take over the conversations of another; replacing (decision 8) does keep them.
 
 ### C. Readable rights
 
@@ -98,7 +97,7 @@ What somebody may do = all their roles together + their single rights. There is 
 
     | Part | Look | Work | Manage | Always by name |
     | --- | --- | --- | --- | --- |
-    | Conversations | read | write, start, ask | members, assigning | reading along where you are no member |
+    | Conversations | taking part: always, for everyone (decision 14) | asking a person for a yes, giving a task | | the conversations of a group, reading along elsewhere |
     | Tasks | read | make, change, move, close | boards | |
     | Wiki and registers | read | propose | write and decide | |
     | Vault | names and folders | | make folders | reading a value, changing, moving, GitHub |
@@ -119,9 +118,15 @@ What somebody may do = all their roles together + their single rights. There is 
 13. **One answer, one place.** Core gets one function that says for a who, an action and a place: allowed or not, in which mode, and because of what. The check at
     each call and the pages use that same function, so a page cannot say something else than what happens. For a machine it also asks
     the machine's own policy, and it says "only through a role" there: orders to a machine go by the exact name of a role, which the policy names too. It gives nothing and is itself only shown to who may see rights.
-14. **Taking part in a conversation** is one right on the space, and membership decides which conversations. MVD asks both today already. Reading along where you are no
-    member and managing members keep a place of their own. **An old right on one conversation never turns into a right on the space by itself**: that would add starting
-    conversations and wake memberships that sleep now. It stays, shown at the conversation, until the maintainer replaces or removes it.
+14. **Everyone can always talk with everyone.** A person, an AI and a program need no right for it:
+    - **Start** a conversation, with one other or with several, and **invite** others into one they are in. Whoever is invited is in at once and can leave.
+    - **Take part when invited**: read and write there. Somebody who is not in it sees nothing, not even that it exists.
+    - **A conversation of a group** is one that is marked with a group, a space as MVD calls it today. The right "takes part in group X", in a role or by itself, lets somebody read and write in all its
+      conversations without an invitation. When the role or right ends, that stops at once. A private conversation of two never belongs to a group.
+
+    What keeps this safe: a message never gives a right and is never a yes; the limits per sender stay (20 a minute, 500 a day, no repeats); somebody can be muted; whoever is paused or expired says nothing.
+    The account of a machine does not talk. A key that is limited to certain actions today stays limited.
+    **Conversations that exist now stay by invitation**, also those in a space. The maintainer marks one as a group conversation, and sees who can then read it, with its whole history.
 
 ### D. The pages
 
@@ -132,9 +137,7 @@ What somebody may do = all their roles together + their single rights. There is 
     PEOPLE
       Person A          Administrator        now
     AIs
-      Assistant A
-        Phone           Keeps the wiki +1    2 min ago
-        Laptop          Keeps the wiki       3 days ago
+      Assistant A       Keeps the wiki +1    2 min ago
       Assistant B       Reads along          95 days ago  ! not used
     PROGRAMS
       Backup script     Vault: 1 folder      today
@@ -144,19 +147,18 @@ What somebody may do = all their roles together + their single rights. There is 
 16. **One page per who**, which answers "what may this one do?" and says "through what?" with each line.
 
     ```text
-    Assistant A, phone                    AI, active
+    Assistant A                           AI, active
     MAY DO
       Wiki          Work       through: Keeps the wiki
       Tasks         Work       through: Keeps the wiki
-      Vault         1 value    exception, until 27-03-2027
+      Vault         1 value    single right, until 27-03-2027
         "Needs this key for the nightly build"
       > Show details (12 actions)
     ROLES           Keeps the wiki               [ Add ]
-    EXCEPTIONS      1                            [ Add ]
+    SINGLE RIGHTS   1                            [ Add ]
     WAY IN          signs in from the app
       until 27-03-2027, stops after 30 days unused
                     [ Replace ]  [ Change end ]
-    BELONGS WITH    Assistant A, laptop
     > What it did   > When it wakes
     ```
 
@@ -166,7 +168,7 @@ What somebody may do = all their roles together + their single rights. There is 
     ```text
     Folder: website                Who can reach this?
       Person A        manage   Administrator
-      Assistant A     read     exception, until 27-03-2027
+      Assistant A     read     single right, until 27-03-2027
       Backup script   read     role: Makes backups
     ```
 
@@ -178,10 +180,11 @@ What somebody may do = all their roles together + their single rights. There is 
 
 21. **Nobody gets more, nobody is locked out unseen.** Before and after, a command that only reads writes down for every person, key and app sign-in: each action, each place and
     the mode. The change-over stops at anything wider. This comparison runs before and after each of steps 3, 4 and 5. Anything narrower or stricter is on a list that the maintainer sees first.
+    There is one exception, chosen on purpose: talking (decision 14) becomes possible for everyone.
 22. **Everybody that exists keeps their name, their way in and exactly what they can do now.** A limit that is on a key today (actions, a place, moved things) stays on it. Single rights that
     sleep today stay asleep: they show as "does not count yet", to be removed or switched on. A role that a person has but does not act with today waits for a yes in the same way.
-23. **An AI or program with several live ways in is split by hand.** Where they can do the same, the maintainer picks the one that stays. Where they differ, each extra one becomes a who of its own with
-    exactly what it can do now, and gets a name from the maintainer; its key keeps working. Until then both work and the page says so. "Connection of" becomes "belongs together", without a change in rights.
+23. **An account that has several keys today is split by hand.** Where they can do the same, the maintainer picks the one that stays. Where they differ, each extra one becomes a who of its own with
+    exactly what it can do now, and gets a name from the maintainer; its key keeps working. Until then both work and the page says so.
     The page shows once which names say little, with a field for a better one.
 24. **Names, ids and keys keep working**, so the log, tasks, conversations and rights on folders keep pointing at something. Accounts from an older vault
     become programs; expired and revoked ones fold away until the maintainer removes them.
@@ -206,7 +209,7 @@ What somebody may do = all their roles together + their single rights. There is 
 | Key | an end, always | "no end", 1 hour, not used, Extend |
 | App that signs in | an end | the same choices as a key |
 | Role somebody has | an end | not used, Extend, shown everywhere |
-| Single right | nothing | end, not used, reason |
+| Single right | nothing | temporary or permanent, not used, a note |
 | Use | last seen, per account | also per role and right |
 | Secret address | shown once, can be renewed and revoked, an end | risky rights not offered with it, 30 days filled in |
 
@@ -214,11 +217,11 @@ What somebody may do = all their roles together + their single rights. There is 
 
 | Decision | Now | Becomes |
 | --- | --- | --- |
-| 1 | An AI has no rights of its own; an assignment is the only way | Roles and exceptions, for everyone |
+| 1 | An AI has no rights of its own; an assignment is the only way | Roles and single rights, for everyone |
 | 2 | Acts as one role or as itself, never both | Acts as itself, with everything together |
 | 1, 3 | Groups and umbrella groups | Take no new ones, later gone |
-| 9 | An MCP connection is an entity, in three ways | Stays. The name is asked, and each has one way in at a time |
-| 19 | "Connection of" is about names only | "Belongs together": names, tasks, and one party for "not yourself" |
+| 9 | An MCP connection is an entity, in three ways | Stays. The name is asked |
+| 19 | "Connection of" puts several under one agent | Goes: every token is one by itself |
 
 The rules for approvals, proposals, delegation, standing orders and "only a person decides" stay. What they are tied to changes: an approval, a proposal, a standing order and an
 order to a machine belong to **one who**, not to a role they have. Deciding as the Concierge rests on that role alone. A signed token (ADR 0007) still names one role, chosen from the roles of that who, and counts the rights of that role only; without a role there is no such token for a service that asks for one.
@@ -229,10 +232,10 @@ Each step is its own change. Steps 1 and 3 to 5 touch access and get a review by
 
 1. **The one answer** (decision 13), with the calculation of today, and the reading command of decision 21. Nothing changes in what anybody may do.
 2. **The pages**, on that answer: Who, per who, per role, who can reach this; packages for showing. This already takes away most of the confusion.
-3. **One party** (decision 10), then **sorts, names and the one screen for connecting**, with the services of ADR 0027. Splitting (decision 23) starts here, with the comparison.
+3. **Sorts, names and the one screen for connecting**, with the services of ADR 0027. Splitting (decision 23) starts here, with the comparison.
    Until step 4, connecting works on a role as it does now.
-4. **Adding up**, in the same release as the first who that connects without a role, and part F: ends, not used, and the reason with a single right.
-5. **Packages for giving**, conversations without rights per conversation, and the end of groups. The comparison runs again.
+4. **Adding up**, in the same release as the first who that connects without a role, and part F: ends, not used, and the note with a single right.
+5. **Packages for giving**, talking for everyone with the conversations of a group, and the end of groups. The comparison runs again.
 
 Machine access per role (ADR 0003 decision 11) and the vault by role (ADR 0012) use this same answer and these pages, and get none of their own.
 
@@ -240,14 +243,15 @@ Machine access per role (ADR 0003 decision 11) and the vault by role (ADR 0012) 
 
 - **Only new pages, with the calculation as it is.** Then a page has to explain why a right that is there does not count.
 - **Rights that forbid.** They make every answer depend on the order; the exceptions inside one right (a folder except one part) stay.
-- **One AI with connections under it, each with a smaller choice.** Then there are two lists to read, what the AI may do and what this connection may do, and one more word to learn.
+- **One AI with connections under it, or a heading for what belongs together.** One more thing to learn and keep up, about devices MVD knows nothing of.
 - **Switching roles during a session.** One more thing to understand; a second who with less does the same.
 - **Turning everything off after 90 days by itself.** A yearly job would then fail at the moment it is needed. You choose it per key, role or right.
 
 ## Consequences
 
 - Every line in the list has a name somebody chose, and "through what" stands with each right.
-- An AI on two devices is two lines with rights of their own. A role gives both the same; a single right has to be given to each. A stolen key reaches only what that one may do.
+- One token on several devices is one line. MVD cannot tell which device did something, and a stolen token is ended everywhere at once. Who wants that apart gives out two tokens.
+- Whoever gets in can write to everybody. The limits, muting and pausing hold that in check; a message can wake an AI, which costs something.
 - Adding up is easier to understand and gives more than hiding does. That is why the change-over compares, and why sleeping rights stay asleep.
 - Ends per key, role and right mean that something can stop on a day nobody thinks of. That is why there is one notice, and why the page says until when with each line.
 - Until step 4 the page has to say with a sleeping right that it does not count.

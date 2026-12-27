@@ -24,7 +24,7 @@ en de pagina's maken het nog lastiger te zien:
 
 | Woord op het scherm | Wat het is | Voorbeeld |
 | --- | --- | --- |
-| **Wie** | een mens, een AI, een programma of een machine, met een naam | `person-a`, `assistant-a-phone`, `backup-script`, `server-a` |
+| **Wie** | een mens, een AI, een programma of een machine, met een naam | `person-a`, `assistant-a`, `backup-script`, `server-a` |
 | **Rol** | een verzameling rechten met een naam en een omschrijving. Een rol komt nooit zelf binnen | "Houdt de wiki bij" |
 | **Ingang** | hoe een van hen binnenkomt: zelf inloggen, een aanmelding vanuit een app, een sleutel of een geheim adres. Een ingang hoort bij precies één wie en heeft zelf geen rechten | de sleutel van `backup-script` |
 
@@ -35,13 +35,13 @@ Wat iemand mag = al zijn rollen samen + zijn losse rechten. Daar staat geen twee
 | | Vraag | Advies | Andere weg |
 | --- | --- | --- | --- |
 | 1 | Tellen rollen en losse rechten bij elkaar op? | **Ja, altijd.** Wat nu niet meetelt, telt pas mee na een ja | Zoals nu: een rol verbergt de losse rechten |
-| 2 | Een AI-app of programma dat gekoppeld is | **Is één wie met een eigen naam en eigen rechten.** Wat bij elkaar hoort kan onder één kopje staan; dat geeft geen rechten | Eén AI met meer verbindingen eronder, elk met een kleinere keuze |
-| 3 | Losse rechten | **Een uitzondering met een reden, met 90 dagen vooraf ingevuld als einde**; "geen einde" kies je zelf | Er wordt niet naar een einde gevraagd |
+| 2 | Een koppeling, in feite een token | **Is één wie, met een naam en rechten.** Op hoeveel apparaten of in hoeveel vensters je hem gebruikt, valt buiten MVD | Eén AI met meer verbindingen eronder |
+| 3 | Losse rechten | **Tijdelijk of vast, je kiest bij het geven.** Geen einde vooraf ingevuld, een notitie als je wilt | Een uitzondering met een reden en een einde van 90 dagen |
 | 4 | Hoe rechten in beeld komen | **Pakketten per onderdeel, in drie niveaus**: kijken, werken, beheren. Riskante vink je altijd bij naam aan | Codes, zoals nu |
-| 5 | Gesprekken | **Eén recht om mee te doen; lidmaatschap bepaalt waar.** Geen rechten per gesprek | Een recht per gesprek, zoals nu |
-| 6 | Groepen | **Geen nieuwe meer, en weg ermee als er na de overgang nog steeds geen zijn** | Een eigen pagina geven |
+| 5 | Gesprekken | **Iedereen kan altijd met iedereen praten**: zelf beginnen, of meedoen op uitnodiging. In gesprekken van een groep doe je mee via een rol of recht | Een recht om überhaupt mee te doen, zoals nu |
+| 6 | Groepen als apart ding met rechten | **Geen nieuwe meer, en weg ermee als er na de overgang nog steeds geen zijn.** Een rol doet dit: een groep is iedereen met die rol of dat recht | Een eigen pagina geven |
 | 7 | Een tijd niet gebruikt | **Een waarschuwing na 90 dagen, en per sleutel, rol of recht kun je kiezen dat het vanzelf stopt** na een aantal dagen dat je instelt | Alles stopt vanzelf na 90 dagen |
-| 8 | Wat er bij het koppelen al is ingevuld | **De sleutel 90 dagen, een rol geen eigen einde, een los recht 90 dagen.** Je kunt elk wijzigen voor je opslaat. Een geheim adres: 30 dagen | Niets ingevuld: je kiest elke keer |
+| 8 | Wat er bij het koppelen al is ingevuld | **Een sleutel 90 dagen, een geheim adres 30 dagen, een rol geen eigen einde.** Je kunt elk wijzigen voor je opslaat. Bij een los recht kies je zelf | Niets ingevuld: je kiest elke keer |
 | 9 | Welke drie manieren van binnenkomen bedoeld zijn | **Een account dat zelf inlogt, een app die via MCP inlogt, en een vooraf uitgegeven sleutel of geheim adres** | Twee: een account, en een MCP-koppeling met aanmelding, sleutel of geheim adres. Het model blijft gelijk |
 
 ## Besluit
@@ -54,8 +54,8 @@ Wat iemand mag = al zijn rollen samen + zijn losse rechten. Daar staat geen twee
    komen maar één keer voor, over rollen en alle anderen samen. Namen die nu dubbel zijn, blijven werken tot de beheerder er een hernoemt.
 3. **Rechten tellen op.** Rollen en losse rechten tellen samen, voor een mens en voor een AI. Waar er meer over hetzelfde gaan, wint de strengste stand
    (ADR 0003 besluit 6). Een extra rol kan er dus ook voor zorgen dat iets om goedkeuring vraagt. De pagina zegt dat voor het opslaan. Er zijn geen rechten die verbieden; wat iemand niet mag hebben, geef je niet.
-4. **Een los recht is een uitzondering.** Het heeft een reden, en een einde, tenzij de beheerder kiest voor geen einde (deel F). Wat bij
-   een machine of bij MVD zelf hoort, is geen uitzondering en heet "hoort erbij". Vanaf vijf losse rechten biedt de pagina aan om er een rol van te maken.
+4. **Een los recht is tijdelijk of vast.** Wie het geeft, kiest (deel F) en kan er een notitie bij zetten. Wat bij
+   een machine of bij MVD zelf hoort, heet "hoort erbij". Vanaf vijf losse rechten biedt de pagina aan om er een rol van te maken.
 5. **Wat via een rol kwam, geef je niet door**, zoals nu. Drie controles leunen nu op "handelt zonder rol". Elk krijgt een eigen naam, zodat het optellen niets openzet:
    - *Een mens in de eigen sessie.* Een actie waar een mens over beslist, vraagt nog steeds om goedkeuring als het recht via een rol komt.
    - *Een eigen recht.* Alleen losse rechten tellen bij het goedkeuren van een voorstel van een ander, bij geven en bij het wijzigen van een stand.
@@ -73,24 +73,23 @@ Wat iemand mag = al zijn rollen samen + zijn losse rechten. Daar staat geen twee
    | b | een app die via MCP inlogt: de beheerder logt in en geeft toestemming (OAuth) | een AI-app die dat kan |
    | c | een vooraf uitgegeven sleutel of een geheim adres | een programma, of een app die niet kan inloggen |
 
-   Bij b en c is de app of het programma zelf de wie. **De naam wordt gevraagd bij het koppelen**: MVD vult een voorstel in, zoals de naam van de app en het apparaat, en je kunt hem
+   Bij b en c is de app of het programma zelf de wie. **De naam wordt gevraagd bij het koppelen**: MVD vult een voorstel in, zoals de naam van de app, en je kunt hem
    later wijzigen. Een naam die in gebruik is, wordt geweigerd. Het logboek noemt deze wie, en door welke rol of welk los recht.
 7. **Eén scherm voor alle drie**: de naam, een of meer rollen, losse rechten, de diensten van ADR 0027, en hoelang (deel F). Rechten worden in de kern gecontroleerd bij elke ingang: MCP, de
    API en het omruilen voor een ondertekend token. De keuze van diensten hoort bij dezelfde wie, maakt smaller, geeft nooit een recht en werkt zoals ADR 0027 zegt. Bij het account van een mens
    laat het scherm de diensten weg.
 8. **Een sleutel, adres of aanmelding vervangen houdt de wie**: dezelfde naam, rechten, taken en gesprekken. De oude stopt meteen, of na hoogstens 24 uur als je dat kiest. Koppelt een app
-   opnieuw, dan vraagt het scherm eerst of het een bestaande is; de nieuwe aanmelding komt dan in de plaats van de oude. Een AI of programma heeft dus één ingang tegelijk.
-   Een mens kan meerdere passkeys hebben, zoals nu.
+   opnieuw, dan vraagt het scherm eerst of het een bestaande is; de nieuwe aanmelding komt dan in de plaats van de oude. Een mens kan meerdere passkeys hebben, zoals nu.
+   Waar een app of sleutel wordt gebruikt, op één apparaat of op vijf, vraagt en toont MVD niet; beëindigen geldt overal.
 9. **Een geheim adres is zelf de sleutel.** Het is één keer te zien, staat nooit in het logboek of in een foutmelding, en is altijd te vervangen of in te trekken. MVD biedt het alleen aan voor een
    client die niets anders aankan. Er is vooraf niets aangevinkt, riskante rechten worden er niet bij aangeboden, en het heeft altijd een einde: 30 dagen ingevuld, hoogstens een jaar. Wat nu werkt, blijft werken (besluit 22).
-10. **Hoort bij elkaar** is wat overblijft van "verbinding van" (ADR 0003 besluit 19). Het zet bijvoorbeeld de telefoon en de laptop van één AI onder één kopje. **Het geeft of verruimt nooit een recht en
-    geeft er geen door**, en het einde van de een raakt de andere niet. Nu doet het al meer dan tonen, en dat blijft:
-    - een taak voor de een telt voor allemaal, elk voor zover die het bord mag lezen;
-    - de eerste pauzeren op zijn pagina pauzeert de andere.
+10. **"Verbinding van" (ADR 0003 besluit 19) verdwijnt.** Twee tokens zijn er twee, ook als dezelfde AI erachter zit. Wat het nu doet, verandert mee, en de pagina toont dat vooraf:
+    - een taak telt alleen voor wie hem krijgt; open taken die nu gedeeld zijn, komen in beeld om ze aan één te geven;
+    - elk wordt apart gepauzeerd en verwijderd.
 
-    Eén ding is nieuw, en dat maakt alleen strenger: **ze zijn één partij** overal waar een regel zegt "niet jezelf", "niet wat je zelf maakte" of "niet een rol die je hebt". De een keurt nooit goed wat
-    de ander vroeg; MVD vergelijkt daar nu losse accounts. Iemand uit de groep halen vraagt daarom een sterke login, zoals nu.
-11. **Gesprekken blijven bij wie ze heeft.** Namen onder één kopje zetten laat de een niet zien wat de ander leest.
+    MVD weet dan niet dat twee bij één AI horen. Daarom komt beslissen over wat een ander vroeg nooit met een rol of pakket mee: het is een los recht, bij naam gegeven (besluit 5), en een riskante
+    actie wacht nog steeds op een mens.
+11. **Een gesprek blijft bij wie erin zit.** Een nieuw token neemt de gesprekken van een ander niet over; vervangen (besluit 8) houdt ze wel.
 
 ### C. Leesbare rechten
 
@@ -98,7 +97,7 @@ Wat iemand mag = al zijn rollen samen + zijn losse rechten. Daar staat geen twee
 
     | Onderdeel | Kijken | Werken | Beheren | Altijd bij naam |
     | --- | --- | --- | --- | --- |
-    | Gesprekken | lezen | schrijven, starten, vragen | leden, toewijzen | meelezen waar je geen lid bent |
+    | Gesprekken | meedoen: altijd, voor iedereen (besluit 14) | een mens om een ja vragen, een taak geven | | de gesprekken van een groep, elders meelezen |
     | Taken | lezen | maken, wijzigen, verplaatsen, sluiten | borden | |
     | Wiki en registers | lezen | voorstellen | schrijven en beslissen | |
     | Kluis | namen en mappen | | mappen maken | een waarde lezen, wijzigen, verplaatsen, GitHub |
@@ -120,9 +119,15 @@ Wat iemand mag = al zijn rollen samen + zijn losse rechten. Daar staat geen twee
     elke aanroep en de pagina's gebruiken diezelfde functie, zodat een pagina nooit iets anders zegt dan wat er gebeurt. Bij een machine vraagt hij ook
     de eigen regels van die machine, en daar zegt hij "alleen via een rol": opdrachten aan een machine gaan op de precieze naam van een rol, die ook in die regels staat. De functie geeft
     niets weg en is zelf alleen te zien voor wie rechten mag zien.
-14. **Meedoen aan een gesprek** is één recht op de ruimte, en lidmaatschap bepaalt welke gesprekken. MVD vraagt nu al allebei. Meelezen waar je geen lid
-    bent en leden beheren houden een eigen plek. **Een oud recht op één gesprek wordt nooit vanzelf een recht op de ruimte**: dat zou het starten van
-    gesprekken toevoegen en slapende lidmaatschappen wakker maken. Het blijft, zichtbaar bij het gesprek, tot de beheerder het vervangt of weghaalt.
+14. **Iedereen kan altijd met iedereen praten.** Een mens, een AI en een programma hebben daar geen recht voor nodig:
+    - **Een gesprek beginnen**, met één ander of met meer, en anderen **uitnodigen** in een gesprek waar je in zit. Wie wordt uitgenodigd, zit er meteen in en kan eruit stappen.
+    - **Meedoen op uitnodiging**: daar lezen en schrijven. Wie er niet in zit, ziet niets, ook niet dat het gesprek bestaat.
+    - **Een gesprek van een groep** is een gesprek waar een groep bij staat; MVD noemt dat nu een ruimte. Met het recht "doet mee in groep X", in een rol of los, lees en schrijf je in al die
+      gesprekken zonder uitnodiging. Stopt de rol of het recht, dan stopt dat meteen. Een privégesprek van twee hoort nooit bij een groep.
+
+    Wat dit veilig houdt: een bericht geeft nooit een recht en is nooit een ja; de grenzen per afzender blijven (20 per minuut, 500 per dag, geen herhaling); je kunt iemand dempen; wie gepauzeerd of verlopen is, zegt niets.
+    Het account van een machine praat niet. Een sleutel die nu tot bepaalde acties beperkt is, blijft beperkt.
+    **Gesprekken die er nu zijn, blijven op uitnodiging**, ook die in een ruimte. De beheerder maakt er een groepsgesprek van, en ziet dan wie het kan lezen, met de hele geschiedenis.
 
 ### D. De pagina's
 
@@ -133,9 +138,7 @@ Wat iemand mag = al zijn rollen samen + zijn losse rechten. Daar staat geen twee
     MENSEN
       Persoon A         Beheerder            nu
     AI'S
-      Assistent A
-        Telefoon        Houdt de wiki bij +1 2 min geleden
-        Laptop          Houdt de wiki bij    3 dagen geleden
+      Assistent A       Houdt de wiki bij +1 2 min geleden
       Assistent B       Leest mee            95 dagen geleden  ! niet gebruikt
     PROGRAMMA'S
       Back-upscript     Kluis: 1 map         vandaag
@@ -145,19 +148,18 @@ Wat iemand mag = al zijn rollen samen + zijn losse rechten. Daar staat geen twee
 16. **Eén pagina per wie**, die de vraag "wat mag deze?" beantwoordt en bij elke regel zegt "waardoor?".
 
     ```text
-    Assistent A, telefoon                 AI, actief
+    Assistent A                           AI, actief
     MAG
       Wiki          Werken     via: Houdt de wiki bij
       Taken         Werken     via: Houdt de wiki bij
-      Kluis         1 waarde   uitzondering, tot 27-03-2027
+      Kluis         1 waarde   los recht, tot 27-03-2027
         "Heeft deze sleutel nodig voor de nachtelijke bouw"
       > Details tonen (12 acties)
     ROLLEN          Houdt de wiki bij        [ Toevoegen ]
-    UITZONDERINGEN  1                        [ Toevoegen ]
+    LOSSE RECHTEN   1                        [ Toevoegen ]
     INGANG          logt in vanuit de app
       tot 27-03-2027, stopt na 30 dagen ongebruikt
                     [ Vervangen ]  [ Einde wijzigen ]
-    HOORT BIJ       Assistent A, laptop
     > Wat hij deed  > Wanneer hij wakker wordt
     ```
 
@@ -167,7 +169,7 @@ Wat iemand mag = al zijn rollen samen + zijn losse rechten. Daar staat geen twee
     ```text
     Map: website                   Wie kan hierbij?
       Persoon A       beheren  Beheerder
-      Assistent A     lezen    uitzondering, tot 27-03-2027
+      Assistent A     lezen    los recht, tot 27-03-2027
       Back-upscript   lezen    rol: Maakt back-ups
     ```
 
@@ -180,10 +182,11 @@ Wat iemand mag = al zijn rollen samen + zijn losse rechten. Daar staat geen twee
 
 21. **Niemand krijgt meer, niemand wordt ongezien buitengesloten.** Een opdracht die alleen leest, schrijft vooraf en achteraf voor elke persoon, sleutel en app-aanmelding op: elke actie, elke plek en
     de stand. De overgang stopt bij alles wat ruimer wordt. Deze vergelijking draait voor en na stap 3, 4 en 5. Alles wat smaller of strenger wordt, staat op een lijst die de beheerder eerst ziet.
+    Er is één uitzondering, met opzet gekozen: praten (besluit 14) kan straks iedereen.
 22. **Iedereen die er is, houdt zijn naam, zijn ingang en precies wat hij nu kan.** Een beperking die nu op een sleutel zit (acties, een plek, verplaatste dingen) blijft erop zitten. Losse rechten die
     nu slapen, blijven slapen: ze staan er als "telt nog niet mee", om weg te halen of aan te zetten. Een rol die een mens heeft maar nu niet gebruikt, wacht op dezelfde manier op een ja.
-23. **Een AI of programma met meer werkende ingangen wordt met de hand gesplitst.** Kunnen ze hetzelfde, dan kiest de beheerder welke blijft. Verschillen ze, dan wordt elke extra ingang een eigen wie met
-    precies wat hij nu kan, met een naam van de beheerder; de sleutel blijft werken. Tot die tijd werken ze allebei en zegt de pagina dat. "Verbinding van" wordt "hoort bij elkaar", zonder dat er rechten veranderen.
+23. **Een account dat nu meer sleutels heeft, wordt met de hand gesplitst.** Kunnen ze hetzelfde, dan kiest de beheerder welke blijft. Verschillen ze, dan wordt elke extra ingang een eigen wie met
+    precies wat hij nu kan, met een naam van de beheerder; de sleutel blijft werken. Tot die tijd werken ze allebei en zegt de pagina dat.
     De pagina toont één keer welke namen weinig zeggen, met een veld voor een betere.
 24. **Namen, nummers en sleutels blijven werken**, zodat logboek, taken, gesprekken en rechten op mappen ergens naar blijven wijzen. Accounts uit een oudere kluis
     worden programma's; verlopen en ingetrokken accounts klappen in tot de beheerder ze verwijdert.
@@ -208,7 +211,7 @@ Wat iemand mag = al zijn rollen samen + zijn losse rechten. Daar staat geen twee
 | Sleutel | een einde, altijd | "geen einde", 1 uur, niet gebruikt, Verlengen |
 | App die inlogt | een einde | dezelfde keuzes als een sleutel |
 | Rol die iemand heeft | een einde | niet gebruikt, Verlengen, overal zichtbaar |
-| Los recht | niets | einde, niet gebruikt, reden |
+| Los recht | niets | tijdelijk of vast, niet gebruikt, een notitie |
 | Gebruik | laatst gezien, per account | ook per rol en recht |
 | Geheim adres | één keer te zien, te vernieuwen en in te trekken, een einde | riskante rechten niet aangeboden, 30 dagen ingevuld |
 
@@ -216,11 +219,11 @@ Wat iemand mag = al zijn rollen samen + zijn losse rechten. Daar staat geen twee
 
 | Besluit | Nu | Wordt |
 | --- | --- | --- |
-| 1 | Een AI heeft zelf geen rechten; een toewijzing is de enige weg | Rollen en uitzonderingen, voor iedereen |
+| 1 | Een AI heeft zelf geen rechten; een toewijzing is de enige weg | Rollen en losse rechten, voor iedereen |
 | 2 | Handelt als één rol of als zichzelf, nooit allebei | Handelt als zichzelf, met alles samen |
 | 1, 3 | Groepen en koepelgroepen | Geen nieuwe meer, later weg |
-| 9 | Een MCP-koppeling is een entiteit, op drie manieren | Blijft. De naam wordt gevraagd, en elk heeft één ingang tegelijk |
-| 19 | "Verbinding van" gaat alleen over namen | "Hoort bij elkaar": namen, taken, en één partij voor "niet jezelf" |
+| 9 | Een MCP-koppeling is een entiteit, op drie manieren | Blijft. De naam wordt gevraagd |
+| 19 | "Verbinding van" zet er meer onder één agent | Verdwijnt: elk token staat op zichzelf |
 
 De regels voor goedkeuren, voorstellen, delegeren, doorlopende opdrachten en "alleen een mens beslist" blijven. Waar ze aan vastzitten verandert: een goedkeuring, een voorstel, een doorlopende opdracht en een
 opdracht aan een machine horen bij **één wie**, niet bij een rol die hij heeft. Beslissen als Concierge rust alleen op die rol. Een ondertekend token (ADR 0007) noemt nog steeds één rol, gekozen uit de rollen van die wie, en telt alleen de rechten van die rol; zonder rol is er geen token voor een dienst die om een rol vraagt.
@@ -231,10 +234,10 @@ Elke stap is een eigen wijziging. Stap 1 en 3 tot en met 5 raken de toegang en w
 
 1. **Het ene antwoord** (besluit 13), met de berekening van nu, en de leesopdracht van besluit 21. Er verandert niets in wat iemand mag.
 2. **De pagina's**, op dat antwoord: Wie, per wie, per rol, wie kan hierbij; pakketten om te tonen. Dit haalt de meeste verwarring al weg.
-3. **Eén partij** (besluit 10), en dan **soorten, namen en het ene scherm voor koppelen**, met de diensten van ADR 0027. Het splitsen (besluit 23) begint hier, met de vergelijking.
+3. **Soorten, namen en het ene scherm voor koppelen**, met de diensten van ADR 0027. Het splitsen (besluit 23) begint hier, met de vergelijking.
    Tot stap 4 werkt koppelen op een rol, zoals nu.
-4. **Optellen**, in dezelfde uitgave als de eerste die koppelt zonder rol, en deel F: einde, niet gebruikt, en de reden bij een los recht.
-5. **Pakketten om te geven**, gesprekken zonder rechten per gesprek, en het einde van groepen. De vergelijking draait opnieuw.
+4. **Optellen**, in dezelfde uitgave als de eerste die koppelt zonder rol, en deel F: einde, niet gebruikt, en de notitie bij een los recht.
+5. **Pakketten om te geven**, praten voor iedereen met gesprekken van een groep, en het einde van groepen. De vergelijking draait opnieuw.
 
 Toegang tot machines per rol (ADR 0003 besluit 11) en de kluis per rol (ADR 0012) gebruiken ditzelfde antwoord en deze pagina's, en krijgen geen eigen.
 
@@ -242,14 +245,15 @@ Toegang tot machines per rol (ADR 0003 besluit 11) en de kluis per rol (ADR 0012
 
 - **Alleen nieuwe pagina's, met de berekening zoals die is.** Dan moet een pagina uitleggen waarom een recht dat er staat niet telt.
 - **Rechten die verbieden.** Dan hangt elk antwoord af van de volgorde; de uitzonderingen binnen één recht (een map behalve één deel) blijven.
-- **Eén AI met verbindingen eronder, elk met een kleinere keuze.** Dan zijn er twee lijsten om te lezen, wat de AI mag en wat deze verbinding mag, en is er een woord extra om te leren.
+- **Eén AI met verbindingen eronder, of een kopje voor wat bij elkaar hoort.** Nog iets om te leren en bij te houden, over apparaten waar MVD niets van weet.
 - **Tijdens een sessie van rol wisselen.** Nog iets om te begrijpen; een tweede wie met minder rechten doet hetzelfde.
 - **Alles na 90 dagen vanzelf uitzetten.** Een jaarlijkse taak mislukt dan op het moment dat je hem nodig hebt. Je kiest het per sleutel, rol of recht.
 
 ## Gevolgen
 
 - Elke regel in de lijst heeft een naam die iemand koos, en bij elk recht staat "waardoor".
-- Een AI op twee apparaten is twee regels met eigen rechten. Een rol geeft beide hetzelfde; een los recht geef je aan elk apart. Een gestolen sleutel komt alleen bij wat die ene mag.
+- Eén token op meer apparaten is één regel. MVD kan niet zien welk apparaat iets deed, en een gestolen token beëindig je overal tegelijk. Wie dat apart wil, geeft twee tokens uit.
+- Wie binnenkomt, kan iedereen schrijven. De grenzen, dempen en pauzeren houden dat in toom; een bericht kan een AI wekken, en dat kost iets.
 - Optellen is makkelijker te begrijpen en geeft meer dan verbergen. Daarom vergelijkt de overgang, en blijven slapende rechten slapen.
 - Een einde per sleutel, rol en recht betekent dat er iets kan stoppen op een dag waar niemand aan denkt. Daarom is er één bericht vooraf, en staat bij elke regel tot wanneer.
 - Tot stap 4 moet de pagina bij een slapend recht zeggen dat het niet telt.
