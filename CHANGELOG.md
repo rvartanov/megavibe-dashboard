@@ -150,6 +150,8 @@
 - De pagina van een persoon en van een agent zegt in gewone woorden wat die mag, per onderdeel van MVD (kijken, werken, beheren, en wat daar bovenop komt), en via welke rol of welk recht. De precieze rechten staan onder Toon details (ADR 0028).
 - One page Who takes the place of Agents and People: people, AIs and programs, and machines in one list. Who is off or has no working connection is folded away with a number, and who was not used for 90 days gets a warning. Old addresses lead to it (ADR 0028).
 - Eén pagina Wie komt in de plaats van Agents en Mensen: mensen, AI's en programma's, en machines in één lijst. Wie uit staat of geen werkende koppeling heeft staat ingeklapt met een aantal, en wie 90 dagen niet is gebruikt krijgt een waarschuwing. Oude adressen komen hier uit (ADR 0028).
+- The page of a role says in plain words what whoever has it may do, and who that is; setting the rights comes below. The Access tab of a machine shows who can reach it, what they may do there and through what (ADR 0028).
+- De pagina van een rol zegt in gewone woorden wat iemand met die rol mag, en wie dat zijn; het instellen van de rechten staat eronder. Het tabblad Toegang van een machine toont wie erbij kan, wat die daar mag en waardoor (ADR 0028).
 
 ## 0.0.1-alpha.1 - 23-12-2026
 - MVD has version numbers from now on, and release steps: `docs/releases.md` (#236). The first is 0.0.1-alpha.1, shown in Settings > About.

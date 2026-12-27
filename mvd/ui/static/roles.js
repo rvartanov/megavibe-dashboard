@@ -1,6 +1,6 @@
 // The Roles page (docs/design/product.md 2.10): the jobs in the estate (director, concierge...) and
 // exactly what each may do (ADR 0003). #/roles is the list, #/roles/<id> one role. Connecting
-// an AI service and waking it are on the Agents page. Plain ES module, no build step.
+// an AI service and waking it are on the page Who. Plain ES module, no build step.
 import { esc } from "/static/ds/js/nav.js";
 import { figurePage } from "/static/brand.js";
 import { formatDay } from "/static/ds/js/i18n.js";
@@ -9,6 +9,7 @@ import {
   rightsPart, bindDisplayName, displayNamePart, send, technicalName,
 } from "/static/access.js";
 import { agentShown, loadDisplayNames, roleShown } from "/static/actor.js";
+import { roleMayPart } from "/static/may.js";
 import { bindRoleVault, loadRoleVault, outsideVault, roleVaultPart } from "/static/vault_reach.js";
 
 const PAGE = "#/roles";
@@ -127,7 +128,7 @@ async function showRole(ctx, id) {
   // Nobody changes the rights of a role they fill.
   const mine = open(role).some((a) => a.principal === me.id);
   const can = may("core.grant.manage") && !mine;
-  const vault = await loadRoleVault(ctx, id, can);
+  const [vault, allowed] = await Promise.all([loadRoleVault(ctx, id, can), roleMayPart(ctx, id)]);
   const state = t(role.active ? "roles.active" : "roles.paused");
   const toggle = !may(MANAGE)
     ? ""
@@ -137,11 +138,11 @@ async function showRole(ctx, id) {
   main.innerHTML = `${back}<h1>${esc(roleShown(role.name))}</h1>${role.display_name ? `<p>${technicalName(ctx, role)}</p>` : ""}<p id="roles-status" role="status"></p>
     <p class="mvd-mon-head">${quietIcon(ctx, role.active ? "circle-check" : "clock", state, role.active ? "healthy" : "unknown")} ${esc(state)}</p>
     ${role.alias ? `<p>${esc(t("roles.also", { name: role.alias }))}</p>` : ""}${role.description ? `<p>${esc(role.description)}</p>` : ""}
-    ${may(MANAGE) && !mine ? `${displayNamePart(ctx, role)}${namesPart(ctx, role)}` : ""}${may(MANAGE) && role.name !== FIXED ? briefingPart(ctx, role) : ""}
+    ${allowed}${filledPart(ctx, role, people, may, me)}
     ${rightsPart(ctx, { title: t("roles.grants"), grants: outsideVault(role.grants, vault), rights: choice, can, empty: t("roles.grants.empty") })}
     ${roleVaultPart(ctx, role, vault, can)}
     ${mine && may("core.grant.manage") ? `<p class="ds-muted">${esc(t("roles.own"))}</p>` : ""}
-    ${filledPart(ctx, role, people, may, me)}
+    ${may(MANAGE) && !mine ? `${displayNamePart(ctx, role)}${namesPart(ctx, role)}` : ""}${may(MANAGE) && role.name !== FIXED ? briefingPart(ctx, role) : ""}
     ${toggle ? `<section class="mvd-mon-section">${toggle}</section>` : ""}`;
 
   const at = encodeURIComponent(id);

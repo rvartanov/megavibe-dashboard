@@ -12,11 +12,13 @@ import { REPORT_ICONS, renderReport } from "/static/machine_report.js";
 import { renderOwnCaddy } from "/static/own_caddy.js";
 import { WATCH, watchLink } from "/static/watch_link.js";
 import { needsSignIn } from "/static/oauth.js";
+import { reachList } from "/static/may.js";
 import { addPanel, bindAddPanels } from "/static/add_panel.js";
 
 const PAGE = "#/machines";
 const API = "/api/system/machines";
 const READ = "system.machine.read";
+const SEES_ALL = ["core.principal.read", "core.role.read"];
 const MANAGE = "system.machine.manage";
 // MVD's own Caddy in the address; a machine's name never has an underscore.
 const OWN = "_server";
@@ -240,7 +242,14 @@ async function showMachine(ctx, has, { name, tab }, shown) {
   const box = main.querySelector("[data-body]");
   if (own) await renderOwnCaddy(ctx, box, has);
   else if (tab === "routes") await routesTab(ctx, box, machine, has);
-  else if (tab === "access") await renderMachineAccess(ctx, box, name, has);
+  else if (tab === "access") {
+    box.innerHTML = "<div data-reach></div><div data-access></div>";
+    await Promise.all([
+      // Asked only by who may see it: a refusal is recorded.
+      SEES_ALL.every(has) && reachList(ctx, `machine:${name}`).then((html) => { box.querySelector("[data-reach]").innerHTML = html; }),
+      renderMachineAccess(ctx, box.querySelector("[data-access]"), name, has),
+    ]);
+  }
   else if (tab === "certificates") box.innerHTML = certificateList(ctx, machine.certificates, { machine: false, watch: has(WATCH) });
   else overview(ctx, box, machine, has);
 }

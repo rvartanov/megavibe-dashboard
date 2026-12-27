@@ -180,7 +180,8 @@ Superseded in wording and layout by [monitoring.md](monitoring.md); the routes b
 - Purpose: the jobs in the estate and exactly what each may do.
 - List: role, alias, description, filled by (names), number of grants, active. "New role" behind a
   button with presets: Read everything · Empty. The role `concierge` comes with MVD.
-- Detail: grants table (template or action, scope, mode free/report/approve as a segmented
+- Detail: "May do" as on the page of a person or agent (`GET /core/estate/roles/{id}/may`), who fills
+  the role, and below that setting the rights: grants table (template or action, scope, mode free/report/approve as a segmented
   control that saves directly), "Add grant" (pick template first, single action second),
   filled by (assign person / link to Who to connect a service), disable role.
 - Removed from this page: connecting a service and wake (now Agents).
