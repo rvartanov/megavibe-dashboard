@@ -2407,7 +2407,7 @@ def tools(core: Core) -> list[Tool]:
 PACKAGES = (
     Part(
         "mvd",
-        places=("principal", "role", "service"),
+        places=("group", "principal", "role", "service"),
         look=("core.principal.read", "core.role.read", "core.service.read", "core.wake.read"),
         by_name=(
             "core.audit.read",
