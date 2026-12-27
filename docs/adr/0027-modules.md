@@ -38,7 +38,7 @@ The first option of each is the advice.
 | 10 | One MCP address or more? | **Both**: the general one, and one per module or toolset, with one engine behind them | Only the general one. Simpler, but an AI in the cloud then gets an address with everything |
 | 11 | Choosing services while connecting | **Ticks on the consent page**, kept in MVD and to be changed there | Only through separate addresses |
 | 12 | Many tools on the general address | **MVD's own tools in the list; modules are found first**, with looking and changing apart and risky ones never that way | Everything in the list. Nothing to search, but each conversation of an AI gets heavier with every module |
-| 13 | A module that already speaks MCP | **MVD takes over its tool list after approval**; each tool counts as risky until the maintainer says otherwise | It builds its actions again over HTTP |
+| 13 | A module that already speaks MCP | **MVD takes over its tool list after approval**; no tool is offered before the maintainer has given it a risk | It builds its actions again over HTTP |
 | 14 | Questions to a model through MVD | **No, direct** (decision 43) | As a stream through MVD |
 
 ## Decision
@@ -245,18 +245,26 @@ reads that list in every conversation.
     - `/mcp` stays the general address. `/mcp/<name>` shows one toolset. All addresses share one engine: sign-in, rights, approvals and audit log.
     - Names of modules and toolsets come from one list: 2 to 16 lower-case letters and digits. So `/mcp/u/<secret>` keeps working, and `mvd`, `mcp`, `all` and
       `new` are reserved. A name is used once here too (decision 7).
-33. **A selection narrows and never gives a right.** What a connection may use is what its role may do, within the toolset of the address, within the
-    selection of the connection. MVD checks this at every call and not only for the list; a tool outside it is an unknown tool.
+33. **A selection narrows and never gives a right.** What a connection may use is what its role may do (or, with an instruction, what that person may
+    do), within the toolset of the address, within the selection of the connection. MVD checks this at every call and not only for the list; a tool outside it is an unknown tool.
+    - It also holds inside tools that cover several parts: `mvd_search` searches the selected parts only, `mvd_my_requests` shows only requests of this
+      connection for selected tools, and `mvd_whoami` names only what the selection allows. The last two are always there.
 34. **Choosing while connecting.** The consent page asks for the role as now, and then which modules or toolset this connection gets. It shows only what the role may use.
     - MVD keeps the choice with the connection and not in the token. The maintainer changes it on the page of the agent, without connecting again. Taking
       away works at the next call, also for a token that is in use. Adding takes a strong sign-in, because it widens what a stolen token can do. An agent never changes it.
     - A new module is off for every existing connection. Existing connections keep all of MVD's own tools, as now, and get no module by themselves.
     - A connection with a fixed key or a secret address gets the same choice on its page. **A fixed key also works on the API of MVD, past any
-      selection.** So a key with a selection works on MCP only; MVD says so when the selection is made. Keys without one keep working as they do.
+      selection.** So a key with a selection works on MCP only, and apart from that can only read its own end date, renew itself and revoke itself. MVD says so when the
+      selection is made. The selection stays with a renewed key. Keys without one keep working as they do.
+    - The token exchange (ADR 0013) would be another way around. A connection with a selection, by key or by sign-in, gets no token there for a service or
+      a role, unless that one is ticked too; the check of such a token looks at this again.
 35. **Each address is a resource of its own for sign-in.** The MCP rules ask for it: each has its own metadata, at
     `/.well-known/oauth-protected-resource/mcp/<name>`, and a token made for one address is refused at another. Existing connections were made for `/mcp` and stay
-    valid there. A fixed key is not made for one address; it can be tied to one. Before sign-in MVD answers the same for a name that exists
-    and one that does not, so the addresses do not tell which services there are.
+    valid there. A fixed key is not made for one address; it can be tied to one.
+    - Before sign-in MVD answers the same for every well-formed name, also for one that does not exist or is closed: in the metadata, the refusal and the start of the
+      sign-in. Only the consent page says that a name is unknown, so the addresses do not tell which services there are.
+    - A client that names no address asks for `/mcp`, as today. The consent page therefore shows the full address. At the exchange of the code, at each renewal and at
+      each call the address has to be the one the connection was made for.
 36. **What is shown directly, and what is found.** Every address can have tools in the list and tools that are found first. Three tools of MVD do the finding:
 
     | Tool | What it does |
@@ -266,31 +274,39 @@ reads that list in every conversation.
     | `mvd_change` | runs a found tool with risk `write` |
 
     - On `/mcp` MVD's own tools stay in the list and modules are found. The maintainer can pin up to 10 tools of modules per connection.
-    - On `/mcp/<name>` the tools are in the list, up to the measure of decision 39; the rest is found.
+    - On `/mcp/<name>` the tools are in the list, up to the measure of decision 39; the rest is found. Risky tools take their place first. One that does not
+      fit cannot be called there, and the page says so before the maintainer approves.
     - So an AI app still sees looking and changing apart. It does lose the difference between one change and another: who allows `mvd_change` for good in the app
       allows every `write` in the selection. So **a `risky` tool is never run through `mvd_change`**: it has to be in the list, pinned or on the address of its module.
-    - A found tool is called under its own name for rights, approval and the audit log; the approval shows that name and its input, not `mvd_change`.
-    - The three are in the list as soon as MVD has a module, also when this connection has none yet. So a module that is ticked later works at once.
+    - `mvd_look` and `mvd_change` take the name of the tool and its input, with the `mvd_` fields beside them; inside the input those are refused. MVD first checks the
+      selection, the address and the entrance for the connection that signed in, then an instruction, then the rights.
+    - Rights, the audit log, and the digest of an approval or a proposal are all about the inner tool and its input. So the approval shows that name, and the approved call can be sent
+      again directly or through `mvd_change`. Risk and selection are read again at every call, also with an approval.
+    - The three are in the list as soon as there is a module to search, also when this connection has none yet. So a module that is ticked later works at once.
 37. **A module that speaks MCP already does not build its tools again.** In the manifest it gives `"mcp": "/mcp"` in place of `actions`. MVD reads its tool list when a
-    person asks, and that list becomes the actions of decision 4, with one approval and one hash over names, texts, input and risks.
+    person asks, and that list becomes the actions of decision 4.
     - **There is no second way for rights**: from there on everything is the same, and only the last step differs, an MCP call in place of an HTTP
-      call. The module checks the same `mvd-call+jwt` on that address, and the hash is over the body as sent.
-    - A server says itself which tools only look. That is a hint, not a fact: MVD shows it, and every tool counts as `risky` until the maintainer gives it another
-      risk. They can do that for many tools at once.
-    - A tool that changed or is new waits, as in decision 6; the approved ones go on.
+      call. The address is for MVD only and accepts nothing but `mvd-call+jwt`; the module's own traffic (decision 16) uses another
+      path with other keys. The hash is over the body as sent, and the tool named in it has to be the `mvd_action` of the token. To read the list MVD signs a token for
+      `tools/list` only, which can call nothing.
+    - A server says itself which tools only look. That is a hint, not a fact: MVD shows it, and offers no tool until the maintainer has given it a
+      risk. They can do that for many tools at once. After that decision 9 holds: up, never down.
+    - Each tool has its own hash, over everything MVD passes on, with its risk and label; an approval of a call is tied to that hash. So a tool that changed or is new
+      waits, and the others and their approvals go on. Fields outside the hash are dropped.
+    - MVD keeps the exact name of the server next to an action name that fits decision 4. One that clashes or does not fit waits for the maintainer.
     - It has to be MCP without sessions (revision 2026-07-28), and a server that can check MVD's token. A server of someone else, with only a
       key of its own, does not fit: MVD would then call with one key for everybody, and the server could not tell who asks. That needs a design of its own.
-    - What such an address also offers for the module's own traffic (decision 16) is left out of the approved list.
 38. **Limits per module.** At most 250 actions and 256 kB of manifest, in place of 20 and 64 kB. The number is no longer what keeps lists short; the measure below is.
 39. **A measure, watched by a test.** Counted is the list as it goes over the line, for a connection that has everything the address offers.
 
     | What | Now | At most |
     | --- | --- | --- |
     | All modules together on `/mcp`, without pins | none yet | 3,000 characters, however many there are |
-    | One pinned tool or one tool on a module's address | none yet | 1,500; the rest is found |
+    | The pinned tools of a connection together | none yet | 15,000 |
+    | One tool of a module | none yet | 4,000, or it is refused at the approval |
     | The list on `/mcp/<name>` | none yet | 40,000 |
-    | MVD's own 136 tools on `/mcp` | 120,000 | 85,000, and no growth without a reason in the change |
-    | An answer of `mvd_find` | none yet | 6,000 |
+    | MVD's own 136 tools on `/mcp` | 120,000 | 90,000 after the shorter fields, 85,000 once descriptions are shorter too; no growth without a reason in the change |
+    | An answer of `mvd_find` | none yet | 6,000: whole tools, at least 1 and at most 5, and how many are left |
 
     The test uses a made-up module with 120 actions, and fails when a number is passed. Four characters are roughly one token, so 40,000 is about 10,000 tokens.
 40. **Shorter without losing anything.**
@@ -302,7 +318,7 @@ reads that list in every conversation.
     Users report apps that keep it until they connect again. Taking away always works at once, because of the check at each call. The page of the connection says
     of an added tool: "Not visible in your app yet? Refresh the tools there or connect again." What is found needs no refresh.
 42. **A public entrance is opened per address**, off by default, for module addresses and toolsets. A service in the cloud can then get only the one address it
-    needs. On a public `/mcp` modules stay out, unless that module is opened too. MVD's own tools on it stay as they are.
+    needs. On a public `/mcp` modules stay out, unless that module is opened too; finding and running a found tool follow the same rule. MVD's own tools on it stay as they are.
 43. **A long answer is not passed on as a stream.** The advice is to leave questions to a model direct (decision 16).
 
     | | Direct | A stream through MVD |
@@ -355,13 +371,13 @@ Each step is small, can be merged by itself, and steps 1 to 3 get a security rev
 0. **No code.** The first tool, `modulea`, becomes a registered service with MVD's sign-in, a role that reads its own secrets, a check and an
    emergency card. This proves sign-in and vault before anything is built.
 1. **Manifest and looking.** Registering, approving, turning off, a tool list that can change while MVD runs, and passing on
-   actions with risk `read`, for agents, on private entrances. With it the selection per connection, `mvd_find` and `mvd_look`, and the test of decision 39.
+   actions with risk `read`, for agents, on private entrances. With it the selection per connection. Its tools are in the list, at most 10.
    Done when an agent asks `modulea` something through MVD's MCP, an agent without the right does not see the tool, and
    `modulea` keeps doing its own work while MVD is stopped.
-2. **Changing.** `mvd_change`, actions with risk `write` and `risky`, approvals, the two audit entries; people who use MCP themselves.
+2. **Changing.** Actions with risk `write` and `risky`, approvals, the two audit entries; people who use MCP themselves.
 3. **A small library and a recipe** for the module's side, next to `mvd-verify`: checking the call, reading secrets, the sealed copy.
 4. **The menu** and a page per module: what it may do, which secrets it holds, what changed; the switch for a public entrance.
-5. The second tool, with its existing MCP server (decision 37), and addresses per module and toolset. What does not fit then changes contract 1 before more follow.
+5. The second tool, with its existing MCP server (decision 37); finding, pins and the test of decision 39; and addresses per module and toolset, closed on a public entrance from the same change on. What does not fit then changes contract 1 before more follow.
 6. Reading a part of the wiki; the workspace; searching in modules and enforcing labels. Each when it is needed, the last two after a design of their own.
 
 ## Not chosen

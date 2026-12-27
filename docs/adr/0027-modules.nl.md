@@ -38,7 +38,7 @@ De eerste mogelijkheid is steeds het advies.
 | 10 | Eén MCP-adres of meer? | **Allebei**: het algemene, en een per module of toolset, met één motor erachter | Alleen het algemene. Eenvoudiger, maar een AI in de cloud krijgt dan een adres met alles |
 | 11 | Diensten kiezen bij het koppelen | **Vinkjes op het toestemmingsscherm**, bewaard in MVD en daar aan te passen | Alleen via aparte adressen |
 | 12 | Veel tools op het algemene adres | **De eigen tools van MVD in de lijst; modules zoek je eerst**, met kijken en wijzigen apart en riskante nooit zo | Alles in de lijst. Niets te zoeken, maar elk gesprek van een AI wordt zwaarder met elke module |
-| 13 | Een module die al MCP spreekt | **MVD neemt zijn lijst met tools over na goedkeuring**; elke tool telt als riskant tot de beheerder iets anders zegt | Hij bouwt zijn acties opnieuw via HTTP |
+| 13 | Een module die al MCP spreekt | **MVD neemt zijn lijst met tools over na goedkeuring**; geen tool wordt aangeboden voordat de beheerder hem een risico heeft gegeven | Hij bouwt zijn acties opnieuw via HTTP |
 | 14 | Vragen aan een model via MVD | **Nee, rechtstreeks** (besluit 43) | Als stroom via MVD |
 
 ## Besluit
@@ -245,18 +245,26 @@ leest die lijst in elk gesprek.
     - `/mcp` blijft het algemene adres. `/mcp/<naam>` toont één toolset. Alle adressen delen één motor: inloggen, rechten, goedkeuringen en logboek.
     - Namen van modules en toolsets komen uit één lijst: 2 tot 16 kleine letters en cijfers. Zo blijft `/mcp/u/<geheim>` werken, en `mvd`, `mcp`, `all` en
       `new` zijn gereserveerd. Ook hier wordt een naam één keer gebruikt (besluit 7).
-33. **Een keuze maakt smaller en geeft nooit een recht.** Een koppeling kan gebruiken wat haar rol mag, binnen de toolset van het adres, binnen de
-    keuze van de koppeling. MVD controleert dat bij elke aanroep en niet alleen voor de lijst; een tool daarbuiten is een onbekende tool.
+33. **Een keuze maakt smaller en geeft nooit een recht.** Een koppeling kan gebruiken wat haar rol mag (of, bij een opdracht van een mens, wat die mens
+    mag), binnen de toolset van het adres, binnen de keuze van de koppeling. MVD controleert dat bij elke aanroep en niet alleen voor de lijst; een tool daarbuiten is een onbekende tool.
+    - Het geldt ook binnen tools die over meer delen gaan: `mvd_search` zoekt alleen in de gekozen delen, `mvd_my_requests` toont alleen verzoeken van deze
+      koppeling voor gekozen tools, en `mvd_whoami` noemt alleen wat de keuze toelaat. Die laatste twee zijn er altijd.
 34. **Kiezen bij het koppelen.** Het toestemmingsscherm vraagt net als nu de rol, en daarna welke modules of toolset deze koppeling krijgt. Het toont alleen wat de rol mag gebruiken.
     - MVD bewaart de keuze bij de koppeling en niet in het token. De beheerder past haar aan op de pagina van de agent, zonder opnieuw te koppelen. Weghalen
       werkt bij de volgende aanroep, ook voor een token dat in gebruik is. Toevoegen vraagt een sterke login, want een gestolen token kan er meer mee. Een agent past haar nooit aan.
     - Een nieuwe module staat uit voor elke bestaande koppeling. Bestaande koppelingen houden alle eigen tools van MVD, zoals nu, en krijgen vanzelf geen module.
     - Een koppeling met een vaste sleutel of een geheim adres krijgt dezelfde keuze op haar pagina. **Een vaste sleutel werkt ook op de API van MVD, om elke
-      keuze heen.** Daarom werkt een sleutel met een keuze alleen nog via MCP; MVD zegt dat als je de keuze maakt. Sleutels zonder keuze blijven werken zoals ze doen.
+      keuze heen.** Daarom werkt een sleutel met een keuze alleen nog via MCP, en kan hij daarbuiten alleen zijn einddatum lezen, zichzelf vernieuwen en zichzelf intrekken. MVD zegt dat als je
+      de keuze maakt. De keuze blijft bij een vernieuwde sleutel. Sleutels zonder keuze blijven werken zoals ze doen.
+    - De tokenwissel (ADR 0013) zou een andere weg eromheen zijn. Een koppeling met een keuze, met sleutel of met login, krijgt daar geen token voor een dienst of
+      rol, tenzij die ook is aangevinkt; bij het controleren van zo'n token kijkt MVD daar opnieuw naar.
 35. **Elk adres is voor het inloggen een eigen dienst.** De regels van MCP vragen dat: elk adres heeft eigen metadata, op
     `/.well-known/oauth-protected-resource/mcp/<naam>`, en een token voor het ene adres wordt op het andere geweigerd. Bestaande koppelingen zijn gemaakt voor `/mcp` en blijven
-    daar geldig. Een vaste sleutel is niet voor één adres gemaakt; die kun je eraan vastzetten. Voor het inloggen antwoordt MVD hetzelfde bij een naam die bestaat
-    en een die niet bestaat, zodat de adressen niet verraden welke diensten er zijn.
+    daar geldig. Een vaste sleutel is niet voor één adres gemaakt; die kun je eraan vastzetten.
+    - Voor het inloggen antwoordt MVD hetzelfde bij elke naam met een goede vorm, ook als die niet bestaat of dicht is: in de metadata, de weigering en het begin van
+      het inloggen. Alleen het toestemmingsscherm zegt dat een naam onbekend is, zodat de adressen niet verraden welke diensten er zijn.
+    - Een client die geen adres noemt vraagt om `/mcp`, zoals nu. Het toestemmingsscherm toont daarom het hele adres. Bij het inwisselen van de code, bij elke vernieuwing en bij
+      elke aanroep moet het adres dat zijn waarvoor de koppeling gemaakt is.
 36. **Wat direct in de lijst staat, en wat je zoekt.** Elk adres kan tools in de lijst hebben en tools die je eerst zoekt. Drie tools van MVD doen dat zoeken:
 
     | Tool | Wat hij doet |
@@ -266,31 +274,39 @@ leest die lijst in elk gesprek.
     | `mvd_change` | voert een gevonden tool uit met risico `write` |
 
     - Op `/mcp` blijven de eigen tools van MVD in de lijst staan en zoek je de modules. De beheerder kan per koppeling hooguit 10 tools van modules vastzetten.
-    - Op `/mcp/<naam>` staan de tools in de lijst, tot de maat van besluit 39; de rest zoek je.
+    - Op `/mcp/<naam>` staan de tools in de lijst, tot de maat van besluit 39; de rest zoek je. Riskante tools krijgen eerst hun plek. Past er een niet, dan
+      is die daar niet aan te roepen, en de pagina zegt dat voordat de beheerder goedkeurt.
     - Zo blijft een AI-app kijken en wijzigen uit elkaar houden. Het verschil tussen de ene en de andere wijziging ziet de app niet meer: wie `mvd_change` in de app voorgoed toestaat,
       staat elke `write` binnen de keuze toe. Daarom **loopt een tool met risico `risky` nooit via `mvd_change`**: die moet in de lijst staan, vastgezet of op het adres van zijn module.
-    - Een gevonden tool telt voor rechten, goedkeuring en logboek onder zijn eigen naam; de goedkeuring toont die naam en de invoer, niet `mvd_change`.
-    - De drie staan in de lijst zodra MVD een module heeft, ook als deze koppeling er nog geen heeft. Een module die je later aanvinkt werkt dan meteen.
+    - `mvd_look` en `mvd_change` krijgen de naam van de tool en zijn invoer, met de `mvd_`-velden ernaast; binnen de invoer worden die geweigerd. MVD controleert eerst de
+      keuze, het adres en de ingang van de koppeling die inlogde, dan een opdracht van een mens, dan de rechten.
+    - Rechten, logboek en de hash van een goedkeuring of voorstel gaan allemaal over de binnenste tool en zijn invoer. De goedkeuring toont dus die naam, en de goedgekeurde aanroep kan
+      rechtstreeks of via `mvd_change` opnieuw. Risico en keuze worden bij elke aanroep opnieuw gelezen, ook met een goedkeuring.
+    - De drie staan in de lijst zodra er een module is om te doorzoeken, ook als deze koppeling er nog geen heeft. Een module die je later aanvinkt werkt dan meteen.
 37. **Een module die al MCP spreekt bouwt zijn tools niet opnieuw.** In het manifest staat dan `"mcp": "/mcp"` in plaats van `actions`. MVD leest de lijst met tools als een
-    mens daarom vraagt, en die lijst wordt de acties van besluit 4, met één goedkeuring en één hash over namen, teksten, invoer en risico's.
+    mens daarom vraagt, en die lijst wordt de acties van besluit 4.
     - **Er komt geen tweede weg voor rechten**: vanaf daar is alles gelijk, en alleen de laatste stap verschilt, een MCP-aanroep in plaats van een
-      HTTP-aanroep. De module controleert op dat adres hetzelfde `mvd-call+jwt`, en de hash gaat over de inhoud zoals die verstuurd is.
-    - Een server zegt zelf welke tools alleen kijken. Dat is een aanwijzing, geen feit: MVD toont het, en elke tool telt als `risky` tot de beheerder hem een ander
-      risico geeft. Dat kan voor veel tools tegelijk.
-    - Een tool die veranderd of nieuw is wacht, zoals in besluit 6; de goedgekeurde blijven werken.
+      HTTP-aanroep. Het adres is alleen voor MVD en neemt niets anders aan dan `mvd-call+jwt`; het eigen verkeer van de module (besluit 16) gebruikt een
+      ander pad met andere sleutels. De hash gaat over de inhoud zoals die verstuurd is, en de tool die daarin staat moet de `mvd_action` van het token zijn. Om de lijst te lezen
+      tekent MVD een token voor alleen `tools/list`, dat niets kan aanroepen.
+    - Een server zegt zelf welke tools alleen kijken. Dat is een aanwijzing, geen feit: MVD toont het, en biedt een tool pas aan als de beheerder hem een
+      risico heeft gegeven. Dat kan voor veel tools tegelijk. Daarna geldt besluit 9: omhoog, nooit omlaag.
+    - Elke tool heeft een eigen hash, over alles wat MVD doorgeeft, met zijn risico en label; een goedkeuring van een aanroep hangt aan die hash. Een tool die veranderd of nieuw is
+      wacht dus, en de andere blijven met hun goedkeuringen werken. Velden buiten de hash vallen weg.
+    - MVD bewaart de precieze naam van de server naast een actienaam die past bij besluit 4. Een naam die botst of niet past wacht op de beheerder.
     - Het moet MCP zonder sessies zijn (versie 2026-07-28), en een server die het token van MVD kan controleren. Een server van een ander, met alleen een
       eigen sleutel, past niet: MVD zou dan voor iedereen met één sleutel aanroepen, en de server ziet niet wie er vraagt. Dat vraagt een eigen ontwerp.
-    - Wat zo'n adres ook voor het eigen verkeer van de module biedt (besluit 16) blijft buiten de goedgekeurde lijst.
 38. **Grenzen per module.** Hooguit 250 acties en 256 kB manifest, in plaats van 20 en 64 kB. Niet het aantal houdt de lijsten kort, maar de maat hieronder.
 39. **Een maat, bewaakt door een test.** Geteld wordt de lijst zoals die over de lijn gaat, voor een koppeling die alles heeft wat het adres biedt.
 
     | Wat | Nu | Hooguit |
     | --- | --- | --- |
     | Alle modules samen op `/mcp`, zonder vastgezette tools | nog geen | 3.000 tekens, hoeveel het er ook zijn |
-    | Eén vastgezette tool, of één tool op het adres van een module | nog geen | 1.500; de rest zoek je |
+    | De vastgezette tools van een koppeling samen | nog geen | 15.000 |
+    | Eén tool van een module | nog geen | 4.000, anders geweigerd bij de goedkeuring |
     | De lijst op `/mcp/<naam>` | nog geen | 40.000 |
-    | De 136 eigen tools van MVD op `/mcp` | 120.000 | 85.000, en geen groei zonder reden in de wijziging |
-    | Een antwoord van `mvd_find` | nog geen | 6.000 |
+    | De 136 eigen tools van MVD op `/mcp` | 120.000 | 90.000 na de kortere velden, 85.000 als ook de beschrijvingen korter zijn; geen groei zonder reden in de wijziging |
+    | Een antwoord van `mvd_find` | nog geen | 6.000: hele tools, minstens 1 en hooguit 5, en hoeveel er over zijn |
 
     De test gebruikt een verzonnen module met 120 acties, en faalt als een getal wordt overschreden. Vier tekens zijn ongeveer één token, dus 40.000 is ongeveer 10.000 tokens.
 40. **Korter zonder iets te verliezen.**
@@ -302,7 +318,7 @@ leest die lijst in elk gesprek.
     Gebruikers melden apps die hem bewaren tot ze opnieuw verbinden. Weghalen werkt altijd meteen, door de controle bij elke aanroep. De pagina van de koppeling zegt
     bij een toegevoegde tool: "Nog niet te zien in je app? Ververs daar de tools of verbind opnieuw." Wat je zoekt heeft geen verversing nodig.
 42. **Een openbare ingang gaat per adres open**, standaard dicht, voor adressen van modules en toolsets. Een dienst in de cloud krijgt dan alleen het ene adres dat hij
-    nodig heeft. Op een openbaar `/mcp` blijven modules weg, tenzij die module ook openstaat. De eigen tools van MVD blijven daar zoals ze zijn.
+    nodig heeft. Op een openbaar `/mcp` blijven modules weg, tenzij die module ook openstaat; zoeken en een gevonden tool uitvoeren volgen dezelfde regel. De eigen tools van MVD blijven daar zoals ze zijn.
 43. **Een lang antwoord wordt niet als stroom doorgegeven.** Het advies is vragen aan een model rechtstreeks te laten (besluit 16).
 
     | | Rechtstreeks | Een stroom via MVD |
@@ -355,13 +371,13 @@ Elke stap is klein en los samen te voegen. Stap 1 tot en met 3 krijgen een bevei
 0. **Geen code.** De eerste tool, `modulea`, wordt een aangemelde dienst met de login van MVD, een rol die zijn eigen geheimen leest, een controle en
    een noodkaart. Zo zijn inloggen en kluis bewezen voordat er iets gebouwd is.
 1. **Manifest en kijken.** Aanmelden, goedkeuren, uitzetten, een lijst met tools die kan veranderen terwijl MVD draait, en
-   acties met risico `read` doorgeven, voor agents, op besloten ingangen. Daarbij de keuze per koppeling, `mvd_find` en `mvd_look`, en de test van besluit 39.
+   acties met risico `read` doorgeven, voor agents, op besloten ingangen. Daarbij de keuze per koppeling. De tools staan in de lijst, hooguit 10.
    Klaar als een agent via de MCP van MVD iets vraagt aan `modulea`, een agent zonder het recht de tool niet ziet, en
    `modulea` zijn eigen werk blijft doen terwijl MVD stilstaat.
-2. **Wijzigen.** `mvd_change`, acties met risico `write` en `risky`, goedkeuringen, de twee logregels; mensen die zelf MCP gebruiken.
+2. **Wijzigen.** Acties met risico `write` en `risky`, goedkeuringen, de twee logregels; mensen die zelf MCP gebruiken.
 3. **Een kleine bibliotheek en een recept** voor de kant van de module, naast `mvd-verify`: de opdracht controleren, geheimen lezen, de verzegelde kopie.
 4. **Het menu** en een pagina per module: wat hij mag, welke geheimen hij heeft, wat er veranderde; de schakelaar voor een openbare ingang.
-5. De tweede tool, met zijn bestaande MCP-server (besluit 37), en adressen per module en toolset. Wat niet past verandert contract 1 dan, voordat er meer volgen.
+5. De tweede tool, met zijn bestaande MCP-server (besluit 37); zoeken, vastzetten en de test van besluit 39; en adressen per module en toolset, vanaf dezelfde wijziging dicht op een openbare ingang. Wat niet past verandert contract 1 dan, voordat er meer volgen.
 6. Een deel van de wiki lezen; de workspace; zoeken in modules en labels afdwingen. Elk als het nodig is, de laatste twee na een eigen ontwerp.
 
 ## Niet gekozen
