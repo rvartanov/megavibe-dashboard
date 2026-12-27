@@ -38,7 +38,7 @@ import json
 import re
 import secrets
 import sqlite3
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from enum import StrEnum
 
@@ -986,11 +986,14 @@ class Permissions:
         another one both must have it, the stricter mode counts, and the grants are its own."""
         return self.answers(principal)(action, scope)
 
-    def answers(self, principal: Principal) -> Callable[[str, str | None], Answer]:
+    def answers(
+        self, principal: Principal, *, held: Sequence[Grant | HolderGrant] | None = None
+    ) -> Callable[[str, str | None], Answer]:
         """:meth:`answer` for one principal and many questions at one moment: its grants are
-        looked up once, at the first question that needs them."""
+        looked up once, at the first question that needs them. With ``held``, what it could do
+        with those grants instead of its own; that is for showing, never for a check."""
         if principal.within is not None:
-            own = self.answers(replace(principal, within=None))
+            own = self.answers(replace(principal, within=None), held=held)
             other = self.answers(principal.within)
 
             def both(action: str, scope: str | None) -> Answer:
@@ -1000,7 +1003,6 @@ class Permissions:
                 return Answer(strictest([mine.mode, theirs.mode]), mine.because)
 
             return both
-        held: list[Grant | HolderGrant] | None = None
 
         def one(action: str, scope: str | None) -> Answer:
             nonlocal held

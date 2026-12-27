@@ -20,21 +20,19 @@ import json
 import re
 import sqlite3
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from mvd.concierge import model
 from mvd.concierge.cases import CASE_ID, CASE_NOTE, CASE_READ
-from mvd.concierge.own import agent_id
+from mvd.concierge.own import acting, agent_id
 from mvd.concierge.threads import THREAD_READ, THREAD_REPLY
 from mvd.core.actions import Action, Risk
 from mvd.core.context import Core
 from mvd.core.i18n import DEFAULT_LANGUAGE, LANGUAGES
-from mvd.core.identity import Kind as Who
 from mvd.core.identity import Principal
 from mvd.core.permissions import Mode
-from mvd.core.proposals import CONCIERGE
 from mvd.core.settings import Kind, Setting, TopicStatus
 from mvd.core.taskport import TaskTurn
 
@@ -226,18 +224,9 @@ class Ai:
         """The agent of MVD itself (:mod:`mvd.concierge.own`), acting as the ``concierge``
         role, or None while it does not fill the role or the role may not answer by itself. Read
         fresh, so ending its assignment ends its work."""
-        own = agent_id(self._core)
-        found = self._core.identities.get(own) if own is not None else None
-        if found is None or not found.active or found.kind is not Who.AGENT:
+        who = acting(self._core)
+        if who is None:
             return None
-        role = self._core.roles.role_by_name(CONCIERGE)
-        if role is None or not role.active:
-            return None
-        assignment = self._core.roles.live_assignment_of(role.id, found)
-        if assignment is None:
-            return None
-        # As this role only: what else the agent may do does not count here.
-        who = replace(found, assignment=assignment.id, role=role.name, roles=(role.name,))
         reply = self._core.permissions.mode(who, THREAD_REPLY)
         if reply in (None, Mode.APPROVE) or not self._core.permissions.allowed(who, THREAD_READ):
             return None  # it could not answer

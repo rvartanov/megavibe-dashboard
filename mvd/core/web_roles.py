@@ -29,6 +29,7 @@ from mvd.core.identity import (
     Kind,
     Principal,
 )
+from mvd.core.may import of_role
 from mvd.core.mcp import URL_PATH
 from mvd.core.permissions import GrantError, Mode
 from mvd.core.roles import BRIEFING_LENGTH, Role, RoleError
@@ -245,6 +246,18 @@ def routes(api: APIRouter, core: Core) -> None:
             at_least=grant_mode,
         )
         return _role_json(core, role)
+
+    @api.get("/estate/roles/{role_id}/may")
+    def role_may(role_id: str, who: CallerDep) -> dict[str, Any]:
+        """What the role gives, in words (:mod:`mvd.core.may`)."""
+
+        def run() -> dict[str, Any]:
+            role = core.roles.role(role_id)
+            if role is None:
+                raise HTTPException(status.HTTP_404_NOT_FOUND, "unknown role")
+            return of_role(core, role)
+
+        return perform(core, who, READ, run)
 
     @api.put("/estate/roles/{role_id}")
     def describe_role(

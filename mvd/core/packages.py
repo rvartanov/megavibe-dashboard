@@ -30,7 +30,10 @@ OWN = "own"
 @dataclass(frozen=True)
 class Part:
     """Where some actions belong. Several domains may add to one part; ``name`` has the i18n key
-    ``rights.part.<name>``. ``places`` are the kinds of scope its actions are checked on."""
+    ``rights.part.<name>``. ``places`` are the kinds of scope its actions are checked on.
+
+    ``on_one`` are the actions checked on one such place, and ``on_all`` those checked without a
+    place that still reach each of them. Only a part that says so can tell who reaches a place."""
 
     name: str
     look: tuple[str, ...] = ()
@@ -39,6 +42,8 @@ class Part:
     by_name: tuple[str, ...] = ()
     own: tuple[str, ...] = ()
     places: tuple[str, ...] = ()
+    on_one: tuple[str, ...] = ()
+    on_all: tuple[str, ...] = ()
 
     def items(self) -> Iterable[tuple[str, str]]:
         for kind in (*LEVELS, BY_NAME, OWN):
@@ -54,6 +59,8 @@ class Packages:
     parts: dict[str, dict[str, list[str]]] = field(default_factory=dict)
     where: dict[str, tuple[str, str]] = field(default_factory=dict)
     places: dict[str, set[str]] = field(default_factory=dict)
+    # part -> action -> whether it is checked on the place itself
+    reaching: dict[str, dict[str, bool]] = field(default_factory=dict)
 
     @classmethod
     def collect(cls, domains: Iterable[Domain]) -> Packages:
@@ -62,6 +69,9 @@ class Packages:
             for part in domain.packages:
                 kinds = made.parts.setdefault(part.name, {})
                 made.places.setdefault(part.name, set()).update(part.places)
+                reaching = made.reaching.setdefault(part.name, {})
+                reaching.update(dict.fromkeys(part.on_one, True))
+                reaching.update(dict.fromkeys(part.on_all, False))
                 for action, kind in part.items():
                     if action in made.where:
                         raise ValueError(f"action {action} is in two places")
@@ -75,12 +85,18 @@ class Packages:
         kind = place.partition(":")[0]
         return kind not in self.places[part] and any(kind in k for k in self.places.values())
 
-    def level(self, part: str, held: Iterable[str]) -> str | None:
-        """The highest level of which somebody has everything, with all of what comes before."""
+    def level(
+        self, part: str, held: Iterable[str], among: Iterable[str] | None = None
+    ) -> str | None:
+        """The highest level of which somebody has everything, with all of what comes before;
+        with ``among``, everything of these actions."""
+        only = None if among is None else set(among)
         has = set(held)
         found = None
         for level in LEVELS:
             actions = self.parts[part].get(level, [])
+            if only is not None:
+                actions = [a for a in actions if a in only]
             if not has.issuperset(actions):
                 break
             if actions:
@@ -115,30 +131,61 @@ def lines(
             told[place] = modes
             if modes == before:
                 continue
-            because = {g.id: g for a, one in answers.items() if a in modes for g in one.because}
-            found.append(
-                {
-                    "part": part,
-                    "place": place or None,
-                    # Where less is allowed than around it, also when that is nothing.
-                    "inside": around or None if before else None,
-                    "except": bool(before) and not modes,
-                    "level": packages.level(part, modes),
-                    "actions": [
-                        {
-                            "name": a,
-                            "label": actions.get(a).label,
-                            "risk": actions.get(a).risk.value,
-                            "level": packages.where[a][1],
-                            "mode": modes[a],
-                        }
-                        for a in mine
-                        if a in modes
-                    ],
-                    "through": _told(through(g) for g in because.values()),
-                }
-            )
+            line = _line(packages, actions, part, place, answers, through)
+            # Where less is allowed than around it, also when that is nothing.
+            line["inside"] = around or None if before else None
+            line["except"] = bool(before) and not modes
+            found.append(line)
     return found
+
+
+def here(
+    packages: Packages,
+    actions: ActionRegistry,
+    place: str,
+    answer: Callable[[str, str | None], Answer],
+    through: Callable[[Grant | HolderGrant], dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """One line per part that knows this kind of place, with what may be done to it."""
+    found = []
+    for part, reaching in packages.reaching.items():
+        if place.partition(":")[0] not in packages.places[part]:
+            continue
+        answers = {a: answer(a, place if one else None) for a, one in reaching.items()}
+        if any(one.mode is not None for one in answers.values()):
+            found.append(_line(packages, actions, part, place, answers, through, reaching))
+    return found
+
+
+def _line(
+    packages: Packages,
+    actions: ActionRegistry,
+    part: str,
+    place: str,
+    answers: Mapping[str, Answer],
+    through: Callable[[Grant | HolderGrant], dict[str, Any]],
+    among: Iterable[str] | None = None,
+) -> dict[str, Any]:
+    modes = {a: one.mode.value for a, one in answers.items() if one.mode is not None}
+    because = {g.id: g for a, one in answers.items() if a in modes for g in one.because}
+    return {
+        "part": part,
+        "place": place or None,
+        "inside": None,
+        "except": False,
+        "level": packages.level(part, modes, among),
+        "actions": [
+            {
+                "name": a,
+                "label": actions.get(a).label,
+                "risk": actions.get(a).risk.value,
+                "level": packages.where[a][1],
+                "mode": mode,
+            }
+            for a, mode in modes.items()
+        ],
+        "through": _told(through(g) for g in because.values()),
+    }
 
 
 def _told(some: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:

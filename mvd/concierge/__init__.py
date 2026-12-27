@@ -37,7 +37,7 @@ from mvd.concierge.cases import (
     CaseNotFound,
     Cases,
 )
-from mvd.concierge.own import OWN, agent_id
+from mvd.concierge.own import OWN, agent_id, works_in
 from mvd.concierge.threads import (
     ASK,
     MAX_TEXT,
@@ -898,7 +898,10 @@ def _listen(core: Core) -> None:
 
 def leaving(core: Core) -> Leaving:
     """MVD's own agent, the one its built-in Concierge acts as, stays."""
-    return Leaving(refuses=lambda agent: BUILTIN if agent == agent_id(core) else None)
+    return Leaving(
+        refuses=lambda agent: BUILTIN if agent == agent_id(core) else None,
+        works_in=lambda agent: works_in(core, agent),
+    )
 
 
 PACKAGES = (

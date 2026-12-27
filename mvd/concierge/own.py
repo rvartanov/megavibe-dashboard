@@ -9,10 +9,13 @@ reach grows by an update.
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from mvd.core import builtin
 from mvd.core.builtin import Right
 from mvd.core.context import Core
 from mvd.core.i18n import DEFAULT_LANGUAGE, translate
+from mvd.core.identity import Kind, Principal
 from mvd.core.permissions import Mode, RoleTemplate
 from mvd.core.proposals import CONCIERGE
 
@@ -122,6 +125,28 @@ def agent_id(core: Core) -> str | None:
     with core.store.reading() as conn:
         row = conn.execute("SELECT agent FROM concierge_ai_self").fetchone()
     return str(row[0]) if row is not None else None
+
+
+def acting(core: Core) -> Principal | None:
+    """That agent in the ``concierge`` role only, or None while it does not fill the role itself
+    or one of them is off."""
+    own = agent_id(core)
+    found = core.identities.get(own) if own is not None else None
+    if found is None or not found.active or found.kind is not Kind.AGENT:
+        return None
+    role = core.roles.role_by_name(CONCIERGE)
+    if role is None or not role.active:
+        return None
+    assignment = core.roles.live_assignment_of(role.id, found)
+    if assignment is None:
+        return None
+    # As this role only: what else the agent may do does not count here.
+    return replace(found, assignment=assignment.id, role=role.name, roles=(role.name,))
+
+
+def works_in(core: Core, agent: str) -> str | None:
+    who = acting(core)
+    return who.assignment if who is not None and who.id == agent else None
 
 
 def remember(core: Core, agent: str) -> None:

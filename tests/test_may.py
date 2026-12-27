@@ -228,3 +228,150 @@ def test_it_is_only_for_who_may_read_agents_and_roles(core: Core) -> None:
     assert found.status_code == 200, found.text
     assert found.json()["may"][0]["ways"][0]["way"] == "person"
     assert client.get("/api/core/principals/p_none/may", headers=headers).status_code == 404
+
+
+def test_a_role_says_what_it_gives(core: Core) -> None:
+    admin = _admin(core)
+    role = core.roles.create_role("reads-tasks", by=admin)
+    assert may.of_role(core, role) == {"lines": [], "refused": []}
+    core.permissions.grant_holder(role.holder, by=admin, pattern=READ)
+    core.permissions.grant_holder(role.holder, by=admin, pattern=WRITE, scope="board:home")
+    wide, home = may.of_role(core, role)["lines"]
+    assert (wide["part"], wide["place"], wide["level"]) == ("tasks", None, "look")
+    assert home["place"] == "board:home"
+    assert {a["name"] for a in home["actions"]} == {READ, WRITE}
+    # The page of whoever has the role says the same.
+    agent, _, _ = core.roles.connect(role.id, "agent-a", by=admin, days=1)
+    [one] = may.overview(core, agent)["may"]
+    without = [{k: v for k, v in line.items() if k != "through"} for line in one["lines"]]
+    assert without == [{k: v for k, v in line.items() if k != "through"} for line in (wide, home)]
+
+
+def test_a_level_needs_everything_before_it(core: Core) -> None:
+    admin = _admin(core)
+    role = core.roles.create_role("only-writes", by=admin)
+    core.permissions.grant_holder(role.holder, by=admin, pattern=WRITE)
+    [line] = may.of_role(core, role)["lines"]
+    assert line["level"] is None
+    agent, _, _ = core.roles.connect(role.id, "agent-a", by=admin, days=1)
+    [one] = may.overview(core, agent)["may"]
+    assert [x["level"] for x in one["lines"]] == [None]
+
+
+def test_an_agent_stops_all_machines_only_with_that_right_by_name(core: Core) -> None:
+    admin = _admin(core)
+    stop = "system.machine.stop"
+    role = core.roles.create_role("sees-machines", by=admin)
+    core.permissions.grant_holder(role.holder, by=admin, role="system-viewer")
+    agent, _, _ = core.roles.connect(role.id, "agent-a", by=admin, days=1)
+    [one] = may.overview(core, agent)["may"]
+    for told in (one, may.of_role(core, role)):
+        assert [r["name"] for r in told["refused"]] == [stop]
+    one_machine = core.roles.create_role("stops-one", by=admin)
+    core.permissions.grant_holder(
+        one_machine.holder, by=admin, pattern=stop, scope="machine:server-a"
+    )
+    assert may.of_role(core, one_machine)["lines"] == []
+    core.permissions.grant_holder(role.holder, by=admin, pattern=stop)
+    [one] = may.overview(core, agent)["may"]
+    for told in (one, may.of_role(core, role)):
+        assert told["refused"] == []
+        assert stop in {a["name"] for line in told["lines"] for a in line["actions"]}
+
+
+def test_a_role_says_what_waits_for_a_person(core: Core) -> None:
+    admin = _admin(core)
+    role = core.roles.create_role("keeps-roles", by=admin)
+    core.permissions.grant_holder(role.holder, by=admin, pattern="core.role.manage")
+    [line] = may.of_role(core, role)["lines"]
+    assert [(a["name"], a["mode"]) for a in line["actions"]] == [("core.role.manage", "approve")]
+
+
+def test_the_agent_of_mvd_works_in_its_own_role_only(core: Core) -> None:
+    admin = _admin(core)
+    own.make_agent(core)
+    agent = core.identities.get(own.agent_id(core) or "")
+    concierge = core.roles.role_by_name("concierge")
+    assert agent is not None
+    assert concierge is not None
+    other = core.roles.create_role("other", by=admin)
+    core.permissions.grant_holder(other.holder, by=admin, pattern=READ)
+    core.roles.assign(other.id, by=admin, principal=agent)
+    [one] = may.overview(core, agent)["may"]
+    assert [w["way"] for w in one["ways"]] == ["role"]
+    core.roles.set_role_active(concierge.id, False, by=admin)
+    assert may.overview(core, agent)["may"] == []
+
+
+def test_who_can_reach_a_place(core: Core) -> None:
+    admin = _admin(core)
+    on, look = "machine:server-a", "system.machine.read"
+    role = core.roles.create_role("reads-a", by=admin)
+    core.permissions.grant_holder(role.holder, by=admin, pattern=look, scope=on)
+    core.roles.connect(role.id, "agent-a", by=admin, days=1)
+
+    def agent(name: str, pattern: str, **limits: Any) -> Principal:
+        made = core.identities.add(name, Kind.AGENT)
+        core.permissions.grant(made, by=admin, pattern=pattern, **limits)
+        return made
+
+    reads = agent("agent-b", "system.*", excluded=("machine:closed",))
+    core.identities.issue_token(reads.id, "one")
+    core.identities.issue_token(reads.id, "two")
+    agent("agent-c", look)  # has no key
+    # A right that is never asked for one machine, and one for all of them given for one.
+    core.identities.issue_token(agent("agent-d", "system.dns.manage").id, "one")
+    core.identities.issue_token(agent("agent-e", "system.machine.stop", scope=on).id, "one")
+    core.identities.issue_token(agent("agent-f", "system.machine.stop").id, "one")
+
+    def told(place: str) -> dict[str, list[tuple[str, str | None]]]:
+        found = may.reach(core, place) or []
+        assert len({one["name"] for one in found}) == len(found)
+        return {o["name"]: [(x["part"], x["level"]) for x in o["lines"]] for o in found}
+
+    there = told(on)
+    assert there == {
+        "person-a": [("machines", "manage"), ("addresses", "manage")],
+        "agent-a": [("machines", None)],
+        "agent-b": [("machines", "look"), ("addresses", "manage")],
+        "agent-f": [("machines", None)],
+    }
+    assert next(iter(there)) == "person-a"
+    # What counts for every machine at once reaches this one too.
+    assert set(told("machine:closed")) == {"person-a", "agent-f"}
+    # No part says who reaches a board, and nobody knows the other kind.
+    assert may.reach(core, "board:home") is None
+    assert may.reach(core, "odd:x") is None
+
+
+def test_a_part_tells_who_reaches_a_place_only_with_its_own_actions(core: Core) -> None:
+    for domain in core.domains:
+        for part in domain.packages:
+            told = {*part.on_one, *part.on_all}
+            assert told <= {action for action, _ in part.items()}
+            assert not told or part.places
+
+
+def test_the_new_answers_ask_for_the_right_to_see_them(core: Core) -> None:
+    admin = _admin(core)
+    client = TestClient(create_app(core))
+    role = core.roles.create_role("empty", by=admin)
+    some = core.identities.add("agent-a", Kind.AGENT)
+    _, key = core.identities.issue_token(some.id, "one")
+    headers = {"Authorization": f"Bearer {key}"}
+    reach, of_role = "/api/core/reach?place=", f"/api/core/estate/roles/{role.id}/may"
+    core.permissions.grant(
+        some, by=admin, pattern="core.principal.read", scope=f"principal:{some.id}"
+    )
+    core.permissions.grant(some, by=admin, pattern="core.role.read", scope="role:x")
+    assert client.get(reach + "machine:server-a", headers=headers).status_code == 403
+    assert client.get(of_role, headers=headers).status_code == 403
+    core.permissions.grant(some, by=admin, pattern="core.principal.read")
+    assert client.get(reach + "machine:server-a", headers=headers).status_code == 403
+    core.permissions.grant(some, by=admin, pattern="core.role.read")
+    assert client.get(reach + "machine:server-a", headers=headers).status_code == 200
+    assert client.get(of_role, headers=headers).json() == {"lines": [], "refused": []}
+    assert client.get(reach + "odd:x", headers=headers).status_code == 400
+    assert client.get(reach + "no place", headers=headers).status_code == 400
+    missing = "/api/core/estate/roles/r_0000000000000000/may"
+    assert client.get(missing, headers=headers).status_code == 404

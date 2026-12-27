@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -33,7 +33,7 @@ from mvd.core import permissions as counting
 from mvd.core.actions import ActionRegistry
 from mvd.core.identity import Identities, Kind, Principal, direct_roles
 from mvd.core.oauth import OAuth
-from mvd.core.permissions import Mode, Permissions
+from mvd.core.permissions import Answer, Grant, HolderGrant, Mode, Permissions
 from mvd.core.storage import Store, utc_now
 
 FORMAT = 1
@@ -60,13 +60,24 @@ def at(places: Places, place: str) -> str:
 
 def of(permissions: Permissions, actions: ActionRegistry, who: Principal) -> dict[str, Places]:
     """``{action: places}`` for everything this principal may do somewhere."""
-    answer = permissions.answers(who)
-    grants = permissions.effective_grants(who)
     limit = who.restriction
     limits = [] if limit is None else [limit.scope, *limit.also]
+    answer = permissions.answers(who)
+    return places_of(permissions, actions, permissions.effective_grants(who), answer, limits)
+
+
+def places_of(
+    permissions: Permissions,
+    actions: ActionRegistry,
+    grants: Sequence[Grant | HolderGrant],
+    answer: Callable[[str, str | None], Answer],
+    limits: Iterable[str | None] = (),
+) -> dict[str, Places]:
+    """``{action: places}`` of these grants, on every place they or ``limits`` name."""
+    limits = [s for s in limits if s]
     found: dict[str, Places] = {}
     for action in actions:
-        named = {EVERYWHERE, *(s for s in limits if s)}
+        named = {EVERYWHERE, *limits}
         covered = False
         for grant in grants:
             if permissions.gives(grant, action):
@@ -109,11 +120,14 @@ def _ways(
             yield f"role:{assignment}", "role", "", acting
 
 
-def ways_of(
-    store: Store, identities: Identities, oauth: OAuth, principal_id: str
-) -> list[tuple[str, str, str, Principal]]:
-    """The ways in of one principal, as :func:`_ways` has them."""
-    return [way for way in _ways(store, identities, oauth) if way[3].id == principal_id]
+def ways_in(
+    store: Store, identities: Identities, oauth: OAuth
+) -> dict[str, list[tuple[str, str, str, Principal]]]:
+    """``{principal id: its ways in}``, as :func:`_ways` has them."""
+    found: dict[str, list[tuple[str, str, str, Principal]]] = {}
+    for way in _ways(store, identities, oauth):
+        found.setdefault(way[3].id, []).append(way)
+    return found
 
 
 def ways(

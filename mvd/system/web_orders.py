@@ -18,6 +18,7 @@ import asyncio
 import base64
 import binascii
 import time
+from collections.abc import Iterable
 from datetime import timedelta
 from typing import Annotated, Any, Literal
 
@@ -29,7 +30,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, Strict
 from mvd.core.approvals import SECRET_KEY
 from mvd.core.context import Core
 from mvd.core.identity import Kind, Principal
-from mvd.core.permissions import Mode
+from mvd.core.permissions import Grant, HolderGrant, Mode
 from mvd.core.web import CallerDep, caller, perform, person_strong
 from mvd.system import actions
 from mvd.system.errors import RouteError, StateError
@@ -176,6 +177,24 @@ def stop_own(core: Core, held: Orders, who: Principal, order: str) -> dict[str, 
     return held.shown(held.own(who, order))
 
 
+def _by_name(grants: Iterable[Grant | HolderGrant]) -> bool:
+    return any(g.pattern == actions.MACHINE_STOP for g in grants)
+
+
+def may_stop(core: Core, who: Principal, right: str, on: str | None) -> bool:
+    """For the pages about rights: whether :func:`stop_every` lets ``who`` go on. ``who`` can be
+    somebody made up who has one role."""
+    if who.via or who.standing:
+        return False
+    grants = core.permissions.effective_grants(who)
+    role = core.roles.role_by_name(who.role) if who.role else None
+    if role is not None:
+        grants += core.permissions.holder_grants(role.holder)
+    # It stops every machine, so a right for one of them does nothing.
+    everywhere = core.permissions.grants_mode(grants, right, None) is not None
+    return everywhere and (who.kind is Kind.PERSON or _by_name(grants))
+
+
 def stop_every(core: Core, held: Orders, who: Principal) -> dict[str, int]:
     """Stop all orders on all machines; nothing new until a person starts again."""
 
@@ -183,9 +202,7 @@ def stop_every(core: Core, held: Orders, who: Principal) -> dict[str, int]:
         # The role templates give this to every person who sees the machines. An assistant
         # needs it by name: only a person can start everything again (ADR 0016 decision 11).
         # An agent that acts for a person is not that person here.
-        by_name = any(
-            g.pattern == actions.MACHINE_STOP for g in core.permissions.effective_grants(who)
-        )
+        by_name = _by_name(core.permissions.effective_grants(who))
         if who.via or who.standing or (who.kind is not Kind.PERSON and not by_name):
             raise StateError("stop_by_person")
         return held.stop_all(who)

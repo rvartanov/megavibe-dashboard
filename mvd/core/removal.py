@@ -52,7 +52,8 @@ class Leaving:
     code of a reason to keep the agent, and ``clear`` takes away what goes, inside the
     transaction of the removal. ``last`` is for what lies outside the database and cannot be
     rolled back: it can be done again, and ``blocked`` gives the code of why it cannot be done
-    now, so that this is known before anything goes."""
+    now, so that this is known before anything goes. ``works_in`` is for the agent MVD itself
+    works as: the assignment it works in now, None when it cannot."""
 
     goes: Callable[[str], Mapping[str, int]] = _nothing
     stays: Callable[[str], Mapping[str, int]] = _nothing
@@ -60,6 +61,7 @@ class Leaving:
     blocked: Callable[[str], str | None] = lambda _: None
     clear: Callable[[str], None] = lambda _: None
     last: Callable[[str], None] = lambda _: None
+    works_in: Callable[[str], str | None] = lambda _: None
 
 
 @dataclass(frozen=True)
@@ -100,9 +102,9 @@ def _parts(core: Core) -> list[Leaving]:
     return [d.leaving(core) for d in core.domains if d.leaving is not None]
 
 
-def built_in(core: Core, agent: str) -> bool:
-    """Whether MVD itself works as this agent. It has no key and needs none."""
-    return any(d.refuses(agent) == BUILTIN for d in _parts(core))
+def works_in(core: Core, agent: str) -> str | None:
+    """The assignment in which MVD itself works as this agent now. It needs no key for that."""
+    return next((found for d in _parts(core) if (found := d.works_in(agent)) is not None), None)
 
 
 def _refusal(core: Core, agent: Principal | None) -> str | None:

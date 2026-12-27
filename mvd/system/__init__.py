@@ -26,6 +26,7 @@ from mvd.system.actions import (
     DNS_READ,
     DOMAIN_READ,
     MACHINE_READ,
+    MACHINE_STOP,
     ORDER_RIGHTS,
     ROLES,
     ROUTE_READ,
@@ -53,6 +54,7 @@ from mvd.system.service import (
     settings_from_env,
 )
 from mvd.system.store import SCHEMA
+from mvd.system.web_orders import may_stop
 
 
 class RuntimeHandle:
@@ -202,6 +204,18 @@ PACKAGES = (
             "system.agent.poll",
             "system.agent.report",
         ),
+        on_one=(
+            "system.machine.read",
+            "system.session.read",
+            "system.inventory.expect",
+            "system.machine.actions",
+            "system.machine.ssh",
+            "system.machine.sudo",
+            "system.machine.root",
+            "system.agent.poll",
+            "system.agent.report",
+        ),
+        on_all=("system.machine.manage", "system.machine.stop", "system.machine.resume"),
     ),
     Part(
         "addresses",
@@ -221,6 +235,13 @@ PACKAGES = (
             "system.dns.manage",
         ),
         by_name=("system.route.publish", "system.intent.abandon", "system.dns.publish"),
+        on_one=(
+            "system.route.read",
+            "system.route.preview",
+            "system.route.apply",
+            "system.route.rollback",
+            "system.route.publish",
+        ),
     ),
 )
 
@@ -279,7 +300,7 @@ def domain(settings: Settings | None = None) -> Domain:
         icon="server",
         actions=ACTIONS,
         packages=PACKAGES,
-        also_asks=dict.fromkeys(ORDER_RIGHTS, orders.may),
+        also_asks={**dict.fromkeys(ORDER_RIGHTS, orders.may), MACHINE_STOP: may_stop},
         roles=ROLES,
         schemas=(SCHEMA,),
         nav=(

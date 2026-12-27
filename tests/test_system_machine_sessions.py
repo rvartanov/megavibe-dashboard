@@ -146,6 +146,12 @@ def test_the_page_about_rights_asks_the_machine_too(world: World) -> None:
     assert told() == ({SSH}, {(ROOT, ON)})
     allow(world, "ssh", "root")
     assert told() == ({SSH, ROOT}, set())
+    # The role and the machine say the same as the agent.
+    role = client.get(f"/api/core/estate/roles/{world.role}/may", headers=world.admin).json()
+    assert {SSH, ROOT} <= {a["name"] for line in role["lines"] for a in line["actions"]}
+    there = client.get(f"/api/core/reach?place={ON}", headers=world.admin).json()
+    [mine] = [one for one in there if one["id"] == agent]
+    assert {SSH, ROOT} <= {a["name"] for line in mine["lines"] for a in line["actions"]}
     # The same right for every machine besides does nothing, and hides nothing.
     world.core.permissions.grant(world.person, by=world.person, bootstrap=True, pattern=SSH)
     world.grant(SSH, None)
