@@ -302,9 +302,19 @@ class Seed:
 
     def old_secrets(self, admin: Any) -> None:
         """A folder of the vault to clear out (``vault.mjs``), one item of it still in use."""
+        import hashlib
+
+        import httpx
+
         from mvd.core.identity import Kind
+        from mvd.security import passwords
         from mvd.security.service import Service
 
+        # The pages never ask the real service about leaked passwords: here "made-up" is in a leak.
+        digest = hashlib.sha1(b"made-up", usedforsecurity=False).hexdigest().upper()
+        passwords.TRANSPORT = httpx.MockTransport(
+            lambda request: httpx.Response(200, text=f"{digest[5:]}:3\r\n")
+        )
         vault = Service().vault()
         vault.create_folder("old")
         for name in ("mail-password", "test-key", "unused-token"):

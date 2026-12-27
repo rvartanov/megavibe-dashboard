@@ -195,6 +195,12 @@ try {
   await look.locator("[data-same] button").click();
   await look.getByText("These items hold the same value:").waitFor();
   assert.equal(await look.locator("[data-same] a").filter({ hasText: "unused-token" }).count(), 1);
+  // Which passwords are weak or were in a leak: by name, never the value.
+  await look.locator("[data-check=weak] button").click();
+  await look.locator("[data-check=weak] [data-name=unused-token]").getByText("Shorter than 12 characters.").waitFor();
+  await look.locator("[data-check=leaked] button").click();
+  await look.locator("[data-check=leaked] [data-name=unused-token]").waitFor();
+  assert.equal(await look.getByText("made-up", { exact: true }).count(), 0);
   await picture("look");
   await look.locator("summary").first().click();
 

@@ -9,7 +9,10 @@ const GROUPS = ["expired", "soon", "old", "unused"];
 
 export const lookPart = (ctx) => `<details class="mvd-mon-more" data-look><summary>${esc(ctx.t("vault.look.title"))}</summary><div aria-live="polite"></div>
   <div data-same><p>${esc(ctx.t("vault.look.same_text"))}</p><button class="ds-btn" type="button">${esc(ctx.t("vault.look.same"))}</button>
-  <span class="mvd-item__status" role="status"></span><div data-found></div></div></details>`;
+  <span class="mvd-item__status" role="status"></span><div data-found></div></div>${["weak", "leaked"].map((one) => checkPart(ctx, one)).join("")}</details>`;
+
+const checkPart = ({ t }, one) => `<div data-check="${one}"><p>${esc(t(`vault.look.${one}_text`))}</p><button class="ds-btn" type="button">${esc(t(`vault.look.${one}`))}</button>
+  <span class="mvd-item__status" role="status"></span><div data-found></div></div>`;
 
 const link = ({ folder, name }) => `<a href="${esc(itemLink(folder, name))}"><span class="ds-muted">${esc(folder)} /</span> <strong>${esc(name)}</strong></a>`;
 
@@ -31,6 +34,14 @@ function listPart(ctx, { items, days, since }) {
 function samePart({ t }, { groups, compared }) {
   if (!groups.length) return `<p>${esc(t("vault.look.same_none", { count: compared }))}</p>`;
   return `<p>${esc(t("vault.look.same_found", { count: compared }))}</p><ul class="mvd-routes">${groups.map((group) => `<li class="mvd-route"><ul>${group.map((one) => `<li>${link(one)}</li>`).join("")}</ul></li>`).join("")}</ul>`;
+}
+
+function foundPart({ t }, one, { items, checked, missed = 0 }) {
+  const list = items.map((item) => `<li class="mvd-route" data-name="${esc(item.name)}"><span class="mvd-route__body">${link(item)}${item.why ? `<span class="ds-muted">${esc(t(`vault.look.why.${item.why}`))}</span>` : ""}</span></li>`);
+  // With no answer at all "none is in a leak" would be untrue.
+  return (checked || !missed ? `<p>${esc(t(`vault.look.${one}_${items.length ? "found" : "none"}`, { count: checked }))}</p>` : "")
+    + (list.length ? `<ul class="mvd-routes">${list.join("")}</ul>` : "")
+    + (missed ? `<p role="alert">${esc(t("vault.look.leaked_missed", { count: missed }))}</p>` : "");
 }
 
 /** ``run`` is the guarded step of the page, which asks for the passkey. */
@@ -58,4 +69,14 @@ export function bindLook(ctx, root, { run, errorText }) {
     place.innerHTML = samePart(ctx, found);
     same.querySelector("[role=status]").textContent = ctx.t("vault.look.same_done");
   }, same));
+  for (const part of box.querySelectorAll("[data-check]")) {
+    const one = part.dataset.check;
+    part.querySelector("button").addEventListener("click", () => run(async () => {
+      const place = part.querySelector("[data-found]");
+      place.replaceChildren();
+      const found = await ctx.json(`${API}/look/${one}`, { method: "POST" });
+      place.innerHTML = foundPart(ctx, one, found);
+      part.querySelector("[role=status]").textContent = ctx.t(`vault.look.${one}_done`);
+    }, part));
+  }
 }
