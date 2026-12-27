@@ -186,12 +186,13 @@ def may_stop(core: Core, who: Principal, right: str, on: str | None) -> bool:
     somebody made up who has one role."""
     if who.via or who.standing:
         return False
+    grants = core.permissions.effective_grants(who)
     role = core.roles.role_by_name(who.role) if who.role else None
-    return (
-        who.kind is Kind.PERSON
-        or _by_name(core.permissions.effective_grants(who))
-        or (role is not None and _by_name(core.permissions.holder_grants(role.holder)))
-    )
+    if role is not None:
+        grants += core.permissions.holder_grants(role.holder)
+    # It stops every machine, so a right for one of them does nothing.
+    everywhere = core.permissions.grants_mode(grants, right, None) is not None
+    return everywhere and (who.kind is Kind.PERSON or _by_name(grants))
 
 
 def stop_every(core: Core, held: Orders, who: Principal) -> dict[str, int]:

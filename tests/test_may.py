@@ -267,6 +267,11 @@ def test_an_agent_stops_all_machines_only_with_that_right_by_name(core: Core) ->
     [one] = may.overview(core, agent)["may"]
     for told in (one, may.of_role(core, role)):
         assert [r["name"] for r in told["refused"]] == [stop]
+    one_machine = core.roles.create_role("stops-one", by=admin)
+    core.permissions.grant_holder(
+        one_machine.holder, by=admin, pattern=stop, scope="machine:server-a"
+    )
+    assert may.of_role(core, one_machine)["lines"] == []
     core.permissions.grant_holder(role.holder, by=admin, pattern=stop)
     [one] = may.overview(core, agent)["may"]
     for told in (one, may.of_role(core, role)):
