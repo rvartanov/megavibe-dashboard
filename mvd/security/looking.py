@@ -1,0 +1,188 @@
+"""What to look at in the vault (ADR 0026), under ``/api/security``.
+
+- ``GET /look`` lists the items that ended or end soon, whose value is old, or that no program
+  read lately, of those the caller may see the name of.
+- ``POST /look/same`` says which items hold the same value, only of those whose value the caller
+  may read, and only after a recent passkey sign-in: that two are the same says something
+  about both.
+
+For a person in the browser. How old a value is comes from the audit log, which has every write and
+every move by the mark of the item; nothing extra is stored. Where the log says nothing about an
+item, its value is at least as old as the log: the answer says so (``exact`` is false).
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from fastapi import APIRouter, HTTPException, Request, status
+
+from mvd.core.context import Core
+from mvd.core.identity import Kind, Principal
+from mvd.core.permissions import Mode
+from mvd.core.web import CallerDep, audit_refusal
+from mvd.security import actions
+from mvd.security.actions import item_scope, split_scope
+from mvd.security.details import Facts
+from mvd.security.places import Places
+from mvd.security.reads import HISTORY_DAYS, HOUR
+from mvd.security.secrets import reserved
+
+OLD_DAYS = 180
+SOON_DAYS = 30
+# What people use themselves: that no program reads it says nothing.
+BY_HAND = ("login", "note")
+_MOVED = re.compile(r"(\S+) to (\S+)")
+
+
+class Ages:
+    """Since when each item has its value, as far as the audit log tells."""
+
+    def __init__(self, core: Core) -> None:
+        with core.store.reading() as conn:
+            row = conn.execute("SELECT time FROM audit_log ORDER BY seq LIMIT 1").fetchone()
+        # Nothing before this was recorded.
+        self.start = str(row[0]) if row else datetime.now(UTC).isoformat()
+        self._changed: dict[str, tuple[str, bool]] = {}
+        # A write that was recorded for a folder only: it can have been any item in it.
+        self._folder: dict[str, str] = {}
+        rows = [
+            entry
+            for action in (actions.SECRET_WRITE, actions.SECRET_MOVE)
+            for entry in core.audit.search(-1, action=action)  # -1: all of them
+            if entry.outcome == "ok" and entry.action == action
+        ]
+        for entry in sorted(rows, key=lambda e: e.seq):
+            if entry.action == actions.SECRET_MOVE:
+                self._move(entry.target)
+            else:
+                self._write(entry.target, entry.time)
+
+    def _write(self, target: str, time: str) -> None:
+        scope, _, what = target.partition(" ")
+        place = split_scope(scope)
+        if place is None or what.startswith("details "):
+            return
+        folder, mark = place
+        if mark is None:
+            self._folder[folder] = time
+        else:
+            self._changed[mark] = (time, True)
+
+    def _move(self, target: str) -> None:
+        found = _MOVED.match(target)
+        old, new = (split_scope(s) for s in found.groups()) if found else (None, None)
+        if old and new and old[1] and new[1]:
+            self._changed[new[1]] = self.of(old[0], old[1])
+            self._changed.pop(old[1], None)
+
+    def of(self, folder: str, mark: str) -> tuple[str, bool]:
+        """The moment, and whether it is that of the last change or only the earliest known."""
+        time, exact = self._changed.get(mark, (self.start, False))
+        whole = self._folder.get(folder, "")
+        return (whole, False) if whole > time else (time, exact)
+
+
+def _used(core: Core, since: datetime) -> set[str]:
+    """The marks of the items that were read with a credential since then."""
+    with core.store.reading() as conn:
+        rows = conn.execute(
+            "SELECT DISTINCT item FROM vault_read_hour WHERE hour >= ?",
+            (int(since.timestamp() // HOUR),),
+        ).fetchall()
+    return {str(row[0]) for row in rows}
+
+
+def _visible(places: Places, who: Principal) -> list[tuple[str, str]]:
+    places.settle()
+    folders = [f for f in places.vault.folders() if not reserved(f)]
+    return [(folder, name) for folder in folders for name in places.items(who, folder)]
+
+
+def look(core: Core, who: Principal, places: Places, now: datetime) -> dict[str, Any]:
+    ages = Ages(core)
+    since = now - timedelta(days=HISTORY_DAYS)
+    used = _used(core, since)
+    noted = places.vault.all_details()
+    today, soon = now.date().isoformat(), (now + timedelta(days=SOON_DAYS)).date().isoformat()
+    old = now - timedelta(days=OLD_DAYS)
+    found = []
+    for folder, name in _visible(places, who):
+        mark = places.vault.item_mark(folder, name)
+        facts = noted.get((folder, name), Facts())
+        time, exact = ages.of(folder, mark)
+        changed = datetime.fromisoformat(time)
+        why = []
+        if facts.expires and facts.expires <= soon:
+            why.append("expired" if facts.expires < today else "soon")
+        if facts.kind != "note" and changed <= old:
+            why.append("old")
+        # Not of a value that is younger than the days that are looked at.
+        if facts.kind not in BY_HAND and changed <= since and mark not in used:
+            why.append("unused")
+        if why:
+            found.append(
+                {
+                    "folder": folder,
+                    "name": name,
+                    "why": why,
+                    "expires": facts.expires,
+                    "changed": time,
+                    "exact": exact,
+                }
+            )
+    return {"items": found, "days": HISTORY_DAYS, "since": ages.start}
+
+
+def same(core: Core, who: Principal, places: Places) -> dict[str, Any]:
+    """The groups of items with one value, of those that ``who`` may read without asking."""
+
+    def readable(folder: str, name: str) -> bool:
+        scope = item_scope(folder, places.vault.item_mark(folder, name))
+        mode = core.permissions.mode(who, actions.SECRET_READ, scope)
+        return mode is not None and mode is not Mode.APPROVE
+
+    items = [one for one in _visible(places, who) if readable(*one)]
+    groups = places.vault.alike(items)
+    core.audit.append(
+        who.actor, actions.SECRET_READ, f"compared {len(items)} values with each other", "ok"
+    )
+    return {
+        "groups": [[{"folder": f, "name": n} for f, n in group] for group in groups],
+        "compared": len(items),
+    }
+
+
+def _person(core: Core, request: Request, who: Principal, action: str) -> None:
+    if who.kind is not Kind.PERSON or request.headers.get("authorization") is not None:
+        audit_refusal(core, who, action, "what to look at")
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            {"code": "person_only", "message": "this list is for a person in the browser"},
+        )
+
+
+def routes(
+    api: APIRouter,
+    core: Core,
+    places: Callable[[], Places],
+    confirm: Callable[[Request, Principal], None],
+    errors: Callable[[], Any],
+) -> None:
+    """``confirm`` and ``errors`` as in :func:`mvd.security.moving.routes`."""
+
+    @api.get("/look")
+    def what_to_look_at(who: CallerDep, request: Request) -> dict[str, Any]:
+        _person(core, request, who, actions.FOLDER_READ)
+        with errors():
+            return look(core, who, places(), datetime.now(UTC))
+
+    @api.post("/look/same")
+    def same_values(who: CallerDep, request: Request) -> dict[str, Any]:
+        _person(core, request, who, actions.SECRET_READ)
+        confirm(request, who)
+        with errors():
+            return same(core, who, places())

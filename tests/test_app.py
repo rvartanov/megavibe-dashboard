@@ -476,7 +476,14 @@ def test_the_vault_has_its_own_address_and_the_old_one_goes_there(
 def test_the_vault_pages_are_served_with_their_texts(client: TestClient) -> None:
     import re
 
-    names = ("security.js", "vault_item.js", "vault_step.js", "vault_bin.js", "vault_reach.js")
+    names = (
+        "security.js",
+        "vault_item.js",
+        "vault_step.js",
+        "vault_bin.js",
+        "vault_reach.js",
+        "vault_look.js",
+    )
     pages = {name: client.get(f"/static/{name}").text for name in names}
     assert "export async function showSecurity" in pages["security.js"]
     item = pages["vault_item.js"]
@@ -488,7 +495,7 @@ def test_the_vault_pages_are_served_with_their_texts(client: TestClient) -> None
         assert f'`${{t("vault.{word}")}}: ${{label}}`' in item
     source = "".join(pages.values())
     keys = set(re.findall(r'\bt\(\s*"(vault\.[a-z0-9_.]+)"', source))
-    keys |= set(re.findall(r'"(vault\.(?:error|item|version)\.[a-z_]+)"', source))
+    keys |= set(re.findall(r'"(vault\.(?:error|item|look|version)\.[a-z_]+)"', source))
     fields = ("kind", "user", "address", "address_hint", "about", "about_hint", "expires")
     keys |= {f"vault.detail.{name}" for name in fields}
     keys |= {f"vault.kind_of.{name}" for name in KINDS}

@@ -38,7 +38,7 @@ import stat
 import struct
 import time
 import unicodedata
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -869,6 +869,49 @@ class Vault:
                 continue
             found[folder, index] = fold("\n".join((facts.user, facts.address, facts.about)))
         return found
+
+    def all_details(self) -> dict[tuple[str, str], Facts]:
+        """What is noted, for every item that has something noted. Damaged details are left out."""
+        found: dict[tuple[str, str], Facts] = {}
+        with self._connection() as conn:
+            if not self._detailed(conn):
+                return found
+            rows = conn.execute(
+                "SELECT d.folder_idx, d.idx, d.facts, f.name, e.name FROM details d"
+                " JOIN folders f ON f.idx = d.folder_idx"
+                " JOIN entries e ON e.folder_idx = d.folder_idx AND e.idx = d.idx"
+            ).fetchall()
+        for scope, index, blob, folder, name in rows:
+            try:
+                facts = self._facts(scope + index, blob)
+            except VaultError:
+                log.warning("damaged details of a vault item are left out of a list")
+                continue
+            place = (
+                self._open(b"folder-name", scope, folder).decode("utf-8"),
+                self._open(b"entry-name", scope + index, name).decode("utf-8"),
+            )
+            found[place] = facts
+        return found
+
+    def alike(self, items: Iterable[tuple[str, str]]) -> list[list[tuple[str, str]]]:
+        """The groups of these items that hold one value. The hashes they are compared by take a
+        key that is made here and forgotten; an empty or damaged value is like nothing."""
+        key = secrets.token_bytes(32)
+        found: dict[bytes, list[tuple[str, str]]] = {}
+        with self._connection() as conn:
+            for folder, name in items:
+                scope = self._folder_index(folder)
+                index = self._entry_index(scope, name)
+                row = conn.execute(_VALUE, (scope, index)).fetchone()
+                try:
+                    raw = b"" if row is None else self._open(b"entry-value", scope + index, row[0])
+                except VaultError:
+                    log.warning("a damaged value of a vault item is left out of a comparison")
+                    continue
+                if raw:
+                    found.setdefault(hmac.digest(key, raw, "sha256"), []).append((folder, name))
+        return [group for group in found.values() if len(group) > 1]
 
     # -- token rows (read for the import) ------------------------------------
 

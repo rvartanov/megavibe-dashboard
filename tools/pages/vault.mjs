@@ -171,6 +171,18 @@ try {
   await folder.locator("summary").first().click();
   await row("test-key").waitFor();
 
+  // What to look at: the one that ended, and the two that hold the same value.
+  const look = page.locator("[data-look]");
+  await look.locator("summary").first().click();
+  await look.locator("[data-why=expired] summary").click();
+  await look.locator("[data-why=expired] [data-name=mail-password]").waitFor();
+  assert.equal(await look.locator("[data-why=old], [data-why=unused]").count(), 0);
+  await look.locator("[data-same] button").click();
+  await look.getByText("These items hold the same value:").waitFor();
+  assert.equal(await look.locator("[data-same] a").filter({ hasText: "unused-token" }).count(), 1);
+  await picture("look");
+  await look.locator("summary").first().click();
+
   await folder.locator("[data-pick-start]").click();
   await folder.locator("[data-pick-remove]").click();
   await folder.getByText("Select at least one item.").waitFor();
