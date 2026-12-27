@@ -188,6 +188,71 @@ def test_a_damaged_value_can_still_be_replaced(vault: Vault) -> None:
     assert vault.get(*WHERE) == "one"
 
 
+@pytest.mark.parametrize("wrong", ["'x'", "1.5", "x'00'", "-5", "4611686018427387904", "1 << 36"])
+def test_a_damaged_moment_stops_nothing(
+    core: Core, settings: Settings, client: TestClient, vault: Vault, tmp_path: Path, wrong: str
+) -> None:
+    put(vault, "one")
+    put(vault, "two")
+    sql(vault, f"UPDATE versions SET replaced_at = {wrong} WHERE nr = 1")
+    assert "one" in [vault.version(*WHERE, v.id) for v in vault.versions(*WHERE)[:1]]
+    key = tmp_path / "key"
+    key.write_bytes(KEY)
+    key.chmod(0o600)
+    assert verify_vault(vault.path, key, None).damaged == 1
+    assert ask(client, person(core, client, LIST)).status_code == 200
+    assert vault.move(WHERE, ("demo", "elsewhere"))
+    assert vault.get("demo", "elsewhere") == "two"
+    assert values(vault, ("demo", "elsewhere")) == ["one"]
+
+
+def test_the_round_erases_what_has_no_moment(core: Core, settings: Settings, vault: Vault) -> None:
+    put(vault, "one")
+    sql(vault, "UPDATE versions SET replaced_at = 'x'")
+    tidy(core, settings)
+    assert sql(vault, "SELECT COUNT(*) FROM versions") == [(0,)]
+
+
+def test_a_clock_that_was_ahead_changes_neither_five_nor_ninety(
+    vault: Vault, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = time.time()
+    monkeypatch.setattr(time, "time", lambda: now + 3 * 365 * DAY)
+    for n in range(6):
+        put(vault, str(n))
+    monkeypatch.setattr(time, "time", lambda: now)
+    put(vault, "6")
+    assert values(vault) == ["5", "4", "3", "2", "1"]
+    assert vault.forget_versions() == 0
+    assert {v.replaced_at for v in vault.versions(*WHERE)} == {int(now)}
+    assert values(vault) == ["5", "4", "3", "2", "1"]
+    monkeypatch.setattr(time, "time", lambda: now + 91 * DAY)
+    assert vault.forget_versions() == 5
+
+
+def test_a_clock_that_is_behind_loses_nothing(
+    vault: Vault, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = time.time()
+    put(vault, "one")
+    monkeypatch.setattr(time, "time", lambda: 1000.0)
+    put(vault, "two")
+    assert vault.forget_versions() == 0
+    monkeypatch.setattr(time, "time", lambda: now)
+    assert values(vault)[0] == "one"
+    assert len(vault.versions(*WHERE)) == 2
+
+
+def test_a_failure_there_does_not_stop_the_round_of_the_bin(
+    core: Core, settings: Settings, vault: Vault, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(_: Vault) -> int:
+        raise sqlite3.OperationalError("made up")
+
+    monkeypatch.setattr(Vault, "forget_versions", fail)
+    assert tidy(core, settings) == 0
+
+
 def test_they_end_with_the_item(vault: Vault) -> None:
     put(vault, "one")
     vault.remove(*WHERE)

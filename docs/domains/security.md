@@ -206,8 +206,9 @@ it is out of reach at once, and the hourly round of the server erases it. Saving
 **The first details that are saved change the vault file** (schema 4), and so does **the first value that a person replaces**
 in the browser (schema 5). Until then a program that replaces a value leaves the file as it is, and nothing earlier is kept; once
 it is at schema 4 or 5, what programs replace is kept too. An older MVD and the Secrets Service refuse the file
-from then on, because they would lose this without a word. An update alone changes nothing in the file. So before
-the first use make a [backup](../backup.md) of the vault and the database together, and wait until the
+from then on, because they would lose this without a word. An update alone changes nothing in the file, but one
+ordinary change on the Vault page does. So make a [backup](../backup.md) of the
+vault and the database together before the update, and leave both changes until the
 [rollback window](../migration/secrets-service.md) of the Secrets Service is over.
 
 ## Moving an item

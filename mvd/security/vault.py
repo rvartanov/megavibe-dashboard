@@ -60,6 +60,10 @@ VERSIONED = 5  # and with VERSIONS_DDL
 SCHEMAS = (VERSION, DETAILED, VERSIONED)
 KEPT_VERSIONS = 5
 VERSION_DAYS = 90  # after it was replaced
+# A clock before this is wrong: this was written later (27-12-2026).
+_LONG_AGO = 1_798_329_600
+_FAR = 1 << 36  # a moment that still is a date
+_AHEAD = 3600  # and what is dated further ahead than this was dated by a wrong clock
 MARKER = b"simple-ai-secrets-manager:store:v2"
 MAX_VALUE = 64 * 1024
 # Where removed items wait (mvd.security.bin), under an id instead of a name. Inside the folder
@@ -114,7 +118,7 @@ DETAILS_DDL = """CREATE TABLE details (
 
 # Earlier values, each bound to its id and to when it was replaced: nobody makes one last longer.
 VERSIONS_DDL = """CREATE TABLE versions (
-       id TEXT PRIMARY KEY NOT NULL, folder_idx BLOB NOT NULL, idx BLOB NOT NULL,
+       nr INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, folder_idx BLOB NOT NULL, idx BLOB NOT NULL,
        replaced_at INTEGER NOT NULL, value BLOB NOT NULL,
        FOREIGN KEY(folder_idx, idx) REFERENCES entries(folder_idx, idx) ON DELETE CASCADE)"""
 
@@ -164,6 +168,14 @@ def _oldest() -> int:
 
 
 def version_scope(at: tuple[bytes, bytes], one: Earlier) -> bytes:
+    # A damaged row can hold anything here: that is damage, never a crash.
+    if not (
+        isinstance(one.id, str)
+        and _TOKEN_ID.fullmatch(one.id)
+        and isinstance(one.replaced_at, int)
+        and 0 <= one.replaced_at <= _FAR
+    ):
+        raise VaultError("an earlier value is not readable")
     return at[0] + at[1] + one.id.encode("ascii") + struct.pack(">q", one.replaced_at)
 
 
@@ -678,12 +690,18 @@ class Vault:
         if version != VERSIONED:
             conn.execute(VERSIONS_DDL)
             conn.execute(f"PRAGMA user_version={VERSIONED}")
-        self._version(conn, at, Earlier(secrets.token_hex(16), int(time.time())), old)
-        # By rowid too: two can be replaced in one second.
+        # A clock that is behind never dates one before those that are there already.
+        now = max(int(time.time()), _LONG_AGO)
+        newest = conn.execute(
+            "SELECT MAX(replaced_at) FROM versions WHERE folder_idx = ? AND idx = ?"
+            " AND typeof(replaced_at) = 'integer' AND replaced_at <= ?",
+            (*at, now + _AHEAD),
+        ).fetchone()[0]
+        self._version(conn, at, Earlier(secrets.token_hex(16), max(now, newest or 0)), old)
+        # In the order they came, whatever the clock said.
         conn.execute(
-            "DELETE FROM versions WHERE folder_idx = ? AND idx = ? AND id NOT IN ("
-            " SELECT id FROM versions WHERE folder_idx = ? AND idx = ?"
-            " ORDER BY replaced_at DESC, rowid DESC LIMIT ?)",
+            "DELETE FROM versions WHERE folder_idx = ? AND idx = ? AND nr NOT IN ("
+            " SELECT nr FROM versions WHERE folder_idx = ? AND idx = ? ORDER BY nr DESC LIMIT ?)",
             (*at, *at, KEPT_VERSIONS),
         )
 
@@ -692,13 +710,13 @@ class Vault:
     ) -> None:
         if not self._versioned(conn):
             return
-        for item, replaced_at, blob in conn.execute(
-            "SELECT id, replaced_at, value FROM versions WHERE folder_idx = ? AND idx = ?"
-            " ORDER BY replaced_at, rowid",
+        for nr, item, replaced_at, blob in conn.execute(
+            "SELECT nr, id, replaced_at, value FROM versions WHERE folder_idx = ? AND idx = ?"
+            " ORDER BY nr",
             source,
         ).fetchall():
             one = Earlier(item, replaced_at)
-            conn.execute("DELETE FROM versions WHERE id = ?", (item,))
+            conn.execute("DELETE FROM versions WHERE nr = ?", (nr,))
             try:
                 raw = self._open(EARLIER, version_scope(source, one), blob)
             except VaultError:
@@ -713,8 +731,9 @@ class Vault:
             rows = (
                 conn.execute(
                     "SELECT id, replaced_at FROM versions WHERE folder_idx = ? AND idx = ?"
-                    " AND replaced_at > ? ORDER BY replaced_at DESC, rowid DESC",
-                    (scope, index, _oldest()),
+                    " AND typeof(replaced_at) = 'integer' AND replaced_at BETWEEN ? AND ?"
+                    " ORDER BY nr DESC",
+                    (scope, index, _oldest() + 1, _FAR),
                 ).fetchall()
                 if self._versioned(conn)
                 else []
@@ -755,14 +774,35 @@ class Vault:
             self._keep(conn, at, before[0], raw, start=True)
 
     def forget_versions(self) -> int:
-        """Erase the earlier values that are past their time; how many."""
+        """Erase the earlier values that are past their time, or whose time is damaged; how many.
+        One that a wrong clock dated in the future counts from now on."""
         with self._connection() as conn:
             if not self._versioned(conn):
                 return 0
         with self._connection(write=True) as conn:
-            return conn.execute(
-                "DELETE FROM versions WHERE replaced_at <= ?", (_oldest(),)
+            gone = conn.execute(
+                "DELETE FROM versions WHERE typeof(replaced_at) != 'integer' OR replaced_at <= ?",
+                (_oldest(),),
             ).rowcount
+            now = int(time.time())
+            if now < _LONG_AGO:
+                return gone
+            for nr, scope, index, item, replaced_at, blob in conn.execute(
+                "SELECT nr, folder_idx, idx, id, replaced_at, value FROM versions"
+                " WHERE replaced_at > ?",
+                (now + _AHEAD,),
+            ).fetchall():
+                at, one = (scope, index), Earlier(item, now)
+                try:
+                    raw = self._open(EARLIER, version_scope(at, Earlier(item, replaced_at)), blob)
+                except VaultError:
+                    gone += conn.execute("DELETE FROM versions WHERE nr = ?", (nr,)).rowcount
+                    continue
+                conn.execute(
+                    "UPDATE versions SET replaced_at = ?, value = ? WHERE nr = ?",
+                    (now, self._blob(EARLIER, version_scope(at, one), raw), nr),
+                )
+            return gone
 
     def search(
         self,

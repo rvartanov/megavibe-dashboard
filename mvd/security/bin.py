@@ -350,8 +350,6 @@ def tidy(core: Core, settings: Settings | None = None) -> int:
         vault = Service(settings).vault()
     except NotConfigured:
         return 0
-    if old := vault.forget_versions():
-        core.audit.append("system:mvd", SECRET_ERASE, f"{old} earlier values past their time", "ok")
     held = Bin(core, vault)
     held.settle()
     gone = 0
@@ -370,6 +368,12 @@ def tidy(core: Core, settings: Settings | None = None) -> int:
             gone += 1
     if gone:
         held.settle()
+    try:
+        if old := vault.forget_versions():
+            target = f"{old} earlier values past their time"
+            core.audit.append("system:mvd", SECRET_ERASE, target, "ok")
+    except (VaultError, OSError, sqlite3.Error) as exc:
+        log.warning("earlier values are not erased now: %s", type(exc).__name__)
     try:
         if strays := held.strays():
             log.warning("%d removed vault items are not known in the database", strays)

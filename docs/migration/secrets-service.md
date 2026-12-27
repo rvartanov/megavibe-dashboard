@@ -158,7 +158,9 @@ folders, entries, tokens per kind, live and revoked, with and without expiry, po
 7. Switch the listener to normal mode: the write freeze ends.
 
 **Rollback window: 14 days.** The vault file keeps the SS format, so values written after
-cutover are already readable by SS. During the window the domain also writes every token change
+cutover are already readable by SS. That ends when somebody saves the first
+[details of an item](../domains/security.md#when-the-vault-file-changes) or replaces a value on the Vault page: from then on only
+the backup from before goes back. Leave both until the window is over; programs may write as usual. During the window the domain also writes every token change
 (issue, revoke, expiry cap) back into the SS token tables with valid row seals. Rollback:
 put the security domain in a write freeze (the legacy listener, the vault page and the MCP
 actions refuse writes, and in-flight writes finish), take a consistent final snapshot with the
