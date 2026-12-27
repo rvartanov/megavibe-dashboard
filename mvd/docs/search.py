@@ -61,7 +61,7 @@ def sources(core: Core) -> list[Source]:
         # The register itself shows only that id, so a name needs the right to read names;
         # without it such a field is left out.
         may_name = core.permissions.allowed(who, "core.principal.read")
-        names = {p.id: p.name for p in core.identities.all()} if may_name else {}
+        names = {p.id: p.name for p in core.identities.all(removed=True)} if may_name else {}
         words = [w.casefold() for w in q.words]
         found: list[Hit] = []
         for register in registers.registers():

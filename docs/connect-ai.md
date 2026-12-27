@@ -131,6 +131,43 @@ pauses that one only; the connections of a paused agent stand on their own. On t
 operator connection --data DIR --admin NAME --agent agent-a-2 --of agent-a` (`--of ""` undoes it). In the API: `agent` (an id) when connecting, and
 `PUT /api/core/principals/{id}/connection-of` `{"agent": id or null}`.
 
+## Removing an agent
+
+A paused agent can be removed for good, one on its own page or several at once: Agents, **Paused**,
+**Remove paused agents**. MVD first shows per agent what goes and what stays. It cannot be undone.
+
+| Goes | Stays |
+|---|---|
+| its keys and connections, also an old key of the vault or the hub, which is revoked there too | the audit log, untouched |
+| its roles, single rights and groups | its messages, tasks and pages, with its name |
+| how it is woken, with the key kept for that | the record of what was asked of it and decided |
+| its place in conversations and as receiver of drop boxes | |
+| its open requests; nobody's request becomes a yes by this | |
+
+The agent is then in no list or choice, and nothing can bring it back. Its name stays taken: nobody
+gets it again, so a new agent never stands under the work, the rights or the machine policies of an
+old one. Its paused connections become agents of their own. Files it still had to receive stay in the
+drop box; give a box that has no receiver left a new one.
+
+It takes the right `core.principal.manage` and a fresh strong sign-in of a person; no agent does it.
+These cannot be removed: a person, an active agent, an agent with active connections, MVD's own
+Concierge, and the account of a machine (remove the machine). An agent with a key in the vault stays
+as long as the vault is not available.
+
+On the server, with the same checks:
+
+```bash
+mvd operator remove --data DIR --admin NAME --agent agent-a --agent agent-b
+```
+
+This changes nothing and shows what would go; with `--apply` it removes them. When one of them
+cannot go, none does. Run it where the vault is available, as `mvd serve` has it. In the API:
+`GET /api/core/principals/{id}/removal` and `DELETE /api/core/principals/{id}`.
+
+The account `vault`, under which the keys of the Secrets Service were imported, can go as well.
+Existing keys keep working, the import still knows that it ran, and the old API then makes no new
+keys (`tokens/create` answers 503).
+
 ## Display names
 
 An agent and a role each have a technical name in lower case, which keys, scopes, machine policies

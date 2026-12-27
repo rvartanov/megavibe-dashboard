@@ -390,7 +390,9 @@ class Wakes:
 
     @staticmethod
     def _agent(conn: sqlite3.Connection, principal_id: str) -> None:
-        row = conn.execute("SELECT kind FROM principal WHERE id = ?", (principal_id,)).fetchone()
+        row = conn.execute(
+            "SELECT kind FROM principal WHERE id = ? AND removed_at IS NULL", (principal_id,)
+        ).fetchone()
         if row is None or str(row[0]) != Kind.AGENT.value:
             raise WakeError("wake options are for agent entities")
 

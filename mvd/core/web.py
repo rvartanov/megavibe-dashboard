@@ -948,7 +948,7 @@ def router(core: Core) -> APIRouter:
 
     def target_of(principal_id: str) -> Principal:
         """The principal a route acts on; 404 only after the permission check."""
-        found = core.identities.get(principal_id)
+        found = core.identities.present(principal_id)
         if found is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "unknown principal")
         return found

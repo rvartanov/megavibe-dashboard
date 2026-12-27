@@ -160,7 +160,8 @@ Superseded in wording and layout by [monitoring.md](monitoring.md); the routes b
   (the role `concierge` comes with MVD, `docs/domains/concierge.md`) → connection kind → credential shown once with
   copy-paste instructions per kind. This moves here from the Roles page.
 - Detail: assignments (end one), credentials (renew, revoke; #101/#104 land here), wake
-  (none / webhook / every N minutes, last wake, last seen), last 20 audit entries, deactivate.
+  (none / webhook / every N minutes, last wake, last seen), last 20 audit entries, deactivate. A paused agent can be removed
+  (`#/agents/remove`: one or several, with what goes and what stays before the yes).
 - Machine agents (`mvd-agent`) are not here: they are on Machines. Kind decides the list.
 - Exists: `GET /core/principals`, `PUT /core/principals/{id}/active`,
   `GET/POST /core/principals/{id}/tokens`, `DELETE /core/tokens/{id}`, `GET /core/wake`,

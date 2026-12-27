@@ -30,6 +30,7 @@ from mvd.core.files import FileHost, check_ids, in_audit
 from mvd.core.i18n import LANGUAGES, translate
 from mvd.core.identity import Principal
 from mvd.core.permissions import Holder, Mode, RoleTemplate, strictest
+from mvd.core.removal import Leaving
 from mvd.core.route_tools import route_tool
 from mvd.core.search import Source
 from mvd.core.tools import Tool
@@ -946,6 +947,22 @@ def file_hosts(core: Core) -> list[FileHost]:
     return [FileHost(FILE_KIND, (CREATE, UPDATE), READ, UPDATE, BOARD_MANAGE, scope)]
 
 
+def leaving(core: Core) -> Leaving:
+    """Tasks stay as they are when an agent is removed; the overview says how many are still
+    open on its name, so somebody can take them over."""
+
+    def stays(agent: str) -> dict[str, int]:
+        with core.store.reading() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) FROM task WHERE owner_kind = 'principal' AND owner = ?"
+                " AND closed_at IS NULL",
+                (agent,),
+            ).fetchone()
+        return {"open_tasks": int(row[0])}
+
+    return Leaving(stays=stays)
+
+
 DOMAIN = Domain(
     name="tasks",
     label="domain.tasks",
@@ -960,5 +977,6 @@ DOMAIN = Domain(
     search=sources,
     file_hosts=file_hosts,
     task_port=Port,
+    leaving=leaving,
     order=25,
 )

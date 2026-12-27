@@ -60,6 +60,7 @@ from mvd.communication.conversations import (
     scope_of,
     snippet,
 )
+from mvd.communication.leaving import leaving
 from mvd.communication.questions import (
     CLOSED,
     FIELDS,
@@ -1591,5 +1592,6 @@ DOMAIN = Domain(
     search=sources,
     listen=_listen,
     task_mirrors=lambda core: {MESSAGE: Conversations(core.store).mirror_status},
+    leaving=leaving,
     order=20,
 )

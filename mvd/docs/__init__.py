@@ -44,6 +44,7 @@ from mvd.core.heartbeat import Job
 from mvd.core.identity import Principal
 from mvd.core.links import LinkResolver, Target
 from mvd.core.permissions import RoleTemplate
+from mvd.core.removal import Leaving
 from mvd.core.taskport import WAITING, TaskMirror, TaskPortError
 from mvd.core.tools import Tool
 from mvd.docs import records, review, web
@@ -137,6 +138,20 @@ def _waiting_status(core: Core) -> TaskMirror:
     return write
 
 
+def leaving(core: Core) -> Leaving:
+    """Pages keep the name of who wrote them and who answers for them; the overview says how
+    many a removed agent still answers for."""
+
+    def stays(agent: str) -> dict[str, int]:
+        with core.store.reading() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) FROM docs_page WHERE owner = ?", (agent,)
+            ).fetchone()
+        return {"pages": int(row[0])}
+
+    return Leaving(stays=stays)
+
+
 DOMAIN = Domain(
     name="docs",
     label="domain.docs",
@@ -152,5 +167,6 @@ DOMAIN = Domain(
     links=links,
     search=sources,
     task_mirrors=lambda core: {WAITING: _waiting_status(core)},
+    leaving=leaving,
     order=30,
 )
