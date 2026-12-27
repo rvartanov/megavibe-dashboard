@@ -28,7 +28,7 @@ De eerste mogelijkheid is steeds het advies.
 | 1 | Wat is een module? | **Een eigen programma**, met eigen adres, systeemgebruiker, data en back-up | Code binnen MVD, of de pagina van de tool in een kader. Een fout of lek in één tool raakt dan ook de login en de kluis |
 | 2 | Hoe komen agents erbij? | **MVD geeft de opdracht door**: één adres, één plek voor rechten en goedkeuringen | MVD geeft alleen een token en de agent gaat zelf naar de module. Minder hangt aan MVD, maar elke AI heeft dan per tool een koppeling nodig |
 | 3 | Wat ziet een agent? | **Een knop per actie**, hooguit 20 per module, en alleen wat hij mag | Eén algemene knop "roep een module aan". Kortere lijst, maar een AI-app ziet dan het verschil niet tussen kijken en wijzigen |
-| 4 | Wat loopt er via MVD? | **Alleen beheren en vragen.** Het eigen verkeer van de module gaat er rechtstreeks heen | Alles. MVD wordt dan een flessenhals, en alle tools staan met MVD stil |
+| 4 | Wat loopt er via MVD? | **Alleen beheren en korte opvragingen**, zoals gebruik en status. Het eigen verkeer van de module gaat er rechtstreeks heen | Alles. MVD wordt dan een flessenhals, en alle tools staan met MVD stil |
 | 5 | Een module herstart terwijl de kluis onbereikbaar is | **Hij wacht**, met een verzegelde kopie voor de geheimen die de beheerder aanwijst; voor een gateway is dat verstandig | Van alles een verzegelde kopie: altijd in de lucht, maar meer geheimen buiten de kluis |
 | 6 | De beschrijving van een module verandert | **Elke wijziging behalve het versienummer wacht op een ja** | Alleen als hij meer vraagt. Een veranderde tekst kan dan ongemerkt een AI misleiden |
 | 7 | Wiki | **Later**, zodra lezen tot een deel te beperken is | Nu: een module leest dan de hele wiki |
@@ -134,7 +134,10 @@ De eerste mogelijkheid is steeds het advies.
 15. **Elke doorgegeven opdracht staat in het logboek**, ook kijken: de module, de actie, de vrager en de uitkomst, zonder invoer of
     antwoord. Een wijziging heeft twee regels, gevraagd en gedaan.
 16. **Het eigen verkeer van de module loopt niet via MVD.** Bij een gateway zijn dat de AI-vragen van programma's: die gaan er
-    rechtstreeks heen, met de eigen sleutels van de gateway voor programma's.
+    rechtstreeks heen, met de eigen sleutels van de gateway voor programma's. Een vraag aan een model past vaak ook niet binnen de grenzen van besluit 13.
+    - Dit verkeer mag ook via MCP, op een adres van de module zelf, zodat een programma een vraag aan een model kan stellen. Dat adres
+      biedt geen actie uit het manifest aan, beheert niets en geeft geen geheim. Het is dus geen weg om de rechten per actie heen, en
+      agents vinden alles wat ze beheren nog steeds op het ene adres van MVD.
 17. **Wat een mens op de eigen schermen van de module doet, controleert MVD niet per actie.** In contract 1 is wie `core.service.use`
     op een module heeft daar beheerder, dus geef dat op naam. De module accepteert elders geen rechtstreekse tokens van agents, of zegt dat op
     zijn pagina: anders is dat een weg om de rechten per actie heen.
@@ -185,8 +188,8 @@ De eerste mogelijkheid is steeds het advies.
 | Agents via MCP | stoppen | gaan door, tenzij de actie een geheim nodig heeft dat de module niet heeft |
 | Controles en meldingen erover | stoppen; daarvoor is een wachter buiten MVD nodig | gaan door |
 
-24. **Er is geen nooddeur voor agents.** Een tweede MCP-adres met eigen sleutels zou de weg om alle rechten
-    en goedkeuringen heen zijn. Dringend werk doet een mens op de machine, met de eigen opdracht van de module.
+24. **Er is geen nooddeur voor agents.** Een tweede MCP-adres om te beheren, met eigen sleutels, zou de weg om alle rechten
+    en goedkeuringen heen zijn. Een adres voor het eigen verkeer van de module (besluit 16) is iets anders en werkt door. Dringend werk doet een mens op de machine, met de eigen opdracht van de module.
 25. **Voor geheimen is er wel een, bij een lange storing**: de operator zet het geheim klaar als systemd-credential, zet de bron van de module op
     `local` en herstart hem. De waarde komt uit de wachtwoordbeheerder, niet uit MVD. De kaart van de nooddeur krijgt hier een
     regel voor, en het wordt één keer geprobeerd voordat de oude manier weggaat.

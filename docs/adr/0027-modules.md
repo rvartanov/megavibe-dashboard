@@ -28,7 +28,7 @@ The first option of each is the advice.
 | 1 | What is a module? | **A program of its own**, with its own address, system user, data and backup | Code inside MVD, or its page in a frame. A fault or leak in one tool then reaches the sign-in and the vault |
 | 2 | How do agents reach it? | **MVD passes the call on**: one address, one place for rights and approvals | MVD only hands out a token and the agent calls the module. Less depends on MVD, but every AI needs a connection per tool |
 | 3 | What does an agent see? | **A tool per action**, at most 20 per module, only those it may use | One general "call a module" tool. A shorter list, but an AI app then cannot tell looking from changing |
-| 4 | What goes through MVD? | **Only managing and asking.** The module's own traffic goes straight to it | Everything. MVD becomes a bottleneck, and every tool stops with it |
+| 4 | What goes through MVD? | **Only managing and short look-ups**, such as usage and status. The module's own traffic goes straight to it | Everything. MVD becomes a bottleneck, and every tool stops with it |
 | 5 | A module restarts while the vault cannot be reached | **It waits**, with a sealed copy for the secrets the maintainer points out; for a gateway that is wise | A sealed copy of everything: always up, but more secrets lie outside the vault |
 | 6 | A module's description changes | **Every change except the version number waits for a yes** | Only when it asks for more. Changed text could then mislead an AI unnoticed |
 | 7 | Wiki | **Later**, once reading can be limited to a part | Now: a module can then read the whole wiki |
@@ -134,7 +134,10 @@ The first option of each is the advice.
 15. **Every passed call is in the audit log**, looking too: the module, the action, the caller and the outcome, and no arguments or
     answers. One that changes something has two entries, asked and done.
 16. **The module's own traffic does not pass through MVD.** For a gateway that is the model calls of programs: they go straight
-    to it, with its own keys for programs.
+    to it, with its own keys for programs. A question to a model often does not fit the limits of decision 13 either.
+    - This traffic may also use MCP, on an address of the module itself, so that a program can put a question to a model. That address
+      offers no action of the manifest, manages nothing and gives no secret. So it is no way around the rights per action, and
+      agents still find everything they manage at the one address of MVD.
 17. **What a person does on the module's own screens is not checked per action by MVD.** In contract 1 whoever holds `core.service.use`
     on a module is its administrator, so give that by name. The module accepts no direct agent tokens elsewhere, or says so on
     its page: otherwise that is a way around the rights per action.
@@ -185,8 +188,8 @@ The first option of each is the advice.
 | Agents through MCP | stop | go on, unless the action needs a secret the module does not have |
 | Checks and notices about it | stop; a watcher outside MVD is needed | go on |
 
-24. **There is no emergency door for agents.** A second MCP address with its own keys would be the way around every right
-    and approval. Urgent work is done by a person on the machine, with the module's own command.
+24. **There is no emergency door for agents.** A second MCP address for managing, with its own keys, would be the way around every right
+    and approval. An address for the module's own traffic (decision 16) is something else and goes on. Urgent work is done by a person on the machine, with the module's own command.
 25. **There is one for secrets, for a long outage**: the operator sets the secret as a systemd credential, turns the module's source to
     `local` and restarts it. The value comes from the password manager, not from MVD. The card of the emergency door gets a
     line for this, and it is tried once before the old way goes.
