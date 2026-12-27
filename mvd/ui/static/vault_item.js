@@ -6,7 +6,7 @@ import { formatDateTime, formatDay } from "/static/ds/js/i18n.js";
 import { confirmPart, quietIcon, rights } from "/static/access.js";
 import { bindMove, loadReach, moveForm, reachPart } from "/static/vault_reach.js";
 import { REMOVE } from "/static/vault_bin.js";
-import { API, HIDE_AFTER_MS, bindFields, changedFields, confirmTop, copyLater, detailFields, errorText, fillPassword, itemLink, makeButton, notice, passkeyStep, refused } from "/static/vault_step.js";
+import { API, HIDE_AFTER_MS, bindFields, changedFields, confirmTop, copyLater, detailFields, errorText, fillPassword, itemLink, notice, passkeyStep, refused } from "/static/vault_step.js";
 
 const NAMES = "security.folder.read";
 const post = (ctx, url, body) => ctx.json(url, { method: "POST", body: JSON.stringify(body) });
@@ -44,9 +44,13 @@ const secretPart = (ctx, part, label, copy) => {
 
 const usedPart = (ctx, one) => {
   const { t } = ctx;
-  const lines = (one?.used || []).map((u) => `<li>${esc(t("vault.select.used_by", { name: u.name || t("vault.select.somebody"), when: formatDateTime(u.at) }))}</li>`);
+  const text = { true: "vault.replace.has_new", false: "vault.replace.has_old" };
+  const used = one?.used || [];
+  const lines = used.map((u) => `<li>${esc(t(text[u.new] || "vault.select.used_by", { name: u.name || t("vault.select.somebody"), when: formatDateTime(u.at) }))}</li>`);
+  const waiting = used.filter((u) => u.new === false).length;
+  const after = one?.replaced ? `<p>${esc(t("vault.replace.when", { when: formatDateTime(one.replaced) }))} ${used.length ? esc(t(waiting ? "vault.replace.waiting" : "vault.replace.all_new", { count: waiting })) : ""}</p>` : "";
   const old = (one?.old_addresses || []).map((o) => `${o.folder} / ${o.name}`).join(", ");
-  return `${lines.length ? `<ul>${lines.join("")}</ul>` : `<p class="ds-muted">${esc(t("vault.item.not_used"))}</p>`}${old ? `<p>${esc(t("vault.item.old", { places: old }))}</p>` : ""}`;
+  return `${after}${lines.length ? `<ul>${lines.join("")}</ul>` : `<p class="ds-muted">${esc(t("vault.item.not_used"))}</p>`}${old ? `<p>${esc(t("vault.item.old", { places: old }))}</p>` : ""}`;
 };
 
 function versionsPart(ctx, versions, may) {
@@ -61,6 +65,24 @@ function versionsPart(ctx, versions, may) {
       ${may("security.secret.write") ? confirmPart(ctx, { label: t("vault.version.restore"), named: `${t("vault.version.restore")}: ${label}`, text: t("vault.version.restore_text"), attr: "data-restore" }) : ""}</li>`;
   };
   return `<p>${esc(t(versions.length ? "vault.version.intro" : "vault.version.none"))}</p>${versions.length ? `<ul class="mvd-versions">${versions.map(row).join("")}</ul>` : ""}`;
+}
+
+// Replacing a value, in the order that keeps everything working. MVD ticks off the programs itself,
+// under "Used by"; where a person filled it in, only people know.
+function replaceForm(ctx, facts) {
+  const { t } = ctx;
+  const field = `<label class="ds-field"><span class="ds-label">${esc(t("vault.new_value"))}</span>
+      <textarea class="ds-input mvd-secret-input" name="secret" required maxlength="65536" rows="3" autocomplete="off" autocapitalize="none" spellcheck="false"></textarea></label>`;
+  const save = `<span class="mvd-item__status" role="status"></span>
+      <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("vault.save"))}</button>${button(t("vault.cancel"), "data-cancel")}</div>`;
+  const open = '<form class="mvd-route-form ds-card" data-form="new-value" hidden>';
+  if (facts.kind === "note") return `${open}${field}${save}</form>`;
+  const site = facts.address ? ` ${addressPart(facts.address)}` : "";
+  return `${open}<ol class="mvd-replace">
+    <li><strong>${esc(t("vault.replace.who"))}</strong><div data-who aria-live="polite"></div><p>${esc(t(facts.notes ? "vault.replace.by_hand_notes" : "vault.replace.by_hand"))}</p></li>
+    <li><strong>${esc(t("vault.replace.make"))}</strong>${field}<div class="mvd-form-actions"><button class="ds-btn" type="button" data-make>${esc(t("vault.make"))}</button>${button(t("vault.copy"), "data-copy-new", `${t("vault.copy")}: ${t("vault.new_value")}`)}</div></li>
+    <li><strong>${esc(t("vault.replace.set"))}</strong>${site}<p>${esc(t("vault.replace.set_text"))}</p></li>
+    <li><strong>${esc(t("vault.replace.save"))}</strong><p>${esc(t("vault.replace.save_text"))}</p>${save}</li></ol></form>`;
 }
 
 /** The item in the address of this page, or null. */
@@ -105,11 +127,7 @@ export async function showItem(ctx, ref, said = "") {
     ${secretPart(ctx, "value", secretLabel, true)}
     ${facts.notes ? secretPart(ctx, "notes", t("vault.detail.notes"), false) : ""}
     ${may("security.secret.write") ? `<div class="mvd-form-actions">${button(t("vault.item.new_value"), 'data-open="new-value"')}${button(t("vault.item.change"), 'data-open="details"')}</div>
-    <form class="mvd-route-form ds-card" data-form="new-value" hidden>
-      <label class="ds-field"><span class="ds-label">${esc(t("vault.new_value"))}</span>
-      <textarea class="ds-input mvd-secret-input" name="secret" required maxlength="65536" rows="3" autocomplete="off" autocapitalize="none" spellcheck="false"></textarea></label>${makeButton(ctx)}
-      <span class="mvd-item__status" role="status"></span>
-      <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("vault.save"))}</button>${button(t("vault.cancel"), "data-cancel")}</div></form>
+    ${replaceForm(ctx, facts)}
     <form class="mvd-route-form ds-card" data-form="details" hidden>${detailFields(ctx, facts)}
       <label class="ds-field"><span class="ds-label">${esc(t(facts.notes ? "vault.item.notes_new" : "vault.detail.notes"))}</span>
       <textarea class="ds-input" name="notes" maxlength="8000" rows="3" autocomplete="off" spellcheck="false"></textarea><span class="ds-hint">${esc(t(facts.notes ? "vault.item.notes_keep" : "vault.detail.notes_hint"))}</span></label>
@@ -195,10 +213,19 @@ export async function showItem(ctx, ref, said = "") {
     if (one.elements.kind) one.elements.kind.dispatchEvent(new Event("change"));
   };
   for (const open of root.querySelectorAll("[data-open]")) {
-    open.addEventListener("click", () => {
+    open.addEventListener("click", async () => {
       const one = form(open.dataset.open);
       one.hidden = false;
       one.querySelector("select, textarea").focus();
+      const who = one.querySelector("[data-who]");
+      if (!who) return;
+      try {
+        const { items } = await post(ctx, `${API}/secrets/uses`, { items: [place] });
+        who.innerHTML = usedPart(ctx, items[0]);
+      } catch (error) {
+        if (error.signin) return location.reload();  // in a handler: the sign-in page
+        who.innerHTML = `<p>${esc(errorText(ctx, error))}</p>`;
+      }
     });
   }
   for (const cancel of root.querySelectorAll("[data-cancel]")) {
@@ -210,9 +237,19 @@ export async function showItem(ctx, ref, said = "") {
   }
   if (form("details")) {
     bindFields(form("details"));
-    root.querySelector("[data-make]").addEventListener("click", () => {
+    root.querySelector("[data-make]")?.addEventListener("click", () => {
       fillPassword(form("new-value").elements.secret);
       say(form("new-value"), t("vault.made"));
+    });
+    root.querySelector("[data-copy-new]")?.addEventListener("click", async () => {
+      const { value } = form("new-value").elements.secret;
+      if (!value) return say(form("new-value"), t("vault.replace.empty"));
+      try {
+        await navigator.clipboard.writeText(value);
+        say(form("new-value"), t("vault.copied"));
+      } catch {
+        say(form("new-value"), t("vault.replace.copy_failed"));
+      }
     });
     form("new-value").addEventListener("submit", (event) => {
       event.preventDefault();
@@ -220,7 +257,10 @@ export async function showItem(ctx, ref, said = "") {
       step.run(async () => {
         const body = { ...place, secret: one.elements.secret.value };
         await ctx.json(`${API}/secrets`, { method: "PUT", body: JSON.stringify(body) });
-        await again(t("vault.saved", { name: place.name }));
+        await again(t(facts.kind === "note" ? "vault.saved" : "vault.replace.done", { name: place.name }));
+        // Who still has the old one shows at once.
+        const used = left() ? null : ctx.main.querySelector(".mvd-vault-item [data-used]");
+        if (used) used.open = true;
       }, one, one);
     });
     form("details").addEventListener("submit", (event) => {
@@ -254,7 +294,7 @@ export async function showItem(ctx, ref, said = "") {
     }
   });
   onOpen("[data-used]", async (box) => {
-    const { items } = await post(ctx, `${API}/secrets/uses`, { items: [place] });
+    const { items } = await post(ctx, `${API}/secrets/uses`, { items: [place], replaced: true });
     box.innerHTML = usedPart(ctx, items[0]);
   });
   onOpen("[data-versions]", async (box) => {

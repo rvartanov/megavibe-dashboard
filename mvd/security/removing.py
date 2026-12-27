@@ -13,7 +13,7 @@ No answer, log line or error here holds a value.
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request, status
@@ -25,9 +25,10 @@ from mvd.core.web import CallerDep, perform, person_strong
 from mvd.security import actions
 from mvd.security.actions import folder_scope
 from mvd.security.bin import BinError, Binned
+from mvd.security.looking import Ages, value_reads
 from mvd.security.moving import PRINCIPAL_READ, describe
 from mvd.security.places import InBin, Place, Places
-from mvd.security.reads import HOUR
+from mvd.security.reads import HISTORY_DAYS, HOUR
 from mvd.security.secrets import RESERVED_MESSAGE, reserved
 from mvd.security.vault import VaultNotFound, check_folder
 
@@ -42,6 +43,16 @@ class Item(BaseModel):
 
 class Items(BaseModel):
     items: list[Item] = Field(min_length=1, max_length=200)
+    replaced: bool = False
+
+
+def _has_new(core: Core, key: str, actors: set[str]) -> bool:
+    """Whether this principal is one of those the audit log names, by its whole name."""
+    who = core.identities.get(key)
+    if who is None:
+        return False
+    own = f" {who.kind.value}:{who.name} "
+    return any(own in f" {actor.replace(',', ' ')} " for actor in actors)
 
 
 def _refused(exc: BinError) -> HTTPException:
@@ -183,11 +194,17 @@ def bin_items(core: Core, who: Principal, places: Places) -> dict[str, Any]:
     }
 
 
-def uses(core: Core, who: Principal, places: Places, items: list[Item]) -> dict[str, Any]:
+def uses(
+    core: Core, who: Principal, places: Places, items: list[Item], *, replaced: bool = False
+) -> dict[str, Any]:
     """Per item, of those the caller may see: which programs and agents read it in the last 30
     days, to the hour, and its old addresses. What a person looked at on the page is only in
-    the audit log."""
+    the audit log. With ``replaced`` also when the value was last replaced, if that is less than
+    those days ago, and who has read the new one."""
     places.settle()
+    recent = (datetime.now(UTC) - timedelta(days=HISTORY_DAYS)).isoformat()
+    ages = Ages(core) if replaced else None
+    reads = value_reads(core, recent) if replaced else []
     old = _old_addresses(places)
     found = []
     # Once per folder: its names are read and decrypted for it.
@@ -203,20 +220,29 @@ def uses(core: Core, who: Principal, places: Places, items: list[Item]) -> dict[
                 " GROUP BY principal ORDER BY MAX(hour) DESC, principal",
                 (mark,),
             ).fetchall()
-        found.append(
+        before = old.get((item.folder, item.name), [])
+        used: list[dict[str, Any]] = [
             {
-                "folder": item.folder,
-                "name": item.name,
-                "used": [
-                    {
-                        "name": _named(core, who, p),
-                        "at": _iso(datetime.fromtimestamp(hour * HOUR, UTC)),
-                    }
-                    for p, hour in rows
-                ],
-                "old_addresses": old.get((item.folder, item.name), []),
+                "name": _named(core, who, p),
+                "at": _iso(datetime.fromtimestamp(hour * HOUR, UTC)),
             }
-        )
+            for p, hour in rows
+        ]
+        one: dict[str, Any] = {
+            "folder": item.folder,
+            "name": item.name,
+            "used": used,
+            "old_addresses": before,
+        }
+        if ages is not None:
+            when = ages.replaced.get(mark, "")
+            one["replaced"] = when if when > recent else None
+            if one["replaced"]:
+                marks = {mark, *(places.vault.item_mark(o["folder"], o["name"]) for o in before)}
+                actors = {actor for time, m, actor in reads if m in marks and time > when}
+                for shown, (p, _) in zip(used, rows, strict=True):
+                    shown["new"] = _has_new(core, p, actors)
+        found.append(one)
     return {"items": found, "days": places.bin.days()}
 
 
@@ -249,7 +275,7 @@ def routes(
     @api.post("/secrets/uses")
     def item_uses(body: Items, who: CallerDep) -> dict[str, Any]:
         with errors():
-            return uses(core, who, places(), body.items)
+            return uses(core, who, places(), body.items, replaced=body.replaced)
 
     @api.post("/secrets/remove")
     def remove(body: Item, who: CallerDep, request: Request) -> dict[str, Any]:

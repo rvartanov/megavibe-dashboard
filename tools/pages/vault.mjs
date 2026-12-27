@@ -98,6 +98,7 @@ try {
   await change.locator("[type=submit]").click();
   await change.waitFor({ state: "hidden" }); // drawn again
   await said("shop saved.");
+  await item.locator("[data-used]").getByText("Replaced on").waitFor();
 
   // The value it replaced: seen, and put back.
   await item.locator("[data-versions] summary").first().click();
@@ -170,6 +171,20 @@ try {
   await page.goto(`${base}/#/vault`);
   await folder.locator("summary").first().click();
   await row("test-key").waitFor();
+
+  // Replacing what a program uses: that program still has the old value.
+  await page.goto(`${base}/#/vault?folder=old&item=mail-password`);
+  await item.locator("[data-open=new-value]").click();
+  await change.locator("[data-who]").getByText("program-a").waitFor();
+  await change.locator("[data-copy-new]").click();
+  await change.getByText("There is no new value yet.").waitFor();
+  await change.locator("[data-make]").click();
+  await picture("replace");
+  await change.locator("[type=submit]").click();
+  await item.locator("[data-used]").getByText("program-a has not read the new value yet").waitFor();
+  await picture("replaced");
+  await page.goto(`${base}/#/vault?folder=old`);
+  await row("mail-password").waitFor();
 
   // What to look at: the one that ended, and the two that hold the same value.
   const look = page.locator("[data-look]");

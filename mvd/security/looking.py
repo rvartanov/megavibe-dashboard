@@ -60,6 +60,8 @@ class Ages:
         known = [str(row[0]) for row in (first, brought) if row]
         self.start = max(known) if known else utc_now()
         self._changed: dict[str, tuple[str, bool]] = {}
+        # When each value was last replaced, also by an older one.
+        self.replaced: dict[str, str] = {}
         # A write that was recorded for a folder only: it can have been any item in it.
         self._folder: dict[str, str] = {}
         rows = [
@@ -80,6 +82,8 @@ class Ages:
         if place is None or what.startswith(("details ", "folder create ")):
             return  # not a value
         folder, mark = place
+        if mark is not None:
+            self.replaced[mark] = time
         if mark is not None and what.startswith("restore earlier value "):
             # Older than the value it replaced.
             self._changed[mark] = (self.of(folder, mark)[0], False)
@@ -94,12 +98,33 @@ class Ages:
         if old and new and old[1] and new[1]:
             self._changed[new[1]] = self.of(old[0], old[1])
             self._changed.pop(old[1], None)
+            self.replaced.pop(new[1], None)
+            if old[1] in self.replaced:
+                self.replaced[new[1]] = self.replaced.pop(old[1])
 
     def of(self, folder: str, mark: str) -> tuple[str, bool]:
         """The moment, and whether it is that of the last change or only the earliest known."""
         time, exact = self._changed.get(mark, (self.start, False))
         whole = self._folder.get(folder, "")
         return (whole, False) if whole > time else (time, exact)
+
+
+def value_reads(core: Core, since: str) -> list[tuple[str, str, str]]:
+    """Every read of a value from this moment on, from the audit log: when, the mark of the item
+    and who, as named there. Notes and earlier values are not the value."""
+    found = []
+    for entry in core.audit.search(-1, action=actions.SECRET_READ, since=since):
+        scope, _, what = entry.target.partition(" ")
+        place = split_scope(scope)
+        if (
+            entry.outcome == "ok"
+            and place is not None
+            and place[1] is not None
+            and what.split(" ")[0] == "read"
+            and not what.startswith(("read notes", "read earlier value "))
+        ):
+            found.append((entry.time, place[1], entry.actor))
+    return found
 
 
 def _used(core: Core, since: datetime) -> set[str]:
