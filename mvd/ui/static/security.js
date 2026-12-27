@@ -144,6 +144,7 @@ async function showFolders(ctx, { folder: first = "", said = "" } = {}) {
     folders: folders.filter((f) => !reserved.includes(f)),
     reload: (folder) => loadFolder(cardOf(folder)),
     redraw: async (text) => {
+      if (left()) return;
       await showFolders(ctx);
       status(text);
     },
@@ -213,6 +214,7 @@ async function showFolders(ctx, { folder: first = "", said = "" } = {}) {
     if (button?.dataset.alias) {
       await guarded(async () => {
         await ctx.json(`${API}/aliases/${encodeURIComponent(button.dataset.alias)}`, { method: "DELETE" });
+        if (left()) return;
         await showFolders(ctx);
         status(ctx.t("vault.alias.removed"));
       });
@@ -255,6 +257,7 @@ async function showFolders(ctx, { folder: first = "", said = "" } = {}) {
       const name = form.elements.name.value.trim();
       try {
         await ctx.json(`${API}/folders`, { method: "POST", body: JSON.stringify({ name }) });
+        if (left()) return;
         await showFolders(ctx);
         status(ctx.t("vault.folder.created", { name }));
       } catch (error) {
