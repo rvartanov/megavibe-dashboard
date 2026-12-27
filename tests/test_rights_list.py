@@ -15,10 +15,11 @@ import pytest
 
 from mvd import cli
 from mvd.app import DOMAINS, build_core, rights_list
+from mvd.core import permissions as counting
 from mvd.core import rights_list as listing
 from mvd.core.context import Core
 from mvd.core.identity import Kind, Principal, Restriction
-from mvd.core.permissions import Mode
+from mvd.core.permissions import Mode, RoleTemplate
 from mvd.core.rights_list import Difference, Migrated, NotAList, at, differences
 
 EN = {"MVD_LANG": "en"}
@@ -133,7 +134,7 @@ def test_who_is_paused_or_has_a_role_that_is_off_is_compared_too(core: Core) -> 
     core.permissions.grant_holder(role.holder, by=admin, pattern=READ)
     agent, _, _ = core.roles.connect(role.id, "agent-a", by=admin, days=1)
     awake = _everybody(core)
-    assert awake["asleep"] == {}
+    assert awake["asleep"] == {"people": {}}
 
     def pause(active: bool) -> None:
         core.identities.set_active(agent.id, active)
@@ -147,8 +148,11 @@ def test_who_is_paused_or_has_a_role_that_is_off_is_compared_too(core: Core) -> 
         assert _ways(core, "agent-a") == {}
         assert not [d for d in differences(awake, paused) if d.wider]
         grant = core.permissions.grant_holder(role.holder, by=admin, pattern=WRITE)
-        [more] = [d for d in differences(paused, _everybody(core)) if d.wider]
-        assert (more.name, more.action, more.asleep) == ("agent-a", WRITE, True)
+        more = [d for d in differences(paused, _everybody(core)) if d.wider]
+        assert {(d.name, d.kind, d.action, d.asleep) for d in more} == {
+            ("agent-a", "key", WRITE, True),
+            ("agent-a", "role", WRITE, True),
+        }
         core.permissions.revoke_holder(grant.id)
         change(True)
         again = [d for d in differences(paused, _everybody(core)) if d.wider]
@@ -156,13 +160,51 @@ def test_who_is_paused_or_has_a_role_that_is_off_is_compared_too(core: Core) -> 
         assert not any(d.asleep for d in again)
 
 
-def test_an_agent_that_acts_in_a_role_without_a_key_is_there(core: Core) -> None:
+def test_a_role_that_is_off_does_not_hide_that_another_became_freer(core: Core) -> None:
+    admin = _admin(core)
+    roles = [core.roles.create_role(name, by=admin) for name in ("one", "two", "three")]
+    for role in roles[1:]:
+        core.permissions.grant_holder(role.holder, by=admin, pattern=WRITE, mode=Mode.APPROVE)
+    agent = core.identities.add("agent-a", Kind.AGENT)
+    first, *_ = [core.roles.assign(role.id, by=admin, principal=agent) for role in roles]
+    core.identities.issue_token(agent.id, "key", assignment=first.id)
+    core.identities.set_active(agent.id, False)
+    for role in roles[1:]:
+        core.roles.set_role_active(role.id, False, by=admin)
+    before = _everybody(core)
+    core.permissions.grant_holder(roles[0].holder, by=admin, pattern=WRITE)
+    more = [d for d in differences(before, _everybody(core)) if d.wider and d.kind == "key"]
+    assert [(d.action, d.before, d.after) for d in more] == [(WRITE, "no", "free")]
+
+
+def test_an_agent_acts_in_its_role_with_and_without_a_key(core: Core) -> None:
     admin = _admin(core)
     role = core.roles.create_role("answers", by=admin)
     core.permissions.grant_holder(role.holder, by=admin, pattern=READ)
-    core.roles.connect(role.id, "agent-a", by=admin, days=1, via=None)
+    agent, _, _ = core.roles.connect(role.id, "agent-a", by=admin, days=1, via=None)
+    bare = _everybody(core)
     [way] = _ways(core, "agent-a").values()
     assert (way["way"], way["rights"]) == ("role", {READ: {"": "free"}})
+    # A key that does not carry the role leaves the role in the list, and so does its end.
+    token, _ = core.identities.issue_token(agent.id, "plain")
+    keyed = _everybody(core)
+    assert set(_ways(core, "agent-a")) == {"role", "key"}
+    core.permissions.grant_holder(role.holder, by=admin, pattern=WRITE)
+    [more] = differences(keyed, _everybody(core))
+    assert (more.kind, more.action, more.wider) == ("role", WRITE, True)
+    core.identities.revoke_token(token)
+    assert differences(keyed, bare) == []
+
+
+def test_the_rules_have_a_mark(core: Core, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two lists that a new version made cannot show what that version changes."""
+    was = listing.rules(core.permissions, core.actions)
+    assert _everybody(core)["rules"] == was
+    monkeypatch.setattr(counting, "COUNTING", counting.COUNTING + 1)
+    assert listing.rules(core.permissions, core.actions) != was
+    monkeypatch.undo()
+    core.permissions.add_roles([RoleTemplate("more", "role.admin", ("docs.*",))])
+    assert listing.rules(core.permissions, core.actions) != was
 
 
 def test_a_list_of_what_an_update_will_make_is_no_earlier_list(core: Core) -> None:
@@ -216,7 +258,8 @@ def _list(rights: dict[str, dict[str, str]], actions: list[str] | None = None) -
         "version": "0",
         "migrated": False,
         "actions": actions or [READ, WRITE],
-        "asleep": {},
+        "rules": "",
+        "asleep": {"people": {}},
         "ways": {"token:1": {**way, "rights": rights}},
     }
 
@@ -267,6 +310,8 @@ def test_a_new_way_in_and_a_new_action_count_as_wider() -> None:
         {**_list({}), "actions": None},
         {**_list({}), "actions": [[]]},
         {**_list({}), "migrated": None},
+        {**_list({}), "rules": None},
+        {**_list({}), "asleep": {}},
         {**_list({}), "ways": {"token:1": {"name": "a", "way": "zz", "rights": {}}}},
     ],
 )
@@ -311,7 +356,9 @@ def test_the_command_reads_only_and_keeps_its_file_private(
     capsys.readouterr()
     assert cli.main(["rights", "compare", str(first), str(first)], EN) == 0
     assert cli.main(["rights", "compare", str(second), str(first)], EN) == 0
-    assert "Less, or stricter: 1" in capsys.readouterr().out
+    said = capsys.readouterr().out
+    assert "Less, or stricter: 1" in said
+    assert "by the same rules" in said
     assert cli.main(["rights", "compare", str(first), str(second)], EN) == 1
     out = capsys.readouterr().out
     assert f"agent-a (key): {WRITE}, board:a: no -> free (new way in)" in out

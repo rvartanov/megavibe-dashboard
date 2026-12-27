@@ -72,13 +72,18 @@ def _compare(args: argparse.Namespace, lang: str) -> int:
         return i18n.translate(key, lang, **params)
 
     try:
-        found = rights_list.differences(_read(args.before), _read(args.after))
+        before, after = _read(args.before), _read(args.after)
+        found = rights_list.differences(before, after)
     except rights_list.Migrated:
         print(t("cli.rights.before_migrated"), file=sys.stderr)
         return EXIT_UNREADABLE
     except (OSError, ValueError, RecursionError):
         print(t("cli.rights.not_a_list"), file=sys.stderr)
         return EXIT_UNREADABLE
+    if before["rules"] == after["rules"]:
+        print(t("cli.rights.same_rules"))
+    if after["migrated"]:
+        print(t("cli.rights.after_migrated"))
     wider = [d for d in found if d.wider]
     narrower = [d for d in found if not d.wider]
     for heading, some in (("wider", wider), ("narrower", narrower)):

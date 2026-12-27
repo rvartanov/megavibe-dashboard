@@ -9,8 +9,9 @@ A right changes only at a place that a grant, an exception or the limit of a key
 "everywhere" and each of those places therefore says it for every place: one that nobody named has
 the answer of the nearest named place it lies in. Only a place that differs from that is kept.
 
-A list also says what would hold if everybody who is paused and every role that is off were on
-again (``asleep``), so that a change does not go unseen until then.
+A list also says what would hold if everybody who is paused were on again, and with them each role
+that is off (``asleep``), so that a change does not go unseen until then. One role at a time: a
+strict role that is off must not hide that another one became freer.
 
 The list holds rights as :meth:`Permissions.answers` counts them. Rules that core or a domain adds
 on top are not in it, so a change to one of those shows nothing here: what comes through a role is
@@ -22,12 +23,15 @@ instruction, or with a short signed token of an agent, which counts one of its r
 
 from __future__ import annotations
 
+import hashlib
+import json
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, replace
 from typing import Any
 
+from mvd.core import permissions as counting
 from mvd.core.actions import ActionRegistry
-from mvd.core.identity import Identities, Kind, Principal, acting_roles, direct_roles
+from mvd.core.identity import Identities, Kind, Principal, direct_roles
 from mvd.core.oauth import OAuth
 from mvd.core.permissions import Mode, Permissions
 from mvd.core.storage import Store, utc_now
@@ -39,7 +43,10 @@ WAYS = ("person", "key", "address", "app", "role")
 # From the least to the most freedom.
 _FREEDOM = {NOT: 0, Mode.APPROVE.value: 1, Mode.REPORT.value: 2, Mode.FREE.value: 3}
 
+PEOPLE = "people"  # the first of ``asleep``: everybody on, and the roles as they are
+
 Places = Mapping[str, str]  # place -> mode or NOT
+Ways = dict[str, dict[str, Any]]  # id -> one way in
 
 
 def at(places: Places, place: str) -> str:
@@ -86,30 +93,21 @@ def _ways(
     for who in everyone:
         if who.kind is Kind.PERSON:
             yield f"person:{who.id}", "person", "", who
-    outside = set()
     for token, via, label, who in identities.working_tokens():
-        outside.add(who.id)
         if who.kind is Kind.PERSON and who.restriction is None and who.assignment is None:
             continue  # this person's own session: the line above
         yield f"token:{token}", "address" if via == "url" else "key", label, who
     for grant, who in oauth.working_grants():
-        outside.add(who.id)
         yield f"app:{grant}", "app", "", who
     for who in everyone:
-        if who.kind is Kind.AGENT and who.id not in outside:
-            # MVD's own agent acts in its role without a key.
-            with store.reading() as conn:
-                filled = direct_roles(conn, who.id)
-                if not filled:
-                    continue
-                assignment, _, role = filled[0]
-                roles = acting_roles(conn, who, role)
-            yield (
-                f"role:{who.id}",
-                "role",
-                "",
-                replace(who, assignment=assignment, role=role, roles=roles),
-            )
+        if who.kind is not Kind.AGENT:
+            continue
+        with store.reading() as conn:
+            filled = direct_roles(conn, who.id)
+        for assignment, _, role in filled:
+            # MVD's own agent acts in one role without a key, also when it has keys.
+            acting = replace(who, assignment=assignment, role=role, roles=(role,))
+            yield f"role:{assignment}", "role", "", acting
 
 
 def ways(
@@ -133,6 +131,17 @@ def ways(
     }
 
 
+def rules(permissions: Permissions, actions: ActionRegistry) -> str:
+    """A mark of the code that decides: two lists with the same one do not show what an update
+    changes in how rights are counted, only what changed in the rights."""
+    said = [
+        counting.COUNTING,
+        sorted([r.name, *r.patterns] for r in permissions.roles()),
+        sorted([a.name, a.risk.value, a.person_decides] for a in actions),
+    ]
+    return hashlib.sha256(json.dumps(said).encode()).hexdigest()
+
+
 def everybody(
     copy: Store,
     permissions: Permissions,
@@ -148,20 +157,34 @@ def everybody(
     Only for a ``copy`` of the database that is thrown away: this switches everybody and every role
     on in it, to say what is ``asleep``. ``migrated``: whether this version first had to bring the
     copy up to date, so that the list says what will hold and not what holds."""
-    now = ways(copy, permissions, actions, identities, oauth)
+
+    def asked() -> Ways:
+        return ways(copy, permissions, actions, identities, oauth)
+
+    def other(some: Ways) -> Ways:
+        """Only what differs from now."""
+        return {k: way for k, way in some.items() if now.get(k) != way}
+
+    now = asked()
     with copy.transaction() as conn:
         conn.execute("UPDATE principal SET active = 1 WHERE active = 0 AND removed_at IS NULL")
-        conn.execute("UPDATE role SET active = 1 WHERE active = 0")
-    awake = ways(copy, permissions, actions, identities, oauth)
+        off = [str(r[0]) for r in conn.execute("SELECT id FROM role WHERE active = 0 ORDER BY id")]
+    asleep = {PEOPLE: other(asked())}
+    for role in off:
+        with copy.transaction() as conn:
+            conn.execute("UPDATE role SET active = 1 WHERE id = ?", (role,))
+        asleep[f"role:{role}"] = other(asked())
+        with copy.transaction() as conn:
+            conn.execute("UPDATE role SET active = 0 WHERE id = ?", (role,))
     return {
         "format": FORMAT,
         "made_at": utc_now(),
         "version": version,
         "migrated": migrated,
+        "rules": rules(permissions, actions),
         "actions": sorted(a.name for a in actions),
         "ways": now,
-        # Only what differs from ``ways``.
-        "asleep": {k: way for k, way in awake.items() if now.get(k) != way},
+        "asleep": asleep,
     }
 
 
@@ -195,24 +218,22 @@ class Migrated(ValueError):
     """The earlier list says what a newer version makes of the database, not what held."""
 
 
-Ways = dict[str, dict[str, Any]]
-
-
-def _checked(data: Any) -> tuple[Ways, Ways]:
-    """The ways in as they are, and as they are with everybody switched on."""
+def _checked(data: Any) -> dict[str, Ways]:
+    """What each way in may do: now (""), and each time with somebody or something on."""
     try:
         if data["format"] != FORMAT or not isinstance(data["migrated"], bool):
             raise NotAList
-        if not all(isinstance(a, str) for a in data["actions"]):
+        if not all(isinstance(a, str) for a in [data["rules"], *data["actions"]]):
             raise NotAList
-        for some in (data["ways"], data["asleep"]):
+        now, asleep = data["ways"], data["asleep"]
+        for some in (now, asleep[PEOPLE], *asleep.values()):
             for way in some.values():
                 if not isinstance(way["name"], str) or way["way"] not in WAYS:
                     raise NotAList
                 for places in way["rights"].values():
                     if not places or any(m not in _FREEDOM for m in places.values()):
                         raise NotAList
-        return data["ways"], {**data["ways"], **data["asleep"]}
+        return {"": now, **{k: {**now, **some} for k, some in asleep.items()}}
     except (KeyError, TypeError, AttributeError):
         raise NotAList from None
 
@@ -225,14 +246,13 @@ def differences(before: Any, after: Any) -> list[Difference]:
     if before["migrated"]:
         raise Migrated
     known = set(before["actions"])
-    found = _between(old[0], new[0], known)
-    seen = {(d.way, d.action, d.place, d.before, d.after) for d in found}
-    found += [
-        replace(d, asleep=True)
-        for d in _between(old[1], new[1], known)
-        if (d.way, d.action, d.place, d.before, d.after) not in seen
-    ]
-    return sorted(found, key=lambda d: (d.name, d.way, d.action, d.place, d.asleep))
+    found: dict[tuple[str, ...], Difference] = {}
+    for when in dict.fromkeys(["", PEOPLE, *old, *new]):
+        # A role that is on in one of the two lists, or not there, is counted there already.
+        for d in _between(old.get(when, old[PEOPLE]), new.get(when, new[PEOPLE]), known):
+            key = (d.name, d.way, d.action, d.place, d.before, d.after)
+            found.setdefault(key, replace(d, asleep=when != ""))
+    return [found[key] for key in sorted(found)]
 
 
 def _between(old: Ways, new: Ways, known: set[str]) -> list[Difference]:

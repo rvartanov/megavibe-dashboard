@@ -177,15 +177,16 @@ mvd rights list --data DIR --out before.json
 mvd rights compare before.json after.json
 ```
 
-Make the first list **with the version that runs, before the update**, and the second one after it.
-A newer version says what the update will make of the rights; `compare` refuses that as the first
-list.
+Make the first list **with the version that runs, before the update**, and the second one after the
+updated MVD has started. `compare` refuses a first list from a version that first had to bring the
+database up to date, and says so when both lists count rights by the same rules: then they show what
+changed in the rights, and not what an update changes in how they are counted.
 
 `list` writes down each action, each place and the mode (free, reports, asks first) for every
-person, key, secret address and connected app that works now, and for an agent that acts in a role
-without a key, such as MVD's own Concierge. It also says what would hold if everybody who is paused
-and every role that is off were switched on again. It reads a private copy of the database, also
-while MVD runs, and changes nothing in it; with MVD stopped, SQLite may leave two empty helper files
+person, key, secret address and connected app that works now, and for each role of an agent by
+itself, as MVD's own Concierge acts in one without a key. It also says what would hold if everybody
+who is paused, and then each role that is off, were switched on again. It reads a private copy of the database, also
+while MVD runs, and changes nothing in it; with MVD stopped, SQLite may leave two helper files
 (`-wal`, `-shm`) beside it, so run it as the account that runs MVD. The file holds names of people,
 agents and folders, never a key: only you can read it; remove it when you are done.
 

@@ -307,6 +307,10 @@ class Answer:
 
 NO = Answer(None)
 
+# Raise this with every change to how rights are counted (what :meth:`Permissions.answers` says for
+# the same grants): ``mvd rights compare`` then knows that two lists were made by other rules.
+COUNTING = 1
+
 
 class GrantError(ValueError):
     """A grant request is not acceptable."""
