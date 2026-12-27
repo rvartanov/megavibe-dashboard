@@ -87,10 +87,13 @@ try {
   const change = item.locator("[data-form=new-value]");
   await change.locator("[name=secret]").fill("the first text");
   // The passkey question goes when something else is filled in: the first text is never saved.
-  const old = { status: 403, json: { detail: "seeing or changing a value needs a passkey sign-in" } };
-  await page.route("**/api/security/secrets", (route) => route.fulfill(old), { times: 1 });
-  await change.locator("[type=submit]").click();
-  await change.locator("[data-confirm]").waitFor();
+  // WebKit on Linux has no passkeys, so nothing is asked there.
+  if (await page.evaluate(() => Boolean(window.PublicKeyCredential))) {
+    const old = { status: 403, json: { detail: "seeing or changing a value needs a passkey sign-in" } };
+    await page.route("**/api/security/secrets", (route) => route.fulfill(old), { times: 1 });
+    await change.locator("[type=submit]").click();
+    await change.locator("[data-confirm]").waitFor();
+  }
   await change.locator("[data-make]").click();
   await item.locator("[data-confirm]").waitFor({ state: "hidden" });
   const latest = await change.locator("[name=secret]").inputValue();
