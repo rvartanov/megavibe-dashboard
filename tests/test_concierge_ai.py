@@ -1481,8 +1481,14 @@ def _alone(core: Core, maintainer: Principal, level: str, *rights: str) -> None:
     _on(core, **{ALONE: level})
 
 
-def _spent(core: Core, case: str, amount: int) -> None:
-    """Earlier work on this case, that cost this many dollars this month."""
+def _still(at: datetime) -> Callable[[], datetime]:
+    """A clock that stands still. What counts per day or month needs one clock for the cost and
+    for the look at it: with the real one, midnight can come in between."""
+    return lambda: at
+
+
+def _spent(core: Core, case: str, amount: int, at: datetime) -> None:
+    """Earlier work on this case, that cost this many dollars at this moment."""
     with core.store.transaction() as conn:
         conn.execute(
             "INSERT INTO concierge_ai_job (id, case_id, seq, model, started_at, busy_until,"
@@ -1491,7 +1497,7 @@ def _spent(core: Core, case: str, amount: int) -> None:
         )
         conn.execute(
             "INSERT INTO concierge_ai_cost (job, at, millionths) VALUES (99, ?, ?)",
-            (datetime.now(UTC).isoformat(), amount * 1_000_000),
+            (at.isoformat(), amount * 1_000_000),
         )
 
 
@@ -1658,6 +1664,8 @@ def test_a_look_that_did_not_end_well(
 ) -> None:
     _alone(core, maintainer, "asks")
     case = _case(core)
+    now = datetime.now(UTC) + timedelta(minutes=5)
+    ai = Ai(core, _still(now))
 
     def breaks() -> model.Answer:
         if how == "stopped":
@@ -1666,13 +1674,13 @@ def test_a_look_that_did_not_end_well(
             data = {"check": "web-a", "incident": 1, "how": "recovered"}
             core.events.publish("monitoring.incident.closed", "monitoring", data)
         elif how == "limit":
-            _spent(core, case, 50)
+            _spent(core, case, 50, now)
         else:
             raise RuntimeError("x")
         return _answer("", ADD)
 
     fake(breaks, _answer("now I see"))
-    assert runner.run_once(core, _later(core)) is True
+    assert runner.run_once(core, ai) is True
     if how == "failed":
         assert "could not finish" in _notes(core, case)[0]
     elif how == "limit":
@@ -1680,7 +1688,7 @@ def test_a_look_that_did_not_end_well(
     else:
         assert _notes(core, case) == []
     Ai(core).resume()
-    assert runner.run_once(core, _later(core)) is (how == "stopped")
+    assert runner.run_once(core, ai) is (how == "stopped")
     if how == "stopped":
         assert _notes(core, case) == ["now I see"]
 
@@ -1718,11 +1726,16 @@ def test_one_day_does_not_use_up_the_month(core: Core, maintainer: Principal, fa
     provider = fake(_answer("well"))
     _alone(core, maintainer, "asks")
     case = _case(core)
-    _spent(core, case, 5)  # a tenth of the half of 100
-    assert runner.run_once(core, _later(core)) is False
+    midnight = (datetime.now(UTC) + timedelta(days=2)).replace(
+        hour=0, minute=0, second=0, microsecond=0
+    )
+    _spent(core, case, 5, midnight - timedelta(hours=3))  # a tenth of the half of 100
+    before = Ai(core, _still(midnight - timedelta(seconds=1)))
+    assert runner.run_once(core, before) is False
     assert provider.sent == []
-    tomorrow = Ai(core, lambda: datetime.now(UTC) + timedelta(days=1))
-    assert tomorrow.spent(alone=True, today=True) == 0
+    after = Ai(core, _still(midnight))
+    assert after.spent(alone=True, today=True) == 0
+    assert runner.run_once(core, after) is True  # a new day (UTC), with its own share
 
 
 def test_the_language_of_notes_is_a_setting(core: Core, maintainer: Principal, fake: Any) -> None:
@@ -1780,11 +1793,13 @@ def test_half_of_the_month_stays_for_people(core: Core, maintainer: Principal, f
     provider = fake(_answer("well"))
     _alone(core, maintainer, "asks")
     case = _case(core)
-    _spent(core, case, 49)
-    assert runner.run_once(core, _later(core)) is False
+    now = datetime.now(UTC) + timedelta(minutes=5)
+    _spent(core, case, 49, now)
+    ai = Ai(core, _still(now))
+    assert runner.run_once(core, ai) is False
     assert provider.sent == []
     thread = _ask(core, _person(core, maintainer, "person-a"))
-    assert runner.run_once(core, _later(core)) is True
+    assert runner.run_once(core, ai) is True
     assert _said(core, thread) == ["well"]
 
 
