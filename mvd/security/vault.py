@@ -737,7 +737,8 @@ class Vault:
             rows = (
                 conn.execute(
                     "SELECT CAST(id AS BLOB), replaced_at FROM versions"
-                    " WHERE folder_idx = ? AND idx = ? AND typeof(replaced_at) = 'integer' AND replaced_at BETWEEN ? AND ?"
+                    " WHERE folder_idx = ? AND idx = ? AND typeof(replaced_at) = 'integer'"
+                    " AND replaced_at BETWEEN ? AND ?"
                     " ORDER BY nr DESC",
                     (scope, index, _oldest() + 1, _FAR),
                 ).fetchall()
