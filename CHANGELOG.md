@@ -130,6 +130,8 @@
 - Elk geheim in de kluis heeft een eigen pagina: wat het is, de waarde met Tonen en met Kopiëren zonder te tonen, wie het gebruikte, wie erbij kan, en wijzigen, verplaatsen of verwijderen. MVD kan een sterk wachtwoord maken (#329).
 - The vault keeps the last five values of an item, each for 90 days after it was replaced. A person sees or restores one on the item's page, with a passkey; a program always gets the current value. The first value that a person replaces changes the vault file, and an older MVD refuses it from then on: make a backup of the vault and the database together before this update (#329).
 - De kluis bewaart de laatste vijf waarden van een geheim, elk tot 90 dagen nadat hij is vervangen. Een mens ziet er een of zet die terug op de pagina van het geheim, met een passkey; een programma krijgt altijd de huidige waarde. De eerste waarde die een mens vervangt verandert het kluisbestand, en een oudere MVD weigert het daarna: maak vóór deze update een back-up van kluis en database samen (#329).
+- The Vault page has a list "Look at these": items that ended or end within 30 days, whose value was not changed for half a year, or that no program read for 30 days. On request, with a passkey, MVD says which items hold the same value (#329).
+- De kluispagina heeft een lijst "Kijk hiernaar": geheimen die verlopen zijn of binnen 30 dagen verlopen, die een half jaar niet zijn vervangen, of die 30 dagen door geen programma zijn gelezen. Op verzoek, met een passkey, zegt MVD welke geheimen dezelfde waarde hebben (#329).
 
 ## 0.0.1-alpha.1 - 23-12-2026
 - MVD has version numbers from now on, and release steps: `docs/releases.md` (#236). The first is 0.0.1-alpha.1, shown in Settings > About.

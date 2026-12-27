@@ -34,7 +34,16 @@ from mvd.core.settings import READ as SETTINGS_READ
 from mvd.core.tools import Tool, ToolError
 from mvd.core.web import CallerDep, bad_request, perform
 from mvd.core.web_settings import STRONG, locked, save_one, strong_session
-from mvd.security import actions, describing, github, github_manage, moving, removing, versions
+from mvd.security import (
+    actions,
+    describing,
+    github,
+    github_manage,
+    looking,
+    moving,
+    removing,
+    versions,
+)
 from mvd.security.actions import folder_scope
 from mvd.security.places import InBin, Place, Places
 from mvd.security.reads import Reads, TooManyReads
@@ -691,6 +700,7 @@ def router(core: Core, settings: Settings | None = None) -> APIRouter:
     moving.routes(api, core, places, confirm, _errors)
     removing.routes(api, core, places, confirm, _errors)
     describing.routes(api, core, places, confirm, _errors)
+    looking.routes(api, core, places, confirm, _errors)
 
     def reveal(request: Request, who: Principal) -> None:
         _person_check(core, request, who, reveals)

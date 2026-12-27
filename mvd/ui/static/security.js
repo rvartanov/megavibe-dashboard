@@ -8,6 +8,7 @@ import { figurePage } from "/static/brand.js";
 import { quietIcon, rights } from "/static/access.js";
 import { aliasPart, loadReach, reachPart } from "/static/vault_reach.js";
 import { bindBin, bindPicking, binPart, emptyFolderPart, loadBin, pickBar, pickBox } from "/static/vault_bin.js";
+import { bindLook, lookPart } from "/static/vault_look.js";
 import { addPanel, bindAddPanels } from "/static/add_panel.js";
 import { itemFromHash, showItem } from "/static/vault_item.js";
 import { API, bindFields, changedFields, confirmTop, detailFields, errorText, fillPassword, itemLink, makeButton, needsPasskey, notice, passkeyStep, refused } from "/static/vault_step.js";
@@ -115,7 +116,7 @@ async function showFolders(ctx, { folder: first = "", said = "" } = {}) {
     ${addPanel({ id: "vault-folder-new", label: ctx.t("vault.folder.new"), quiet: true, body: `<form class="mvd-route-form ds-card" data-new-folder>
       <label class="ds-field"><span class="ds-label">${esc(ctx.t("vault.folder.name"))}</span>
       <input class="ds-input" name="name" required maxlength="128" autocomplete="off" spellcheck="false"><span class="ds-hint">${esc(ctx.t("vault.folder.name_hint"))}</span></label>
-      <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(ctx.t("vault.folder.create"))}</button></div></form>` })}<div data-bin-box></div>${old}</div>`;
+      <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(ctx.t("vault.folder.create"))}</button></div></form>` })}${lookPart(ctx)}<div data-bin-box></div>${old}</div>`;
   const root = ctx.main.querySelector(".mvd-vault");
   bindAddPanels(root);
   const folderDetails = [...root.querySelectorAll(".mvd-folder")];
@@ -158,6 +159,7 @@ async function showFolders(ctx, { folder: first = "", said = "" } = {}) {
     bindBin(ctx, binBox, part);
   }
   drawBin(bin);
+  bindLook(ctx, root, part);
 
   async function loadFolder(details) {
     const body = details.querySelector(".mvd-folder__body");

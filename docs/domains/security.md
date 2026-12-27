@@ -201,6 +201,22 @@ it is out of reach at once, and the hourly round of the server erases it. Saving
   the item from being used; `mvd backup verify` counts it.
 - Of its own secrets in `mvd/` MVD keeps none.
 
+## What to look at
+
+The block "Look at these" on the Vault page helps to clear out. It is for a person in the browser (403 `person_only` for a
+token), and shows only items whose name that person may see. Nothing is stored for it, and it changes nothing.
+
+- `GET /look`: per item `why` it is there. `expired` and `soon` (within 30 days) come from its end date; `old`: the value was not
+  changed for 180 days; `unused`: no program or agent read it in 30 days. A login or a note is never `unused`, and a note
+  never `old`: those are for people, and MVD does not see whether a person still uses one.
+- **How old a value is** comes from the audit log, which has every change and every move made through MVD. Of an item without a
+  change in the log MVD only knows that the value was there when the vault was first used in MVD, or was imported (`since`; `exact` is
+  then false). So nothing is called old or unused until that is long enough ago. A restored earlier value is at least as old as the one it
+  replaced; saving the same value again counts as a change.
+- `POST /look/same`: which items hold the same value. It takes a recent passkey sign-in and compares only values that the person may
+  read freely, not those where a read asks first or is reported; the audit log gets one line with how many. The values are compared by hashes with a key that is made for that
+  one time and forgotten. An empty or damaged value counts for nothing.
+
 ## When the vault file changes
 
 **The first details that are saved change the vault file** (schema 4), and so does **the first value that a person replaces**
@@ -536,7 +552,7 @@ reach it, moving it, and removing it to the bin. When the passkey sign-in is old
 for a passkey confirmation in place and then repeats the step.
 
 The folder `mvd/` shows a shield and "Used by MVD itself": its item names without a page or Add,
-and a link to Settings. Under a folder stands who can reach it; at the bottom the bin and the old addresses. Items
+and a link to Settings. Under a folder stands who can reach it; at the bottom [what to look at](#what-to-look-at), the bin and the old addresses. Items
 of a folder can be chosen together, to remove or to move; removing first shows who read them last, and can be undone at once. The page of a role
 has a card Vault: which folders and items the role reaches, reading only or also changing, and whether
 it is free, reports or asks first. The page uses the API above and holds no rights of its
