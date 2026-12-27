@@ -1,6 +1,6 @@
 # ADR 0028: Who, role and right: access that a person can read
 
-- Status: proposed, 27-12-2026; nothing is built. The choices below wait for the maintainer
+- Status: accepted, 27-12-2026, with the advice of all nine choices as they stand below; nothing is built yet
 - Changes: [ADR 0003](0003-roles-and-entities.md) decisions 1, 2, 3, 4, 9, 15 and 19 (see "What changes in ADR 0003"), and that a key renews itself
   ([ADR 0027](0027-modules.md) decision 34)
 - Belongs with: [ADR 0027](0027-modules.md) (modules, and which services one sees), [ADR 0012](0012-vault-by-role.md) (vault by role),
