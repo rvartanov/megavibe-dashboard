@@ -900,20 +900,10 @@ class Identities:
 
     def token_kinds(self) -> dict[str, set[str]]:
         """``{principal id: ways}``: how each principal's working tokens are presented
-        (``bearer``, ``url``). A token bound to an ended assignment does not work."""
-        now = utc_now()
-        with self._store.reading() as conn:
-            rows = conn.execute(
-                "SELECT DISTINCT t.principal, t.via FROM token t"
-                " LEFT JOIN assignment a ON a.id = t.assignment"
-                " WHERE t.revoked_at IS NULL AND (t.expires_at IS NULL OR t.expires_at > ?)"
-                " AND (t.assignment IS NULL OR (a.ended_at IS NULL"
-                " AND (a.ends_at IS NULL OR a.ends_at > ?)))",
-                (now, now),
-            ).fetchall()
+        (``bearer``, ``url``), by the same rules as signing in with them."""
         found: dict[str, set[str]] = {}
-        for principal, via in rows:
-            found.setdefault(str(principal), set()).add(str(via))
+        for _, via, _, who in self.working_tokens():
+            found.setdefault(who.id, set()).add(via)
         return found
 
     def working_tokens(self) -> list[tuple[str, str, str, Principal]]:

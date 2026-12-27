@@ -59,7 +59,7 @@ async function showList(ctx) {
 
 function filledPart(ctx, role, people, may, me) {
   const { t } = ctx;
-  const page = { agent: "#/agents", person: "#/people" };
+  const page = { agent: "#/who", person: "#/who" }; // a machine or group has no page there
   const filled = open(role);
   const rows = filled.map((a) => {
     const name = `<strong>${esc(holderName(a))}</strong>`;
@@ -77,7 +77,7 @@ function filledPart(ctx, role, people, may, me) {
       <label class="ds-field"><span class="ds-label">${esc(t("roles.assign.person"))}</span>
       <select class="ds-select" name="principal">${free.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join("")}</select></label>
       <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("agents.role.give"))}</button></div></form></details>` : ""}
-      <p><a href="#/agents/connect?role=${esc(role.id)}">${esc(t("agents.connect"))}</a></p>`
+      <p><a href="#/who/connect?role=${esc(role.id)}">${esc(t("agents.connect"))}</a></p>`
     : "";
   return `<section class="mvd-mon-section"><h2>${esc(t("roles.assignments"))}</h2>
     ${rows ? `<ul class="mvd-role__list">${rows}</ul>` : `<p class="ds-muted">${esc(t("roles.assignments.empty"))}</p>`}${add}</section>`;

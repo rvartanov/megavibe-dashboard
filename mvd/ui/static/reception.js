@@ -95,7 +95,7 @@ function agentsSection(ctx, [principals, wakes]) {
   const row = (a) => {
     const roles = a.roles ? a.roles.map((r) => r.name).join(", ") || t("reception.agents.no_role") : "";
     const seen = a.last_seen_at ? t("reception.agents.seen", { when: formatDateTime(a.last_seen_at) }) : t("reception.agents.never");
-    return `<li class="mvd-estate__agent"><a href="#/agents/${esc(a.id)}"><strong>${esc(a.name)}</strong></a>${roles ? ` <span>${esc(roles)}</span>` : ""}
+    return `<li class="mvd-estate__agent"><a href="#/who/${esc(a.id)}"><strong>${esc(a.name)}</strong></a>${roles ? ` <span>${esc(roles)}</span>` : ""}
       <span class="ds-muted">${esc([seen, wakeText(ctx, a.wake)].filter(Boolean).join(" · "))}</span></li>`;
   };
   return `${conciergeMissing(principals) ? `<p class="ds-callout ds-callout--info">${esc(t("reception.agents.no_concierge"))}</p>` : ""}

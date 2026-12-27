@@ -15,7 +15,7 @@ const ID = /^[a-z]+_[0-9a-f]+$/;
 export const quietIcon = (ctx, name, label, tone = "") =>
   `<span class="mvd-state${tone ? ` mvd-state--${esc(tone)}` : ""}" role="img" aria-label="${esc(label)}" title="${esc(label)}">${ctx.icons.get(name) || ""}</span>`;
 
-// The second part of an address such as #/agents/p_0a1b, or "" for the list itself.
+// The second part of an address such as #/who/p_0a1b, or "" for the list itself.
 export function idFromHash() {
   const part = location.hash.replace(/^#\/?/, "").split("?")[0].split("/")[1] || "";
   return ID.test(part) ? part : part ? "unknown" : "";

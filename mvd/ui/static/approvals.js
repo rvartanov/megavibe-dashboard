@@ -167,7 +167,7 @@ async function showStanding(ctx) {
       </fieldset>
       <label class="ds-field"><span class="ds-label">${esc(t("standing.days"))}</span><input class="ds-input" name="days" type="number" min="1" max="90" value="30" required></label>
       <button class="ds-btn ds-btn--primary">${esc(t("standing.give"))}</button>
-    </form>` : `<p class="ds-muted">${esc(t("standing.no_agent"))} <a href="#/agents">${esc(t("standing.to_agents"))}</a></p>`}`;
+    </form>` : `<p class="ds-muted">${esc(t("standing.no_agent"))} <a href="#/who">${esc(t("standing.to_agents"))}</a></p>`}`;
   const open = box.querySelector("[data-standing-open]");
   open?.addEventListener("click", () => {
     const form = box.querySelector("[data-standing]");

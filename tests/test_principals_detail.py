@@ -13,6 +13,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from mvd.app import build_core, create_app
+from mvd.concierge import own
 from mvd.core.context import Core
 from mvd.core.identity import Kind, Principal
 from mvd.core.oauth import digest
@@ -527,6 +528,25 @@ def test_a_key_of_an_ended_role_is_no_way_in(core: Core, client: TestClient) -> 
     assert agent.id not in core.identities.token_kinds()
 
 
+def test_an_agent_in_a_role_that_is_off_has_no_way_in(core: Core, client: TestClient) -> None:
+    admin = _admin(core)
+    role = core.roles.create_role("watcher", by=admin)
+    agent, _, _ = core.roles.connect(role.id, "agent-a", by=admin, days=30)
+    own.make_agent(core)
+    mvds = own.agent_id(core)
+
+    def connects() -> dict[str, list[str]]:
+        rows = client.get("/api/core/principals", headers=_bearer(core, admin)).json()
+        return {r["id"]: r["connects"] for r in rows if r["kind"] == "agent"}
+
+    assert connects() == {agent.id: ["bearer"], mvds: ["builtin"]}
+    concierge = core.roles.role_by_name("concierge")
+    assert concierge is not None
+    for one in (role.id, concierge.id):
+        core.roles.set_role_active(one, False, by=admin)
+    assert connects() == {agent.id: [], mvds: []}
+
+
 @pytest.mark.parametrize("paused", [False, True])
 def test_renewing_a_key_takes_every_role_the_agent_has(
     core: Core, client: TestClient, paused: bool
@@ -620,8 +640,8 @@ def test_the_pages_are_in_the_menu_and_served(core: Core, client: TestClient) ->
     headers = _bearer(core, _admin(core))
     menu = client.get("/api/core/nav", headers=headers).json()
     paths = [item["path"] for domain in menu for item in domain["items"]]
-    assert paths.index("/agents") < paths.index("/people") < paths.index("/roles")
-    for name in ("access", "agents", "people", "roles"):
+    assert paths.index("/who") < paths.index("/roles")
+    for name in ("access", "agents", "people", "roles", "who"):
         assert client.get(f"/static/{name}.js").status_code == 200
 
 

@@ -6,7 +6,7 @@ import { esc } from "/static/ds/js/nav.js";
 import { rightRows } from "/static/access.js";
 import { agentShown, roleShown } from "/static/actor.js";
 
-const PAGES = { role: "#/roles", principal: "#/agents", group: "#/people" };
+const PAGES = { role: "#/roles", principal: "#/who", group: "#/who" };
 
 export function givenCard(ctx, g) {
   const { t } = ctx;

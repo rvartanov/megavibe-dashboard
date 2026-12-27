@@ -148,6 +148,8 @@
 - `mvd rights list` schrijft op wat elke persoon, sleutel en gekoppelde app mag, waar en hoe; `mvd rights compare` zegt wat er tussen twee van die lijsten verschilt. Niemands rechten veranderen (ADR 0028).
 - The page of a person and of an agent says in plain words what they may do, for each part of MVD (look, work, manage, and what comes on top), and through which role or right. The exact rights stand under Show details (ADR 0028).
 - De pagina van een persoon en van een agent zegt in gewone woorden wat die mag, per onderdeel van MVD (kijken, werken, beheren, en wat daar bovenop komt), en via welke rol of welk recht. De precieze rechten staan onder Toon details (ADR 0028).
+- One page Who takes the place of Agents and People: people, AIs and programs, and machines in one list. Who is off or has no working connection is folded away with a number, and who was not used for 90 days gets a warning. Old addresses lead to it (ADR 0028).
+- Eén pagina Wie komt in de plaats van Agents en Mensen: mensen, AI's en programma's, en machines in één lijst. Wie uit staat of geen werkende koppeling heeft staat ingeklapt met een aantal, en wie 90 dagen niet is gebruikt krijgt een waarschuwing. Oude adressen komen hier uit (ADR 0028).
 
 ## 0.0.1-alpha.1 - 23-12-2026
 - MVD has version numbers from now on, and release steps: `docs/releases.md` (#236). The first is 0.0.1-alpha.1, shown in Settings > About.

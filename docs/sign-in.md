@@ -31,7 +31,7 @@ People sign in to MVD in one of these ways (ADR 0001, ADR 0010):
   `log_output`), the password or the authenticator key ends up in that recording: start it there from a
   shell that is not recorded.
 - **A first link from a maintainer.** `POST /api/core/principals/{id}/link` makes the same
-  kind of one-time link, as People › Add person and the page of a person do, for another
+  kind of one-time link, as Who › Add person and the page of a person do, for another
   person who cannot sign in yet (no passkey, password,
   authenticator or confirmed mail address of their own), and returns its path once, to put
   behind MVD's address. It needs `core.principal.link` (risky, never proposed; `mvd init

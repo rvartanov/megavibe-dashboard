@@ -81,7 +81,7 @@ try {
   const token = `mvd_${"A-b_".repeat(10)}`;
   const principal = await page.evaluate(async () => (await (await fetch("/api/core/principals")).json()).find((p) => p.kind === "agent").id);
   await page.route("**/api/core/estate/roles/*/connections", (route) => route.fulfill({ json: { via: "bearer", assignment: "as_made-up", principal, token } }));
-  await go("#/agents/connect");
+  await go("#/who/connect");
   await page.locator("details:has(form[data-connect]) > summary").first().click();
   await page.locator("form[data-connect] input[name=name]").fill("agent-a");
   await page.locator("form[data-connect] button[type=submit]").click();
