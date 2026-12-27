@@ -1,0 +1,176 @@
+// What the pages of the vault share: the words for an error, the passkey question that a step may
+// need, copying, and the fields of an item (mvd/security/details.py). Plain ES module, no build step.
+import { esc } from "/static/ds/js/nav.js";
+
+export const API = "/api/security";
+export const HIDE_AFTER_MS = 60_000;
+export const KINDS = ["login", "key", "file", "note"];
+// The server's reason when the passkey sign-in is too old (mvd/security/web.py CONFIRM_AGAIN).
+const CONFIRM_PREFIX = "seeing or changing a value needs a passkey sign-in";
+const MOVE_ERRORS = ["same_place", "no_such_folder", "old_address", "moved_meanwhile", "too_many_exceptions", "move_widens", "a_person_accepts", "not_yours_to_give", "still_moving"];
+
+export const needsPasskey = (error) =>
+  error?.status === 403 && (error.detail?.code === "strong_sign_in" || (typeof error.detail === "string" && error.detail.startsWith(CONFIRM_PREFIX)));
+
+export function errorText(ctx, error) {
+  if (MOVE_ERRORS.includes(error?.detail?.code)) return ctx.t(`vault.move.error.${error.detail.code}`);
+  if (["in_bin", "by_old_address", "folder_not_empty", "value_gone"].includes(error?.detail?.code)) return ctx.t(`vault.error.${error.detail.code}`);
+  if (error?.detail?.code === "reserved_folder") return ctx.t("vault.reserved.explain");
+  if (error?.detail?.code === "approval_required") return ctx.t("vault.error.approval_required");
+  if (needsPasskey(error)) return ctx.t("vault.confirm.needed");
+  return ctx.t(
+    {
+      400: "vault.error.invalid",
+      403: "vault.error.forbidden",
+      404: "vault.error.not_found",
+      409: "vault.error.exists",
+      429: "vault.error.too_many",
+      503: "vault.error.unavailable",
+    }[error?.status] || "vault.error.generic",
+  );
+}
+
+// What the next page of the vault says once: not in the address, or a reload would say it again.
+export const notice = { text: "" };
+
+export const itemLink = (folder, name) => `#/vault?${new URLSearchParams({ folder, item: name })}`;
+
+/** Where the passkey question stands when no step needs it. */
+export const confirmTop = (ctx) => `<div class="mvd-vault-top">
+    <div class="ds-callout ds-callout--info mvd-confirm" hidden>${ctx.icons.get("shield") || ""}<div class="ds-callout__body"><p>${esc(ctx.t("vault.confirm.needed"))}</p>
+      <button class="ds-btn ds-btn--primary" type="button" data-confirm>${esc(ctx.t("vault.confirm.button"))}</button></div></div></div>`;
+
+/** Run a step; when the passkey sign-in is too old, offer it and repeat the step after.
+    `say(row, text)` tells how it went; `under(row)` is the place in a row for the question, so it
+    shows where the person tapped and not only at the top of the page. */
+export function passkeyStep(ctx, root, { say, under }) {
+  const box = root.querySelector(".mvd-confirm");
+  // The one step waiting for a confirmation, and the edit form it came from (if any).
+  let retry = null;
+  let retryForm = null;
+  let retryRow = null;
+  // The callout goes back to the top whenever it is not needed or its row is redrawn, so a
+  // redraw never takes it out of the page.
+  const drop = () => {
+    retry = null;
+    retryForm = null;
+    retryRow = null;
+    box.hidden = true;
+    root.querySelector(".mvd-vault-top").append(box);
+  };
+  async function run(step, form = null, row = null) {
+    drop();
+    say(row, "");
+    try {
+      await step();
+      box.hidden = true;
+    } catch (error) {
+      if (error.signin) return location.reload();  // in a handler: the sign-in page
+      if (needsPasskey(error) && ctx.passkey) {
+        retry = step;
+        retryForm = form;
+        retryRow = row;
+        if (row?.isConnected) under(row).append(box);
+        box.hidden = false;
+        box.querySelector("button").focus();
+        say(null, "");  // the callout says it, once
+        return;
+      }
+      say(row, errorText(ctx, error));
+    }
+  }
+  // Something else was filled in: that waits for its own Save, the question for the old text goes.
+  root.addEventListener("input", (event) => { if (retryForm?.contains(event.target)) drop(); });
+  box.querySelector("[data-confirm]").addEventListener("click", async () => {
+    try {
+      await ctx.passkey();
+    } catch {
+      say(retryRow, ctx.t("vault.confirm.failed"));
+      return;
+    }
+    box.hidden = true;
+    const step = retry;
+    const form = retryForm;
+    const row = retryRow;
+    drop();
+    say(row, ctx.t("vault.confirm.done"));
+    // Never repeat a write whose form was closed or emptied since.
+    if (step && (!form || (form.isConnected && !form.hidden))) await run(step, form, row);
+  });
+  return { run, drop, box, waitsFor: (form) => retryForm === form };
+}
+
+/** Put a text that is still on its way on the clipboard. Safari only allows that when the
+    clipboard is asked at the tap itself, so it gets the promise. */
+export async function copyLater(text) {
+  if (window.ClipboardItem && navigator.clipboard?.write) {
+    const blob = text.then((found) => new Blob([found], { type: "text/plain" }));
+    blob.catch(() => null);
+    try {
+      await navigator.clipboard.write([new ClipboardItem({ "text/plain": blob })]);
+      return;
+    } catch {
+      await text;  // its own error says more than the clipboard's
+    }
+  }
+  await navigator.clipboard.writeText(await text);
+}
+
+// -- the fields of an item ---------------------------------------------------------------------
+
+export function detailFields(ctx, facts = {}) {
+  const { t } = ctx;
+  const line = (name, max, type = "text") => `<label class="ds-field"${name === "user" && facts.kind !== "login" ? " hidden" : ""} data-field="${name}"><span class="ds-label">${esc(t(`vault.detail.${name}`))}</span>
+    <input class="ds-input" name="${name}" type="${type}" maxlength="${max}" value="${esc(facts[name] || "")}" autocomplete="off" autocapitalize="none" spellcheck="false">${["address", "about"].includes(name) ? `<span class="ds-hint">${esc(t(`vault.detail.${name}_hint`))}</span>` : ""}</label>`;
+  return `<label class="ds-field"><span class="ds-label">${esc(t("vault.detail.kind"))}</span>
+    <select class="ds-select" name="kind"><option value="">${esc(t("vault.kind_of.none"))}</option>${KINDS.map((k) => `<option value="${k}"${facts.kind === k ? " selected" : ""}>${esc(t(`vault.kind_of.${k}`))}</option>`).join("")}</select></label>
+    ${line("user", 256)}${line("address", 512)}${line("about", 500)}${line("expires", 10, "date")}`;
+}
+
+export function bindFields(form) {
+  const user = form.querySelector("[data-field=user]");
+  form.elements.kind.addEventListener("change", () => {
+    user.hidden = form.elements.kind.value !== "login";
+  });
+}
+
+/** What the person changed, as the server wants it; empty when nothing did. */
+export function changedFields(form, facts = {}) {
+  const found = {};
+  for (const name of ["kind", "user", "address", "about", "expires"]) {
+    const value = name === "user" && form.elements.kind.value !== "login" ? "" : form.elements[name].value.trim();
+    if (value !== (facts[name] || "")) found[name] = value;
+  }
+  if (found.user) found.kind = "login";  // a user name goes with its kind
+  return found;
+}
+
+/** Say which field the server refused, and go there. */
+export function refused(ctx, form, error) {
+  const why = String(error.detail?.message || error.detail || "");
+  const name = ["address", "expires", "notes", "about", "user", "kind"].find((one) => why.includes(one));
+  for (const field of form.elements) field.removeAttribute("aria-invalid");
+  const field = form.elements[name];
+  if (!field) return ctx.t("vault.item.invalid");
+  field.setAttribute("aria-invalid", "true");
+  field.focus();
+  return ctx.t(name === "address" ? "vault.item.invalid_address" : "vault.item.invalid_field", { field: ctx.t(`vault.detail.${name}`) });
+}
+
+// Without letters and digits that look alike; 24 of these 57 are about 140 bits.
+const LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
+function makePassword(length = 24) {
+  const found = [];
+  while (found.length < length) {
+    for (const byte of crypto.getRandomValues(new Uint8Array(length))) {
+      // Bytes past the last whole round would favour the first letters.
+      if (byte < 256 - (256 % LETTERS.length) && found.length < length) found.push(LETTERS[byte % LETTERS.length]);
+    }
+  }
+  return found.join("");
+}
+export function fillPassword(field) {
+  field.value = makePassword();
+  field.dispatchEvent(new Event("input", { bubbles: true }));
+}
+export const makeButton = (ctx) => `<div class="mvd-form-actions"><button class="ds-btn" type="button" data-make>${esc(ctx.t("vault.make"))}</button></div>`;

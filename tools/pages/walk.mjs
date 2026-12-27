@@ -12,7 +12,7 @@ import axe from "axe-core";
 import { TRUST, launch, name } from "./browser.mjs";
 
 const [base, state] = process.argv.slice(2);
-const MOST = 300; // A page that links to itself in ever new ways must not keep this running.
+const MOST = 330; // A page that links to itself in ever new ways must not keep this running.
 const ALL_VIEWS = [
   { name: "phone", viewport: { width: 390, height: 844 }, locale: "nl-NL", colorScheme: "light" },
   { name: "desktop", viewport: { width: 1280, height: 900 }, locale: "en-GB", colorScheme: "dark" },
@@ -110,7 +110,7 @@ async function walk(browser, view, texts) {
   const seen = new Set();
   const todo = (await page.evaluate(look, texts)).links;
   if (todo.length < 5) say("the menu is missing");
-  todo.push("#/account");
+  todo.push("#/account", "#/vault?folder=demo&item=mail-password"); // the item where vault.mjs left it
   while (todo.length && seen.size < MOST) {
     const next = todo.shift();
     if (seen.has(next)) continue;

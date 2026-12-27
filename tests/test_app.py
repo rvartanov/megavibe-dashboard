@@ -18,6 +18,7 @@ from mvd.core.context import Core
 from mvd.core.domain import NavItem
 from mvd.core.i18n import catalogue
 from mvd.core.identity import Kind, Restriction
+from mvd.security.details import KINDS
 from mvd.ui import STATIC
 from mvd.ui.pages import Release
 
@@ -472,33 +473,27 @@ def test_the_vault_has_its_own_address_and_the_old_one_goes_there(
     assert 'href="#/settings?card=vault"' in client.get("/static/security.js").text
 
 
-@pytest.mark.parametrize("language", ["en", "nl"])
-def test_the_vault_buttons_are_named_by_the_word_on_them(language: str) -> None:
-    """Voice control needs the visible word in the accessible name (WCAG 2.5.3)."""
-    texts = catalogue(language)
-    for key in ("vault.show", "vault.change"):
-        assert texts[f"{key}_named"].startswith(texts[key])
-
-
-def test_the_vault_page_is_served_with_its_texts(client: TestClient) -> None:
-    import json
+def test_the_vault_pages_are_served_with_their_texts(client: TestClient) -> None:
     import re
-    from pathlib import Path
 
-    from mvd.core import i18n
-
-    page = client.get("/static/security.js")
-    assert page.status_code == 200
-    assert "export async function showSecurity" in page.text
+    names = ("security.js", "vault_item.js", "vault_step.js", "vault_bin.js", "vault_reach.js")
+    pages = {name: client.get(f"/static/{name}").text for name in names}
+    assert "export async function showSecurity" in pages["security.js"]
+    item = pages["vault_item.js"]
     # A shown value is only ever set as a field value, never put into markup.
-    assert ".value = value" in page.text
-    assert "${value}" not in page.text
-    keys = set(re.findall(r'ctx\.t\(\s*"([a-z0-9_.]+)"', page.text))
-    keys |= set(re.findall(r'"(vault\.error\.[a-z_]+)"', page.text))
-    folder = Path(i18n.__file__).parent
+    assert "field.value = text" in item
+    assert "${text}" not in item
+    # Voice control needs the visible word first in the accessible name (WCAG 2.5.3).
+    for word in ("show", "hide"):
+        assert f'`${{t("vault.{word}")}}: ${{label}}`' in item
+    source = "".join(pages.values())
+    keys = set(re.findall(r'\bt\(\s*"(vault\.[a-z0-9_.]+)"', source))
+    keys |= set(re.findall(r'"(vault\.(?:error|item)\.[a-z_]+)"', source))
+    fields = ("kind", "user", "address", "address_hint", "about", "about_hint", "expires")
+    keys |= {f"vault.detail.{name}" for name in fields}
+    keys |= {f"vault.kind_of.{name}" for name in KINDS}
     for lang in ("en", "nl"):
-        texts = json.loads((folder / f"{lang}.json").read_text(encoding="utf-8"))
-        assert sorted(k for k in keys if k not in texts) == [], lang
+        assert sorted(keys - set(catalogue(lang))) == [], lang
 
 
 def test_the_concierge_page_is_in_the_menu_with_its_texts(core: Core, client: TestClient) -> None:

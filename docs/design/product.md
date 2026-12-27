@@ -140,7 +140,7 @@ Superseded in wording and layout by [monitoring.md](monitoring.md); the routes b
   Vault (status and how to fix); the reserved folder `mvd/` (section 3.2) is shown with a
   lock and "used by MVD itself".
 - Exists: `/security/folders`, `/folders/{f}/items`, `/secrets/read`, `PUT /secrets`,
-  `/search`. Missing: nothing.
+  `/search`. An item has its own page ([ADR 0026](../adr/0026-vault-redesign.md)). Missing: nothing.
 
 ### 2.7 Concierge (`#/concierge`, tabs Cases · Conversations · Proposals)
 - Purpose: what the Concierge watches, what was said, what it is asked to decide.

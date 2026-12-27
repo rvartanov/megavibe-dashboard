@@ -309,6 +309,9 @@ class Seed:
         vault.create_folder("old")
         for name in ("mail-password", "test-key", "unused-token"):
             vault.put("old", name, "made-up")
+        facts = {"kind": "login", "user": "person-a", "address": "https://mail.example.test"}
+        about = {"about": "Sends the invoices", "expires": "2026-01-31"}
+        vault.describe("old", "mail-password", facts | about, "made-up note")
         for right in ("remove", "erase", "move"):
             pattern = f"security.secret.{right}"
             self.core.permissions.grant(admin, by=admin, bootstrap=True, pattern=pattern)

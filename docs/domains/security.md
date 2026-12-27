@@ -504,13 +504,18 @@ both. A new grant has mode `free` unless you choose another. The hard limits tha
 ## The Vault page
 
 `#/vault` in the dashboard (menu Vault; the old `#/security` goes there) shows the folders a person may see, each with how many items they may see in it, and, when a folder opens, its
-item names. A value appears only after a tap on Show, in a read-only field with Copy (the exact stored value) and Hide,
-and hides itself after a minute; it is never kept when the page changes. Change and Add an
-item use an explicit Save; values keep their line breaks (a key file, for example). When the passkey sign-in is older than five minutes, the page asks
-for a passkey confirmation in place and then repeats the step. Search looks in names only.
-The folder `mvd/` shows a shield and "Used by MVD itself": its item names without Show,
-Change or Add, and a link to Settings. Under each item stands who can reach it, with a form to
-move it; under a folder who can reach the folder; at the bottom the bin and the old addresses. Items
+item names. Search looks in names and in the details of an item, never in values or notes. Adding an item
+takes a name, a value and, if wanted, its details; MVD can make a strong password (24 letters and digits, in the browser).
+
+Each item has a page of its own, `#/vault?folder=F&item=N`; an old address goes on to the new one. It shows the details,
+with Copy for the user name, and the value and the notes only after a tap on Show; they hide themselves after a minute and are
+never kept when the page changes. Copy puts the value on the clipboard without showing it, and counts as a read like Show. Below
+stand changing the value or the details (an explicit Save; line breaks are kept), who used the item, who can
+reach it, moving it, and removing it to the bin. When the passkey sign-in is older than five minutes, the page asks
+for a passkey confirmation in place and then repeats the step.
+
+The folder `mvd/` shows a shield and "Used by MVD itself": its item names without a page or Add,
+and a link to Settings. Under a folder stands who can reach it; at the bottom the bin and the old addresses. Items
 of a folder can be chosen together, to remove or to move; removing first shows who read them last, and can be undone at once. The page of a role
 has a card Vault: which folders and items the role reaches, reading only or also changing, and whether
 it is free, reports or asks first. The page uses the API above and holds no rights of its

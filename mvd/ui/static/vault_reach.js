@@ -49,13 +49,12 @@ export const loadReach = (ctx, place) => ctx.json(`${API}/reach?${new URLSearchP
 export function moveForm(ctx, folder, name, folders) {
   const { t } = ctx;
   return `<form class="mvd-route-form" data-move>
-    <h3>${esc(t("vault.move.title"))}</h3>
     <label class="ds-field"><span class="ds-label">${esc(t("vault.move.folder"))}</span>
     <select class="ds-select" name="to_folder">${folders.map((f) => `<option value="${esc(f)}"${f === folder ? " selected" : ""}>${esc(f)}</option>`).join("")}</select></label>
     <label class="ds-field"><span class="ds-label">${esc(t("vault.move.name"))}</span>
     <input class="ds-input" name="to_name" required maxlength="128" value="${esc(name)}" autocomplete="off" spellcheck="false"><span class="ds-hint">${esc(t("vault.move.hint"))}</span></label>
     <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("vault.move.plan"))}</button></div>
-    <div data-plan aria-live="polite"></div></form>`;
+    <span class="mvd-item__status" role="status"></span><div data-plan aria-live="polite"></div></form>`;
 }
 
 function changeRow(ctx, one) {
@@ -97,12 +96,13 @@ export function bindMove(ctx, box, place, run, done) {
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     event.stopPropagation();
-    const body = wanted();
     show.innerHTML = "";
     run(async () => {
+      const body = wanted();
       show.innerHTML = await planPart(ctx, body);
       for (const button of show.querySelectorAll("[data-go]")) {
         button.addEventListener("click", () => run(async () => {
+          if (!button.isConnected) return; // another place was chosen since
           await send(ctx, `${API}/secrets/move`, "POST", { ...body, ...JSON.parse(button.dataset.go) });
           await done(body);
         }, form));
