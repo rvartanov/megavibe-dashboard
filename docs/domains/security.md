@@ -7,7 +7,7 @@ exposed. It replaces the Secrets Service; the move follows
 ## The vault
 
 - **Its own file and key.** The vault is one SQLite file in its own private directory
-  (`MVD_VAULT_DIR`, mode 0700, the file 0600), in the Secrets Service format (schema 3, and 4 from the first
+  (`MVD_VAULT_DIR`, mode 0700, the file 0600), in the Secrets Service format (schema 3, and 4 or 5 from the first
   [details](#details-of-an-item) on). The
   32-byte master key comes from the file `MVD_VAULT_KEY_FILE` or, under systemd, the credential
   `vault-master`; it is never stored next to the vault or in MVD's own database. Without
@@ -185,8 +185,28 @@ program gets stays the same one field.
   them with a line in the log, and saving starts afresh. `mvd backup verify` counts them.
 - **Over MCP:** `vault_search` with `details` = true, `vault_details`, `vault_describe`, and `vault_read` with `part` = `notes`. The Concierge's AI gets none of them.
 
-**The first details that are saved change the vault file** (schema 4). An older MVD and the Secrets Service refuse it
-from then on, because they would lose the details without a word. An update alone changes nothing in the file. So before
+## Earlier values
+
+When a value is replaced, the old one is kept: the last five of an item, each for 90 days after it was replaced. Then
+it is out of reach at once, and the hourly round of the server erases it. Saving the same value again keeps nothing extra.
+
+- **Only a person** sees or restores one, in the browser, with a recent passkey sign-in (403 `person_only` for a token or an
+  agent). A program always gets the current value. There is no MCP tool for it, and the old API does not know them.
+- `POST /secrets/versions` (the right to see the name) lists when each was replaced and until when it is kept;
+  `.../read` takes the right to read the value and counts against the values a person may see in a minute; `.../restore`
+  takes the right to write it. The value that a restore replaces is kept in turn.
+- **They belong to the item:** a move and the bin take them along, erasing ends them. Whoever gets the right to read an
+  item can see its earlier values too.
+- **Encrypted** like the value, and bound to the item and to the moment it was replaced. A damaged one never keeps
+  the item from being used; `mvd backup verify` counts it.
+- Of its own secrets in `mvd/` MVD keeps none.
+
+## When the vault file changes
+
+**The first details that are saved change the vault file** (schema 4), and so does **the first value that a person replaces**
+in the browser (schema 5). Until then a program that replaces a value leaves the file as it is, and nothing earlier is kept; once
+it is at schema 4 or 5, what programs replace is kept too. An older MVD and the Secrets Service refuse the file
+from then on, because they would lose this without a word. An update alone changes nothing in the file. So before
 the first use make a [backup](../backup.md) of the vault and the database together, and wait until the
 [rollback window](../migration/secrets-service.md) of the Secrets Service is over.
 

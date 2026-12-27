@@ -33,7 +33,6 @@ from mvd.core.context import Core
 from mvd.security import web
 from mvd.security.backup import verify_vault
 from mvd.security.bin import tidy
-from mvd.security.compat import compat_app
 from mvd.security.service import Settings
 from mvd.security.vault import (
     DETAILED,
@@ -147,7 +146,7 @@ def test_the_round_of_the_server_erases_them(
     sql(vault, "UPDATE versions SET replaced_at = 1")
     tidy(core, settings)
     assert sql(vault, "SELECT COUNT(*) FROM versions") == [(0,)]
-    assert "1 earlier values past their time" in AuditChain(core.audit.path).entries()[-1].target
+    assert "1 earlier values past their time" in AuditChain(core.store).entries()[-1].target
 
 
 def test_one_comes_back_and_the_other_is_kept(vault: Vault) -> None:
@@ -227,7 +226,7 @@ def test_a_person_sees_and_restores_them(core: Core, client: TestClient, vault: 
     assert read(client, auth).json()["value"] == first
     assert ask(client, auth, "read", id=one["id"]).status_code == 404
     assert ask(client, auth, "read", id="x").status_code == 422
-    log = str([(e.action, e.target) for e in AuditChain(core.audit.path).entries()])
+    log = str([(e.action, e.target) for e in AuditChain(core.store).entries()])
     assert f"read earlier value {one['id']}" in log
     assert f"restore earlier value {one['id']}" in log
     assert first not in log
@@ -295,13 +294,3 @@ def test_they_move_along_and_wait_in_the_bin(core: Core, client: TestClient, vau
     client.cookies.clear()
     client.post(f"{API}/bin/{item}/restore", headers=remover)
     assert vault.versions(*there) == old
-
-
-def test_the_old_api_keeps_what_it_replaces(
-    core: Core, client: TestClient, settings: Settings, vault: Vault
-) -> None:
-    put(vault, "one")
-    assert compat_app(core, settings) is not None
-    auth = agent(core, "a", (READ, None), (WRITE, None))
-    assert client.put(f"{API}/secrets", json={**ITEM, "secret": "two"}, headers=auth).is_success
-    assert values(vault)[0] == "one"

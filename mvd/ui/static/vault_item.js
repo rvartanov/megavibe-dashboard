@@ -49,6 +49,20 @@ const usedPart = (ctx, one) => {
   return `${lines.length ? `<ul>${lines.join("")}</ul>` : `<p class="ds-muted">${esc(t("vault.item.not_used"))}</p>`}${old ? `<p>${esc(t("vault.item.old", { places: old }))}</p>` : ""}`;
 };
 
+function versionsPart(ctx, versions, may) {
+  const { t } = ctx;
+  const row = (one) => {
+    const when = formatDateTime(one.replaced_at);
+    const label = t("vault.version.of", { when });
+    return `<li class="mvd-item__secret" data-version="${esc(one.id)}"><span>${esc(t("vault.version.facts", { when, until: formatDay(one.until) }))}</span>
+      <span class="mvd-item__status" role="status"></span>
+      <textarea class="ds-input mvd-reveal__value" readonly rows="2" hidden autocomplete="off" spellcheck="false" aria-label="${esc(label)}"></textarea>
+      ${may("security.secret.read") ? `<div class="mvd-form-actions">${button(t("vault.show"), "data-show", `${t("vault.show")}: ${label}`)}</div>` : ""}
+      ${may("security.secret.write") ? confirmPart(ctx, { label: t("vault.version.restore"), named: `${t("vault.version.restore")}: ${label}`, text: t("vault.version.restore_text"), attr: "data-restore" }) : ""}</li>`;
+  };
+  return `<p>${esc(t(versions.length ? "vault.version.intro" : "vault.version.none"))}</p>${versions.length ? `<ul class="mvd-versions">${versions.map(row).join("")}</ul>` : ""}`;
+}
+
 /** The item in the address of this page, or null. */
 export function itemFromHash() {
   const query = new URLSearchParams(location.hash.split("?")[1] || "");
@@ -103,6 +117,7 @@ export async function showItem(ctx, ref, said = "") {
       <span class="mvd-item__status" role="status"></span>
       <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("vault.save"))}</button>${button(t("vault.cancel"), "data-cancel")}</div></form>` : ""}
     ${block(t("vault.item.used"), "data-used")}
+    ${block(t("vault.version.title"), "data-versions")}
     ${may("core.role.read") ? block(t("vault.reach.item"), "data-reach") : ""}
     ${may("security.secret.move") ? block(t("vault.move.title"), "data-move-box") : ""}
     ${may(REMOVE) ? `<div data-remove-box>${confirmPart(ctx, { label: t("vault.item.remove"), named: `${t("vault.item.remove")}: ${place.name}`, text: t("vault.item.remove_text"), attr: "data-remove" })}<span class="mvd-item__status" role="status"></span></div>` : ""}</div>`;
@@ -114,12 +129,12 @@ export async function showItem(ctx, ref, said = "") {
   if (said) root.querySelector("#vault-status").focus();  // the page was drawn again
   const again = (text) => (left() ? null : showItem(ctx, place, text));
 
-  for (const part of root.querySelectorAll("[data-part]")) {
-    const what = part.dataset.part;
+  // Show, and hide again after a minute: the value, the notes or an earlier value.
+  function bindShow(part, read) {
     const field = part.querySelector("textarea");
     const show = part.querySelector("[data-show]");
-    const label = part.getAttribute("aria-label");
-    const read = async () => (await post(ctx, `${API}/secrets/${what === "notes" ? "notes" : "read"}`, place))[what];
+    if (!show) return;
+    const label = field.getAttribute("aria-label");
     let timer = null;
     let asking = false;
     const hide = () => {
@@ -147,6 +162,11 @@ export async function showItem(ctx, ref, said = "") {
       }, null, part);
       asking = false;
     });
+  }
+  for (const part of root.querySelectorAll("[data-part]")) {
+    const what = part.dataset.part;
+    const read = async () => (await post(ctx, `${API}/secrets/${what === "notes" ? "notes" : "read"}`, place))[what];
+    bindShow(part, read);
     part.querySelector("[data-copy]")?.addEventListener("click", () => step.run(async () => {
       try {
         await copyLater(read());
@@ -236,6 +256,20 @@ export async function showItem(ctx, ref, said = "") {
   onOpen("[data-used]", async (box) => {
     const { items } = await post(ctx, `${API}/secrets/uses`, { items: [place] });
     box.innerHTML = usedPart(ctx, items[0]);
+  });
+  onOpen("[data-versions]", async (box) => {
+    const { versions } = await post(ctx, `${API}/secrets/versions`, place);
+    // Drawn again with the passkey question still in it: the question goes back to the top first.
+    if (box.contains(step.box)) step.drop();
+    box.innerHTML = versionsPart(ctx, versions, may);
+    for (const row of box.querySelectorAll("[data-version]")) {
+      const one = { ...place, id: row.dataset.version };
+      bindShow(row, async () => (await post(ctx, `${API}/secrets/versions/read`, one)).value);
+      row.querySelector("[data-restore]")?.addEventListener("click", () => step.run(async () => {
+        await post(ctx, `${API}/secrets/versions/restore`, one);
+        await again(t("vault.version.restored"));
+      }, null, row));
+    }
   });
   onOpen("[data-reach]", async (box) => {
     box.innerHTML = reachPart(ctx, await loadReach(ctx, place));
