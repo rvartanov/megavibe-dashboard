@@ -72,11 +72,14 @@ The first option of each is the advice.
      "open": "/",
      "health": "/healthz",
      "actions": [
-       {"name": "usage_read", "risk": "read", "text": "Usage per day and per key.",
+       {"name": "usage_read", "risk": "read", "label": "trusted", "text": "Usage per day and per key.",
         "input": {"type": "object", "properties": {"days": {"type": "integer"}}, "additionalProperties": false}}
      ],
      "secrets": [
        {"name": "provider-x", "why": "To call provider X", "without_mvd": "wait"}
+     ],
+     "search": [
+       {"kind": "reports", "label": "own", "text": "Monthly reports, by title and text."}
      ],
      "workspace": false,
      "wiki": []
@@ -190,14 +193,32 @@ The first option of each is the advice.
 26. **MVD never needs a module to start**, to sign someone in or to open the vault. So a module that needs MVD and a
     Concierge that uses that module do not keep each other waiting: everything works without AI (ADR 0001 decision 8).
 
-### F. Wiki and workspace, later
+### F. Data, wiki and workspace, later
 
-27. **Wiki.** Proposing already goes per page: a module gets `docs.page.propose` on `page:modules/<name>`, and a person decides.
+27. **Data stays with the module.** MVD keeps at most a reference: the module, the kind, the item's number and its path on the module's
+    address. It keeps no title and no text, because those can be private and grow old; whoever opens the reference gets them from the module,
+    with its rights. A module that is down gives no answer, and MVD says so instead of showing an old copy.
+28. **The manifest says what can be searched.** `search` has at most 10 kinds, each with a name, a line of text and a label. The field is
+    in contract 1 now, because adding it later means asking every module again. MVD shows it and does nothing with it yet: how a question
+    is passed on, and the right for it, get a design of their own. A kind is never searched because the manifest names it; that takes a grant.
+29. **A label says where data may go**, on a kind and also on an action, because an action can give the same data:
+
+    | Label | The data may go to |
+    | --- | --- |
+    | `own` | AI on the maintainer's own hardware only |
+    | `trusted` | also providers the maintainer trusts |
+    | `free` | any provider |
+
+    No label or an unknown one counts as `own`. The maintainer can make a label stricter in MVD, never looser. **Until MVD enforces
+    labels they protect nothing**, and the page of the module says so: what counts until then is who has the right.
+30. **Wiki.** Proposing already goes per page: a module gets `docs.page.propose` on `page:modules/<name>`, and a person decides.
     Reading covers the whole wiki today, and that holds more than a module should know. So a module gets no reading
     until `docs.page.read` can be limited to a part, also in search and history.
-28. **Workspace.** A place for documents that people and the module share, not the module's database: that stays with the module.
+31. **Workspace.** A place for documents that people and the module share, not the module's database: that stays with the module.
     It is a third file host on ADR 0020: a file is never changed, a new version is a new file, and everything goes out as a download.
-    - Rights: `modules.file.read` and `modules.file.write` on `module:<name>`. The module gets them for itself only.
+    - It is a thing of its own with a number of its own, and the module is linked to it. So it can later become part of a space per subject,
+      with more than one module or none, without moving files or rights. That space is not designed here.
+    - Rights: `modules.file.read` and `modules.file.write` on `workspace:<number>`, not on the module. The module gets them for its own only.
     - Quota: 1 GB per module and 5 GB for all modules, counted apart from messages and tasks.
     - Backup: with MVD's database and `files/`. This is why the quota is small.
     - When the module goes, the workspace becomes read-only and stays until the maintainer downloads or erases it. Nothing goes on a timer.
@@ -206,6 +227,7 @@ The first option of each is the advice.
 
 | Decision | Stays | Changes |
 | --- | --- | --- |
+| ADR 0008 (what MVD is for) | "If a good product exists, connect it" | MVD grows from managing systems to systems and the maintainer's own data (direction chosen 27-12-2026). This ADR only leaves room for it; an ADR of its own follows |
 | ADR 0008 (focus) | The core of MVD, the test for a new domain or page, and no copy of another product's screen | A tool that fails the test can join as a module: MVD then gives sign-in, secrets, actions over MCP and a link |
 | ADR 0018, 4 | MVD builds, hosts and versions no apps; no foreign code on its address | "No store for their data or media": a module can get a small workspace |
 | ADR 0018, 5 | Own address, system user, data and backup | It can also use the vault, MCP, the workspace and the wiki |
@@ -248,7 +270,7 @@ Each step is small, can be merged by itself, and steps 1 to 3 get a security rev
 3. **A small library and a recipe** for the module's side, next to `mvd-verify`: checking the call, reading secrets, the sealed copy.
 4. **The menu** and a page per module: what it may do, which secrets it holds, what changed; the switch for a public entrance.
 5. The second tool. What does not fit then changes contract 1 before more follow.
-6. Reading a part of the wiki; the workspace. Each when a module needs it.
+6. Reading a part of the wiki; the workspace; searching in modules and enforcing labels. Each when it is needed, the last two after a design of their own.
 
 ## Not chosen
 

@@ -72,11 +72,14 @@ De eerste mogelijkheid is steeds het advies.
      "open": "/",
      "health": "/healthz",
      "actions": [
-       {"name": "usage_read", "risk": "read", "text": "Usage per day and per key.",
+       {"name": "usage_read", "risk": "read", "label": "trusted", "text": "Usage per day and per key.",
         "input": {"type": "object", "properties": {"days": {"type": "integer"}}, "additionalProperties": false}}
      ],
      "secrets": [
        {"name": "provider-x", "why": "To call provider X", "without_mvd": "wait"}
+     ],
+     "search": [
+       {"kind": "reports", "label": "own", "text": "Monthly reports, by title and text."}
      ],
      "workspace": false,
      "wiki": []
@@ -190,14 +193,32 @@ De eerste mogelijkheid is steeds het advies.
 26. **MVD heeft nooit een module nodig om te starten**, iemand in te loggen of de kluis te openen. Zo wachten een module die MVD nodig heeft en een
     Concierge die die module gebruikt niet op elkaar: alles werkt zonder AI (ADR 0001 besluit 8).
 
-### F. Wiki en workspace, later
+### F. Gegevens, wiki en workspace, later
 
-27. **Wiki.** Voorstellen kan al per pagina: een module krijgt `docs.page.propose` op `page:modules/<naam>`, en een mens beslist.
+27. **Gegevens blijven bij de module.** MVD bewaart hooguit een verwijzing: de module, de soort, het nummer van het item en het pad op het
+    adres van de module. Geen titel en geen tekst, want die kunnen privé zijn en verouderen; wie de verwijzing opent krijgt ze van de module,
+    met de rechten van de module. Een module die uit ligt geeft geen antwoord, en MVD zegt dat, in plaats van een oude kopie te tonen.
+28. **Het manifest zegt wat doorzoekbaar is.** `search` heeft hooguit 10 soorten, elk met een naam, een regel tekst en een label. Het veld zit
+    nu al in contract 1, omdat je later elke module opnieuw zou moeten vragen. MVD toont het en doet er nog niets mee: hoe een vraag
+    wordt doorgegeven, en het recht daarvoor, krijgen een eigen ontwerp. Een soort wordt nooit doorzocht omdat het manifest hem noemt; daar is een recht voor nodig.
+29. **Een label zegt waar gegevens heen mogen**, op een soort en ook op een actie, want een actie kan dezelfde gegevens geven:
+
+    | Label | De gegevens mogen naar |
+    | --- | --- |
+    | `own` | alleen AI op de eigen hardware van de beheerder |
+    | `trusted` | ook aanbieders die de beheerder vertrouwt |
+    | `free` | elke aanbieder |
+
+    Geen label of een onbekend label telt als `own`. De beheerder kan een label in MVD strenger maken, nooit ruimer. **Zolang MVD labels niet
+    afdwingt beschermen ze niets**, en de pagina van de module zegt dat: tot dan telt wie het recht heeft.
+30. **Wiki.** Voorstellen kan al per pagina: een module krijgt `docs.page.propose` op `page:modules/<naam>`, en een mens beslist.
     Lezen geldt nu voor de hele wiki, en daarin staat meer dan een module hoeft te weten. Een module krijgt dus geen leesrecht
     totdat `docs.page.read` tot een deel te beperken is, ook in zoeken en geschiedenis.
-28. **Workspace.** Een plek voor documenten die mensen en de module delen, niet de database van de module: die blijft bij de module.
+31. **Workspace.** Een plek voor documenten die mensen en de module delen, niet de database van de module: die blijft bij de module.
     Het is een derde soort plek op ADR 0020: een bestand verandert nooit, een nieuwe versie is een nieuw bestand, en alles gaat eruit als download.
-    - Rechten: `modules.file.read` en `modules.file.write` op `module:<naam>`. De module krijgt ze alleen voor zichzelf.
+    - Hij staat op zichzelf, met een eigen nummer, en de module is eraan gekoppeld. Zo kan hij later deel worden van een ruimte per onderwerp,
+      met meer modules of geen enkele, zonder bestanden of rechten te verhuizen. Die ruimte wordt hier niet uitgewerkt.
+    - Rechten: `modules.file.read` en `modules.file.write` op `workspace:<nummer>`, niet op de module. De module krijgt ze alleen voor zijn eigen workspace.
     - Ruimte: 1 GB per module en 5 GB voor alle modules, apart geteld van berichten en taken.
     - Back-up: samen met de database en `files/` van MVD. Daarom is de ruimte klein.
     - Gaat de module weg, dan is de workspace alleen nog te lezen en blijft hij staan tot de beheerder hem downloadt of wist. Niets verdwijnt vanzelf.
@@ -206,6 +227,7 @@ De eerste mogelijkheid is steeds het advies.
 
 | Besluit | Blijft | Verandert |
 | --- | --- | --- |
+| ADR 0008 (waar MVD voor is) | "Bestaat er een goed product, sluit het dan aan" | MVD groeit van beheer van systemen naar systemen en de eigen gegevens van de beheerder (richting gekozen op 27-12-2026). Deze ADR laat er alleen ruimte voor; een eigen ADR volgt |
 | ADR 0008 (focus) | De kern van MVD, de toets voor een nieuw domein of nieuwe pagina, en geen kopie van het scherm van een ander product | Een tool die de toets niet haalt kan als module meedoen: MVD geeft dan inloggen, geheimen, acties via MCP en een link |
 | ADR 0018, 4 | MVD bouwt, host en beheert geen apps; geen vreemde code op zijn adres | "Geen opslag voor hun data of media": een module kan een kleine workspace krijgen |
 | ADR 0018, 5 | Eigen adres, systeemgebruiker, data en back-up | Hij kan ook de kluis, MCP, de workspace en de wiki gebruiken |
@@ -248,7 +270,7 @@ Elke stap is klein en los samen te voegen. Stap 1 tot en met 3 krijgen een bevei
 3. **Een kleine bibliotheek en een recept** voor de kant van de module, naast `mvd-verify`: de opdracht controleren, geheimen lezen, de verzegelde kopie.
 4. **Het menu** en een pagina per module: wat hij mag, welke geheimen hij heeft, wat er veranderde; de schakelaar voor een openbare ingang.
 5. De tweede tool. Wat niet past verandert contract 1 dan, voordat er meer volgen.
-6. Een deel van de wiki lezen; de workspace. Elk als een module het nodig heeft.
+6. Een deel van de wiki lezen; de workspace; zoeken in modules en labels afdwingen. Elk als het nodig is, de laatste twee na een eigen ontwerp.
 
 ## Niet gekozen
 
