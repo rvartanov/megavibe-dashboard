@@ -82,7 +82,7 @@ Under `/api/security`, JSON:
   `POST /secrets/notes` `{"folder","name"}`: `{"notes"}` ([below](#details-of-an-item)).
 - `POST /secrets/move/plan` `{"folder","name","to_folder","to_name"?,"keep_out"?}`: what a move
   would change; `POST /secrets/move` (the same, and `accept`) moves ([below](#moving-an-item)).
-- `POST /secrets/uses` `{"items":[{"folder","name"}]}`: who read these items last, and their old
+- `POST /secrets/uses` `{"items":[{"folder","name"}],"replaced"?}`: who read these items last, and their old
   addresses. `POST /secrets/remove` `{"folder","name"}`: `{"id","erase_at"}`; `GET /bin`,
   `POST /bin/<id>/restore`, `DELETE /bin/<id>` and `DELETE /folders/<folder>` ([below](#removing-an-item)).
 - `GET /reach?folder=&name=`: which roles, groups, people and agents reach a folder or an item, and
@@ -184,6 +184,16 @@ program gets stays the same one field.
 - **Damaged details** never keep a value from being read or moved: a search leaves them out, a move or the bin drops
   them with a line in the log, and saving starts afresh. `mvd backup verify` counts them.
 - **Over MCP:** `vault_search` with `details` = true, `vault_details`, `vault_describe`, and `vault_read` with `part` = `notes`. The Concierge's AI gets none of them.
+
+## Replacing a value
+
+"Replace" on the page of an item takes a person along in the order that keeps everything working: see who read it in the last 30
+days, make a new value and copy it, set it at the service, and save it here. A note has only the field.
+
+After saving, "Used by" shows who has read the new value since, and who has not yet: `POST /secrets/uses` with
+`"replaced": true` adds `replaced` (when, or null when that is more than 30 days ago) and, per reader, `new`. That comes from the
+audit log; nothing extra is stored. MVD does not see where a person filled the value in, nor a copy that was taken to the settings of MVD:
+the steps say so. The old value stays under [earlier values](#earlier-values).
 
 ## Earlier values
 

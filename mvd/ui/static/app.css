@@ -148,6 +148,8 @@
 .mvd-fact dd{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2);margin:0;overflow-wrap:anywhere}
 .mvd-fact__text{min-width:0}
 .mvd-vault-item>.mvd-form-actions{margin-bottom:var(--space-4)}
+.mvd-replace{margin:0;padding-inline-start:1.5rem;display:grid;gap:1rem}
+.mvd-replace p{margin-block:.5rem}
 .mvd-versions{list-style:none;margin:0;padding:0}
 .mvd-item__secret{display:grid;gap:var(--space-2);max-width:var(--entry-width);margin-bottom:var(--space-4)}
 .mvd-item__secret h2{margin:0;font-size:var(--type-body)}
