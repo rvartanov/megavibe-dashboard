@@ -6,6 +6,7 @@
   [ADR 0007](0007-agent-identity.nl.md) (korte tokens), [ADR 0012](0012-vault-by-role.nl.md) (kluis per rol),
   [ADR 0020](0020-files.nl.md) (bestanden), [ADR 0024](0024-vault-after-restart.nl.md) (een dichte kluis)
 - Wijzigt: ADR 0002, 0007, 0008, 0013 en 0018, zie [Wat er in eerdere besluiten verandert](#wat-er-in-eerdere-besluiten-verandert)
+- Gewijzigd door: [ADR 0028](0028-who-roles-connections.nl.md), besluit 34: een sleutel die zichzelf vernieuwt houdt zijn einde
 - English: [0027-modules.md](0027-modules.md)
 
 ## Aanleiding
