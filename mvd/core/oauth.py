@@ -857,6 +857,19 @@ class OAuth:
             self._revoke_grant(conn, connection_id)
         return True
 
+    def working_grants(self) -> list[tuple[str, Principal]]:
+        """``(id, principal)`` of every connection of an app that stands now."""
+        with self._store.reading() as conn:
+            rows = conn.execute(
+                "SELECT id, resource FROM oauth_grant WHERE revoked_at IS NULL"
+                " ORDER BY created_at, id"
+            ).fetchall()
+            return [
+                (str(row[0]), who)
+                for row in rows
+                if (who := self._live_grant(conn, str(row[0]), str(row[1]))) is not None
+            ]
+
     def _live_grant(
         self, conn: sqlite3.Connection, grant_id: str, resource: str
     ) -> Principal | None:

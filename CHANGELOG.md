@@ -144,6 +144,8 @@
 - "Kijk hiernaar" op de pagina Kluis kan nu zoeken naar zwakke wachtwoorden, die MVD zelf beoordeelt, en naar wachtwoorden die in een bekend lek zaten. Voor de lekken vraagt MVD het aan Have I Been Pwned, alleen als je op de knop tikt; van elk wachtwoord gaan alleen de eerste 5 tekens van een hash naar buiten (#344).
 - A paused agent can be removed for good, several at once if you like, on the Agents page or with `mvd operator remove`. You first see what goes. Its messages, tasks, pages and log entries stay under its name, which nobody gets again. The database gets a new column: back it up before the update.
 - Een gepauzeerde agent kan voorgoed weg, ook meerdere tegelijk, op de pagina Agents of met `mvd operator remove`. Je ziet vooraf wat er verdwijnt. Zijn berichten, taken, pagina's en logregels blijven onder zijn naam, en die naam krijgt niemand opnieuw. De database krijgt een nieuwe kolom: maak vóór de update een back-up.
+- `mvd rights list` writes down what every person, key and connected app may do, where and how; `mvd rights compare` says what differs between two of those lists. Nobody's rights change (ADR 0028).
+- `mvd rights list` schrijft op wat elke persoon, sleutel en gekoppelde app mag, waar en hoe; `mvd rights compare` zegt wat er tussen twee van die lijsten verschilt. Niemands rechten veranderen (ADR 0028).
 
 ## 0.0.1-alpha.1 - 23-12-2026
 - MVD has version numbers from now on, and release steps: `docs/releases.md` (#236). The first is 0.0.1-alpha.1, shown in Settings > About.

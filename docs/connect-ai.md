@@ -168,6 +168,27 @@ The account `vault`, under which the keys of the Secrets Service were imported, 
 Existing keys keep working, the import still knows that it ran, and the old API then makes no new
 keys (`tokens/create` answers 503).
 
+## What everybody may do, before and after a change
+
+On the server, as the account that runs MVD:
+
+```bash
+mvd rights list --data DIR --out before.json
+mvd rights compare before.json after.json
+```
+
+`list` writes down for every person, key, secret address and connected app that works now each
+action, each place and the mode (free, reports, asks first). It reads a private copy of the
+database, also while MVD runs, and changes nothing. The file holds names of people, agents and
+folders, never a key: only you can read it; remove it when you are done.
+
+`compare` shows what is more or freer, and what is less or stricter. It ends with 1 when anything
+is more. A new way in and an action that a new version brings count as more, and say so.
+
+The list is about rights. Who takes part in a conversation, the policy on a machine itself and the
+extra steps for a risky action in the browser are not in it; neither is what an agent does under a
+standing order.
+
 ## Display names
 
 An agent and a role each have a technical name in lower case, which keys, scopes, machine policies

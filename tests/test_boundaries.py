@@ -103,6 +103,7 @@ def boundary_violations(root: Path) -> list[str]:
                     "__main__",
                     "cli",
                     "cli_operator",
+                    "cli_rights",
                     "cli_password",
                     *ASSEMBLY,
                 )

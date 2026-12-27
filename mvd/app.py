@@ -12,6 +12,7 @@ import logging
 import os
 import re
 import sqlite3
+import tempfile
 import threading
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping, Sequence
@@ -67,6 +68,7 @@ from mvd.core import (
     sessions,
     wake,
 )
+from mvd.core import rights_list as core_rights
 from mvd.core import settings as core_settings
 from mvd.core import web as core_web
 from mvd.core import web_oauth as core_web_oauth
@@ -86,6 +88,7 @@ from mvd.core.mcp import McpServer
 from mvd.core.oauth import OAuth
 from mvd.core.oidc import OIDC
 from mvd.core.passkeys import Origins, Passkeys
+from mvd.core.paths import ensure_private_file
 from mvd.core.permissions import Permissions
 from mvd.core.proposals import Proposals
 from mvd.core.roles import Roles
@@ -227,6 +230,31 @@ def database_schemas(domains: Sequence[Domain] = DOMAINS) -> list[Schema]:
     for domain in domains:
         schemas.extend(domain.schemas)
     return schemas
+
+
+def rights_list(data_dir: Path, domains: Sequence[Domain] = DOMAINS) -> dict[str, Any]:
+    """What everybody may do (:mod:`mvd.core.rights_list`). Works on a private copy that goes
+    afterwards, so the database itself is only read, also when this version of MVD would first
+    migrate it."""
+    with tempfile.TemporaryDirectory(prefix="mvd-rights-") as made:
+        copy = Path(made) / DATABASE
+        ensure_private_file(copy)
+        with (
+            contextlib.closing(open_read_only(Path(data_dir) / DATABASE)) as source,
+            contextlib.closing(sqlite3.connect(copy)) as target,
+        ):
+            source.backup(target)
+        with Store(copy, database_schemas(domains)) as store:
+            actions = ActionRegistry()
+            for domain in domains:
+                actions.register(domain.actions, domain=domain.name)
+            perms = Permissions(store, actions)
+            for domain in domains:
+                perms.add_roles(domain.roles)
+            identities = Identities(store)
+            return core_rights.everybody(
+                perms, actions, identities, OAuth(store, identities, oauth.fetch_metadata)
+            )
 
 
 def build_core(
