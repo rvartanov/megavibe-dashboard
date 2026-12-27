@@ -10,6 +10,7 @@ import {
   bindDisplayName, displayNamePart, optional, quietIcon, recentPart, rights, rolesText, seenText, send, technicalName, wakeErrorText,
 } from "/static/access.js";
 import { agentShown, roleShown } from "/static/actor.js";
+import { mayPart } from "/static/may.js";
 
 const PAGE = "#/agents";
 const MANAGE = "core.role.manage";
@@ -348,13 +349,14 @@ async function showAgent(ctx, id) {
     return;
   }
   const at = encodeURIComponent(id);
-  const [clients, tokens, wakes, roles, recent, people] = await Promise.all([
+  const [clients, tokens, wakes, roles, recent, people, allowed] = await Promise.all([
     ctx.json(`${API}/oauth/connections?principal=${at}`),
     ctx.json(`${API}/principals/${at}/tokens`),
     loadWakes(ctx, may),
     may(MANAGE) && may("core.role.read") ? optional(ctx.json(`${API}/estate/roles`), []) : [],
     may("core.audit.read") ? recentPart(ctx, "agent", agent.name) : "",
     optional(ctx.json(`${API}/principals`), []),
+    mayPart(ctx, agent),
   ]);
   const made = agent.created_by
     ? t("access.made_by", { date: formatDay(agent.created_at), name: agentShown(agent.created_by) })
@@ -370,7 +372,7 @@ async function showAgent(ctx, id) {
   main.innerHTML = `${back}<h1>${esc(agentShown(agent.name))}</h1>${agent.display_name ? `<p>${technicalName(ctx, agent)}</p>` : ""}<p id="agents-status" role="status"></p>${onceBoxes(ctx, me)}
     <p class="mvd-mon-head">${quietIcon(ctx, agent.active ? "circle-check" : "clock", t(agent.active ? "agents.state.active" : "agents.state.paused"), agent.active ? "healthy" : "unknown")} ${esc(t(agent.active ? "agents.state.active" : "agents.state.paused"))}</p>
     <p>${esc(seenText(ctx, agent))}<br><span class="ds-muted">${esc(made)}</span></p>
-    ${rolesPart(ctx, agent, roles, may)}${connectionsPart(ctx, agent, clients, tokens, may, me)}${belongsPart(ctx, agent, people, may)}
+    ${allowed}${rolesPart(ctx, agent, roles, may)}${connectionsPart(ctx, agent, clients, tokens, may, me)}${belongsPart(ctx, agent, people, may)}
     ${may("core.principal.manage") && !agent.name.startsWith("machine.") ? displayNamePart(ctx, agent) : ""}
     ${wakes ? wakePart(ctx, wakes.get(id), may) : ""}${recent}
     ${pause ? `<section class="mvd-mon-section">${pause}</section>` : ""}`;

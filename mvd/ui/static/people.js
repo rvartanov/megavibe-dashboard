@@ -8,6 +8,7 @@ import {
   optional, quietIcon, recentPart, rights, rightsPart, seenText, send,
 } from "/static/access.js";
 import { roleShown } from "/static/actor.js";
+import { mayPart } from "/static/may.js";
 import { addPanel, bindAddPanels } from "/static/add_panel.js";
 
 const PAGE = "#/people";
@@ -179,12 +180,13 @@ async function showPerson(ctx, id) {
     main.innerHTML = `${back}<h1>${esc(t("people.title"))}</h1><p>${esc(t(problem))}</p>`;
     return;
   }
-  const [grants, tokens, roles, choice, recent] = await Promise.all([
+  const [grants, tokens, roles, choice, recent, allowed] = await Promise.all([
     ctx.json(`${API}/principals/${at}/grants`),
     ctx.json(`${API}/principals/${at}/tokens`),
     may("core.role.manage") && may("core.role.read") ? optional(ctx.json(`${API}/estate/roles`), []) : [],
     loadRights(ctx, may),
     may("core.audit.read") ? recentPart(ctx, "person", person.name) : "",
+    mayPart(ctx, person),
   ]);
   const own = person.id === me.id;
   const made = person.created_by
@@ -199,7 +201,7 @@ async function showPerson(ctx, id) {
   main.innerHTML = `${back}<h1>${esc(own ? t("people.you", { name: person.name }) : person.name)}</h1><p id="people-status" role="status"></p>${onceBoxes(ctx, me)}
     <p class="mvd-mon-head">${quietIcon(ctx, person.active ? "circle-check" : "clock", state, person.active ? "healthy" : "unknown")} ${esc(state)}</p>
     <p>${esc(seenText(ctx, person))}<br><span class="ds-muted">${esc(made)}</span></p>
-    ${signInPart(ctx, person, may, me)}${rolesPart(ctx, person, roles, may, me)}
+    ${allowed}${signInPart(ctx, person, may, me)}${rolesPart(ctx, person, roles, may, me)}
     ${rightsPart(ctx, { title: t("people.rights"), grants, rights: choice, can: may("core.grant.manage") && !own, empty: t("people.rights.empty") })}
     ${tokensPart(ctx, tokens, may, own)}${recent}
     ${pause ? `<section class="mvd-mon-section">${pause}</section>` : ""}`;
