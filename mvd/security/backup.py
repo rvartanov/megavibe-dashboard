@@ -29,6 +29,7 @@ from mvd.security.vault import (
     Earlier,
     Vault,
     VaultError,
+    version_id,
     version_scope,
 )
 
@@ -85,7 +86,9 @@ class _Copy(Vault):
             for row in conn.execute("SELECT folder_idx, idx, facts, notes FROM details"):
                 damaged += not _passes(partial(self._described, *row))
         if version == VERSIONED:
-            for row in conn.execute("SELECT folder_idx, idx, id, replaced_at, value FROM versions"):
+            for row in conn.execute(
+                "SELECT folder_idx, idx, CAST(id AS BLOB), replaced_at, value FROM versions"
+            ):
                 damaged += not _passes(partial(self._kept, *row))
         tokens = 0
         for table in ("admin_tokens", "tokens", "acl_tokens"):
@@ -110,8 +113,10 @@ class _Copy(Vault):
         self._notes(folder + idx, notes)
         return True
 
-    def _kept(self, folder: bytes, idx: bytes, item: str, replaced_at: int, value: bytes) -> bool:
-        one = Earlier(item, replaced_at)
+    def _kept(
+        self, folder: bytes, idx: bytes, item: object, replaced_at: int, value: bytes
+    ) -> bool:
+        one = Earlier(version_id(item), replaced_at)
         self._open(EARLIER, version_scope((folder, idx), one), value).decode("utf-8")
         return True
 

@@ -167,6 +167,12 @@ def _oldest() -> int:
     return int(time.time()) - VERSION_DAYS * 86400
 
 
+def version_id(raw: object) -> str:
+    """The id as read with ``CAST(id AS BLOB)``: SQLite gives no text that is damaged. What is
+    no id fails in :func:`version_scope`."""
+    return raw.decode("ascii", "replace") if isinstance(raw, bytes) else ""
+
+
 def version_scope(at: tuple[bytes, bytes], one: Earlier) -> bytes:
     # A damaged row can hold anything here: that is damage, never a crash.
     if not (
@@ -711,11 +717,11 @@ class Vault:
         if not self._versioned(conn):
             return
         for nr, item, replaced_at, blob in conn.execute(
-            "SELECT nr, id, replaced_at, value FROM versions WHERE folder_idx = ? AND idx = ?"
-            " ORDER BY nr",
+            "SELECT nr, CAST(id AS BLOB), replaced_at, value FROM versions"
+            " WHERE folder_idx = ? AND idx = ? ORDER BY nr",
             source,
         ).fetchall():
-            one = Earlier(item, replaced_at)
+            one = Earlier(version_id(item), replaced_at)
             conn.execute("DELETE FROM versions WHERE nr = ?", (nr,))
             try:
                 raw = self._open(EARLIER, version_scope(source, one), blob)
@@ -730,15 +736,16 @@ class Vault:
             scope, index, _ = self._noted(conn, folder, name)
             rows = (
                 conn.execute(
-                    "SELECT id, replaced_at FROM versions WHERE folder_idx = ? AND idx = ?"
-                    " AND typeof(replaced_at) = 'integer' AND replaced_at BETWEEN ? AND ?"
+                    "SELECT CAST(id AS BLOB), replaced_at FROM versions"
+                    " WHERE folder_idx = ? AND idx = ? AND typeof(replaced_at) = 'integer' AND replaced_at BETWEEN ? AND ?"
                     " ORDER BY nr DESC",
                     (scope, index, _oldest() + 1, _FAR),
                 ).fetchall()
                 if self._versioned(conn)
                 else []
             )
-        return [Earlier(*row) for row in rows]
+        found = [Earlier(version_id(item), moment) for item, moment in rows]
+        return [one for one in found if _TOKEN_ID.fullmatch(one.id)]
 
     def _earlier(self, conn: sqlite3.Connection, at: tuple[bytes, bytes], item: str) -> bytes:
         row = (
@@ -788,10 +795,11 @@ class Vault:
             if now < _LONG_AGO:
                 return gone
             for nr, scope, index, item, replaced_at, blob in conn.execute(
-                "SELECT nr, folder_idx, idx, id, replaced_at, value FROM versions"
+                "SELECT nr, folder_idx, idx, CAST(id AS BLOB), replaced_at, value FROM versions"
                 " WHERE replaced_at > ?",
                 (now + _AHEAD,),
             ).fetchall():
+                item = version_id(item)
                 at, one = (scope, index), Earlier(item, now)
                 try:
                     raw = self._open(EARLIER, version_scope(at, Earlier(item, replaced_at)), blob)

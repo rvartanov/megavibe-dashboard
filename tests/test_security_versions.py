@@ -188,13 +188,23 @@ def test_a_damaged_value_can_still_be_replaced(vault: Vault) -> None:
     assert vault.get(*WHERE) == "one"
 
 
-@pytest.mark.parametrize("wrong", ["'x'", "1.5", "x'00'", "-5", "4611686018427387904", "1 << 36"])
-def test_a_damaged_moment_stops_nothing(
+@pytest.mark.parametrize(
+    "wrong",
+    [
+        *(f"replaced_at = {v}" for v in ("'x'", "1.5", "x'00'", "-5", "4611686018427387904")),
+        "replaced_at = 1 << 36",
+        "id = CAST(x'ff' || substr(CAST(id AS BLOB), 2) AS TEXT)",
+        "id = x'00ff'",
+        "id = 'x'",
+        "value = 'x'",
+    ],
+)
+def test_a_damaged_row_stops_nothing(
     core: Core, settings: Settings, client: TestClient, vault: Vault, tmp_path: Path, wrong: str
 ) -> None:
     put(vault, "one")
     put(vault, "two")
-    sql(vault, f"UPDATE versions SET replaced_at = {wrong} WHERE nr = 1")
+    sql(vault, f"UPDATE versions SET {wrong} WHERE nr = 1")
     assert "one" in [vault.version(*WHERE, v.id) for v in vault.versions(*WHERE)[:1]]
     key = tmp_path / "key"
     key.write_bytes(KEY)
