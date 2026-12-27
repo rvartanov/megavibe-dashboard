@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import time
 from collections.abc import Callable
 from typing import Any
 
@@ -167,15 +166,23 @@ def test_without_an_answer_nothing_is_called_safe(
 def test_the_time_is_for_all_questions_together(monkeypatch: pytest.MonkeyPatch) -> None:
     asked: list[str] = []
 
+    class Clock:
+        """Each question takes a second, however fast or slow the machine is."""
+
+        @staticmethod
+        def monotonic() -> float:
+            return float(len(asked))
+
     def slow(request: httpx.Request) -> httpx.Response:
         asked.append(request.url.path)
-        time.sleep(0.05)
         return httpx.Response(200, text=digest(GOOD)[5:] + ":0")
 
     monkeypatch.setattr(passwords, "TRANSPORT", httpx.MockTransport(slow))
-    monkeypatch.setattr(passwords, "SECONDS", 0.12)
+    monkeypatch.setattr(passwords, "time", Clock)
     found = passwords._leaked([f"{n:05X}" for n in range(200)])
-    assert 0 < len(found) <= len(asked) < 40
+    # Those under way when the time runs out, at most one per thread, may go either way.
+    most = int(passwords.SECONDS) + passwords.AT_ONCE
+    assert passwords.SECONDS - passwords.AT_ONCE <= len(found) <= len(asked) <= most
 
 
 def test_what_is_no_password_is_counted(
