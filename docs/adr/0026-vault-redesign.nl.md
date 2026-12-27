@@ -90,7 +90,7 @@ Alleen een mens ziet een eerdere versie of zet die terug, met een passkey; een p
   programma in 30 dagen*; iemand die het ooit kopieerde is niet te zien.
 - **Programma's merken niets.** Bestaande adressen, tokens en de oude API geven dezelfde waarde als voorheen.
 - **De opslag verandert.** Details en versies krijgen eigen tabellen in het kluisbestand, naast de items, dus bestaande items worden niet
-  omgezet. Het bestand verandert als de eerste gegevens worden opgeslagen, niet bij de update; vanaf dan weigeren een
+  omgezet. Het bestand verandert als de eerste gegevens worden opgeslagen of een mens voor het eerst een waarde vervangt, niet bij de update; vanaf dan weigeren een
   oudere MVD en de Secrets Service het. Vooraf wordt een back-up gemaakt en als proef teruggezet.
 
 ## Volgorde van bouwen

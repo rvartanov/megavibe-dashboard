@@ -99,6 +99,23 @@ try {
   await change.waitFor({ state: "hidden" }); // drawn again
   await said("shop saved.");
 
+  // The value it replaced: seen, and put back.
+  await item.locator("[data-versions] summary").first().click();
+  const earlier = item.locator("[data-version]");
+  await earlier.first().waitFor();
+  assert.equal(await earlier.count(), 1);
+  await earlier.locator("[data-show]").click();
+  await earlier.locator("textarea").waitFor();
+  assert.equal(await earlier.locator("textarea").inputValue(), made);
+  await picture("versions");
+  await earlier.locator(".mvd-confirm-step summary").click();
+  await earlier.locator("[data-restore]").click();
+  await said("The earlier value is back.");
+  await item.locator("[data-versions] summary").first().click();
+  await earlier.locator("[data-show]").click();
+  await earlier.locator("textarea").waitFor();
+  assert.equal(await earlier.locator("textarea").inputValue(), latest);
+
   // Details that cannot be read leave the value within reach.
   await page.route("**/api/security/secrets/details", (route) => route.fulfill({ status: 503, json: { detail: "made up" } }), { times: 1 });
   await page.goto("about:blank");
@@ -106,7 +123,7 @@ try {
   await item.getByText("The details of this item cannot be read.").waitFor();
   await value.locator("[data-show]").click();
   await value.getByText("Shown for one minute.").waitFor();
-  assert.equal(await value.locator("textarea").inputValue(), latest);
+  assert.equal(await value.locator("textarea").inputValue(), made);
 
   // An answer that comes late does not draw over the page the person went to.
   let answer;

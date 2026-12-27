@@ -21,10 +21,16 @@ from mvd.security.vault import (
     DDL,
     DETAILED,
     DETAILS_DDL,
+    EARLIER,
     MARKER,
-    VERSION,
+    SCHEMAS,
+    VERSIONED,
+    VERSIONS_DDL,
+    Earlier,
     Vault,
     VaultError,
+    version_id,
+    version_scope,
 )
 
 
@@ -54,7 +60,7 @@ class _Copy(Vault):
     def check(self) -> VaultReport:
         conn = self._conn
         version = conn.execute("PRAGMA user_version").fetchone()[0]
-        if version not in (VERSION, DETAILED):
+        if version not in SCHEMAS:
             raise CopyError("not_vault")
         if _expected(version) - _columns(conn):
             raise CopyError("schema")
@@ -76,9 +82,14 @@ class _Copy(Vault):
         for row in conn.execute("SELECT folder_idx, idx, name, value FROM entries"):
             items += 1
             damaged += not _passes(partial(self._item, *row))
-        if version == DETAILED:
+        if version >= DETAILED:
             for row in conn.execute("SELECT folder_idx, idx, facts, notes FROM details"):
                 damaged += not _passes(partial(self._described, *row))
+        if version == VERSIONED:
+            for row in conn.execute(
+                "SELECT folder_idx, idx, CAST(id AS BLOB), replaced_at, value FROM versions"
+            ):
+                damaged += not _passes(partial(self._kept, *row))
         tokens = 0
         for table in ("admin_tokens", "tokens", "acl_tokens"):
             cursor = conn.cursor()
@@ -102,6 +113,13 @@ class _Copy(Vault):
         self._notes(folder + idx, notes)
         return True
 
+    def _kept(
+        self, folder: bytes, idx: bytes, item: object, replaced_at: int, value: bytes
+    ) -> bool:
+        one = Earlier(version_id(item), replaced_at)
+        self._open(EARLIER, version_scope((folder, idx), one), value).decode("utf-8")
+        return True
+
     def _token(self, row: sqlite3.Row, table: str) -> bool:
         if not self._sealed(row, table):
             return False
@@ -123,7 +141,7 @@ def _expected(version: int) -> set[tuple[str, str]]:
     """The tables and columns of a new vault. Column types and indexes are left out: a vault
     that the Secrets Service upgraded over the years may differ there and still be good."""
     with closing(sqlite3.connect(":memory:")) as conn:
-        for statement in (*DDL, *((DETAILS_DDL,) if version == DETAILED else ())):
+        for statement in (*DDL, *(DETAILS_DDL, VERSIONS_DDL)[: SCHEMAS.index(version)]):
             conn.execute(statement)
         return _columns(conn)
 

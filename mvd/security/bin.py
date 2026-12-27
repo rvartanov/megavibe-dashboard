@@ -344,7 +344,8 @@ class Bin:
 
 def tidy(core: Core, settings: Settings | None = None) -> int:
     """The round of the server, hourly: what is in the bin longer than the set number of days
-    is erased. Returns how many."""
+    is erased, and so are earlier values past their time. Returns how many
+    items."""
     try:
         vault = Service(settings).vault()
     except NotConfigured:
@@ -367,6 +368,12 @@ def tidy(core: Core, settings: Settings | None = None) -> int:
             gone += 1
     if gone:
         held.settle()
+    try:
+        if old := vault.forget_versions():
+            target = f"{old} earlier values past their time"
+            core.audit.append("system:mvd", SECRET_ERASE, target, "ok")
+    except (VaultError, OSError, sqlite3.Error) as exc:
+        log.warning("earlier values are not erased now: %s", type(exc).__name__)
     try:
         if strays := held.strays():
             log.warning("%d removed vault items are not known in the database", strays)
