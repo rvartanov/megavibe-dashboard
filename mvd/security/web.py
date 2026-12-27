@@ -34,7 +34,7 @@ from mvd.core.settings import READ as SETTINGS_READ
 from mvd.core.tools import Tool, ToolError
 from mvd.core.web import CallerDep, bad_request, perform
 from mvd.core.web_settings import STRONG, locked, save_one, strong_session
-from mvd.security import actions, github, github_manage, moving, removing
+from mvd.security import actions, describing, github, github_manage, moving, removing
 from mvd.security.actions import folder_scope
 from mvd.security.places import InBin, Place, Places
 from mvd.security.reads import Reads, TooManyReads
@@ -416,9 +416,15 @@ def _moved_to(who: Principal, places: Places, place: Place) -> dict[str, Any]:
 
 
 def _read(
-    core: Core, who: Principal, places: Places, ref: tuple[str, str], get: Callable[..., str]
+    core: Core,
+    who: Principal,
+    places: Places,
+    ref: tuple[str, str],
+    get: Callable[..., str],
+    *,
+    notes: bool = False,
 ) -> dict[str, Any]:
-    """One value through ``perform``, wherever the item is now."""
+    """One value, or the notes with it, through ``perform``, wherever the item is now."""
 
     def step(place: Place) -> dict[str, Any]:
         def run() -> str:
@@ -431,26 +437,28 @@ def _read(
             actions.SECRET_READ,
             run,
             place.scope,
-            detail=_detail(place, "read"),
+            detail=_detail(place, "read notes" if notes else "read"),
         )
-        return {"value": value, **_moved_to(who, places, place)}
+        return {"notes" if notes else "value": value, **_moved_to(who, places, place)}
 
     return places.at(*ref, step, HTTPException)
 
 
 def read_with_credential(
-    core: Core, who: Principal, service: Service, folder: str, name: str
+    core: Core, who: Principal, service: Service, folder: str, name: str, *, notes: bool = False
 ) -> dict[str, Any]:
-    """One value for a caller with its own credential (a bearer token or MCP), counted and
-    limited (:mod:`mvd.security.reads`)."""
+    """One value, or the notes with it, for a caller with its own credential (a bearer token or
+    MCP), counted and limited (:mod:`mvd.security.reads`)."""
     reads, vault = Reads(core), service.vault()
+    get = reads.notes if notes else reads.get
     with reads.watched(who):
         return _read(
             core,
             who,
             Places(core, vault),
             (folder, name),
-            lambda f, n: reads.get(who, vault, f, n),
+            lambda f, n: get(who, vault, f, n),
+            notes=notes,
         )
 
 
@@ -501,6 +509,7 @@ def search_names(who: Principal, places: Places, query: str) -> dict[str, Any]:
         query,
         readable=lambda f: places.sees_folder(who, f),
         item_readable=lambda f, n: places.sees(who, f, n),
+        details=True,
     )
     return {
         "folders": found,
@@ -572,6 +581,20 @@ def router(core: Core, settings: Settings | None = None) -> APIRouter:
             at = places()
             return _read(core, who, at, (body.folder, body.name), at.vault.get)
 
+    @api.post("/secrets/notes")
+    def read_notes(body: ItemRef, who: CallerDep, request: Request) -> dict[str, Any]:
+        """The notes with an item: people put codes in them, so as for its value."""
+        _scope(body.folder)
+        _refuse_reserved(core, who, actions.SECRET_READ, body.folder)
+        _person_check(core, request, who, reveals)
+        with _errors():
+            if request.headers.get("authorization") is not None:
+                return read_with_credential(
+                    core, who, service(), body.folder, body.name, notes=True
+                )
+            at = places()
+            return _read(core, who, at, (body.folder, body.name), at.vault.notes, notes=True)
+
     @api.post("/secrets/use")
     def use_value(body: UseAs, who: CallerDep, request: Request) -> dict[str, Any]:
         """Settings, "Choose from the vault": copy a value into a secret setting. It goes from
@@ -640,8 +663,8 @@ def router(core: Core, settings: Settings | None = None) -> APIRouter:
 
     @api.get("/search")
     def search(who: CallerDep, q: str = Query(min_length=1, max_length=200)) -> dict[str, Any]:
-        """Folder and item names that hold ``q``, in folders the caller may list. Values
-        are never searched."""
+        """Folders by name and items by name, user name, address or what they are for, of what
+        the caller may see. Values and notes are never searched."""
         with _errors():
             return search_names(who, places(), q)
 
@@ -650,6 +673,7 @@ def router(core: Core, settings: Settings | None = None) -> APIRouter:
 
     moving.routes(api, core, places, confirm, _errors)
     removing.routes(api, core, places, confirm, _errors)
+    describing.routes(api, core, places, confirm, _errors)
 
     return api
 
@@ -713,8 +737,11 @@ def tools(core: Core, settings: Settings | None = None) -> list[Tool]:
         folder, name = _text(args, "folder"), _text(args, "name")
         _tool_scope(folder)
         _tool_refuse_reserved(core, who, actions.SECRET_READ, folder)
+        part = args.get("part", "value")
+        if part not in ("value", "notes"):
+            raise ToolError("part is value or notes")
         with _errors():
-            answer = read_with_credential(core, who, service(), folder, name)
+            answer = read_with_credential(core, who, service(), folder, name, notes=part == "notes")
         return {"folder": folder, "name": name, **answer}
 
     def write(who: Principal, args: Mapping[str, Any]) -> dict[str, bool]:
@@ -735,6 +762,22 @@ def tools(core: Core, settings: Settings | None = None) -> list[Tool]:
         query = _text(args, "query", 200)
         with _errors():
             return search_names(who, places(), query)
+
+    def details(who: Principal, args: Mapping[str, Any]) -> dict[str, Any]:
+        with _errors():
+            return describing.read_details(
+                core, who, places(), _text(args, "folder"), _text(args, "name")
+            )
+
+    def describe(who: Principal, args: Mapping[str, Any]) -> dict[str, bool]:
+        given = {k: v for k, v in args.items() if k not in RESERVED}
+        try:
+            wanted = describing.Details.model_validate(given)
+        except ValidationError as exc:
+            where = ", ".join(sorted({str(e["loc"][0]) for e in exc.errors()}))
+            raise ToolError(f"vault_describe: not usable: {where}") from None
+        with _errors():
+            return describing.describe(core, who, places(), wanted)
 
     def move(who: Principal, args: Mapping[str, Any]) -> dict[str, Any]:
         given = {k: v for k, v in args.items() if k in moving.MovePlan.model_fields}
@@ -834,8 +877,8 @@ def tools(core: Core, settings: Settings | None = None) -> list[Tool]:
         ),
         Tool(
             "vault_search",
-            "Folder and item names that contain a text, in folders you may see. Values are"
-            " never searched.",
+            "Folders by name, and items by name, user name, address or what they are for, that"
+            " contain a text, of what you may see. Values and notes are never searched.",
             search,
             action=actions.FOLDER_READ,
             schema={
@@ -847,16 +890,44 @@ def tools(core: Core, settings: Settings | None = None) -> list[Tool]:
         ),
         Tool(
             "vault_read",
-            "The value of one vault item. Every read is in the audit log.",
+            "The value of one vault item, or with part=notes the notes with it. Every read is in"
+            " the audit log.",
             read,
             action=actions.SECRET_READ,
             schema={
                 "type": "object",
                 # A read in mode approve is sent again with the approved request's id.
-                "properties": {**ref, "mvd_approval": dict(RESERVED["mvd_approval"])},
+                "properties": {
+                    **ref,
+                    "part": {"type": "string", "enum": ["value", "notes"]},
+                    "mvd_approval": dict(RESERVED["mvd_approval"]),
+                },
                 "required": ["folder", "name"],
                 "additionalProperties": False,
             },
+        ),
+        Tool(
+            "vault_details",
+            "What is noted with one vault item: its kind, user name, address, what it is for,"
+            " when it ends and whether it has notes. Never its value.",
+            details,
+            action=actions.FOLDER_READ,
+            schema={
+                "type": "object",
+                "properties": dict(ref),
+                "required": ["folder", "name"],
+                "additionalProperties": False,
+            },
+        ),
+        Tool(
+            "vault_describe",
+            "Note with one vault item what it is for, its kind, user name, address and end date."
+            " Whoever sees the item's name sees these, so never put a secret in them; that goes"
+            " in secret_notes. What you leave out stays as it is, an empty text clears it.",
+            describe,
+            action=actions.SECRET_WRITE,
+            read_only=False,
+            schema=describing.Details.model_json_schema(),
         ),
         Tool(
             "vault_write",

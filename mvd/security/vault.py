@@ -13,6 +13,10 @@ vault the Secrets Service wrote.
   AES-256-GCM blobs whose associated data binds them to their kind and place.
 - Token rows are only read here, for the import into core (each row's seal is checked).
   Who may read or write which folder is decided by core permissions, never by this file.
+- What people note with an item (ADR 0026) is MVD's own, in a table next to the items. The first
+  one that is saved makes the file schema 4, which the Secrets Service and an older MVD refuse:
+  they would drop it without a word when they move or replace an item. Until then the file stays
+  as it was.
 
 Everything here is symmetric (AES-256-GCM, HMAC-SHA256, SHA-256): quantum-ready per
 rule 3f.
@@ -41,9 +45,11 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from mvd.core.paths import ensure_private_dir
+from mvd.security.details import Facts, check_notes
 
 DB_NAME = "store.sqlite3"
 VERSION = 3
+DETAILED = 4  # with DETAILS_DDL
 MARKER = b"simple-ai-secrets-manager:store:v2"
 MAX_VALUE = 64 * 1024
 # Where removed items wait (mvd.security.bin), under an id instead of a name. Inside the folder
@@ -90,6 +96,11 @@ DDL = (
     "CREATE INDEX acl_tokens_issuer ON acl_tokens(issuer)",
     "CREATE TABLE audit (recorded_at INTEGER NOT NULL, action TEXT NOT NULL, actor TEXT NOT NULL)",
 )
+# MVD's own: what goes with an item goes when the item goes.
+DETAILS_DDL = """CREATE TABLE details (
+       folder_idx BLOB NOT NULL, idx BLOB NOT NULL, facts BLOB NOT NULL, notes BLOB,
+       PRIMARY KEY(folder_idx, idx),
+       FOREIGN KEY(folder_idx, idx) REFERENCES entries(folder_idx, idx) ON DELETE CASCADE)"""
 
 
 class VaultError(Exception):
@@ -234,10 +245,10 @@ class Vault:
                     (self._blob(b"key-proof", b"", MARKER),),
                 )
                 conn.execute(f"PRAGMA user_version={VERSION}")
-            elif version != VERSION:
+            elif version not in (VERSION, DETAILED):
                 raise VaultError(
-                    f"vault schema {version} is not {VERSION}; upgrade it with the"
-                    " Secrets Service first"
+                    f"vault schema {version} is not {VERSION} or {DETAILED}: an old one is upgraded"
+                    " with the Secrets Service first, a newer one needs a newer MVD"
                 )
             else:
                 row = conn.execute("SELECT proof FROM settings WHERE id = 1").fetchone()
@@ -448,8 +459,82 @@ class Vault:
                     self._blob(b"entry-value", new + now, raw),
                 ),
             )
+            if self._detailed(conn):
+                noted = conn.execute(
+                    "SELECT facts, notes FROM details WHERE folder_idx = ? AND idx = ?", (old, was)
+                ).fetchone()
+                if noted is not None:
+                    facts, notes = self._details(old + was, noted)
+                    self._note(conn, new, now, facts, notes)
             conn.execute("DELETE FROM entries WHERE folder_idx = ? AND idx = ?", (old, was))
         return True
+
+    # -- what people note with an item (ADR 0026) ------------------------------
+
+    @staticmethod
+    def _detailed(conn: sqlite3.Connection) -> bool:
+        return bool(conn.execute("PRAGMA user_version").fetchone()[0] == DETAILED)
+
+    def _details(self, at: bytes, row: Any) -> tuple[Facts, str]:
+        facts = Facts.unpack(self._open(b"mvd-entry-facts", at, row[0]))
+        notes = "" if row[1] is None else self._open(b"mvd-entry-notes", at, row[1]).decode("utf-8")
+        return facts, notes
+
+    def _note(
+        self, conn: sqlite3.Connection, folder: bytes, index: bytes, facts: Facts, notes: str
+    ) -> None:
+        at = folder + index
+        conn.execute(
+            "INSERT INTO details (folder_idx, idx, facts, notes) VALUES (?, ?, ?, ?)"
+            " ON CONFLICT(folder_idx, idx) DO UPDATE SET facts=excluded.facts,notes=excluded.notes",
+            (
+                folder,
+                index,
+                self._blob(b"mvd-entry-facts", at, facts.pack()),
+                self._blob(b"mvd-entry-notes", at, notes.encode("utf-8")) if notes else None,
+            ),
+        )
+
+    def _noted(self, conn: sqlite3.Connection, folder: str, name: str) -> tuple[Facts, str]:
+        scope = self._folder_index(folder)
+        index = self._entry_index(scope, name)
+        self._existing(conn, scope)
+        where = "WHERE folder_idx = ? AND idx = ?"
+        if conn.execute(f"SELECT 1 FROM entries {where}", (scope, index)).fetchone() is None:  # noqa: S608 (fixed text)
+            raise VaultNotFound("item")
+        row = None
+        if self._detailed(conn):
+            row = conn.execute(
+                f"SELECT facts, notes FROM details {where}",  # noqa: S608 (fixed text)
+                (scope, index),
+            ).fetchone()
+        return (Facts(), "") if row is None else self._details(scope + index, row)
+
+    def details(self, folder: str, name: str) -> tuple[Facts, bool]:
+        """What is noted with an item, and whether it has notes: those are read apart."""
+        with self._connection() as conn:
+            facts, notes = self._noted(conn, folder, name)
+        return facts, bool(notes)
+
+    def notes(self, folder: str, name: str) -> str:
+        with self._connection() as conn:
+            return self._noted(conn, folder, name)[1]
+
+    def describe(
+        self, folder: str, name: str, changes: Mapping[str, str], notes: str | None = None
+    ) -> None:
+        """Change these fields of an item, and its notes unless they are None. The rest, and the
+        value, stay as they are."""
+        new = None if notes is None else check_notes(notes)
+        with self._connection(write=True) as conn:
+            facts, old = self._noted(conn, folder, name)
+            facts = facts.changed(changes)
+            if not self._detailed(conn):
+                conn.execute(DETAILS_DDL)
+                conn.execute(f"PRAGMA user_version={DETAILED}")
+            scope = self._folder_index(folder)
+            index = self._entry_index(scope, name)
+            self._note(conn, scope, index, facts, old if new is None else new)
 
     def seal_place(self, mark: str, folder: str, name: str) -> bytes:
         """The address of an item, encrypted for MVD's own database, bound to ``mark``. So
@@ -469,6 +554,7 @@ class Vault:
         readable: Callable[[str], bool] | None = None,
         item_readable: Callable[[str, str], bool] | None = None,
         items: bool = True,
+        details: bool = False,
         limit: int = SEARCH_LIMIT,
     ) -> tuple[list[str], list[tuple[str, str]], bool]:
         """Case-insensitive substring search over folder and item names, never values.
@@ -476,7 +562,8 @@ class Vault:
         ``readable`` limits the folders that count (``None``: all) and ``item_readable``
         the items in them. Without ``items``
         only folder names match. An item matches on its name, or on ``folder/name``
-        when the query holds a slash. Returns ``(folders, items, truncated)``."""
+        when the query holds a slash; with ``details`` also on its user name, address and what it
+        is for, never on its notes. Returns ``(folders, items, truncated)``."""
         needle = search_query(query)
         with self._connection() as conn:
             visible = []
@@ -486,6 +573,7 @@ class Vault:
                     visible.append((idx, name))
             found_items: list[tuple[str, str]] = []
             if items:
+                noted = self._searchable(conn) if details else {}
                 for idx, folder in visible:
                     rows = conn.execute(
                         "SELECT idx, name FROM entries WHERE folder_idx = ?", (idx,)
@@ -493,14 +581,23 @@ class Vault:
                     for r in rows:
                         item = self._open(b"entry-name", idx + r[0], r[1]).decode("utf-8")
                         path = f"{folder}/{item}" if "/" in needle else item
-                        if needle in fold(path) and (
-                            item_readable is None or item_readable(folder, item)
-                        ):
+                        hit = needle in fold(path) or needle in noted.get((idx, r[0]), "")
+                        if hit and (item_readable is None or item_readable(folder, item)):
                             found_items.append((folder, item))
         folders = sorted(name for _, name in visible if needle in fold(name))
         found_items.sort(key=lambda pair: (pair[0].casefold(), pair[1].casefold(), pair))
         more = len(folders) > limit or len(found_items) > limit
         return folders[:limit], found_items[:limit], more
+
+    def _searchable(self, conn: sqlite3.Connection) -> dict[tuple[bytes, bytes], str]:
+        """Per item what is noted with it, folded, a line per field."""
+        if not self._detailed(conn):
+            return {}
+        found = {}
+        for folder, index, blob in conn.execute("SELECT folder_idx, idx, facts FROM details"):
+            facts = Facts.unpack(self._open(b"mvd-entry-facts", folder + index, blob))
+            found[folder, index] = fold("\n".join((facts.user, facts.address, facts.about)))
+        return found
 
     # -- token rows (read for the import) ------------------------------------
 

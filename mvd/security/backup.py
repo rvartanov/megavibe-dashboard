@@ -17,7 +17,15 @@ from pathlib import Path
 
 from mvd.core.backup import CopyError, open_copy
 from mvd.security.service import read_key
-from mvd.security.vault import DDL, MARKER, VERSION, Vault, VaultError
+from mvd.security.vault import (
+    DDL,
+    DETAILED,
+    DETAILS_DDL,
+    MARKER,
+    VERSION,
+    Vault,
+    VaultError,
+)
 
 
 @dataclass(frozen=True)
@@ -45,9 +53,10 @@ class _Copy(Vault):
 
     def check(self) -> VaultReport:
         conn = self._conn
-        if conn.execute("PRAGMA user_version").fetchone()[0] != VERSION:
+        version = conn.execute("PRAGMA user_version").fetchone()[0]
+        if version not in (VERSION, DETAILED):
             raise CopyError("not_vault")
-        if _expected() - _columns(conn):
+        if _expected(version) - _columns(conn):
             raise CopyError("schema")
         proof = conn.execute("SELECT proof FROM settings WHERE id = 1").fetchone()
         try:
@@ -67,6 +76,9 @@ class _Copy(Vault):
         for row in conn.execute("SELECT folder_idx, idx, name, value FROM entries"):
             items += 1
             damaged += not _passes(partial(self._item, *row))
+        if version == DETAILED:
+            for row in conn.execute("SELECT folder_idx, idx, facts, notes FROM details"):
+                damaged += not _passes(partial(self._described, *row))
         tokens = 0
         for table in ("admin_tokens", "tokens", "acl_tokens"):
             cursor = conn.cursor()
@@ -85,6 +97,10 @@ class _Copy(Vault):
         self._open(b"entry-value", folder + idx, value).decode("utf-8")
         return hmac.compare_digest(self._entry_index(folder, plain), idx)
 
+    def _described(self, folder: bytes, idx: bytes, facts: bytes, notes: bytes | None) -> bool:
+        self._details(folder + idx, (facts, notes))
+        return True
+
     def _token(self, row: sqlite3.Row, table: str) -> bool:
         if not self._sealed(row, table):
             return False
@@ -102,11 +118,11 @@ def _columns(conn: sqlite3.Connection) -> set[tuple[str, str]]:
     }
 
 
-def _expected() -> set[tuple[str, str]]:
+def _expected(version: int) -> set[tuple[str, str]]:
     """The tables and columns of a new vault. Column types and indexes are left out: a vault
     that the Secrets Service upgraded over the years may differ there and still be good."""
     with closing(sqlite3.connect(":memory:")) as conn:
-        for statement in DDL:
+        for statement in (*DDL, *((DETAILS_DDL,) if version == DETAILED else ())):
             conn.execute(statement)
         return _columns(conn)
 

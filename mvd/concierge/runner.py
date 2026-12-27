@@ -256,6 +256,7 @@ LATER: Mapping[str, str] = {
     "monitoring_check_test": "every try would wait for an approval of its own",
     "machine_run": "a free command says nothing without its output, which can hold a secret",
     "machine_session_open": "only for free commands",
+    "vault_describe": "goes with vault_details, which it does not see",
     "vault_folder_remove": "taking secrets away is not given to an AI yet",
     "vault_remove": "taking secrets away is not given to an AI yet",
     "vault_restore": "taking secrets away is not given to an AI yet",
@@ -314,6 +315,7 @@ CONVERSATIONS = "conversations between others and private messages stay in MVD"
 OWN = "about the caller itself, or the Concierge's own work"
 WITHHELD: Mapping[str, str] = {
     "vault_read": "the value of a secret never goes to an AI provider",
+    "vault_details": "whose account a secret is stays away from an AI provider",
     "vault_bin": "goes with removing, which it cannot do",
     "machine_output": "the raw output of an order can hold a secret",
     "monitoring_incident_alerts": "open weak spots; comes with fixing them",
