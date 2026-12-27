@@ -1,6 +1,6 @@
 # ADR 0027: Tools of the estate as modules of MVD
 
-- Status: proposed, 27-12-2026. Nothing is built from it before the maintainer has chosen
+- Status: accepted, 27-12-2026, with the advice of all nine choices. Building starts in January 2027; nothing is built yet
 - Builds on: [ADR 0002](0002-connections.md) (manifest, credentials), [ADR 0005](0005-single-sign-on.md) (sign-in),
   [ADR 0007](0007-agent-identity.md) (short tokens), [ADR 0012](0012-vault-by-role.md) (vault by role),
   [ADR 0020](0020-files.md) (files), [ADR 0024](0024-vault-after-restart.md) (a closed vault)

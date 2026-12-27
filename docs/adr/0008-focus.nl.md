@@ -1,7 +1,8 @@
 # ADR 0008: Waar MVD voor is, en wat het aan andere producten laat
 
 - Status: aangenomen, 19-12-2026 (richting van de beheerder); gewijzigd 22-12-2026: bezoekcijfers
-  van de publieke sites horen bij MVD
+  van de publieke sites horen bij MVD; tools buiten MVD kunnen sinds
+  [ADR 0027](0027-modules.nl.md) als module meedoen
 - Bouwt op: [ADR 0001](0001-mvd-monorepo.nl.md), [ADR 0004](0004-concierge.nl.md) (Concierge),
   [ADR 0006](0006-central-routes-dns-certificates.nl.md) (routes per machine)
 - English: [0008-focus.md](0008-focus.md)
