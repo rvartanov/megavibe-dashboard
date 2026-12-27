@@ -90,7 +90,7 @@ Only a person sees or restores an earlier version, with a passkey; a program alw
   in 30 days*; a person who copied it once cannot be seen.
 - **Programs notice nothing.** Existing addresses, tokens and the old API give the same value as before.
 - **The stored form changes.** Details and versions get tables of their own in the vault file, next to the items, so existing items are not
-  converted. The file changes when the first details are saved, not with the update; from then on an older MVD
+  converted. The file changes when the first details are saved or a person first replaces a value, not with the update; from then on an older MVD
   and the Secrets Service refuse it. A backup is made before, and restored as a test.
 
 ## Order of building
