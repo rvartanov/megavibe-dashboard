@@ -30,7 +30,7 @@ OWN = "own"
 @dataclass(frozen=True)
 class Part:
     """Where some actions belong. Several domains may add to one part; ``name`` has the i18n key
-    ``rights.part.<name>``."""
+    ``rights.part.<name>``. ``places`` are the kinds of scope its actions are checked on."""
 
     name: str
     look: tuple[str, ...] = ()
@@ -38,6 +38,7 @@ class Part:
     manage: tuple[str, ...] = ()
     by_name: tuple[str, ...] = ()
     own: tuple[str, ...] = ()
+    places: tuple[str, ...] = ()
 
     def items(self) -> Iterable[tuple[str, str]]:
         for kind in (*LEVELS, BY_NAME, OWN):
@@ -52,6 +53,7 @@ class Packages:
     # part -> level (or BY_NAME, OWN) -> actions
     parts: dict[str, dict[str, list[str]]] = field(default_factory=dict)
     where: dict[str, tuple[str, str]] = field(default_factory=dict)
+    places: dict[str, set[str]] = field(default_factory=dict)
 
     @classmethod
     def collect(cls, domains: Iterable[Domain]) -> Packages:
@@ -59,12 +61,19 @@ class Packages:
         for domain in domains:
             for part in domain.packages:
                 kinds = made.parts.setdefault(part.name, {})
+                made.places.setdefault(part.name, set()).update(part.places)
                 for action, kind in part.items():
                     if action in made.where:
                         raise ValueError(f"action {action} is in two places")
                     made.where[action] = (part.name, kind)
                     kinds.setdefault(kind, []).append(action)
         return made
+
+    def foreign(self, part: str, place: str) -> bool:
+        """Whether a place is only of other parts, such as a folder of the vault for the tasks: a
+        right limited to it does nothing here. A kind that no part names stays in view."""
+        kind = place.partition(":")[0]
+        return kind not in self.places[part] and any(kind in k for k in self.places.values())
 
     def level(self, part: str, held: Iterable[str]) -> str | None:
         """The highest level of which somebody has everything, with all of what comes before."""
@@ -93,7 +102,8 @@ def lines(
     found = []
     for part, kinds in packages.parts.items():
         mine = [a for some in kinds.values() for a in some if a in rights]
-        named = {EVERYWHERE, *(place for a in mine for place in rights[a])}
+        places = {place for a in mine for place in rights[a]}
+        named = {EVERYWHERE, *(p for p in places if not packages.foreign(part, p))}
         told: dict[str, dict[str, str]] = {}
         for place in sorted(named, key=lambda p: (p.count("/"), p != EVERYWHERE, p)):
             answers = {a: answer(a, place or None) for a in mine}

@@ -26,6 +26,7 @@ from mvd.system.actions import (
     DNS_READ,
     DOMAIN_READ,
     MACHINE_READ,
+    ORDER_RIGHTS,
     ROLES,
     ROUTE_READ,
 )
@@ -188,6 +189,7 @@ def leaving(core: Core) -> Leaving:
 PACKAGES = (
     Part(
         "machines",
+        places=("machine",),
         look=("system.machine.read", "system.session.read"),
         manage=("system.inventory.expect", "system.machine.stop"),
         by_name=(
@@ -203,6 +205,7 @@ PACKAGES = (
     ),
     Part(
         "addresses",
+        places=("machine",),
         look=(
             "system.route.read",
             "system.domain.read",
@@ -276,6 +279,7 @@ def domain(settings: Settings | None = None) -> Domain:
         icon="server",
         actions=ACTIONS,
         packages=PACKAGES,
+        also_asks=dict.fromkeys(ORDER_RIGHTS, orders.may),
         roles=ROLES,
         schemas=(SCHEMA,),
         nav=(

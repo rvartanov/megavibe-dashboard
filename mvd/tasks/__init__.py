@@ -967,6 +967,7 @@ def leaving(core: Core) -> Leaving:
 PACKAGES = (
     Part(
         "tasks",
+        places=("board",),
         look=("tasks.task.read",),
         work=(
             "tasks.task.create",

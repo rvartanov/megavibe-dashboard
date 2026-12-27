@@ -98,6 +98,7 @@ SETTINGS = (
 PACKAGES = (
     Part(
         "vault",
+        places=("vault", "github"),
         look=("security.overview.read", "security.folder.read"),
         manage=("security.folder.create",),
         by_name=(

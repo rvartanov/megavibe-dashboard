@@ -1583,6 +1583,7 @@ def _listen(core: Core) -> None:
 PACKAGES = (
     Part(
         "conversations",
+        places=("conversation",),
         look=(
             "communication.conversation.read",
             "communication.conversation.create",

@@ -11,6 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from mvd.app import build_core, create_app
+from mvd.concierge import own
 from mvd.core import may
 from mvd.core.actions import Risk
 from mvd.core.context import Core
@@ -148,6 +149,46 @@ def test_a_place_inside_another_only_when_it_differs(core: Core) -> None:
     assert lines["tasks", "board:closed"]["except"]
     assert lines["tasks", "board:closed"]["actions"] == []
     assert not lines["tasks", "board:more"]["except"]
+
+
+def test_a_place_of_another_part_has_no_line(core: Core) -> None:
+    """A folder of the vault says nothing about tasks, whatever is limited to it."""
+    admin = _admin(core)
+    agent = core.identities.add("agent-a", Kind.AGENT)
+    core.permissions.grant(agent, by=admin, pattern="*.read", excluded=("vault:private",))
+    core.identities.issue_token(agent.id, "one")
+    places = {part for part, place in _lines(core, agent) if place == "vault:private"}
+    assert places == {"vault"}
+    # A right on one place only shows in the part that knows such places.
+    one = core.identities.add("agent-b", Kind.AGENT)
+    core.permissions.grant(one, by=admin, pattern="*.read", scope="board:home")
+    core.identities.issue_token(one.id, "one")
+    assert set(_lines(core, one)) == {("tasks", "board:home")}
+
+
+def test_a_role_without_a_key_does_nothing(core: Core) -> None:
+    admin = _admin(core)
+    role = core.roles.create_role("reads-tasks", by=admin)
+    core.permissions.grant_holder(role.holder, by=admin, pattern=READ)
+    agent, _, _ = core.roles.connect(role.id, "agent-a", by=admin, days=1)
+    core.permissions.grant(agent, by=admin, pattern=WRITE)
+    core.identities.revoke_token(str(core.identities.tokens(agent.id)[0]["id"]))
+    # Nothing works, so nothing is said to sleep beside something that does.
+    assert may.overview(core, agent) == {"may": [], "asleep": [], "roles_asleep": False}
+    # A key without the role: the single right counts, and the role is what sleeps.
+    core.identities.issue_token(agent.id, "plain")
+    found = may.overview(core, agent)
+    assert found["roles_asleep"]
+    assert found["asleep"] == []
+    assert found["may"][0]["lines"][0]["through"][0]["kind"] == "single"
+
+
+def test_the_agent_of_mvd_itself_needs_no_key(core: Core) -> None:
+    own.make_agent(core)
+    agent = core.identities.get(own.agent_id(core) or "")
+    assert agent is not None
+    [one] = may.overview(core, agent)["may"]
+    assert [w["way"] for w in one["ways"]] == ["role"]
 
 
 def test_who_is_paused_may_nothing_now(core: Core) -> None:

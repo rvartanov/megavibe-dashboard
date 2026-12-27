@@ -36,6 +36,14 @@ MACHINE_ACTIONS = "system.machine.actions"
 MACHINE_SUDO = "system.machine.sudo"
 MACHINE_SSH = "system.machine.ssh"
 MACHINE_ROOT = "system.machine.root"
+# What asks for more than a right: a role with it on that machine by name, and the machine's own
+# policy. By the word that policy has for each.
+ORDER_RIGHTS = {
+    MACHINE_ACTIONS: "actions",
+    MACHINE_SUDO: "sudo",
+    MACHINE_SSH: "ssh",
+    MACHINE_ROOT: "root",
+}
 MACHINE_STOP = "system.machine.stop"
 MACHINE_RESUME = "system.machine.resume"
 SESSION_READ = "system.session.read"

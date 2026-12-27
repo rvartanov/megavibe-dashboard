@@ -527,6 +527,7 @@ def leaving(core: Core) -> Leaving:
 PACKAGES = (
     Part(
         "files",
+        places=("dropbox",),
         work=("files.drop.send", "files.drop.read"),
         manage=("files.drop.manage",),
     ),

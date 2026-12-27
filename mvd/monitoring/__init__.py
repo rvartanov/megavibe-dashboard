@@ -129,6 +129,7 @@ __all__ = [
 PACKAGES = (
     Part(
         "monitoring",
+        places=("check",),
         look=(
             "monitoring.status.read",
             "monitoring.incident.read",

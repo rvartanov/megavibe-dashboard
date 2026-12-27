@@ -169,6 +169,7 @@ def leaving(core: Core) -> Leaving:
 PACKAGES = (
     Part(
         "wiki",
+        places=("page", "register", "value"),
         look=("docs.page.read", "docs.register.read", "docs.value.read", "docs.log.read"),
         work=("docs.page.propose",),
         manage=(
