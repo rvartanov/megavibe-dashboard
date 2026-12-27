@@ -1,6 +1,7 @@
 # ADR 0018: Kleine apps, podcasts en meldkanalen: wat MVD wel en niet opneemt
 
-- Status: aanvaard, 22-12-2026 (de keuze van de beheerder; alleen ontwerp; issues #11, #12 en #15)
+- Status: aanvaard, 22-12-2026 (de keuze van de beheerder; alleen ontwerp; issues #11, #12 en #15); besluit 4 tot en met 7
+  gewijzigd op 27-12-2026 door [ADR 0027](0027-modules.nl.md)
 - Bouwt op: [ADR 0002](0002-connections.nl.md), [ADR 0004](0004-concierge.nl.md) (besluit 6),
   [ADR 0005](0005-single-sign-on.nl.md), [ADR 0007](0007-agent-identity.nl.md),
   [ADR 0008](0008-focus.nl.md) (de toets in besluit 4),

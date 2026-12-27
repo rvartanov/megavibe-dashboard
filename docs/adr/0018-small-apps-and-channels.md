@@ -1,6 +1,7 @@
 # ADR 0018: Small apps, podcasts and message channels: what MVD does and does not take in
 
-- Status: accepted, 22-12-2026 (the maintainer's choice; design only; issues #11, #12 and #15)
+- Status: accepted, 22-12-2026 (the maintainer's choice; design only; issues #11, #12 and #15); decisions 4 to 7 changed
+  27-12-2026 by [ADR 0027](0027-modules.md)
 - Builds on: [ADR 0002](0002-connections.md), [ADR 0004](0004-concierge.md) (decision 6),
   [ADR 0005](0005-single-sign-on.md), [ADR 0007](0007-agent-identity.md),
   [ADR 0008](0008-focus.md) (the test in decision 4),
