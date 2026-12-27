@@ -1,17 +1,16 @@
-// The People page (docs/design/product.md 2.9): who can sign in, how, and what they may do.
-// #/people is the list, #/people/<id> one person. It never shows or sets another person's
-// password. Plain ES module, no build step.
+// One person and adding one: the parts of the page Who (who.js, docs/design/product.md 2.8) that
+// are about people. It never shows or sets another person's password. Plain ES module, no build step.
 import { esc } from "/static/ds/js/nav.js";
 import { formatDay } from "/static/ds/js/i18n.js";
 import {
-  ACCESS_ICONS, API, NAME_PATTERN, bindOnce, bindRights, changer, confirmPart, errorText, idFromHash, keepOnce, loadRights, onEach, onceBoxes,
+  API, NAME_PATTERN, bindOnce, bindRights, changer, confirmPart, errorText, keepOnce, loadRights, onEach, onceBoxes,
   optional, quietIcon, recentPart, rights, rightsPart, seenText, send,
 } from "/static/access.js";
 import { roleShown } from "/static/actor.js";
 import { mayPart } from "/static/may.js";
 import { addPanel, bindAddPanels } from "/static/add_panel.js";
 
-const PAGE = "#/people";
+const PAGE = "#/who";
 const MANAGE = "core.principal.manage";
 const LINK = "core.principal.link";
 
@@ -29,7 +28,7 @@ function methodsText(ctx, methods) {
 
 // A row says in words how the person signs in and which roles they have, and what is still
 // to do: a person who cannot sign in yet leads to where that is set up.
-function personRow(ctx, person, me, may) {
+export function personRow(ctx, person, me, may, more = "") {
   const { t } = ctx;
   const ways = methodsText(ctx, person.methods);
   const own = person.id === me.id;
@@ -46,7 +45,7 @@ function personRow(ctx, person, me, may) {
   return `<li class="mvd-mon-row">${quietIcon(ctx, icon, t(word), tone)}
     <span class="mvd-mon-row__body"><a href="${PAGE}/${esc(person.id)}"><strong>${esc(own ? t("people.you", { name: person.name }) : person.name)}</strong></a>
     <span>${esc(state)}</span>
-    <span class="ds-muted">${esc(seenText(ctx, person))}</span>${todo}</span></li>`;
+    <span class="ds-muted">${esc(seenText(ctx, person))}</span>${more}${todo}</span></li>`;
 }
 
 const linkUrl = (id) => `${API}/principals/${encodeURIComponent(id)}/link`;
@@ -61,24 +60,18 @@ async function makeLink(ctx, person, me) {
   });
 }
 
-async function showList(ctx) {
-  const { t, main } = ctx;
-  const { me, may } = await rights(ctx);
-  const people = (await ctx.json(`${API}/principals`)).filter((p) => p.kind === "person");
-  const active = people.filter((p) => p.active);
-  const paused = people.filter((p) => !p.active);
-  const rows = (list) => `<ul class="mvd-mon-list">${list.map((p) => personRow(ctx, p, me, may)).join("")}</ul>`;
-  main.innerHTML = `<h1>${esc(t("people.title"))}</h1><p>${esc(t("people.intro"))}</p><p id="people-status" role="status"></p>${onceBoxes(ctx, me)}
-    ${may(MANAGE) ? addPanel({ id: "people-add", label: t("people.add"), body: `<form class="mvd-route-form ds-card" data-add>
+export const addPersonPart = (ctx, may) => {
+  const { t } = ctx;
+  return may(MANAGE) ? addPanel({ id: "people-add", label: t("people.add"), body: `<form class="mvd-route-form ds-card" data-add>
       <label class="ds-field"><span class="ds-label">${esc(t("people.name"))}</span>
       <input class="ds-input" name="name" required maxlength="48" pattern="${NAME_PATTERN}" autocomplete="off" autocapitalize="none" spellcheck="false"><span class="ds-hint">${esc(t("people.name_hint"))}</span></label>
       <p class="ds-hint">${esc(t(may(LINK) ? "people.add_next" : "people.add_next_other"))}</p>
-      <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("people.add_now"))}</button></div></form>` }) : ""}
-    ${rows(active)}
-    ${paused.length ? `<details class="mvd-mon-more"><summary>${esc(t("people.paused", { count: paused.length }))}</summary>${rows(paused)}</details>` : ""}`;
-  bindOnce(ctx, main);
-  bindAddPanels(main);
-  onEach(main)("form[data-add]", "submit", async (form, data) => {
+      <div class="mvd-form-actions"><button class="ds-btn ds-btn--primary" type="submit">${esc(t("people.add_now"))}</button></div></form>` }) : "";
+};
+
+export function bindAddPerson(ctx, me, may) {
+  bindAddPanels(ctx.main);
+  onEach(ctx.main)("form[data-add]", "submit", async (form, data) => {
     const button = form.querySelector("button[type=submit]");
     button.disabled = true;
     let person;
@@ -163,10 +156,10 @@ function tokensPart(ctx, tokens, may, own) {
   return `<section class="mvd-mon-section"><h2>${esc(t("people.tokens"))}</h2><p class="ds-muted">${esc(t("people.tokens.about"))}</p>${rows ? `<ul class="mvd-role__list">${rows}</ul>` : `<p class="ds-muted">${esc(t("people.tokens.empty"))}</p>`}${add}</section>`;
 }
 
-async function showPerson(ctx, id) {
+export async function showPerson(ctx, id) {
   const { t, main } = ctx;
   const { me, may } = await rights(ctx);
-  const back = `<p><a href="${PAGE}">${esc(t("people.back"))}</a></p>`;
+  const back = `<p><a href="${PAGE}">${esc(t("who.back"))}</a></p>`;
   const at = encodeURIComponent(id);
   let person;
   let problem = "people.unknown";
@@ -177,7 +170,7 @@ async function showPerson(ctx, id) {
     if (error.status === 403) problem = "access.error.forbidden";
   }
   if (person?.kind !== "person") {
-    main.innerHTML = `${back}<h1>${esc(t("people.title"))}</h1><p>${esc(t(problem))}</p>`;
+    main.innerHTML = `${back}<h1>${esc(t("who.title"))}</h1><p>${esc(t(problem))}</p>`;
     return;
   }
   const [grants, tokens, roles, choice, recent, allowed] = await Promise.all([
@@ -229,10 +222,4 @@ async function showPerson(ctx, id) {
     change(() => send(ctx, `${API}/tokens/${encodeURIComponent(el.dataset.revoke)}`, "DELETE"), "people.token.revoked"));
   on("[data-active]", "click", (el) =>
     change(() => send(ctx, `${API}/principals/${at}/active`, "PUT", { active: el.dataset.active === "1" }), "access.saved"));
-}
-
-export async function showPeople(ctx) {
-  await Promise.all(ACCESS_ICONS.map(ctx.loadIcon));
-  const id = idFromHash();
-  return id ? showPerson(ctx, id) : showList(ctx);
 }

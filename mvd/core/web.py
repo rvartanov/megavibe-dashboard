@@ -2462,8 +2462,7 @@ DOMAIN = Domain(
     router=router,
     tools=tools,
     nav=(
-        NavItem("/agents", "domain.agents", "bot", "core.principal.read", group="ai"),
-        NavItem("/people", "domain.people", "user-round", "core.principal.read", group="access"),
+        NavItem("/who", "domain.who", "user-round", "core.principal.read", group="access"),
         # The estate's services: a link to each, and which ones sign in through MVD.
         NavItem("/services", "domain.services", "layout-grid", "core.service.read", group="estate"),
         NavItem("/roles", "domain.roles", "key-round", "core.role.read", group="access"),

@@ -10,8 +10,7 @@ import { applyStoredTheme, bindAccountMenu, remembered } from "/static/account_m
 import { loadDisplayNames } from "/static/actor.js";
 import { createI18n, formatDateTime, formatDay, resolveLocale } from "/static/ds/js/i18n.js";
 import { showMonitoring } from "/static/monitoring.js";
-import { showAgents } from "/static/agents.js";
-import { showPeople } from "/static/people.js";
+import { showWho } from "/static/who.js";
 import { showMachines } from "/static/machines.js";
 import { showDomains } from "/static/domains.js";
 import { showSearch } from "/static/search.js";
@@ -602,7 +601,10 @@ async function route() {
   drawn = location.hash;
   // Pages that got another address keep their old one working (docs/design/product.md 2.6).
   // Replace, so Back does not return to the old address; the hashchange draws the page.
-  const moved = { system: "#/machines", security: "#/vault" }[pageFromHash(location.hash)];
+  const old = pageFromHash(location.hash);
+  const moved = old === "agents" || old === "people"
+    ? location.hash.replace(/^#\/?(agents|people)/, "#/who") // also one agent, connecting and removing
+    : { system: "#/machines", security: "#/vault" }[old];
   if (moved) {
     location.replace(moved);
     return false;
@@ -618,8 +620,7 @@ async function route() {
     else if (page === "approvals") await showApprovals({ main, t, i18n, json, signin: () => showSignin() });
     else if (page === "push") await showPush({ main, t, json });
     else if (page === "monitoring") await showMonitoring({ main, t, i18n, json, icons, loadIcon, confirmYou, fresh: () => tools.fresh() });
-    else if (page === "agents") await showAgents({ main, t, i18n, json, icons, loadIcon, signin: () => showSignin() });
-    else if (page === "people") await showPeople({ main, t, i18n, json, icons, loadIcon, signin: () => showSignin() });
+    else if (page === "who") await showWho({ main, t, i18n, json, icons, loadIcon, signin: () => showSignin() });
     else if (page === "roles") await showRoles({ main, t, i18n, json, icons, loadIcon, signin: () => showSignin() });
     else if (page === "machines") await showMachines({ main, t, i18n, json, icons, loadIcon, signin: () => showSignin() });
     else if (page === "domains") await showDomains({ main, t, i18n, json, icons, loadIcon, signin: () => showSignin() });

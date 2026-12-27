@@ -73,7 +73,7 @@ Give every agent (every project) a task and a key of its own.
 1. At Claude, make a scheduled task without a schedule. For a project, ask Claude in that
    project to make it.
 2. Open the task on the web, add the trigger **API** and make a token. It is shown once.
-3. In MVD: Agents › the agent › Change waking › "Claude: a scheduled task", with the address
+3. In MVD: Who › the agent › Change waking › "Claude: a scheduled task", with the address
    (`https://api.anthropic.com/v1/claude_code/routines/<task>/fire`) and the token as key. Then
    "Send a test".
 

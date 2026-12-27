@@ -60,14 +60,14 @@ def test_entries_sit_in_their_group_in_the_order_of_the_design(tmp_path: Path) -
         ("/tasks", "ai"),
         ("/concierge", "ai"),
         ("/roles", "access"),
-        ("/people", "access"),
+        ("/who", "access"),
         ("/settings", "none"),
     )
     assert model["reception"]["id"] == "reception"
     assert _ids(model) == {
         "estate": ["monitoring", "machines", "docs"],
         "ai": ["concierge", "tasks"],
-        "access": ["people", "roles"],
+        "access": ["who", "roles"],
     }
     assert [d["id"] for d in model["manage"]["domains"]] == ["settings"]
     assert model["pinned"] == ["monitoring", "machines", "concierge"]

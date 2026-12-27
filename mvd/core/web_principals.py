@@ -43,6 +43,11 @@ MANAGE = "core.principal.manage"
 REVOKE = "core.token.revoke"
 
 
+def _works_as(core: Core, p: Principal) -> bool:
+    """Whether MVD itself works as this agent now: it needs no key, but it does need its role."""
+    return p.active and removal.built_in(core, p.id) and bool(core.roles.live_roles(p))
+
+
 def _view(
     core: Core,
     who: Principal,
@@ -152,10 +157,12 @@ def routes(api: APIRouter, core: Core) -> None:
             return [
                 _view(core, who, p, times, connected, shown)
                 | (
-                    # How an agent connects: with a person's own sign-in, a key, a secret URL.
+                    # How an agent connects: with a person's own sign-in, a key, a secret URL,
+                    # or not at all, because MVD itself works as this one.
                     {
                         "connects": (["oauth"] if p.id in clients else [])
                         + sorted(tokens.get(p.id, ()))
+                        + (["builtin"] if _works_as(core, p) else [])
                     }
                     if p.kind is Kind.AGENT
                     else _sign_in(core, p)

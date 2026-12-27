@@ -95,7 +95,7 @@ keys stop at once and its role ends, as when the service disconnects itself.
 
 ## With a key
 
-For a service that cannot sign in that way: Agents › Connect an AI service › "Use a key". Give
+For a service that cannot sign in that way: Who › Connect an AI or program › "Use a key". Give
 the service a name and a role, and choose what it accepts: the address and a key (sent as
 `Authorization: Bearer`), or one secret address. MVD shows the key or the address once; it
 stays on the page until you say you saved it. Under the key the box has what each place asks for,
@@ -206,7 +206,7 @@ The list is about rights. Not in it, so a change there does not show:
 ## Display names
 
 An agent and a role each have a technical name in lower case, which keys, scopes, machine policies
-and the log's record use. Give either a **display name** on its page under Agents or Roles and people read that one in
+and the log's record use. Give either a **display name** on its page under Who or Roles and people read that one in
 lists, tasks and the log; the exact text of a log entry keeps the name. In the API:
 `PUT /api/core/principals/{id}/display-name` and `PUT /api/core/estate/roles/{id}/display-name`
 with `{"display_name": text or null}`; `null` goes back to the name. It has at most 48 characters:
@@ -245,7 +245,7 @@ The way back is the same step with the old name.
 
 A connection can fill several roles at once, for example *web editor* and *personal
 assistant* side by side. Pick them on the consent page, or give the connection another role
-later on its page under Agents: you may do that for a connection you made yourself (the same exception as
+later on its page under Who: you may do that for a connection you made yourself (the same exception as
 connecting it), and anyone may who could give that role to any agent. The rights add up; each
 role ends with its own assignment. Ending the role the connection was made with ends the
 connection. A connection's roles never let it hand rights on, and roles through a group do

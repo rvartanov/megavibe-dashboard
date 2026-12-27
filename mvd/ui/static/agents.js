@@ -1,23 +1,20 @@
-// The Agents page (docs/design/product.md 2.8): which AI services are connected, as which role,
-// how, and whether they are alive. #/agents is the list, #/agents/<id> one agent,
-// #/agents/connect the steps to connect a service and #/agents/remove what goes when paused agents
-// are removed. Plain ES module, no build step.
+// One agent, connecting an AI or program, and removing paused ones: the parts of the page Who
+// (who.js, docs/design/product.md 2.8) that are about agents. Plain ES module, no build step.
 import { esc } from "/static/ds/js/nav.js";
-import { figurePage } from "/static/brand.js";
 import { formatDay } from "/static/ds/js/i18n.js";
 import {
-  ACCESS_ICONS, API, NAME_PATTERN, agentChoice, agentsOrigin, bindOnce, changer, confirmPart, credentialEntry, errorText, idFromHash, keepOnce, onceBoxes, onEach,
-  bindDisplayName, displayNamePart, optional, quietIcon, recentPart, rights, rolesText, seenText, send, technicalName, wakeErrorText,
+  API, NAME_PATTERN, agentChoice, agentsOrigin, bindOnce, changer, confirmPart, credentialEntry, errorText, keepOnce, onceBoxes, onEach,
+  bindDisplayName, displayNamePart, optional, quietIcon, recentPart, rights, seenText, send, technicalName, wakeErrorText,
 } from "/static/access.js";
 import { agentShown, roleShown } from "/static/actor.js";
 import { mayPart } from "/static/may.js";
 
-const PAGE = "#/agents";
+const PAGE = "#/who";
 const MANAGE = "core.role.manage";
 const WAKE_KINDS = ["none", "claude", "webhook", "schedule"];
-const CONCIERGE = "concierge";
+export const CONCIERGE = "concierge";
 
-const loadWakes = async (ctx, may) => {
+export const loadWakes = async (ctx, may) => {
   if (!may("core.wake.read")) return null;
   // A grant scoped to one agent cannot list them all: leave waking out instead of failing.
   const answer = await optional(ctx.json(`${API}/wake`), null);
@@ -30,66 +27,13 @@ function wakeText(ctx, option) {
   return ctx.t(option.kind === "claude" ? "agents.wake.state.claude" : "agents.wake.state.webhook");
 }
 
-function connectsText(ctx, agent) {
-  const ways = agent.connects || [];
-  return ways.length ? ways.map((w) => ctx.t(`agents.via.${w}`)).join(", ") : ctx.t("agents.via.none");
-}
-
-// -- the list --------------------------------------------------------------------------------
-
-function agentRow(ctx, agent, wakes, connections = []) {
-  const wake = wakes?.get(agent.id);
-  const failing = Boolean(wake?.failures);
-  const [icon, word, tone] = !agent.active
-    ? ["clock", "agents.state.paused", "unknown"]
-    : failing
-      ? ["triangle-alert", "agents.state.wake_failing", "degraded"]
-      : (agent.connects || []).length
-        ? ["circle-check", "agents.state.connected", "healthy"]
-        : ["circle-help", "agents.state.no_connection", "unknown"];
-  const facts = [connectsText(ctx, agent), seenText(ctx, agent), wake ? wakeText(ctx, wake) : ""].filter(Boolean);
-  return `<li><a class="mvd-mon-row" href="${PAGE}/${esc(agent.id)}">${quietIcon(ctx, icon, ctx.t(word), tone)}
-    <span class="mvd-mon-row__body"><strong>${esc(agentShown(agent.name))}</strong>${technicalName(ctx, agent)}
-    ${agent.roles ? `<span>${esc(rolesText(ctx, agent))}</span>` : ""}
-    <span class="ds-muted">${esc(facts.join(" · "))}</span></span></a>
-    ${connections.length ? `<details class="mvd-mon-more"><summary>${esc(ctx.t("agents.more_connections", { count: connections.length, name: agentShown(agent.name) }))}</summary>
-      <ul class="mvd-mon-list">${connections.map((c) => agentRow(ctx, c, wakes)).join("")}</ul></details>` : ""}</li>`;
-}
-
-async function showList(ctx) {
-  const { t, main } = ctx;
-  const { me, may } = await rights(ctx);
-  const [people, wakes] = await Promise.all([ctx.json(`${API}/principals`), loadWakes(ctx, may)]);
-  const all = people.filter((p) => p.kind === "agent");
-  // A machine's own agent signs in as machine.<name>; it belongs with its machine.
-  const isMachine = (a) => a.name.startsWith("machine.") && !(a.roles || []).length;
-  const machines = all.filter((a) => a.active && isMachine(a));
-  const agents = all.filter((a) => !isMachine(a));
-  // An agent is there once, with its connections under it; those of a paused agent stand alone.
-  const heads = agents.filter((a) => !agents.some((other) => other.active && other.id === a.connection_of));
-  const active = heads.filter((a) => a.active);
-  const paused = heads.filter((a) => !a.active);
-  const rows = (list) => `<ul class="mvd-mon-list">${list.map((a) => agentRow(ctx, a, wakes, a.active ? agents.filter((c) => c.connection_of === a.id) : [])).join("")}</ul>`;
-  const nobody = people.every((p) => p.roles) && !people.some((p) => p.active && p.roles.some((r) => r.name === CONCIERGE));
-  main.innerHTML = `<h1>${esc(t("agents.title"))}</h1><p>${esc(t("agents.intro"))}</p>
-    ${onceBoxes(ctx, me)}
-    ${may(MANAGE) ? `<p><a class="ds-btn ds-btn--primary" href="${PAGE}/connect">${esc(t("agents.connect"))}</a></p>` : ""}
-    ${agents.length ? "" : figurePage(`<p>${esc(t("agents.empty"))}</p>`)}
-    ${nobody ? `<p class="ds-muted">${esc(t("agents.no_concierge"))}</p>` : ""}
-    ${active.length ? rows(active) : ""}
-    ${paused.length ? `<details class="mvd-mon-more"><summary>${esc(t("agents.paused", { count: paused.length }))}</summary>${may("core.principal.manage") ? `<p><a class="ds-btn" href="${PAGE}/remove">${esc(t("agents.remove.several"))}</a></p>` : ""}${rows(paused)}</details>` : ""}
-    ${machines.length ? `<details class="mvd-mon-more"><summary>${esc(t("agents.machines", { count: machines.length }))}</summary>
-      <p>${esc(t("agents.machines_about"))} <a href="#/machines">${esc(t("domain.machines"))}</a></p>${rows(machines)}</details>` : ""}`;
-  bindOnce(ctx, main);
-}
-
 // -- connecting a service --------------------------------------------------------------------
 
-async function showConnect(ctx) {
+export async function showConnect(ctx) {
   const { t, main } = ctx;
   const { me, may } = await rights(ctx);
   if (!may(MANAGE)) {
-    main.innerHTML = `<p><a href="${PAGE}">${esc(t("agents.back"))}</a></p><h1>${esc(t("agents.connect"))}</h1><p>${esc(t("access.error.forbidden"))}</p>`;
+    main.innerHTML = `<p><a href="${PAGE}">${esc(t("who.back"))}</a></p><h1>${esc(t("agents.connect"))}</h1><p>${esc(t("access.error.forbidden"))}</p>`;
     return;
   }
   const [every, people] = await Promise.all([
@@ -99,7 +43,7 @@ async function showConnect(ctx) {
   const roles = every.filter((r) => r.active);
   const wanted = new URLSearchParams(location.hash.split("?")[1] || "").get("role");
   const address = `${agentsOrigin(me)}/mcp`;
-  main.innerHTML = `<p><a href="${PAGE}">${esc(t("agents.back"))}</a></p><h1>${esc(t("agents.connect"))}</h1>
+  main.innerHTML = `<p><a href="${PAGE}">${esc(t("who.back"))}</a></p><h1>${esc(t("agents.connect"))}</h1>
     <p id="agents-status" role="status"></p>${onceBoxes(ctx, me)}
     <section class="ds-card mvd-step"><h2>${esc(t("agents.oauth.title"))}</h2>
       <ol><li>${esc(t("agents.oauth.step_add"))}</li><li>${esc(t("agents.oauth.step_sign_in"))}</li><li>${esc(t("agents.oauth.step_choose"))}</li></ol>
@@ -147,12 +91,12 @@ async function showConnect(ctx) {
 
 // What goes and what stays, per agent, before anything happens. One agent (?only=<id>, from its
 // own page) or all paused ones to choose from.
-async function showRemove(ctx, said = "", chosen = null) {
+export async function showRemove(ctx, said = "", chosen = null) {
   const { t, main } = ctx;
   const { may } = await rights(ctx);
   const only = new URLSearchParams(location.hash.split("?")[1] || "").get("only");
   const title = t(only ? "agents.remove" : "agents.remove.several");
-  const top = `<p><a href="${PAGE}">${esc(t("agents.back"))}</a></p><h1>${esc(title)}</h1><p id="agents-status" role="status" tabindex="-1">${esc(said)}</p>`;
+  const top = `<p><a href="${PAGE}">${esc(t("who.back"))}</a></p><h1>${esc(title)}</h1><p id="agents-status" role="status" tabindex="-1">${esc(said)}</p>`;
   if (!may("core.principal.manage")) {
     main.innerHTML = `${top}<p>${esc(t("access.error.forbidden"))}</p>`;
     return;
@@ -329,23 +273,23 @@ function wakePart(ctx, option, may) {
   return `<section class="mvd-mon-section"><h2>${esc(t("agents.wake.title"))}</h2><p>${esc(wakeText(ctx, option))}</p>${failing}${test}${form}</section>`;
 }
 
-async function showAgent(ctx, id) {
+export async function showAgent(ctx, id) {
   const { t, main } = ctx;
   const { me, may } = await rights(ctx);
-  const back = `<p><a href="${PAGE}">${esc(t("agents.back"))}</a></p>`;
+  const back = `<p><a href="${PAGE}">${esc(t("who.back"))}</a></p>`;
   let agent;
   try {
     agent = await ctx.json(`${API}/principals/${encodeURIComponent(id)}`);
   } catch (error) {
     if (error.status !== 404 && error.status !== 403) throw error;
     if (error.status === 403) {
-      main.innerHTML = `${back}<h1>${esc(t("agents.title"))}</h1>${onceBoxes(ctx, me)}<p>${esc(t("access.error.forbidden"))}</p>`;
+      main.innerHTML = `${back}<h1>${esc(t("who.title"))}</h1>${onceBoxes(ctx, me)}<p>${esc(t("access.error.forbidden"))}</p>`;
       bindOnce(ctx, main);
       return;
     }
   }
   if (agent?.kind !== "agent") {
-    main.innerHTML = `${back}<h1>${esc(t("agents.title"))}</h1><p>${esc(t("agents.unknown"))}</p>`;
+    main.innerHTML = `${back}<h1>${esc(t("who.title"))}</h1><p>${esc(t("agents.unknown"))}</p>`;
     return;
   }
   const at = encodeURIComponent(id);
@@ -452,12 +396,4 @@ async function showAgent(ctx, id) {
         keepOnce(`wake:${id}`, { by: me.id, title: t("agents.wake.secret_for", { name: agentShown(agent.name) }), text: t("agents.wake.secret_once"), fields: [{ label: t("agents.wake.secret"), value: answer.secret }] });
       }
     }, "agents.wake.saved"));
-}
-
-export async function showAgents(ctx) {
-  await Promise.all(ACCESS_ICONS.map(ctx.loadIcon));
-  if (/^#\/agents\/connect(\?|$)/.test(location.hash)) return showConnect(ctx);
-  if (/^#\/agents\/remove(\?|$)/.test(location.hash)) return showRemove(ctx);
-  const id = idFromHash();
-  return id ? showAgent(ctx, id) : showList(ctx);
 }

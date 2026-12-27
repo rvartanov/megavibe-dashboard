@@ -145,7 +145,7 @@ Superseded in wording and layout by [monitoring.md](monitoring.md); the routes b
 ### 2.7 Concierge (`#/concierge`, tabs Cases · Conversations · Proposals)
 - Purpose: what the Concierge watches, what was said, what it is asked to decide.
 - Header line: who fills the role now ("agent `assistant-a`, last seen 14:02" / "Nobody: you
-  handle this yourself") with link to Agents.
+  handle this yourself") with link to Who.
 - Cases (default): open cases, newest signal first, last note, waiting approval; tap: signals,
   notes, add note, close with note, link to the subject (check, machine, certificate).
   Toggle "closed". Conversations: threads, unread first, new conversation behind a button.
@@ -153,38 +153,28 @@ Superseded in wording and layout by [monitoring.md](monitoring.md); the routes b
 - Exists: `/concierge/cases*`, `/concierge/threads*`, `/concierge/ask`, `/core/proposals*`.
   Missing: `unread` count per thread in `GET /threads` if absent.
 
-### 2.8 Agents (`#/agents`, detail `#/agents/{id}`)
-- Purpose: which AI services are connected, as which role, how, and are they alive.
-- List: each agent once, its other connections folded under it (ADR 0003 decision 19); name, role(s) it fills, connection kind (OAuth / token / secret URL), last seen,
-  wake option, active. Button "Connect an AI service" → 3 steps on one sheet: name → role
-  (the role `concierge` comes with MVD, `docs/domains/concierge.md`) → connection kind → credential shown once with
-  copy-paste instructions per kind. This moves here from the Roles page.
-- Detail: "May do" (per part of MVD: look, work, manage, and by name what comes on top; through which
-  role or right; the exact rights under details; `GET /core/principals/{id}/may`, ADR 0028 decision 16),
-  assignments (end one), credentials (renew, revoke; #101/#104 land here), wake
-  (none / webhook / every N minutes, last wake, last seen), last 20 audit entries, deactivate. A paused agent can be removed
-  (`#/agents/remove`: one or several, with what goes and what stays before the yes).
-- Machine agents (`mvd-agent`) are not here: they are on Machines. Kind decides the list.
-- Exists: `GET /core/principals`, `PUT /core/principals/{id}/active`,
-  `GET/POST /core/principals/{id}/tokens`, `DELETE /core/tokens/{id}`, `GET /core/wake`,
-  `PUT/DELETE /core/wake/{id}`, `POST /core/estate/roles/{id}/connections`,
-  `DELETE /core/estate/assignments/{id}`. Missing: `last_seen_at`, `created_at`, `roles` in
-  the principal JSON; `GET /core/principals/{id}`; `GET /core/oauth/connections` and
-  `DELETE /core/oauth/connections/{id}` (see and end an OAuth connection);
-  `GET /core/audit?actor=`.
-
-### 2.9 People (`#/people`, detail `#/people/{id}`)
-- Purpose: who can sign in and how safely.
-- List: name, sign-in methods as icons (passkey, password+second step, mail confirmed), roles,
-  last seen, active. "Add person" → name → one-time sign-in link shown once (today
-  `mvd init` / `mvd link` only).
-- Detail: "May do" as on an agent's page, roles and own grants (add/remove, scope, mode), tokens, "First sign-in link"
-  (while the person cannot sign in yet), deactivate. Never shows or sets another person's password.
-- Exists: principals/grants/tokens routes above. Missing: sign-in method summary per person
-  (`methods: {passkeys: n, password, totp, email_confirmed}`) in `GET /core/principals/{id}`;
-  `POST /core/principals/{id}/link` (a first sign-in link, only for a person without an
-  own passkey, password, authenticator or mail address, so a maintainer never acts as someone with an account; recovery stays mail or
-  the CLI `mvd link`): risky, fresh session, not proposable.
+### 2.8 Who (`#/who`, detail `#/who/{id}`)
+- Purpose: everybody who can do something in MVD in one list, and for each of them what they may do
+  and through what (ADR 0028 decisions 15, 16 and 19). Replaces the pages Agents and People;
+  `#/agents` and `#/people`, also of one of them, lead here.
+- List, under three headings: people, AIs and programs, machines. A person: how they sign in,
+  roles, last seen, and what is still to do. An AI or program: role(s), last seen, waking that
+  fails; its other connections folded under it (ADR 0003 decision 19). Machines lead to their own
+  page. Who was not seen for 90 days gets a warning. Who is off, or is an AI or program without a
+  working connection, is folded away with a number; MVD's own agent needs none.
+- "Add person" → name → one-time sign-in link shown once. "Connect an AI or program"
+  (`#/who/connect`): with a sign-in from the app, or a key: name → role (the role `concierge` comes with MVD,
+  `docs/domains/concierge.md`) → connection kind → credential shown once with copy-paste
+  instructions per kind.
+- Detail: "May do" (per part of MVD: look, work, manage, and by name what comes on top; through
+  which role or right; the exact rights under details; `GET /core/principals/{id}/may`), roles,
+  how they sign in or connect (renew, revoke, end), last 20 audit entries, pause. A person also:
+  own rights (add/remove, scope, mode) and tokens; never shows or sets another person's password.
+  An AI or program also: how it is woken. A paused one can be removed (`#/who/remove`: one or
+  several, with what goes and what stays before the yes).
+- `POST /core/principals/{id}/link` gives a first sign-in link, only for a person without an own
+  passkey, password, authenticator or mail address, so a maintainer never acts as someone with an
+  account; recovery stays mail or the CLI `mvd link`.
 
 ### 2.10 Roles (`#/roles`, detail `#/roles/{id}`)
 - Purpose: the jobs in the estate and exactly what each may do.
@@ -192,7 +182,7 @@ Superseded in wording and layout by [monitoring.md](monitoring.md); the routes b
   button with presets: Read everything · Empty. The role `concierge` comes with MVD.
 - Detail: grants table (template or action, scope, mode free/report/approve as a segmented
   control that saves directly), "Add grant" (pick template first, single action second),
-  filled by (assign person / link to Agents to connect a service), disable role.
+  filled by (assign person / link to Who to connect a service), disable role.
 - Removed from this page: connecting a service and wake (now Agents).
 - Exists: `/core/estate/roles*`, `/core/roles` (templates), `PUT /core/grants/{id}/mode`,
   `DELETE /core/grants/{id}`. Missing: `GET /core/actions` (registered actions with risk and
@@ -385,7 +375,7 @@ After PR 13 the product is one whole for daily use; 14–21 bring every setting 
 ### Parked, and where each plugs in
 - **Hub move (#52):** returns as nav item "Conversations" in the AI group, unread messages
   join "Waits on you"; its Services row becomes an internal link. Wake settings already
-  live on Agents.
+  live on Who.
 - **Wiki:** nav item "Wiki" in the Systems group; subject pages (machine, service)
   link to their wiki page; the Concierge's context (ADR 0004 d.8).
 - **Kanban (#20):** nav item "Tasks" in the AI group; cases and proposals show in their own

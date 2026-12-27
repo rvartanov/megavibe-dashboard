@@ -13,9 +13,17 @@ try {
   const page = await context.newPage();
   const problems = [];
   page.on("pageerror", (error) => problems.push(error.message));
+  // The old addresses lead to the one list, with everybody under a heading.
   await page.goto(`${base}/#/agents`);
-  await page.locator("details:has(a[href='#/agents/remove']) > summary").click();
-  await page.locator("a[href='#/agents/remove']").click();
+  await page.getByRole("heading", { name: "Who", exact: true, level: 1 }).waitFor();
+  assert.equal(new URL(page.url()).hash, "#/who");
+  for (const heading of ["People", "AIs and programs", "Machines"]) await page.getByRole("heading", { name: heading, exact: true }).waitFor();
+  await page.goto(`${base}/#/people`);
+  await page.waitForURL(/#\/who$/);
+  // One fresh drawing: the one of the old address may still be on its way.
+  await page.reload();
+  await page.locator("details:has(a[href='#/who/remove']) > summary").click();
+  await page.locator("a[href='#/who/remove']").click();
   const form = page.locator("form[data-remove]");
   await form.waitFor();
   assert.equal(await form.locator("input[name=agent]").count(), 3);
@@ -32,7 +40,7 @@ try {
   await status.getByText("Removed: 2.").waitFor();
   assert.equal(await page.locator("form[data-remove] input[name=agent]").count(), 1);
   // An agent's page says in words what it may do, with the exact rights under details.
-  await page.goto(`${base}/#/agents`);
+  await page.goto(`${base}/#/who`);
   await page.getByRole("link", { name: /assistant-b/ }).first().click();
   const may = page.locator("section", { has: page.getByRole("heading", { name: "May do", exact: true }) });
   await may.getByText("through:").first().waitFor();
@@ -40,8 +48,8 @@ try {
   await may.locator("details > summary").click();
   await may.getByText("communication.message.write").waitFor();
   // An agent's own page leads to the same step, for that one only.
-  await page.goto(`${base}/#/agents`);
-  await page.locator("details:has(a[href='#/agents/remove']) > summary").click();
+  await page.goto(`${base}/#/who`);
+  await page.locator("details:has(a[href='#/who/remove']) > summary").click();
   await page.getByRole("link", { name: /retired-c/ }).click();
   await page.getByRole("link", { name: "Remove agent" }).click();
   await page.locator("form[data-remove]").waitFor();
