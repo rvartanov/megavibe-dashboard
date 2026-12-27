@@ -124,6 +124,8 @@
 - `request_create` antwoordt alleen met het nummer, de status en de einddatum, niet met de hele vraag; `request_get` heeft de rest (#296).
 - Renaming a repository at GitHub through MVD is refused when rights exist on the new name already, as for a new repository: those were given for an earlier one. Also when somebody has rights on all repositories but this one, until the new name is an exception too (#316).
 - Een repository bij GitHub hernoemen via MVD wordt geweigerd als er al rechten op de nieuwe naam bestaan, net als bij een nieuwe repository: die zijn voor een eerdere gegeven. Ook als iemand rechten heeft op alle repositories behalve deze, tot de nieuwe naam ook een uitzondering is (#316).
+- A vault item can say what it is: its kind, user name, address, what it is for and when it ends, and notes that only whoever may read the value can read. Search finds these too, but never the notes. On the API and over MCP; the Vault page follows. The first details that are saved change the vault file: make a backup of the vault and the database first, as an older MVD refuses it from then on (#329).
+- Een geheim in de kluis kan zeggen wat het is: soort, gebruikersnaam, adres, waarvoor het is en wanneer het afloopt, en notities die alleen iemand kan lezen die de waarde mag lezen. Zoeken vindt deze gegevens ook, maar nooit de notities. Via de API en MCP; de pagina Kluis volgt. De eerste gegevens die worden opgeslagen veranderen het kluisbestand: maak eerst een back-up van kluis en database samen, want een oudere MVD weigert het daarna (#329).
 
 ## 0.0.1-alpha.1 - 23-12-2026
 - MVD has version numbers from now on, and release steps: `docs/releases.md` (#236). The first is 0.0.1-alpha.1, shown in Settings > About.

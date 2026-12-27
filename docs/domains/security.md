@@ -7,7 +7,8 @@ exposed. It replaces the Secrets Service; the move follows
 ## The vault
 
 - **Its own file and key.** The vault is one SQLite file in its own private directory
-  (`MVD_VAULT_DIR`, mode 0700, the file 0600), in the Secrets Service format (schema 3). The
+  (`MVD_VAULT_DIR`, mode 0700, the file 0600), in the Secrets Service format (schema 3, and 4 from the first
+  [details](#details-of-an-item) on). The
   32-byte master key comes from the file `MVD_VAULT_KEY_FILE` or, under systemd, the credential
   `vault-master`; it is never stored next to the vault or in MVD's own database. Without
   `MVD_VAULT_DIR` the vault is not configured and the API answers 409.
@@ -45,10 +46,10 @@ covers its items; a grant or an exception can also be for one item. `GET /places
 | Action | Risk | What |
 | --- | --- | --- |
 | `security.overview.read` | read | see the security page |
-| `security.folder.read` | read | see folder and item names, and search them |
+| `security.folder.read` | read | see folder and item names and the [details](#details-of-an-item) of an item, and search them |
 | `security.folder.create` | write | create a folder inside the scope (checked on the parent folder; a top-level folder needs it on every folder) |
-| `security.secret.read` | risky | read a value |
-| `security.secret.write` | risky | store or change a value |
+| `security.secret.read` | risky | read a value, or the notes with it |
+| `security.secret.write` | risky | store or change a value or the details of an item |
 | `security.secret.move` | risky | move an item to another place; needed at the old and the new one ([below](#moving-an-item)) |
 | `security.secret.remove` | risky | move an item to the bin, restore it, and remove an empty folder ([below](#removing-an-item)) |
 | `security.secret.erase` | risky | erase an item in the bin for good; only a person decides |
@@ -77,6 +78,8 @@ Under `/api/security`, JSON:
 - `PUT /secrets` `{"folder","name","secret","create_only"?}` (named `secret` so an approval
   or proposal for a write never shows the value): `{"saved":true}`; 409 when
   `create_only` and the item exists.
+- `POST /secrets/details` `{"folder","name"}`, `PUT /secrets/details` with the fields to change, and
+  `POST /secrets/notes` `{"folder","name"}`: `{"notes"}` ([below](#details-of-an-item)).
 - `POST /secrets/move/plan` `{"folder","name","to_folder","to_name"?,"keep_out"?}`: what a move
   would change; `POST /secrets/move` (the same, and `accept`) moves ([below](#moving-an-item)).
 - `POST /secrets/uses` `{"items":[{"folder","name"}]}`: who read these items last, and their old
@@ -86,8 +89,8 @@ Under `/api/security`, JSON:
   how. It needs `core.role.read`; without `core.principal.read` it only counts those that are not a role.
 - `GET /roles/<id>`: what one role reaches. `GET /places?folder=`: the scopes of a folder and its items.
 - `GET /aliases`, `DELETE /aliases/<id>`: the old addresses of moved items.
-- `GET /search?q=`: folder and item names that hold `q`, case-insensitive, in folders the
-  caller may list. Values are never searched.
+- `GET /search?q=`: folders by name, and items by name, user name, address or what they are for, that hold `q`,
+  case-insensitive, of what the caller may see. Values and notes are never searched.
 
 - `POST /secrets/use` (`folder`, `name`, `setting`): copy a value into a secret setting ("Choose
   from the vault" at Settings). It asks the same recent passkey as showing a value and
@@ -155,6 +158,37 @@ the folder and its item names, with the shield and "Used by MVD itself", but ref
 write an item in it or make a folder in it (409 `reserved_folder`; a tool error; the
 compatibility API denies), whoever asks and whatever their grants. Each refusal is audited
 with the folder only.
+
+## Details of an item
+
+An item can say what it is ([ADR 0026](../adr/0026-vault-redesign.md)). All of it is optional, and the value a
+program gets stays the same one field.
+
+| Field | What |
+| --- | --- |
+| `kind` | `login`, `key` (a key or token), `file` (a key file or certificate) or `note` |
+| `user` | the user name; only for a login |
+| `address` | where it is used, without a user name, a password or anything after a `?` |
+| `about` | what it is for |
+| `expires` | the day it ends, `YYYY-MM-DD` |
+| `secret_notes` | free text of at most 8000 characters |
+
+- **Who sees them.** Whoever may see the item's name sees the fields, so no secret belongs in them. The notes
+  are for that: they are read like the value, with the same right, passkey, limit and audit entry.
+  `POST /secrets/details` only says whether there are any (`notes`).
+- **Changing** takes the right to write the value. A field that is not sent stays, an empty text clears it. A user
+  name goes with `kind` = `login` in the same request; another kind clears it. An approval shows the fields and
+  hides the notes.
+- **They belong to the item:** a new value keeps them, a move and the bin take them along, erasing ends them.
+- **Encrypted** like the value and bound to its place. The audit log has which fields were changed, not what is in them.
+- **Damaged details** never keep a value from being read or moved: a search leaves them out, a move or the bin drops
+  them with a line in the log, and saving starts afresh. `mvd backup verify` counts them.
+- **Over MCP:** `vault_search` with `details` = true, `vault_details`, `vault_describe`, and `vault_read` with `part` = `notes`. The Concierge's AI gets none of them.
+
+**The first details that are saved change the vault file** (schema 4). An older MVD and the Secrets Service refuse it
+from then on, because they would lose the details without a word. An update alone changes nothing in the file. So before
+the first use make a [backup](../backup.md) of the vault and the database together, and wait until the
+[rollback window](../migration/secrets-service.md) of the Secrets Service is over.
 
 ## Moving an item
 

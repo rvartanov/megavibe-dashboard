@@ -1,6 +1,6 @@
 # ADR 0026: Een kluis die prettig werkt
 
-- Status: voorstel, 26-12-2026. Hiervan is niets gebouwd; de maintainer kiest eerst (#329)
+- Status: aangenomen, 27-12-2026, met bij elke keuze de eerste mogelijkheid (#329). Het wordt gebouwd in de stappen onderaan
 - Bouwt op: [ADR 0012](0012-vault-by-role.nl.md) (kluis per rol), [security](../domains/security.md)
 - English: [0026-vault-redesign.md](0026-vault-redesign.md)
 
@@ -90,7 +90,8 @@ Alleen een mens ziet een eerdere versie of zet die terug, met een passkey; een p
   programma in 30 dagen*; iemand die het ooit kopieerde is niet te zien.
 - **Programma's merken niets.** Bestaande adressen, tokens en de oude API geven dezelfde waarde als voorheen.
 - **De opslag verandert.** Details en versies krijgen eigen tabellen in het kluisbestand, naast de items, dus bestaande items worden niet
-  omgezet. Een oudere MVD weigert het bestand. Voor deze stap wordt een back-up gemaakt en als proef teruggezet.
+  omgezet. Het bestand verandert als de eerste gegevens worden opgeslagen, niet bij de update; vanaf dan weigeren een
+  oudere MVD en de Secrets Service het. Vooraf wordt een back-up gemaakt en als proef teruggezet.
 
 ## Volgorde van bouwen
 

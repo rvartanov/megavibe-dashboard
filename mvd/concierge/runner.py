@@ -256,6 +256,7 @@ LATER: Mapping[str, str] = {
     "monitoring_check_test": "every try would wait for an approval of its own",
     "machine_run": "a free command says nothing without its output, which can hold a secret",
     "machine_session_open": "only for free commands",
+    "vault_describe": "goes with vault_details, which it does not see",
     "vault_folder_remove": "taking secrets away is not given to an AI yet",
     "vault_remove": "taking secrets away is not given to an AI yet",
     "vault_restore": "taking secrets away is not given to an AI yet",
@@ -296,6 +297,8 @@ NOT_OFFERED: Mapping[str, tuple[str, ...]] = {
     "machine_action_run": ("wait",),  # MVD decides, as it is part of the call that is approved
     "machine_stop": ("all", "session"),  # it opens no session; all is for a person
     "mail_person": ("link",),
+    # Asking for an address would tell whose account a secret is (vault_details).
+    "vault_search": ("details",),
 }
 # Also without the scheme (``example.test/x``), as mail programs make a link of that. Only the name
 # of a site may stand in it: that is what a message is about.
@@ -314,6 +317,7 @@ CONVERSATIONS = "conversations between others and private messages stay in MVD"
 OWN = "about the caller itself, or the Concierge's own work"
 WITHHELD: Mapping[str, str] = {
     "vault_read": "the value of a secret never goes to an AI provider",
+    "vault_details": "whose account a secret is stays away from an AI provider",
     "vault_bin": "goes with removing, which it cannot do",
     "machine_output": "the raw output of an order can hold a secret",
     "monitoring_incident_alerts": "open weak spots; comes with fixing them",

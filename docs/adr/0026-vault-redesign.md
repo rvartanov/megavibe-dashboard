@@ -1,6 +1,6 @@
 # ADR 0026: The vault as a tool people like to use
 
-- Status: proposed, 26-12-2026. Nothing of this is built; the maintainer chooses first (#329)
+- Status: accepted, 27-12-2026, with the first option of every choice (#329). It is built in the steps below
 - Builds on: [ADR 0012](0012-vault-by-role.md) (vault by role), [security](../domains/security.md)
 - Nederlands: [0026-vault-redesign.nl.md](0026-vault-redesign.nl.md)
 
@@ -90,7 +90,8 @@ Only a person sees or restores an earlier version, with a passkey; a program alw
   in 30 days*; a person who copied it once cannot be seen.
 - **Programs notice nothing.** Existing addresses, tokens and the old API give the same value as before.
 - **The stored form changes.** Details and versions get tables of their own in the vault file, next to the items, so existing items are not
-  converted. An older MVD refuses the file. Before this step a backup is made and restored as a test.
+  converted. The file changes when the first details are saved, not with the update; from then on an older MVD
+  and the Secrets Service refuse it. A backup is made before, and restored as a test.
 
 ## Order of building
 

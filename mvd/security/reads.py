@@ -130,8 +130,17 @@ class Reads:
     def get(self, who: Principal, vault: Vault, folder: str, name: str) -> str:
         """The value, counted; :class:`TooManyReads` when the limit is reached, before
         anything is decrypted."""
+        return self._counted(who, vault, folder, name, vault.get)
+
+    def notes(self, who: Principal, vault: Vault, folder: str, name: str) -> str:
+        """The notes with it: for the limit and the counts the same as its value."""
+        return self._counted(who, vault, folder, name, vault.notes)
+
+    def _counted(
+        self, who: Principal, vault: Vault, folder: str, name: str, get: Callable[[str, str], str]
+    ) -> str:
         self._take(who)
-        value = vault.get(folder, name)
+        value = get(folder, name)
         self._count(who, vault.item_mark(folder, name))
         return value
 
