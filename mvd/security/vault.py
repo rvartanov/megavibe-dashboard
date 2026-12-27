@@ -899,6 +899,13 @@ class Vault:
         key that is made here and forgotten; an empty or damaged value is like nothing."""
         key = secrets.token_bytes(32)
         found: dict[bytes, list[tuple[str, str]]] = {}
+        for item, raw in self.values(items):
+            found.setdefault(hmac.digest(key, raw, "sha256"), []).append(item)
+        return [group for group in found.values() if len(group) > 1]
+
+    def values(self, items: Iterable[tuple[str, str]]) -> Iterator[tuple[tuple[str, str], bytes]]:
+        """The value of each of these items, for a check on all of them; an empty or damaged one
+        is left out."""
         with self._connection() as conn:
             for folder, name in items:
                 scope = self._folder_index(folder)
@@ -907,11 +914,10 @@ class Vault:
                 try:
                     raw = b"" if row is None else self._open(b"entry-value", scope + index, row[0])
                 except VaultError:
-                    log.warning("a damaged value of a vault item is left out of a comparison")
+                    log.warning("a damaged value of a vault item is left out of a check")
                     continue
                 if raw:
-                    found.setdefault(hmac.digest(key, raw, "sha256"), []).append((folder, name))
-        return [group for group in found.values() if len(group) > 1]
+                    yield (folder, name), raw
 
     # -- token rows (read for the import) ------------------------------------
 

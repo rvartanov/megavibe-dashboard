@@ -228,6 +228,17 @@ token), and shows only items whose name that person may see. Nothing is stored f
 - `POST /look/same`: which items hold the same value. It takes a recent passkey sign-in and compares only values that the person may
   read freely, not those where a read asks first or is reported; the audit log gets one line with how many. The values are compared by hashes with a key that is made for that
   one time and forgotten. An empty or damaged value counts for nothing.
+- `POST /look/weak` and `POST /look/leaked`: which passwords are easy to guess, and which were in a known leak. Both are under the same
+  rules as `/look/same`, and look at logins and at items without a kind, up to 128 characters on one line. The audit log gets one line with how many.
+  - `weak` is judged in MVD. `why` is `short` (fewer than 12 characters), `few` (fewer than 6 different ones), `digits` (only
+    digits, fewer than 20) or `name` (more than half is the user name, the item's name or the address). It misses a password that is
+    long and still easy to guess; the leaks catch part of those.
+  - `leaked` asks [Have I Been Pwned](https://haveibeenpwned.com/API/v3#PwnedPasswords), and only when a person taps the button. **This is the one check
+    where something about the value of an item leaves the server**: the first 5 characters of the SHA-1 hash of each password, which fit hundreds of leaked passwords.
+    MVD compares the rest itself. The service also sees the address of the server and how many different ones are asked.
+    What got no answer within about 30 seconds, or something else than a list of hashes, is counted in `missed`, never as safe. One check runs at a time
+    (409 `already_checking`).
+  - `skipped` counts what is empty, damaged, too long or more than one line.
 
 ## When the vault file changes
 

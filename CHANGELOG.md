@@ -140,6 +140,8 @@
 - De kluispagina importeert het CSV-bestand van een wachtwoordbeheerder: je ziet wat erin staat, kiest per geheim een map en voegt toe wat je wilt. Het bestand blijft in je browser (#329).
 - With the new right `security.vault.export` a person can take the vault along as an encrypted KeePass file, which opens without MVD too. An update gives it to nobody; `mvd init` and `mvd init --top-up` give it to the first administrator (#329).
 - Met het nieuwe recht `security.vault.export` kan een mens de kluis meenemen als versleuteld KeePass-bestand, dat ook zonder MVD opengaat. Een update geeft het aan niemand; `mvd init` en `mvd init --top-up` geven het aan de eerste beheerder (#329).
+- "Look at these" on the Vault page can now look for weak passwords, judged by MVD itself, and for passwords that were in a known leak. For the leaks MVD asks Have I Been Pwned, only when you tap the button; of each password only the first 5 characters of a hash go out (#344).
+- "Kijk hiernaar" op de pagina Kluis kan nu zoeken naar zwakke wachtwoorden, die MVD zelf beoordeelt, en naar wachtwoorden die in een bekend lek zaten. Voor de lekken vraagt MVD het aan Have I Been Pwned, alleen als je op de knop tikt; van elk wachtwoord gaan alleen de eerste 5 tekens van een hash naar buiten (#344).
 
 ## 0.0.1-alpha.1 - 23-12-2026
 - MVD has version numbers from now on, and release steps: `docs/releases.md` (#236). The first is 0.0.1-alpha.1, shown in Settings > About.

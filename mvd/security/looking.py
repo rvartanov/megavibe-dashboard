@@ -190,15 +190,20 @@ def look(core: Core, who: Principal, places: Places, now: datetime) -> dict[str,
     return {"items": found, "days": HISTORY_DAYS, "since": ages.start}
 
 
-def same(core: Core, who: Principal, places: Places) -> dict[str, Any]:
-    """The groups of items with one value, of those that ``who`` may read freely: not
-    where a read asks first or is reported."""
+def readable(core: Core, who: Principal, places: Places) -> list[tuple[str, str]]:
+    """The items whose value ``who`` may read freely: not where a read asks first or is
+    reported."""
 
-    def readable(folder: str, name: str) -> bool:
+    def free(folder: str, name: str) -> bool:
         scope = item_scope(folder, places.vault.item_mark(folder, name))
         return core.permissions.mode(who, actions.SECRET_READ, scope) is Mode.FREE
 
-    items = [one for one in visible(places, who) if readable(*one)]
+    return [one for one in visible(places, who) if free(*one)]
+
+
+def same(core: Core, who: Principal, places: Places) -> dict[str, Any]:
+    """The groups of items with one value, of those that ``who`` may read freely."""
+    items = readable(core, who, places)
     groups = places.vault.alike(items)
     core.audit.append(
         who.actor, actions.SECRET_READ, f"compared {len(items)} values with each other", "ok"
@@ -209,7 +214,7 @@ def same(core: Core, who: Principal, places: Places) -> dict[str, Any]:
     }
 
 
-def _person(core: Core, request: Request, who: Principal, action: str) -> None:
+def person_only(core: Core, request: Request, who: Principal, action: str) -> None:
     if who.kind is not Kind.PERSON or request.headers.get("authorization") is not None:
         audit_refusal(core, who, action, "what to look at")
         raise HTTPException(
@@ -229,13 +234,13 @@ def routes(
 
     @api.get("/look")
     def what_to_look_at(who: CallerDep, request: Request) -> dict[str, Any]:
-        _person(core, request, who, actions.FOLDER_READ)
+        person_only(core, request, who, actions.FOLDER_READ)
         with errors():
             return look(core, who, places(), datetime.now(UTC))
 
     @api.post("/look/same")
     def same_values(who: CallerDep, request: Request) -> dict[str, Any]:
-        _person(core, request, who, actions.SECRET_READ)
+        person_only(core, request, who, actions.SECRET_READ)
         confirm(request, who)
         with errors():
             return same(core, who, places())

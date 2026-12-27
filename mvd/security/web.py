@@ -43,6 +43,7 @@ from mvd.security import (
     github_manage,
     looking,
     moving,
+    passwords,
     removing,
     versions,
 )
@@ -703,6 +704,7 @@ def router(core: Core, settings: Settings | None = None) -> APIRouter:
     removing.routes(api, core, places, confirm, _errors)
     describing.routes(api, core, places, confirm, _errors)
     looking.routes(api, core, places, confirm, _errors)
+    passwords.routes(api, core, places, confirm, _errors)
     carrying.routes(api, core, places, confirm, _errors)
     arranging.routes(api, core, places, _errors)
 
