@@ -6,7 +6,7 @@ import { formatDateTime, formatDay } from "/static/ds/js/i18n.js";
 import { confirmPart, quietIcon, rights } from "/static/access.js";
 import { bindMove, loadReach, moveForm, reachPart } from "/static/vault_reach.js";
 import { REMOVE } from "/static/vault_bin.js";
-import { API, HIDE_AFTER_MS, bindFields, changedFields, confirmTop, copyLater, detailFields, errorText, itemLink, makeButton, makePassword, passkeyStep } from "/static/vault_step.js";
+import { API, HIDE_AFTER_MS, bindFields, changedFields, confirmTop, copyLater, detailFields, errorText, fillPassword, itemLink, makeButton, notice, passkeyStep, refused } from "/static/vault_step.js";
 
 const NAMES = "security.folder.read";
 const post = (ctx, url, body) => ctx.json(url, { method: "POST", body: JSON.stringify(body) });
@@ -19,7 +19,7 @@ const addressPart = (address) => /^https?:\/\//i.test(address)
 
 function expiresPart(ctx, day) {
   const today = new Date().toLocaleDateString("sv");  // YYYY-MM-DD, here
-  return `${esc(formatDay(day))}${day < today ? ` <strong>${esc(ctx.t("vault.item.ended"))}</strong>` : ""}`;
+  return `${esc(formatDay(day, "UTC"))}${day < today ? ` <strong>${esc(ctx.t("vault.item.ended"))}</strong>` : ""}`;
 }
 
 function factsPart(ctx, facts) {
@@ -57,25 +57,36 @@ export function itemFromHash() {
 
 export async function showItem(ctx, ref, said = "") {
   const { t } = ctx;
+  // An answer that comes after the person went to another page changes nothing there.
+  const here = location.hash;
+  const left = () => location.hash !== here;
   await Promise.all(["bot", "key-round", "shield", "user-round"].map(ctx.loadIcon));
   const back = `<p><a href="#/vault?folder=${esc(encodeURIComponent(ref.folder))}">${esc(t("vault.item.back", { folder: ref.folder }))}</a></p>`;
   let facts;
+  let damaged = false;
   try {
     facts = await post(ctx, `${API}/secrets/details`, ref);
   } catch (error) {
     if (error.signin) throw error;
-    ctx.main.innerHTML = `${back}<h1>${esc(ref.name)}</h1><p class="ds-callout ds-callout--danger" role="alert">${esc(errorText(ctx, error))}</p>`;
-    return;
+    if (left()) return;
+    // Details that cannot be read never keep a person from the value, or from new details.
+    damaged = error.status === 503;
+    if (damaged) facts = { ...ref, notes: true };
+    else ctx.main.innerHTML = `${back}<h1>${esc(ref.name)}</h1><p class="ds-callout ds-callout--danger" role="alert">${esc(errorText(ctx, error))}</p>`;
+    if (!damaged) return;
   }
+  if (left()) return;
   const place = { folder: facts.folder, name: facts.name };
   // Asked for at its old address: the page goes on at the one it has now.
   if (place.folder !== ref.folder || place.name !== ref.name) return void location.replace(itemLink(place.folder, place.name));
   const { may } = await rights(ctx);
+  if (left()) return;
   const secretLabel = t(facts.kind === "login" ? "vault.item.password" : "vault.add.value");
   ctx.main.innerHTML = `<div class="mvd-vault mvd-vault-item">${back}
     <h1>${quietIcon(ctx, "key-round", t("vault.item"))} ${esc(place.name)}</h1>
     ${facts.kind ? `<p class="ds-muted">${esc(t(`vault.kind_of.${facts.kind}`))}</p>` : ""}
     <p id="vault-status" role="status" tabindex="-1">${esc(said)}</p>${confirmTop(ctx)}
+    ${damaged ? `<p class="ds-callout ds-callout--warning">${esc(t("vault.item.damaged"))}</p>` : ""}
     <dl class="mvd-facts">${factsPart(ctx, facts)}</dl>
     ${secretPart(ctx, "value", secretLabel, true)}
     ${facts.notes ? secretPart(ctx, "notes", t("vault.detail.notes"), false) : ""}
@@ -94,14 +105,14 @@ export async function showItem(ctx, ref, said = "") {
     ${block(t("vault.item.used"), "data-used")}
     ${may("core.role.read") ? block(t("vault.reach.item"), "data-reach") : ""}
     ${may("security.secret.move") ? block(t("vault.move.title"), "data-move-box") : ""}
-    ${may(REMOVE) ? confirmPart(ctx, { label: t("vault.item.remove"), named: `${t("vault.item.remove")}: ${place.name}`, text: t("vault.item.remove_text"), attr: "data-remove" }) : ""}</div>`;
+    ${may(REMOVE) ? `<div data-remove-box>${confirmPart(ctx, { label: t("vault.item.remove"), named: `${t("vault.item.remove")}: ${place.name}`, text: t("vault.item.remove_text"), attr: "data-remove" })}<span class="mvd-item__status" role="status"></span></div>` : ""}</div>`;
   const root = ctx.main.querySelector(".mvd-vault-item");
   const status = (text) => { root.querySelector("#vault-status").textContent = text; };
   // A row here is the part of the page the step belongs to.
   const say = (row, text) => { (row?.querySelector(".mvd-item__status") || root.querySelector("#vault-status")).textContent = text; };
   const step = passkeyStep(ctx, root, { say, under: (row) => row });
   if (said) root.querySelector("#vault-status").focus();  // the page was drawn again
-  const again = (text) => showItem(ctx, place, text);
+  const again = (text) => (left() ? null : showItem(ctx, place, text));
 
   for (const part of root.querySelectorAll("[data-part]")) {
     const what = part.dataset.part;
@@ -110,24 +121,31 @@ export async function showItem(ctx, ref, said = "") {
     const label = part.getAttribute("aria-label");
     const read = async () => (await post(ctx, `${API}/secrets/${what === "notes" ? "notes" : "read"}`, place))[what];
     let timer = null;
+    let asking = false;
     const hide = () => {
       clearTimeout(timer);
       field.value = "";
       field.hidden = true;
+      say(part, "");
       show.textContent = t("vault.show");
       show.setAttribute("aria-label", `${t("vault.show")}: ${label}`);
     };
-    show.addEventListener("click", () => {
+    show.addEventListener("click", async () => {
+      if (asking) return;
       if (!field.hidden) return hide();
-      return step.run(async () => {
+      asking = true;
+      await step.run(async () => {
         const text = await read();
+        clearTimeout(timer);
         field.value = text;
         field.rows = Math.min(12, Math.max(2, text.split("\n").length));
         field.hidden = false;
         show.textContent = t("vault.hide");
         show.setAttribute("aria-label", `${t("vault.hide")}: ${label}`);
+        say(part, t("vault.item.shown"));
         timer = setTimeout(hide, HIDE_AFTER_MS);
       }, null, part);
+      asking = false;
     });
     part.querySelector("[data-copy]")?.addEventListener("click", () => step.run(async () => {
       try {
@@ -173,14 +191,14 @@ export async function showItem(ctx, ref, said = "") {
   if (form("details")) {
     bindFields(form("details"));
     root.querySelector("[data-make]").addEventListener("click", () => {
-      form("new-value").elements.secret.value = makePassword();
+      fillPassword(form("new-value").elements.secret);
       say(form("new-value"), t("vault.made"));
     });
     form("new-value").addEventListener("submit", (event) => {
       event.preventDefault();
       const one = event.target;
-      const body = { ...place, secret: one.elements.secret.value };
       step.run(async () => {
+        const body = { ...place, secret: one.elements.secret.value };
         await ctx.json(`${API}/secrets`, { method: "PUT", body: JSON.stringify(body) });
         await again(t("vault.saved", { name: place.name }));
       }, one, one);
@@ -188,16 +206,16 @@ export async function showItem(ctx, ref, said = "") {
     form("details").addEventListener("submit", (event) => {
       event.preventDefault();
       const one = event.target;
-      const body = changedFields(one, facts);
-      if (one.elements.clear?.checked) body.secret_notes = "";
-      else if (one.elements.notes.value) body.secret_notes = one.elements.notes.value;
-      if (!Object.keys(body).length) return close(one);
       step.run(async () => {
+        const body = changedFields(one, facts);
+        if (one.elements.clear?.checked) body.secret_notes = "";
+        else if (one.elements.notes.value) body.secret_notes = one.elements.notes.value;
+        if (!Object.keys(body).length) return close(one);
         try {
           await ctx.json(`${API}/secrets/details`, { method: "PUT", body: JSON.stringify({ ...place, ...body }) });
         } catch (error) {
           if (error.status !== 400) throw error;
-          say(one, t("vault.item.invalid"));
+          say(one, refused(ctx, one, error));
           return;
         }
         await again(t("vault.saved", { name: place.name }));
@@ -226,6 +244,7 @@ export async function showItem(ctx, ref, said = "") {
     const answer = may(NAMES) ? await ctx.json(`${API}/folders`) : { folders: [place.folder], reserved: [] };
     box.innerHTML = moveForm(ctx, place.folder, place.name, answer.folders.filter((f) => !answer.reserved.includes(f)));
     bindMove(ctx, box, place, (what, one) => step.run(what, one, one), async (to) => {
+      if (left()) return;
       const now = { folder: to.to_folder, name: to.to_name };
       history.replaceState(null, "", itemLink(now.folder, now.name));
       await showItem(ctx, now, t("vault.move.done", { name: place.name, place: `${now.folder} / ${now.name}` }));
@@ -233,6 +252,8 @@ export async function showItem(ctx, ref, said = "") {
   });
   root.querySelector("[data-remove]")?.addEventListener("click", () => step.run(async () => {
     await post(ctx, `${API}/secrets/remove`, place);
-    location.hash = `#/vault?${new URLSearchParams({ folder: place.folder, removed: place.name })}`;
-  }));
+    if (left()) return;
+    notice.text = t("vault.item.removed", { name: place.name });
+    location.hash = `#/vault?${new URLSearchParams({ folder: place.folder })}`;
+  }, null, root.querySelector("[data-remove-box]")));
 }

@@ -33,9 +33,15 @@ try {
   assert.match(made, /^[A-Za-z2-9]{24}$/);
   await add.locator("[name=kind]").selectOption("login");
   await add.locator("[name=user]").fill("person-b");
-  await add.locator("[name=address]").fill("https://shop.example.test");
+  await add.locator("[name=address]").fill("https://shop.example.test/?a=b");
   await add.locator("[name=notes]").fill("made-up code");
   await picture("add");
+  await add.locator("[type=submit]").click();
+  // Refused details keep all that was typed; the item itself is not made twice.
+  await add.getByText("shop is added. Its details are not saved yet: Address").waitFor();
+  assert.equal(await add.locator("[name=address]").getAttribute("aria-invalid"), "true");
+  assert.equal(await add.locator("[name=notes]").inputValue(), "made-up code");
+  await add.locator("[name=address]").fill("https://shop.example.test");
   await add.locator("[type=submit]").click();
   await said("shop added.");
 
@@ -68,7 +74,7 @@ try {
   const details = item.locator("[data-form=details]");
   await details.locator("[name=address]").fill("https://person:code@shop.example.test");
   await details.locator("[type=submit]").click();
-  await details.getByText("One of the details is not valid.").waitFor();
+  await details.getByText("Address: without a user name").waitFor();
   await details.locator("[name=address]").fill("");
   await details.locator("[name=about]").fill("Orders for the office");
   await picture("change");
@@ -78,10 +84,49 @@ try {
   assert.equal(await item.getByText("https://shop.example.test").count(), 0);
   assert.equal(await item.locator("[data-part=notes]").count(), 1); // not sent, so kept
   await item.locator("[data-open=new-value]").click();
-  await item.locator("[data-form=new-value] [name=secret]").fill("another made-up value");
-  await item.locator("[data-form=new-value] [type=submit]").click();
-  await item.locator("[data-form=new-value]").waitFor({ state: "hidden" }); // drawn again
+  const change = item.locator("[data-form=new-value]");
+  await change.locator("[name=secret]").fill("the first text");
+  // The passkey question goes when something else is filled in: the first text is never saved.
+  const old = { status: 403, json: { detail: "seeing or changing a value needs a passkey sign-in" } };
+  await page.route("**/api/security/secrets", (route) => route.fulfill(old), { times: 1 });
+  await change.locator("[type=submit]").click();
+  await change.locator("[data-confirm]").waitFor();
+  await change.locator("[data-make]").click();
+  await item.locator("[data-confirm]").waitFor({ state: "hidden" });
+  const latest = await change.locator("[name=secret]").inputValue();
+  await change.locator("[type=submit]").click();
+  await change.waitFor({ state: "hidden" }); // drawn again
   await said("shop saved.");
+
+  // Details that cannot be read leave the value within reach.
+  await page.route("**/api/security/secrets/details", (route) => route.fulfill({ status: 503, json: { detail: "made up" } }), { times: 1 });
+  await page.goto("about:blank");
+  await page.goto(`${base}/#/vault?folder=old&item=shop`);
+  await item.getByText("The details of this item cannot be read.").waitFor();
+  await value.locator("[data-show]").click();
+  await value.getByText("Shown for one minute.").waitFor();
+  assert.equal(await value.locator("textarea").inputValue(), latest);
+
+  // An answer that comes late does not draw over the page the person went to.
+  let answer;
+  const asked = new Promise((resolve) => {
+    page.route("**/api/security/secrets/details", async (route) => {
+      resolve();
+      await new Promise((go) => { answer = go; });
+      await route.continue();
+    }, { times: 1 });
+  });
+  await page.goto("about:blank");
+  await page.goto(`${base}/#/vault?folder=old&item=shop`);
+  await asked;
+  await page.evaluate(() => { location.hash = "#/vault"; });
+  await folder.waitFor();
+  const late = page.waitForResponse("**/api/security/secrets/details");
+  answer();
+  await late;
+  await page.waitForTimeout(300);
+  assert.equal(await item.count(), 0);
+  await page.goto(`${base}/#/vault?folder=old&item=shop`);
 
   await item.locator("[data-used] summary").click();
   await item.getByText("Not read by a program").waitFor();

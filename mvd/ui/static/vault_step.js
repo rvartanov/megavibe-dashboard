@@ -30,6 +30,9 @@ export function errorText(ctx, error) {
   );
 }
 
+// What the next page of the vault says once: not in the address, or a reload would say it again.
+export const notice = { text: "" };
+
 export const itemLink = (folder, name) => `#/vault?${new URLSearchParams({ folder, item: name })}`;
 
 /** Where the passkey question stands when no step needs it. */
@@ -76,6 +79,8 @@ export function passkeyStep(ctx, root, { say, under }) {
       say(row, errorText(ctx, error));
     }
   }
+  // Something else was filled in: that waits for its own Save, the question for the old text goes.
+  root.addEventListener("input", (event) => { if (retryForm?.contains(event.target)) drop(); });
   box.querySelector("[data-confirm]").addEventListener("click", async () => {
     try {
       await ctx.passkey();
@@ -140,9 +145,21 @@ export function changedFields(form, facts = {}) {
   return found;
 }
 
+/** Say which field the server refused, and go there. */
+export function refused(ctx, form, error) {
+  const why = String(error.detail?.message || error.detail || "");
+  const name = ["address", "expires", "notes", "about", "user", "kind"].find((one) => why.includes(one));
+  for (const field of form.elements) field.removeAttribute("aria-invalid");
+  const field = form.elements[name];
+  if (!field) return ctx.t("vault.item.invalid");
+  field.setAttribute("aria-invalid", "true");
+  field.focus();
+  return ctx.t(name === "address" ? "vault.item.invalid_address" : "vault.item.invalid_field", { field: ctx.t(`vault.detail.${name}`) });
+}
+
 // Without letters and digits that look alike; 24 of these 57 are about 140 bits.
 const LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
-export function makePassword(length = 24) {
+function makePassword(length = 24) {
   const found = [];
   while (found.length < length) {
     for (const byte of crypto.getRandomValues(new Uint8Array(length))) {
@@ -151,5 +168,9 @@ export function makePassword(length = 24) {
     }
   }
   return found.join("");
+}
+export function fillPassword(field) {
+  field.value = makePassword();
+  field.dispatchEvent(new Event("input", { bubbles: true }));
 }
 export const makeButton = (ctx) => `<div class="mvd-form-actions"><button class="ds-btn" type="button" data-make>${esc(ctx.t("vault.make"))}</button></div>`;

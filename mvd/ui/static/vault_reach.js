@@ -96,12 +96,13 @@ export function bindMove(ctx, box, place, run, done) {
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     event.stopPropagation();
-    const body = wanted();
     show.innerHTML = "";
     run(async () => {
+      const body = wanted();
       show.innerHTML = await planPart(ctx, body);
       for (const button of show.querySelectorAll("[data-go]")) {
         button.addEventListener("click", () => run(async () => {
+          if (!button.isConnected) return; // another place was chosen since
           await send(ctx, `${API}/secrets/move`, "POST", { ...body, ...JSON.parse(button.dataset.go) });
           await done(body);
         }, form));

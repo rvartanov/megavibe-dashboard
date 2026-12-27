@@ -10,7 +10,7 @@ import { aliasPart, loadReach, reachPart } from "/static/vault_reach.js";
 import { bindBin, bindPicking, binPart, emptyFolderPart, loadBin, pickBar, pickBox } from "/static/vault_bin.js";
 import { addPanel, bindAddPanels } from "/static/add_panel.js";
 import { itemFromHash, showItem } from "/static/vault_item.js";
-import { API, bindFields, changedFields, confirmTop, detailFields, errorText, itemLink, makeButton, makePassword, needsPasskey, passkeyStep } from "/static/vault_step.js";
+import { API, bindFields, changedFields, confirmTop, detailFields, errorText, fillPassword, itemLink, makeButton, needsPasskey, notice, passkeyStep, refused } from "/static/vault_step.js";
 
 // Only icons the vendored design system ships; a new one goes into the design system first.
 const ICONS = ["bot", "layout-grid", "key-round", "search", "shield", "user-round"];
@@ -70,10 +70,17 @@ function folderCard(ctx, folder, reserved, count) {
 
 export async function showSecurity(ctx) {
   const item = itemFromHash();
-  return item ? showItem(ctx, item) : showFolders(ctx);
+  const said = notice.text;
+  notice.text = "";
+  if (item) return showItem(ctx, item);
+  // From an item's page: its folder open again, and what was done there.
+  return showFolders(ctx, { folder: new URLSearchParams(location.hash.split("?")[1] || "").get("folder"), said });
 }
 
-async function showFolders(ctx) {
+async function showFolders(ctx, { folder: first = "", said = "" } = {}) {
+  // An answer that comes after the person went to another page changes nothing there.
+  const here = location.hash;
+  const left = () => location.hash !== here;
   await Promise.all(ICONS.map(ctx.loadIcon));
   let folders;
   let reserved = [];
@@ -85,6 +92,7 @@ async function showFolders(ctx) {
     reserved = answer.reserved || [];
   } catch (error) {
     if (error.signin) throw error;
+    if (left()) return;
     ctx.main.innerHTML = `<h1>${esc(ctx.t("vault.title"))}</h1>
       ${figurePage(`<p class="ds-callout ds-callout--${error.status === 409 ? "info" : "danger"}" role="alert"><span>${esc(ctx.t(error.status === 409 ? "vault.not_configured" : "vault.error.unavailable"))}
       <a href="#/settings?card=vault">${esc(ctx.t("vault.to_settings"))}</a></span></p>`)}`;
@@ -93,6 +101,7 @@ async function showFolders(ctx) {
   const { may } = await rights(ctx);
   const extra = { may, reach: may("core.role.read") };
   const [old, bin] = await Promise.all([aliasPart(ctx, may), loadBin(ctx)]);
+  if (left()) return;
   // Everything lives in one page-local root: a new render or another page replaces it, and its
   // listeners go with it, so no old handler ever sends a second request.
   ctx.main.innerHTML = `<div class="mvd-vault"><h1>${esc(ctx.t("vault.title"))}</h1><p>${esc(ctx.t("vault.intro"))}</p>
@@ -111,7 +120,11 @@ async function showFolders(ctx) {
   bindAddPanels(root);
   const folderDetails = [...root.querySelectorAll(".mvd-folder")];
 
-  const status = (text) => { document.getElementById("vault-status").textContent = text; };
+  // Looked up each time: the page may have been drawn again, or left.
+  const status = (text) => {
+    const line = document.getElementById("vault-status");
+    if (line) line.textContent = text;
+  };
   // The answer shows where the person tapped, or at the top for steps without a row.
   const say = (row, text) => {
     const place = row?.querySelector(".mvd-item__status");
@@ -132,7 +145,7 @@ async function showFolders(ctx) {
     reload: (folder) => loadFolder(cardOf(folder)),
     redraw: async (text) => {
       await showFolders(ctx);
-      document.getElementById("vault-status").textContent = text;
+      status(text);
     },
     folderGone: (name) => part.redraw(ctx.t("vault.folder.removed", { name })),
     refreshBin: async () => drawBin(await loadBin(ctx)),
@@ -207,7 +220,7 @@ async function showFolders(ctx) {
     }
     if (button?.hasAttribute("data-make")) {
       const form = button.closest("form");
-      form.elements.secret.value = makePassword();
+      fillPassword(form.elements.secret);
       say(form, ctx.t("vault.made"));
     }
   });
@@ -216,23 +229,26 @@ async function showFolders(ctx) {
     const form = event.target;
     event.preventDefault();
     if (form.matches("[data-add]")) {
-      const place = { folder: form.dataset.add, name: form.elements.name.value.trim() };
-      const secret = form.elements.secret.value;
-      const details = changedFields(form);
-      if (form.elements.notes.value) details.secret_notes = form.elements.notes.value;
-      // The step is repeated after a passkey question: what was made is not made again.
-      let made = false;
       await guarded(async () => {
-        if (!made) await ctx.json(`${API}/secrets`, { method: "PUT", body: JSON.stringify({ ...place, secret, create_only: true }) });
-        made = true;
-        let said = ctx.t("vault.added", { name: place.name });
+        const place = { folder: form.dataset.add, name: form.elements.name.value.trim() };
+        // Once the item is there only its details are left to save: after a passkey question, or
+        // after details that were refused. What was typed stays until all of it is kept.
+        if (!form.dataset.made) {
+          await ctx.json(`${API}/secrets`, { method: "PUT", body: JSON.stringify({ ...place, secret: form.elements.secret.value, create_only: true }) });
+          form.dataset.made = "true";
+          form.elements.name.readOnly = form.elements.secret.readOnly = true;
+          form.querySelector("[data-make]").disabled = true;
+        }
+        const details = changedFields(form);
+        if (form.elements.notes.value) details.secret_notes = form.elements.notes.value;
         try {
           if (Object.keys(details).length) await ctx.json(`${API}/secrets/details`, { method: "PUT", body: JSON.stringify({ ...place, ...details }) });
         } catch (error) {
           if (error.signin || needsPasskey(error)) throw error;
-          said = ctx.t("vault.added_without", { name: place.name, why: error.status === 400 ? ctx.t("vault.item.invalid") : errorText(ctx, error) });
+          say(form, ctx.t("vault.added_without", { name: place.name, why: error.status === 400 ? refused(ctx, form, error) : errorText(ctx, error) }));
+          return;
         }
-        status(said);
+        status(ctx.t("vault.added", { name: place.name }));
         await loadFolder(form.closest(".mvd-folder"));
       }, form, form);
     } else if (form.matches("[data-new-folder]")) {
@@ -269,8 +285,6 @@ async function showFolders(ctx) {
     }
   });
 
-  // From an item's page: its folder open again, and what was removed there.
-  const asked = new URLSearchParams(location.hash.split("?")[1] || "");
-  if (asked.get("folder")) open(asked.get("folder"));
-  if (asked.get("removed")) status(ctx.t("vault.item.removed", { name: asked.get("removed") }));
+  if (first) open(first);
+  if (said) status(said);
 }
