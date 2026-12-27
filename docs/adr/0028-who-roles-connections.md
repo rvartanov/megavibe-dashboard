@@ -83,7 +83,8 @@ What somebody may do = all their roles together + their single rights. There is 
    Where an app or key is used, on one device or on five, MVD does not ask or show; ending it ends it everywhere.
 9. **A secret address is a key itself.** It is shown once, never in the log or in an error, and can be replaced or revoked at any time. MVD offers it only for a client that
    takes nothing else. Nothing is ticked beforehand, risky rights are not offered with it, and it always has an end: 30 days filled in, a year at most. What works today keeps working (decision 22).
-10. **"Connection of" (ADR 0003 decision 19) goes.** Two tokens are two, also when the same AI is behind them. What it does today changes with it, and the page lists that beforehand:
+10. **"Connection of" (ADR 0003 decision 19) goes.** Two tokens are two, also when the same AI is behind them. That is wanted: a service
+    can sign in through MCP while one session of it gets a token of its own, for a day and with less or other rights. What it does today changes with it, and the page lists that beforehand:
     - a task counts only for the one it is given to; open tasks that are now shared are shown, to give them to one;
     - each is paused and removed by itself.
 

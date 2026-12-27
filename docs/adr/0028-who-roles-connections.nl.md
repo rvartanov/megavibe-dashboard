@@ -83,7 +83,8 @@ Wat iemand mag = al zijn rollen samen + zijn losse rechten. Daar staat geen twee
    Waar een app of sleutel wordt gebruikt, op één apparaat of op vijf, vraagt en toont MVD niet; beëindigen geldt overal.
 9. **Een geheim adres is zelf de sleutel.** Het is één keer te zien, staat nooit in het logboek of in een foutmelding, en is altijd te vervangen of in te trekken. MVD biedt het alleen aan voor een
    client die niets anders aankan. Er is vooraf niets aangevinkt, riskante rechten worden er niet bij aangeboden, en het heeft altijd een einde: 30 dagen ingevuld, hoogstens een jaar. Wat nu werkt, blijft werken (besluit 22).
-10. **"Verbinding van" (ADR 0003 besluit 19) verdwijnt.** Twee tokens zijn er twee, ook als dezelfde AI erachter zit. Wat het nu doet, verandert mee, en de pagina toont dat vooraf:
+10. **"Verbinding van" (ADR 0003 besluit 19) verdwijnt.** Twee tokens zijn er twee, ook als dezelfde AI erachter zit. Dat is de bedoeling: een dienst
+    kan via MCP inloggen terwijl één sessie ervan een eigen token krijgt, voor een dag en met minder of andere rechten. Wat het nu doet, verandert mee, en de pagina toont dat vooraf:
     - een taak telt alleen voor wie hem krijgt; open taken die nu gedeeld zijn, komen in beeld om ze aan één te geven;
     - elk wordt apart gepauzeerd en verwijderd.
 
