@@ -15,6 +15,7 @@ from fastapi import APIRouter
 from mvd.core.context import Core
 from mvd.core.domain import Domain, Health, NavItem, Status
 from mvd.core.heartbeat import Job
+from mvd.core.removal import MACHINE, Leaving
 from mvd.core.settings import Kind, Setting, TopicStatus
 from mvd.core.tools import Tool
 from mvd.system import web
@@ -170,6 +171,19 @@ JOBS = (
 )
 
 
+def leaving(core: Core) -> Leaving:
+    """The account of a machine's own agent goes with the machine, not by itself."""
+
+    def refuses(agent: str) -> str | None:
+        with core.store.reading() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM system_machine WHERE principal = ?", (agent,)
+            ).fetchone()
+        return MACHINE if row is not None else None
+
+    return Leaving(refuses=refuses)
+
+
 def domain(settings: Settings | None = None) -> Domain:
     """The domain; ``settings`` choose Caddy and Tailscale (tests replace the outside world)."""
 
@@ -250,6 +264,7 @@ def domain(settings: Settings | None = None) -> Domain:
         settings=SETTINGS,
         setup=setup,
         jobs=JOBS,
+        leaving=leaving,
         order=60,
     )
 

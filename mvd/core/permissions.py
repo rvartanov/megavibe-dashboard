@@ -455,6 +455,11 @@ class Permissions:
         cut = self._check_excluded(scope, excluded)
         chosen = Mode(mode)
         with self._store.unit() as conn:
+            row = conn.execute(
+                "SELECT removed_at FROM principal WHERE id = ?", (principal.id,)
+            ).fetchone()
+            if row is not None and row[0] is not None:
+                raise GrantError("this agent was removed")
             if not bootstrap:
                 if by.id == principal.id:
                     raise GrantError("nobody grants rights to themselves")

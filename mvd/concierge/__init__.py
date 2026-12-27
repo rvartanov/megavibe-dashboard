@@ -64,6 +64,7 @@ from mvd.core.permissions import RoleTemplate
 from mvd.core.proposals import CONCIERGE, is_concierge
 from mvd.core.push import SEND as PUSH_SEND
 from mvd.core.push import both
+from mvd.core.removal import BUILTIN, Leaving
 from mvd.core.sessions import COOKIE
 from mvd.core.tools import Instruction, InstructionCheck, Tool, ToolError
 from mvd.core.web import CallerDep, perform, person_strong
@@ -894,6 +895,11 @@ def _listen(core: Core) -> None:
     core.wakes.check("case", lambda _, case, now: cases.needs_somebody(case, now))
 
 
+def leaving(core: Core) -> Leaving:
+    """MVD's own agent, the one its built-in Concierge acts as, stays."""
+    return Leaving(refuses=lambda agent: BUILTIN if agent == agent_id(core) else None)
+
+
 DOMAIN = Domain(
     name="concierge",
     label="domain.concierge",
@@ -913,5 +919,6 @@ DOMAIN = Domain(
     links=links,
     settings=SETTINGS,
     setup=lambda core: [Ai(core).status()],
+    leaving=leaving,
     order=900,
 )

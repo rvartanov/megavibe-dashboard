@@ -390,7 +390,9 @@ class Wakes:
 
     @staticmethod
     def _agent(conn: sqlite3.Connection, principal_id: str) -> None:
-        row = conn.execute("SELECT kind FROM principal WHERE id = ?", (principal_id,)).fetchone()
+        row = conn.execute(
+            "SELECT kind FROM principal WHERE id = ? AND removed_at IS NULL", (principal_id,)
+        ).fetchone()
         if row is None or str(row[0]) != Kind.AGENT.value:
             raise WakeError("wake options are for agent entities")
 
@@ -459,6 +461,13 @@ class Wakes:
                 " soon = 0",
                 (principal_id, every_minutes, by.actor, utc_now()),
             )
+
+    def clearable(self, principal_id: str) -> bool:
+        """Whether :meth:`clear` can work now: a key in the vault needs the vault."""
+        option = self.get(principal_id)
+        if option is None or option.kind != CLAUDE:
+            return True
+        return self.secrets is not None and self.secrets.available()
 
     def clear(self, principal_id: str) -> bool:
         with self._store.unit() as conn:

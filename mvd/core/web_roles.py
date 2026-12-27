@@ -408,7 +408,7 @@ def routes(api: APIRouter, core: Core) -> None:
             browser_session(request)
 
         def run() -> Any:
-            target = core.identities.get(body.principal)
+            target = core.identities.present(body.principal)
             if target is None:
                 raise HTTPException(status.HTTP_404_NOT_FOUND, "unknown principal")
             return core.roles.assign(

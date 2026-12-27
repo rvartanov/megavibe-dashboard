@@ -146,6 +146,10 @@ class Seed:
         first = self.core.identities.by_name("assistant-a")
         connect = self.core.roles.connect
         connect(roles["concierge"], "assistant-a-2", by=admin, days=30, agent=first.id)
+        # Paused agents: ``agents.mjs`` removes two of them, the walk sees what is left.
+        for old in ("retired-a", "retired-b", "retired-c"):
+            made = connect(roles["writer"], old, by=admin, days=30)
+            self.core.identities.set_active(made[0].id, False)
         names = {"name": "writer", "alias": "scribe", "description": "Keeps the wiki"}
         self.call(me, "PUT", f"core/estate/roles/{roles['writer']}", names)
         self.core.identities.add("sam", Kind.PERSON)

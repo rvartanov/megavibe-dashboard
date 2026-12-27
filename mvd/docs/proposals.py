@@ -319,6 +319,19 @@ class Proposals:
             self._set(conn, proposal_id, status or found.status, version)
         return self.get(proposal_id)
 
+    def withdraw_all(self, author: Principal, note: str) -> int:
+        """Take back what this proposer still has open, for when they are removed: nobody could
+        revise it, and accepting would make them answer for a page. The texts stay readable."""
+        with self._store.unit() as conn:
+            rows = conn.execute(
+                "SELECT id FROM docs_proposal WHERE author = ? AND status IN (?, ?)",
+                (author.id, *LIVE),
+            ).fetchall()
+            for row in rows:
+                self._step(conn, author, str(row[0]), "withdrawn", note)
+                self._set(conn, str(row[0]), "withdrawn")
+        return len(rows)
+
     def _live(self, proposal_id: str) -> Proposal:
         found = self.get(proposal_id)
         if found.status not in LIVE:

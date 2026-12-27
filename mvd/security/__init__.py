@@ -10,10 +10,15 @@ compatibility API and the vault page arrive in their own changes. See ``docs/dom
 
 from __future__ import annotations
 
+import contextlib
+import sqlite3
+
 from fastapi import APIRouter
 
 from mvd.core.context import Core
 from mvd.core.domain import Domain, Health, NavItem, Status
+from mvd.core.paths import InsecurePathError
+from mvd.core.removal import VAULT, Leaving, RemovalError
 from mvd.core.settings import Kind, SecretStore, Setting, TopicStatus
 from mvd.core.tools import Tool
 from mvd.security import github, web
@@ -28,7 +33,7 @@ from mvd.security.reads import (
 )
 from mvd.security.secrets import VaultSecrets, secret_names, vault_status, warn_foreign_items
 from mvd.security.service import CREDENTIAL, ENV_DIR, ENV_KEY_FILE, NotConfigured, Service, Settings
-from mvd.security.vault import VaultError
+from mvd.security.vault import VaultError, VaultNotFound
 
 __all__ = ["DOMAIN", "Settings", "domain"]
 
@@ -122,6 +127,35 @@ def domain(settings: Settings | None = None) -> Domain:
         warn_foreign_items(settings, own_items(core))
         return VaultSecrets(settings)
 
+    def leaving(core: Core) -> Leaving:
+        """A key that came from the Secrets Service also exists in the vault's own tables,
+        where a rollback would find it: it is revoked there too. The row in ``vault_token``
+        stays: it says that the import ran."""
+
+        def imported(agent: str) -> list[str]:
+            with core.store.reading() as conn:
+                rows = conn.execute("SELECT ss_id FROM vault_token WHERE principal = ?", (agent,))
+                return [str(row[0]) for row in rows]
+
+        def blocked(agent: str) -> str | None:
+            return VAULT if imported(agent) and not VaultSecrets(settings).available() else None
+
+        def last(agent: str) -> None:
+            ids = imported(agent)
+            if not ids:
+                return
+            try:
+                vault = Service(settings).vault()
+                for one in ids:
+                    with contextlib.suppress(VaultNotFound):
+                        vault.revoke_token(one, admin=True)
+            except (NotConfigured, VaultError, InsecurePathError, OSError, sqlite3.Error):
+                raise RemovalError(VAULT) from None
+
+        return Leaving(
+            goes=lambda agent: {"vault_keys": len(imported(agent))}, blocked=blocked, last=last
+        )
+
     return Domain(
         name="security",
         label="domain.security",
@@ -137,6 +171,7 @@ def domain(settings: Settings | None = None) -> Domain:
         setup=setup,
         secret_store=secret_store,
         scope_checks={github.SCOPE_TYPE: github.scope_ok, SCOPE_TYPE: scope_ok},
+        leaving=leaving,
         order=40,
     )
 

@@ -114,7 +114,7 @@ def _day(iso: str) -> str:
 
 def _registers(core: Core, fill: Filler, files: dict[str, str]) -> int:
     registers = Registers(core.store)
-    names = {p.id: p.name for p in core.identities.all()}
+    names = {p.id: p.name for p in core.identities.all(removed=True)}
     listed = registers.registers()
     for summary in listed:
         name = str(summary["name"])

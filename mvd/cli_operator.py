@@ -19,6 +19,8 @@ screen: it is written once to a new file that only the operator can read (``0600
   token left, a fresh one on the same assignment (issue #101).
 - ``wake``: wake an agent through a Claude Code scheduled task (``core.wake.manage``); the
   task's key is read from a private file and kept in the vault.
+- ``remove``: remove paused agents for good (``core.principal.manage``;
+  :mod:`mvd.core.removal`). Without ``--apply`` it only says what would go and what stays.
 - ``concierge``: the emergency stop of the AI that answers as the Concierge
   (``concierge.ai.stop``), and letting it go on again (``concierge.ai.resume``; ADR 0023).
 """
@@ -93,6 +95,18 @@ def add_parsers(commands: Any, t: Callable[[str], str]) -> None:
     connection.add_argument("--agent", required=True, help=t("cli.help.operator_connection_agent"))
     connection.add_argument("--of", required=True, help=t("cli.help.operator_connection_of"))
     connection.set_defaults(func=_connection)
+
+    remove = sub.add_parser("remove", help=t("cli.help.operator_remove"))
+    common(remove)
+    remove.add_argument(
+        "--agent",
+        action="append",
+        required=True,
+        metavar="NAME",
+        help=t("cli.help.operator_remove_agent"),
+    )
+    remove.add_argument("--apply", action="store_true", help=t("cli.help.operator_remove_apply"))
+    remove.set_defaults(func=_remove)
 
     connect = sub.add_parser("connect", help=t("cli.help.operator_connect"))
     common(connect)
@@ -272,7 +286,11 @@ def _connection(args: argparse.Namespace, lang: str) -> int:
 
         def agent(name: str) -> Any:
             found = core.identities.by_name(name)
-            if found is None or found.kind is not Kind.AGENT:
+            if (
+                found is None
+                or found.kind is not Kind.AGENT
+                or not core.identities.present(found.id)
+            ):
                 raise Refused(i18n.translate("cli.operator.no_agent", lang, name=name))
             return found
 
@@ -288,6 +306,78 @@ def _connection(args: argparse.Namespace, lang: str) -> int:
             detail=f"connection_of={head} {VIA}",
         )
         return i18n.translate("cli.operator.linked", lang, name=one.name)
+
+    return _run(args, lang, step)
+
+
+def _remove(args: argparse.Namespace, lang: str) -> int:
+    def step(core: Any, admin: Any) -> str:
+        from mvd.core import removal
+        from mvd.core.permissions import Mode
+
+        def say(key: str, **values: Any) -> str:
+            return i18n.translate(f"cli.operator.{key}", lang, **values)
+
+        def why(code: str) -> str:
+            return i18n.translate(f"removal.refused.{code}", lang)
+
+        def counted(kind: str, counts: dict[str, int]) -> str:
+            named = (
+                f"{i18n.translate(f'removal.{kind}.{k}', lang)}: {n}" for k, n in counts.items()
+            )
+            return ", ".join(named) or say("remove_nothing")
+
+        # First everything is looked at: one that cannot go stops all of them.
+        found, lines, refused = [], [], []
+        for name in dict.fromkeys(args.agent):
+            agent = core.identities.by_name(name)
+            if agent is None or core.identities.present(agent.id) is None:
+                refused.append(say("remove_refused", name=name, reason=why(removal.UNKNOWN)))
+                continue
+            seen = removal.overview(core, agent)
+            mode = core.permissions.mode(admin, removal.MANAGE, f"principal:{agent.id}")
+            if mode is None:
+                refused.append(say("forbidden", action=removal.MANAGE))
+            elif mode is Mode.APPROVE:
+                refused.append(say("needs_approval", action=removal.MANAGE))
+            if seen.refused is not None:
+                refused.append(say("remove_refused", name=name, reason=why(seen.refused)))
+            lines.append(
+                say(
+                    "remove_line",
+                    name=name,
+                    goes=counted("goes", seen.goes),
+                    stays=counted("stays", seen.stays),
+                )
+            )
+            found.append(agent)
+        if refused:
+            raise Refused("\n".join([*lines, *dict.fromkeys(refused), say("remove_none")]))
+        if not args.apply:
+            return "\n".join([*lines, say("remove_dry", count=len(found))])
+        print("\n".join(lines))
+        for count, agent in enumerate(found):
+
+            def run(one: str = agent.id) -> Any:
+                return removal.remove(core, one, admin)
+
+            try:
+                _perform(
+                    core,
+                    admin,
+                    lang,
+                    removal.MANAGE,
+                    run,
+                    scope=f"principal:{agent.id}",
+                    detail=f"remove {VIA}",
+                    outcome_detail=lambda p: f"name={p.name}",
+                )
+            except Refused as exc:
+                cause = exc.__context__
+                reason = why(cause.code) if isinstance(cause, removal.RemovalError) else str(exc)
+                stopped = say("remove_refused", name=agent.name, reason=reason)
+                raise Refused(f"{stopped}\n{say('remove_done', count=count)}") from None
+        return say("remove_done", count=len(found))
 
     return _run(args, lang, step)
 

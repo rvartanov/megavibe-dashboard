@@ -142,6 +142,8 @@
 - Met het nieuwe recht `security.vault.export` kan een mens de kluis meenemen als versleuteld KeePass-bestand, dat ook zonder MVD opengaat. Een update geeft het aan niemand; `mvd init` en `mvd init --top-up` geven het aan de eerste beheerder (#329).
 - "Look at these" on the Vault page can now look for weak passwords, judged by MVD itself, and for passwords that were in a known leak. For the leaks MVD asks Have I Been Pwned, only when you tap the button; of each password only the first 5 characters of a hash go out (#344).
 - "Kijk hiernaar" op de pagina Kluis kan nu zoeken naar zwakke wachtwoorden, die MVD zelf beoordeelt, en naar wachtwoorden die in een bekend lek zaten. Voor de lekken vraagt MVD het aan Have I Been Pwned, alleen als je op de knop tikt; van elk wachtwoord gaan alleen de eerste 5 tekens van een hash naar buiten (#344).
+- A paused agent can be removed for good, several at once if you like, on the Agents page or with `mvd operator remove`. You first see what goes. Its messages, tasks, pages and log entries stay under its name, which nobody gets again. The database gets a new column: back it up before the update.
+- Een gepauzeerde agent kan voorgoed weg, ook meerdere tegelijk, op de pagina Agents of met `mvd operator remove`. Je ziet vooraf wat er verdwijnt. Zijn berichten, taken, pagina's en logregels blijven onder zijn naam, en die naam krijgt niemand opnieuw. De database krijgt een nieuwe kolom: maak vóór de update een back-up.
 
 ## 0.0.1-alpha.1 - 23-12-2026
 - MVD has version numbers from now on, and release steps: `docs/releases.md` (#236). The first is 0.0.1-alpha.1, shown in Settings > About.

@@ -44,12 +44,13 @@ from mvd.core.heartbeat import Job
 from mvd.core.identity import Principal
 from mvd.core.links import LinkResolver, Target
 from mvd.core.permissions import RoleTemplate
+from mvd.core.removal import Leaving
 from mvd.core.taskport import WAITING, TaskMirror, TaskPortError
 from mvd.core.tools import Tool
 from mvd.docs import records, review, web
 from mvd.docs.log import LOG_DECIDE, LOG_READ, LOG_WRITE
 from mvd.docs.pages import PAGE_META, PAGE_READ, PAGE_WRITE, PageError, PageNotFound, Pages
-from mvd.docs.proposals import PAGE_PROPOSE
+from mvd.docs.proposals import LIVE, PAGE_PROPOSE, Proposals
 from mvd.docs.registers import REGISTER_DEFINE, REGISTER_READ, REGISTER_WRITE, Registers
 from mvd.docs.schema import SCHEMA
 from mvd.docs.search import sources
@@ -137,6 +138,33 @@ def _waiting_status(core: Core) -> TaskMirror:
     return write
 
 
+def leaving(core: Core) -> Leaving:
+    """Pages keep the name of who wrote them and who answers for them; the overview says how
+    many a removed agent still answers for. Its open proposals are withdrawn."""
+
+    def goes(agent: str) -> dict[str, int]:
+        with core.store.reading() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) FROM docs_proposal WHERE author = ? AND status IN (?, ?)",
+                (agent, *LIVE),
+            ).fetchone()
+        return {"proposals": int(row[0])}
+
+    def clear(agent: str) -> None:
+        who = core.identities.get(agent)
+        if who is not None:
+            Proposals(core.store).withdraw_all(who, "agent removed")
+
+    def stays(agent: str) -> dict[str, int]:
+        with core.store.reading() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) FROM docs_page WHERE owner = ?", (agent,)
+            ).fetchone()
+        return {"pages": int(row[0])}
+
+    return Leaving(goes=goes, stays=stays, clear=clear)
+
+
 DOMAIN = Domain(
     name="docs",
     label="domain.docs",
@@ -152,5 +180,6 @@ DOMAIN = Domain(
     links=links,
     search=sources,
     task_mirrors=lambda core: {WAITING: _waiting_status(core)},
+    leaving=leaving,
     order=30,
 )

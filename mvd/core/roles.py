@@ -670,6 +670,8 @@ class Roles:
 
     def _check_giver(self, by: Principal, receiver: Principal, *, role: bool = False) -> None:
         self._check_authority(by)
+        if self._identities.present(receiver.id) is None:
+            raise RoleError("unknown principal")
         if by.id == receiver.id:
             raise RoleError("nobody gives themselves a role or a group")
         if by.standing is not None and by.standing.agent == receiver.id:

@@ -1,6 +1,7 @@
 // The Agents page (docs/design/product.md 2.8): which AI services are connected, as which role,
-// how, and whether they are alive. #/agents is the list, #/agents/<id> one agent and
-// #/agents/connect the steps to connect a service. Plain ES module, no build step.
+// how, and whether they are alive. #/agents is the list, #/agents/<id> one agent,
+// #/agents/connect the steps to connect a service and #/agents/remove what goes when paused agents
+// are removed. Plain ES module, no build step.
 import { esc } from "/static/ds/js/nav.js";
 import { figurePage } from "/static/brand.js";
 import { formatDay } from "/static/ds/js/i18n.js";
@@ -75,7 +76,7 @@ async function showList(ctx) {
     ${agents.length ? "" : figurePage(`<p>${esc(t("agents.empty"))}</p>`)}
     ${nobody ? `<p class="ds-muted">${esc(t("agents.no_concierge"))}</p>` : ""}
     ${active.length ? rows(active) : ""}
-    ${paused.length ? `<details class="mvd-mon-more"><summary>${esc(t("agents.paused", { count: paused.length }))}</summary>${rows(paused)}</details>` : ""}
+    ${paused.length ? `<details class="mvd-mon-more"><summary>${esc(t("agents.paused", { count: paused.length }))}</summary>${may("core.principal.manage") ? `<p><a class="ds-btn" href="${PAGE}/remove">${esc(t("agents.remove.several"))}</a></p>` : ""}${rows(paused)}</details>` : ""}
     ${machines.length ? `<details class="mvd-mon-more"><summary>${esc(t("agents.machines", { count: machines.length }))}</summary>
       <p>${esc(t("agents.machines_about"))} <a href="#/machines">${esc(t("domain.machines"))}</a></p>${rows(machines)}</details>` : ""}`;
   bindOnce(ctx, main);
@@ -138,6 +139,86 @@ async function showConnect(ctx) {
       button.disabled = false;
       fail(error);
     }
+  });
+}
+
+// -- removing paused agents ------------------------------------------------------------------
+
+// What goes and what stays, per agent, before anything happens. One agent (?only=<id>, from its
+// own page) or all paused ones to choose from.
+async function showRemove(ctx, said = "", chosen = null) {
+  const { t, main } = ctx;
+  const { may } = await rights(ctx);
+  const only = new URLSearchParams(location.hash.split("?")[1] || "").get("only");
+  const title = t(only ? "agents.remove" : "agents.remove.several");
+  const top = `<p><a href="${PAGE}">${esc(t("agents.back"))}</a></p><h1>${esc(title)}</h1><p id="agents-status" role="status" tabindex="-1">${esc(said)}</p>`;
+  if (!may("core.principal.manage")) {
+    main.innerHTML = `${top}<p>${esc(t("access.error.forbidden"))}</p>`;
+    return;
+  }
+  const people = await ctx.json(`${API}/principals`);
+  const paused = people.filter((p) => p.kind === "agent" && !p.active && (!only || p.id === only));
+  const seen = (await Promise.all(paused.map((p) => optional(ctx.json(`${API}/principals/${encodeURIComponent(p.id)}/removal`), null)))).filter(Boolean);
+  if (!seen.length) {
+    main.innerHTML = `${top}${said ? "" : `<p>${esc(t(only ? "agents.remove.not_paused" : "agents.remove.none"))}</p>`}`;
+    return;
+  }
+  const counts = (kind, found) => Object.entries(found).map(([key, n]) => `${t(`removal.${kind}.${key}`)}: ${n}`).join(" · ");
+  const row = (a) => {
+    const ticked = !a.refused && (only || chosen?.has(a.id));
+    const goes = counts("goes", a.goes);
+    const stays = counts("stays", a.stays);
+    return `<li class="mvd-route"><span class="mvd-route__body"><label class="ds-check"><input type="checkbox" name="agent" value="${esc(a.id)}"${ticked ? " checked" : ""}${a.refused ? " disabled" : ""}> <strong>${esc(agentShown(a.name))}</strong></label>${technicalName(ctx, a)}
+      ${a.refused ? `<span>${esc(t(`removal.refused.${a.refused}`))}</span>` : `<span>${esc(t("agents.remove.goes", { what: goes || t("agents.remove.nothing") }))}</span>
+      ${stays ? `<span class="ds-muted">${esc(t("agents.remove.stays", { what: stays }))}</span>` : ""}`}</span></li>`;
+  };
+  const free = seen.filter((a) => !a.refused);
+  main.innerHTML = `${top}<p>${esc(t("agents.remove.about"))}</p><p>${esc(t("agents.remove.kept"))}</p>
+    <form data-remove>${free.length > 1 ? `<p><button class="ds-btn" type="button" data-every>${esc(t("agents.remove.every", { count: free.length }))}</button></p>` : ""}
+    <ul class="mvd-role__list">${seen.map(row).join("")}</ul>
+    ${free.length ? `<details class="mvd-confirm-step"><summary>${esc(t("agents.remove"))}</summary><p id="agents-remove-count"></p>
+      <button class="ds-btn" type="button" data-remove-now>${esc(t("agents.remove.now"))}</button></details>` : ""}</form>`;
+  const form = main.querySelector("form[data-remove]");
+  const ticks = () => [...form.querySelectorAll("input[name=agent]:checked")].map((el) => el.value);
+  const button = form.querySelector("[data-remove-now]");
+  const count = () => {
+    if (!button) return;
+    const names = seen.filter((a) => ticks().includes(a.id)).map((a) => agentShown(a.name));
+    button.disabled = !names.length;
+    document.getElementById("agents-remove-count").textContent = names.length ? t("agents.remove.sure", { count: names.length, names: names.join(", ") }) : t("agents.remove.choose");
+  };
+  form.addEventListener("change", count);
+  form.querySelector("[data-every]")?.addEventListener("click", () => {
+    for (const el of form.querySelectorAll("input[name=agent]:not(:disabled)")) el.checked = true;
+    count();
+  });
+  count();
+  // Enter in a tick box submits a form, also past a step that is still closed: only the button removes.
+  form.addEventListener("submit", (event) => event.preventDefault());
+  button?.addEventListener("click", async () => {
+    const wanted = ticks();
+    if (!wanted.length || button.disabled) return;
+    for (const el of form.elements) el.disabled = true;
+    const left = new Set(wanted);
+    const failed = [];
+    for (const id of wanted) {
+      const name = agentShown(seen.find((a) => a.id === id).name);
+      document.getElementById("agents-status").textContent = t("agents.remove.busy", { name });
+      try {
+        await send(ctx, `${API}/principals/${encodeURIComponent(id)}`, "DELETE");
+        left.delete(id);
+      } catch (error) {
+        if (error.signin) return void ctx.signin();
+        const code = error?.detail?.code;
+        const known = code ? t(`removal.refused.${code}`) : "";
+        failed.push(`${name}: ${known && known !== `removal.refused.${code}` ? known : errorText(ctx, error)}`);
+        // The sign-in is too old: the others would all fail in the same way.
+        if (error.status === 403) break;
+      }
+    }
+    const done = wanted.length - left.size;
+    await showRemove(ctx, [t("agents.remove.done", { count: done }), ...failed].join(" "), left);
+    document.getElementById("agents-status")?.focus();
   });
 }
 
@@ -284,7 +365,8 @@ async function showAgent(ctx, id) {
     ? ""
     : agent.active
       ? confirmPart(ctx, { label: t("agents.pause"), text: t(own.length ? "agents.pause_all_text" : "agents.pause_text", { count: own.length }), attr: 'data-active="0"' })
-      : `<button class="ds-btn" type="button" data-active="1">${esc(t("agents.resume"))}</button>`;
+      : `<button class="ds-btn" type="button" data-active="1">${esc(t("agents.resume"))}</button>
+        ${agent.name.startsWith("machine.") ? "" : `<a class="ds-btn" href="${PAGE}/remove?only=${at}">${esc(t("agents.remove"))}</a>`}`;
   main.innerHTML = `${back}<h1>${esc(agentShown(agent.name))}</h1>${agent.display_name ? `<p>${technicalName(ctx, agent)}</p>` : ""}<p id="agents-status" role="status"></p>${onceBoxes(ctx, me)}
     <p class="mvd-mon-head">${quietIcon(ctx, agent.active ? "circle-check" : "clock", t(agent.active ? "agents.state.active" : "agents.state.paused"), agent.active ? "healthy" : "unknown")} ${esc(t(agent.active ? "agents.state.active" : "agents.state.paused"))}</p>
     <p>${esc(seenText(ctx, agent))}<br><span class="ds-muted">${esc(made)}</span></p>
@@ -373,6 +455,7 @@ async function showAgent(ctx, id) {
 export async function showAgents(ctx) {
   await Promise.all(ACCESS_ICONS.map(ctx.loadIcon));
   if (/^#\/agents\/connect(\?|$)/.test(location.hash)) return showConnect(ctx);
+  if (/^#\/agents\/remove(\?|$)/.test(location.hash)) return showRemove(ctx);
   const id = idFromHash();
   return id ? showAgent(ctx, id) : showList(ctx);
 }

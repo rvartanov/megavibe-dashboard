@@ -19,6 +19,7 @@ from typing import Any
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, status
 from pydantic import BaseModel, Field
 
+from mvd.core import removal
 from mvd.core.context import Core
 from mvd.core.identity import IdentityError, Kind, Principal
 from mvd.core.permissions import Mode
@@ -88,10 +89,14 @@ def _sign_in(core: Core, p: Principal) -> dict[str, Any]:
     }
 
 
+def _named(p: Principal) -> str:
+    return f"name={p.name}"
+
+
 def routes(api: APIRouter, core: Core) -> None:
     def target_of(principal_id: str) -> Principal:
         """The principal a route acts on; 404 only after the permission check."""
-        found = core.identities.get(principal_id)
+        found = core.identities.present(principal_id)
         if found is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "unknown principal")
         return found
@@ -209,6 +214,38 @@ def routes(api: APIRouter, core: Core) -> None:
             scope=f"principal:{principal_id}",
             detail=f"connection_of={body.agent}",
         )
+
+    @api.get("/principals/{principal_id}/removal")
+    def removal_overview(principal_id: str, who: CallerDep) -> dict[str, Any]:
+        """What goes and what stays when this agent is removed, and why it cannot be."""
+        scope = f"principal:{principal_id}"
+
+        def run() -> dict[str, Any]:
+            if core.permissions.mode(who, MANAGE, scope) is None:
+                raise HTTPException(status.HTTP_403_FORBIDDEN, "not allowed")
+            return removal.overview(core, target_of(principal_id)).to_json()
+
+        return perform(core, who, READ, run, scope=scope)
+
+    @api.delete("/principals/{principal_id}")
+    def remove(principal_id: str, who: BrowserDep, request: Request) -> dict[str, Any]:
+        """Remove a paused agent for good (:mod:`mvd.core.removal`). It cannot be undone, so
+        only a person does it, in a fresh and strong sign-in; no agent does, for itself or
+        another."""
+        scope = f"principal:{principal_id}"
+        person_strong(request, who, MANAGE, scope)
+
+        def run() -> Principal:
+            target_of(principal_id)
+            try:
+                return removal.remove(core, principal_id, who)
+            except removal.RemovalError as exc:
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT, {"code": exc.code, "message": str(exc)}
+                ) from None
+
+        gone = perform(core, who, MANAGE, run, scope=scope, detail="remove", outcome_detail=_named)
+        return {"id": gone.id, "name": gone.name, "removed": True}
 
     @api.post("/principals/{principal_id}/link", status_code=201)
     def sign_in_link(
