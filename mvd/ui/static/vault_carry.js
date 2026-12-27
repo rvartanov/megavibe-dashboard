@@ -213,8 +213,8 @@ function bindTake(ctx, box, page) {
         if (form.elements.secret.value !== passphrase) return;
         const bytes = Uint8Array.from(atob(found.file), (c) => c.charCodeAt(0));
         link = URL.createObjectURL(new Blob([bytes], { type: "application/octet-stream" }));
-        made.innerHTML = `<div class="ds-callout ds-callout--success"><div class="ds-callout__body"><p>${esc([t("vault.take.made", { count: found.items }), found.left_out ? t("vault.take.left_out", { count: found.left_out }) : ""].filter(Boolean).join(" "))}</p>
-          <a class="ds-btn ds-btn--primary" href="${link}" download="${esc(found.name)}">${esc(t("vault.take.save"))}</a></div></div>`;
+        made.innerHTML = `<div class="ds-callout ds-callout--success"><div class="ds-callout__body"><p>${esc([t("vault.take.made", { count: found.items }), found.left_out ? t("vault.take.left_out", { count: found.left_out }) : ""].filter(Boolean).join(" "))}</p></div></div>
+          <div class="mvd-form-actions"><a class="ds-btn ds-btn--primary" href="${link}" download="${esc(found.name)}">${esc(t("vault.take.save"))}</a></div>`;
         made.querySelector("a").focus();
       } finally {
         go.disabled = false;

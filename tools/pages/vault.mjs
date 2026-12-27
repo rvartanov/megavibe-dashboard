@@ -385,6 +385,8 @@ try {
   const save = take.locator("a[download]");
   await save.waitFor();
   await picture("take");
+  const colour = (one) => one.evaluate((el) => getComputedStyle(el).color);
+  assert.equal(await colour(save), await colour(take.locator("[type=submit]")));
   const [file] = await Promise.all([page.waitForEvent("download"), save.click()]);
   assert.match(file.suggestedFilename(), /^vault-\d{4}-\d\d-\d\d\.kdbx$/);
   assert.deepEqual(problems, []);
