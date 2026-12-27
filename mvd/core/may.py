@@ -33,11 +33,15 @@ def _through(core: Core) -> Callable[[Grant | HolderGrant], dict[str, Any]]:
     return through
 
 
-def _ways(core: Core, target: Principal) -> list[tuple[str, str, str, Principal]]:
-    found = rights_list.ways_of(core.store, core.identities, core.oauth, target.id)
-    outside = [way for way in found if way[1] != "role"]
-    # Only MVD's own agent works in a role without a key; anybody else can do nothing then.
-    return outside or (found if removal.built_in(core, target.id) else [])
+def _ways(core: Core) -> dict[str, list[tuple[str, str, str, Principal]]]:
+    """``{principal id: its ways in}``. Only MVD's own agent works in a role without a key, in one
+    role; anybody else can do nothing then."""
+    found = rights_list.ways_in(core.store, core.identities, core.oauth)
+    for who, ways in found.items():
+        if any(way[1] == "role" for way in ways):
+            own = removal.works_in(core, who)
+            found[who] = [w for w in ways if w[1] != "role" or w[3].assignment == own]
+    return found
 
 
 def _named(
@@ -82,7 +86,7 @@ def overview(core: Core, target: Principal) -> dict[str, Any]:
     action asks for more than a right. ``asleep``: the single rights that count for no way in."""
     parts = packages.Packages.collect(core.domains)
     through = _through(core)
-    ways = _ways(core, target)
+    ways = _ways(core).get(target.id, [])
     ends = {t["id"]: t["expires_at"] for t in core.identities.tokens(target.id)}
     ends |= {c.id: c.expires_at for c in core.oauth.connections(target.id)}
     told: dict[str, dict[str, Any]] = {}
@@ -124,13 +128,14 @@ def overview(core: Core, target: Principal) -> dict[str, Any]:
 def of_role(core: Core, role: Role) -> dict[str, Any]:
     """What a role gives whoever acts in it: ``lines`` and ``refused`` as in :func:`overview`."""
     grants = core.permissions.holder_grants(role.holder)
-
-    def answers(action: str, place: str | None) -> Answer:
-        mode = core.permissions.grants_mode(grants, action, place)
-        return NO if mode is None else Answer(mode)
-
     # Somebody in this role only. A role that is off opens nothing: the page says that once.
     acting = Principal(role.id, role.name, Kind.AGENT, True, assignment=role.id, role=role.name)
+    held = core.permissions.answers(acting, held=grants)
+
+    def answers(action: str, place: str | None) -> Answer:
+        found = held(action, place)
+        return NO if found.mode is None else Answer(found.mode)
+
     refused: dict[tuple[str, str | None], dict[str, Any]] = {}
     answer = _really(core, acting, answers, refused) if role.active else answers
     rights = rights_list.places_of(core.permissions, core.actions, grants, answers)
@@ -142,17 +147,20 @@ def of_role(core: Core, role: Role) -> dict[str, Any]:
 
 def reach(core: Core, place: str) -> list[dict[str, Any]] | None:
     """Everybody who can do something on one place, such as ``machine:server-a``, with what and
-    through what; None for a kind of place no part knows. Who has ways in that may not do the same
+    through what; None for a kind of place that no part answers
+    for. Who has ways in that may not do the same
     comes once for each."""
     parts = packages.Packages.collect(core.domains)
-    if not any(place.partition(":")[0] in kinds for kinds in parts.places.values()):
+    kind = place.partition(":")[0]
+    if not any(kind in parts.places[part] for part, some in parts.reaching.items() if some):
         return None
     through = _through(core)
     shown = core.identities.display_names()
     found = []
+    ways = _ways(core)
     for target in core.identities.all():
         told: list[list[dict[str, Any]]] = []
-        for *_, who in _ways(core, target):
+        for *_, who in ways.get(target.id, []):
             answer = _really(core, who, core.permissions.answers(who), {})
             lines = packages.here(parts, core.actions, place, answer, through)
             if lines and lines not in told:

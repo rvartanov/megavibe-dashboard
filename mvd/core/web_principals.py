@@ -45,7 +45,7 @@ REVOKE = "core.token.revoke"
 
 def _works_as(core: Core, p: Principal) -> bool:
     """Whether MVD itself works as this agent now: it needs no key, but it does need its role."""
-    return p.active and removal.built_in(core, p.id) and bool(core.roles.live_roles(p))
+    return removal.works_in(core, p.id) is not None
 
 
 def _view(
