@@ -146,6 +146,8 @@
 - Een gepauzeerde agent kan voorgoed weg, ook meerdere tegelijk, op de pagina Agents of met `mvd operator remove`. Je ziet vooraf wat er verdwijnt. Zijn berichten, taken, pagina's en logregels blijven onder zijn naam, en die naam krijgt niemand opnieuw. De database krijgt een nieuwe kolom: maak vóór de update een back-up.
 - `mvd rights list` writes down what every person, key and connected app may do, where and how; `mvd rights compare` says what differs between two of those lists. Nobody's rights change (ADR 0028).
 - `mvd rights list` schrijft op wat elke persoon, sleutel en gekoppelde app mag, waar en hoe; `mvd rights compare` zegt wat er tussen twee van die lijsten verschilt. Niemands rechten veranderen (ADR 0028).
+- The page of a person and of an agent says in plain words what they may do, for each part of MVD (look, work, manage, and what comes on top), and through which role or right. The exact rights stand under Show details (ADR 0028).
+- De pagina van een persoon en van een agent zegt in gewone woorden wat die mag, per onderdeel van MVD (kijken, werken, beheren, en wat daar bovenop komt), en via welke rol of welk recht. De precieze rechten staan onder Toon details (ADR 0028).
 
 ## 0.0.1-alpha.1 - 23-12-2026
 - MVD has version numbers from now on, and release steps: `docs/releases.md` (#236). The first is 0.0.1-alpha.1, shown in Settings > About.

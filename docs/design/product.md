@@ -159,7 +159,9 @@ Superseded in wording and layout by [monitoring.md](monitoring.md); the routes b
   wake option, active. Button "Connect an AI service" → 3 steps on one sheet: name → role
   (the role `concierge` comes with MVD, `docs/domains/concierge.md`) → connection kind → credential shown once with
   copy-paste instructions per kind. This moves here from the Roles page.
-- Detail: assignments (end one), credentials (renew, revoke; #101/#104 land here), wake
+- Detail: "May do" (per part of MVD: look, work, manage, and by name what comes on top; through which
+  role or right; the exact rights under details; `GET /core/principals/{id}/may`, ADR 0028 decision 16),
+  assignments (end one), credentials (renew, revoke; #101/#104 land here), wake
   (none / webhook / every N minutes, last wake, last seen), last 20 audit entries, deactivate. A paused agent can be removed
   (`#/agents/remove`: one or several, with what goes and what stays before the yes).
 - Machine agents (`mvd-agent`) are not here: they are on Machines. Kind decides the list.
@@ -176,7 +178,7 @@ Superseded in wording and layout by [monitoring.md](monitoring.md); the routes b
 - List: name, sign-in methods as icons (passkey, password+second step, mail confirmed), roles,
   last seen, active. "Add person" → name → one-time sign-in link shown once (today
   `mvd init` / `mvd link` only).
-- Detail: roles and own grants (add/remove, scope, mode), tokens, "First sign-in link"
+- Detail: "May do" as on an agent's page, roles and own grants (add/remove, scope, mode), tokens, "First sign-in link"
   (while the person cannot sign in yet), deactivate. Never shows or sets another person's password.
 - Exists: principals/grants/tokens routes above. Missing: sign-in method summary per person
   (`methods: {passkeys: n, password, totp, email_confirmed}`) in `GET /core/principals/{id}`;

@@ -31,6 +31,14 @@ try {
   const status = page.locator("#agents-status");
   await status.getByText("Removed: 2.").waitFor();
   assert.equal(await page.locator("form[data-remove] input[name=agent]").count(), 1);
+  // An agent's page says in words what it may do, with the exact rights under details.
+  await page.goto(`${base}/#/agents`);
+  await page.getByRole("link", { name: /assistant-b/ }).first().click();
+  const may = page.locator("section", { has: page.getByRole("heading", { name: "May do", exact: true }) });
+  await may.getByText("through:").first().waitFor();
+  assert.match(await may.innerText(), /Conversations\s+Work/);
+  await may.locator("details > summary").click();
+  await may.getByText("communication.message.write").waitFor();
   // An agent's own page leads to the same step, for that one only.
   await page.goto(`${base}/#/agents`);
   await page.locator("details:has(a[href='#/agents/remove']) > summary").click();
