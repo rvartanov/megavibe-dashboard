@@ -153,7 +153,7 @@ def read_people(conn: sqlite3.Connection, identities: Identities) -> People:
     """Every hub participant mapped to an MVD principal by name, without writing."""
     people = People()
     seen: dict[str, str] = {}
-    unusable = clashes = other_kind = 0
+    unusable = clashes = other_kind = gone = 0
     for hub_id, name, kind, active in conn.execute(
         "SELECT id, name, kind, active FROM participant ORDER BY created_at, id"
     ):
@@ -169,6 +169,9 @@ def read_people(conn: sqlite3.Connection, identities: Identities) -> People:
         found = identities.by_name(spelled)
         if found is not None and found.kind is not mvd_kind:
             other_kind += 1
+            continue
+        if found is not None and identities.present(found.id) is None:
+            gone += 1
             continue
         people.participants[str(hub_id)] = Participant(
             hub_id=str(hub_id),
@@ -186,6 +189,8 @@ def read_people(conn: sqlite3.Connection, identities: Identities) -> People:
         problems.append(
             f"{other_kind} participant names belong to an MVD principal of the other kind"
         )
+    if gone:
+        problems.append(f"{gone} participant names belong to an agent that was removed from MVD")
     if problems:
         raise HubImportError("; ".join(problems))
     return people

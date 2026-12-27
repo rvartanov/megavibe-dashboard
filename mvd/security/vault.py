@@ -1158,15 +1158,16 @@ class Vault:
                     return self._token_row(row, table)
         raise VaultNotFound("token")
 
-    def revoke_token(self, token_id: object) -> TokenRow:
+    def revoke_token(self, token_id: object, *, admin: bool = False) -> TokenRow:
         """Revoke an agent or policy token in the Secrets Service tables, with a fresh
-        seal, as an admin token did there. Revoking a revoked token changes nothing."""
+        seal, as an admin token did there. Revoking a revoked token changes nothing.
+        ``admin``: an admin token as well, which the old API never did."""
         if not isinstance(token_id, str) or not _TOKEN_ID.fullmatch(token_id):
             raise ValueError("invalid token id")
         with self._connection(write=True) as conn:
             conn.row_factory = sqlite3.Row
             now = int(self._clock())
-            for table in ("tokens", "acl_tokens"):
+            for table in ("tokens", "acl_tokens", *(("admin_tokens",) if admin else ())):
                 row = conn.execute(f"SELECT * FROM {table} WHERE id = ?", (token_id,)).fetchone()  # noqa: S608 (fixed table names)
                 if row is None:
                     continue

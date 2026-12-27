@@ -36,6 +36,7 @@ from mvd.core.files import File, FileHost, check_ids, in_audit
 from mvd.core.identity import Kind, Principal
 from mvd.core.permissions import Holder, Mode, RoleTemplate
 from mvd.core.push import PushError, both
+from mvd.core.removal import Leaving
 from mvd.core.tools import Tool, ToolError
 from mvd.core.web import CallerDep
 from mvd.core.web import perform as web_perform
@@ -506,6 +507,22 @@ def file_hosts(core: Core) -> list[FileHost]:
     return [FileHost(FILE_KIND, (SEND,), READ, MANAGE, MANAGE, service.scope_of, service.opened)]
 
 
+def leaving(core: Core) -> Leaving:
+    """A removed agent receives no drop box any more; what it left in one stays."""
+    where = "FROM dropbox_receiver WHERE kind = 'principal' AND ref = ?"
+
+    def goes(agent: str) -> dict[str, int]:
+        with core.store.reading() as conn:
+            row = conn.execute(f"SELECT COUNT(*) {where}", (agent,)).fetchone()
+        return {"dropboxes": int(row[0])}
+
+    def clear(agent: str) -> None:
+        with core.store.unit() as conn:
+            conn.execute(f"DELETE {where}", (agent,))
+
+    return Leaving(goes=goes, clear=clear)
+
+
 DOMAIN = Domain(
     name="files",
     label="domain.files",
@@ -520,5 +537,6 @@ DOMAIN = Domain(
     health=health,
     tools=tools,
     file_hosts=file_hosts,
+    leaving=leaving,
     order=27,
 )

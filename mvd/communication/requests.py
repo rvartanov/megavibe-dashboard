@@ -251,6 +251,13 @@ def _request(row: sqlite3.Row | tuple[Any, ...], now: str) -> Request:
     return Request(*values[:30])
 
 
+def _both_active(request: Request, principal: Callable[[str], Principal | None]) -> None:
+    for pid in (request.asker, request.worker):
+        other = principal(pid)
+        if other is None or not other.active:
+            raise Conflict("the asker or the one who does it is no longer active")
+
+
 def _only_themselves(who: Principal) -> None:
     if (
         who.kind is not Kind.PERSON
@@ -603,10 +610,7 @@ class Requests:
                 # Stored as decided; read back as "answered".
                 status, said = "approved", "own_words" if choice is None else "chosen"
             if approve or choice is not None:
-                for pid in (found.asker, found.worker):
-                    other = principal(pid)
-                    if other is None or not other.active:
-                        raise Conflict("the asker or the one who does it is no longer active")
+                _both_active(found, principal)
             landed = conn.execute(
                 "UPDATE comm_request SET status = ?, decided_at = ?, note = ?, choice = ?"
                 " WHERE id = ? AND status = 'pending' AND closed_at IS NULL",
@@ -664,7 +668,14 @@ class Requests:
             )
         return self.get(request_id)
 
-    def reopen(self, who: Principal, conversation: Conversation, request_id: str) -> Request:
+    def reopen(
+        self,
+        who: Principal,
+        conversation: Conversation,
+        request_id: str,
+        *,
+        principal: Callable[[str], Principal | None],
+    ) -> Request:
         """The person puts back what the asker took off their list; that wakes the asker."""
         _only_themselves(who)
         with self._store.unit() as conn:
@@ -675,6 +686,7 @@ class Requests:
                 raise Conflict(f"this request is {found.status}")
             if found.expires_at <= _iso(datetime.now(UTC)):
                 raise Conflict("this request has ended")
+            _both_active(found, principal)
             conn.execute(
                 "UPDATE comm_request SET closed_at = NULL, closed_how = NULL, closed_note = NULL"
                 " WHERE id = ?",

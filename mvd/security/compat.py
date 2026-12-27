@@ -483,8 +483,10 @@ def compat_app(
         fails, its run, its audit entry or its commit, the new row is taken back: its bearer
         value was never handed out, so both sides stay the same."""
         service_principal = core.identities.by_name(SERVICE_PRINCIPAL)
-        if service_principal is None:
-            raise NotConfigured("run `mvd security import --apply` first")
+        if service_principal is None or core.identities.present(service_principal.id) is None:
+            # Never imported, or the import's own account was removed: nothing gives rights
+            # to a new key of the old kind any more. Existing keys keep working.
+            raise NotConfigured("the account of the import is not there")
         token_id = secrets.token_hex(16)
         while core.identities.by_name(TOKEN_PREFIX + token_id[:8]) is not None:
             token_id = secrets.token_hex(16)

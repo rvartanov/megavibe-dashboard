@@ -226,6 +226,37 @@ SCHEMA = Schema(
                 "ALTER TABLE role ADD COLUMN briefing TEXT NOT NULL DEFAULT ''",
             ),
         ),
+        Migration(
+            10,
+            "removed agents",
+            (
+                # What an agent wrote stays under its name, so its row stays, for good and
+                # without anything it could do (``mvd.core.removal``). The name is never free
+                # again: the record, policies of machines and ``created_by`` go by it.
+                "ALTER TABLE principal ADD COLUMN removed_at TEXT",
+                """CREATE TRIGGER principal_removed BEFORE UPDATE ON principal
+                    WHEN NEW.removed_at IS NOT NULL AND (NEW.active <> 0 OR NEW.kind <> 'agent'
+                      OR NEW.connection_of IS NOT NULL)
+                    BEGIN SELECT RAISE(ABORT, 'a removed agent stays removed'); END""",
+                """CREATE TRIGGER principal_removed_stays BEFORE UPDATE ON principal
+                    WHEN OLD.removed_at IS NOT NULL AND (NEW.removed_at IS NOT OLD.removed_at
+                      OR NEW.id <> OLD.id OR NEW.name <> OLD.name
+                      OR NEW.display_name IS NOT OLD.display_name)
+                    BEGIN SELECT RAISE(ABORT, 'a removed agent stays removed'); END""",
+                """CREATE TRIGGER principal_removed_name BEFORE DELETE ON principal
+                    WHEN OLD.removed_at IS NOT NULL
+                    BEGIN SELECT RAISE(ABORT, 'the name of a removed agent stays taken'); END""",
+                """CREATE TRIGGER token_of_removed BEFORE INSERT ON token
+                    WHEN (SELECT removed_at FROM principal WHERE id = NEW.principal) IS NOT NULL
+                    BEGIN SELECT RAISE(ABORT, 'a removed agent gets no token'); END""",
+                """CREATE TRIGGER assignment_of_removed BEFORE INSERT ON assignment
+                    WHEN (SELECT removed_at FROM principal WHERE id = NEW.principal) IS NOT NULL
+                    BEGIN SELECT RAISE(ABORT, 'a removed agent gets no role'); END""",
+                """CREATE TRIGGER group_member_removed BEFORE INSERT ON group_member
+                    WHEN (SELECT removed_at FROM principal WHERE id = NEW.principal) IS NOT NULL
+                    BEGIN SELECT RAISE(ABORT, 'a removed agent joins no group'); END""",
+            ),
+        ),
     ),
 )
 
@@ -487,9 +518,26 @@ class Identities:
             ).fetchone()
         return _row(row) if row else None
 
-    def all(self) -> list[Principal]:
+    def present(self, principal_id: str) -> Principal | None:
+        """:meth:`get` for something that is about to happen to a principal: a removed agent
+        is not there. ``get`` and :meth:`by_name` still find it: for the name under what it
+        wrote, and because its name stays taken."""
         with self._store.reading() as conn:
-            rows = conn.execute("SELECT id, name, kind, active FROM principal ORDER BY name")
+            row = conn.execute(
+                "SELECT id, name, kind, active FROM principal WHERE id = ? AND removed_at IS NULL",
+                (principal_id,),
+            ).fetchone()
+        return _row(row) if row else None
+
+    def all(self, *, removed: bool = False) -> list[Principal]:
+        """Everyone there is; with ``removed`` also the removed agents, for names under what
+        was written and for the names that are taken."""
+        with self._store.reading() as conn:
+            rows = conn.execute(
+                "SELECT id, name, kind, active FROM principal WHERE ? OR removed_at IS NULL"
+                " ORDER BY name",
+                (int(removed),),
+            )
             return [_row(r) for r in rows]
 
     def created_by(self, principal_id: str) -> str | None:
@@ -520,11 +568,11 @@ class Identities:
         another. An agent may be shown under the name of a role, such as the one it fills."""
         shown = clean_display_name(text)
         with self._store.unit() as conn:
-            one = self.get(principal_id)
+            one = self.present(principal_id)
             if one is None or one.kind is not Kind.AGENT or one.name.startswith(MACHINE):
                 raise IdentityError("only an agent has a display name")
             if shown is not None:
-                taken = {p.id: p.name for p in self.all()}
+                taken = {p.id: p.name for p in self.all(removed=True)}
                 for names in (taken, self._displayed(conn)):
                     if any(same_name(shown, n) for i, n in names.items() if i != one.id):
                         raise IdentityError(f"name already in use: {shown!r}")
@@ -562,7 +610,7 @@ class Identities:
         (None). One level deep; no rights change."""
         with self._store.unit() as conn:
             if agent_id is not None:
-                one, other = self.get(principal_id), self.get(agent_id)
+                one, other = self.present(principal_id), self.present(agent_id)
                 if one is None or other is None or one.id == other.id:
                     raise IdentityError("name two different agents")
                 if one.kind is not Kind.AGENT or other.kind is not Kind.AGENT:
@@ -605,7 +653,9 @@ class Identities:
         return {str(r[0]): (str(r[1]), str(r[2]) if r[2] is not None else None) for r in rows}
 
     def set_active(self, principal_id: str, active: bool) -> None:
-        with self._store.transaction() as conn:
+        with self._store.unit() as conn:
+            if active and self.present(principal_id) is None:
+                raise IdentityError("unknown principal")
             conn.execute(
                 "UPDATE principal SET active = ? WHERE id = ?", (int(active), principal_id)
             )

@@ -81,7 +81,7 @@ def watch(core: Core, now: datetime | None = None) -> dict[str, int]:
     watched = {agent for _, agent, _ in ends_of}
     # An agent no longer watched (blocked, or its last token revoked) has nothing to
     # renew: clear a case that may still be open for it.
-    for principal in core.identities.all():
+    for principal in core.identities.all(removed=True):
         if principal.kind is Kind.AGENT and principal.name not in watched:
             core.events.publish("core.token.renewed", ACTOR, {"agent": principal.name})
     for _, agent, ends in ends_of:

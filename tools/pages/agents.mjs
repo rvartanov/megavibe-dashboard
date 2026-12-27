@@ -1,0 +1,51 @@
+// Removing paused agents: what goes is shown first, several go at once, and the rest stays.
+//
+//   node tools/pages/agents.mjs https://localhost:PORT STATE.json
+//
+// tools/pages/serve.py made three paused agents; this leaves one for the walk.
+import assert from "node:assert/strict";
+import { TRUST, launch, name } from "./browser.mjs";
+
+const [base, state] = process.argv.slice(2);
+const browser = await launch();
+try {
+  const context = await browser.newContext({ ...TRUST, storageState: state, locale: "en-GB", viewport: { width: 390, height: 844 } });
+  const page = await context.newPage();
+  const problems = [];
+  page.on("pageerror", (error) => problems.push(error.message));
+  await page.goto(`${base}/#/agents`);
+  await page.locator("details:has(a[href='#/agents/remove']) > summary").click();
+  await page.locator("a[href='#/agents/remove']").click();
+  const form = page.locator("form[data-remove]");
+  await form.waitFor();
+  assert.equal(await form.locator("input[name=agent]").count(), 3);
+  assert.equal(await form.locator("input[name=agent]:checked").count(), 0, "nothing is chosen for you");
+  assert.match(await form.innerText(), /Goes: keys: 1 · roles: 1/);
+  const last = form.locator("details [data-remove-now]");
+  await form.locator("details > summary").click();
+  assert.equal(await last.isDisabled(), true);
+  await page.getByLabel("retired-a").check();
+  await page.getByLabel("retired-b").check();
+  assert.match(await form.innerText(), /2 will be removed for good: retired-a, retired-b\./);
+  await last.click();
+  const status = page.locator("#agents-status");
+  await status.getByText("Removed: 2.").waitFor();
+  assert.equal(await page.locator("form[data-remove] input[name=agent]").count(), 1);
+  // An agent's own page leads to the same step, for that one only.
+  await page.goto(`${base}/#/agents`);
+  await page.locator("details:has(a[href='#/agents/remove']) > summary").click();
+  await page.getByRole("link", { name: /retired-c/ }).click();
+  await page.getByRole("link", { name: "Remove agent" }).click();
+  await page.locator("form[data-remove]").waitFor();
+  assert.equal(await page.locator("form[data-remove] input[name=agent]:checked").count(), 1);
+  // Enter on the tick box is no yes.
+  let asked = 0;
+  page.on("request", (request) => { if (request.method() === "DELETE") asked += 1; });
+  await page.locator("form[data-remove] input[name=agent]").press("Enter");
+  await page.waitForTimeout(300);
+  assert.equal(asked, 0, "Enter must not skip the confirmation");
+  assert.deepEqual(problems, []);
+  console.log(`${name} removing agents: 0 problems`);
+} finally {
+  await browser.close();
+}

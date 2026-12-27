@@ -107,6 +107,9 @@ def agent(core: Core, fills: Role, name: str) -> Principal:
                 made = f"principal:{found.id} name={wanted}"
                 core.audit.append(ACTOR, "core.principal.manage", made, "ok")
                 break
+            # The name of a removed agent stays taken, also for MVD itself.
+            if core.identities.present(there.id) is None:
+                continue
             if there.kind is Kind.AGENT and _bare(core, there, fills):
                 found = there
                 conn.execute(
