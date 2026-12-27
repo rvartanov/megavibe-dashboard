@@ -89,11 +89,16 @@ function wayText(ctx, way) {
 }
 
 // Given, and still nothing: the machine itself decides too.
+const STOP = "system.machine.stop";
+
 function refusedPart(ctx, group) {
   if (!group.refused.length) return "";
-  const names = group.refused.map((r) => `${ctx.t(r.label)} · ${placeText(ctx, r.place) || ctx.t("rights.everywhere")}`);
-  return `<details class="mvd-mon-more"><summary>${esc(ctx.t("rights.refused", { count: names.length }))}</summary>
-    <p>${esc(ctx.t("rights.refused.why"))}</p><ul>${names.map((n) => `<li>${esc(n)}</li>`).join("")}</ul></details>`;
+  const name = (r) => `${ctx.t(r.label)} · ${placeText(ctx, r.place) || ctx.t("rights.everywhere")}`;
+  // Stopping asks for something else than the other rights on a machine.
+  const [stop, others] = [true, false].map((is) => group.refused.filter((r) => (r.name === STOP) === is));
+  const part = (some, why) => (some.length ? `<p>${esc(ctx.t(why))}</p><ul>${some.map((r) => `<li>${esc(name(r))}</li>`).join("")}</ul>` : "");
+  return `<details class="mvd-mon-more"><summary>${esc(ctx.t("rights.refused", { count: group.refused.length }))}</summary>
+    ${part(others, "rights.refused.why")}${part(stop, "rights.refused.stop")}</details>`;
 }
 
 function groupPart(ctx, group, several) {
@@ -117,4 +122,24 @@ export async function mayPart(ctx, who) {
     ? `${found.may.length > 1 ? `<p>${esc(t("rights.per_way"))}</p>` : ""}${found.may.map((g) => groupPart(ctx, g, found.may.length > 1)).join("")}`
     : `<p>${esc(t(who.active ? "rights.no_way_in" : "rights.paused"))}</p>`;
   return `<section class="mvd-mon-section"><h2>${esc(t("rights.may"))}</h2>${body}${notes.map((n) => `<p class="ds-muted">${esc(n)}</p>`).join("")}</section>`;
+}
+
+// What a role gives whoever has it, on the page of that role.
+export async function roleMayPart(ctx, role) {
+  const found = await optional(ctx.json(`${API}/estate/roles/${encodeURIComponent(role)}/may`), null);
+  if (!found) return "";
+  const body = found.lines.length || found.refused.length ? groupPart(ctx, found, false) : `<p class="ds-muted">${esc(ctx.t("roles.grants.empty"))}</p>`;
+  return `<section class="mvd-mon-section"><h2>${esc(ctx.t("rights.may"))}</h2>${body}</section>`;
+}
+
+const reachRow = (ctx, one) => `<li class="mvd-route"><span class="mvd-route__body"><a href="#/who/${esc(one.id)}"><strong>${esc(one.display_name || one.name)}</strong></a>
+    ${one.lines.map((line) => `<span>${one.lines.length > 1 ? `${esc(ctx.t(`rights.part.${line.part}`))}: ` : ""}${esc(levelText(ctx, line))}</span>${throughText(ctx, line)}`).join("")}</span></li>`;
+
+// Who can do something on one place, such as "machine:server-a": what, and through what. Empty
+// for who may not see everybody's rights.
+export async function reachList(ctx, place) {
+  const found = await optional(ctx.json(`${API}/reach?${new URLSearchParams({ place })}`), null);
+  if (!found) return "";
+  return `<section class="mvd-mon-section"><h2>${esc(ctx.t("rights.reach"))}</h2>
+    ${found.length ? `<ul class="mvd-role__list">${found.map((one) => reachRow(ctx, one)).join("")}</ul>` : `<p>${esc(ctx.t("rights.reach.nobody"))}</p>`}</section>`;
 }

@@ -47,6 +47,14 @@ try {
   assert.match(await may.innerText(), /Conversations\s+Work/);
   await may.locator("details > summary").click();
   await may.getByText("communication.message.write").waitFor();
+  // The page of its role says the same, and a machine says who can reach it.
+  await may.getByRole("link", { name: "Wiki writer" }).first().click();
+  await page.getByRole("heading", { name: "Wiki writer", level: 1 }).waitFor();
+  assert.match(await may.innerText(), /Conversations\s+Work/);
+  await page.goto(`${base}/#/machines/server-a?tab=access`);
+  const reach = page.locator("[data-reach]");
+  await reach.getByRole("link", { name: "machine.server-a" }).waitFor();
+  assert.match(await reach.innerText(), /robin\s+Machines: Manage/);
   // An agent's own page leads to the same step, for that one only.
   await page.goto(`${base}/#/who`);
   await page.locator("details:has(a[href='#/who/remove']) > summary").click();
