@@ -1,4 +1,5 @@
-// Clearing out the vault on a phone, on the MVD of tools/pages/serve.py: choose several items, see
+// The vault on a phone, on the MVD of tools/pages/serve.py: add an item with its details, see it on its
+// own page, copy, change, move and remove it. Then clearing out: choose several items, see
 // who used them last, remove them, undo it, erase one for good, and remove the empty folder.
 //
 //   node tools/pages/vault.mjs https://localhost:PORT STATE.json [PICTURES]
@@ -18,7 +19,92 @@ try {
   };
   await page.goto(`${base}/#/vault`);
   const folder = page.locator(".mvd-folder[data-folder=old]");
-  const row = (item) => folder.locator(`.mvd-item[data-name=${item}]`);
+  const row = (one) => folder.locator(`.mvd-item[data-name=${one}]`);
+  const said = (text) => page.locator("#vault-status").filter({ hasText: text }).waitFor();
+
+  // A new item, with its details and a password that MVD makes.
+  await folder.locator("summary").first().click();
+  await folder.locator("[data-add-panel]").click();
+  const add = folder.locator("[data-add]");
+  assert.equal(await add.locator("[name=user]").isVisible(), false);
+  await add.locator("[name=name]").fill("shop");
+  await add.locator("[data-make]").click();
+  const made = await add.locator("[name=secret]").inputValue();
+  assert.match(made, /^[A-Za-z2-9]{24}$/);
+  await add.locator("[name=kind]").selectOption("login");
+  await add.locator("[name=user]").fill("person-b");
+  await add.locator("[name=address]").fill("https://shop.example.test");
+  await add.locator("[name=notes]").fill("made-up code");
+  await picture("add");
+  await add.locator("[type=submit]").click();
+  await said("shop added.");
+
+  // Found by its user name, and open on a page of its own.
+  await page.locator(".mvd-vault-search [name=q]").fill("person-b");
+  await page.locator(".mvd-vault-search [type=submit]").click();
+  await page.locator(".mvd-vault-found a").click();
+  const item = page.locator(".mvd-vault-item");
+  const value = item.locator("[data-part=value]");
+  await item.getByText("person-b").waitFor();
+  assert.equal(await value.locator("textarea").isVisible(), false);
+  await picture("item");
+  await value.locator("[data-show]").click();
+  await value.locator("textarea").waitFor();
+  assert.equal(await value.locator("textarea").inputValue(), made);
+  await value.locator("[data-show]").click();
+  assert.equal(await value.locator("textarea").inputValue(), "");
+  if (name === "chromium") { // the others do not let a test read the clipboard
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await value.locator("[data-copy]").click();
+    await value.getByText("Copied.").waitFor();
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), made);
+    assert.equal(await value.locator("textarea").isVisible(), false);
+  }
+  await item.locator("[data-part=notes] [data-show]").click();
+  await item.locator("[data-part=notes] textarea").waitFor();
+  assert.equal(await item.locator("[data-part=notes] textarea").inputValue(), "made-up code");
+
+  await item.locator("[data-open=details]").click();
+  const details = item.locator("[data-form=details]");
+  await details.locator("[name=address]").fill("https://person:code@shop.example.test");
+  await details.locator("[type=submit]").click();
+  await details.getByText("One of the details is not valid.").waitFor();
+  await details.locator("[name=address]").fill("");
+  await details.locator("[name=about]").fill("Orders for the office");
+  await picture("change");
+  await details.locator("[type=submit]").click();
+  await said("shop saved.");
+  await item.locator(".mvd-facts").getByText("Orders for the office").waitFor();
+  assert.equal(await item.getByText("https://shop.example.test").count(), 0);
+  assert.equal(await item.locator("[data-part=notes]").count(), 1); // not sent, so kept
+  await item.locator("[data-open=new-value]").click();
+  await item.locator("[data-form=new-value] [name=secret]").fill("another made-up value");
+  await item.locator("[data-form=new-value] [type=submit]").click();
+  await item.locator("[data-form=new-value]").waitFor({ state: "hidden" }); // drawn again
+  await said("shop saved.");
+
+  await item.locator("[data-used] summary").click();
+  await item.getByText("Not read by a program").waitFor();
+  await item.locator("[data-reach] summary").click();
+  await item.locator("[data-reach] li").first().waitFor();
+  await item.locator("[data-move-box] summary").click();
+  await item.locator("[name=to_name]").fill("web-shop");
+  await item.locator("[data-move] [type=submit]").click();
+  await picture("item-move");
+  await item.locator("[data-go]").first().click();
+  await said("shop is now at old / web-shop.");
+  assert.match(page.url(), /item=web-shop$/);
+  // The old address opens the item where it is now.
+  await page.goto("about:blank");
+  await page.goto(`${base}/#/vault?folder=old&item=shop`);
+  await page.waitForURL(/item=web-shop$/);
+  await item.locator("[data-open=details]").waitFor();
+  await item.locator(".mvd-confirm-step summary").click();
+  await item.locator("[data-remove]").click();
+  await said("web-shop is in the bin.");
+  await row("test-key").waitFor(); // the folder is open again
+  await page.goto("about:blank");
+  await page.goto(`${base}/#/vault`);
   await folder.locator("summary").first().click();
   await row("test-key").waitFor();
 

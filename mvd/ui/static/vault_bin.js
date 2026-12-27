@@ -94,7 +94,6 @@ export function bindPicking(ctx, body, folder, page) {
     start.hidden = on;
     for (const box of boxes) {
       box.closest(".mvd-pick").hidden = !on;
-      box.closest(".mvd-item").querySelector(".mvd-route__actions").hidden = on;
       if (!on) box.checked = false;
     }
     all.checked = false;
