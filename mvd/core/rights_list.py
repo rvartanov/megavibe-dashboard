@@ -109,6 +109,13 @@ def _ways(
             yield f"role:{assignment}", "role", "", acting
 
 
+def ways_of(
+    store: Store, identities: Identities, oauth: OAuth, principal_id: str
+) -> list[tuple[str, str, str, Principal]]:
+    """The ways in of one principal, as :func:`_ways` has them."""
+    return [way for way in _ways(store, identities, oauth) if way[3].id == principal_id]
+
+
 def ways(
     store: Store,
     permissions: Permissions,

@@ -22,6 +22,7 @@ from mvd.core.files import FileHost
 from mvd.core.heartbeat import Job
 from mvd.core.links import LinkResolver
 from mvd.core.machine_checks import MachineChecks
+from mvd.core.packages import Part
 from mvd.core.permissions import RoleTemplate
 from mvd.core.removal import Leaving
 from mvd.core.search import Source
@@ -86,6 +87,8 @@ class Domain:
     label: str
     icon: str
     actions: Sequence[Action] = ()
+    # Where each action belongs on the pages about rights (:mod:`mvd.core.packages`).
+    packages: Sequence[Part] = ()
     roles: Sequence[RoleTemplate] = ()
     schemas: Sequence[Schema] = ()
     nav: Sequence[NavItem] = ()

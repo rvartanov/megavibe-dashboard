@@ -17,6 +17,7 @@ from fastapi import APIRouter
 
 from mvd.core.context import Core
 from mvd.core.domain import Domain, Health, NavItem, Status
+from mvd.core.packages import Part
 from mvd.core.paths import InsecurePathError
 from mvd.core.removal import VAULT, Leaving, RemovalError
 from mvd.core.settings import Kind, SecretStore, Setting, TopicStatus
@@ -94,6 +95,34 @@ SETTINGS = (
 )
 
 
+PACKAGES = (
+    Part(
+        "vault",
+        look=("security.overview.read", "security.folder.read"),
+        manage=("security.folder.create",),
+        by_name=(
+            "security.secret.read",
+            "security.secret.write",
+            "security.secret.move",
+            "security.secret.remove",
+            "security.secret.erase",
+            "security.vault.export",
+            "security.alias.remove",
+            "security.token.manage",
+            "security.github.read",
+            "security.github.write",
+            "security.github.workflows",
+            "security.github.manage",
+            "security.github.create",
+            "security.github.delete",
+            "security.github.visibility",
+            "security.github.rename",
+            "security.github.access",
+        ),
+    ),
+)
+
+
 def domain(settings: Settings | None = None) -> Domain:
     """The domain; ``settings`` choose the vault in tests."""
 
@@ -161,6 +190,7 @@ def domain(settings: Settings | None = None) -> Domain:
         label="domain.security",
         icon="shield",
         actions=ACTIONS,
+        packages=PACKAGES,
         roles=ROLES,
         nav=(NavItem("/vault", "domain.security", "shield", OVERVIEW_READ, group="estate"),),
         router=router,

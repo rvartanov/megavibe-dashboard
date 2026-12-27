@@ -18,6 +18,7 @@ from mvd.core import i18n
 from mvd.core.actions import Action, Risk
 from mvd.core.context import Core
 from mvd.core.domain import Domain, NavItem
+from mvd.core.packages import Part
 from mvd.core.web import CallerDep, perform
 
 STATIC = Path(__file__).resolve().parent / "static"
@@ -64,11 +65,20 @@ def service_worker() -> FileResponse:
     )
 
 
+PACKAGES = (
+    Part(
+        "account",
+        own=("ui.reception.read",),
+    ),
+)
+
+
 DOMAIN = Domain(
     name="ui",
     label="domain.reception",
     icon="house",
     actions=ACTIONS,
+    packages=PACKAGES,
     nav=(
         NavItem("/reception", "domain.reception", "house", "ui.reception.read"),
         # Shown to whoever may read one of the kinds the search covers.

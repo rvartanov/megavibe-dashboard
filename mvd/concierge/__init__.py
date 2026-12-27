@@ -60,6 +60,7 @@ from mvd.core.domain import Domain, NavItem
 from mvd.core.i18n import DEFAULT_LANGUAGE, catalogue, placeholders, translate
 from mvd.core.identity import Kind, Principal
 from mvd.core.links import LinkResolver, Target
+from mvd.core.packages import Part
 from mvd.core.permissions import RoleTemplate
 from mvd.core.proposals import CONCIERGE, is_concierge
 from mvd.core.push import SEND as PUSH_SEND
@@ -900,11 +901,23 @@ def leaving(core: Core) -> Leaving:
     return Leaving(refuses=lambda agent: BUILTIN if agent == agent_id(core) else None)
 
 
+PACKAGES = (
+    Part(
+        "concierge",
+        look=("concierge.case.read", "concierge.case.watch", "concierge.ai.read"),
+        work=("concierge.chat.ask", "concierge.ai.stop"),
+        manage=("concierge.case.close", "concierge.case.note"),
+        by_name=("concierge.thread.read", "concierge.thread.reply", "concierge.ai.resume"),
+    ),
+)
+
+
 DOMAIN = Domain(
     name="concierge",
     label="domain.concierge",
     icon="concierge-bell",
     actions=ACTIONS,
+    packages=PACKAGES,
     roles=ROLES,
     nav=(
         NavItem(

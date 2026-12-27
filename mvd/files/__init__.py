@@ -34,6 +34,7 @@ from mvd.core.context import Core
 from mvd.core.domain import Domain, Health, NavItem, Status
 from mvd.core.files import File, FileHost, check_ids, in_audit
 from mvd.core.identity import Kind, Principal
+from mvd.core.packages import Part
 from mvd.core.permissions import Holder, Mode, RoleTemplate
 from mvd.core.push import PushError, both
 from mvd.core.removal import Leaving
@@ -523,11 +524,21 @@ def leaving(core: Core) -> Leaving:
     return Leaving(goes=goes, clear=clear)
 
 
+PACKAGES = (
+    Part(
+        "files",
+        work=("files.drop.send", "files.drop.read"),
+        manage=("files.drop.manage",),
+    ),
+)
+
+
 DOMAIN = Domain(
     name="files",
     label="domain.files",
     icon="scroll-text",
     actions=ACTIONS,
+    packages=PACKAGES,
     roles=ROLES,
     schemas=(SCHEMA,),
     nav=(
