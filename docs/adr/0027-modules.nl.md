@@ -1,0 +1,269 @@
+# ADR 0027: Losse tools als module van MVD
+
+- Status: voorstel, 27-12-2026. Er wordt niets van gebouwd voordat de beheerder heeft gekozen
+- Bouwt op: [ADR 0002](0002-connections.nl.md) (manifest, sleutels), [ADR 0005](0005-single-sign-on.nl.md) (inloggen),
+  [ADR 0007](0007-agent-identity.nl.md) (korte tokens), [ADR 0012](0012-vault-by-role.nl.md) (kluis per rol),
+  [ADR 0020](0020-files.nl.md) (bestanden), [ADR 0024](0024-vault-after-restart.nl.md) (een dichte kluis)
+- Wijzigt: ADR 0002, 0007, 0008, 0013 en 0018, zie [Wat er in eerdere besluiten verandert](#wat-er-in-eerdere-besluiten-verandert)
+- English: [0027-modules.md](0027-modules.md)
+
+## Aanleiding
+
+Naast MVD draaien er losse tools. Elke tool heeft zijn eigen login, een eigen plek voor sleutels en een eigen adres voor agents.
+De beheerder wil dat elke tool een module van MVD kan worden. Drie dingen staan vast: een module gebruikt de login van MVD, de kluis
+van MVD, en is voor agents bereikbaar via het ene MCP-adres van MVD. Een module kan ook een eigen workspace
+voor documenten krijgen, en toegang tot de wiki.
+
+Veel hiervan is er al: de lijst met diensten, inloggen voor mensen, korte tokens voor agents, geheimen per rol en controles.
+Wat ontbreekt is een beschrijving van wat een tool kan, en MVD die een opdracht doorgeeft.
+
+"Module" is hier een programma buiten MVD. De onderdelen van MVD zelf blijven "domeinen" heten (ADR 0001 besluit 2).
+
+## De keuzes
+
+De eerste mogelijkheid is steeds het advies.
+
+| | Vraag | Advies | Andere mogelijkheid |
+| --- | --- | --- | --- |
+| 1 | Wat is een module? | **Een eigen programma**, met eigen adres, systeemgebruiker, data en back-up | Code binnen MVD, of de pagina van de tool in een kader. Een fout of lek in één tool raakt dan ook de login en de kluis |
+| 2 | Hoe komen agents erbij? | **MVD geeft de opdracht door**: één adres, één plek voor rechten en goedkeuringen | MVD geeft alleen een token en de agent gaat zelf naar de module. Minder hangt aan MVD, maar elke AI heeft dan per tool een koppeling nodig |
+| 3 | Wat ziet een agent? | **Een knop per actie**, hooguit 20 per module, en alleen wat hij mag | Eén algemene knop "roep een module aan". Kortere lijst, maar een AI-app ziet dan het verschil niet tussen kijken en wijzigen |
+| 4 | Wat loopt er via MVD? | **Alleen beheren en vragen.** Het eigen verkeer van de module gaat er rechtstreeks heen | Alles. MVD wordt dan een flessenhals, en alle tools staan met MVD stil |
+| 5 | Een module herstart terwijl de kluis onbereikbaar is | **Hij wacht**, met een verzegelde kopie voor de geheimen die de beheerder aanwijst; voor een gateway is dat verstandig | Van alles een verzegelde kopie: altijd in de lucht, maar meer geheimen buiten de kluis |
+| 6 | De beschrijving van een module verandert | **Elke wijziging behalve het versienummer wacht op een ja** | Alleen als hij meer vraagt. Een veranderde tekst kan dan ongemerkt een AI misleiden |
+| 7 | Wiki | **Later**, zodra lezen tot een deel te beperken is | Nu: een module leest dan de hele wiki |
+| 8 | Workspace | **Later**, met de eerste module die hem nodig heeft | Nu, zonder gebruiker om het op te proberen |
+| 9 | Eerste stap | **Eén module, alleen kijken** | Meteen ook wijzigen |
+
+## Besluit
+
+### A. Wat een module is
+
+1. **Een module is een aangemelde dienst (ADR 0005) met een manifest.** Er komt geen tweede lijst. Hij houdt zijn eigen adres, systeemgebruiker,
+   data, back-up en updates. MVD draait er geen code van, bouwt en host niets, en toont geen pagina ervan in een kader. Zijn adres is
+   nooit het adres van MVD zelf.
+2. **Hij draait ook zonder MVD.** Twee instellingen van de module bepalen waar de login en de geheimen vandaan komen: `mvd` of `local`. Bij
+   `local` zet de operator de geheimen klaar als systemd-credential en gebruikt de module zijn eigen login. Meedoen met MVD is een andere
+   instelling, geen andere versie.
+3. **Het contract heeft een nummer, `mvd: 1`, en is klein.** Voor contract 1 biedt een module:
+
+   | Wat | Hoe |
+   | --- | --- |
+   | Manifest | `GET /.well-known/mvd-module.json`, zonder geheimen |
+   | Gezondheid | een adres dat antwoordt in de ene statusvorm van MVD: `status`, `reason`, `time` |
+   | Acties | `POST /mvd/v1/actions/<actie>`, JSON erin en JSON eruit |
+   | Inloggen | OpenID Connect, of inloggen via de proxy; zoals het al werkt |
+   | Geheimen | lezen met de bestaande kluis-API van MVD; zoals het al werkt |
+
+   Er mogen velden bij in contract 1; een onbekend veld wordt getoond en doet niets. Wat een module stukmaakt krijgt een
+   nieuw nummer, en MVD ondersteunt dan een tijd beide. Tussen MVD en de module is gewoon HTTP gekozen en geen MCP: het is makkelijker te bouwen
+   en te testen, en een nieuwe MCP-versie raakt alleen MVD.
+
+### B. Het manifest
+
+4. **Het vraagt en geeft nooit een recht.** Een voorbeeld:
+
+   ```json
+   {
+     "mvd": 1,
+     "name": "modulea",
+     "version": "1.4.0",
+     "label": {"en": "Module A", "nl": "Module A"},
+     "open": "/",
+     "health": "/healthz",
+     "actions": [
+       {"name": "usage_read", "risk": "read", "text": "Usage per day and per key.",
+        "input": {"type": "object", "properties": {"days": {"type": "integer"}}, "additionalProperties": false}}
+     ],
+     "secrets": [
+       {"name": "provider-x", "why": "To call provider X", "without_mvd": "wait"}
+     ],
+     "workspace": false,
+     "wiki": []
+   }
+   ```
+
+   MVD neemt hooguit 64 kB, 20 acties en de velden hierboven aan. Alle tekst wordt als gewone tekst getoond. Het menu is één link, onder "Modules",
+   voor wie de module mag gebruiken; de rest van het menu zit in de module zelf.
+   De naam van een module is 2 tot 16 kleine letters en cijfers; de naam van een actie mag ook `_` hebben en is hooguit 32 lang.
+5. **Een mens meldt hem aan.** Die typt het adres; MVD haalt het manifest op en toont wat het vraagt. `modules.module.manage`
+   is riskant, vraagt een verse sterke login, wordt nooit voorgesteld en is nooit voor een agent. De ja geldt voor precies die tekst, bewaard met
+   de SHA-256. Wat het manifest vraagt wordt aangeboden als gewone rechten, die de mens elk kan weglaten.
+   - Alles van de module staat op het ene goedgekeurde adres: manifest, gezondheid en acties zijn paden daarop. MVD gebruikt alleen https,
+     volgt geen doorverwijzing, en heeft een maximale grootte en één tijdslimiet. Het is nooit het adres van MVD zelf.
+6. **Een wijziging wacht.** MVD kijkt opnieuw als een mens daarom vraagt. Een versienummer mag vanzelf veranderen. Bij elke andere wijziging
+   blijft MVD de goedgekeurde tekst gebruiken, toont het verschil en vraagt een ja. Dat geldt ook voor beschrijvingen, want
+   een AI leest die en handelt ernaar.
+7. **Een naam wordt één keer gebruikt.** Een module uitzetten stopt meteen het inloggen, de acties en het lezen uit de kluis door zijn rol, en is
+   terug te draaien. Daarvoor bewaart MVD bij de module welke rol van hem is. Verwijderen beëindigt ook elk recht erop en houdt de naam bezet,
+   zodat een oud recht nooit bij een ander programma terechtkomt.
+
+### C. Eén MCP-adres
+
+8. **MVD biedt de acties aan als tools**, met de naam `<module>_<actie>`, de goedgekeurde tekst en de vermelding kijken of
+   wijzigen. Een lijst toont alleen de acties die de vrager mag doen. Een voorvoegsel hoort bij één module; MVD weigert er een die een tool van
+   MVD zelf gebruikt, en ook een invoerveld dat met `mvd_` begint.
+9. **De rechten zijn de gewone, met één strengere regel.** Er zijn drie vaste acties, `modules.action.read`, `.write` en `.risky`,
+   op het bereik `module:<naam>/<actie>`. Eén recht dekt een hele module of één actie.
+   - **Alleen een recht dat een module noemt telt hier.** Een recht zonder bereik, een jokerteken of de sjablonen kijker en beheerder
+     geven niets. Anders had iedereen met een ruim kijkrecht elke nieuwe module meteen. Wie
+     `modules.module.manage` heeft, geeft deze rechten.
+   - Het manifest noemt het risico; de beheerder kan het verhogen, nooit verlagen. Gaat het risico omhoog, dan dekt een oud recht voor het
+     lagere de actie niet meer.
+   - De standen vrij, melden en goedkeuren werken bij wijzigen. Kijken is in MVD altijd vrij, dus een actie die iets privés toont, zoals
+     de tekst van vragen aan een AI, staat op `write`.
+   - Een agent kan deze acties in contract 1 niet voorstellen.
+10. **MVD controleert en geeft door met een eigen token.** Het token van de vrager gaat nooit naar de module. MVD tekent een token
+    van een eigen soort, `mvd-call+jwt`, dat elke bestaande controle van een inlogtoken weigert. Erin staan de module als ontvanger,
+    de rol en wie er handelt, en:
+    `mvd_action` (de ene actie waarvoor het is), `mvd_call` (het nummer van deze opdracht) en een hash van de inhoud. Het duurt 60 seconden. De module
+    controleert dat allemaal en doet een nummer één keer, ook na een herstart. De adressen van besluit 3 accepteren geen ander token. De module
+    hoeft MVD voor een riskante stap niet nog eens te vragen: MVD keek een moment eerder.
+11. **De handelende agent wordt altijd genoemd**, ook als hij een opdracht van een mens uitvoert. Een mens die zelf MCP gebruikt,
+    kan modules vanaf stap 2 gebruiken; ADR 0007 heeft nog geen tokens voor mensen.
+12. **Een goedkeuring is voor één opdracht**: de module, de actie, de invoer en de hash van het goedgekeurde manifest. MVD legt eerst vast dat
+    de goedkeuring is gebruikt en schrijft "gevraagd", geeft dan door, en schrijft daarna "gedaan". Een goedkeuring is dus ook op als de
+    opdracht mislukt. Gewoonlijk gaan de actie en de logregel in één transactie; voor een opdracht naar buiten moet dit gebouwd worden, zoals bij GitHub (ADR 0002).
+13. **Grenzen.** 64 kB erin, 256 kB eruit, 30 seconden, en een maximum per module voor opdrachten tegelijk, zodat een trage module MVD niet ophoudt.
+    MVD herhaalt een opdracht die iets wijzigt nooit: zonder duidelijk antwoord zegt het dat de uitkomst onbekend is.
+14. **Het antwoord is een gegeven, geen opdracht**, en wordt zo gemerkt. Een actie krijgt of geeft nooit een geheim. Een gateway geeft zijn sleutels
+    voor programma's dus alleen op zijn eigen scherm uit. MVD kan dit niet controleren; het hoort bij de beoordeling van een module.
+15. **Elke doorgegeven opdracht staat in het logboek**, ook kijken: de module, de actie, de vrager en de uitkomst, zonder invoer of
+    antwoord. Een wijziging heeft twee regels, gevraagd en gedaan.
+16. **Het eigen verkeer van de module loopt niet via MVD.** Bij een gateway zijn dat de AI-vragen van programma's: die gaan er
+    rechtstreeks heen, met de eigen sleutels van de gateway voor programma's.
+17. **Wat een mens op de eigen schermen van de module doet, controleert MVD niet per actie.** In contract 1 is wie `core.service.use`
+    op een module heeft daar beheerder, dus geef dat op naam. De module accepteert elders geen rechtstreekse tokens van agents, of zegt dat op
+    zijn pagina: anders is dat een weg om de rechten per actie heen.
+18. **Eerst alleen op besloten ingangen.** Op een openbare ingang weigert MVD acties van modules, net als bestanden, totdat de beheerder
+    ze voor één module aanzet.
+
+### D. Geheimen
+
+19. **De module heeft een eigen rol**, en zijn geheimen staan in `roles/<module>/` (ADR 0012). Een programma met een eigen MVD-token
+    vult die rol en mag alleen de items lezen waar de beheerder ja op zei, één voor één, niet de map. Het token staat in een bestand dat alleen
+    de gebruiker van de module kan lezen, en wordt vernieuwd door de bestaande timer. Later vervangt een sleutel die op die machine is gemaakt het (ADR 0007
+    besluit 9, nog niet gebouwd).
+20. **In deze volgorde:**
+    1. MVD doet het verzoek zelf, waar dat past: weinig verzoeken, één vast adres.
+    2. MVD geeft een korte sleutel, waar de aanbieder die kan maken.
+    3. De module leest de waarde. Dat is nodig voor een gateway: veel verzoeken, en aanbieders met alleen langlopende sleutels.
+21. **De waarde lezen is een export zoals ADR 0002 die bedoelt.** Het woord "uitlenen" belooft te veel: een programma dat een sleutel heeft
+    gezien kan hem houden, en het recht intrekken verandert daar niets aan. Het verschil is hoe lang een eerlijke module hem heeft:
+
+    | | Lezen bij de start (deze ADR) | Een sleutel meegeven (ADR 0002) |
+    | --- | --- | --- |
+    | Waar hij is | in het geheugen van de module, niet op schijf, in een logboek of in een back-up | waar de ontvanger hem neerzet |
+    | Na vervangen in de kluis | de module heeft de nieuwe binnen een uur | iemand moet hem brengen |
+    | Te zien in MVD | elke keer lezen, en welke modules hem hebben | alleen het meegeven |
+    | Na een lek of verwijderen | vervangen bij de aanbieder | vervangen bij de aanbieder |
+
+    Er is dus dezelfde ja voor nodig, per geheim op naam, en de pagina van de module noemt wat je moet vervangen als hij weggaat.
+22. **Hoe lang.** De module leest bij de start en daarna elk uur; vaker zou het eigen alarm van de kluis voor veel lezen laten afgaan.
+    - Zegt MVD dat het recht weg is (403) of het item weg is (404), dan vergeet de module die waarde meteen.
+    - Bij al het andere (token verlopen, te vaak gelezen, kluis dicht, geen antwoord) houdt hij wat in het geheugen staat tot hij herstart, en meldt zijn
+      gezondheid `warning`. Een verlopen token mag een gateway niet stilzetten.
+    - Contract 1 leest alleen. Een login waarvan de sleutel bij elk gebruik verandert kan zo nog niet in de kluis.
+23. **Een verzegelde kopie, per geheim en standaard uit.** Met `"without_mvd": "sealed"` en de ja van de beheerder houdt de module een kopie,
+    versleuteld met AES-256-GCM. De sleutel daarvan is een systemd-credential van die machine, verzegeld door de TPM waar die er is, en staat
+    niet in de back-up. De kopie wordt alleen gebruikt als MVD onbereikbaar of de kluis dicht is, is hooguit 7 dagen oud en verdwijnt bij een 403 of 404.
+    Hij beschermt bij een gestolen back-up, niet bij een gestolen machine (ADR 0024). **Voor een gateway is het advies een verzegelde kopie**: anders zet een
+    herstart terwijl MVD uit ligt de AI van alle programma's stil.
+
+### E. Als MVD uit ligt
+
+| | MVD uit | MVD aan, kluis dicht |
+| --- | --- | --- |
+| Module die draait | gaat door met de geheimen in het geheugen | hetzelfde |
+| Module die herstart | wacht en meldt dat in zijn gezondheid; gaat door met een verzegelde kopie | hetzelfde |
+| Eigen verkeer (besluit 16) | gaat door | gaat door |
+| Wie al is ingelogd | OpenID Connect: tot de sessie afloopt, hooguit een uur. Via de proxy: stopt | gaat door |
+| Nieuw inloggen | alleen de nooddeur ([nooddeur](../emergency-door.nl.md)) | gaat door |
+| Agents via MCP | stoppen | gaan door, tenzij de actie een geheim nodig heeft dat de module niet heeft |
+| Controles en meldingen erover | stoppen; daarvoor is een wachter buiten MVD nodig | gaan door |
+
+24. **Er is geen nooddeur voor agents.** Een tweede MCP-adres met eigen sleutels zou de weg om alle rechten
+    en goedkeuringen heen zijn. Dringend werk doet een mens op de machine, met de eigen opdracht van de module.
+25. **Voor geheimen is er wel een, bij een lange storing**: de operator zet het geheim klaar als systemd-credential, zet de bron van de module op
+    `local` en herstart hem. De waarde komt uit de wachtwoordbeheerder, niet uit MVD. De kaart van de nooddeur krijgt hier een
+    regel voor, en het wordt één keer geprobeerd voordat de oude manier weggaat.
+26. **MVD heeft nooit een module nodig om te starten**, iemand in te loggen of de kluis te openen. Zo wachten een module die MVD nodig heeft en een
+    Concierge die die module gebruikt niet op elkaar: alles werkt zonder AI (ADR 0001 besluit 8).
+
+### F. Wiki en workspace, later
+
+27. **Wiki.** Voorstellen kan al per pagina: een module krijgt `docs.page.propose` op `page:modules/<naam>`, en een mens beslist.
+    Lezen geldt nu voor de hele wiki, en daarin staat meer dan een module hoeft te weten. Een module krijgt dus geen leesrecht
+    totdat `docs.page.read` tot een deel te beperken is, ook in zoeken en geschiedenis.
+28. **Workspace.** Een plek voor documenten die mensen en de module delen, niet de database van de module: die blijft bij de module.
+    Het is een derde soort plek op ADR 0020: een bestand verandert nooit, een nieuwe versie is een nieuw bestand, en alles gaat eruit als download.
+    - Rechten: `modules.file.read` en `modules.file.write` op `module:<naam>`. De module krijgt ze alleen voor zichzelf.
+    - Ruimte: 1 GB per module en 5 GB voor alle modules, apart geteld van berichten en taken.
+    - Back-up: samen met de database en `files/` van MVD. Daarom is de ruimte klein.
+    - Gaat de module weg, dan is de workspace alleen nog te lezen en blijft hij staan tot de beheerder hem downloadt of wist. Niets verdwijnt vanzelf.
+
+## Wat er in eerdere besluiten verandert
+
+| Besluit | Blijft | Verandert |
+| --- | --- | --- |
+| ADR 0008 (focus) | De kern van MVD, de toets voor een nieuw domein of nieuwe pagina, en geen kopie van het scherm van een ander product | Een tool die de toets niet haalt kan als module meedoen: MVD geeft dan inloggen, geheimen, acties via MCP en een link |
+| ADR 0018, 4 | MVD bouwt, host en beheert geen apps; geen vreemde code op zijn adres | "Geen opslag voor hun data of media": een module kan een kleine workspace krijgen |
+| ADR 0018, 5 | Eigen adres, systeemgebruiker, data en back-up | Hij kan ook de kluis, MCP, de workspace en de wiki gebruiken |
+| ADR 0018, 6 | Een token van MVD als bewijs | MVD geeft acties wel door, via het manifest en de rechten van ADR 0002, zoals daar al voorzien |
+| ADR 0018, 7 | Een gedeeld sjabloon buiten MVD kan nog steeds komen | Het wachten op twee zulke apps vervalt |
+| ADR 0018, overig | Podcasts en berichtkanalen | Niets |
+| ADR 0002, 1 | Een manifest vraagt en geeft nooit | Het krijgt de vorm hierboven, en elke wijziging van tekst vraagt een ja |
+| ADR 0002, 3 | In de kluis worden geheimen bewaard en vervangen | Een module mag een verzegelde kopie hebben (besluit 23) en eigen sleutels voor programma's (besluit 16) |
+| ADR 0002, 4 | Een langlopende sleutel lezen is een export | Het mag bij de start volgens besluit 20 tot en met 23 |
+| ADR 0007 | Alles voor rechtstreekse opdrachten | Een tweede soort token voor een doorgegeven opdracht, zonder opnieuw vragen voor een riskante stap |
+| ADR 0013, A | De twee voordeuren van een openbare ingang | Acties van modules staan daar uit tot ze per module aangaan |
+
+**RelaySynergy (#53).** De ontwerpnotitie en het verhuisplan die #53 vraagt staan in [ADR 0022](0022-voice.nl.md): spraak kwam naar
+MVD, het spraakscherm niet, en RelaySynergy blijft een apart product. Dat blijft zo. Wat overblijft is `mvd-speech`, stap 4
+daar. Dat is een deel van MVD in een eigen proces, geen module. Zijn live gesprekken later toch gewenst, dan kan
+RelaySynergy meedoen als module, net als elke andere tool; #53 kan dan kleiner worden tot `mvd-speech`.
+
+## Rechten: wat de eerste module nodig heeft
+
+Voor januari staat een rechtenontwerp gepland. De eerste module wacht daar niet op. Nodig is wat er al is (rollen, rechten met een bereik, de drie
+standen, uitzonderingen, goedkeuringen) en vier nieuwe acties: `modules.module.manage` en de drie van besluit 9. De ene nieuwe regel is dat een
+recht de module moet noemen (besluit 9).
+Een ja met een einddatum, een ja per pakket en een geheim gebruiken zonder het te zien kunnen later komen; ze werken dan ook voor modules,
+want modules hebben geen eigen rechtensysteem.
+
+**Let op bij uitrollen:** `mvd init --top-up` geeft de eerste beheerder elke nieuwe riskante actie, alles of niets. Voor
+`modules.module.manage` is daarom de eigen ja van de beheerder nodig, genoemd in de uitrol. `modules.action.risky` zonder module geeft niets.
+
+## Volgorde
+
+Elke stap is klein en los samen te voegen. Stap 1 tot en met 3 krijgen een beveiligingscontrole door iemand die ze niet bouwde.
+
+0. **Geen code.** De eerste tool, `modulea`, wordt een aangemelde dienst met de login van MVD, een rol die zijn eigen geheimen leest, een controle en
+   een noodkaart. Zo zijn inloggen en kluis bewezen voordat er iets gebouwd is.
+1. **Manifest en kijken.** Aanmelden, goedkeuren, uitzetten, een lijst met tools die kan veranderen terwijl MVD draait, en
+   acties met risico `read` doorgeven, voor agents, op besloten ingangen.
+   Klaar als een agent via de MCP van MVD iets vraagt aan `modulea`, een agent zonder het recht de tool niet ziet, en
+   `modulea` zijn eigen werk blijft doen terwijl MVD stilstaat.
+2. **Wijzigen.** Acties met risico `write` en `risky`, goedkeuringen, de twee logregels; mensen die zelf MCP gebruiken.
+3. **Een kleine bibliotheek en een recept** voor de kant van de module, naast `mvd-verify`: de opdracht controleren, geheimen lezen, de verzegelde kopie.
+4. **Het menu** en een pagina per module: wat hij mag, welke geheimen hij heeft, wat er veranderde; de schakelaar voor een openbare ingang.
+5. De tweede tool. Wat niet past verandert contract 1 dan, voordat er meer volgen.
+6. Een deel van de wiki lezen; de workspace. Elk als een module het nodig heeft.
+
+## Niet gekozen
+
+- **Elke actie van een module als actie van MVD zelf** (`modulea.usage.read`): de lijst met acties ligt vast als MVD start, en
+  rechten zouden naar niets wijzen als een module uit staat.
+- **Het token van de vrager doorgeven**: de module kan dan overal in MVD als de vrager handelen.
+- **MVD als doorgeefluik voor al het verkeer van een module**: zie keuze 4.
+- **Een module die zichzelf aanmeldt**: een programma bepaalt dan wat een AI te lezen krijgt.
+- **Een winkel of installatieprogramma voor modules**: installeren blijft werk van de operator.
+
+## Gevolgen
+
+- Eén login, één kluis, één MCP-adres en één plek om te zien wie wat mag, ook voor tools buiten MVD.
+- MVD wordt belangrijker: ligt het uit, dan kunnen agents geen module beheren. Deel E beperkt het tot beheren.
+- Een module die is overgenomen kan de geheimen die hij heeft misbruiken en in zijn antwoorden liegen. Hij kan niet als een
+  ander handelen in MVD, geen andere geheimen bereiken en niet veranderen wat een AI over hem leest.
+- Een tool heeft wat werk nodig om mee te doen: het inloggen, een manifest, een adres per actie en geheimen lezen.
+- Met meer tools in de lijst kiest een AI minder goed. De grens van 20 en alleen tonen wat mag houden dat klein.
