@@ -137,7 +137,7 @@ def _used(core: Core, since: datetime) -> set[str]:
     return {str(row[0]) for row in rows}
 
 
-def _visible(places: Places, who: Principal) -> list[tuple[str, str]]:
+def visible(places: Places, who: Principal) -> list[tuple[str, str]]:
     places.settle()
     folders = [f for f in places.vault.folders() if not reserved(f)]
     return [(folder, name) for folder in folders for name in places.items(who, folder)]
@@ -150,7 +150,7 @@ def _known(
     item that moves meanwhile would be one that the log knows nothing of."""
     for _ in range(LOOKS):
         before = places.moves()
-        marked = [(f, n, places.vault.item_mark(f, n)) for f, n in _visible(places, who)]
+        marked = [(f, n, places.vault.item_mark(f, n)) for f, n in visible(places, who)]
         ages, used = Ages(core), _used(core, since)
         if places.moves() == before:
             return [one for one in marked if one[2] not in before[1]], ages, used
@@ -198,7 +198,7 @@ def same(core: Core, who: Principal, places: Places) -> dict[str, Any]:
         scope = item_scope(folder, places.vault.item_mark(folder, name))
         return core.permissions.mode(who, actions.SECRET_READ, scope) is Mode.FREE
 
-    items = [one for one in _visible(places, who) if readable(*one)]
+    items = [one for one in visible(places, who) if readable(*one)]
     groups = places.vault.alike(items)
     core.audit.append(
         who.actor, actions.SECRET_READ, f"compared {len(items)} values with each other", "ok"

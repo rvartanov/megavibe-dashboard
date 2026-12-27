@@ -253,6 +253,64 @@ try {
   await plan.locator("[data-to]").selectOption("demo");
   await plan.locator("[data-go]").click();
   await page.locator("#vault-status").filter({ hasText: "1 moved to demo." }).waitFor();
+
+  // Arranged by who reads it: the program has no role, so a person says where it goes.
+  const arrange = page.locator("[data-arrange]");
+  // Twelve made-up items first: one is refused, and closing the block halfway changes nothing.
+  const many = Array.from({ length: 12 }, (_, i) => ({ folder: "made/up", name: `i${i}`, to_name: `i${i}`, roles: [] }));
+  await page.route("**/api/security/arrange", (route) => route.fulfill({ json: { groups: [{ to: "demo", readers: [], items: many }], arranged: 0, days: 30 } }));
+  const sent = [];
+  let letGo;
+  const held = new Promise((resolve) => { letGo = resolve; });
+  await page.route("**/api/security/secrets/move", async (route) => {
+    const { name } = route.request().postDataJSON();
+    sent.push(name);
+    await held;
+    await route.fulfill(name === "i3" ? { status: 409, json: { detail: "the item exists" } } : { json: { done: true } });
+  });
+  await arrange.locator("summary").first().click();
+  const twelve = arrange.locator("[data-group]");
+  await twelve.locator("summary").click();
+  await twelve.locator("[type=submit]").click();
+  await arrange.locator("summary").first().click();
+  await arrange.locator("summary").first().click();
+  assert.equal(await twelve.locator("[type=submit]").isDisabled(), true);
+  letGo();
+  await twelve.getByText("That name exists already.").waitFor();
+  assert.deepEqual(sent, many.slice(0, 10).map((one) => one.name));
+  assert.equal(await twelve.locator("li").count(), 1);
+  await twelve.getByRole("button", { name: "Show the next ten" }).click();
+  assert.deepEqual(await twelve.locator("li strong").allTextContents(), ["i10", "i11"]);
+  await twelve.getByRole("button", { name: "Show the next ten" }).click();
+  assert.deepEqual(await twelve.locator("li strong").allTextContents(), ["i3", "i10", "i11"]);
+  assert.equal(await twelve.locator("[name=to_name]").first().isVisible(), true);
+  await page.unroute("**/api/security/arrange");
+  await page.unroute("**/api/security/secrets/move");
+  await arrange.locator("summary").first().click();
+  await arrange.locator("summary").first().click();
+  const group = arrange.locator("[data-group]").filter({ hasText: "read by program-a (1)" });
+  await group.locator("summary").click();
+  await group.locator("[type=checkbox]").check();
+  await group.locator("[name=to]").fill("shared/mail");
+  await picture("arrange");
+  // Changed while the passkey is asked for: nothing moves until it is sent again.
+  const ask = { status: 403, json: { detail: "seeing or changing a value needs a passkey sign-in" } };
+  await page.route("**/api/security/secrets/move", (route) => route.fulfill(ask), { times: 1 });
+  await group.locator("[type=submit]").click();
+  await group.getByText("Confirm with your passkey").first().waitFor();
+  await group.locator("[name=to]").fill("shared/mails");
+  await page.locator("[data-confirm]").waitFor({ state: "hidden" });
+  // A name that is taken: it stays, with the name to change.
+  await page.route("**/api/security/secrets/move", (route) => route.fulfill({ status: 409, json: { detail: "the item exists" } }), { times: 1 });
+  await group.locator("[name=to]").fill("shared/mail");
+  await group.locator("[type=submit]").click();
+  await group.getByText("That name exists already.").waitFor();
+  await group.locator("[name=to_name]").fill("mail-login");
+  await picture("arrange-again");
+  await group.locator("[type=submit]").click();
+  await page.locator("#vault-status").filter({ hasText: "1 moved to shared/mail." }).waitFor();
+  await arrange.getByText("In place already: 1").waitFor();
+  assert.equal(await arrange.locator("[data-group]").filter({ hasText: "program-a" }).count(), 0);
   assert.deepEqual(problems, []);
   console.log(`${name} vault: cleared out, undone, erased and moved`);
 } finally {

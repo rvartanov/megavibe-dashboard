@@ -36,6 +36,7 @@ from mvd.core.web import CallerDep, bad_request, perform
 from mvd.core.web_settings import STRONG, locked, save_one, strong_session
 from mvd.security import (
     actions,
+    arranging,
     describing,
     github,
     github_manage,
@@ -701,6 +702,7 @@ def router(core: Core, settings: Settings | None = None) -> APIRouter:
     removing.routes(api, core, places, confirm, _errors)
     describing.routes(api, core, places, confirm, _errors)
     looking.routes(api, core, places, confirm, _errors)
+    arranging.routes(api, core, places, _errors)
 
     def reveal(request: Request, who: Principal) -> None:
         _person_check(core, request, who, reveals)
