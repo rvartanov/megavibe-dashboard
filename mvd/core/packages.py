@@ -153,7 +153,7 @@ def here(
             continue
         answers = {a: answer(a, place if one else None) for a, one in reaching.items()}
         if any(one.mode is not None for one in answers.values()):
-            found.append(_line(packages, actions, part, place, answers, through))
+            found.append(_line(packages, actions, part, place, answers, through, reaching))
     return found
 
 
@@ -164,6 +164,7 @@ def _line(
     place: str,
     answers: Mapping[str, Answer],
     through: Callable[[Grant | HolderGrant], dict[str, Any]],
+    among: Iterable[str] | None = None,
 ) -> dict[str, Any]:
     modes = {a: one.mode.value for a, one in answers.items() if one.mode is not None}
     because = {g.id: g for a, one in answers.items() if a in modes for g in one.because}
@@ -172,7 +173,7 @@ def _line(
         "place": place or None,
         "inside": None,
         "except": False,
-        "level": packages.level(part, modes, answers),
+        "level": packages.level(part, modes, among),
         "actions": [
             {
                 "name": a,

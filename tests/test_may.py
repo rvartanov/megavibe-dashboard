@@ -247,6 +247,33 @@ def test_a_role_says_what_it_gives(core: Core) -> None:
     assert without == [{k: v for k, v in line.items() if k != "through"} for line in (wide, home)]
 
 
+def test_a_level_needs_everything_before_it(core: Core) -> None:
+    admin = _admin(core)
+    role = core.roles.create_role("only-writes", by=admin)
+    core.permissions.grant_holder(role.holder, by=admin, pattern=WRITE)
+    [line] = may.of_role(core, role)["lines"]
+    assert line["level"] is None
+    agent, _, _ = core.roles.connect(role.id, "agent-a", by=admin, days=1)
+    [one] = may.overview(core, agent)["may"]
+    assert [x["level"] for x in one["lines"]] == [None]
+
+
+def test_an_agent_stops_all_machines_only_with_that_right_by_name(core: Core) -> None:
+    admin = _admin(core)
+    stop = "system.machine.stop"
+    role = core.roles.create_role("sees-machines", by=admin)
+    core.permissions.grant_holder(role.holder, by=admin, role="system-viewer")
+    agent, _, _ = core.roles.connect(role.id, "agent-a", by=admin, days=1)
+    [one] = may.overview(core, agent)["may"]
+    for told in (one, may.of_role(core, role)):
+        assert [r["name"] for r in told["refused"]] == [stop]
+    core.permissions.grant_holder(role.holder, by=admin, pattern=stop)
+    [one] = may.overview(core, agent)["may"]
+    for told in (one, may.of_role(core, role)):
+        assert told["refused"] == []
+        assert stop in {a["name"] for line in told["lines"] for a in line["actions"]}
+
+
 def test_a_role_says_what_waits_for_a_person(core: Core) -> None:
     admin = _admin(core)
     role = core.roles.create_role("keeps-roles", by=admin)
@@ -301,13 +328,12 @@ def test_who_can_reach_a_place(core: Core) -> None:
     assert there == {
         "person-a": [("machines", "manage"), ("addresses", "manage")],
         "agent-a": [("machines", None)],
-        "agent-b": [("machines", "manage"), ("addresses", "manage")],
+        "agent-b": [("machines", "look"), ("addresses", "manage")],
         "agent-f": [("machines", None)],
     }
     assert next(iter(there)) == "person-a"
     # What counts for every machine at once reaches this one too.
-    assert told("machine:closed")["agent-b"] == [("machines", None)]
-    assert set(told("machine:closed")) == {"person-a", "agent-b", "agent-f"}
+    assert set(told("machine:closed")) == {"person-a", "agent-f"}
     # No part says who reaches a board, and nobody knows the other kind.
     assert may.reach(core, "board:home") is None
     assert may.reach(core, "odd:x") is None

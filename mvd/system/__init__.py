@@ -26,6 +26,7 @@ from mvd.system.actions import (
     DNS_READ,
     DOMAIN_READ,
     MACHINE_READ,
+    MACHINE_STOP,
     ORDER_RIGHTS,
     ROLES,
     ROUTE_READ,
@@ -53,6 +54,7 @@ from mvd.system.service import (
     settings_from_env,
 )
 from mvd.system.store import SCHEMA
+from mvd.system.web_orders import may_stop
 
 
 class RuntimeHandle:
@@ -298,7 +300,7 @@ def domain(settings: Settings | None = None) -> Domain:
         icon="server",
         actions=ACTIONS,
         packages=PACKAGES,
-        also_asks=dict.fromkeys(ORDER_RIGHTS, orders.may),
+        also_asks={**dict.fromkeys(ORDER_RIGHTS, orders.may), MACHINE_STOP: may_stop},
         roles=ROLES,
         schemas=(SCHEMA,),
         nav=(
