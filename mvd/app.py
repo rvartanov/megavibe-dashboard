@@ -95,7 +95,7 @@ from mvd.core.roles import Roles
 from mvd.core.sessions import COOKIE, Sessions
 from mvd.core.signout import SignOuts
 from mvd.core.standing import StandingOrders
-from mvd.core.storage import Schema, Store, open_read_only
+from mvd.core.storage import Schema, Store, open_read_only, recorded_versions
 from mvd.core.taskport import WAITING
 from mvd.docs import dates as docs_dates
 from mvd.docs import export as docs_export_module
@@ -244,6 +244,7 @@ def rights_list(data_dir: Path, domains: Sequence[Domain] = DOMAINS) -> dict[str
             contextlib.closing(sqlite3.connect(copy)) as target,
         ):
             source.backup(target)
+            held = recorded_versions(target)
         with Store(copy, database_schemas(domains)) as store:
             actions = ActionRegistry()
             for domain in domains:
@@ -253,7 +254,13 @@ def rights_list(data_dir: Path, domains: Sequence[Domain] = DOMAINS) -> dict[str
                 perms.add_roles(domain.roles)
             identities = Identities(store)
             return core_rights.everybody(
-                perms, actions, identities, OAuth(store, identities, oauth.fetch_metadata)
+                store,
+                perms,
+                actions,
+                identities,
+                OAuth(store, identities, oauth.fetch_metadata),
+                version=__version__,
+                migrated=store.versions() != held,
             )
 
 

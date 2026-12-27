@@ -49,6 +49,8 @@ def _list(args: argparse.Namespace, lang: str) -> int:
     except (OSError, sqlite3.Error, StorageError) as exc:
         print(i18n.translate("cli.rights.unreadable", lang, reason=str(exc)), file=sys.stderr)
         return EXIT_UNREADABLE
+    if found["migrated"]:
+        print(i18n.translate("cli.rights.migrated", lang), file=sys.stderr)
     print(
         i18n.translate("cli.rights.listed", lang, count=len(found["ways"]), path=str(args.out)),
     )
@@ -71,6 +73,9 @@ def _compare(args: argparse.Namespace, lang: str) -> int:
 
     try:
         found = rights_list.differences(_read(args.before), _read(args.after))
+    except rights_list.Migrated:
+        print(t("cli.rights.before_migrated"), file=sys.stderr)
+        return EXIT_UNREADABLE
     except (OSError, ValueError, RecursionError):
         print(t("cli.rights.not_a_list"), file=sys.stderr)
         return EXIT_UNREADABLE
@@ -81,7 +86,11 @@ def _compare(args: argparse.Namespace, lang: str) -> int:
         for d in some:
             notes = [
                 t(f"cli.rights.{note}")
-                for note, on in (("new_way", d.new_way), ("new_action", d.new_action))
+                for note, on in (
+                    ("new_way", d.new_way),
+                    ("new_action", d.new_action),
+                    ("asleep", d.asleep),
+                )
                 if on
             ]
             print(

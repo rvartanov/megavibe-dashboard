@@ -19,7 +19,7 @@ from mvd.core import rights_list as listing
 from mvd.core.context import Core
 from mvd.core.identity import Kind, Principal, Restriction
 from mvd.core.permissions import Mode
-from mvd.core.rights_list import Difference, NotAList, at, differences
+from mvd.core.rights_list import Difference, Migrated, NotAList, at, differences
 
 EN = {"MVD_LANG": "en"}
 READ, WRITE, SEEN = "docs.page.read", "tasks.task.create", "monitoring.status.read"
@@ -41,8 +41,7 @@ def _admin(core: Core) -> Principal:
 
 
 def _everybody(core: Core) -> dict[str, Any]:
-    found = listing.everybody(core.permissions, core.actions, core.identities, core.oauth)
-    return dict(json.loads(json.dumps(found)))
+    return dict(json.loads(json.dumps(rights_list(core.store.path.parent))))
 
 
 def _ways(core: Core, name: str) -> dict[str, dict[str, Any]]:
@@ -127,12 +126,97 @@ def test_a_person_is_one_line_however_often_signed_in(core: Core) -> None:
     assert len(_everybody(core)["ways"]) == 1
 
 
+def test_who_is_paused_or_has_a_role_that_is_off_is_compared_too(core: Core) -> None:
+    """Wider rights for somebody who sleeps show at once, not only after switching on again."""
+    admin = _admin(core)
+    role = core.roles.create_role("keeps-the-wiki", by=admin)
+    core.permissions.grant_holder(role.holder, by=admin, pattern=READ)
+    agent, _, _ = core.roles.connect(role.id, "agent-a", by=admin, days=1)
+    awake = _everybody(core)
+    assert awake["asleep"] == {}
+
+    def pause(active: bool) -> None:
+        core.identities.set_active(agent.id, active)
+
+    def switch(active: bool) -> None:
+        core.roles.set_role_active(role.id, active, by=admin)
+
+    for change in (pause, switch):
+        change(False)
+        paused = _everybody(core)
+        assert _ways(core, "agent-a") == {}
+        assert not [d for d in differences(awake, paused) if d.wider]
+        grant = core.permissions.grant_holder(role.holder, by=admin, pattern=WRITE)
+        [more] = [d for d in differences(paused, _everybody(core)) if d.wider]
+        assert (more.name, more.action, more.asleep) == ("agent-a", WRITE, True)
+        core.permissions.revoke_holder(grant.id)
+        change(True)
+        again = [d for d in differences(paused, _everybody(core)) if d.wider]
+        assert again
+        assert not any(d.asleep for d in again)
+
+
+def test_an_agent_that_acts_in_a_role_without_a_key_is_there(core: Core) -> None:
+    admin = _admin(core)
+    role = core.roles.create_role("answers", by=admin)
+    core.permissions.grant_holder(role.holder, by=admin, pattern=READ)
+    core.roles.connect(role.id, "agent-a", by=admin, days=1, via=None)
+    [way] = _ways(core, "agent-a").values()
+    assert (way["way"], way["rights"]) == ("role", {READ: {"": "free"}})
+
+
+def test_a_list_of_what_an_update_will_make_is_no_earlier_list(core: Core) -> None:
+    _admin(core)
+    now = _everybody(core)
+    assert not now["migrated"]
+    later = {**now, "migrated": True}
+    assert differences(now, later) == []
+    with pytest.raises(Migrated):
+        differences(later, now)
+
+
+def _principals(core: Core) -> Iterator[Principal]:
+    """One of every kind that can ask something."""
+    admin = _admin(core)
+    role = core.roles.create_role("keeps-the-wiki", by=admin)
+    core.permissions.grant_holder(role.holder, by=admin, pattern="docs.*", mode=Mode.REPORT)
+    agent, assignment, _ = core.roles.connect(role.id, "agent-a", by=admin, days=1)
+    acting = replace(agent, assignment=assignment.id, role=role.name, roles=(role.name,))
+    group = core.roles.create_group("readers", by=admin)
+    core.permissions.grant_holder(group.holder, by=admin, pattern=READ, scope="space:a")
+    member = core.identities.add("agent-b", Kind.AGENT)
+    core.roles.add_member(group.id, member, by=admin)
+    yield from (admin, member, acting)
+    yield replace(admin, active=False)
+    yield replace(admin, via="agent:agent-a")
+    yield replace(admin, asks=frozenset({WRITE}))
+    yield replace(admin, restriction=Restriction(("docs.*",), "space:a", ("space:b",)))
+    yield replace(admin, within=acting)
+    yield replace(acting, within=replace(admin, asks=frozenset({"docs.page.write"})))
+
+
+def test_an_answer_has_a_reason_exactly_when_it_is_yes(core: Core) -> None:
+    said = set()
+    for who in _principals(core):
+        for action in (READ, "docs.page.write", WRITE, "core.role.manage", "no.such.action"):
+            for place in (None, "space:a", "space:b/page"):
+                answer = core.permissions.answer(who, action, place)
+                assert answer.mode is core.permissions.mode(who, action, place)
+                assert core.permissions.allowed(who, action, place) is (answer.mode is not None)
+                assert bool(answer.because) is (answer.mode is not None)
+                said.add(answer.mode)
+    assert said == {None, *Mode}
+
+
 def _list(rights: dict[str, dict[str, str]], actions: list[str] | None = None) -> dict[str, Any]:
     way = {"name": "agent-a", "kind": "agent", "way": "key", "label": "", "roles": []}
     return {
         "format": 1,
         "made_at": "",
+        "version": "0",
+        "migrated": False,
         "actions": actions or [READ, WRITE],
+        "asleep": {},
         "ways": {"token:1": {**way, "rights": rights}},
     }
 
@@ -181,6 +265,9 @@ def test_a_new_way_in_and_a_new_action_count_as_wider() -> None:
         {**_list({}), "ways": {"token:1": None}},
         {**_list({}), "ways": []},
         {**_list({}), "actions": None},
+        {**_list({}), "actions": [[]]},
+        {**_list({}), "migrated": None},
+        {**_list({}), "ways": {"token:1": {"name": "a", "way": "zz", "rights": {}}}},
     ],
 )
 def test_something_else_is_no_list(bad: Any) -> None:
@@ -245,5 +332,7 @@ def test_an_older_database_is_not_migrated(tmp_path: Path) -> None:
     _admin(built)
     built.store.close()
     held = _files(tmp_path)
-    assert len(rights_list(tmp_path)["ways"]) == 1
+    found = rights_list(tmp_path)
+    assert len(found["ways"]) == 1
+    assert found["migrated"]
     assert _files(tmp_path) == held

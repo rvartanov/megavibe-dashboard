@@ -177,17 +177,30 @@ mvd rights list --data DIR --out before.json
 mvd rights compare before.json after.json
 ```
 
-`list` writes down for every person, key, secret address and connected app that works now each
-action, each place and the mode (free, reports, asks first). It reads a private copy of the
-database, also while MVD runs, and changes nothing. The file holds names of people, agents and
-folders, never a key: only you can read it; remove it when you are done.
+Make the first list **with the version that runs, before the update**, and the second one after it.
+A newer version says what the update will make of the rights; `compare` refuses that as the first
+list.
+
+`list` writes down each action, each place and the mode (free, reports, asks first) for every
+person, key, secret address and connected app that works now, and for an agent that acts in a role
+without a key, such as MVD's own Concierge. It also says what would hold if everybody who is paused
+and every role that is off were switched on again. It reads a private copy of the database, also
+while MVD runs, and changes nothing in it; with MVD stopped, SQLite may leave two empty helper files
+(`-wal`, `-shm`) beside it, so run it as the account that runs MVD. The file holds names of people,
+agents and folders, never a key: only you can read it; remove it when you are done.
 
 `compare` shows what is more or freer, and what is less or stricter. It ends with 1 when anything
-is more. A new way in and an action that a new version brings count as more, and say so.
+is more, and with 2 when it cannot compare. A new way in and an action that a new version brings
+count as more, and say so.
 
-The list is about rights. Who takes part in a conversation, the policy on a machine itself and the
-extra steps for a risky action in the browser are not in it; neither is what an agent does under a
-standing order.
+The list is about rights. Not in it, so a change there does not show:
+
+- rules on top of a right: what comes through a role is never handed on, an order to a machine goes
+  by the name of a role, some steps want a person as themselves, and what a risky action asks in the
+  browser;
+- who takes part in a conversation, and the policy on a machine itself;
+- acting for somebody else: under a standing order, on a person's instruction, or with a short
+  signed token of an agent.
 
 ## Display names
 
