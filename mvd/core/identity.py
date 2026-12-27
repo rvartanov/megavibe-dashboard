@@ -236,11 +236,12 @@ SCHEMA = Schema(
                 "ALTER TABLE principal ADD COLUMN removed_at TEXT",
                 """CREATE TRIGGER principal_removed BEFORE UPDATE ON principal
                     WHEN NEW.removed_at IS NOT NULL AND (NEW.active <> 0 OR NEW.kind <> 'agent'
-                      OR NEW.display_name IS NOT NULL OR NEW.connection_of IS NOT NULL)
+                      OR NEW.connection_of IS NOT NULL)
                     BEGIN SELECT RAISE(ABORT, 'a removed agent stays removed'); END""",
                 """CREATE TRIGGER principal_removed_stays BEFORE UPDATE ON principal
                     WHEN OLD.removed_at IS NOT NULL AND (NEW.removed_at IS NOT OLD.removed_at
-                      OR NEW.id <> OLD.id OR NEW.name <> OLD.name)
+                      OR NEW.id <> OLD.id OR NEW.name <> OLD.name
+                      OR NEW.display_name IS NOT OLD.display_name)
                     BEGIN SELECT RAISE(ABORT, 'a removed agent stays removed'); END""",
                 """CREATE TRIGGER principal_removed_name BEFORE DELETE ON principal
                     WHEN OLD.removed_at IS NOT NULL

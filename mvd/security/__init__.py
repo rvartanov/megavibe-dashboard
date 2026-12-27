@@ -137,6 +137,9 @@ def domain(settings: Settings | None = None) -> Domain:
                 rows = conn.execute("SELECT ss_id FROM vault_token WHERE principal = ?", (agent,))
                 return [str(row[0]) for row in rows]
 
+        def blocked(agent: str) -> str | None:
+            return VAULT if imported(agent) and not VaultSecrets(settings).available() else None
+
         def last(agent: str) -> None:
             ids = imported(agent)
             if not ids:
@@ -149,7 +152,9 @@ def domain(settings: Settings | None = None) -> Domain:
             except (NotConfigured, VaultError, InsecurePathError, OSError, sqlite3.Error):
                 raise RemovalError(VAULT) from None
 
-        return Leaving(goes=lambda agent: {"vault_keys": len(imported(agent))}, last=last)
+        return Leaving(
+            goes=lambda agent: {"vault_keys": len(imported(agent))}, blocked=blocked, last=last
+        )
 
     return Domain(
         name="security",

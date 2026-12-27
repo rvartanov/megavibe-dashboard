@@ -606,7 +606,9 @@ class Service:
         opened: Request = self._perform(
             who,
             DECIDE,
-            lambda: self.requests.reopen(who, conversation, found.id),
+            lambda: self.requests.reopen(
+                who, conversation, found.id, principal=self._core.identities.get
+            ),
             scope=conversation.scope,
             detail=f"request={found.id} reopen",
         )

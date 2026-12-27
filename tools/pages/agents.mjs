@@ -21,7 +21,7 @@ try {
   assert.equal(await form.locator("input[name=agent]").count(), 3);
   assert.equal(await form.locator("input[name=agent]:checked").count(), 0, "nothing is chosen for you");
   assert.match(await form.innerText(), /Goes: keys: 1 · roles: 1/);
-  const last = form.locator("details button[type=submit]");
+  const last = form.locator("details [data-remove-now]");
   await form.locator("details > summary").click();
   assert.equal(await last.isDisabled(), true);
   await page.getByLabel("retired-a").check();
@@ -38,6 +38,12 @@ try {
   await page.getByRole("link", { name: "Remove agent" }).click();
   await page.locator("form[data-remove]").waitFor();
   assert.equal(await page.locator("form[data-remove] input[name=agent]:checked").count(), 1);
+  // Enter on the tick box is no yes.
+  let asked = 0;
+  page.on("request", (request) => { if (request.method() === "DELETE") asked += 1; });
+  await page.locator("form[data-remove] input[name=agent]").press("Enter");
+  await page.waitForTimeout(300);
+  assert.equal(asked, 0, "Enter must not skip the confirmation");
   assert.deepEqual(problems, []);
   console.log(`${name} removing agents: 0 problems`);
 } finally {

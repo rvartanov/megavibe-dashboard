@@ -462,6 +462,13 @@ class Wakes:
                 (principal_id, every_minutes, by.actor, utc_now()),
             )
 
+    def clearable(self, principal_id: str) -> bool:
+        """Whether :meth:`clear` can work now: a key in the vault needs the vault."""
+        option = self.get(principal_id)
+        if option is None or option.kind != CLAUDE:
+            return True
+        return self.secrets is not None and self.secrets.available()
+
     def clear(self, principal_id: str) -> bool:
         with self._store.unit() as conn:
             self._drop_key(conn, principal_id)

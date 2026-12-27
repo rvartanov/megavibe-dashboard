@@ -177,10 +177,10 @@ async function showRemove(ctx, said = "", chosen = null) {
     <form data-remove>${free.length > 1 ? `<p><button class="ds-btn" type="button" data-every>${esc(t("agents.remove.every", { count: free.length }))}</button></p>` : ""}
     <ul class="mvd-role__list">${seen.map(row).join("")}</ul>
     ${free.length ? `<details class="mvd-confirm-step"><summary>${esc(t("agents.remove"))}</summary><p id="agents-remove-count"></p>
-      <button class="ds-btn" type="submit">${esc(t("agents.remove.now"))}</button></details>` : ""}</form>`;
+      <button class="ds-btn" type="button" data-remove-now>${esc(t("agents.remove.now"))}</button></details>` : ""}</form>`;
   const form = main.querySelector("form[data-remove]");
   const ticks = () => [...form.querySelectorAll("input[name=agent]:checked")].map((el) => el.value);
-  const button = form.querySelector("button[type=submit]");
+  const button = form.querySelector("[data-remove-now]");
   const count = () => {
     if (!button) return;
     const names = seen.filter((a) => ticks().includes(a.id)).map((a) => agentShown(a.name));
@@ -193,8 +193,9 @@ async function showRemove(ctx, said = "", chosen = null) {
     count();
   });
   count();
-  form.addEventListener("submit", async (event) => {
-    event.preventDefault();
+  // Enter in a tick box submits a form, also past a step that is still closed: only the button removes.
+  form.addEventListener("submit", (event) => event.preventDefault());
+  button?.addEventListener("click", async () => {
     const wanted = ticks();
     if (!wanted.length || button.disabled) return;
     for (const el of form.elements) el.disabled = true;

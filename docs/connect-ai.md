@@ -142,10 +142,10 @@ A paused agent can be removed for good, one on its own page or several at once: 
 | its roles, single rights and groups | its messages, tasks and pages, with its name |
 | how it is woken, with the key kept for that | the record of what was asked of it and decided |
 | its place in conversations and as receiver of drop boxes | |
-| its open requests; nobody's request becomes a yes by this | |
+| its open requests and wiki proposals; none becomes a yes by this | |
 
-The agent is then in no list or choice, and nothing can bring it back. Its name stays taken: nobody
-gets it again, so a new agent never stands under the work, the rights or the machine policies of an
+The agent is then in no list or choice, and nothing can bring it back. Its name and display name
+stay taken: nobody gets them again, so a new agent never stands under the work, the rights or the machine policies of an
 old one. Its paused connections become agents of their own. Files it still had to receive stay in the
 drop box; give a box that has no receiver left a new one.
 

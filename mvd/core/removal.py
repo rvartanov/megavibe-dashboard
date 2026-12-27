@@ -5,8 +5,9 @@ the domains hold for it (:class:`Leaving`), such as its membership of conversati
 stays under its name: the audit log is not touched, and neither are messages, tasks and pages.
 They refer to its row in ``principal``, so that row stays, marked ``removed_at``: in no list or
 choice any more (:meth:`Identities.all`), never active again and never given anything (triggers
-in the database). Its name stays taken for the same reason: a new agent under it would stand
-under the old one's work, and a policy of a machine that names it would take the new one for it.
+in the database). Its name and the display name people knew it by stay taken for the same reason:
+a new agent under one of them would stand under the old one's work, and a policy of a machine that
+names it would take the new one for it.
 
 Only a paused agent goes. Never a person, an agent MVD or a machine works with, or an agent that
 other active ones are a connection of.
@@ -49,12 +50,14 @@ class Leaving:
     """What one domain holds of an agent, by principal id. ``goes`` and ``stays`` count it for
     the overview (names under ``removal.goes.`` and ``removal.stays.``), ``refuses`` gives the
     code of a reason to keep the agent, and ``clear`` takes away what goes, inside the
-    transaction of the removal. ``clear`` may raise :class:`RemovalError`: nothing is then
-    removed. ``last`` is for what lies outside the database and cannot be rolled back."""
+    transaction of the removal. ``last`` is for what lies outside the database and cannot be
+    rolled back: it can be done again, and ``blocked`` gives the code of why it cannot be done
+    now, so that this is known before anything goes."""
 
     goes: Callable[[str], Mapping[str, int]] = _nothing
     stays: Callable[[str], Mapping[str, int]] = _nothing
     refuses: Callable[[str], str | None] = lambda _: None
+    blocked: Callable[[str], str | None] = lambda _: None
     clear: Callable[[str], None] = lambda _: None
     last: Callable[[str], None] = lambda _: None
 
@@ -113,7 +116,9 @@ def _refusal(core: Core, agent: Principal | None) -> str | None:
     under = (c for c, head in core.identities.connected().items() if head == agent.id)
     if any(people[c].active for c in under if c in people):
         return CONNECTIONS
-    return None
+    if not core.wakes.clearable(agent.id):
+        return VAULT
+    return next((code for p in _parts(core) if (code := p.blocked(agent.id))), None)
 
 
 def overview(core: Core, agent: Principal) -> Overview:
@@ -148,17 +153,18 @@ def remove(core: Core, principal_id: str, by: Principal) -> Principal:
             part.clear(agent.id)
         _clear(conn, agent.id, by)
         conn.execute(
-            "UPDATE principal SET removed_at = ?, active = 0, display_name = NULL,"
-            " connection_of = NULL, last_seen_at = NULL WHERE id = ?",
+            "UPDATE principal SET removed_at = ?, active = 0, connection_of = NULL,"
+            " last_seen_at = NULL WHERE id = ?",
             (utc_now(), agent.id),
         )
-        # What lies in the vault goes last: a refusal before this changed nothing there.
+        # What lies in the vault goes last: a refusal before this changed nothing there. And the
+        # key that wakes it after all others, because only that one cannot be done again.
+        for part in parts:
+            part.last(agent.id)
         try:
             core.wakes.clear(agent.id)
         except WakeNoVault:
             raise RemovalError(VAULT) from None
-        for part in parts:
-            part.last(agent.id)
     return agent
 
 

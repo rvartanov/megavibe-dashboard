@@ -7,16 +7,20 @@ import os
 import shutil
 import sqlite3
 from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 from test_principals_detail import _admin, _bearer, _strong
 from test_security_compat import FIXTURES, KEY, LISTEN, TOKENS, call
+from test_wake_claude import TASK, TASK_KEY
 
 from mvd import cli, security
 from mvd.app import DOMAINS, build_core, create_app
-from mvd.communication.conversations import ConversationError, Conversations
+from mvd.communication.conversations import Conflict, ConversationError, Conversations
+from mvd.communication.hub_compat import authenticate
+from mvd.communication.hub_import import HubImportError, read_people
 from mvd.communication.requests import Requests
 from mvd.concierge import own
 from mvd.core import removal
@@ -25,13 +29,14 @@ from mvd.core.identity import IdentityError, Kind, Principal, token_hash
 from mvd.core.oauth import digest
 from mvd.core.permissions import GrantError
 from mvd.core.roles import RoleError
-from mvd.core.sessions import COOKIE
+from mvd.core.sessions import COOKIE, FRESH_MINUTES
 from mvd.core.storage import utc_now
-from mvd.core.wake import WakeError
+from mvd.core.wake import WakeError, key_name
+from mvd.docs.proposals import Proposals
 from mvd.security import compat
 from mvd.security.importer import SERVICE_PRINCIPAL, ImportError_, run_import
 from mvd.security.service import Settings
-from mvd.security.vault import Vault
+from mvd.security.vault import Vault, VaultError
 
 MVD = "https://mvd.example.test"
 ORIGIN = {"Origin": MVD}
@@ -50,6 +55,9 @@ def core(tmp_path: Path) -> Iterator[Core]:
 def client(core: Core) -> Iterator[TestClient]:
     with TestClient(create_app(core), base_url=MVD) as c:
         yield c
+
+
+HUB_KEY = "hub_" + "A" * 43
 
 
 def _busy_agent(core: Core, admin: Principal, name: str = "agent-a") -> tuple[Principal, str]:
@@ -84,7 +92,7 @@ def _busy_agent(core: Core, admin: Principal, name: str = "agent-a") -> tuple[Pr
         conn.execute(
             "INSERT INTO comm_hub_token (id, hash, principal, label, created_at)"
             " VALUES (?, ?, ?, 'hub', ?)",
-            (f"ht_{name}", token_hash(f"hub_{name}"), agent.id, now),
+            (f"ht_{name}", token_hash(HUB_KEY if name == "agent-a" else name), agent.id, now),
         )
         conn.execute(
             "INSERT INTO dropbox (name, title, about, created_by, created_at)"
@@ -108,6 +116,7 @@ def _busy_agent(core: Core, admin: Principal, name: str = "agent-a") -> tuple[Pr
         may_decide=lambda _: True,
         principal=core.identities.get,
     )
+    Proposals(core.store).propose(agent, f"notes/{name}", "# Notes", 0)
     core.identities.set_active(agent.id, False)
     return agent, key
 
@@ -131,6 +140,7 @@ def test_what_goes_goes_and_what_it_wrote_stays(core: Core, client: TestClient) 
         "hub_keys": 1,
         "requests": 1,
         "dropboxes": 1,
+        "proposals": 1,
     }
     assert seen["stays"]["messages"] >= 1
     before = [tuple(e.__dict__.items()) for e in core.audit.entries()]
@@ -138,6 +148,8 @@ def test_what_goes_goes_and_what_it_wrote_stays(core: Core, client: TestClient) 
     answer = client.delete(f"{API}/{agent.id}", headers=ORIGIN)
     assert (answer.status_code, answer.json()["removed"]) == (200, True)
 
+    # The hub key would work for an agent that is there and active; this one is gone twice.
+    assert authenticate(core, [f"Bearer {HUB_KEY}"]) is None
     # Nothing it had is left, and the overview agrees.
     left = removal.overview(core, agent)
     assert (left.refused, left.goes, left.stays) == (removal.UNKNOWN, {}, seen["stays"])
@@ -145,6 +157,8 @@ def test_what_goes_goes_and_what_it_wrote_stays(core: Core, client: TestClient) 
     assert core.oauth.lookup("aagent-a", issuer=MVD) is None
     with core.store.reading() as conn:
         assert conn.execute("SELECT COUNT(*) FROM oauth_access").fetchone()[0] == 0
+        assert conn.execute("SELECT revoked_at FROM comm_hub_token").fetchone()[0] is not None
+        assert conn.execute("SELECT status FROM docs_proposal").fetchone()[0] == "withdrawn"
         assert conn.execute("SELECT status FROM approval").fetchone()[0] == "rejected"
         asked = conn.execute("SELECT status, closed_how FROM comm_request").fetchone()
         assert tuple(asked) == ("pending", "withdrawn")  # never a yes
@@ -288,6 +302,86 @@ def test_only_a_person_with_the_right_in_a_strong_sign_in(core: Core, client: Te
     assert client.delete(url, headers=ORIGIN).status_code == 200
 
 
+def test_a_sign_in_of_a_while_ago_is_not_enough(core: Core, client: TestClient) -> None:
+    admin = _admin(core)
+    agent = core.identities.add("agent-a", Kind.AGENT)
+    core.identities.set_active(agent.id, False)
+    _strong(core, client, admin)
+    with core.store.transaction() as conn:
+        long_ago = (datetime.now(UTC) - timedelta(minutes=FRESH_MINUTES + 1)).isoformat()
+        conn.execute("UPDATE web_session SET created_at = ?", (long_ago,))
+    assert client.delete(f"{API}/{agent.id}", headers=ORIGIN).status_code == 403
+    assert core.identities.present(agent.id) is not None
+
+
+def test_nobody_else_gets_the_name_people_read(core: Core) -> None:
+    admin = _admin(core)
+    agent = core.identities.add("bot-17", Kind.AGENT)
+    core.identities.set_display_name(agent.id, "Ledger Keeper")
+    core.identities.set_active(agent.id, False)
+    other = core.identities.add("bot-18", Kind.AGENT)
+    removal.remove(core, agent.id, admin)
+    with pytest.raises(IdentityError):
+        core.identities.set_display_name(other.id, "Ledger Keeper")
+    with pytest.raises(IdentityError):
+        core.identities.add("ledger-keeper", Kind.AGENT)
+
+
+@pytest.mark.parametrize("filled", [False, True])
+def test_mvd_does_not_take_over_a_removed_agent(core: Core, filled: bool) -> None:
+    admin = _admin(core)
+    old = core.identities.add("concierge", Kind.AGENT)
+    if filled:
+        own.make_role(core)
+        role = core.roles.role_by_name("concierge")
+        assert role is not None
+        with core.store.transaction() as conn:
+            conn.execute(
+                "INSERT INTO assignment (id, role, principal, grp, created_by, created_at)"
+                " VALUES ('a_old', ?, ?, NULL, ?, ?)",
+                (role.id, old.id, admin.actor, utc_now()),
+            )
+    core.identities.set_active(old.id, False)
+    removal.remove(core, old.id, admin)
+    own.make_agent(core)
+    made = own.agent_id(core)
+    assert made is not None
+    assert made != old.id
+    assert core.identities.present(made) is not None
+
+
+def test_a_withdrawn_request_of_a_removed_agent_stays_closed(core: Core) -> None:
+    admin = _admin(core)
+    agent, _ = _busy_agent(core, admin)
+    removal.remove(core, agent.id, admin)
+    talks = Conversations(core.store)
+    requests = Requests(core.store, talks)
+    with core.store.reading() as conn:
+        found = str(conn.execute("SELECT id FROM comm_request").fetchone()[0])
+    one = requests.get(found)
+    with pytest.raises(Conflict, match="no longer active"):
+        requests.reopen(
+            admin,
+            talks.visible(admin, one.conversation),
+            one.id,
+            principal=core.identities.get,
+        )
+
+
+def test_the_hub_import_leaves_a_removed_agent_alone(core: Core) -> None:
+    admin = _admin(core)
+    agent = core.identities.add("agent-a", Kind.AGENT)
+    core.identities.set_active(agent.id, False)
+    hub = sqlite3.connect(":memory:")
+    hub.execute("CREATE TABLE participant (id, name, kind, active, created_at)")
+    hub.execute("INSERT INTO participant VALUES ('h1', 'agent-a', 'agent', 1, '1')")
+    assert read_people(hub, core.identities).participants["h1"].existing == agent.id
+    removal.remove(core, agent.id, admin)
+    with pytest.raises(HubImportError, match="removed"):
+        read_people(hub, core.identities)
+    hub.close()
+
+
 def test_a_failure_leaves_everything(core: Core, monkeypatch: pytest.MonkeyPatch) -> None:
     admin = _admin(core)
     agent, _ = _busy_agent(core, admin)
@@ -356,6 +450,14 @@ def test_the_command_shows_first_and_removes_with_apply(
     assert _op(data, *both, "--apply") == 1
 
 
+def _wakes_with_a_key(core: Core, name: str, admin: Principal) -> Principal:
+    agent = core.identities.by_name(name) or core.identities.add(name, Kind.AGENT)
+    core.identities.set_active(agent.id, True)
+    core.wakes.set_claude(agent.id, TASK, TASK_KEY, admin)
+    core.identities.set_active(agent.id, False)
+    return agent
+
+
 # -- the old vault ----------------------------------------------------------------------------
 
 
@@ -416,12 +518,63 @@ def test_without_the_vault_such_an_agent_stays(tmp_path: Path, vault_dir: Path) 
         admin = _admin(core, risky=())
         agent = _imported(core, "read_demo")
         before = removal.overview(core, agent)
+        assert before.refused == removal.VAULT
         with pytest.raises(removal.RemovalError) as refused:
             removal.remove(core, agent.id, admin)
         assert refused.value.code == removal.VAULT
         assert removal.overview(core, agent) == before
     finally:
         core.store.close()
+
+
+def test_the_key_that_wakes_it_goes_and_only_when_all_else_worked(
+    tmp_path: Path, vault_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = Settings(directory=vault_dir, key=KEY)
+    core = _with_vault(tmp_path / "data", settings)
+    try:
+        run_import(core, Vault(vault_dir, KEY), apply=True)
+        admin = _admin(core, risky=())
+        agent = _wakes_with_a_key(core, "vault-" + TOKENS["read_demo"]["id"][:8], admin)
+        secrets = core.wakes.secrets
+        assert secrets is not None
+        kept = secrets.read(key_name(agent.id))
+        assert kept is not None
+
+        def broken(*_: object, **__: object) -> None:
+            raise VaultError("damaged")
+
+        with monkeypatch.context() as patched:
+            patched.setattr(Vault, "revoke_token", broken)
+            with pytest.raises(removal.RemovalError):
+                removal.remove(core, agent.id, admin)
+        assert secrets.read(key_name(agent.id)) == kept
+        assert core.wakes.get(agent.id) is not None
+        core.wakes.secrets = None
+        assert removal.overview(core, agent).refused == removal.VAULT
+        core.wakes.secrets = secrets
+        removal.remove(core, agent.id, admin)
+        assert secrets.read(key_name(agent.id)) is None
+    finally:
+        core.store.close()
+
+
+def test_the_command_removes_none_when_the_vault_is_missing(
+    tmp_path: Path, vault_dir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    data = tmp_path / "data"
+    assert cli.main(["init", "--data", str(data), "--admin", "admin-a"], {"MVD_LANG": "en"}) == 0
+    core = _with_vault(data, Settings(directory=vault_dir, key=KEY))
+    run_import(core, Vault(vault_dir, KEY), apply=True)
+    old = _imported(core, "read_demo")
+    core.identities.set_active(core.identities.add("agent-a", Kind.AGENT).id, False)
+    core.store.close()
+    for how in ([], ["--apply"]):
+        assert _op(data, "--agent", "agent-a", "--agent", old.name, *how) == 1
+        assert "vault cannot be reached" in capsys.readouterr().err
+    core = build_core(data)
+    assert {"agent-a", old.name} <= {p.name for p in core.identities.all()}
+    core.store.close()
 
 
 def test_the_account_of_the_import_can_go(tmp_path: Path, vault_dir: Path) -> None:
